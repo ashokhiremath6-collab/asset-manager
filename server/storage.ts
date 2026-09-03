@@ -98,20 +98,20 @@ export interface IStorage {
   getAppSetting<T = unknown>(key: string): Promise<T | null>;
   setAppSetting<T = unknown>(key: string, value: T): Promise<void>;
 
-  getEntities(userId?: UserIdFilter, tenantId?: string): Promise<Entity[]>;
+  getEntities(userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<Entity[]>;
   deduplicateEntities(): Promise<number>;
   backfillEntityTenantIds(): Promise<number>;
-  createEntity(entity: InsertEntity): Promise<Entity>;
+  createEntity(entity: InsertEntity, tx?: DbClient): Promise<Entity>;
   updateEntitySecureFields(id: string, fields: { panNumber?: string | null; dateOfBirth?: string | null }): Promise<Entity | undefined>;
-  getEntityAliases(): Promise<EntityAlias[]>;
+  getEntityAliases(tx?: DbClient): Promise<EntityAlias[]>;
   createEntityAlias(alias: InsertEntityAlias): Promise<EntityAlias>;
   deleteEntityAlias(id: string): Promise<void>;
   getPortfolios(userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<Portfolio[]>;
   getPortfolio(id: string): Promise<Portfolio | undefined>;
   getPortfolioForTenant(id: string, tenantId: string, tx?: DbClient): Promise<Portfolio | undefined>;
   getPortfoliosByType(type: string, userId?: UserIdFilter): Promise<Portfolio[]>;
-  createPortfolio(portfolio: InsertPortfolio): Promise<Portfolio>;
-  updatePortfolio(id: string, data: Partial<InsertPortfolio>): Promise<Portfolio | undefined>;
+  createPortfolio(portfolio: InsertPortfolio, tx?: DbClient): Promise<Portfolio>;
+  updatePortfolio(id: string, data: Partial<InsertPortfolio>, tx?: DbClient): Promise<Portfolio | undefined>;
   deletePortfolio(id: string): Promise<void>;
   getSnapshots(): Promise<Snapshot[]>;
   getSnapshotsByUserIds(userIds: string[]): Promise<Snapshot[]>;
@@ -121,14 +121,14 @@ export interface IStorage {
   createSnapshot(snapshot: InsertSnapshot, tx?: DbClient): Promise<Snapshot>;
   updateSnapshotReturns(id: string, returns: { r1m?: number | null; r3m?: number | null; r1y?: number | null; r3y?: number | null; r5y?: number | null; rSI?: number | null }): Promise<void>;
   deleteSnapshot(id: string): Promise<void>;
-  saveStatementAttachment(snapshotId: string, fileName: string, mimeType: string, fileData: Buffer): Promise<void>;
+  saveStatementAttachment(snapshotId: string, fileName: string, mimeType: string, fileData: Buffer, tx?: DbClient): Promise<void>;
   getStatementAttachment(snapshotId: string): Promise<{ fileName: string; mimeType: string; fileData: Buffer } | null>;
   hasStatementAttachment(snapshotId: string): Promise<boolean>;
   getHolding(id: string): Promise<EquityHolding | undefined>;
   getHoldingsBySnapshot(snapshotId: string, tx?: DbClient): Promise<EquityHolding[]>;
   getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]>;
   createHolding(holding: InsertEquityHolding, tx?: DbClient): Promise<EquityHolding>;
-  createHoldings(holdings: InsertEquityHolding[]): Promise<EquityHolding[]>;
+  createHoldings(holdings: InsertEquityHolding[], tx?: DbClient): Promise<EquityHolding[]>;
   updateHolding(id: string, data: Partial<InsertEquityHolding>, tx?: DbClient): Promise<EquityHolding | undefined>;
   deleteHolding(id: string, tx?: DbClient): Promise<void>;
   updateSnapshotTotalValue(id: string, totalValue: number, tx?: DbClient): Promise<void>;
@@ -217,9 +217,9 @@ export interface IStorage {
   deleteMfPortfolioSnapshot(id: string): Promise<void>;
   getMfSnapshotFunds(snapshotId: string): Promise<MfSnapshotFund[]>;
   createMfSnapshotFunds(funds: InsertMfSnapshotFund[]): Promise<MfSnapshotFund[]>;
-  getPmsCashFlows(portfolioId: string): Promise<PmsCashFlow[]>;
+  getPmsCashFlows(portfolioId: string, tx?: DbClient): Promise<PmsCashFlow[]>;
   getPmsCashFlow(id: string): Promise<PmsCashFlow | undefined>;
-  createPmsCashFlow(data: InsertPmsCashFlow): Promise<PmsCashFlow>;
+  createPmsCashFlow(data: InsertPmsCashFlow, tx?: DbClient): Promise<PmsCashFlow>;
   updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined>;
   deletePmsCashFlow(id: string): Promise<void>;
   getPmsIndustrySchemes(): Promise<PmsIndustryScheme[]>;
@@ -639,8 +639,8 @@ export class DatabaseStorage implements IStorage {
     const c2 = (pass2 as any).rowCount ?? (pass2 as any).length ?? 0;
     return c1 + c2;
   }
-  async createEntity(entity: InsertEntity): Promise<Entity> {
-    const [created] = await db.insert(entities).values(entity).returning();
+  async createEntity(entity: InsertEntity, tx?: DbClient): Promise<Entity> {
+    const [created] = await (tx ?? db).insert(entities).values(entity).returning();
     return created;
   }
   async updateEntitySecureFields(id: string, fields: { panNumber?: string | null; dateOfBirth?: string | null }): Promise<Entity | undefined> {
@@ -654,8 +654,8 @@ export class DatabaseStorage implements IStorage {
     const [updated] = await db.update(entities).set(set).where(eq(entities.id, id)).returning();
     return updated;
   }
-  async getEntityAliases(): Promise<EntityAlias[]> {
-    return db.select().from(entityAliases);
+  async getEntityAliases(tx?: DbClient): Promise<EntityAlias[]> {
+    return (tx ?? db).select().from(entityAliases);
   }
   async createEntityAlias(alias: InsertEntityAlias): Promise<EntityAlias> {
     const [created] = await db.insert(entityAliases).values(alias).returning();
@@ -690,12 +690,12 @@ export class DatabaseStorage implements IStorage {
     if (w) return db.select().from(portfolios).where(and(eq(portfolios.type, type), w)).orderBy(portfolios.name);
     return db.select().from(portfolios).where(eq(portfolios.type, type)).orderBy(portfolios.name);
   }
-  async createPortfolio(portfolio: InsertPortfolio): Promise<Portfolio> {
-    const [created] = await db.insert(portfolios).values(portfolio).returning();
+  async createPortfolio(portfolio: InsertPortfolio, tx?: DbClient): Promise<Portfolio> {
+    const [created] = await (tx ?? db).insert(portfolios).values(portfolio).returning();
     return created;
   }
-  async updatePortfolio(id: string, data: Partial<InsertPortfolio>): Promise<Portfolio | undefined> {
-    const [updated] = await db.update(portfolios).set(data).where(eq(portfolios.id, id)).returning();
+  async updatePortfolio(id: string, data: Partial<InsertPortfolio>, tx?: DbClient): Promise<Portfolio | undefined> {
+    const [updated] = await (tx ?? db).update(portfolios).set(data).where(eq(portfolios.id, id)).returning();
     return updated;
   }
   async deletePortfolio(id: string): Promise<void> {
@@ -737,9 +737,10 @@ export class DatabaseStorage implements IStorage {
     await db.delete(statementAttachments).where(eq(statementAttachments.snapshotId, id));
     await db.delete(snapshots).where(eq(snapshots.id, id));
   }
-  async saveStatementAttachment(snapshotId: string, fileName: string, mimeType: string, fileData: Buffer): Promise<void> {
-    await db.delete(statementAttachments).where(eq(statementAttachments.snapshotId, snapshotId));
-    await db.insert(statementAttachments).values({ snapshotId, fileName, mimeType, fileData });
+  async saveStatementAttachment(snapshotId: string, fileName: string, mimeType: string, fileData: Buffer, tx?: DbClient): Promise<void> {
+    const client = tx ?? db;
+    await client.delete(statementAttachments).where(eq(statementAttachments.snapshotId, snapshotId));
+    await client.insert(statementAttachments).values({ snapshotId, fileName, mimeType, fileData });
   }
   async getStatementAttachment(snapshotId: string): Promise<{ fileName: string; mimeType: string; fileData: Buffer } | null> {
     const [row] = await db.select({
@@ -821,9 +822,9 @@ export class DatabaseStorage implements IStorage {
     const [created] = await (tx ?? db).insert(equityHoldings).values(holding).returning();
     return created;
   }
-  async createHoldings(holdingsData: InsertEquityHolding[]): Promise<EquityHolding[]> {
+  async createHoldings(holdingsData: InsertEquityHolding[], tx?: DbClient): Promise<EquityHolding[]> {
     if (holdingsData.length === 0) return [];
-    return db.insert(equityHoldings).values(holdingsData).returning();
+    return (tx ?? db).insert(equityHoldings).values(holdingsData).returning();
   }
   async updateHolding(id: string, data: Partial<InsertEquityHolding>, tx?: DbClient): Promise<EquityHolding | undefined> {
     const [updated] = await (tx ?? db).update(equityHoldings).set(data).where(eq(equityHoldings.id, id)).returning();
@@ -1275,15 +1276,15 @@ export class DatabaseStorage implements IStorage {
     return db.insert(mfSnapshotFunds).values(funds).returning();
   }
   // ─── PMS Cash Flows ──────────────────────────────────
-  async getPmsCashFlows(portfolioId: string): Promise<PmsCashFlow[]> {
-    return db.select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, portfolioId)).orderBy(desc(pmsCashFlows.date));
+  async getPmsCashFlows(portfolioId: string, tx?: DbClient): Promise<PmsCashFlow[]> {
+    return (tx ?? db).select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, portfolioId)).orderBy(desc(pmsCashFlows.date));
   }
   async getPmsCashFlow(id: string): Promise<PmsCashFlow | undefined> {
     const [row] = await db.select().from(pmsCashFlows).where(eq(pmsCashFlows.id, id));
     return row;
   }
-  async createPmsCashFlow(data: InsertPmsCashFlow): Promise<PmsCashFlow> {
-    const [row] = await db.insert(pmsCashFlows).values(data).returning();
+  async createPmsCashFlow(data: InsertPmsCashFlow, tx?: DbClient): Promise<PmsCashFlow> {
+    const [row] = await (tx ?? db).insert(pmsCashFlows).values(data).returning();
     return row;
   }
   async updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined> {

@@ -31,6 +31,7 @@
 - [Quote cache propagation](live-quote-cache-propagation.md) — autoscale instances can briefly serve an older persisted cache; Indian ISIN mappings should not depend only on company-name aliases.
 - [MF live NAV overlay](mf-live-nav-overlay.md) — mf-consolidated reprices holdings units×AMFI NAV at read time; totals = snapshot base + live delta; other MF consumers still use stored values.
 - [PMS re-import history](pms-reimport-history.md) — each PMS statement import creates a NEW portfolio row; group by name+entityId and union snapshots (createdAt tie-break) to build a fund's value-series.
+- [PMS inception dates](pms-inception-dates.md) — portfolio date is canonical; statement uploads carry corrected prior dates forward and promote them atomically.
 - [PMS capital-flow extraction](pms-capital-flow-extraction.md) — statement-extracted pms_cash_flows must dedupe by date+type+amount across the fund's name+entityId group; per-row statement evidence in description.
 - [Trade ledger design](trade-ledger-design.md) — trade_transactions rules: IST trade dates for FY grouping, record-only deletes, RLS block required for new tenant tables; curl auth tests need https dev domain.
 - [yahoo-finance2 v3 instance](yahoo-finance2-v3-instance.md) — bare default.quote() works in dev but throws in the bundled prod build; always reuse a module-level instance.

@@ -171,6 +171,9 @@ export default function ForeignStocks() {
       const res = await fetch("/api/snapshots/upload-wealth-register", { method: "POST", body: formData });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Upload failed");
+      if (!Array.isArray(data.groups) || data.groups.length === 0) {
+        throw new Error("No importable LRS holdings or summary value were found in this workbook.");
+      }
       setWealthParsed(data);
       setWealthSelected(new Set(data.groups.map((g: any) => g.groupKey || g.subcategory)));
       setWealthStep("preview");
@@ -384,11 +387,17 @@ export default function ForeignStocks() {
                 {wealthParsed.reportDate && <span className="ml-2">· {formatAssetDate(wealthParsed.reportDate)}</span>}
               </div>
               <p className="text-sm text-muted-foreground">Select which sections to import. Each will become a separate portfolio.</p>
+              {wealthParsed.errors?.length > 0 && (
+                <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  {wealthParsed.errors.map((message: string) => <p key={message}>{message}</p>)}
+                </div>
+              )}
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                 {wealthParsed.groups.map((g: any) => {
                   const groupKey = g.groupKey || g.subcategory;
                   const checked = wealthSelected.has(groupKey);
                   const totalVal = g.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+                  const summaryOnly = g.holdings.length === 1 && g.holdings[0]?.rawRowJson?.summaryOnly;
                   const typeLabel = g.assetType === "MUTUAL_FUND" ? "Mutual Fund"
                     : g.assetType === "DIRECT_EQUITY" ? "Direct Equity"
                     : "LRS";
@@ -408,7 +417,7 @@ export default function ForeignStocks() {
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium leading-tight">{displayName}</p>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                          {g.holdings.length} holding{g.holdings.length !== 1 ? "s" : ""}
+                          {summaryOnly ? "Summary total only" : `${g.holdings.length} holding${g.holdings.length !== 1 ? "s" : ""}`}
                           {totalVal > 0 && <span className="ml-2 font-medium text-foreground">{g.currency} {totalVal.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>}
                         </p>
                       </div>

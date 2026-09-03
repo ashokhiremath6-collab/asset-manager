@@ -252,6 +252,7 @@ export function tryParseWealthRegister(buffer: Buffer): WealthRegisterResult | n
   const groups: WealthGroup[] = [];
   let currentSection = "";
   let currentGroup: WealthGroup | null = null;
+  let collapsedLrsSummary: WealthHolding | null = null;
   const errors: string[] = [];
 
   const openGroup = (
@@ -289,6 +290,36 @@ export function tryParseWealthRegister(buffer: Buffer): WealthRegisterResult | n
     const hasQty = typeof qty === "number" && qty > 0;
 
     if (!hasQty) {
+      // Some Wealth Register exports collapse the complete LRS section into
+      // one total row. Preserve that total as a visibly reviewable summary
+      // holding only when no detailed LRS rows appear later in the workbook.
+      if (nameLower === "lrs") {
+        const purchaseValue = typeof row[COL_PURCHVAL] === "number" ? row[COL_PURCHVAL] : null;
+        const currentValue = typeof row[COL_CURVAL] === "number" ? row[COL_CURVAL] : null;
+        if (currentValue != null && currentValue > 0) {
+          const gainValue = typeof row[COL_GAINVAL] === "number" ? row[COL_GAINVAL] : null;
+          collapsedLrsSummary = {
+            companyName: "LRS Summary",
+            entityName: "",
+            accountId: "",
+            currency: "INR",
+            quantity: 1,
+            lotSize: null,
+            avgCost: purchaseValue,
+            allocationPct: typeof row[COL_ALLOC] === "number" ? row[COL_ALLOC] : null,
+            purchaseValue,
+            marketPrice: currentValue,
+            currentValue,
+            gainValue,
+            gainPct: typeof row[COL_GAINPCT] === "number" ? row[COL_GAINPCT] : null,
+            valuationDate: reportDate,
+            irrPct: extractIRR(row[COL_IRR]),
+            needsReview: true,
+            rawHoldingText: nameStr.replace(/\n/g, " "),
+            rawRowJson: { summaryOnly: true, sourceSection: "LRS" },
+          };
+        }
+      }
       // Top-level section header — reset the active group and remember the section.
       if (TOP_LEVEL_SECTIONS.has(nameLower)) {
         currentSection = nameLower;
@@ -363,6 +394,13 @@ export function tryParseWealthRegister(buffer: Buffer): WealthRegisterResult | n
       rawHoldingText: nameStr.replace(/\n/g, " "),
       rawRowJson,
     });
+  }
+
+  if (!groups.some((group) => group.section === "lrs" && group.holdings.length > 0) && collapsedLrsSummary) {
+    const summaryGroup = openGroup("LRS", "lrs", "FOREIGN_STOCKS");
+    summaryGroup.currency = "INR";
+    summaryGroup.holdings.push(collapsedLrsSummary);
+    errors.push("The LRS section is collapsed in this report, so only its INR summary total can be imported.");
   }
 
   // Set dominant currency per group

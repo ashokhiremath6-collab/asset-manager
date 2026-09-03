@@ -95,6 +95,7 @@ import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dash
 import { currentIstIsoDate } from "@shared/ist-date";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { historyOnlyCorrectionErrors } from "./trade-history";
+import { selectPmsInceptionDate } from "./pms-inception";
 import {
   buildHoldingLedgerCashFlows,
   holdingCashFlowIdentityKey,
@@ -1856,16 +1857,19 @@ function param(req: Request, name: string): string {
   return Array.isArray(val) ? val[0] : val;
 }
 
-async function resolveEntityId(entityName: string, userId?: string, tenantId?: string): Promise<{ entityId: string | null; needsReview: boolean }> {
+async function resolveEntityId(entityName: string, userId?: string, tenantId?: string, tx?: any): Promise<{ entityId: string | null; needsReview: boolean }> {
   if (!entityName) return { entityId: null, needsReview: true };
 
-  const allEntities = await storage.getEntities(tenantId ? undefined : userId, tenantId);
+  const allEntities = await storage.getEntities(tenantId ? undefined : userId, tenantId, tx);
   const direct = allEntities.find(
     (e) => e.name.toLowerCase() === entityName.toLowerCase()
   );
   if (direct) return { entityId: direct.id, needsReview: false };
 
-  const allAliases = await storage.getEntityAliases();
+  const allowedEntityIds = new Set(allEntities.map((entity) => entity.id));
+  const allAliases = (await storage.getEntityAliases(tx)).filter(
+    (alias) => allowedEntityIds.has(alias.entityId),
+  );
   const aliasMatch = allAliases.find(
     (a) => a.alias.toLowerCase() === entityName.toLowerCase()
   );
@@ -1893,21 +1897,21 @@ async function resolveEntityId(entityName: string, userId?: string, tenantId?: s
   // rather than creating a duplicate. This prevents the seedEntities() + import
   // race that produces two rows with the same name once backfill runs.
   if (tenantId) {
-    const { db: _db } = await import("./db");
     const { isNull: _isNull, eq: _eq } = await import("drizzle-orm");
     const { entities: _entities } = await import("@shared/schema");
-    const unassigned = await _db.select().from(_entities).where(_isNull(_entities.tenantId));
+    const client = tx ?? db;
+    const unassigned = await client.select().from(_entities).where(_isNull(_entities.tenantId));
     const seedNameMatch = unassigned.find(
       (e) => e.name.toLowerCase() === entityName.toLowerCase()
     );
     if (seedNameMatch) {
-      await _db.update(_entities).set({ tenantId }).where(_eq(_entities.id, seedNameMatch.id));
+      await client.update(_entities).set({ tenantId }).where(_eq(_entities.id, seedNameMatch.id));
       return { entityId: seedNameMatch.id, needsReview: false };
     }
   }
 
   // No match found — auto-create the entity so data isn't lost
-  const newEntity = await storage.createEntity({ name: entityName, userId, tenantId });
+  const newEntity = await storage.createEntity({ name: entityName, userId, tenantId }, tx);
   return { entityId: newEntity.id, needsReview: false };
 }
 
@@ -2738,10 +2742,21 @@ export async function registerRoutes(
         let asOfDate: string | null = null;
         let irr: number | null = null;
         let investedValue: number | null = null;
+        let purchaseDate: string | null = selectPmsInceptionDate(pms.purchaseDate, []);
         if (latest) {
           latestValue = latest.totalValue || 0;
-          const holdings = await storage.getHoldingsBySnapshot(latest.id);
+          const holdings = await withTenantDbContext(getUserId(req), tenantId, async tx =>
+            overlayHoldingRows(
+              tx,
+              tenantId,
+              "equity_holding",
+              await storage.getHoldingsBySnapshot(latest.id, tx),
+            ));
           holdingsCount = holdings.length;
+          purchaseDate = selectPmsInceptionDate(
+            purchaseDate,
+            holdings.map((holding: any) => holding.purchaseDate),
+          );
           asOfDate = latest.asOfDate || null;
           // Invested amount = sum of holding purchase values (WR/statement
           // imports store one summary row per mandate with purchaseValue).
@@ -2792,7 +2807,7 @@ export async function registerRoutes(
           investedValue,
           gainValue: investedValue != null ? latestValue - investedValue : null,
           gainPct: investedValue ? ((latestValue - investedValue) / investedValue) * 100 : null,
-          purchaseDate: pms.purchaseDate || null,
+          purchaseDate,
         };
       }));
       res.json(results);
@@ -3712,11 +3727,17 @@ export async function registerRoutes(
       const groupIdOf = (g: any) => g.groupKey || g.subcategory;
       const selectedSet = new Set<string>(selectedGroups || groups.map(groupIdOf));
       const asOfDate = reportDate || new Date().toISOString().split("T")[0];
-      const created: { portfolioName: string; holdings: number }[] = [];
+      const selectedGroupsToImport = groups.filter((group: any) =>
+        selectedSet.has(groupIdOf(group)) &&
+        Array.isArray(group.holdings) &&
+        group.holdings.length > 0);
+      if (selectedGroupsToImport.length === 0) {
+        res.status(400).json({ message: "Select at least one LRS group with holdings or a summary value." });
+        return;
+      }
+      const preparedGroups: any[] = [];
 
-      for (const group of groups) {
-        if (!selectedSet.has(groupIdOf(group))) continue;
-        if (!group.holdings || group.holdings.length === 0) continue;
+      for (const group of selectedGroupsToImport) {
 
         const assetType: "FOREIGN_STOCKS" | "MUTUAL_FUND" | "DIRECT_EQUITY" =
           group.assetType === "MUTUAL_FUND" || group.assetType === "DIRECT_EQUITY"
@@ -3733,56 +3754,88 @@ export async function registerRoutes(
 
         const totalValue = group.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
-        const portfolio = await storage.createPortfolio({
-          name: portfolioName,
-          type: assetType,
-          market: holdingMarket,
-          currency: "INR",
+        preparedGroups.push({
+          portfolioName,
+          assetType,
+          holdingMarket,
           description,
-          userId,
-          tenantId,
+          totalValue,
+          holdings: group.holdings,
+          investmentCurrency,
         });
-
-        const snapshot = await storage.createSnapshot({
-          asOfDate,
-          sourceName: "Wealth Register Report",
-          totalValue: totalValue || null,
-          portfolioId: portfolio.id,
-        });
-
-        const holdingsToInsert = [];
-        for (const h of group.holdings) {
-          const { entityId, needsReview } = await resolveEntityId(h.entityName || "", userId);
-          holdingsToInsert.push({
-            snapshotId: snapshot.id,
-            entityId,
-            companyName: h.companyName,
-            ticker: null,
-            exchange: null,
-            market: holdingMarket,
-            // Values are already in INR; store original denomination in rawRowJson
-            currency: "INR",
-            accountId: h.accountId || null,
-            quantity: h.quantity,
-            lotSize: h.lotSize || null,
-            avgCost: h.avgCost || null,
-            allocationPct: h.allocationPct || null,
-            purchaseValue: h.purchaseValue || null,
-            marketPrice: h.marketPrice || null,
-            currentValue: h.currentValue || null,
-            gainValue: h.gainValue || null,
-            gainPct: h.gainPct || null,
-            irr: h.irrPct ?? null,
-            purchaseDate: null,
-            needsReview: h.needsReview || needsReview,
-            rawHoldingText: h.rawHoldingText || h.companyName,
-            rawRowJson: { ...(h.rawRowJson || {}), investmentCurrency: h.currency || investmentCurrency },
-          });
-        }
-
-        await storage.createHoldings(holdingsToInsert);
-        created.push({ portfolioName, holdings: holdingsToInsert.length });
       }
+
+      const created = await withTenantDbContext(userId, tenantId, async tx => {
+        const results: { portfolioName: string; holdings: number }[] = [];
+        for (const group of preparedGroups) {
+          const priorPortfolios = (await storage.getPortfolios(undefined, tenantId, tx))
+            .filter((portfolio: any) =>
+              portfolio.name === group.portfolioName && portfolio.type === group.assetType);
+          const alreadyImported = (await Promise.all(
+            priorPortfolios.map((portfolio: any) => storage.getSnapshotsByPortfolio(portfolio.id, tx)),
+          )).flat().some((snapshot: any) =>
+            snapshot.asOfDate === asOfDate && snapshot.sourceName === "Wealth Register Report");
+          if (alreadyImported) {
+            results.push({ portfolioName: group.portfolioName, holdings: group.holdings.length });
+            continue;
+          }
+          const portfolio = await storage.createPortfolio({
+            name: group.portfolioName,
+            type: group.assetType,
+            market: group.holdingMarket,
+            currency: "INR",
+            description: group.description,
+            userId,
+            tenantId,
+          }, tx);
+          const snapshot = await storage.createSnapshot({
+            asOfDate,
+            sourceName: "Wealth Register Report",
+            totalValue: group.totalValue || null,
+            portfolioId: portfolio.id,
+          }, tx);
+          const holdingsToInsert = [];
+          for (const holding of group.holdings) {
+            const { entityId, needsReview } = await resolveEntityId(
+              holding.entityName || "",
+              userId,
+              tenantId,
+              tx,
+            );
+            holdingsToInsert.push({
+              snapshotId: snapshot.id,
+              entityId,
+              companyName: holding.companyName,
+              ticker: null,
+              exchange: null,
+              market: group.holdingMarket,
+              // Values are already INR-denominated in the Wealth Register.
+              currency: "INR",
+              accountId: holding.accountId || null,
+              quantity: holding.quantity,
+              lotSize: holding.lotSize || null,
+              avgCost: holding.avgCost || null,
+              allocationPct: holding.allocationPct || null,
+              purchaseValue: holding.purchaseValue || null,
+              marketPrice: holding.marketPrice || null,
+              currentValue: holding.currentValue || null,
+              gainValue: holding.gainValue || null,
+              gainPct: holding.gainPct || null,
+              irr: holding.irrPct ?? null,
+              purchaseDate: null,
+              needsReview: holding.needsReview || needsReview,
+              rawHoldingText: holding.rawHoldingText || holding.companyName,
+              rawRowJson: {
+                ...(holding.rawRowJson || {}),
+                investmentCurrency: holding.currency || group.investmentCurrency,
+              },
+            });
+          }
+          await storage.createHoldings(holdingsToInsert, tx);
+          results.push({ portfolioName: group.portfolioName, holdings: holdingsToInsert.length });
+        }
+        return results;
+      });
 
       seedCompaniesFromHoldings().catch(() => {});
 
@@ -4232,6 +4285,29 @@ export async function registerRoutes(
 
       const gainValue = invested != null ? currentValue - invested : null;
       const gainPct = invested != null && invested > 0 ? ((currentValue - invested) / invested) * 100 : null;
+      let purchaseDate: string | null = selectPmsInceptionDate(portfolio.purchaseDate, []);
+      if (!purchaseDate) {
+        const priorSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
+        const sortedPrior = [...priorSnapshots].sort((a: any, b: any) => {
+          const byDate = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
+          if (byDate !== 0) return byDate;
+          return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+        });
+        for (const priorSnapshot of sortedPrior) {
+          const priorHoldings = await withTenantDbContext(getUserId(req), tenantId, async tx =>
+            overlayHoldingRows(
+              tx,
+              tenantId,
+              "equity_holding",
+              await storage.getHoldingsBySnapshot(priorSnapshot.id, tx),
+            ));
+          purchaseDate = selectPmsInceptionDate(
+            purchaseDate,
+            priorHoldings.map((holding: any) => holding.purchaseDate),
+          );
+          if (purchaseDate) break;
+        }
+      }
 
       // Stated period returns from the statement (optional)
       const r1m = toNumOrNull(req.body?.r1m);
@@ -4241,75 +4317,88 @@ export async function registerRoutes(
       const r5y = toNumOrNull(req.body?.r5y);
       const rSI = toNumOrNull(req.body?.rSI);
 
-      const snapshot = await storage.createSnapshot({
-        asOfDate,
-        sourceName: "PMS Statement",
-        totalValue: currentValue,
-        portfolioId: portfolio.id,
-        r1m: r1m ?? undefined,
-        r3m: r3m ?? undefined,
-        r1y: r1y ?? undefined,
-        r3y: r3y ?? undefined,
-        r5y: r5y ?? undefined,
-        rSI: rSI ?? undefined,
-      });
-
-      await storage.createHoldings([{
-        snapshotId: snapshot.id,
-        entityId: portfolio.entityId || null,
-        companyName: portfolio.name,
-        ticker: null,
-        exchange: null,
-        market: portfolio.market || "India",
-        currency: portfolio.currency || "INR",
-        accountId: null,
-        quantity: 1,
-        lotSize: null,
-        avgCost: invested,
-        allocationPct: null,
-        purchaseValue: invested,
-        marketPrice: currentValue,
-        currentValue,
-        gainValue,
-        gainPct,
-        irr: irrPct,
-        purchaseDate: null,
-        needsReview: false,
-        rawHoldingText: portfolio.name,
-        rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true },
-      }]);
-
-      // Save the original file as an attachment if provided
-      if (req.file) {
-        const mimeType = req.file.mimetype || "application/octet-stream";
-        const fileName = req.file.originalname || `statement-${asOfDate}`;
-        await storage.saveStatementAttachment(snapshot.id, fileName, mimeType, req.file.buffer);
-      }
-
       // Record extracted/confirmed capital flows (contributions, withdrawals,
       // distributions) with per-row statement evidence. Statements usually
       // repeat the full flow history, so rows already recorded anywhere in
       // this fund's group (same name + entity across re-import rows) are
       // skipped — never double-counted.
-      let flowsAdded = 0;
-      let flowsSkipped = 0;
+      let capitalFlowCandidates: any[] = [];
+      let capitalFlowTools: typeof import("./pms-capital-flows") | null = null;
       if (typeof req.body?.capitalFlows === "string" && req.body.capitalFlows.trim()) {
-        const { normalizeExtractedCapitalFlows, dedupeCapitalFlows, financialYearOf } =
-          await import("./pms-capital-flows");
+        capitalFlowTools = await import("./pms-capital-flows");
         let rawFlows: unknown = null;
         try { rawFlows = JSON.parse(req.body.capitalFlows); } catch {
           res.status(400).json({ message: "capitalFlows must be valid JSON" }); return;
         }
-        const { flows: candidates } = normalizeExtractedCapitalFlows(rawFlows);
-        if (candidates.length > 0) {
-          const allPortfolios = await storage.getPortfolios(undefined, tenantId);
+        capitalFlowCandidates = capitalFlowTools.normalizeExtractedCapitalFlows(rawFlows).flows;
+      }
+
+      const saved = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        if (purchaseDate && !portfolio.purchaseDate) {
+          await storage.updatePortfolio(portfolio.id, { purchaseDate }, tx);
+        }
+        const snapshot = await storage.createSnapshot({
+          asOfDate,
+          sourceName: "PMS Statement",
+          totalValue: currentValue,
+          portfolioId: portfolio.id,
+          r1m: r1m ?? undefined,
+          r3m: r3m ?? undefined,
+          r1y: r1y ?? undefined,
+          r3y: r3y ?? undefined,
+          r5y: r5y ?? undefined,
+          rSI: rSI ?? undefined,
+        }, tx);
+        await storage.createHoldings([{
+          snapshotId: snapshot.id,
+          entityId: portfolio.entityId || null,
+          companyName: portfolio.name,
+          ticker: null,
+          exchange: null,
+          market: portfolio.market || "India",
+          currency: portfolio.currency || "INR",
+          accountId: null,
+          quantity: 1,
+          lotSize: null,
+          avgCost: invested,
+          allocationPct: null,
+          purchaseValue: invested,
+          marketPrice: currentValue,
+          currentValue,
+          gainValue,
+          gainPct,
+          irr: irrPct,
+          purchaseDate,
+          needsReview: false,
+          rawHoldingText: portfolio.name,
+          rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true },
+        }], tx);
+        if (req.file) {
+          await storage.saveStatementAttachment(
+            snapshot.id,
+            req.file.originalname || `statement-${asOfDate}`,
+            req.file.mimetype || "application/octet-stream",
+            req.file.buffer,
+            tx,
+          );
+        }
+
+        let flowsAdded = 0;
+        let flowsSkipped = 0;
+        if (capitalFlowTools && capitalFlowCandidates.length > 0) {
+          const allPortfolios = await storage.getPortfolios(undefined, tenantId, tx);
           const groupIds = allPortfolios
             .filter((p: any) => p.type === "PMS"
               && p.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
               && (p.entityId || "") === (portfolio.entityId || ""))
             .map((p: any) => p.id);
-          const existing = (await Promise.all(groupIds.map((id: string) => storage.getPmsCashFlows(id)))).flat();
-          const { toInsert, skipped } = dedupeCapitalFlows(candidates, existing);
+          const existing = (await Promise.all(
+            groupIds.map((id: string) => storage.getPmsCashFlows(id, tx)),
+          )).flat();
+          const { toInsert, skipped } = capitalFlowTools.dedupeCapitalFlows(
+            capitalFlowCandidates,
+            existing,
+          );
           const evidence = `[from statement dated ${asOfDate}${req.file?.originalname ? `: ${req.file.originalname}` : ""}]`;
           for (const f of toInsert) {
             await storage.createPmsCashFlow({
@@ -4317,18 +4406,28 @@ export async function registerRoutes(
               date: f.date,
               amount: f.amount,
               type: f.type,
-              financialYear: financialYearOf(f.date),
+              financialYear: capitalFlowTools.financialYearOf(f.date),
               description: (f.description ? `${f.description} ${evidence}` : evidence).slice(0, 400),
-            });
+            }, tx);
           }
           flowsAdded = toInsert.length;
           flowsSkipped = skipped.length;
         }
-      }
+        return { snapshot, flowsAdded, flowsSkipped };
+      });
 
       invalidateScorecardCache(tenantId);
 
-      res.json({ ok: true, snapshotId: snapshot.id, asOfDate, currentValue, invested, irrPct, flowsAdded, flowsSkipped });
+      res.json({
+        ok: true,
+        snapshotId: saved.snapshot.id,
+        asOfDate,
+        currentValue,
+        invested,
+        irrPct,
+        flowsAdded: saved.flowsAdded,
+        flowsSkipped: saved.flowsSkipped,
+      });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to save statement" });
     }
