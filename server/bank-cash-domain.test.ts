@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   bankParseSessionBelongsTo,
+  convertBankCashRowsToInr,
   findExactBankAccountCandidate,
   latestBankBalancesByAccount,
 } from "./bank-cash-domain";
@@ -41,4 +42,17 @@ test("parse sessions are bound to both tenant and user and expire", () => {
   assert.equal(bankParseSessionBelongsTo(session, "tenant-b", "user-a", 1_999), false);
   assert.equal(bankParseSessionBelongsTo(session, "tenant-a", "user-b", 1_999), false);
   assert.equal(bankParseSessionBelongsTo(session, "tenant-a", "user-a", 2_000), false);
+});
+
+test("family summary converts supported bank balances to INR and excludes unknown rates", () => {
+  const result = convertBankCashRowsToInr([
+    { id: "inr", currency: "INR", latestBalance: "100.25" },
+    { id: "usd", currency: "usd", latestBalance: 2 },
+    { id: "unknown", currency: "JPY", latestBalance: 1_000 },
+  ], new Map([["USD", 84]]));
+  assert.deepEqual(result.rows.map((row: any) => [row.id, row.currentValue]), [
+    ["inr", 100.25],
+    ["usd", 168],
+  ]);
+  assert.deepEqual(result.excludedCurrencies, ["JPY"]);
 });

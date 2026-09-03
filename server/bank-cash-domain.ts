@@ -18,6 +18,35 @@ export type BankParseSessionBinding = {
   expiresAt: number;
 };
 
+export type BankCashValueRow = {
+  currency?: string | null;
+  latestBalance?: number | string | null;
+};
+
+export function convertBankCashRowsToInr<T extends BankCashValueRow>(
+  rows: T[],
+  ratesToInr: ReadonlyMap<string, number>,
+): {
+  rows: Array<T & { currentValue: number }>;
+  excludedCurrencies: string[];
+} {
+  const converted: Array<T & { currentValue: number }> = [];
+  const excluded = new Set<string>();
+  for (const row of rows) {
+    if (row.latestBalance === null || row.latestBalance === undefined) continue;
+    const balance = Number(row.latestBalance);
+    if (!Number.isFinite(balance)) continue;
+    const currency = String(row.currency || "INR").trim().toUpperCase();
+    const rate = currency === "INR" ? 1 : ratesToInr.get(currency);
+    if (!rate || !Number.isFinite(rate) || rate <= 0) {
+      excluded.add(currency);
+      continue;
+    }
+    converted.push({ ...row, currentValue: balance * rate });
+  }
+  return { rows: converted, excludedCurrencies: Array.from(excluded).sort() };
+}
+
 function normalizedIdentifier(value: string | null | undefined): string | null {
   const normalized = value?.trim();
   return normalized ? normalized : null;

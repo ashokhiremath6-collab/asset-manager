@@ -45,6 +45,7 @@ import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { parseBankStatement, type BankStatementExtracted } from "./bank-statement-parser";
 import {
   bankParseSessionBelongsTo,
+  convertBankCashRowsToInr,
   findExactBankAccountCandidate,
   latestBankBalancesByAccount,
 } from "./bank-cash-domain";
@@ -18044,7 +18045,7 @@ Respond with ONLY valid JSON:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
 
       const [groups, members, allPortfolios, allEntities, rawDfs, rawFiItems, rawPrivInv, rawPeFs,
-              rawPromoterHoldings, rawIiflHoldings, rawCashHoldings, rawStfHoldings, rawRealEstate, insurancePolicies] = await Promise.all([
+              rawPromoterHoldings, rawIiflHoldings, bankCashRows, rawStfHoldings, rawRealEstate, insurancePolicies] = await Promise.all([
         storage.getFamilyGroups(tenantId),
         storage.getFamilyGroupMembers(tenantId),
         storage.getPortfolios(undefined, tenantId),
@@ -18055,23 +18056,43 @@ Respond with ONLY valid JSON:
         storage.getPrivateEquityFunds(undefined, tenantId),
         storage.getEquityLineHoldings("PROMOTER", undefined, tenantId),
         storage.getEquityLineHoldings("IIFL", undefined, tenantId),
-        storage.getEquityLineHoldings("CASH", undefined, tenantId),
+        withBankCashTenantDbContext(getUserId(req), tenantId,
+          (tx) => bankAccountSummaries(tenantId, true, tx)),
         storage.getEquityLineHoldings("STF", undefined, tenantId),
         storage.getRealEstateProperties(undefined, tenantId),
         storage.getInsurancePolicies(undefined, tenantId),
       ]);
       const [dfs, fiItems, privInv, peFs, promoterHoldings, iiflHoldings,
-        cashHoldings, stfHoldings, realEstate] = await Promise.all([
+        stfHoldings, realEstate] = await Promise.all([
         overlayHoldingRead(req, tenantId, "debt_fund", rawDfs),
         overlayHoldingRead(req, tenantId, "fixed_income", rawFiItems),
         overlayHoldingRead(req, tenantId, "private_investment", rawPrivInv),
         overlayHoldingRead(req, tenantId, "private_equity", rawPeFs),
         overlayHoldingRead(req, tenantId, "equity_line", rawPromoterHoldings),
         overlayHoldingRead(req, tenantId, "equity_line", rawIiflHoldings),
-        overlayHoldingRead(req, tenantId, "equity_line", rawCashHoldings),
         overlayHoldingRead(req, tenantId, "equity_line", rawStfHoldings),
         overlayHoldingRead(req, tenantId, "real_estate", rawRealEstate),
       ]);
+      // Family Summary uses the same canonical latest-account projection as the
+      // Bank & Cash page. Converted legacy CASH rows are already excluded by
+      // bankAccountSummaries; genuinely unconverted rows remain visible there
+      // and here until reviewed.
+      const bankCashCurrencies = Array.from(new Set(
+        bankCashRows
+          .map((row: any) => String(row.currency || "INR").trim().toUpperCase())
+          .filter((currency: string) => currency !== "INR"),
+      ));
+      const bankCashRates = new Map<string, number>();
+      await Promise.all(bankCashCurrencies.map(async (currency) => {
+        const rate = await getExchangeRate(currency, "INR");
+        // getExchangeRate returns 1 only as the final fallback for an unknown
+        // pair. Treat that as unavailable rather than relabelling native money.
+        if (Number.isFinite(rate) && rate > 0 && rate !== 1) bankCashRates.set(currency, rate);
+      }));
+      const {
+        rows: cashHoldings,
+        excludedCurrencies: excludedBankCashCurrencies,
+      } = convertBankCashRowsToInr(bankCashRows, bankCashRates);
 
       // entityId → entity name lookup
       const entityNameMap = new Map<string, string>();
@@ -18633,13 +18654,17 @@ Respond with ONLY valid JSON:
             return { irr: null, value: cv };
           })));
 
-        // Promoter / IIFL / Bank Cash / STF — equity_line_holdings, entityName text
+        // Promoter / IIFL / STF are equity-line rows. Bank Cash comes from the
+        // canonical account register with entityId, with name fallback only for
+        // genuinely unconverted legacy rows.
         const lineIrr = (rows: any[]) => weightedIrr(rows.map((h) => ({ irr: h.irrPct, value: h.currentValue })));
         distribute(promoterHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
           "PROMOTER", "Promoter Investments", "Promoter Investments", lineIrr);
         distribute(iiflHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
           "IIFL", "IIFL", "IIFL", lineIrr);
-        distribute(cashHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
+        distribute(cashHoldings, (h: any) => h.entityId
+          ? resolveGroupForEntity(h.entityId, ashokFallbackId)
+          : resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
           "BANK_CASH", "Bank & Cash", "Bank & Cash", () => null);
         distribute(stfHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
           "SHORT_TERM_FUNDS", "Short Term Funds", "Short Term Funds", lineIrr);
@@ -18704,6 +18729,9 @@ Respond with ONLY valid JSON:
           latestMarketPriceAt: latestValuationDate(marketPricedRows.map((p) => p.priceDate)),
           refreshPending: false,
         },
+        bankCashCurrencyWarning: excludedBankCashCurrencies.length
+          ? `Bank balances in ${excludedBankCashCurrencies.join(", ")} were excluded because no INR conversion rate was available.`
+          : null,
       });
     } catch (e: any) { console.error("[family-summary]", e); res.status(500).json({ error: e.message }); }
   });

@@ -61,6 +61,7 @@ interface FamilySummaryData {
   consolidated: GroupSummary | null;
   unassigned?: UnassignedRow[];
   priceFreshness?: PriceFreshness;
+  bankCashCurrencyWarning?: string | null;
 }
 
 interface FamilyGroupMember { id: string; groupId: string; entityName: string }
@@ -660,6 +661,12 @@ export default function FamilySummary() {
 
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
         <PriceFreshnessNotice freshness={data?.priceFreshness} />
+        {data?.bankCashCurrencyWarning && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <span>{data.bankCashCurrencyWarning}</span>
+          </div>
+        )}
 
         {/* Unassigned portfolios — not included in Family Summary totals */}
         {unassigned.length > 0 && (
