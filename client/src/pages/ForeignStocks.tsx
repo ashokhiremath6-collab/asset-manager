@@ -488,9 +488,16 @@ export default function ForeignStocks() {
                             <p className="font-medium">Reconciliation: {g.reconciliation.status === "RECONCILED" ? "reconciled" : g.reconciliation.status === "MISMATCH" ? "mismatch" : "opening evidence unavailable"}</p>
                             {g.reconciliation.exceptions?.map((message: string) => <p key={message}>{message}</p>)}
                             {g.reconciliation.status === "UNAVAILABLE" && <label className="mt-1 flex items-start gap-2" onClick={(event) => event.stopPropagation()}>
-                              <Checkbox checked={wealthUnavailableAcknowledgments.has(g.reconciliation.key)} onCheckedChange={() => setWealthUnavailableAcknowledgments(current => {
+                              <Checkbox checked={wealthUnavailableAcknowledgments.has(g.reconciliation.key)} onCheckedChange={(accepted) => setWealthUnavailableAcknowledgments(current => {
                                 const next = new Set(current);
-                                if (next.has(g.reconciliation.key)) next.delete(g.reconciliation.key); else next.add(g.reconciliation.key);
+                                const statementKeys = wealthParsed.groups
+                                  .filter((group: any) =>
+                                    wealthSelected.has(group.groupKey || group.subcategory) &&
+                                    group.reconciliation?.status === "UNAVAILABLE")
+                                  .map((group: any) => group.reconciliation.key);
+                                statementKeys.forEach((key: string) => {
+                                  if (accepted) next.add(key); else next.delete(key);
+                                });
                                 return next;
                               })} />
                               <span>I understand this saves reviewed history-only evidence and does not claim reconciliation passed.</span>
@@ -502,7 +509,16 @@ export default function ForeignStocks() {
                              <Select
                                value={wealthEntitySelections[groupKey] || ""}
                                 onValueChange={(entityId) => {
-                                  setWealthEntitySelections((current) => ({ ...current, [groupKey]: entityId }));
+                                  setWealthEntitySelections((current) => {
+                                    const next = { ...current, [groupKey]: entityId };
+                                    wealthParsed.groups.forEach((group: any) => {
+                                      const candidateKey = group.groupKey || group.subcategory;
+                                      if (wealthSelected.has(candidateKey) && group.entityResolution?.needsReview) {
+                                        next[candidateKey] = entityId;
+                                      }
+                                    });
+                                    return next;
+                                  });
                                   setWealthReconciliationChecked(false);
                                   setWealthUnavailableAcknowledgments(new Set());
                                 }}
