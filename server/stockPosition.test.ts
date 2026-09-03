@@ -68,23 +68,50 @@ test("stock history rejects another portfolio, family entity, or similarly named
 test("batch draft validation requires a dated positive quantity and price", () => {
   assert.deepEqual(
     validateStockTradeDraft({
+      action: "BUY",
       tradeDate: "2026-09-02",
       quantity: "1000",
       price: "24.90",
+      amount: "",
     }, "2026-09-02"),
     [],
   );
   assert.deepEqual(
     validateStockTradeDraft({
+      action: "SELL",
       tradeDate: "2026-09-03",
       quantity: "0",
       price: "",
+      amount: "",
     }, "2026-09-02"),
     [
       "Enter a quantity greater than zero.",
       "Enter a price greater than zero.",
       "Use a valid trade date that is not in the future.",
     ],
+  );
+});
+
+test("stock history accepts a positive dividend payout without quantity or price", () => {
+  assert.deepEqual(
+    validateStockTradeDraft({
+      action: "DIVIDEND",
+      tradeDate: "2026-09-02",
+      quantity: "",
+      price: "",
+      amount: "12500.50",
+    }, "2026-09-03"),
+    [],
+  );
+  assert.deepEqual(
+    validateStockTradeDraft({
+      action: "DIVIDEND",
+      tradeDate: "2026-09-02",
+      quantity: "",
+      price: "",
+      amount: "0",
+    }, "2026-09-03"),
+    ["Enter a dividend payout greater than zero."],
   );
 });
 

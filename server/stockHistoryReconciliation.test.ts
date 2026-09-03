@@ -24,6 +24,16 @@ test("full stock history reconciles only when buys less sells equal current unit
   assert.equal(incomplete.difference, -63_800);
 });
 
+test("dividend payouts do not change unit reconciliation", () => {
+  const result = reconcileStockHistory([
+    { action: "BUY", quantity: 100 },
+    { action: "DIVIDEND", quantity: 0 },
+    { action: "SELL", quantity: 40 },
+  ], 60);
+  assert.equal(result.reconciled, true);
+  assert.equal(result.netQuantity, 60);
+});
+
 test("confirmation rejects a stale or incomplete active-ledger version", () => {
   assert.equal(sameStockHistoryVersion(["a", "b"], ["b", "a"]), true);
   assert.equal(sameStockHistoryVersion(["a"], ["a", "b"]), false);

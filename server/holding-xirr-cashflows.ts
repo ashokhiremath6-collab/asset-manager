@@ -89,7 +89,7 @@ export function buildHoldingLedgerCashFlows(opts: {
     !trade.reversalOfTransactionId &&
     (!trade.id || !supersededIds.has(trade.id)));
   const candidates = activeTransactions
-    .filter((trade) => trade.action === "BUY" || trade.action === "SELL")
+    .filter((trade) => trade.action === "BUY" || trade.action === "SELL" || trade.action === "DIVIDEND")
     .filter((trade) => matchesHolding(trade, opts.holding, opts.portfolioId, opts.allowIdentityMatch))
     .sort((a, b) => {
       if (a.entryMode === b.entryMode) return 0;
@@ -115,10 +115,8 @@ export function buildHoldingLedgerCashFlows(opts: {
     if (
       !row.tradeDate ||
       !/^\d{4}-\d{2}-\d{2}$/.test(row.tradeDate) ||
-      !Number.isFinite(quantity) ||
-      quantity <= 0 ||
       !Number.isFinite(rawAmount) ||
-      rawAmount === 0
+      rawAmount <= 0
     ) {
       return null;
     }
@@ -130,6 +128,11 @@ export function buildHoldingLedgerCashFlows(opts: {
       date.getUTCMonth() !== month - 1 ||
       date.getUTCDate() !== day
     ) return null;
+    if (row.action === "DIVIDEND") {
+      cashFlows.push({ date, amount: Math.abs(rawAmount) });
+      continue;
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0) return null;
     const isBuy = row.action === "BUY";
     netQuantity += isBuy ? quantity : -quantity;
     cashFlows.push({ date, amount: isBuy ? -Math.abs(rawAmount) : Math.abs(rawAmount) });

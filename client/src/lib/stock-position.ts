@@ -17,9 +17,11 @@ export type StockTradeIdentity = {
 };
 
 export type StockTradeDraft = {
+  action: "BUY" | "SELL" | "DIVIDEND";
   tradeDate: string;
   quantity: string;
   price: string;
+  amount: string;
 };
 
 const normalize = (value?: string | null) =>
@@ -48,11 +50,17 @@ export function stockTradeMatchesPosition(
 
 export function validateStockTradeDraft(draft: StockTradeDraft, todayIso: string): string[] {
   const errors: string[] = [];
-  if (!Number.isFinite(Number(draft.quantity)) || Number(draft.quantity) <= 0) {
-    errors.push("Enter a quantity greater than zero.");
-  }
-  if (!Number.isFinite(Number(draft.price)) || Number(draft.price) <= 0) {
-    errors.push("Enter a price greater than zero.");
+  if (draft.action === "DIVIDEND") {
+    if (!Number.isFinite(Number(draft.amount)) || Number(draft.amount) <= 0) {
+      errors.push("Enter a dividend payout greater than zero.");
+    }
+  } else {
+    if (!Number.isFinite(Number(draft.quantity)) || Number(draft.quantity) <= 0) {
+      errors.push("Enter a quantity greater than zero.");
+    }
+    if (!Number.isFinite(Number(draft.price)) || Number(draft.price) <= 0) {
+      errors.push("Enter a price greater than zero.");
+    }
   }
   const date = assetDateToIso(draft.tradeDate);
   if (!date || date > todayIso) {

@@ -293,7 +293,7 @@ export const api = {
     snapshotId: string,
     holdingId: string,
     expectedActiveTransactionIds: string[],
-    transactions: Array<Pick<ManualTransactionInput, "action" | "quantity" | "price" | "tradeDate" | "notes"> & { sourceId?: string }>,
+    transactions: Array<Pick<ManualTransactionInput, "action" | "quantity" | "price" | "amount" | "tradeDate" | "notes"> & { sourceId?: string }>,
   ) =>
     fetchAPI(
       `/portfolios/${encodeURIComponent(portfolioId)}/snapshots/${encodeURIComponent(snapshotId)}/holdings/${encodeURIComponent(holdingId)}/history-reconstruction/confirm`,

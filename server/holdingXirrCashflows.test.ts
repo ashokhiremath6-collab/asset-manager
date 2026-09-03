@@ -24,6 +24,32 @@ test("ledger cash flows require quantity coverage through the current holding", 
   assert.deepEqual(flows?.map((flow) => flow.amount), [-1000, 600]);
 });
 
+test("dividend payouts are positive XIRR cash flows without changing unit coverage", () => {
+  const flows = buildHoldingLedgerCashFlows({
+    holding,
+    portfolioId: "portfolio-1",
+    allowIdentityMatch: true,
+    transactions: [
+      { portfolioId: "portfolio-1", entityId: "entity-1", isin: holding.isin, action: "BUY", quantity: 60, amount: 600, tradeDate: "2024-01-01" },
+      { portfolioId: "portfolio-1", entityId: "entity-1", isin: holding.isin, action: "DIVIDEND", quantity: 0, amount: 75, tradeDate: "2024-07-01" },
+    ],
+  });
+  assert.deepEqual(flows?.map(flow => flow.amount), [-600, 75]);
+});
+
+test("invalid dividend payouts make reconstructed XIRR unavailable", () => {
+  const flows = buildHoldingLedgerCashFlows({
+    holding,
+    portfolioId: "portfolio-1",
+    allowIdentityMatch: true,
+    transactions: [
+      { portfolioId: "portfolio-1", entityId: "entity-1", isin: holding.isin, action: "BUY", quantity: 60, amount: 600, tradeDate: "2024-01-01" },
+      { portfolioId: "portfolio-1", entityId: "entity-1", isin: holding.isin, action: "DIVIDEND", quantity: 0, amount: 0, tradeDate: "2024-07-01" },
+    ],
+  });
+  assert.equal(flows, null);
+});
+
 test("incomplete ledger coverage is rejected instead of manufacturing XIRR", () => {
   const flows = buildHoldingLedgerCashFlows({
     holding,

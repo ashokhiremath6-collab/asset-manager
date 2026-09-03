@@ -1,5 +1,5 @@
 export type StockHistoryQuantityRow = {
-  action: "BUY" | "SELL";
+  action: "BUY" | "SELL" | "DIVIDEND";
   quantity: number | string;
 };
 
@@ -10,6 +10,7 @@ export function reconcileStockHistory(
   const netQuantity = rows.reduce((sum, row) => {
     const quantity = Number(row.quantity);
     if (!Number.isFinite(quantity)) return sum;
+    if (row.action === "DIVIDEND") return sum;
     return sum + (row.action === "BUY" ? quantity : -quantity);
   }, 0);
   const difference = netQuantity - currentQuantity;

@@ -5959,8 +5959,8 @@ export async function registerRoutes(
 
     const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     const normalized: Array<{
-      sourceId: string | null; action: "BUY" | "SELL"; quantity: number;
-      price: number; amount: number; tradeDate: string; notes: string | null;
+      sourceId: string | null; action: "BUY" | "SELL" | "DIVIDEND"; quantity: number;
+      price: number | null; amount: number; tradeDate: string; notes: string | null;
     }> = [];
     const submittedSourceIds = new Set<string>();
     for (let index = 0; index < rows.length; index++) {
@@ -5968,6 +5968,7 @@ export async function registerRoutes(
       const action = normalizeFundTransactionAction(input?.action);
       const quantity = Number(input?.quantity);
       const price = Number(input?.price);
+      const amount = Number(input?.amount);
       const tradeDate = input?.tradeDate;
       const sourceId = typeof input?.sourceId === "string" && input.sourceId ? input.sourceId : null;
       if (sourceId && submittedSourceIds.has(sourceId)) {
@@ -5975,16 +5976,20 @@ export async function registerRoutes(
         return;
       }
       if (sourceId) submittedSourceIds.add(sourceId);
-      if (action !== "BUY" && action !== "SELL") {
-        res.status(400).json({ message: `transactions[${index}]: action must be BUY or SELL`, row: index });
+      if (action !== "BUY" && action !== "SELL" && action !== "DIVIDEND") {
+        res.status(400).json({ message: `transactions[${index}]: action must be BUY, SELL, or DIVIDEND`, row: index });
         return;
       }
-      if (!Number.isFinite(quantity) || quantity <= 0) {
+      if (action !== "DIVIDEND" && (!Number.isFinite(quantity) || quantity <= 0)) {
         res.status(400).json({ message: `transactions[${index}]: quantity must be a positive number`, row: index });
         return;
       }
-      if (!Number.isFinite(price) || price <= 0) {
+      if (action !== "DIVIDEND" && (!Number.isFinite(price) || price <= 0)) {
         res.status(400).json({ message: `transactions[${index}]: price must be a positive number`, row: index });
+        return;
+      }
+      if (action === "DIVIDEND" && (!Number.isFinite(amount) || amount <= 0)) {
+        res.status(400).json({ message: `transactions[${index}]: dividend amount must be a positive number`, row: index });
         return;
       }
       if (typeof tradeDate !== "string" || !isValidIso(tradeDate) || tradeDate > todayIsoIst) {
@@ -5992,7 +5997,11 @@ export async function registerRoutes(
         return;
       }
       normalized.push({
-        sourceId, action, quantity, price, amount: quantity * price, tradeDate,
+        sourceId, action,
+        quantity: action === "DIVIDEND" ? 0 : quantity,
+        price: action === "DIVIDEND" ? null : price,
+        amount: action === "DIVIDEND" ? amount : quantity * price,
+        tradeDate,
         notes: typeof input.notes === "string" ? input.notes.trim() || null : null,
       });
     }
@@ -6025,7 +6034,7 @@ export async function registerRoutes(
         const active = all.filter((trade: any) =>
           !trade.reversalOfTransactionId &&
           !supersededIds.has(trade.id) &&
-          (trade.action === "BUY" || trade.action === "SELL") &&
+          (trade.action === "BUY" || trade.action === "SELL" || trade.action === "DIVIDEND") &&
           matchesPosition(trade));
         const actualIds = active.map((trade: any) => trade.id).sort();
         const expectedSorted = Array.from(new Set(expectedIds)).sort();
