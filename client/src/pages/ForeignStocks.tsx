@@ -423,6 +423,11 @@ export default function ForeignStocks() {
               <div className="bg-muted/40 rounded-md px-3 py-2 text-xs text-muted-foreground">
                 <span className="font-medium text-foreground">Report: </span>{wealthParsed.reportTitle}
                 {wealthParsed.reportDate && <span className="ml-2">· {formatAssetDate(wealthParsed.reportDate)}</span>}
+                {wealthParsed.reportingTotal != null && (
+                  <span className="ml-2 font-medium text-foreground">
+                    · Statement total {wealthParsed.reportingCurrency || "SGD"} {Number(wealthParsed.reportingTotal).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                )}
               </div>
                <p className="text-sm text-muted-foreground">Select classified sections to import. Each remains under LRS as a separate portfolio.</p>
               {wealthParsed.errors?.length > 0 && (
@@ -434,7 +439,9 @@ export default function ForeignStocks() {
                 {wealthParsed.groups.map((g: any) => {
                   const groupKey = g.groupKey || g.subcategory;
                   const checked = wealthSelected.has(groupKey);
-                   const nativeTotals = g.nativeTotals || g.holdings.reduce((totals: Record<string, number>, h: any) => {
+                   const nativeTotals = g.reportingTotal != null
+                     ? { [g.reportingCurrency || wealthParsed.reportingCurrency || "SGD"]: g.reportingTotal }
+                     : g.nativeTotals || g.holdings.reduce((totals: Record<string, number>, h: any) => {
                      const currency = h.currency || g.currency || "INR";
                      totals[currency] = (totals[currency] || 0) + (h.currentValue || 0);
                      return totals;

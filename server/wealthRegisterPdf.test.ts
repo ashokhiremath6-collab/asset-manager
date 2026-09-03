@@ -1,12 +1,63 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyDbsStatementReportingTotals,
   dbsExtractedCashBalancesMatch,
   extractDbsInvestmentSections,
   normalizeWealthRegisterPdfExtraction,
   extractDbsPortfolioDetailsText,
   supportedWealthRegisterPdfKind,
 } from "./wealth-register-pdf-parser";
+
+test("uses printed SGD section totals instead of summing mixed native currencies", () => {
+  const parsed = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "DBS Investment Statement",
+    reportDate: "2026-07-31",
+    groups: [
+      { section: "Cash", classification: "Cash", subcategory: "Cash", currency: "SGD", holdings: [{ companyName: "Cash", currency: "USD", currentValue: 10446.18 }] },
+      { section: "Equity", classification: "Equity", subcategory: "Equity", currency: "SGD", holdings: [{ companyName: "Apple", currency: "USD", currentValue: 92673 }] },
+      { section: "Fixed Income", classification: "Fixed Income", subcategory: "Fixed Income", currency: "SGD", holdings: [{ companyName: "Bond", currency: "USD", currentValue: 201514 }] },
+      { section: "Fund", classification: "Mutual Fund", subcategory: "Mutual Fund", currency: "SGD", holdings: [{ companyName: "Technology Fund", currency: "USD", currentValue: 18064.67 }] },
+      { section: "Fund", classification: "Alternatives Fund", subcategory: "Alternatives Fund", currency: "SGD", holdings: [{ companyName: "Gold Fund", currency: "USD", currentValue: 52935.03 }] },
+    ],
+  }, "dbs-investment-statement");
+  assert.ok(parsed);
+  const withTotals = applyDbsStatementReportingTotals(parsed, [
+    "Investment Statement SGD equivalent",
+    "Cash and Cash Investments 18,251.67",
+    "Equity 1,358,851.63",
+    "Fixed Income 258,962.43",
+    "Fund 171,674.02",
+    "Total Asset 1,807,739.75",
+    "Total Investment 1,807,739.75",
+  ].join("\n"), [
+    "Total Cash and Cash Investments 18,251.67 1.01",
+    "Total Fund 171,674.02 9.50",
+    "Mutual Fund 73,279.87 4.05",
+    "Alternatives Fund 98,394.15 5.44",
+  ].join("\n"));
+  assert.equal(withTotals.reportingCurrency, "SGD");
+  assert.equal(withTotals.reportingTotal, 1807739.75);
+  assert.deepEqual(withTotals.groups.map(group => group.reportingTotal), [
+    18251.67, 1358851.63, 258962.43, 73279.87, 98394.15,
+  ]);
+});
+
+test("blocks staging when printed DBS section subtotals do not cover Total Asset", () => {
+  const parsed = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "DBS Investment Statement",
+    groups: [{
+      section: "Equity", classification: "Equity", subcategory: "Equity",
+      holdings: [{ companyName: "Apple", currency: "USD", currentValue: 100 }],
+    }],
+  }, "dbs-investment-statement");
+  assert.ok(parsed);
+  assert.throws(() => applyDbsStatementReportingTotals(
+    parsed,
+    "Investment Statement SGD equivalent\nEquity 100.00\nTotal Asset 120.00\nTotal Investment 120.00",
+    "Your Total Equity",
+  ), /do not match Total Asset/i);
+});
 
 test("normalizes detailed LRS PDF extraction into the existing preview shape", () => {
   const parsed = normalizeWealthRegisterPdfExtraction({

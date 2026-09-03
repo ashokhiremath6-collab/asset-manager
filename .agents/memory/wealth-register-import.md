@@ -44,3 +44,9 @@ DBS rows preserve physical evidence while treating linked legs as one economic e
 **Why:** editing/counting both legs doubles quantity or cash; discarding the cash leg loses the authoritative settlement and audit trail.
 
 **How to apply:** reconcile cash across all selected classifications, persist each row once under its derived classification, carry linked-event identity through corrections, and deduplicate only within the source statement.
+
+DBS preview totals must use the statement's printed SGD-equivalent subtotals; never add mixed native USD/SGD/EUR/AUD/CAD amounts and label the result SGD. The section subtotals must sum to printed Total Asset before staging.
+
+**Why:** native values are intentionally retained for correct per-holding INR conversion, but their raw sum has no financial meaning and can materially understate the portfolio.
+
+**How to apply:** show printed reference-currency totals in preview, retain native values separately for persistence/audit, and block staging when classified subtotals do not cover the printed grand total.

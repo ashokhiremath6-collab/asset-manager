@@ -39,6 +39,9 @@ export interface WealthGroup {
   classification?: string;
   destinationModule?: "LRS";
   nativeTotals?: Record<string, number>;
+  /** Printed statement subtotal in the DBS reference currency. */
+  reportingTotal?: number;
+  reportingCurrency?: string;
   entityResolution?: {
     extractedName: string;
     entityId: string | null;
@@ -95,6 +98,9 @@ export interface WealthRegisterResult {
   errors: string[];
   sourceKind?: "wealth-register" | "dbs-investment-statement";
   transactionEvents?: WealthTransactionEvent[];
+  /** Printed DBS Investment Statement total, not a sum of mixed native currencies. */
+  reportingTotal?: number;
+  reportingCurrency?: string;
 }
 
 const TOP_LEVEL_SECTIONS = new Set([

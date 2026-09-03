@@ -500,6 +500,88 @@ export function normalizeWealthRegisterPdfExtraction(
   };
 }
 
+function parsePrintedAmount(line: string): number | null {
+  const match = line.match(/-?\d[\d,]*\.\d{2}/);
+  if (!match) return null;
+  const value = Number(match[0].replace(/,/g, ""));
+  return Number.isFinite(value) ? value : null;
+}
+
+function printedTotalForLabel(lines: string[], label: string): number | null {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const matcher = new RegExp(`^${escaped}\\s+`, "i");
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!matcher.test(trimmed)) continue;
+    const value = parsePrintedAmount(trimmed.slice(label.length));
+    if (value !== null) return value;
+  }
+  return null;
+}
+
+export function applyDbsStatementReportingTotals(
+  result: WealthRegisterResult,
+  rawText: string,
+  portfolioDetailsText: string,
+): WealthRegisterResult {
+  const rawLines = rawText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const summaryStart = rawLines.findIndex(line => /^Investment Statement\s+[A-Z]{3}\s+equivalent$/i.test(line));
+  if (summaryStart < 0) {
+    throw new Error("The DBS Investment Statement SGD summary could not be found. Nothing was staged.");
+  }
+  const summaryEndOffset = rawLines.slice(summaryStart + 1).findIndex(line => /^Total Investment\b/i.test(line));
+  const summaryLines = rawLines.slice(
+    summaryStart + 1,
+    summaryEndOffset < 0 ? rawLines.length : summaryStart + 1 + summaryEndOffset + 1,
+  );
+  const reportingCurrency = rawLines[summaryStart].match(/^Investment Statement\s+([A-Z]{3})\s+equivalent$/i)?.[1]?.toUpperCase() || "SGD";
+  const grandTotal = printedTotalForLabel(summaryLines, "Total Asset");
+  if (grandTotal === null) {
+    throw new Error("The DBS Investment Statement total could not be read. Nothing was staged.");
+  }
+
+  const topLevelTotals = new Map<string, number>();
+  for (const label of ["Cash and Cash Investments", "Equity", "Fixed Income", "Fund"]) {
+    const amount = printedTotalForLabel(summaryLines, label);
+    if (amount !== null) topLevelTotals.set(label.toLowerCase(), amount);
+  }
+  const detailLines = portfolioDetailsText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const detailedTotals = new Map<string, number>();
+  for (const line of detailLines) {
+    const amount = parsePrintedAmount(line);
+    if (amount === null) continue;
+    const label = line.slice(0, line.search(/-?\d[\d,]*\.\d{2}/)).trim().replace(/^Total\s+/i, "");
+    if (label) detailedTotals.set(label.toLowerCase(), amount);
+  }
+
+  let coveredTotal = 0;
+  const groups = result.groups.map(group => {
+    const classification = String(group.classification || group.subcategory).trim();
+    const normalized = classification.toLowerCase();
+    let reportingTotal = detailedTotals.get(normalized) ?? null;
+    if (/\bcash\b/i.test(classification)) {
+      reportingTotal = topLevelTotals.get("cash and cash investments") ?? reportingTotal;
+    } else if (normalized === "equity") {
+      reportingTotal = topLevelTotals.get("equity") ?? reportingTotal;
+    } else if (normalized === "fixed income") {
+      reportingTotal = topLevelTotals.get("fixed income") ?? reportingTotal;
+    } else if (normalized === "fund") {
+      reportingTotal = topLevelTotals.get("fund") ?? reportingTotal;
+    }
+    if (reportingTotal === null) {
+      throw new Error(`The printed SGD subtotal for ${classification} could not be read. Nothing was staged.`);
+    }
+    coveredTotal += reportingTotal;
+    return { ...group, reportingTotal, reportingCurrency };
+  });
+  if (Math.abs(coveredTotal - grandTotal) > 0.05) {
+    throw new Error(
+      `The DBS section totals (${reportingCurrency} ${coveredTotal.toFixed(2)}) do not match Total Asset (${reportingCurrency} ${grandTotal.toFixed(2)}). Nothing was staged.`,
+    );
+  }
+  return { ...result, groups, reportingTotal: grandTotal, reportingCurrency };
+}
+
 export function supportedWealthRegisterPdfKind(
   rawText: string,
 ): "wealth-register" | "dbs-investment-statement" | null {
@@ -598,5 +680,9 @@ export async function tryParseWealthRegisterPdf(
     }
     holdingsJson.transactions = transactions;
   }
-  return normalizeWealthRegisterPdfExtraction(holdingsJson, reportKind);
+  const normalized = normalizeWealthRegisterPdfExtraction(holdingsJson, reportKind);
+  if (!normalized) return null;
+  return reportKind === "dbs-investment-statement" && sections
+    ? applyDbsStatementReportingTotals(normalized, rawText, sections.portfolioDetails)
+    : normalized;
 }
