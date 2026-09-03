@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeWealthRegisterPdfExtraction } from "./wealth-register-pdf-parser";
+import {
+  normalizeWealthRegisterPdfExtraction,
+  supportedWealthRegisterPdfKind,
+} from "./wealth-register-pdf-parser";
 
 test("normalizes detailed LRS PDF extraction into the existing preview shape", () => {
   const parsed = normalizeWealthRegisterPdfExtraction({
@@ -74,4 +77,46 @@ test("excludes known non-equity sections and all total rows from PDF extraction"
   assert.ok(parsed);
   assert.equal(parsed.groups.length, 1);
   assert.deepEqual(parsed.groups[0].holdings.map((holding) => holding.companyName), ["Microsoft"]);
+});
+
+test("recognizes DBS Investment Statements with detailed equity holdings", () => {
+  const statement = `
+    DBS Bank Ltd
+    Your Consolidated Statement Overview
+    Investment Statement
+    Portfolio Details
+    Your Total Equity
+    Statement as of: 31-MAR-2026
+  `;
+  assert.equal(supportedWealthRegisterPdfKind(statement), "dbs-investment-statement");
+  assert.equal(supportedWealthRegisterPdfKind("DBS Bank Ltd Deposit Statement"), null);
+});
+
+test("normalizes a DBS Investment Statement equity group as LRS", () => {
+  const parsed = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "DBS Investment Statement",
+    reportDate: "2026-03-31",
+    groups: [{
+      section: "lrs",
+      subcategory: "DBS Singapore Equity",
+      currency: "USD",
+      holdings: [{
+        companyName: "Example Semiconductor Corp",
+        entityName: "Example Investor",
+        accountId: "PORTFOLIO-001",
+        currency: "USD",
+        quantity: 317,
+        avgCost: 154.2095,
+        marketPrice: 203.43,
+        purchaseValue: 48884.4,
+        currentValue: 64487.31,
+        gainValue: 15602.91,
+        valuationDate: "2026-03-31",
+      }],
+    }],
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.groups[0].assetType, "FOREIGN_STOCKS");
+  assert.equal(parsed.groups[0].holdings[0].currentValue, 64487.31);
+  assert.equal(parsed.groups[0].holdings[0].accountId, "PORTFOLIO-001");
 });

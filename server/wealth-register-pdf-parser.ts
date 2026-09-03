@@ -21,7 +21,11 @@ type ExtractedGroup = {
   holdings?: unknown;
 };
 
-const PROMPT = `Extract this DBS Wealth Register Report into JSON.
+const PROMPT = `Extract this supported DBS investment holdings report into JSON.
+
+The input is either:
+- a DBS Wealth Register Report, or
+- a DBS Consolidated/Investment Statement containing a "Portfolio Details" section and a "Your Total Equity" table.
 
 Return only valid JSON with this shape:
 {
@@ -59,7 +63,10 @@ Rules:
 4. Numbers must be plain numbers, not formatted strings. Use null when absent.
 5. Skip subtotal and total rows when detailed holdings exist.
 6. If LRS is collapsed and only its aggregate value is available, return one lrs group containing one holding named "LRS Summary", quantity 1, currency INR, and the aggregate purchase/current/gain values. Do not add this summary when detailed LRS holdings exist.
-7. Never invent missing holdings or values.`;
+7. For a DBS Consolidated/Investment Statement, extract every detailed position under "Your Total Equity" into one group with section "lrs" and subcategory "DBS Singapore Equity". This includes ordinary shares, equity-linked notes, and participation certificates, but not the table's total rows.
+8. For that statement format, use each row's native currency values: Cost Value as purchaseValue, Market Value as currentValue, Cost Price as avgCost, Market Price as marketPrice, and Unrealized P/L as gainValue. Do not use the SGD-equivalent "Value in SGD" as currentValue.
+9. For that statement format, use the customer name as entityName and the Portfolio Number as accountId.
+10. Never invent missing holdings or values.`;
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
@@ -180,6 +187,19 @@ export function normalizeWealthRegisterPdfExtraction(
   };
 }
 
+export function supportedWealthRegisterPdfKind(
+  rawText: string,
+): "wealth-register" | "dbs-investment-statement" | null {
+  if (/wealth\s+register\s+report/i.test(rawText)) return "wealth-register";
+  const isDbsStatement =
+    /\bDBS\s+Bank\s+Ltd\b/i.test(rawText) &&
+    /\b(?:Consolidated\s+Statement\s+Overview|Investment\s+Statement)\b/i.test(rawText) &&
+    /\bPortfolio\s+Details\b/i.test(rawText) &&
+    /\bYour\s+Total\s+Equity\b/i.test(rawText) &&
+    /\bStatement\s+as\s+of\b/i.test(rawText);
+  return isDbsStatement ? "dbs-investment-statement" : null;
+}
+
 export async function tryParseWealthRegisterPdf(
   buffer: Buffer,
 ): Promise<WealthRegisterResult | null> {
@@ -190,12 +210,13 @@ export async function tryParseWealthRegisterPdf(
   } finally {
     await parser.destroy();
   }
-  if (!/wealth\s+register\s+report/i.test(rawText)) return null;
+  const reportKind = supportedWealthRegisterPdfKind(rawText);
+  if (!reportKind) return null;
   const response = await openai.chat.completions.create({
     model: "gpt-5",
     messages: [
       { role: "system", content: PROMPT },
-      { role: "user", content: rawText.slice(0, 100_000) },
+      { role: "user", content: `Detected report kind: ${reportKind}\n\n${rawText.slice(0, 100_000)}` },
     ],
     max_completion_tokens: 16_384,
   });

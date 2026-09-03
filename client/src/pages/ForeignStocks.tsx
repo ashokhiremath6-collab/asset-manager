@@ -345,7 +345,7 @@ export default function ForeignStocks() {
           {wealthStep === "upload" && (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                 Upload your DBS Wealth Register Report in Excel or PDF format. The report will be parsed and each supported LRS sub-category will become a separate LRS portfolio.
+                 Upload your DBS Wealth Register Report in Excel or PDF format, or a DBS Consolidated Investment Statement PDF containing Portfolio Details. Supported international equity holdings will be prepared for review before import.
               </p>
               <div
                 className="border-2 border-dashed border-muted rounded-lg p-8 text-center cursor-pointer hover:border-primary/50 transition-colors"

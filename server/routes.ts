@@ -3758,7 +3758,7 @@ export async function registerRoutes(
         ? await tryParseWealthRegisterPdf(file.buffer)
         : tryParseWealthRegister(file.buffer);
       if (!result) {
-        res.status(400).json({ message: "File does not appear to be a supported Wealth Register Report. Please upload the original Excel or text-readable PDF report." });
+        res.status(400).json({ message: "File does not appear to be a supported DBS Wealth Register or Investment Statement. Please upload the original Excel report or a text-readable PDF containing Portfolio Details." });
         return;
       }
       const parseSessionId = cacheWealthRegisterParseSession({ tenantId, userId, result });
