@@ -44,6 +44,33 @@ export interface WealthGroup {
     entityId: string | null;
     needsReview: boolean;
   };
+  reconciliation?: any;
+}
+
+export interface WealthTransactionEvent {
+  canonicalRowId: string;
+  rowFingerprint: string;
+  reference: string | null;
+  transactionDate: string;
+  valueDate: string | null;
+  action: string;
+  securityCode: string | null;
+  securityName: string;
+  quantity: number;
+  price: number | null;
+  currency: string;
+  signedCashAmount: number;
+  nativeDebit: number | null;
+  nativeCredit: number | null;
+  cashAccount: string | null;
+  rowOrdinal: number;
+  legKind: "SECURITY" | "CASH" | "FX";
+  tableSource: string;
+  classification: string | null;
+  linkedEventId: string;
+  confidence: number;
+  warnings: string[];
+  rawText: string | null;
 }
 
 // Classify a group into an importable portfolio type based on its section/name.
@@ -67,6 +94,7 @@ export interface WealthRegisterResult {
   groups: WealthGroup[];
   errors: string[];
   sourceKind?: "wealth-register" | "dbs-investment-statement";
+  transactionEvents?: WealthTransactionEvent[];
 }
 
 const TOP_LEVEL_SECTIONS = new Set([

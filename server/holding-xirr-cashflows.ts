@@ -21,9 +21,15 @@ type LedgerTrade = {
   quantity?: number | null;
   price?: number | null;
   amount?: number | null;
+  signedCashAmount?: number | null;
+  currency?: string | null;
+  linkedEventId?: string | null;
+  legKind?: string | null;
   tradeDate?: string | null;
+  valueDate?: string | null;
   entryMode?: string | null;
   sourceFileHash?: string | null;
+  parserVersion?: string | null;
   brokerTradeId?: string | null;
   brokerOrderId?: string | null;
   reversalOfTransactionId?: string | null;
@@ -89,7 +95,9 @@ export function buildHoldingLedgerCashFlows(opts: {
     !trade.reversalOfTransactionId &&
     (!trade.id || !supersededIds.has(trade.id)));
   const candidates = activeTransactions
-    .filter((trade) => trade.action === "BUY" || trade.action === "SELL" || trade.action === "DIVIDEND")
+    .filter((trade) => [
+      "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE", "SPLIT",
+    ].includes(trade.action || ""))
     .filter((trade) => matchesHolding(trade, opts.holding, opts.portfolioId, opts.allowIdentityMatch))
     .sort((a, b) => {
       if (a.entryMode === b.entryMode) return 0;
@@ -98,7 +106,18 @@ export function buildHoldingLedgerCashFlows(opts: {
 
   const seenSources = new Set<string>();
   const rows = candidates.filter((trade) => {
-    const sourceKey = strongSourceKey(trade);
+    // DBS can print one economic event in both security and cash tables. The
+    // linked event is authoritative; currency remains in the key so FX legs
+    // in different currencies are never collapsed together.
+    if (trade.legKind === "CASH" && trade.linkedEventId &&
+      candidates.some(candidate => candidate.legKind === "SECURITY" &&
+        candidate.linkedEventId === trade.linkedEventId &&
+        (candidate.currency || "") === (trade.currency || ""))) {
+      return false;
+    }
+    const sourceKey = trade.linkedEventId
+      ? `linked:${normalize(trade.sourceFileHash)}:${trade.linkedEventId}:${trade.currency || ""}`
+      : strongSourceKey(trade);
     if (!sourceKey) return true;
     if (seenSources.has(sourceKey)) return false;
     seenSources.add(sourceKey);
@@ -109,31 +128,60 @@ export function buildHoldingLedgerCashFlows(opts: {
   const cashFlows: XirrCashFlow[] = [];
   for (const row of rows) {
     const quantity = Number(row.quantity);
-    const rawAmount = row.amount != null
-      ? Number(row.amount)
-      : quantity * Number(row.price);
     if (
       !row.tradeDate ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(row.tradeDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(row.tradeDate)
+    ) return null;
+    const tradeDate = new Date(`${row.tradeDate}T00:00:00.000Z`);
+    const [tradeYear, tradeMonth, tradeDay] = row.tradeDate.split("-").map(Number);
+    if (
+      !Number.isFinite(tradeDate.getTime()) ||
+      tradeDate.getUTCFullYear() !== tradeYear ||
+      tradeDate.getUTCMonth() !== tradeMonth - 1 ||
+      tradeDate.getUTCDate() !== tradeDay
+    ) return null;
+    if (row.action === "SPLIT") {
+      if (!Number.isFinite(quantity) || quantity === 0) return null;
+      netQuantity += quantity;
+      continue;
+    }
+    const linkedCashLeg = row.linkedEventId && row.legKind === "SECURITY"
+      ? candidates.find(candidate =>
+        candidate.legKind === "CASH" &&
+        candidate.linkedEventId === row.linkedEventId &&
+        (candidate.currency || "") === (row.currency || ""))
+      : null;
+    const cashEvidence = linkedCashLeg || row;
+    const rawAmount = cashEvidence.signedCashAmount != null
+      ? Math.abs(Number(cashEvidence.signedCashAmount))
+      : cashEvidence.amount != null
+      ? Number(cashEvidence.amount)
+      : quantity * Number(row.price);
+    if (
       !Number.isFinite(rawAmount) ||
       rawAmount <= 0
     ) {
       return null;
     }
-    const date = new Date(`${row.tradeDate}T00:00:00.000Z`);
-    const [year, month, day] = row.tradeDate.split("-").map(Number);
+    const cashDate = linkedCashLeg?.valueDate || linkedCashLeg?.tradeDate || row.valueDate || row.tradeDate;
+    const date = new Date(`${cashDate}T00:00:00.000Z`);
+    const [year, month, day] = cashDate.split("-").map(Number);
     if (
       !Number.isFinite(date.getTime()) ||
       date.getUTCFullYear() !== year ||
       date.getUTCMonth() !== month - 1 ||
       date.getUTCDate() !== day
     ) return null;
-    if (row.action === "DIVIDEND") {
+    if (row.action === "DIVIDEND" || row.action === "INTEREST") {
       cashFlows.push({ date, amount: Math.abs(rawAmount) });
       continue;
     }
+    if (row.action === "FEE") {
+      cashFlows.push({ date, amount: -Math.abs(rawAmount) });
+      continue;
+    }
     if (!Number.isFinite(quantity) || quantity <= 0) return null;
-    const isBuy = row.action === "BUY";
+    const isBuy = row.action === "BUY" || row.action === "SUBSCRIPTION";
     netQuantity += isBuy ? quantity : -quantity;
     cashFlows.push({ date, amount: isBuy ? -Math.abs(rawAmount) : Math.abs(rawAmount) });
   }

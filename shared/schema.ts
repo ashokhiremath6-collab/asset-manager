@@ -1613,7 +1613,7 @@ export const tradeTransactions = pgTable("trade_transactions", {
   // Verbatim owner text from the broker document. `entityName` is the
   // separately reviewed/canonical tenant entity; this field is never guessed.
   originalEntityName: text("original_entity_name"),
-  action: text("action").notNull(), // BUY | SELL | SWITCH_IN | SWITCH_OUT | DIVIDEND
+  action: text("action").notNull(), // BUY | SELL | SWITCH_* | SUBSCRIPTION | REDEMPTION | DIVIDEND | INTEREST | FEE | CASH_TRANSFER_* | FX_* | SPLIT
   name: text("name").notNull(),
   ticker: text("ticker"),
   isin: text("isin"),
@@ -1630,6 +1630,23 @@ export const tradeTransactions = pgTable("trade_transactions", {
   realizedGain: real("realized_gain"), // SELL only: (price − avgCostAtSale) × quantity
   currency: text("currency").default("INR"),
   tradeDate: text("trade_date").notNull(), // ISO YYYY-MM-DD
+  // LRS statements distinguish the instruction/trade date from the date on
+  // which investment cash moved. Existing rows intentionally remain null.
+  valueDate: text("value_date"),
+  statementClassification: text("statement_classification"),
+  accountId: text("account_id"),
+  // Native statement cash evidence. signedCashAmount is positive for cash
+  // received and negative for cash paid; debit/credit preserve printed sides.
+  signedCashAmount: real("signed_cash_amount"),
+  nativeDebit: real("native_debit"),
+  nativeCredit: real("native_credit"),
+  sourceReference: text("source_reference"),
+  // Two physical statement rows may describe one economic event. The leg kind
+  // remains part of rowFingerprint while linkedEventId enables XIRR de-duping.
+  linkedEventId: varchar("linked_event_id"),
+  legKind: text("leg_kind"), // SECURITY | CASH | FX
+  tableSource: text("table_source"),
+  evidenceJson: jsonb("evidence_json").$type<any>(),
   notes: text("notes"),
   // HISTORY_ONLY rows document share history but never mutate current
   // snapshot holdings. APPLIED rows retain the existing balance-changing
@@ -1670,6 +1687,7 @@ export const tradeTransactions = pgTable("trade_transactions", {
   index("idx_trade_transactions_note_import").on(t.contractNoteImportId),
   index("idx_trade_transactions_tenant_date").on(t.tenantId, t.tradeDate),
   index("idx_trade_transactions_switch_pair").on(t.tenantId, t.switchPairId),
+  index("idx_trade_transactions_linked_event").on(t.tenantId, t.linkedEventId),
   index("idx_trade_transactions_reversal").on(t.reversalOfTransactionId),
   index("idx_trade_transactions_correction").on(t.correctionOfTransactionId),
   uniqueIndex("uq_trade_transactions_destination_row").on(t.tenantId, t.destinationKey, t.rowFingerprint),

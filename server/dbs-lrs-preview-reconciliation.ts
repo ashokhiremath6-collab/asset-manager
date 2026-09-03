@@ -1,0 +1,114 @@
+import type { WealthGroup, WealthHolding, WealthTransactionEvent } from "./wealth-register-parser";
+import { reconcileLrsCash, reconcileLrsHoldings, type DbsLrsTransaction, type LrsOpeningHolding } from "./dbs-lrs-transactions";
+
+type PriorSnapshot = { id: string; asOfDate: string; sourceName?: string | null };
+type PriorHolding = {
+  snapshotId: string; accountId?: string | null; companyName: string; quantity?: number | null;
+  currentValue?: number | null; rawRowJson?: any;
+};
+
+const norm = (v: unknown) => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const dateValue = (value: string) => {
+  const time = new Date(`${value.slice(0, 10)}T00:00:00.000Z`).getTime();
+  return Number.isFinite(time) ? time : Number.NaN;
+};
+const classificationOf = (holding: PriorHolding) =>
+  String(holding.rawRowJson?.statementClassification || "").trim().toLowerCase();
+const nativeValue = (holding: PriorHolding) => {
+  const value = Number(holding.rawRowJson?.nativeCurrentValue ?? holding.currentValue);
+  return Number.isFinite(value) ? value : 0;
+};
+const nativeCurrency = (holding: PriorHolding) =>
+  String(holding.rawRowJson?.nativeCurrency || holding.rawRowJson?.investmentCurrency || "INR").toUpperCase();
+const securityCode = (holding: PriorHolding) =>
+  String(holding.rawRowJson?.securityCode || holding.rawRowJson?.ISIN || "").trim() || null;
+const isCashGroup = (group: WealthGroup) => /\bcash\b/i.test(group.classification || group.section || "");
+const accountKey = (account: string, currency: string) => `${account || "unassigned"}:${currency}`;
+
+export type DbsPreviewReconciliation = {
+  key: string;
+  status: "RECONCILED" | "MISMATCH" | "UNAVAILABLE";
+  requiresAcknowledgment: boolean;
+  priorSnapshotId: string | null;
+  holdings: any;
+  cash: any;
+  exceptions: string[];
+};
+
+/**
+ * Selects the immediately preceding DBS snapshot by parsed statement date.
+ * Account and displayed classification are filters, never fallback hints.
+ */
+export function reconcileDbsPreviewGroup(input: {
+  group: WealthGroup;
+  entityId: string;
+  reportDate: string;
+  transactions: WealthTransactionEvent[];
+  snapshots: PriorSnapshot[];
+  holdings: PriorHolding[];
+}): DbsPreviewReconciliation {
+  const classification = String(input.group.classification || "").trim().toLowerCase();
+  const accounts = Array.from(new Set(input.group.holdings.map(h => h.accountId || "")));
+  const key = `${input.group.groupKey}:${accounts.sort().join("|") || "unassigned"}`;
+  const targetTime = dateValue(input.reportDate);
+  const eligible = input.snapshots
+    .filter(snapshot => /DBS Investment Statement:/i.test(snapshot.sourceName || "") && dateValue(snapshot.asOfDate) < targetTime)
+    .sort((a, b) => dateValue(b.asOfDate) - dateValue(a.asOfDate));
+  let prior: PriorSnapshot | null = null;
+  let priorRows: PriorHolding[] = [];
+  for (const candidate of eligible) {
+    const matching = input.holdings.filter(holding =>
+      holding.snapshotId === candidate.id &&
+      classificationOf(holding) === classification &&
+      accounts.includes(holding.accountId || ""));
+    // A dated DBS snapshot must actually cover this classification/account.
+    if (matching.length) { prior = candidate; priorRows = matching; break; }
+  }
+  const selected = input.transactions as DbsLrsTransaction[];
+  if (!prior) {
+    const unavailable = isCashGroup(input.group)
+      ? reconcileLrsCash(null, {}, selected)
+      : reconcileLrsHoldings(null, [], selected);
+    return {
+      key, status: "UNAVAILABLE", requiresAcknowledgment: true, priorSnapshotId: null,
+      holdings: isCashGroup(input.group) ? reconcileLrsHoldings(null, [], selected) : unavailable,
+      cash: isCashGroup(input.group) ? unavailable : reconcileLrsCash(null, {}, selected),
+      exceptions: ["No preceding trusted DBS statement covers this entity, account, and classification."],
+    };
+  }
+  const openingHoldings: LrsOpeningHolding[] = priorRows.map(row => ({
+    securityCode: securityCode(row), securityName: row.companyName, quantity: Number(row.quantity || 0),
+  }));
+  const closingHoldings: LrsOpeningHolding[] = input.group.holdings.map(row => ({
+    securityCode: row.securityCode || row.isin || null, securityName: row.companyName, quantity: Number(row.quantity || 0),
+  }));
+  const openingCash: Record<string, number> = {};
+  const closingCash: Record<string, number> = {};
+  let cashRows = selected;
+  let ambiguousCashAlias = false;
+  if (isCashGroup(input.group)) {
+    for (const row of priorRows) openingCash[accountKey(row.accountId || "", nativeCurrency(row))] = nativeValue(row);
+    for (const row of input.group.holdings) closingCash[accountKey(row.accountId || "", row.currency || "INR")] = Number(row.currentValue || 0);
+    // Transactional Details can name an MCSA currency account while Portfolio
+    // Details names the investment portfolio. Map only an unambiguous single
+    // printed closing account for that currency; preserve source account on the
+    // ledger row itself.
+    cashRows = selected.map(row => {
+      const candidates = input.group.holdings.filter(holding => (holding.currency || "INR").toUpperCase() === row.currency);
+      if (candidates.length === 1) return { ...row, cashAccount: candidates[0].accountId || row.cashAccount };
+      if (candidates.length > 1) ambiguousCashAlias = true;
+      return row;
+    });
+  }
+  const holdings = isCashGroup(input.group)
+    ? reconcileLrsHoldings([], [], selected)
+    : reconcileLrsHoldings(openingHoldings, closingHoldings, selected);
+  const cash = isCashGroup(input.group)
+    ? reconcileLrsCash(openingCash, closingCash, cashRows)
+    : reconcileLrsCash({}, {}, []);
+  const reconciled = isCashGroup(input.group) ? cash.reconciled && !ambiguousCashAlias : holdings.reconciled;
+  const exceptions = isCashGroup(input.group)
+    ? [...cash.exceptions, ...(ambiguousCashAlias ? ["Multiple closing cash accounts share a currency; MCSA account mapping requires review."] : [])]
+    : holdings.exceptions;
+  return { key, status: reconciled ? "RECONCILED" : "MISMATCH", requiresAcknowledgment: false, priorSnapshotId: prior.id, holdings, cash, exceptions };
+}

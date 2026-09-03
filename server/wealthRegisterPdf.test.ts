@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  dbsExtractedCashBalancesMatch,
+  extractDbsInvestmentSections,
   normalizeWealthRegisterPdfExtraction,
   extractDbsPortfolioDetailsText,
   supportedWealthRegisterPdfKind,
@@ -174,6 +176,34 @@ test("keeps every DBS Portfolio Details classification as a separate LRS group",
   assert.equal(parsed.groups[2].destinationModule, "LRS");
 });
 
+test("canonicalizes DBS total headers without collapsing real fund classifications", () => {
+  const parsed = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "DBS Investment Statement",
+    groups: [
+      {
+        section: "Cash",
+        classification: "Total Cash and Cash Investments",
+        subcategory: "Total Cash and Cash Investments",
+        holdings: [{ companyName: "USD cash", currency: "USD", quantity: 1, currentValue: 10 }],
+      },
+      {
+        section: "Equity",
+        classification: "Your Total Equity",
+        subcategory: "Equity",
+        holdings: [{ companyName: "Example Co", currency: "USD", quantity: 1, currentValue: 10 }],
+      },
+      {
+        section: "Fund",
+        classification: "Your Total Fund",
+        subcategory: "Alternatives Fund",
+        holdings: [{ companyName: "Example Alternatives Fund", currency: "USD", quantity: 1, currentValue: 10 }],
+      },
+    ],
+  }, "dbs-investment-statement");
+  assert.ok(parsed);
+  assert.deepEqual(parsed.groups.map(group => group.classification), ["Cash", "Equity", "Alternatives Fund"]);
+});
+
 test("does not broaden ordinary Wealth Register imports to cash or fixed income", () => {
   const parsed = normalizeWealthRegisterPdfExtraction({
     reportTitle: "Wealth Register Report",
@@ -206,6 +236,162 @@ test("sends only the DBS investment Portfolio Details holding area for extractio
   assert.match(slice, /Investment cash/);
   assert.match(slice, /Example Equity/);
   assert.doesNotMatch(slice, /Early banking balance|later transaction/i);
+});
+
+test("separately slices investment transactions and never includes earlier banking activity", () => {
+  const sections = extractDbsInvestmentSections(`
+    Banking Transactional Details
+    2025-01-01 Grocery debit 20
+    Portfolio Details
+    Your Total Asset
+    Transactional Details 13
+    Additional Information 14
+    Portfolio Details
+    Your Total Asset
+    Your Total Equity
+    Example Security 10 USD
+    Your Transactional Details
+    Fund Transactions
+    REF-1 2025-01-03 Subscription Example Security 2 USD 40
+    Additional Information
+    legal text
+  `);
+  assert.ok(sections);
+  assert.doesNotMatch(sections.portfolioDetails, /Grocery/);
+  assert.doesNotMatch(sections.portfolioDetails, /REF-1/);
+  assert.match(sections.transactionalDetails || "", /REF-1/);
+  assert.doesNotMatch(sections.transactionalDetails || "", /legal text/);
+});
+
+test("checks extracted cash legs against printed DBS opening and closing balances", () => {
+  const statement = `
+    Account No. MCSA S-123-0-USD-1
+    30-APR-2026 Balance carried forward 100.00
+    31-MAY-2026 Balance in your favour 120.00
+  `;
+  const base = {
+    reference: "REF-1",
+    transactionDate: "2026-05-01",
+    action: "CASH_TRANSFER_IN",
+    currency: "USD",
+    cashAccount: "MCSA S-123-0-USD-1",
+    legKind: "CASH",
+    tableSource: "Cash Transaction",
+  };
+  assert.equal(dbsExtractedCashBalancesMatch(statement, [{ ...base, credit: 20 }]), true);
+  assert.equal(dbsExtractedCashBalancesMatch(statement, [{ ...base, action: "FX_OUT", amount: 20 }]), false);
+});
+
+test("normalizes DBS transaction rows into server-authoritative preview events", () => {
+  const parsed = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "DBS Investment Statement",
+    reportDate: "2025-01-31",
+    groups: [{
+      section: "Equity", classification: "Equity", subcategory: "Equity",
+      currency: "USD", holdings: [{
+        companyName: "Example Security", entityName: "Account Owner",
+        accountId: "PORTFOLIO-A", currency: "USD", quantity: 2, currentValue: 40,
+      }],
+    }],
+    transactions: [{
+      reference: "REF-1", transactionDate: "2025-01-03", valueDate: "2025-01-05",
+      action: "BUY", securityCode: "SEC-X", securityName: "Example Security",
+      quantity: 2, price: 20, currency: "USD", debit: 40,
+      cashAccount: "CASH-A", rowOrdinal: 1, legKind: "SECURITY",
+      tableSource: "Equity Transactions", classification: "Equity",
+    }],
+  }, "dbs-investment-statement");
+  assert.ok(parsed);
+  assert.equal(parsed.transactionEvents?.length, 1);
+  assert.equal(parsed.transactionEvents?.[0].signedCashAmount, -40);
+  assert.equal(parsed.transactionEvents?.[0].classification, "Equity");
+});
+
+test("derives DBS transaction classification from holdings and shared references", () => {
+  const parsed = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "DBS Investment Statement",
+    reportDate: "2026-05-31",
+    groups: [
+      {
+        section: "Cash",
+        classification: "Total Cash and Cash Investments",
+        subcategory: "Cash",
+        holdings: [{ companyName: "USD cash", entityName: "Account Owner", accountId: "PORT-1", currency: "USD", quantity: 1, currentValue: 100 }],
+      },
+      {
+        section: "Equity",
+        classification: "Equity",
+        subcategory: "Equity",
+        holdings: [{ companyName: "Meta Platforms Inc", securityCode: "META UW", entityName: "Account Owner", accountId: "PORT-1", currency: "USD", quantity: 10, currentValue: 5000 }],
+      },
+      {
+        section: "Fixed Income",
+        classification: "Fixed Income",
+        subcategory: "Fixed Income",
+        holdings: [{
+          companyName: "Example 5.5% Bond",
+          issuer: "Example Issuer",
+          couponRate: "5.5%",
+          maturityDate: "2033-01-18",
+          entityName: "Account Owner",
+          accountId: "PORT-1",
+          currency: "USD",
+          quantity: 100,
+          currentValue: 100,
+        }],
+      },
+    ],
+    transactions: [
+      { reference: "BUY-1", transactionDate: "2026-05-01", action: "BUY", securityName: "Ordinary Share, Issuer: Meta Platforms Inc", currency: "USD", debit: 1000, cashAccount: "MCSA-USD", legKind: "CASH", tableSource: "Cash Transaction" },
+      { reference: "BUY-1", transactionDate: "2026-05-01", action: "BUY", securityCode: "META UW", securityName: "Meta Platforms Inc", quantity: 2, price: 500, currency: "USD", amount: 1000, legKind: "SECURITY", tableSource: "Equity Transaction" },
+      { reference: "DIV-1", transactionDate: "2026-05-15", action: "DIVIDEND", securityName: "Ordinary Share, Issuer: Meta Platforms Inc", currency: "USD", credit: 5, cashAccount: "MCSA-USD", legKind: "CASH", tableSource: "Cash Transaction" },
+      { reference: "INT-1", transactionDate: "2026-05-31", action: "INTEREST", securityName: "Interest payment", currency: "USD", credit: 1, cashAccount: "MCSA-USD", legKind: "CASH", tableSource: "Cash Transaction" },
+      { reference: "CPN-1", transactionDate: "2026-05-20", action: "INTEREST", securityName: "Interest Bond, Issuer: Example Issuer, Coupon: 5.5%, Maturity Date: 18-JAN-2033", currency: "USD", credit: 5, cashAccount: "MCSA-USD", legKind: "CASH", tableSource: "Cash Transaction" },
+    ],
+  }, "dbs-investment-statement");
+  assert.ok(parsed);
+  const rows = parsed.transactionEvents || [];
+  assert.equal(rows.length, 5);
+  assert.deepEqual(rows.map(row => row.classification), [
+    "Equity", "Equity", "Equity", "Cash", "Fixed Income",
+  ]);
+  assert.equal(rows[0].securityCode, "META UW");
+  assert.equal(rows[0].securityName, "Meta Platforms Inc");
+  assert.equal(rows[2].securityName, "Meta Platforms Inc");
+  assert.deepEqual(rows.flatMap(row => row.warnings), []);
+});
+
+test("assigns an income row by exact printed issuer when the ticker is absent", () => {
+  const parsed = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "DBS Investment Statement",
+    groups: [{
+      section: "Equity",
+      classification: "Equity",
+      subcategory: "Equity",
+      holdings: [{
+        companyName: "Exchange Traded Fund",
+        issuer: "Invesco QQQ Trust Series 1",
+        securityCode: "QQQ UQ",
+        currency: "USD",
+        quantity: 10,
+        currentValue: 100,
+      }],
+    }],
+    transactions: [{
+      reference: "DIV-QQQ",
+      transactionDate: "2026-07-09",
+      action: "DIVIDEND",
+      securityName: "Exchange Traded Fund, Issuer: Invesco QQQ Trust Series 1",
+      currency: "USD",
+      credit: 5,
+      cashAccount: "MCSA-USD",
+      legKind: "CASH",
+      tableSource: "Cash Transaction",
+    }],
+  }, "dbs-investment-statement");
+  assert.ok(parsed);
+  assert.equal(parsed.transactionEvents?.[0].classification, "Equity");
+  assert.equal(parsed.transactionEvents?.[0].securityCode, "QQQ UQ");
 });
 
 test("preserves unfamiliar DBS statement headings rather than defaulting them to Equity", () => {

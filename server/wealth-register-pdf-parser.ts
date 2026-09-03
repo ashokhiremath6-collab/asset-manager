@@ -5,6 +5,7 @@ import type {
   WealthHolding,
   WealthRegisterResult,
 } from "./wealth-register-parser";
+import { normalizeDbsLrsTransactions, type DbsLrsTransactionInput } from "./dbs-lrs-transactions";
 
 type ExtractedHolding = Partial<WealthHolding> & {
   companyName?: unknown;
@@ -67,6 +68,26 @@ Return only valid JSON with this shape:
       ,"maturityDate": "YYYY-MM-DD or null"
       ,"creditRating": "string or null"
     }]
+  }],
+  "transactions": [{
+    "reference": "exact statement reference or null",
+    "transactionDate": "YYYY-MM-DD",
+    "valueDate": "YYYY-MM-DD or null",
+    "action": "BUY, SELL, SUBSCRIPTION, REDEMPTION, DIVIDEND, INTEREST, FEE, CASH_TRANSFER_IN, CASH_TRANSFER_OUT, FX_IN, FX_OUT, or SPLIT",
+    "securityCode": "string or null",
+    "securityName": "string",
+    "quantity": 0,
+    "price": null,
+    "currency": "ISO currency",
+    "amount": null,
+    "debit": null,
+    "credit": null,
+    "cashAccount": "string or null",
+    "rowOrdinal": 0,
+    "legKind": "SECURITY, CASH, or FX",
+    "tableSource": "exact transaction table heading",
+    "classification": "exact statement classification",
+    "rawText": "verbatim row text"
   }]
 }
 
@@ -82,7 +103,45 @@ Rules:
 9. For that statement format, use each row's native currency values: Cost Value as purchaseValue, Market Value as currentValue, Cost Price as avgCost, Market Price as marketPrice, and Unrealized P/L as gainValue. Do not use the SGD-equivalent "Value in SGD" as currentValue.
 10. Cash rows use the native Amount as currentValue and quantity 1. Extract currency, quantity/notional, Security Code and ISIN, coupon, maturity, issuer and rating whenever displayed.
 11. For that statement format, use the customer name as entityName and the Portfolio Number as accountId.
-12. Never invent missing holdings or values.`;
+12. Never invent missing holdings or values.
+13. For a DBS Investment Statement, extract transactions only from the investment Transactional Details section supplied after the Portfolio Details section. Never use early banking/account transaction pages.
+14. Preserve a reference repeated in cash and security/fund tables as two rows, with distinct legKind and tableSource. Preserve both sides of FX conversions, even when currencies differ.
+15. SPLIT changes quantity and has zero cash. Never infer a transaction from Cost Value, Market Value, unrealized P/L, or valuation changes.
+16. For a Wealth Register report return an empty transactions array.`;
+
+const DBS_TRANSACTION_PROMPT = `Extract every physical activity row from this DBS investment "Transactional Details" section.
+
+Return only valid JSON with this shape:
+{
+  "transactions": [{
+    "reference": "exact Ref. No. or null",
+    "transactionDate": "YYYY-MM-DD",
+    "valueDate": "YYYY-MM-DD or null",
+    "action": "BUY, SELL, SUBSCRIPTION, REDEMPTION, DIVIDEND, INTEREST, FEE, CASH_TRANSFER_IN, CASH_TRANSFER_OUT, FX_IN, FX_OUT, or SPLIT",
+    "securityCode": "exact security code or null",
+    "securityName": "exact security/fund/issuer description, or Interest payment for account interest",
+    "quantity": 0,
+    "price": null,
+    "currency": "ISO currency",
+    "amount": null,
+    "debit": null,
+    "credit": null,
+    "cashAccount": "exact Account No. for Cash Transaction rows, otherwise null",
+    "rowOrdinal": 0,
+    "legKind": "SECURITY, CASH, or FX",
+    "tableSource": "exact table heading",
+    "classification": "printed table classification or null",
+    "rawText": "verbatim physical row text"
+  }]
+}
+
+Rules:
+1. Extract every dated activity row with a reference number. Skip balance-carried-forward, totals, and balance-in-your-favour rows.
+2. A reference can be printed once in Cash Transaction and again in Equity/Fund/Fixed Income Transaction. Return BOTH physical rows. The cash-account row is legKind CASH; the security/fund/bond table row is legKind SECURITY.
+3. Preserve both sides of an FX conversion as distinct FX rows, even when currencies and amounts differ.
+4. For cash-account rows, keep the exact debit or credit and account currency. A Cash Transaction row must use debit/credit, never amount. For security rows, put the printed settlement/acquisition value in amount with the correct action sign inferred later by the server.
+5. SPLIT has a signed quantity adjustment and zero cash. Never infer activity from valuation changes.
+6. Do not combine, summarize, deduplicate, or omit rows.`;
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
@@ -130,17 +189,105 @@ function dbsClassification(section: string, subcategory: string, classification:
   // This is a display/audit label, not an asset-class inference.  In
   // particular, "Alternatives Fund" must not be reduced to "Fund", and an
   // unfamiliar statement heading must not silently become Equity.
+  if (/^(?:your\s+)?total\s+(?:asset|cash(?:\s+and\s+cash\s+investments)?|equity|fixed\s+income|fund)$/i.test(classification)) {
+    const canonicalSection: Record<string, string> = {
+      cash: "Cash",
+      equity: "Equity",
+      "fixed income": "Fixed Income",
+    };
+    if (canonicalSection[section]) return canonicalSection[section];
+    if (section === "fund" && !/^(?:your\s+)?total\s+fund$|^fund$/i.test(subcategory)) {
+      return subcategory;
+    }
+    if (section === "fund") return "Fund";
+    return subcategory || section;
+  }
   return classification || subcategory || section;
 }
 
 /** Removes contents/index and banking pages before DBS extraction reaches AI. */
 export function extractDbsPortfolioDetailsText(rawText: string): string | null {
-  const startMatch = /Your\s+Total\s+Asset\b/i.exec(rawText);
+  const startMatch = [...rawText.matchAll(/Your\s+Total\s+Asset\b/ig)].at(-1);
   if (!startMatch || startMatch.index == null) return null;
   const start = startMatch.index;
   const tail = rawText.slice(start);
   const endMatch = /(?:Your\s+)?Transactional\s+Details\b|Additional\s+Information\b/i.exec(tail);
   return rawText.slice(start, endMatch?.index === undefined ? rawText.length : start + endMatch.index).trim() || null;
+}
+
+/** Separately slices holdings and investment activity after Portfolio Details. */
+export function extractDbsInvestmentSections(rawText: string): {
+  portfolioDetails: string;
+  transactionalDetails: string | null;
+} | null {
+  const portfolioHeading = /\bPortfolio\s+Details\b/i.exec(rawText);
+  if (!portfolioHeading || portfolioHeading.index == null) return null;
+  const afterPortfolioHeading = rawText.slice(portfolioHeading.index);
+  const holdings = extractDbsPortfolioDetailsText(afterPortfolioHeading);
+  if (!holdings) return null;
+  // The contents page also prints "Transactional Details <page>". Anchor the
+  // search after the actual holdings start so that TOC text is never sent as
+  // the transaction section.
+  const actualHoldingsStart = [...afterPortfolioHeading.matchAll(/\bYour\s+Total\s+Asset\b/ig)].at(-1);
+  const afterActualHoldings = actualHoldingsStart?.index == null
+    ? afterPortfolioHeading
+    : afterPortfolioHeading.slice(actualHoldingsStart.index);
+  const transactionHeading = /\b(?:Your\s+|Investment\s+)?Transactional\s+Details\b/i.exec(afterActualHoldings);
+  if (!transactionHeading || transactionHeading.index == null) {
+    return { portfolioDetails: holdings, transactionalDetails: null };
+  }
+  const transactionTail = afterActualHoldings.slice(transactionHeading.index);
+  const end = /\bAdditional\s+Information\b|\bImportant\s+Notes?\b/i.exec(transactionTail.slice(transactionHeading[0].length));
+  const endIndex = end?.index == null
+    ? transactionTail.length
+    : transactionHeading[0].length + end.index;
+  return {
+    portfolioDetails: holdings,
+    transactionalDetails: transactionTail.slice(0, endIndex).trim() || null,
+  };
+}
+
+export function dbsExtractedCashBalancesMatch(
+  transactionalDetails: string,
+  transactions: unknown[],
+): boolean {
+  const accountPattern = /Account\s+No\.\s+(MCSA\s+[A-Z0-9-]+-[A-Z]{3}-\d+)/gi;
+  const matches = [...transactionalDetails.matchAll(accountPattern)];
+  if (!matches.length) return true;
+  const balances = new Map<string, { opening?: number; closing?: number; currency: string }>();
+  const parseAmount = (value: string | undefined): number | undefined => {
+    if (!value) return undefined;
+    const parsed = Number(value.replace(/,/g, ""));
+    return Number.isFinite(parsed) ? parsed : undefined;
+  };
+  for (let index = 0; index < matches.length; index++) {
+    const account = matches[index][1].replace(/\s+/g, " ").trim();
+    const currency = account.match(/-([A-Z]{3})-\d+$/i)?.[1]?.toUpperCase() || "";
+    const block = transactionalDetails.slice(
+      matches[index].index,
+      matches[index + 1]?.index ?? transactionalDetails.length,
+    );
+    const entry = balances.get(account) || { currency };
+    entry.opening ??= parseAmount(block.match(/Balance\s+carried\s+forward\s+([\d,]+(?:\.\d+)?)/i)?.[1]);
+    const closing = parseAmount(block.match(/Balance\s+in\s+your\s+favour\s+([\d,]+(?:\.\d+)?)/i)?.[1]);
+    if (closing != null) entry.closing = closing;
+    balances.set(account, entry);
+  }
+  const complete = [...balances.entries()].filter(([, value]) =>
+    value.opening != null && value.closing != null);
+  if (!complete.length) return true;
+  const normalized = normalizeDbsLrsTransactions(transactions as DbsLrsTransactionInput[]);
+  const sums = new Map<string, number>();
+  for (const row of normalized.rows) {
+    if (row.legKind === "SECURITY" || !row.cashAccount) continue;
+    const key = `${row.cashAccount}|${row.currency}`;
+    sums.set(key, (sums.get(key) || 0) + row.signedCashAmount);
+  }
+  return complete.every(([account, value]) => {
+    const movement = sums.get(`${account}|${value.currency}`);
+    return movement != null &&
+      Math.abs((value.opening! + movement) - value.closing!) <= 0.02;
+  });
 }
 
 export function normalizeWealthRegisterPdfExtraction(
@@ -235,13 +382,121 @@ export function normalizeWealthRegisterPdfExtraction(
   }
 
   if (!groups.length) return null;
+  const normalizedTransactions = isDbsStatement
+    ? normalizeDbsLrsTransactions(Array.isArray(input.transactions) ? input.transactions as DbsLrsTransactionInput[] : [])
+    : { rows: [], errors: [] };
+  if (isDbsStatement) {
+    const identity = (value: unknown) => text(value).toLowerCase().replace(/[^a-z0-9]/g, "");
+    const securityGroups = groups.filter(group => !/\bcash\b/i.test(group.classification || group.section));
+    const cashGroups = groups.filter(group => /\bcash\b/i.test(group.classification || group.section));
+    const byReference = new Map<string, {
+      action: string;
+      classification: string;
+      securityCode: string | null;
+      securityName: string;
+    }>();
+    for (const row of normalizedTransactions.rows) {
+      if (row.legKind !== "SECURITY") continue;
+      const codeMatches = row.securityCode
+        ? securityGroups.filter(group => group.holdings.some(holding =>
+          identity(holding.securityCode) === identity(row.securityCode) ||
+          identity(holding.isin) === identity(row.securityCode)))
+        : [];
+      const matches = codeMatches.length
+        ? codeMatches
+        : securityGroups.filter(group => group.holdings.some(holding =>
+          row.securityName && identity(holding.companyName) === identity(row.securityName)));
+      if (matches.length === 1) {
+        row.classification = matches[0].classification || null;
+        row.warnings = row.warnings.filter(warning =>
+          warning !== "Statement classification is unresolved." &&
+          warning !== "Security identity is unresolved.");
+        if (row.reference) {
+          byReference.set(row.reference, {
+            action: row.action,
+            classification: row.classification || "",
+            securityCode: row.securityCode,
+            securityName: row.securityName,
+          });
+        }
+      } else {
+        row.warnings.push(matches.length ? "Security identity matches multiple statement classifications." : "Security identity does not match a Portfolio Details holding.");
+      }
+    }
+    for (const row of normalizedTransactions.rows) {
+      if (row.legKind === "SECURITY") continue;
+      const paired = row.reference ? byReference.get(row.reference) : null;
+      if (paired) {
+        row.action = paired.action as typeof row.action;
+        row.classification = paired.classification;
+        row.securityCode = paired.securityCode;
+        row.securityName = paired.securityName;
+        row.warnings = row.warnings.filter(warning => warning !== "Statement classification is unresolved.");
+      } else {
+        const codeInDescription = row.securityName.match(/\(([A-Z0-9.]+ [A-Z]{2,3})\)\s*$/i)?.[1] || "";
+        const describedCodes = new Set(
+          [row.securityCode, codeInDescription].map(identity).filter(Boolean),
+        );
+        const withoutIncomePrefix = row.securityName.replace(
+          /^(?:dividend\s+cash|dividend|interest(?:\s+payment)?)\s+/i,
+          "",
+        );
+        const describedNames = new Set(
+          [
+            withoutIncomePrefix,
+            withoutIncomePrefix.replace(/^.*?\bissuer:\s*/i, "").replace(/,\s*\([^)]+\)\s*$/i, ""),
+          ].map(identity).filter(Boolean),
+        );
+        const issuerEvidence = identity(withoutIncomePrefix.match(/\bissuer:\s*([^,]+)/i)?.[1] || "");
+        const couponEvidence = identity(withoutIncomePrefix.match(/\bcoupon(?:\s+rate)?:\s*([^,]+)/i)?.[1] || "");
+        const maturityEvidenceRaw = withoutIncomePrefix.match(/\bmaturity\s+date:\s*([^,]+)/i)?.[1] || "";
+        const evidenceDate = (value: unknown): string => {
+          const raw = text(value);
+          if (!raw) return "";
+          const parsed = new Date(raw);
+          return Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : identity(raw);
+        };
+        const maturityEvidence = evidenceDate(maturityEvidenceRaw);
+        const hasFixedIncomeEvidence = Boolean(issuerEvidence && couponEvidence && maturityEvidence);
+        const describedMatches = (describedCodes.size || describedNames.size || hasFixedIncomeEvidence)
+          ? securityGroups.flatMap(group => group.holdings
+            .filter(holding => {
+              const holdingCodes = [holding.securityCode, holding.isin].map(identity).filter(Boolean);
+              return holdingCodes.some(code => describedCodes.has(code)) ||
+                describedNames.has(identity(holding.companyName)) ||
+                (issuerEvidence && identity(holding.issuer) === issuerEvidence) ||
+                (hasFixedIncomeEvidence &&
+                  identity(holding.issuer) === issuerEvidence &&
+                  identity(holding.couponRate) === couponEvidence &&
+                  evidenceDate(holding.maturityDate) === maturityEvidence);
+            })
+            .map(holding => ({ group, holding })))
+          : [];
+        if (describedMatches.length === 1) {
+          row.classification = describedMatches[0].group.classification || null;
+          row.securityCode = describedMatches[0].holding.securityCode || describedMatches[0].holding.isin || null;
+          row.securityName = describedMatches[0].holding.companyName;
+          row.warnings = row.warnings.filter(warning => warning !== "Statement classification is unresolved.");
+        } else if (cashGroups.length === 1) {
+        row.classification = cashGroups[0].classification || null;
+        row.warnings = row.warnings.filter(warning => warning !== "Statement classification is unresolved.");
+        } else {
+          row.warnings.push("Cash/FX row cannot be assigned to one exact statement classification.");
+        }
+      }
+    }
+    for (const row of normalizedTransactions.rows) {
+      row.confidence = row.warnings.length ? 0.65 : 0.95;
+    }
+  }
   return {
     isWealthRegister: true,
     reportTitle: text(input.reportTitle) || "Wealth Register Report (PDF)",
     reportDate: isoDate(input.reportDate),
     groups,
-    errors,
+    errors: [...errors, ...normalizedTransactions.errors],
     sourceKind: isDbsStatement ? "dbs-investment-statement" : "wealth-register",
+    transactionEvents: normalizedTransactions.rows,
   };
 }
 
@@ -270,20 +525,78 @@ export async function tryParseWealthRegisterPdf(
   }
   const reportKind = supportedWealthRegisterPdfKind(rawText);
   if (!reportKind) return null;
+  const sections = reportKind === "dbs-investment-statement"
+    ? extractDbsInvestmentSections(rawText)
+    : null;
   const extractionText = reportKind === "dbs-investment-statement"
-    ? extractDbsPortfolioDetailsText(rawText)
+    ? sections && [
+      "PORTFOLIO DETAILS (holdings only):", sections.portfolioDetails,
+      "INVESTMENT TRANSACTIONAL DETAILS: Not included in this holdings request.",
+    ].join("\n\n")
     : rawText;
   if (!extractionText) return null;
-  const response = await openai.chat.completions.create({
-    model: "gpt-5",
-    messages: [
-      { role: "system", content: PROMPT },
-      { role: "user", content: `Detected report kind: ${reportKind}\n\n${extractionText.slice(0, 100_000)}` },
-    ],
-    max_completion_tokens: 16_384,
-  });
-  const content = response.choices[0]?.message?.content || "";
-  const match = content.match(/\{[\s\S]*\}/);
-  if (!match) return null;
-  return normalizeWealthRegisterPdfExtraction(JSON.parse(match[0]), reportKind);
+  const extractJson = async (
+    system: string,
+    user: string,
+    attempts: number,
+    model = "gpt-5",
+    maxCompletionTokens = 16_384,
+  ): Promise<Record<string, unknown> | null> => {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        const response = await openai.chat.completions.create({
+          model,
+          messages: [{ role: "system", content: system }, { role: "user", content: user.slice(0, 100_000) }],
+          max_completion_tokens: maxCompletionTokens,
+          reasoning_effort: "low",
+        }, { timeout: 120_000, maxRetries: 0 });
+        const content = response.choices[0]?.message?.content || "";
+        const match = content.match(/\{[\s\S]*\}/);
+        if (match) return JSON.parse(match[0]);
+      } catch (error) {
+        if (attempt + 1 >= attempts) throw error;
+      }
+    }
+    return null;
+  };
+  const holdingsPromise = extractJson(
+    PROMPT,
+    `Detected report kind: ${reportKind}\n\n${extractionText}`,
+    reportKind === "dbs-investment-statement" ? 2 : 1,
+  );
+  const transactionsPromise = reportKind === "dbs-investment-statement" && sections?.transactionalDetails
+    ? extractJson(
+      DBS_TRANSACTION_PROMPT,
+      sections.transactionalDetails,
+      2,
+      "gpt-5-mini",
+      8_192,
+    )
+    : Promise.resolve(null);
+  const [holdingsJson, transactionJson] = await Promise.all([holdingsPromise, transactionsPromise]);
+  if (!holdingsJson) return null;
+  if (reportKind === "dbs-investment-statement" && sections?.transactionalDetails) {
+    if (!transactionJson || !Array.isArray(transactionJson.transactions)) {
+      throw new Error("The DBS transaction pages could not be extracted reliably. Please retry the original statement.");
+    }
+    let transactions = transactionJson.transactions;
+    if (!dbsExtractedCashBalancesMatch(sections.transactionalDetails, transactions)) {
+      const fallback = await extractJson(
+        DBS_TRANSACTION_PROMPT,
+        sections.transactionalDetails,
+        1,
+        "gpt-5",
+        12_288,
+      );
+      if (fallback && Array.isArray(fallback.transactions) &&
+          dbsExtractedCashBalancesMatch(sections.transactionalDetails, fallback.transactions)) {
+        transactions = fallback.transactions;
+      }
+    }
+    if (!dbsExtractedCashBalancesMatch(sections.transactionalDetails, transactions)) {
+      throw new Error("The DBS cash transactions do not reproduce the statement balances. Nothing was staged; please retry the original statement.");
+    }
+    holdingsJson.transactions = transactions;
+  }
+  return normalizeWealthRegisterPdfExtraction(holdingsJson, reportKind);
 }

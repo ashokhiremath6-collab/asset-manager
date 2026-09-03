@@ -33,6 +33,9 @@ export default function ForeignStocks() {
   const [wealthParseSessionId, setWealthParseSessionId] = useState<string | null>(null);
   const [wealthSelected, setWealthSelected] = useState<Set<string>>(new Set());
   const [wealthEntitySelections, setWealthEntitySelections] = useState<Record<string, string>>({});
+  const [wealthTransactionSelections, setWealthTransactionSelections] = useState<Set<string>>(new Set());
+  const [wealthUnavailableAcknowledgments, setWealthUnavailableAcknowledgments] = useState<Set<string>>(new Set());
+  const [wealthReconciliationChecked, setWealthReconciliationChecked] = useState(false);
   const [wealthUploading, setWealthUploading] = useState(false);
   const [wealthConfirming, setWealthConfirming] = useState(false);
   const [wealthResult, setWealthResult] = useState<any[]>([]);
@@ -124,7 +127,10 @@ export default function ForeignStocks() {
       folio: h.accountId ?? null,
       folioEditable: true,
       extraFields: h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : undefined,
-      detailActions: [{ label: "Open portfolio", onClick: () => { window.location.href = `/foreign-stocks/${h.portfolioId}`; } }],
+      detailActions: [
+        ...(h.snapshotId ? [{ label: "Reconstruct history", onClick: () => { window.location.href = `/portfolio/stock/${h.portfolioId}/${h.snapshotId}/${h.id}`; } }] : []),
+        { label: "Open portfolio", onClick: () => { window.location.href = `/foreign-stocks/${h.portfolioId}`; } },
+      ],
     }));
   }, [filteredHoldings]);
 
@@ -182,6 +188,8 @@ export default function ForeignStocks() {
       setWealthEntitySelections(Object.fromEntries(data.groups
         .filter((g: any) => g.entityResolution?.entityId)
         .map((g: any) => [g.groupKey || g.subcategory, g.entityResolution.entityId])));
+      setWealthTransactionSelections(new Set((data.transactionEvents || []).map((row: any) => row.canonicalRowId)));
+      setWealthReconciliationChecked(data.sourceKind !== "dbs-investment-statement");
       setWealthStep("preview");
     } catch (err: any) {
       toast({ title: "Upload failed", description: err.message, variant: "destructive" });
@@ -200,6 +208,8 @@ export default function ForeignStocks() {
         body: JSON.stringify({
           parseSessionId: wealthParseSessionId,
           selectedGroups: Array.from(wealthSelected),
+          selectedTransactionRowIds: Array.from(wealthTransactionSelections),
+          unavailableReconciliationKeys: Array.from(wealthUnavailableAcknowledgments),
           entitySelections: wealthEntitySelections,
         }),
       });
@@ -216,6 +226,23 @@ export default function ForeignStocks() {
       setWealthConfirming(false);
     }
   }
+  async function recheckWealthReconciliation() {
+    if (!wealthParseSessionId || !wealthParsed) return;
+    setWealthConfirming(true);
+    try {
+      const res = await fetch("/api/snapshots/recheck-wealth-register", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parseSessionId: wealthParseSessionId, selectedGroups: Array.from(wealthSelected), selectedTransactionRowIds: Array.from(wealthTransactionSelections), entitySelections: wealthEntitySelections }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Could not recheck reconciliation");
+      setWealthParsed((current: any) => ({ ...current, groups: current.groups.map((group: any) =>
+        data.reconciliations?.[group.groupKey] ? { ...group, reconciliation: data.reconciliations[group.groupKey] } : group) }));
+      setWealthUnavailableAcknowledgments(new Set());
+      setWealthReconciliationChecked(true);
+    } catch (err: any) { toast({ title: "Recheck failed", description: err.message, variant: "destructive" }); }
+    finally { setWealthConfirming(false); }
+  }
 
   function resetWealthDialog() {
     setWealthStep("upload");
@@ -223,6 +250,9 @@ export default function ForeignStocks() {
     setWealthParseSessionId(null);
     setWealthSelected(new Set());
     setWealthEntitySelections({});
+    setWealthTransactionSelections(new Set());
+    setWealthUnavailableAcknowledgments(new Set());
+    setWealthReconciliationChecked(false);
     setWealthResult([]);
     if (wealthFileRef.current) wealthFileRef.current.value = "";
   }
@@ -232,7 +262,7 @@ export default function ForeignStocks() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight" data-testid="text-foreign-stocks-title">LRS</h1>
-          <p className="text-muted-foreground text-sm mt-1">Track and analyze your international equity investments</p>
+          <p className="text-muted-foreground text-sm mt-1">Track and analyze your international investments</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" data-testid="button-import-lrs" onClick={() => { resetWealthDialog(); setShowWealthImport(true); }}>
@@ -351,7 +381,7 @@ export default function ForeignStocks() {
           {wealthStep === "upload" && (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                 Upload your DBS Wealth Register Report in Excel or PDF format, or a DBS Consolidated Investment Statement PDF containing Portfolio Details. Supported international equity holdings will be prepared for review before import.
+                 Upload your DBS Wealth Register Report in Excel or PDF format, or a DBS Consolidated Investment Statement PDF containing Portfolio Details. Supported international investments will be prepared for review before import.
               </p>
               <div
                 className="border-2 border-dashed border-muted rounded-lg p-8 text-center cursor-pointer hover:border-primary/50 transition-colors"
@@ -420,7 +450,8 @@ export default function ForeignStocks() {
                       className={`flex items-start gap-3 p-3 rounded-md border cursor-pointer transition-colors ${checked ? "border-primary/50 bg-primary/5" : "border-muted"}`}
                        onClick={() => {
                         const next = new Set(wealthSelected);
-                        if (checked) next.delete(groupKey); else next.add(groupKey);
+                         if (checked) next.delete(groupKey); else next.add(groupKey);
+                         setWealthReconciliationChecked(false);
                         setWealthSelected(next);
                       }}
                       data-testid={`wealth-group-${g.subcategory.replace(/\s+/g, "-")}`}
@@ -437,12 +468,28 @@ export default function ForeignStocks() {
                            ))}
                         </p>
                          {g.destinationModule && <p className="text-xs text-muted-foreground mt-1">Destination: {g.destinationModule}</p>}
+                          {g.reconciliation && <div className={`mt-2 rounded border px-2 py-1.5 text-xs ${g.reconciliation.status === "RECONCILED" ? "border-emerald-300 bg-emerald-50 text-emerald-900" : g.reconciliation.status === "MISMATCH" ? "border-destructive/40 bg-destructive/5 text-destructive" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
+                            <p className="font-medium">Reconciliation: {g.reconciliation.status === "RECONCILED" ? "reconciled" : g.reconciliation.status === "MISMATCH" ? "mismatch" : "opening evidence unavailable"}</p>
+                            {g.reconciliation.exceptions?.map((message: string) => <p key={message}>{message}</p>)}
+                            {g.reconciliation.status === "UNAVAILABLE" && <label className="mt-1 flex items-start gap-2" onClick={(event) => event.stopPropagation()}>
+                              <Checkbox checked={wealthUnavailableAcknowledgments.has(g.reconciliation.key)} onCheckedChange={() => setWealthUnavailableAcknowledgments(current => {
+                                const next = new Set(current);
+                                if (next.has(g.reconciliation.key)) next.delete(g.reconciliation.key); else next.add(g.reconciliation.key);
+                                return next;
+                              })} />
+                              <span>I understand this saves reviewed history-only evidence and does not claim reconciliation passed.</span>
+                            </label>}
+                          </div>}
                          {g.entityResolution?.needsReview && (
                            <div className="mt-2" onClick={(event) => event.stopPropagation()}>
                              <Label className="text-xs">Confirm entity for {g.entityResolution.extractedName || "this statement"}</Label>
                              <Select
                                value={wealthEntitySelections[groupKey] || ""}
-                               onValueChange={(entityId) => setWealthEntitySelections((current) => ({ ...current, [groupKey]: entityId }))}
+                                onValueChange={(entityId) => {
+                                  setWealthEntitySelections((current) => ({ ...current, [groupKey]: entityId }));
+                                  setWealthReconciliationChecked(false);
+                                  setWealthUnavailableAcknowledgments(new Set());
+                                }}
                              >
                                <SelectTrigger className="h-8 mt-1"><SelectValue placeholder="Select entity" /></SelectTrigger>
                                <SelectContent>
@@ -459,14 +506,47 @@ export default function ForeignStocks() {
                   );
                 })}
               </div>
+              {wealthParsed.transactionEvents?.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-sm font-medium">Investment transactions</p>
+                  <div className="max-h-52 space-y-1 overflow-y-auto rounded-md border p-2">
+                    {wealthParsed.transactionEvents.map((row: any) => {
+                      const checked = wealthTransactionSelections.has(row.canonicalRowId);
+                      return <label key={row.canonicalRowId} className="flex cursor-pointer items-start gap-2 rounded p-2 text-xs hover:bg-muted/40">
+                        <Checkbox checked={checked} onCheckedChange={() => setWealthTransactionSelections(current => {
+                          const next = new Set(current);
+                          if (checked) next.delete(row.canonicalRowId); else next.add(row.canonicalRowId);
+                           setWealthReconciliationChecked(false);
+                           setWealthUnavailableAcknowledgments(new Set());
+                          return next;
+                        })} />
+                        <span className="min-w-0 flex-1">
+                          <span className="font-medium">{formatAssetDate(row.transactionDate)} · {row.action} · {row.securityName || row.cashAccount || "Investment cash"}</span>
+                          <span className="mt-0.5 block text-muted-foreground">
+                            {row.quantity ? `${row.quantity} units · ` : ""}{row.currency} {Math.abs(Number(row.signedCashAmount || 0)).toLocaleString()} · {row.legKind}
+                            {row.reference ? ` · Ref ${row.reference}` : ""}
+                          </span>
+                          {row.warnings?.map((warning: string) => <span key={warning} className="block text-amber-700">{warning}</span>)}
+                        </span>
+                        <Badge variant="outline">{Math.round(Number(row.confidence || 0) * 100)}%</Badge>
+                      </label>;
+                    })}
+                  </div>
+                </div>
+              )}
               <DialogFooter>
                 <Button variant="outline" onClick={() => setWealthStep("upload")}>Back</Button>
+                {wealthParsed.sourceKind === "dbs-investment-statement" && <Button variant="outline" disabled={wealthConfirming} onClick={recheckWealthReconciliation}>{wealthReconciliationChecked ? "Recheck reconciliation" : "Check reconciliation"}</Button>}
                 <Button
                   data-testid="button-confirm-wealth-import"
-                   disabled={wealthSelected.size === 0 || wealthConfirming || wealthParsed.groups.some((g: any) =>
+                   disabled={wealthSelected.size === 0 || wealthConfirming ||
+                     (wealthParsed.sourceKind === "dbs-investment-statement" && !wealthReconciliationChecked) ||
+                     wealthParsed.groups.some((g: any) =>
                      wealthSelected.has(g.groupKey || g.subcategory) &&
                      g.entityResolution?.needsReview &&
-                     !wealthEntitySelections[g.groupKey || g.subcategory])}
+                      !wealthEntitySelections[g.groupKey || g.subcategory]) ||
+                      wealthParsed.groups.some((g: any) => wealthSelected.has(g.groupKey || g.subcategory) &&
+                        (g.reconciliation?.status === "UNAVAILABLE" && !wealthUnavailableAcknowledgments.has(g.reconciliation.key)))}
                   onClick={handleWealthConfirm}
                 >
                    {wealthConfirming ? "Importing..." : `Import ${wealthSelected.size} Section${wealthSelected.size !== 1 ? "s" : ""}`}

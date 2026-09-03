@@ -101,7 +101,10 @@ export type ResearchReport = {
   updatedAt: string;
 };
 
-export type TradeTransactionAction = "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT" | "DIVIDEND";
+export type TradeTransactionAction =
+  | "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT"
+  | "SUBSCRIPTION" | "REDEMPTION" | "DIVIDEND" | "INTEREST" | "FEE"
+  | "CASH_TRANSFER_IN" | "CASH_TRANSFER_OUT" | "FX_IN" | "FX_OUT" | "SPLIT";
 
 export type ManualTransactionInput = {
   action: TradeTransactionAction;

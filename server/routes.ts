@@ -35,6 +35,7 @@ import { parseExcelBuffer, parseLenientNumber } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, isLikelyNonHoldingText, looksLikeContractNoteSpreadsheet, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
 import { tryParseWealthRegisterPdf } from "./wealth-register-pdf-parser";
 import { convertDbsHoldingToInr, dbsStatementImportLockIdentity } from "./dbs-statement-import";
+import { reconcileDbsPreviewGroup } from "./dbs-lrs-preview-reconciliation";
 import { validateWealthRegisterParseSession, type WealthRegisterParseSession } from "./wealth-register-session";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { unlockPdfIfNeeded, isPdfUpload } from "./pdf-unlock";
@@ -105,7 +106,7 @@ import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dash
 import { currentIstIsoDate } from "@shared/ist-date";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { historyOnlyCorrectionErrors } from "./trade-history";
-import { reconcileStockHistory, sameStockHistoryVersion } from "@shared/stock-history-reconciliation";
+import { isEditableStockHistoryRow, reconcileStockHistory, sameStockHistoryVersion } from "@shared/stock-history-reconciliation";
 import { selectPmsInceptionDate } from "./pms-inception";
 import {
   buildHoldingLedgerCashFlows,
@@ -223,6 +224,35 @@ function wealthRegisterReportDateToIso(reportDate: string | null): string {
     throw new Error("The cached Wealth Register report date is invalid. Please upload the report again.");
   }
   return parsed.toISOString().slice(0, 10);
+}
+
+function dbsReconciliationTransactionsForGroup(
+  group: { classification?: unknown; section?: unknown },
+  rows: any[],
+  selectedIds?: Set<string>,
+): any[] {
+  const selected = selectedIds
+    ? rows.filter(row => selectedIds.has(row.canonicalRowId))
+    : rows;
+  const cashGroup = /\bcash\b/i.test(String(group.classification || group.section || ""));
+  if (cashGroup) {
+    return selected.filter(row => row.legKind === "CASH" || row.legKind === "FX");
+  }
+  const classification = String(group.classification || "").trim().toLowerCase();
+  return selected.filter(row =>
+    row.legKind === "SECURITY" &&
+    String(row.classification || "").trim().toLowerCase() === classification);
+}
+
+function dbsPersistenceTransactionsForGroup(
+  group: { classification?: unknown },
+  rows: any[],
+  selectedIds: Set<string>,
+): any[] {
+  const classification = String(group.classification || "").trim().toLowerCase();
+  return rows.filter(row =>
+    selectedIds.has(row.canonicalRowId) &&
+    String(row.classification || "").trim().toLowerCase() === classification);
 }
 
 function cacheContractNoteParseSession(session: Omit<ContractNoteParseSession, "expiresAt">): string {
@@ -3779,6 +3809,30 @@ export async function registerRoutes(
             needsReview: matches.length !== 1,
           };
         }
+        // Reconciliation is calculated from tenant-scoped durable DBS evidence,
+        // not from browser-supplied opening balances. Statement dates determine
+        // predecessor order (never upload order or lexical display text).
+        await withTenantDbContext(userId, tenantId, async tx => {
+          const foreignPortfolios = (await storage.getPortfolios(undefined, tenantId, tx))
+            .filter((portfolio: any) => portfolio.type === "FOREIGN_STOCKS");
+          for (const group of result.groups) {
+            const entityId = group.entityResolution?.entityId;
+            const reportDate = group.asOfDate || result.reportDate;
+            if (!entityId || !reportDate) continue;
+            const portfolios = foreignPortfolios.filter((portfolio: any) => portfolio.entityId === entityId);
+            const snapshotsByPortfolio = await Promise.all(portfolios.map((portfolio: any) =>
+              storage.getSnapshotsByPortfolio(portfolio.id, tx)));
+            const candidateSnapshots = snapshotsByPortfolio.flat();
+            const candidateHoldings = (await Promise.all(candidateSnapshots.map((snapshot: any) =>
+              storage.getHoldingsBySnapshot(snapshot.id, tx)))).flat();
+            const transactions = dbsReconciliationTransactionsForGroup(group, result.transactionEvents || []);
+            group.reconciliation = reconcileDbsPreviewGroup({
+              group, entityId, reportDate, transactions,
+              snapshots: candidateSnapshots,
+              holdings: candidateHoldings,
+            });
+          }
+        });
       }
       const parseSessionId = cacheWealthRegisterParseSession({ tenantId, userId, result, fileHash });
       res.json({ ...result, parseSessionId });
@@ -3792,27 +3846,95 @@ export async function registerRoutes(
     }
   });
 
+  // Rechecks tenant-bound canonical preview rows after the analyst resolves an
+  // entity or excludes a reviewable transaction; no PDF bytes leave the cache.
+  app.post("/api/snapshots/recheck-wealth-register", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const userId = getUserId(req);
+    const { parseSessionId, selectedGroups, selectedTransactionRowIds, entitySelections } = req.body || {};
+    if (typeof parseSessionId !== "string") { res.status(400).json({ message: "A preview session is required." }); return; }
+    const validation = validateWealthRegisterParseSession(getWealthRegisterParseSession(parseSessionId), tenantId, userId, selectedGroups, Date.now(), selectedTransactionRowIds);
+    if (!validation.ok) { res.status(400).json({ message: validation.message }); return; }
+    if (validation.session.result.sourceKind !== "dbs-investment-statement") { res.json({ groups: validation.session.result.groups }); return; }
+    const selections = entitySelections && typeof entitySelections === "object" ? entitySelections as Record<string, unknown> : {};
+    try {
+      const reconciliations = await withTenantDbContext(userId, tenantId, async tx => {
+        const allPortfolios = (await storage.getPortfolios(undefined, tenantId, tx)).filter((p: any) => p.type === "FOREIGN_STOCKS");
+        const allSnapshots = (await Promise.all(allPortfolios.map((p: any) => storage.getSnapshotsByPortfolio(p.id, tx)))).flat();
+        const allHoldings = (await Promise.all(allSnapshots.map((s: any) => storage.getHoldingsBySnapshot(s.id, tx)))).flat();
+        const result: Record<string, any> = {};
+        for (const group of validation.session.result.groups.filter(g => validation.selectedGroupKeys.includes(g.groupKey))) {
+          const selectedEntity = selections[group.groupKey];
+          const entityId: string | null = typeof selectedEntity === "string"
+            ? selectedEntity
+            : group.entityResolution?.entityId || null;
+          if (!entityId || !await tenantEntity(entityId, tenantId, tx)) {
+            result[group.groupKey] = { status: "UNAVAILABLE", requiresAcknowledgment: true, key: `${group.groupKey}:entity-unresolved`, exceptions: ["Select an entity before reconciliation can use trusted predecessor evidence."] };
+            continue;
+          }
+          result[group.groupKey] = reconcileDbsPreviewGroup({
+            group, entityId, reportDate: group.asOfDate || validation.session.result.reportDate || "",
+            transactions: dbsReconciliationTransactionsForGroup(
+              group,
+              validation.session.result.transactionEvents || [],
+              new Set(validation.selectedTransactionRowIds),
+            ),
+            snapshots: allSnapshots,
+            holdings: allHoldings,
+          });
+        }
+        return result;
+      });
+      res.json({ reconciliations });
+    } catch (err: any) { res.status(500).json({ message: err.message || "Could not recheck reconciliation." }); }
+  });
+
   // ─── Wealth Register Confirm (create one portfolio per group) ──────────────────────────
   app.post("/api/snapshots/confirm-wealth-register", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const userId = getUserId(req);
-      const { parseSessionId, selectedGroups, entitySelections } = req.body as {
+      const { parseSessionId, selectedGroups, selectedTransactionRowIds, unavailableReconciliationKeys, entitySelections } = req.body as {
         parseSessionId?: unknown;
         selectedGroups?: unknown;
+        selectedTransactionRowIds?: unknown;
+        unavailableReconciliationKeys?: unknown;
         entitySelections?: unknown;
       };
       if (typeof parseSessionId !== "string" || !parseSessionId) {
         res.status(400).json({ message: "A Wealth Register preview session is required." }); return;
       }
       const session = getWealthRegisterParseSession(parseSessionId);
-      const validation = validateWealthRegisterParseSession(session, tenantId, userId, selectedGroups);
+      const validation = validateWealthRegisterParseSession(session, tenantId, userId, selectedGroups, Date.now(), selectedTransactionRowIds);
       if (!validation.ok) {
         res.status(400).json({ message: validation.message }); return;
       }
       const groups = validation.session.result.groups;
       const selectedSet = new Set(validation.selectedGroupKeys);
+      const selectedTransactionSet = new Set(validation.selectedTransactionRowIds);
+      const selectedTransactions = (validation.session.result.transactionEvents || [])
+        .filter((row: any) => selectedTransactionSet.has(row.canonicalRowId));
+      const selectedClassifications = new Set(groups
+        .filter((group: any) => selectedSet.has(group.groupKey))
+        .map((group: any) => String(group.classification || "").trim().toLowerCase()));
+      const cashGroupSelected = groups.some((group: any) =>
+        selectedSet.has(group.groupKey) &&
+        /\bcash\b/i.test(String(group.classification || group.section || "")));
+      const usedSelectedTransactions = selectedTransactions.filter((row: any) =>
+        row.legKind === "SECURITY"
+          ? selectedClassifications.has(String(row.classification || "").trim().toLowerCase())
+          : cashGroupSelected);
+      if (usedSelectedTransactions.some((row: any) =>
+        !row.classification ||
+        (row.legKind === "SECURITY" && !row.securityCode && !row.securityName))) {
+        res.status(400).json({ message: "Selected transaction rows contain an unresolved security identity or statement classification. Exclude them or correct the source statement before confirming." });
+        return;
+      }
+      const acknowledgedUnavailable = new Set(Array.isArray(unavailableReconciliationKeys)
+        ? unavailableReconciliationKeys.filter((key): key is string => typeof key === "string")
+        : []);
       const asOfDate = wealthRegisterReportDateToIso(validation.session.result.reportDate);
       const selectedGroupsToImport = groups.filter((group: any) =>
         selectedSet.has(group.groupKey) &&
@@ -3827,6 +3949,21 @@ export async function registerRoutes(
       const reviewedEntitySelections = entitySelections && typeof entitySelections === "object"
         ? entitySelections as Record<string, unknown>
         : {};
+      const dbsFxRates: Record<string, number> = { INR: 1 };
+      if (isDbsStatement) {
+        const currencies = new Set<string>();
+        for (const group of selectedGroupsToImport) {
+          for (const holding of group.holdings) {
+            currencies.add(String(holding.currency || group.currency || "INR").toUpperCase());
+          }
+        }
+        for (const row of usedSelectedTransactions) {
+          currencies.add(String(row.currency || "INR").toUpperCase());
+        }
+        for (const currency of Array.from(currencies)) {
+          dbsFxRates[currency] = currency === "INR" ? 1 : await getClosingExchangeRate(currency, "INR");
+        }
+      }
 
       for (const group of selectedGroupsToImport) {
         const assetType: "FOREIGN_STOCKS" | "MUTUAL_FUND" | "DIRECT_EQUITY" =
@@ -3853,16 +3990,9 @@ export async function registerRoutes(
           ? `LRS portfolio – ${group.subcategory}. Imported from Wealth Register Report (${asOfDate}). Investment currency: ${investmentCurrency}.`
           : `${group.subcategory}. Imported from Wealth Register Report (${asOfDate}).`;
 
-        const fxRates: Record<string, number> = { INR: 1 };
-        if (isDbsStatement) {
-          for (const currency of Array.from(new Set<string>(group.holdings.map((holding: any) =>
-            String(holding.currency || group.currency || "INR").toUpperCase())))) {
-            fxRates[currency] = currency === "INR" ? 1 : await getClosingExchangeRate(currency, "INR");
-          }
-        }
         const convertedHoldings = isDbsStatement ? group.holdings.map((holding: any) => {
           const nativeCurrency = String(holding.currency || group.currency || "INR").toUpperCase();
-          const fxRate = fxRates[nativeCurrency] || 1;
+          const fxRate = dbsFxRates[nativeCurrency] || 1;
           return convertDbsHoldingToInr(holding, group.classification, fxRate);
         }) : group.holdings;
         const totalValue = convertedHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
@@ -3890,14 +4020,52 @@ export async function registerRoutes(
             : "Wealth Register Report",
           classification: group.classification || null,
           groupKey: group.groupKey,
+          sourceGroup: group,
+          reportDate: group.asOfDate || validation.session.result.reportDate,
+          fxRates: dbsFxRates,
+          reconciliationTransactions: dbsReconciliationTransactionsForGroup(
+            group,
+            validation.session.result.transactionEvents || [],
+            selectedTransactionSet,
+          ),
+          transactions: dbsPersistenceTransactionsForGroup(
+            group,
+            validation.session.result.transactionEvents || [],
+            selectedTransactionSet,
+          ),
         });
       }
 
       const created = await withTenantDbContext(userId, tenantId, async tx => {
+        if (isDbsStatement) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`dbs-statement-import:${tenantId}:${validation.session.fileHash || "unknown"}`}))`);
+        }
         const results: { portfolioName: string; holdings: number; classification: string | null; status: "imported" | "already imported" }[] = [];
         for (const group of preparedGroups) {
           if (isDbsStatement && !await tenantEntity(group.selectedEntityId, tenantId, tx)) {
             throw new Error(`The reviewed entity for ${group.portfolioName} is not in the active tenant`);
+          }
+          if (isDbsStatement) {
+            const foreignPortfolios = (await storage.getPortfolios(undefined, tenantId, tx))
+              .filter((candidate: any) => candidate.type === "FOREIGN_STOCKS" && candidate.entityId === group.selectedEntityId);
+            const candidateSnapshots = (await Promise.all(foreignPortfolios.map((candidate: any) =>
+              storage.getSnapshotsByPortfolio(candidate.id, tx)))).flat();
+            const candidateHoldings = (await Promise.all(candidateSnapshots.map((candidate: any) =>
+              storage.getHoldingsBySnapshot(candidate.id, tx)))).flat();
+            const reconciliation = reconcileDbsPreviewGroup({
+              group: group.sourceGroup,
+              entityId: group.selectedEntityId,
+              reportDate: group.reportDate || asOfDate,
+              transactions: group.reconciliationTransactions,
+              snapshots: candidateSnapshots,
+              holdings: candidateHoldings,
+            });
+            if (reconciliation.status === "MISMATCH") {
+              throw new LedgerCorrectionError(409, `Selected ${group.classification || group.portfolioName} transactions do not reconcile: ${reconciliation.exceptions.join(" ")}`);
+            }
+            if (reconciliation.status === "UNAVAILABLE" && !acknowledgedUnavailable.has(reconciliation.key)) {
+              throw new LedgerCorrectionError(400, `Acknowledge unavailable opening evidence for ${group.classification || group.portfolioName} before confirming.`);
+            }
           }
           if (isDbsStatement) {
             const lockKey = dbsStatementImportLockIdentity(
@@ -3976,7 +4144,61 @@ export async function registerRoutes(
               },
             });
           }
-          await storage.createHoldings(holdingsToInsert, tx);
+          const createdHoldings = await storage.createHoldings(holdingsToInsert, tx);
+          for (const row of group.transactions || []) {
+            const normalizeIdentity = (value: unknown) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+            const matchedHolding = createdHoldings.find((holding: any) => {
+              const raw = holding.rawRowJson || {};
+              if (row.securityCode && (raw.securityCode || raw.ISIN)) {
+                return normalizeIdentity(row.securityCode) === normalizeIdentity(raw.securityCode || raw.ISIN);
+              }
+              return row.securityName && normalizeIdentity(row.securityName) === normalizeIdentity(holding.companyName);
+            });
+            await storage.createTradeTransaction({
+              tenantId,
+              portfolioId: portfolio.id,
+              portfolioName: portfolio.name,
+              portfolioType: portfolio.type,
+              entityId: group.selectedEntityId,
+              action: row.action,
+              name: row.securityName || row.cashAccount || `${row.currency} investment cash`,
+              ticker: row.securityCode || null,
+              isin: null,
+              assetType: "foreign_stock",
+              quantity: row.quantity || 0,
+              price: row.price,
+              amount: Math.abs(row.signedCashAmount || 0) * Number(group.fxRates?.[row.currency] || 1),
+              currency: row.currency,
+              tradeDate: row.transactionDate,
+              valueDate: row.valueDate,
+              statementClassification: row.classification,
+              accountId: row.cashAccount,
+              signedCashAmount: row.signedCashAmount,
+              nativeDebit: row.nativeDebit,
+              nativeCredit: row.nativeCredit,
+              sourceReference: row.reference,
+              linkedEventId: row.linkedEventId,
+              legKind: row.legKind,
+              tableSource: row.tableSource,
+              evidenceJson: {
+                rawText: row.rawText,
+                warnings: row.warnings,
+                canonicalRowId: row.canonicalRowId,
+                fxRateToInr: Number(group.fxRates?.[row.currency] || 1),
+                reportingCurrency: "INR",
+              } as any,
+              entryMode: "HISTORY_ONLY",
+              appliedSnapshotId: snapshot.id,
+              appliedHoldingId: matchedHolding?.id || null,
+              sourceFileHash: validation.session.fileHash || null,
+              parserVersion: "dbs-lrs-v1",
+              confidence: row.confidence,
+              needsReview: row.warnings.length > 0,
+              reviewReasons: row.warnings,
+              destinationKey: `dbs-lrs:${portfolio.id}`,
+              rowFingerprint: row.rowFingerprint,
+            }, tx);
+          }
           results.push({ portfolioName: group.portfolioName, holdings: holdingsToInsert.length, classification: group.classification, status: "imported" });
         }
         return results;
@@ -3986,6 +4208,10 @@ export async function registerRoutes(
 
       res.json({ created });
     } catch (err: any) {
+      if (err instanceof LedgerCorrectionError) {
+        res.status(err.status).json({ message: err.message });
+        return;
+      }
       res.status(500).json({ message: err.message || "Failed to import portfolios" });
     }
   });
@@ -6037,13 +6263,14 @@ export async function registerRoutes(
 
     const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     const normalized: Array<{
-      sourceId: string | null; action: "BUY" | "SELL" | "DIVIDEND"; quantity: number;
+      sourceId: string | null; action: "BUY" | "SELL" | "SUBSCRIPTION" | "REDEMPTION" | "DIVIDEND" | "INTEREST" | "FEE" | "SPLIT"; quantity: number;
       price: number | null; amount: number; tradeDate: string; notes: string | null;
     }> = [];
     const submittedSourceIds = new Set<string>();
     for (let index = 0; index < rows.length; index++) {
       const input = rows[index];
-      const action = normalizeFundTransactionAction(input?.action);
+      const submittedAction = String(input?.action || "").trim().toUpperCase();
+      const action = submittedAction as "BUY" | "SELL" | "SUBSCRIPTION" | "REDEMPTION" | "DIVIDEND" | "INTEREST" | "FEE" | "SPLIT";
       const quantity = Number(input?.quantity);
       const price = Number(input?.price);
       const amount = Number(input?.amount);
@@ -6054,20 +6281,22 @@ export async function registerRoutes(
         return;
       }
       if (sourceId) submittedSourceIds.add(sourceId);
-      if (action !== "BUY" && action !== "SELL" && action !== "DIVIDEND") {
-        res.status(400).json({ message: `transactions[${index}]: action must be BUY, SELL, or DIVIDEND`, row: index });
+      const allowedActions = new Set(["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE", "SPLIT"]);
+      if (!allowedActions.has(action)) {
+        res.status(400).json({ message: `transactions[${index}]: action is not supported for position history`, row: index });
         return;
       }
-      if (action !== "DIVIDEND" && (!Number.isFinite(quantity) || quantity <= 0)) {
-        res.status(400).json({ message: `transactions[${index}]: quantity must be a positive number`, row: index });
+      const isCashOnlyAction = action === "DIVIDEND" || action === "INTEREST" || action === "FEE";
+      if (!isCashOnlyAction && (!Number.isFinite(quantity) || (action === "SPLIT" ? quantity === 0 : quantity <= 0))) {
+        res.status(400).json({ message: `transactions[${index}]: quantity must be a ${action === "SPLIT" ? "nonzero signed" : "positive"} number`, row: index });
         return;
       }
-      if (action !== "DIVIDEND" && (!Number.isFinite(price) || price <= 0)) {
+      if (!isCashOnlyAction && action !== "SPLIT" && (!Number.isFinite(price) || price <= 0)) {
         res.status(400).json({ message: `transactions[${index}]: price must be a positive number`, row: index });
         return;
       }
-      if (action === "DIVIDEND" && (!Number.isFinite(amount) || amount <= 0)) {
-        res.status(400).json({ message: `transactions[${index}]: dividend amount must be a positive number`, row: index });
+      if (isCashOnlyAction && (!Number.isFinite(amount) || amount <= 0)) {
+        res.status(400).json({ message: `transactions[${index}]: cash amount must be a positive number`, row: index });
         return;
       }
       if (typeof tradeDate !== "string" || !isValidIso(tradeDate) || tradeDate > todayIsoIst) {
@@ -6076,9 +6305,9 @@ export async function registerRoutes(
       }
       normalized.push({
         sourceId, action,
-        quantity: action === "DIVIDEND" ? 0 : quantity,
-        price: action === "DIVIDEND" ? null : price,
-        amount: action === "DIVIDEND" ? amount : quantity * price,
+        quantity: isCashOnlyAction ? 0 : quantity,
+        price: isCashOnlyAction || action === "SPLIT" ? null : price,
+        amount: isCashOnlyAction ? amount : action === "SPLIT" ? 0 : quantity * price,
         tradeDate,
         notes: typeof input.notes === "string" ? input.notes.trim() || null : null,
       });
@@ -6089,7 +6318,9 @@ export async function registerRoutes(
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"stock-history-confirm:" + tenantId + ":" + holdingId}))`);
         const portfolio = await storage.getPortfolioForTenant(portfolioId, tenantId, tx);
         if (!portfolio) throw new LedgerCorrectionError(404, "Portfolio not found");
-        if (portfolio.type !== "DIRECT_EQUITY") throw new LedgerCorrectionError(400, "Share history is only available for Direct Equity portfolios");
+        if (portfolio.type !== "DIRECT_EQUITY" && portfolio.type !== "FOREIGN_STOCKS") {
+          throw new LedgerCorrectionError(400, "Position history is only available for Direct Equity and LRS portfolios");
+        }
         const snapshot = await storage.getSnapshot(snapshotId);
         if (!snapshot || snapshot.portfolioId !== portfolio.id) throw new LedgerCorrectionError(409, "Snapshot does not belong to the selected portfolio");
         const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
@@ -6112,14 +6343,14 @@ export async function registerRoutes(
         const active = all.filter((trade: any) =>
           !trade.reversalOfTransactionId &&
           !supersededIds.has(trade.id) &&
-          (trade.action === "BUY" || trade.action === "SELL" || trade.action === "DIVIDEND") &&
+          isEditableStockHistoryRow(trade) &&
           matchesPosition(trade));
         const actualIds = active.map((trade: any) => trade.id).sort();
-        const expectedSorted = Array.from(new Set(expectedIds)).sort();
+        const expectedSorted = Array.from(new Set<string>(expectedIds as string[])).sort();
         if (!sameStockHistoryVersion(expectedSorted, actualIds)) {
           throw new LedgerCorrectionError(409, "Transaction history changed while you were editing. Reload and review the latest version before confirming.");
         }
-        if ([...submittedSourceIds].some(id => !actualIds.includes(id))) {
+        if (Array.from(submittedSourceIds).some(id => !actualIds.includes(id))) {
           throw new LedgerCorrectionError(409, "A submitted source transaction is no longer active. Reload and review the history.");
         }
 
@@ -6135,17 +6366,23 @@ export async function registerRoutes(
         const entityId = holding.entityId || portfolio.entityId || null;
         const tenantEntities = await storage.getEntities(undefined, tenantId, tx);
         const entityName = entityId ? tenantEntities.find(entity => entity.id === entityId)?.name || null : null;
+        const activeById = new Map(active.map((trade: any) => [trade.id, trade]));
         const created = [];
         for (const row of normalized.sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))) {
+          const source: any = row.sourceId ? activeById.get(row.sourceId) : null;
           created.push(await storage.createTradeTransaction({
             tenantId, portfolioId: portfolio.id, portfolioName: portfolio.name, portfolioType: portfolio.type,
             entityId, entityName, action: row.action, name: holding.companyName,
             ticker: holding.ticker || null, isin: holding.isin || null, exchange: holding.exchange || null,
-            series: holding.series || null, assetType: "equity", quantity: row.quantity, price: row.price,
+             series: holding.series || null, assetType: portfolio.type === "FOREIGN_STOCKS" ? "foreign_stock" : "equity", quantity: row.quantity, price: row.price,
             amount: row.amount, currency: holding.currency || portfolio.currency || "INR",
             tradeDate: row.tradeDate, notes: row.notes, entryMode: "HISTORY_ONLY",
             switchLinkState: "NOT_APPLICABLE", appliedSnapshotId: snapshot.id, appliedHoldingId: holding.id,
             correctionOfTransactionId: row.sourceId, correctedByUserId: getUserId(req),
+            linkedEventId: source?.linkedEventId || null,
+            legKind: source?.legKind || null,
+            valueDate: source?.valueDate || null,
+            transactionClassification: source?.transactionClassification || null,
           }, tx));
         }
         return created;

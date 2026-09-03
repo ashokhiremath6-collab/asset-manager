@@ -9,7 +9,7 @@ export type WealthRegisterParseSession = {
 };
 
 export type WealthRegisterSessionValidation =
-  | { ok: true; session: WealthRegisterParseSession; selectedGroupKeys: string[] }
+  | { ok: true; session: WealthRegisterParseSession; selectedGroupKeys: string[]; selectedTransactionRowIds: string[] }
   | { ok: false; message: string };
 
 export function validateWealthRegisterParseSession(
@@ -18,6 +18,7 @@ export function validateWealthRegisterParseSession(
   userId: string,
   selectedGroupKeys: unknown,
   now = Date.now(),
+  selectedTransactionRowIds?: unknown,
 ): WealthRegisterSessionValidation {
   if (!session || session.expiresAt <= now) {
     return { ok: false, message: "This Wealth Register preview has expired. Please upload the report again." };
@@ -34,5 +35,16 @@ export function validateWealthRegisterParseSession(
   if (selected.some((key) => !known.has(key))) {
     return { ok: false, message: "One or more selected Wealth Register groups are not in this preview." };
   }
-  return { ok: true, session, selectedGroupKeys: selected };
+  const transactionRows = session.result.transactionEvents || [];
+  const knownRows = new Set(transactionRows.map(row => row.canonicalRowId));
+  const selectedRows = selectedTransactionRowIds === undefined
+    ? transactionRows.map(row => row.canonicalRowId)
+    : Array.isArray(selectedTransactionRowIds) &&
+      selectedTransactionRowIds.every(id => typeof id === "string" && !!id)
+      ? Array.from(new Set(selectedTransactionRowIds as string[]))
+      : null;
+  if (!selectedRows || selectedRows.some(id => !knownRows.has(id))) {
+    return { ok: false, message: "One or more selected transaction rows are not in this preview." };
+  }
+  return { ok: true, session, selectedGroupKeys: selected, selectedTransactionRowIds: selectedRows };
 }

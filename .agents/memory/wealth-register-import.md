@@ -32,3 +32,15 @@ Excel and PDF previews are server-authoritative, short-lived sessions bound to t
 **Why:** PDF extraction uses an external model and all browser preview data is editable by callers. Persisting either payload directly would bypass normalization, section restrictions, and tenant ownership.
 
 **How to apply:** authorize before parsing or external processing, cache only normalized results, and make confirmation derive every saved field from that cache.
+
+DBS PDFs repeat section names in the contents page. The live investment area must be anchored on the final `Your Total Asset` occurrence, not the first `Portfolio Details` or `Transactional Details` text.
+
+**Why:** contents-page headings look valid but contain no holdings or activity; accepting them can silently produce an empty ledger.
+
+**How to apply:** split holdings and investment transactions only after the live asset anchor. When complete cash opening/closing balances are printed, every extracted CASH/FX leg must reproduce them or staging must fail.
+
+DBS rows preserve physical evidence while treating linked legs as one economic event: quantity history is edited through SECURITY legs, paired settlement CASH/FX legs remain immutable, and XIRR uses the linked cash amount and settlement date.
+
+**Why:** editing/counting both legs doubles quantity or cash; discarding the cash leg loses the authoritative settlement and audit trail.
+
+**How to apply:** reconcile cash across all selected classifications, persist each row once under its derived classification, carry linked-event identity through corrections, and deduplicate only within the source statement.

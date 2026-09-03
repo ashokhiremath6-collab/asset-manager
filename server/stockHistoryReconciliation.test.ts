@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  isEditableStockHistoryRow,
   reconcileStockHistory,
   sameStockHistoryVersion,
 } from "@shared/stock-history-reconciliation";
+
+test("paired DBS settlement legs stay immutable while quantity and income rows remain editable", () => {
+  assert.equal(isEditableStockHistoryRow({ action: "BUY", legKind: "SECURITY" }), true);
+  assert.equal(isEditableStockHistoryRow({ action: "BUY", legKind: "CASH" }), false);
+  assert.equal(isEditableStockHistoryRow({ action: "DIVIDEND", legKind: "CASH" }), true);
+  assert.equal(isEditableStockHistoryRow({ action: "FX_OUT", legKind: "FX" }), false);
+});
 
 test("full stock history reconciles only when buys less sells equal current units", () => {
   assert.equal(reconcileStockHistory([

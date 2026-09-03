@@ -14,11 +14,12 @@ import {
   validateStockTradeDraft,
 } from "@/lib/stock-position";
 import { activeTradeRows } from "@/lib/trade-lineage";
-import { reconcileStockHistory } from "@shared/stock-history-reconciliation";
+import { isEditableStockHistoryRow, reconcileStockHistory } from "@shared/stock-history-reconciliation";
 
 type Holding = any;
 type Trade = any;
-type Draft = { id: number; sourceId?: string; action: "BUY" | "SELL" | "DIVIDEND"; tradeDate: string; quantity: string; price: string; amount: string; notes: string };
+type DraftAction = "BUY" | "SELL" | "SUBSCRIPTION" | "REDEMPTION" | "DIVIDEND" | "INTEREST" | "FEE" | "SPLIT";
+type Draft = { id: number; sourceId?: string; action: DraftAction; tradeDate: string; quantity: string; price: string; amount: string; notes: string };
 let draftId = 1;
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const money = (value: unknown, currency = "INR") => new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", { style: "currency", currency, maximumFractionDigits: 2 }).format(Number(value || 0));
@@ -44,6 +45,9 @@ export default function StockPosition() {
     enabled: !!snapshotId,
   });
   const holding = holdingsQuery.data?.find((item) => item.id === holdingId);
+  const portfoliosQuery = useQuery<any[]>({ queryKey: ["/api/portfolios"], queryFn: api.getPortfolios });
+  const portfolio = portfoliosQuery.data?.find(item => item.id === portfolioId);
+  const isLrs = portfolio?.type === "FOREIGN_STOCKS";
   const tradesQuery = useQuery<Trade[]>({ queryKey: ["trade-transactions"], queryFn: api.getTradeTransactions });
   const trades = useMemo(() => !holding ? [] : (tradesQuery.data || [])
     .filter((trade) => stockTradeMatchesPosition(trade, { holdingId, portfolioId, holding }))
@@ -52,7 +56,7 @@ export default function StockPosition() {
       String(b.createdAt || "").localeCompare(String(a.createdAt || ""))),
   [tradesQuery.data, holding, holdingId, portfolioId]);
   const activeHistoryTrades = useMemo(
-    () => activeTradeRows(trades).filter(trade => trade.action === "BUY" || trade.action === "SELL" || trade.action === "DIVIDEND"),
+    () => activeTradeRows(trades).filter(isEditableStockHistoryRow),
     [trades],
   );
   const activeHistoryVersion = activeHistoryTrades.map(trade => trade.id).sort().join("|");
@@ -64,7 +68,7 @@ export default function StockPosition() {
       .map(trade => ({
         id: draftId++,
         sourceId: trade.id,
-        action: trade.action as "BUY" | "SELL" | "DIVIDEND",
+        action: trade.action as DraftAction,
         tradeDate: trade.tradeDate?.slice(0, 10) || "",
         quantity: String(trade.quantity ?? ""),
         price: trade.price == null ? "" : String(trade.price),
@@ -81,9 +85,9 @@ export default function StockPosition() {
       const transactions = drafts.map((draft) => ({
         sourceId: draft.sourceId,
         action: draft.action,
-        quantity: draft.action === "DIVIDEND" ? 0 : Number(draft.quantity),
-        price: draft.action === "DIVIDEND" ? null : Number(draft.price),
-        amount: draft.action === "DIVIDEND" ? Number(draft.amount) : undefined,
+        quantity: ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? 0 : Number(draft.quantity),
+        price: ["DIVIDEND", "INTEREST", "FEE", "SPLIT"].includes(draft.action) ? null : Number(draft.price),
+        amount: ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? Number(draft.amount) : undefined,
         tradeDate: assetDateToIso(draft.tradeDate), notes: draft.notes.trim() || undefined,
       }));
       return api.confirmStockHistory(portfolioId, snapshotId, holdingId, expectedActiveIds, transactions);
@@ -108,7 +112,7 @@ export default function StockPosition() {
   const historyTallies = historyReconciliation.reconciled;
   return <div className="mx-auto max-w-[1500px] space-y-5 pb-10 animate-in fade-in duration-300">
     <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
-      <div><Link href="/portfolio" className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[.13em] text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Direct stocks</Link>
+        <div><Link href={isLrs ? "/foreign-stocks" : "/portfolio"} className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[.13em] text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> {isLrs ? "LRS" : "Direct stocks"}</Link>
         <div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-semibold tracking-tight">{holding.companyName}</h1><Badge variant="outline" className="font-mono">{holding.ticker || "UNLISTED"}</Badge>{holding.livePriced && <Badge className="bg-emerald-800 hover:bg-emerald-800">Live price</Badge>}</div>
         <p className="mt-1 text-sm text-muted-foreground">{holding.entityName || "Unassigned entity"} <span className="px-1.5">/</span> {holding.portfolioName || "Direct Equity"} <span className="px-1.5">/</span> ISIN {holding.isin || "not recorded"}</p></div>
       <div className="flex items-center gap-2">
@@ -124,14 +128,14 @@ export default function StockPosition() {
       {[["Units", num(holding.quantity)], ["Average cost", money(holding.avgCost, holding.currency)], ["Market price", money(holding.marketPrice, holding.currency)], ["Invested value", money(holding.purchaseValue, holding.currency)], ["Unrealized gain", `${gain >= 0 ? "+" : ""}${money(gain, holding.currency)} · ${Number(holding.gainPct || 0).toFixed(2)}%`], ["Since-inception XIRR", holding.irr == null ? "—" : `${Number(holding.irr).toFixed(2)}%`]].map(([label, value], index) => <div key={label} className="bg-card px-4 py-3"><p className="text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{label}</p><p data-private data-testid={label === "Since-inception XIRR" ? "text-stock-position-xirr" : undefined} className={`mt-1 font-mono text-sm font-medium ${index === 4 ? gain >= 0 ? "text-emerald-700" : "text-destructive" : index === 5 && holding.irr != null ? Number(holding.irr) >= 0 ? "text-emerald-700" : "text-destructive" : ""}`}>{value}</p></div>)}
     </section>
     <section className="rounded-lg border border-border bg-card shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete share history</h2><p className="text-xs text-muted-foreground">Edit the full active history here. Nothing is recorded until the transactions reconcile and you confirm.</p></div><Button variant="outline" size="sm" onClick={() => { setDrafts((rows) => [...rows, newDraft()]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete {isLrs ? "investment" : "share"} history</h2><p className="text-xs text-muted-foreground">Edit the full active history here. Nothing is recorded until the transactions reconcile and you confirm.</p></div><Button variant="outline" size="sm" onClick={() => { setDrafts((rows) => [...rows, newDraft()]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button></div>
       <div className="overflow-x-auto"><div className="min-w-[1010px] p-4"><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1.4fr_76px] gap-3 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground"><span>Action</span><span>Date</span><span>Quantity</span><span>Price / payout</span><span>Total value</span><span>Memo</span><span /></div>
       {drafts.map((draft, index) => <div key={draft.id} className={`mb-2 rounded-md border p-2 ${showErrors && errors[index].length ? "border-destructive/60 bg-destructive/5" : "border-border bg-background"}`}><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1.4fr_76px] items-center gap-3">
-        <div className="flex rounded border p-0.5">{(["BUY", "SELL", "DIVIDEND"] as const).map(action => <button key={action} onClick={() => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row, action} : row)); setHistoryDirty(true); }} className={`flex-1 rounded px-1.5 py-1 text-[10px] font-semibold ${draft.action === action ? action === "BUY" ? "bg-emerald-800 text-white" : action === "SELL" ? "bg-destructive text-white" : "bg-sky-700 text-white" : "text-muted-foreground"}`}>{action === "DIVIDEND" ? "DIVIDEND" : action}</button>)}</div>
+        <div className="flex flex-wrap rounded border p-0.5">{((isLrs ? ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE", "SPLIT"] : ["BUY", "SELL", "DIVIDEND"]) as DraftAction[]).map(action => <button key={action} onClick={() => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row, action} : row)); setHistoryDirty(true); }} className={`flex-1 rounded px-1.5 py-1 text-[9px] font-semibold ${draft.action === action ? action === "BUY" || action === "SUBSCRIPTION" ? "bg-emerald-800 text-white" : action === "SELL" || action === "REDEMPTION" || action === "FEE" ? "bg-destructive text-white" : "bg-sky-700 text-white" : "text-muted-foreground"}`}>{action}</button>)}</div>
         <Input type="date" value={draft.tradeDate} onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,tradeDate:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />
-        {draft.action === "DIVIDEND" ? <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">No unit change</div> : <Input type="number" value={draft.quantity} onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,quantity:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />}
-        <Input type="number" value={draft.action === "DIVIDEND" ? draft.amount : draft.price} placeholder={draft.action === "DIVIDEND" ? "Payout amount" : "Price per share"} onChange={(event) => { const field = draft.action === "DIVIDEND" ? "amount" : "price"; setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,[field]:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />
-        <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-right font-mono text-xs" data-private>{draft.action === "DIVIDEND" ? Number(draft.amount) > 0 ? money(draft.amount, holding.currency) : "—" : Number(draft.quantity) > 0 && Number(draft.price) > 0 ? money(Number(draft.quantity) * Number(draft.price), holding.currency) : "—"}</div>
+        {["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">No unit change</div> : <Input type="number" value={draft.quantity} onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,quantity:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />}
+        {draft.action === "SPLIT" ? <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">Zero cash</div> : <Input type="number" value={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? draft.amount : draft.price} placeholder={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? "Cash amount" : "Price per unit"} onChange={(event) => { const field = ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? "amount" : "price"; setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,[field]:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />}
+        <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-right font-mono text-xs" data-private>{["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? Number(draft.amount) > 0 ? money(draft.amount, holding.currency) : "—" : draft.action === "SPLIT" ? "—" : Number(draft.quantity) > 0 && Number(draft.price) > 0 ? money(Number(draft.quantity) * Number(draft.price), holding.currency) : "—"}</div>
         <Input value={draft.notes} placeholder="Broker note or rationale" onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,notes:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 text-xs" />
         <div className="flex gap-1"><Button variant="ghost" size="icon" title="Duplicate row" onClick={() => { setDrafts(rows => { const i=rows.indexOf(draft); return [...rows.slice(0,i+1), {...draft,id:draftId++,sourceId:undefined}, ...rows.slice(i+1)]; }); setHistoryDirty(true); }}><Copy className="size-3.5" /></Button><Button variant="ghost" size="icon" disabled={drafts.length === 1} title="Remove row" onClick={() => { setDrafts(rows => rows.filter(row => row.id !== draft.id)); setHistoryDirty(true); }}><X className="size-3.5" /></Button></div>
       </div>{showErrors && errors[index].map(error => <p key={error} className="mt-1 pl-[113px] text-xs text-destructive">{error}</p>)}</div>)}</div></div>

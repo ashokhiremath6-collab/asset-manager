@@ -27,3 +27,21 @@ test("accepts only a live owner-bound Wealth Register session and canonical keys
   assert.equal(validateWealthRegisterParseSession(session, "tenant-a", "user-a", ["forged"], 100).ok, false);
   assert.equal(validateWealthRegisterParseSession(session, "tenant-a", "user-a", ["lrs::DBS"], 200).ok, false);
 });
+
+test("rejects transaction row ids that were not issued by the bound preview", () => {
+  const session: any = {
+    tenantId: "tenant-a", userId: "user-a", expiresAt: 2_000,
+    result: {
+      groups: [{ groupKey: "equity::equity" }],
+      transactionEvents: [{ canonicalRowId: "canonical-row-1" }],
+    },
+  };
+  const accepted = validateWealthRegisterParseSession(
+    session, "tenant-a", "user-a", ["equity::equity"], 1_000, ["canonical-row-1"],
+  );
+  assert.equal(accepted.ok, true);
+  const tampered = validateWealthRegisterParseSession(
+    session, "tenant-a", "user-a", ["equity::equity"], 1_000, ["invented-row"],
+  );
+  assert.equal(tampered.ok, false);
+});

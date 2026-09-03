@@ -17,7 +17,7 @@ export type StockTradeIdentity = {
 };
 
 export type StockTradeDraft = {
-  action: "BUY" | "SELL" | "DIVIDEND";
+  action: "BUY" | "SELL" | "SUBSCRIPTION" | "REDEMPTION" | "DIVIDEND" | "INTEREST" | "FEE" | "SPLIT";
   tradeDate: string;
   quantity: string;
   price: string;
@@ -50,15 +50,17 @@ export function stockTradeMatchesPosition(
 
 export function validateStockTradeDraft(draft: StockTradeDraft, todayIso: string): string[] {
   const errors: string[] = [];
-  if (draft.action === "DIVIDEND") {
+  if (draft.action === "DIVIDEND" || draft.action === "INTEREST" || draft.action === "FEE") {
     if (!Number.isFinite(Number(draft.amount)) || Number(draft.amount) <= 0) {
-      errors.push("Enter a dividend payout greater than zero.");
+      errors.push(draft.action === "DIVIDEND"
+        ? "Enter a dividend payout greater than zero."
+        : "Enter a cash amount greater than zero.");
     }
   } else {
-    if (!Number.isFinite(Number(draft.quantity)) || Number(draft.quantity) <= 0) {
-      errors.push("Enter a quantity greater than zero.");
+    if (!Number.isFinite(Number(draft.quantity)) || (draft.action === "SPLIT" ? Number(draft.quantity) === 0 : Number(draft.quantity) <= 0)) {
+      errors.push(draft.action === "SPLIT" ? "Enter a nonzero signed split adjustment." : "Enter a quantity greater than zero.");
     }
-    if (!Number.isFinite(Number(draft.price)) || Number(draft.price) <= 0) {
+    if (draft.action !== "SPLIT" && (!Number.isFinite(Number(draft.price)) || Number(draft.price) <= 0)) {
       errors.push("Enter a price greater than zero.");
     }
   }
