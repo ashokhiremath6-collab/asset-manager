@@ -288,6 +288,20 @@ export const api = {
       `/portfolios/${encodeURIComponent(portfolioId)}/snapshots/${encodeURIComponent(snapshotId)}/holdings/${encodeURIComponent(holdingId)}/history-transactions`,
       { method: "POST", body: JSON.stringify({ transactions }) },
     ),
+  confirmStockHistory: (
+    portfolioId: string,
+    snapshotId: string,
+    holdingId: string,
+    expectedActiveTransactionIds: string[],
+    transactions: Array<Pick<ManualTransactionInput, "action" | "quantity" | "price" | "tradeDate" | "notes"> & { sourceId?: string }>,
+  ) =>
+    fetchAPI(
+      `/portfolios/${encodeURIComponent(portfolioId)}/snapshots/${encodeURIComponent(snapshotId)}/holdings/${encodeURIComponent(holdingId)}/history-reconstruction/confirm`,
+      {
+        method: "POST",
+        body: JSON.stringify({ expectedActiveTransactionIds, transactions }),
+      },
+    ),
   updateEntityDob: (id: string, dateOfBirth: string) =>
     fetchAPI(`/entities/${id}/dob`, { method: "PATCH", body: JSON.stringify({ dateOfBirth }) }),
   getEntityAliases: () => fetchAPI("/entity-aliases"),

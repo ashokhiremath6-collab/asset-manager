@@ -104,6 +104,7 @@ import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dash
 import { currentIstIsoDate } from "@shared/ist-date";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { historyOnlyCorrectionErrors } from "./trade-history";
+import { reconcileStockHistory, sameStockHistoryVersion } from "@shared/stock-history-reconciliation";
 import { selectPmsInceptionDate } from "./pms-inception";
 import {
   buildHoldingLedgerCashFlows,
@@ -5928,6 +5929,141 @@ export async function registerRoutes(
         return results;
       });
       res.json({ ok: true, transactions: created });
+    } catch (error) {
+      if (error instanceof LedgerCorrectionError) {
+        res.status(error.status).json({ message: error.message });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  app.post("/api/portfolios/:portfolioId/snapshots/:snapshotId/holdings/:holdingId/history-reconstruction/confirm", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const portfolioId = param(req, "portfolioId");
+    const snapshotId = param(req, "snapshotId");
+    const holdingId = param(req, "holdingId");
+    const rows = Array.isArray(req.body?.transactions) ? req.body.transactions : [];
+    const expectedIds = Array.isArray(req.body?.expectedActiveTransactionIds)
+      ? req.body.expectedActiveTransactionIds.filter((id: unknown): id is string => typeof id === "string")
+      : null;
+    if (!expectedIds) {
+      res.status(400).json({ message: "The active transaction version is required" });
+      return;
+    }
+    if (rows.length === 0 || rows.length > 500) {
+      res.status(400).json({ message: rows.length === 0 ? "At least one transaction is required" : "History can contain at most 500 transactions" });
+      return;
+    }
+
+    const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const normalized: Array<{
+      sourceId: string | null; action: "BUY" | "SELL"; quantity: number;
+      price: number; amount: number; tradeDate: string; notes: string | null;
+    }> = [];
+    const submittedSourceIds = new Set<string>();
+    for (let index = 0; index < rows.length; index++) {
+      const input = rows[index];
+      const action = normalizeFundTransactionAction(input?.action);
+      const quantity = Number(input?.quantity);
+      const price = Number(input?.price);
+      const tradeDate = input?.tradeDate;
+      const sourceId = typeof input?.sourceId === "string" && input.sourceId ? input.sourceId : null;
+      if (sourceId && submittedSourceIds.has(sourceId)) {
+        res.status(400).json({ message: `transactions[${index}]: source transaction is duplicated`, row: index });
+        return;
+      }
+      if (sourceId) submittedSourceIds.add(sourceId);
+      if (action !== "BUY" && action !== "SELL") {
+        res.status(400).json({ message: `transactions[${index}]: action must be BUY or SELL`, row: index });
+        return;
+      }
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        res.status(400).json({ message: `transactions[${index}]: quantity must be a positive number`, row: index });
+        return;
+      }
+      if (!Number.isFinite(price) || price <= 0) {
+        res.status(400).json({ message: `transactions[${index}]: price must be a positive number`, row: index });
+        return;
+      }
+      if (typeof tradeDate !== "string" || !isValidIso(tradeDate) || tradeDate > todayIsoIst) {
+        res.status(400).json({ message: `transactions[${index}]: tradeDate must be a valid date no later than today`, row: index });
+        return;
+      }
+      normalized.push({
+        sourceId, action, quantity, price, amount: quantity * price, tradeDate,
+        notes: typeof input.notes === "string" ? input.notes.trim() || null : null,
+      });
+    }
+
+    try {
+      const confirmed = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"stock-history-confirm:" + tenantId + ":" + holdingId}))`);
+        const portfolio = await storage.getPortfolioForTenant(portfolioId, tenantId, tx);
+        if (!portfolio) throw new LedgerCorrectionError(404, "Portfolio not found");
+        if (portfolio.type !== "DIRECT_EQUITY") throw new LedgerCorrectionError(400, "Share history is only available for Direct Equity portfolios");
+        const snapshot = await storage.getSnapshot(snapshotId);
+        if (!snapshot || snapshot.portfolioId !== portfolio.id) throw new LedgerCorrectionError(409, "Snapshot does not belong to the selected portfolio");
+        const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
+        const holding = holdings.find(candidate => candidate.id === holdingId);
+        if (!holding) throw new LedgerCorrectionError(409, "Holding does not belong to the selected snapshot");
+
+        const normalizeIdentity = (value: unknown) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const matchesPosition = (trade: any) => {
+          if (trade.appliedHoldingId === holding.id) return true;
+          if (trade.portfolioId !== portfolio.id) return false;
+          if (holding.entityId && trade.entityId !== holding.entityId) return false;
+          if (holding.isin && trade.isin) return normalizeIdentity(holding.isin) === normalizeIdentity(trade.isin);
+          if (holding.ticker && trade.ticker) return normalizeIdentity(holding.ticker) === normalizeIdentity(trade.ticker);
+          return normalizeIdentity(holding.companyName) === normalizeIdentity(trade.name);
+        };
+        const all = await storage.getTradeTransactions(tenantId, tx);
+        const supersededIds = new Set(all.flatMap((trade: any) => [
+          trade.reversalOfTransactionId, trade.correctionOfTransactionId,
+        ]).filter(Boolean));
+        const active = all.filter((trade: any) =>
+          !trade.reversalOfTransactionId &&
+          !supersededIds.has(trade.id) &&
+          (trade.action === "BUY" || trade.action === "SELL") &&
+          matchesPosition(trade));
+        const actualIds = active.map((trade: any) => trade.id).sort();
+        const expectedSorted = Array.from(new Set(expectedIds)).sort();
+        if (!sameStockHistoryVersion(expectedSorted, actualIds)) {
+          throw new LedgerCorrectionError(409, "Transaction history changed while you were editing. Reload and review the latest version before confirming.");
+        }
+        if ([...submittedSourceIds].some(id => !actualIds.includes(id))) {
+          throw new LedgerCorrectionError(409, "A submitted source transaction is no longer active. Reload and review the history.");
+        }
+
+        const currentQuantity = Number(holding.quantity || 0);
+        const reconciliation = reconcileStockHistory(normalized, currentQuantity);
+        if (!reconciliation.reconciled) {
+          throw new LedgerCorrectionError(409, `History does not reconcile: net transactions are ${reconciliation.netQuantity}, but the current position is ${currentQuantity}`);
+        }
+
+        for (const row of active) {
+          await appendReversalEvidenceOnly(tx, row, getUserId(req), "Superseded by confirmed full-history reconstruction");
+        }
+        const entityId = holding.entityId || portfolio.entityId || null;
+        const tenantEntities = await storage.getEntities(undefined, tenantId, tx);
+        const entityName = entityId ? tenantEntities.find(entity => entity.id === entityId)?.name || null : null;
+        const created = [];
+        for (const row of normalized.sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))) {
+          created.push(await storage.createTradeTransaction({
+            tenantId, portfolioId: portfolio.id, portfolioName: portfolio.name, portfolioType: portfolio.type,
+            entityId, entityName, action: row.action, name: holding.companyName,
+            ticker: holding.ticker || null, isin: holding.isin || null, exchange: holding.exchange || null,
+            series: holding.series || null, assetType: "equity", quantity: row.quantity, price: row.price,
+            amount: row.amount, currency: holding.currency || portfolio.currency || "INR",
+            tradeDate: row.tradeDate, notes: row.notes, entryMode: "HISTORY_ONLY",
+            switchLinkState: "NOT_APPLICABLE", appliedSnapshotId: snapshot.id, appliedHoldingId: holding.id,
+            correctionOfTransactionId: row.sourceId, correctedByUserId: getUserId(req),
+          }, tx));
+        }
+        return created;
+      });
+      res.json({ ok: true, transactions: confirmed });
     } catch (error) {
       if (error instanceof LedgerCorrectionError) {
         res.status(error.status).json({ message: error.message });
