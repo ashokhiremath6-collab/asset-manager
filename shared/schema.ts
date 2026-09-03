@@ -2264,3 +2264,29 @@ export const statementAttachments = pgTable("statement_attachments", {
   fileData: bytea("file_data").notNull(),
   createdAt: timestamp("created_at").defaultNow(),
 });
+
+// ─── DBS LRS Statement Vault ─────────────────────────────
+export const dbsStatementDocuments = pgTable("dbs_statement_documents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  uploadedByUserId: varchar("uploaded_by_user_id").notNull().references(() => users.id),
+  reportDate: text("report_date").notNull(),
+  reportingCurrency: text("reporting_currency").notNull(),
+  reportingTotal: real("reporting_total").notNull(),
+  reconciliationStatus: text("reconciliation_status").notNull(),
+  evidenceKind: text("evidence_kind").notNull(),
+  classifications: jsonb("classifications").notNull(),
+  snapshotIds: jsonb("snapshot_ids").notNull(),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileSize: integer("file_size").notNull(),
+  fileSha256: text("file_sha256").notNull(),
+  fileData: bytea("file_data").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_dbs_statement_documents_tenant_hash").on(t.tenantId, t.fileSha256),
+  index("idx_dbs_statement_documents_tenant_entity_date").on(t.tenantId, t.entityId, t.reportDate),
+]);
+
+export type DbsStatementDocument = typeof dbsStatementDocuments.$inferSelect;

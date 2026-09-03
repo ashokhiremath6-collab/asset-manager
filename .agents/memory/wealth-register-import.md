@@ -56,3 +56,9 @@ An accepted DBS statement with unavailable predecessor evidence is historical ev
 **Why:** an opening statement imported after a newer manually recorded position doubled the visible portfolio even though the acknowledgement explicitly described a history-only save.
 
 **How to apply:** mark unavailable accepted snapshots as history-only, mark reconciled DBS snapshots explicitly current, and fail closed for legacy DBS snapshots without evidence classification. Reconciliation reads history; current-portfolio projections do not.
+
+Confirmed DBS imports retain the original statement in a tenant-isolated document vault. The PDF, owner, printed total, classifications, evidence status, and linked snapshots must be committed atomically; deleting the vault copy must not delete historical portfolio evidence.
+
+**Why:** the owner wants original statements available for later review, while statement evidence must remain append-only and usable for reconciliation even if the stored PDF is removed.
+
+**How to apply:** keep document bytes behind authenticated no-store routes and forced RLS. One statement has one reviewed entity across every selected classification; different family members have independent vault and predecessor chains.

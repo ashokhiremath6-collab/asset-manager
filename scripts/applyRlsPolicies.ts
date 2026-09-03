@@ -41,6 +41,18 @@ async function apply() {
     `);
     console.log("[rls] SQL helper functions: OK");
 
+    await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_select_policy ON dbs_statement_documents`);
+    await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_insert_policy ON dbs_statement_documents`);
+    await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_update_policy ON dbs_statement_documents`);
+    await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_delete_policy ON dbs_statement_documents`);
+    await client.query(`CREATE POLICY dbs_statement_documents_select_policy ON dbs_statement_documents FOR SELECT USING (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY dbs_statement_documents_insert_policy ON dbs_statement_documents FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY dbs_statement_documents_update_policy ON dbs_statement_documents FOR UPDATE USING (tenant_id = current_app_tenant_id()) WITH CHECK (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY dbs_statement_documents_delete_policy ON dbs_statement_documents FOR DELETE USING (tenant_id = current_app_tenant_id())`);
+    await client.query(`ALTER TABLE dbs_statement_documents ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE dbs_statement_documents FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] dbs_statement_documents: 4 policies applied, RLS enabled and forced");
+
     // Every MF snapshot writer participates in one tenant-scoped transaction
     // lock, including older code paths that do not explicitly call a lock
     // helper. Reconciliation acquires the same lock before freshness reads.

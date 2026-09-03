@@ -22,6 +22,7 @@ import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { formatAssetDate } from "@shared/asset-date";
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
+import { DbsStatementVault } from "@/components/DbsStatementVault";
 
 export default function ForeignStocks() {
   const { toast } = useToast();
@@ -269,6 +270,7 @@ export default function ForeignStocks() {
           <p className="text-muted-foreground text-sm mt-1">Track and analyze your international investments</p>
         </div>
         <div className="flex gap-2">
+          <DbsStatementVault />
           <Button variant="outline" data-testid="button-import-lrs" onClick={() => { resetWealthDialog(); setShowWealthImport(true); }}>
             <Upload className="size-4 mr-2" /> Import LRS
           </Button>

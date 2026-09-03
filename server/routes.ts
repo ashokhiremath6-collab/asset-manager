@@ -20,6 +20,7 @@ import {
   snapshots,
   equityHoldings,
   tradeTransactions,
+  dbsStatementDocuments,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -3840,7 +3841,15 @@ export async function registerRoutes(
           }
         });
       }
-      const parseSessionId = cacheWealthRegisterParseSession({ tenantId, userId, result, fileHash });
+      const parseSessionId = cacheWealthRegisterParseSession({
+        tenantId,
+        userId,
+        result,
+        fileHash,
+        fileName: path.basename(file.originalname || "dbs-statement.pdf").replace(/[\r\n"]/g, "_").slice(0, 255),
+        mimeType: file.mimetype || "application/pdf",
+        fileData: Buffer.from(file.buffer),
+      });
       res.json({ ...result, parseSessionId });
     } catch (err: any) {
       const passwordProtected = err?.code === "PASSWORD_REQUIRED" || /password|encrypted/i.test(err?.message || "");
@@ -4047,12 +4056,18 @@ export async function registerRoutes(
           ),
         });
       }
+      if (isDbsStatement && new Set(preparedGroups.map((group) => group.selectedEntityId)).size !== 1) {
+        res.status(400).json({ message: "All sections in one DBS statement must be assigned to the same entity." });
+        return;
+      }
 
       const created = await withTenantDbContext(userId, tenantId, async tx => {
         if (isDbsStatement) {
           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`dbs-statement-import:${tenantId}:${validation.session.fileHash || "unknown"}`}))`);
         }
         const results: { portfolioName: string; holdings: number; classification: string | null; status: "imported" | "already imported" }[] = [];
+        const statementSnapshots: string[] = [];
+        const statementEvidenceKinds = new Set<string>();
         for (const group of preparedGroups) {
           let snapshotEvidenceKind: string | null = null;
           if (isDbsStatement && !await tenantEntity(group.selectedEntityId, tenantId, tx)) {
@@ -4104,6 +4119,12 @@ export async function registerRoutes(
               ? snapshot.sourceName === group.sourceName
               : snapshot.asOfDate === asOfDate && snapshot.sourceName === "Wealth Register Report");
           if (alreadyImported) {
+            const existingSnapshots = (await Promise.all(
+              priorPortfolios.map((portfolio: any) => storage.getSnapshotsByPortfolio(portfolio.id, tx)),
+            )).flat().filter((snapshot: any) => snapshot.sourceName === group.sourceName);
+            statementSnapshots.push(...existingSnapshots.map((snapshot: any) => snapshot.id));
+            existingSnapshots.forEach((snapshot: any) =>
+              statementEvidenceKinds.add(snapshot.evidenceKind || "HISTORY_ONLY"));
             results.push({ portfolioName: group.portfolioName, holdings: group.holdings.length, classification: group.classification, status: "already imported" });
             continue;
           }
@@ -4126,6 +4147,8 @@ export async function registerRoutes(
             totalValue: group.totalValue || null,
             portfolioId: portfolio.id,
           }, tx);
+          statementSnapshots.push(snapshot.id);
+          statementEvidenceKinds.add(snapshotEvidenceKind || "HISTORY_ONLY");
           const holdingsToInsert = [];
           for (const holding of group.holdings) {
             const resolved = isDbsStatement
@@ -4218,6 +4241,33 @@ export async function registerRoutes(
           }
           results.push({ portfolioName: group.portfolioName, holdings: holdingsToInsert.length, classification: group.classification, status: "imported" });
         }
+        if (
+          isDbsStatement &&
+          validation.session.fileData?.length &&
+          validation.session.fileHash &&
+          preparedGroups[0]?.selectedEntityId
+        ) {
+          const evidenceKind = statementEvidenceKinds.has("DBS_RECONCILED")
+            ? "DBS_RECONCILED"
+            : "HISTORY_ONLY";
+          await tx.insert(dbsStatementDocuments).values({
+            tenantId,
+            entityId: preparedGroups[0].selectedEntityId,
+            uploadedByUserId: userId,
+            reportDate: asOfDate,
+            reportingCurrency: validation.session.result.reportingCurrency || "SGD",
+            reportingTotal: Number(validation.session.result.reportingTotal || 0),
+            reconciliationStatus: evidenceKind === "DBS_RECONCILED" ? "RECONCILED" : "UNAVAILABLE",
+            evidenceKind,
+            classifications: preparedGroups.map((group) => group.classification).filter(Boolean),
+            snapshotIds: Array.from(new Set(statementSnapshots)),
+            fileName: validation.session.fileName || "dbs-statement.pdf",
+            mimeType: validation.session.mimeType || "application/pdf",
+            fileSize: validation.session.fileData.length,
+            fileSha256: validation.session.fileHash,
+            fileData: validation.session.fileData,
+          }).onConflictDoNothing();
+        }
         return results;
       });
 
@@ -4231,6 +4281,60 @@ export async function registerRoutes(
       }
       res.status(500).json({ message: err.message || "Failed to import portfolios" });
     }
+  });
+
+  app.get("/api/lrs/statements", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const rows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+      tx.select({
+        id: dbsStatementDocuments.id,
+        entityId: dbsStatementDocuments.entityId,
+        entityName: entities.name,
+        reportDate: dbsStatementDocuments.reportDate,
+        reportingCurrency: dbsStatementDocuments.reportingCurrency,
+        reportingTotal: dbsStatementDocuments.reportingTotal,
+        reconciliationStatus: dbsStatementDocuments.reconciliationStatus,
+        evidenceKind: dbsStatementDocuments.evidenceKind,
+        classifications: dbsStatementDocuments.classifications,
+        fileName: dbsStatementDocuments.fileName,
+        fileSize: dbsStatementDocuments.fileSize,
+        createdAt: dbsStatementDocuments.createdAt,
+      }).from(dbsStatementDocuments)
+        .innerJoin(entities, eq(entities.id, dbsStatementDocuments.entityId))
+        .where(eq(dbsStatementDocuments.tenantId, tenantId))
+        .orderBy(desc(dbsStatementDocuments.reportDate), desc(dbsStatementDocuments.createdAt)),
+    );
+    res.json(rows);
+  });
+
+  app.get("/api/lrs/statements/:id/file", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const [document] = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+      tx.select().from(dbsStatementDocuments).where(and(
+        eq(dbsStatementDocuments.id, param(req, "id")),
+        eq(dbsStatementDocuments.tenantId, tenantId),
+      )).limit(1),
+    );
+    if (!document) return res.status(404).json({ message: "Statement not found" });
+    res.setHeader("Content-Type", document.mimeType);
+    res.setHeader("Content-Length", String(document.fileSize));
+    res.setHeader("Content-Disposition", `${req.query.download === "true" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(document.fileName)}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(document.fileData);
+  });
+
+  app.delete("/api/lrs/statements/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const [deleted] = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+      tx.delete(dbsStatementDocuments).where(and(
+        eq(dbsStatementDocuments.id, param(req, "id")),
+        eq(dbsStatementDocuments.tenantId, tenantId),
+      )).returning({ id: dbsStatementDocuments.id }),
+    );
+    if (!deleted) return res.status(404).json({ message: "Statement not found" });
+    res.json({ success: true });
   });
 
   // ─── PMS Wealth Register Upload (preview mandates) ──────────────────────────
