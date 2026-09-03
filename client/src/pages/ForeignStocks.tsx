@@ -32,6 +32,7 @@ export default function ForeignStocks() {
   const [wealthParsed, setWealthParsed] = useState<any>(null);
   const [wealthParseSessionId, setWealthParseSessionId] = useState<string | null>(null);
   const [wealthSelected, setWealthSelected] = useState<Set<string>>(new Set());
+  const [wealthEntitySelections, setWealthEntitySelections] = useState<Record<string, string>>({});
   const [wealthUploading, setWealthUploading] = useState(false);
   const [wealthConfirming, setWealthConfirming] = useState(false);
   const [wealthResult, setWealthResult] = useState<any[]>([]);
@@ -178,6 +179,9 @@ export default function ForeignStocks() {
       setWealthParsed(data);
       setWealthParseSessionId(data.parseSessionId);
       setWealthSelected(new Set(data.groups.map((g: any) => g.groupKey || g.subcategory)));
+      setWealthEntitySelections(Object.fromEntries(data.groups
+        .filter((g: any) => g.entityResolution?.entityId)
+        .map((g: any) => [g.groupKey || g.subcategory, g.entityResolution.entityId])));
       setWealthStep("preview");
     } catch (err: any) {
       toast({ title: "Upload failed", description: err.message, variant: "destructive" });
@@ -196,6 +200,7 @@ export default function ForeignStocks() {
         body: JSON.stringify({
           parseSessionId: wealthParseSessionId,
           selectedGroups: Array.from(wealthSelected),
+          entitySelections: wealthEntitySelections,
         }),
       });
       const data = await res.json();
@@ -217,6 +222,7 @@ export default function ForeignStocks() {
     setWealthParsed(null);
     setWealthParseSessionId(null);
     setWealthSelected(new Set());
+    setWealthEntitySelections({});
     setWealthResult([]);
     if (wealthFileRef.current) wealthFileRef.current.value = "";
   }
@@ -388,7 +394,7 @@ export default function ForeignStocks() {
                 <span className="font-medium text-foreground">Report: </span>{wealthParsed.reportTitle}
                 {wealthParsed.reportDate && <span className="ml-2">· {formatAssetDate(wealthParsed.reportDate)}</span>}
               </div>
-              <p className="text-sm text-muted-foreground">Select which sections to import. Each will become a separate portfolio.</p>
+               <p className="text-sm text-muted-foreground">Select classified sections to import. Each remains under LRS as a separate portfolio.</p>
               {wealthParsed.errors?.length > 0 && (
                 <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   {wealthParsed.errors.map((message: string) => <p key={message}>{message}</p>)}
@@ -398,17 +404,21 @@ export default function ForeignStocks() {
                 {wealthParsed.groups.map((g: any) => {
                   const groupKey = g.groupKey || g.subcategory;
                   const checked = wealthSelected.has(groupKey);
-                  const totalVal = g.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+                   const nativeTotals = g.nativeTotals || g.holdings.reduce((totals: Record<string, number>, h: any) => {
+                     const currency = h.currency || g.currency || "INR";
+                     totals[currency] = (totals[currency] || 0) + (h.currentValue || 0);
+                     return totals;
+                   }, {});
                   const summaryOnly = g.holdings.length === 1 && g.holdings[0]?.rawRowJson?.summaryOnly;
-                  const typeLabel = g.assetType === "MUTUAL_FUND" ? "Mutual Fund"
+                   const typeLabel = g.classification || (g.assetType === "MUTUAL_FUND" ? "Mutual Fund"
                     : g.assetType === "DIRECT_EQUITY" ? "Direct Equity"
-                    : "LRS";
+                     : "LRS");
                   const displayName = g.assetType === "FOREIGN_STOCKS" ? `LRS – ${g.subcategory}` : g.subcategory;
                   return (
-                    <div
+                     <div
                       key={groupKey}
                       className={`flex items-start gap-3 p-3 rounded-md border cursor-pointer transition-colors ${checked ? "border-primary/50 bg-primary/5" : "border-muted"}`}
-                      onClick={() => {
+                       onClick={() => {
                         const next = new Set(wealthSelected);
                         if (checked) next.delete(groupKey); else next.add(groupKey);
                         setWealthSelected(next);
@@ -418,10 +428,31 @@ export default function ForeignStocks() {
                       <Checkbox checked={checked} className="mt-0.5" onCheckedChange={() => {}} />
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium leading-tight">{displayName}</p>
-                        <p className="text-xs text-muted-foreground mt-0.5">
+                         <p className="text-xs text-muted-foreground mt-0.5">
                           {summaryOnly ? "Summary total only" : `${g.holdings.length} holding${g.holdings.length !== 1 ? "s" : ""}`}
-                          {totalVal > 0 && <span className="ml-2 font-medium text-foreground">{g.currency} {totalVal.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>}
+                           {Object.entries(nativeTotals).map(([currency, amount]) => (
+                             <span key={currency} className="ml-2 font-medium text-foreground">
+                               {currency} {Number(amount).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                             </span>
+                           ))}
                         </p>
+                         {g.destinationModule && <p className="text-xs text-muted-foreground mt-1">Destination: {g.destinationModule}</p>}
+                         {g.entityResolution?.needsReview && (
+                           <div className="mt-2" onClick={(event) => event.stopPropagation()}>
+                             <Label className="text-xs">Confirm entity for {g.entityResolution.extractedName || "this statement"}</Label>
+                             <Select
+                               value={wealthEntitySelections[groupKey] || ""}
+                               onValueChange={(entityId) => setWealthEntitySelections((current) => ({ ...current, [groupKey]: entityId }))}
+                             >
+                               <SelectTrigger className="h-8 mt-1"><SelectValue placeholder="Select entity" /></SelectTrigger>
+                               <SelectContent>
+                                 {(entities || []).map((entity: any) => (
+                                   <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>
+                                 ))}
+                               </SelectContent>
+                             </Select>
+                           </div>
+                         )}
                       </div>
                       <Badge variant="outline" className="text-xs shrink-0">{typeLabel}</Badge>
                     </div>
@@ -432,10 +463,13 @@ export default function ForeignStocks() {
                 <Button variant="outline" onClick={() => setWealthStep("upload")}>Back</Button>
                 <Button
                   data-testid="button-confirm-wealth-import"
-                  disabled={wealthSelected.size === 0 || wealthConfirming}
+                   disabled={wealthSelected.size === 0 || wealthConfirming || wealthParsed.groups.some((g: any) =>
+                     wealthSelected.has(g.groupKey || g.subcategory) &&
+                     g.entityResolution?.needsReview &&
+                     !wealthEntitySelections[g.groupKey || g.subcategory])}
                   onClick={handleWealthConfirm}
                 >
-                  {wealthConfirming ? "Importing..." : `Import ${wealthSelected.size} Portfolio${wealthSelected.size !== 1 ? "s" : ""}`}
+                   {wealthConfirming ? "Importing..." : `Import ${wealthSelected.size} Section${wealthSelected.size !== 1 ? "s" : ""}`}
                 </Button>
               </DialogFooter>
             </div>
@@ -446,13 +480,16 @@ export default function ForeignStocks() {
               <div className="flex flex-col items-center py-4 gap-3">
                 <CheckCircle className="size-12 text-green-500" />
                 <p className="text-base font-semibold">Import successful</p>
-                <p className="text-sm text-muted-foreground text-center">{wealthResult.length} portfolio{wealthResult.length !== 1 ? "s" : ""} created from your LRS Wealth Register Report.</p>
+                 <p className="text-sm text-muted-foreground text-center">{wealthResult.length} classified LRS section{wealthResult.length !== 1 ? "s" : ""} processed.</p>
               </div>
               <div className="space-y-1.5">
                 {wealthResult.map((r: any) => (
                   <div key={r.portfolioName} className="flex items-center justify-between bg-muted/40 rounded px-3 py-2 text-sm" data-testid={`wealth-result-${r.portfolioName}`}>
                     <span className="font-medium">{r.portfolioName}</span>
-                    <Badge variant="secondary">{r.holdings} holdings</Badge>
+                     <div className="flex items-center gap-2">
+                       {r.classification && <Badge variant="outline">{r.classification}</Badge>}
+                       <Badge variant="secondary">{r.holdings} items · LRS · {r.status || "imported"}</Badge>
+                     </div>
                   </div>
                 ))}
               </div>

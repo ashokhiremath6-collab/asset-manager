@@ -19,6 +19,12 @@ export interface WealthHolding {
   needsReview: boolean;
   rawHoldingText: string;
   rawRowJson: Record<string, any>;
+  securityCode?: string | null;
+  isin?: string | null;
+  issuer?: string | null;
+  couponRate?: string | null;
+  maturityDate?: string | null;
+  creditRating?: string | null;
 }
 
 export interface WealthGroup {
@@ -29,6 +35,15 @@ export interface WealthGroup {
   asOfDate: string | null;
   currency: string;
   holdings: WealthHolding[];
+  /** Statement classification retained for classified LRS imports. */
+  classification?: string;
+  destinationModule?: "LRS";
+  nativeTotals?: Record<string, number>;
+  entityResolution?: {
+    extractedName: string;
+    entityId: string | null;
+    needsReview: boolean;
+  };
 }
 
 // Classify a group into an importable portfolio type based on its section/name.
@@ -51,6 +66,7 @@ export interface WealthRegisterResult {
   reportDate: string | null;
   groups: WealthGroup[];
   errors: string[];
+  sourceKind?: "wealth-register" | "dbs-investment-statement";
 }
 
 const TOP_LEVEL_SECTIONS = new Set([

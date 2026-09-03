@@ -21,6 +21,12 @@ The importer is section-aware: it walks top-level sections and opens a portfolio
 **Why:** tenant-owned reads filter by tenant_id; an entity with null tenant_id silently disappears from the UI even though the portfolio references it.
 **How to apply:** any importer that resolves/creates entities for tenant-owned records must thread tenantId through. Orphaned (null-tenant) entities can be self-healed by reattaching to the single tenant that references them via a portfolio — only when exactly one tenant references them, never nondeterministically.
 
+**DBS Investment Statement exception:** Portfolio Details classifications such as cash, equity, fixed income, and fund subclasses all remain under LRS/FOREIGN_STOCKS. Preserve the displayed classification, convert native values once to INR using LRS FX, and retain native values/rates as audit metadata. Non-equity classifications must never receive live equity quote overlays.
+
+**Why:** the owner wants the whole overseas investment statement consolidated under LRS while retaining its statement-level asset classification; routing rows into domestic modules or treating native values as INR changes both ownership semantics and valuation.
+
+**How to apply:** enforce the Portfolio Details text boundary before AI extraction, keep confirmation tenant/session-bound and atomic, and use the durable statement classification to exclude non-equity rows from stock repricing.
+
 Excel and PDF previews are server-authoritative, short-lived sessions bound to the active tenant and uploading user. Confirmation may select cached group keys only; it must never accept parsed holdings or report dates back from the browser.
 
 **Why:** PDF extraction uses an external model and all browser preview data is editable by callers. Persisting either payload directly would bypass normalization, section restrictions, and tenant ownership.

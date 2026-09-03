@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   normalizeWealthRegisterPdfExtraction,
+  extractDbsPortfolioDetailsText,
   supportedWealthRegisterPdfKind,
 } from "./wealth-register-pdf-parser";
 
@@ -119,4 +120,104 @@ test("normalizes a DBS Investment Statement equity group as LRS", () => {
   assert.equal(parsed.groups[0].assetType, "FOREIGN_STOCKS");
   assert.equal(parsed.groups[0].holdings[0].currentValue, 64487.31);
   assert.equal(parsed.groups[0].holdings[0].accountId, "PORTFOLIO-001");
+});
+
+test("keeps every DBS Portfolio Details classification as a separate LRS group", () => {
+  const parsed = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "DBS Investment Statement",
+    reportDate: "2026-03-31",
+    groups: [
+      {
+        section: "Cash",
+        classification: "Cash",
+        subcategory: "Cash and Cash Investments",
+        holdings: [
+          { companyName: "Investment cash", entityName: "Example Investor", currency: "USD", quantity: 1, currentValue: 1200 },
+          { companyName: "Zero-balance currency", entityName: "Example Investor", currency: "JPY", quantity: 1, currentValue: 0 },
+        ],
+      },
+      {
+        section: "Fixed Income",
+        classification: "Fixed Income",
+        subcategory: "Bonds",
+        holdings: [{
+          companyName: "Example 5.5% Bond",
+          entityName: "Example Investor",
+          currency: "USD",
+          quantity: 200000,
+          currentValue: 205160,
+          isin: "US0000000001",
+          couponRate: "5.5%",
+          maturityDate: "2033-01-18",
+          issuer: "Example Issuer",
+          creditRating: "BBB",
+        }],
+      },
+      {
+        section: "Fund",
+        classification: "Alternatives Fund",
+        subcategory: "Alternatives Fund",
+        holdings: [{ companyName: "Example Precious Metals Fund", entityName: "Example Investor", currency: "USD", quantity: 10, currentValue: 500 }],
+      },
+    ],
+  }, "dbs-investment-statement");
+  assert.ok(parsed);
+  assert.deepEqual(parsed.groups.map((group) => group.assetType), [
+    "FOREIGN_STOCKS", "FOREIGN_STOCKS", "FOREIGN_STOCKS",
+  ]);
+  assert.deepEqual(parsed.groups.map((group) => group.classification), [
+    "Cash", "Fixed Income", "Alternatives Fund",
+  ]);
+  assert.deepEqual(parsed.groups[0].holdings.map((holding) => holding.companyName), ["Investment cash"]);
+  assert.equal(parsed.groups[1].holdings[0].isin, "US0000000001");
+  assert.deepEqual(parsed.groups[2].nativeTotals, { USD: 500 });
+  assert.equal(parsed.groups[2].destinationModule, "LRS");
+});
+
+test("does not broaden ordinary Wealth Register imports to cash or fixed income", () => {
+  const parsed = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "Wealth Register Report",
+    groups: [
+      { section: "cash", subcategory: "Cash", holdings: [{ companyName: "Cash", currentValue: 10 }] },
+      { section: "fixed income", subcategory: "Bonds", holdings: [{ companyName: "Bond", currentValue: 20 }] },
+      { section: "lrs", subcategory: "Overseas Stocks", holdings: [{ companyName: "Example Co", currentValue: 30 }] },
+    ],
+  }, "wealth-register");
+  assert.ok(parsed);
+  assert.equal(parsed.groups.length, 1);
+  assert.equal(parsed.groups[0].subcategory, "Overseas Stocks");
+});
+
+test("sends only the DBS investment Portfolio Details holding area for extraction", () => {
+  const slice = extractDbsPortfolioDetailsText([
+    "DBS Bank Ltd",
+    "Banking Account Summary",
+    "Early banking balance 999",
+    "Portfolio Details",
+    "Your Total Asset",
+    "Total Cash and Cash Investments",
+    "Investment cash 100",
+    "Your Total Equity",
+    "Example Equity 200",
+    "Transactional Details",
+    "A later transaction 300",
+  ].join("\n"));
+  assert.ok(slice);
+  assert.match(slice, /Investment cash/);
+  assert.match(slice, /Example Equity/);
+  assert.doesNotMatch(slice, /Early banking balance|later transaction/i);
+});
+
+test("preserves unfamiliar DBS statement headings rather than defaulting them to Equity", () => {
+  const parsed = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "DBS Investment Statement",
+    groups: [{
+      section: "Structured Products",
+      classification: "Capital Protected Notes",
+      subcategory: "Capital Protected Notes",
+      holdings: [{ companyName: "Example Note", quantity: 1, currentValue: 10 }],
+    }],
+  }, "dbs-investment-statement");
+  assert.ok(parsed);
+  assert.equal(parsed.groups[0].classification, "Capital Protected Notes");
 });

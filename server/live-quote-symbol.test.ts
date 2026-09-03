@@ -218,6 +218,19 @@ test("excludes LRS cash, bonds, and equity-linked notes from live pricing", () =
   );
 });
 
+test("never live-prices non-equity rows durably classified from a DBS statement", () => {
+  assert.equal(isLiveQuoteEligibleHolding({
+    companyName: "A listed-looking fund",
+    quantity: 1,
+    rawRowJson: { sourceKind: "dbs-investment-statement", statementClassification: "Alternatives Fund" },
+  }, "FOREIGN_STOCKS"), false);
+  assert.equal(isLiveQuoteEligibleHolding({
+    companyName: "Example Listed Equity",
+    quantity: 1,
+    rawRowJson: { sourceKind: "dbs-investment-statement", statementClassification: "Equity" },
+  }, "FOREIGN_STOCKS"), true);
+});
+
 test("converts native quote prices into the portfolio reporting currency", () => {
   const fx = new Map([
     ["USDINR=X", { price: 83.5, currency: "INR" }],

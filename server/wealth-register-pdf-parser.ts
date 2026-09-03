@@ -11,6 +11,12 @@ type ExtractedHolding = Partial<WealthHolding> & {
   entityName?: unknown;
   accountId?: unknown;
   currency?: unknown;
+  securityCode?: unknown;
+  isin?: unknown;
+  issuer?: unknown;
+  couponRate?: unknown;
+  maturityDate?: unknown;
+  creditRating?: unknown;
 };
 
 type ExtractedGroup = {
@@ -19,6 +25,7 @@ type ExtractedGroup = {
   asOfDate?: unknown;
   currency?: unknown;
   holdings?: unknown;
+  classification?: unknown;
 };
 
 const PROMPT = `Extract this supported DBS investment holdings report into JSON.
@@ -32,8 +39,9 @@ Return only valid JSON with this shape:
   "reportTitle": "string",
   "reportDate": "YYYY-MM-DD or null",
   "groups": [{
-    "section": "lrs, equity, or another report section",
-    "subcategory": "the portfolio/sub-category heading",
+    "section": "lrs/equity for a Wealth Register, or Cash, Equity, Fixed Income, Fund for an Investment Statement",
+    "classification": "for DBS, the exact displayed statement heading/subheading; never normalize it (for example keep Alternatives Fund exactly)",
+    "subcategory": "the exact displayed portfolio/sub-category heading",
     "asOfDate": "YYYY-MM-DD or null",
     "currency": "INR, USD, SGD, EUR, GBP, or another ISO currency",
     "holdings": [{
@@ -52,21 +60,29 @@ Return only valid JSON with this shape:
       "gainPct": null,
       "valuationDate": "YYYY-MM-DD or null",
       "irrPct": null
+      ,"securityCode": "string or null"
+      ,"isin": "string or null"
+      ,"issuer": "string or null"
+      ,"couponRate": "string or null"
+      ,"maturityDate": "YYYY-MM-DD or null"
+      ,"creditRating": "string or null"
     }]
   }]
 }
 
 Rules:
-1. Extract only LRS, Mutual Fund, and direct Stock groups. Do not extract PMS, private equity, real estate, insurance, fixed income, or cash.
+1. For a Wealth Register, preserve the existing behavior: extract only LRS, Mutual Fund, and direct Stock groups; do not extract PMS, private equity, real estate, insurance, fixed income, cash, or alternatives.
 2. Preserve each LRS sub-category as its own group.
 3. A holding identity often appears as "Company (Entity:Account:Currency)"; split those fields.
 4. Numbers must be plain numbers, not formatted strings. Use null when absent.
 5. Skip subtotal and total rows when detailed holdings exist.
 6. If LRS is collapsed and only its aggregate value is available, return one lrs group containing one holding named "LRS Summary", quantity 1, currency INR, and the aggregate purchase/current/gain values. Do not add this summary when detailed LRS holdings exist.
-7. For a DBS Consolidated/Investment Statement, extract every detailed position under "Your Total Equity" into one group with section "lrs" and subcategory "DBS Singapore Equity". This includes ordinary shares, equity-linked notes, and participation certificates, but not the table's total rows.
-8. For that statement format, use each row's native currency values: Cost Value as purchaseValue, Market Value as currentValue, Cost Price as avgCost, Market Price as marketPrice, and Unrealized P/L as gainValue. Do not use the SGD-equivalent "Value in SGD" as currentValue.
-9. For that statement format, use the customer name as entityName and the Portfolio Number as accountId.
-10. Never invent missing holdings or values.`;
+7. For a DBS Consolidated/Investment Statement, extract detailed positions ONLY from the investment "Portfolio Details" tables: the "Total Cash and Cash Investments" rows under "Your Total Asset", "Your Total Equity", "Your Total Fixed Income", and "Your Total Fund". Never extract balances from the earlier banking/account summary pages.
+8. Return separate groups for each statement classification and subheading. The classification field must be the exact nonempty displayed heading/subheading, with no reducer or inferred replacement: preserve "Alternatives Fund", "Capital Protected Notes", and other unfamiliar labels exactly. Every such group remains an LRS group; do not reinterpret a precious-metals Alternatives Fund as a mutual fund.
+9. For that statement format, use each row's native currency values: Cost Value as purchaseValue, Market Value as currentValue, Cost Price as avgCost, Market Price as marketPrice, and Unrealized P/L as gainValue. Do not use the SGD-equivalent "Value in SGD" as currentValue.
+10. Cash rows use the native Amount as currentValue and quantity 1. Extract currency, quantity/notional, Security Code and ISIN, coupon, maturity, issuer and rating whenever displayed.
+11. For that statement format, use the customer name as entityName and the Portfolio Number as accountId.
+12. Never invent missing holdings or values.`;
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
@@ -110,20 +126,44 @@ function classify(section: string, subcategory: string): WealthGroup["assetType"
   return null;
 }
 
+function dbsClassification(section: string, subcategory: string, classification: string): string {
+  // This is a display/audit label, not an asset-class inference.  In
+  // particular, "Alternatives Fund" must not be reduced to "Fund", and an
+  // unfamiliar statement heading must not silently become Equity.
+  return classification || subcategory || section;
+}
+
+/** Removes contents/index and banking pages before DBS extraction reaches AI. */
+export function extractDbsPortfolioDetailsText(rawText: string): string | null {
+  const startMatch = /Your\s+Total\s+Asset\b/i.exec(rawText);
+  if (!startMatch || startMatch.index == null) return null;
+  const start = startMatch.index;
+  const tail = rawText.slice(start);
+  const endMatch = /(?:Your\s+)?Transactional\s+Details\b|Additional\s+Information\b/i.exec(tail);
+  return rawText.slice(start, endMatch?.index === undefined ? rawText.length : start + endMatch.index).trim() || null;
+}
+
 export function normalizeWealthRegisterPdfExtraction(
   value: unknown,
+  reportKind?: "wealth-register" | "dbs-investment-statement",
 ): WealthRegisterResult | null {
   if (!value || typeof value !== "object") return null;
   const input = value as Record<string, unknown>;
   if (!Array.isArray(input.groups)) return null;
   const errors: string[] = [];
   const groups: WealthGroup[] = [];
+  const isDbsStatement = reportKind === "dbs-investment-statement" ||
+    /(?:consolidated|investment)\s+statement/i.test(text(input.reportTitle));
 
   for (const rawGroup of input.groups as ExtractedGroup[]) {
     if (!rawGroup || typeof rawGroup !== "object") continue;
     const section = text(rawGroup.section).toLowerCase();
-    const subcategory = text(rawGroup.subcategory);
-    const assetType = classify(section, subcategory);
+    const suppliedSubcategory = text(rawGroup.subcategory);
+    const classification = isDbsStatement
+      ? dbsClassification(section, suppliedSubcategory, text(rawGroup.classification))
+      : "";
+    const subcategory = isDbsStatement ? (suppliedSubcategory || classification) : suppliedSubcategory;
+    const assetType = isDbsStatement ? "FOREIGN_STOCKS" : classify(section, subcategory);
     if (!assetType || !subcategory || !Array.isArray(rawGroup.holdings)) continue;
     const groupCurrency = text(rawGroup.currency).toUpperCase() || "INR";
     const holdings: WealthHolding[] = [];
@@ -137,6 +177,7 @@ export function normalizeWealthRegisterPdfExtraction(
       const quantity = finite(rawHolding.quantity);
       const currentValue = finite(rawHolding.currentValue);
       if ((quantity === null || quantity <= 0) && currentValue === null) continue;
+      if (isDbsStatement && /cash/i.test(classification) && currentValue === 0) continue;
       const entityName = text(rawHolding.entityName);
       const accountId = text(rawHolding.accountId);
       const currency = text(rawHolding.currency).toUpperCase() || groupCurrency;
@@ -160,12 +201,23 @@ export function normalizeWealthRegisterPdfExtraction(
         needsReview: isSummary || !entityName,
         rawHoldingText: companyName,
         rawRowJson: { source: "wealth-register-pdf" },
+        securityCode: text(rawHolding.securityCode) || null,
+        isin: text(rawHolding.isin) || null,
+        issuer: text(rawHolding.issuer) || null,
+        couponRate: text(rawHolding.couponRate) || null,
+        maturityDate: isoDate(rawHolding.maturityDate),
+        creditRating: text(rawHolding.creditRating) || null,
       });
       if (isSummary) {
         errors.push("The PDF contains a collapsed LRS total. Review and assign this summary holding before relying on instrument-level analysis.");
       }
     }
     if (!holdings.length) continue;
+    const nativeTotals = holdings.reduce<Record<string, number>>((totals, holding) => {
+      const currency = holding.currency || groupCurrency;
+      totals[currency] = (totals[currency] || 0) + (holding.currentValue || 0);
+      return totals;
+    }, {});
     groups.push({
       groupKey: `${section}::${subcategory}`,
       subcategory,
@@ -174,6 +226,11 @@ export function normalizeWealthRegisterPdfExtraction(
       asOfDate: isoDate(rawGroup.asOfDate) || isoDate(input.reportDate),
       currency: groupCurrency,
       holdings,
+      ...(isDbsStatement ? {
+        classification,
+        destinationModule: "LRS" as const,
+        nativeTotals,
+      } : {}),
     });
   }
 
@@ -184,6 +241,7 @@ export function normalizeWealthRegisterPdfExtraction(
     reportDate: isoDate(input.reportDate),
     groups,
     errors,
+    sourceKind: isDbsStatement ? "dbs-investment-statement" : "wealth-register",
   };
 }
 
@@ -212,16 +270,20 @@ export async function tryParseWealthRegisterPdf(
   }
   const reportKind = supportedWealthRegisterPdfKind(rawText);
   if (!reportKind) return null;
+  const extractionText = reportKind === "dbs-investment-statement"
+    ? extractDbsPortfolioDetailsText(rawText)
+    : rawText;
+  if (!extractionText) return null;
   const response = await openai.chat.completions.create({
     model: "gpt-5",
     messages: [
       { role: "system", content: PROMPT },
-      { role: "user", content: `Detected report kind: ${reportKind}\n\n${rawText.slice(0, 100_000)}` },
+      { role: "user", content: `Detected report kind: ${reportKind}\n\n${extractionText.slice(0, 100_000)}` },
     ],
     max_completion_tokens: 16_384,
   });
   const content = response.choices[0]?.message?.content || "";
   const match = content.match(/\{[\s\S]*\}/);
   if (!match) return null;
-  return normalizeWealthRegisterPdfExtraction(JSON.parse(match[0]));
+  return normalizeWealthRegisterPdfExtraction(JSON.parse(match[0]), reportKind);
 }

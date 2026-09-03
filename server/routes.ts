@@ -34,6 +34,7 @@ import { sendPasswordResetEmail } from "./email";
 import { parseExcelBuffer, parseLenientNumber } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, isLikelyNonHoldingText, looksLikeContractNoteSpreadsheet, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
 import { tryParseWealthRegisterPdf } from "./wealth-register-pdf-parser";
+import { convertDbsHoldingToInr, dbsStatementImportLockIdentity } from "./dbs-statement-import";
 import { validateWealthRegisterParseSession, type WealthRegisterParseSession } from "./wealth-register-session";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { unlockPdfIfNeeded, isPdfUpload } from "./pdf-unlock";
@@ -3761,7 +3762,25 @@ export async function registerRoutes(
         res.status(400).json({ message: "File does not appear to be a supported DBS Wealth Register or Investment Statement. Please upload the original Excel report or a text-readable PDF containing Portfolio Details." });
         return;
       }
-      const parseSessionId = cacheWealthRegisterParseSession({ tenantId, userId, result });
+      const fileHash = crypto.createHash("sha256").update(file.buffer).digest("hex");
+      if (result.sourceKind === "dbs-investment-statement") {
+        const tenantEntities = await storage.getEntities(undefined, tenantId);
+        for (const group of result.groups) {
+          const extractedNames = Array.from(new Set(group.holdings
+            .map((holding) => holding.entityName.trim())
+            .filter(Boolean)));
+          const extractedName = extractedNames.length === 1 ? extractedNames[0] : "";
+          const matches = extractedName
+            ? tenantEntities.filter((entity) => entity.name.trim().toLowerCase() === extractedName.toLowerCase())
+            : [];
+          group.entityResolution = {
+            extractedName,
+            entityId: matches.length === 1 ? matches[0].id : null,
+            needsReview: matches.length !== 1,
+          };
+        }
+      }
+      const parseSessionId = cacheWealthRegisterParseSession({ tenantId, userId, result, fileHash });
       res.json({ ...result, parseSessionId });
     } catch (err: any) {
       const passwordProtected = err?.code === "PASSWORD_REQUIRED" || /password|encrypted/i.test(err?.message || "");
@@ -3779,9 +3798,10 @@ export async function registerRoutes(
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const userId = getUserId(req);
-      const { parseSessionId, selectedGroups } = req.body as {
+      const { parseSessionId, selectedGroups, entitySelections } = req.body as {
         parseSessionId?: unknown;
         selectedGroups?: unknown;
+        entitySelections?: unknown;
       };
       if (typeof parseSessionId !== "string" || !parseSessionId) {
         res.status(400).json({ message: "A Wealth Register preview session is required." }); return;
@@ -3803,23 +3823,58 @@ export async function registerRoutes(
         return;
       }
       const preparedGroups: any[] = [];
+      const isDbsStatement = validation.session.result.sourceKind === "dbs-investment-statement";
+      const reviewedEntitySelections = entitySelections && typeof entitySelections === "object"
+        ? entitySelections as Record<string, unknown>
+        : {};
 
       for (const group of selectedGroupsToImport) {
-
         const assetType: "FOREIGN_STOCKS" | "MUTUAL_FUND" | "DIRECT_EQUITY" =
+          isDbsStatement ? "FOREIGN_STOCKS" :
           group.assetType === "MUTUAL_FUND" || group.assetType === "DIRECT_EQUITY"
             ? group.assetType
             : "FOREIGN_STOCKS";
         const isForeign = assetType === "FOREIGN_STOCKS";
         const holdingMarket = isForeign ? "Global" : "India";
-        const portfolioName = isForeign ? `LRS – ${group.subcategory}` : group.subcategory;
+        const dbsClassification = String(group.classification || "Investment").trim();
+        const dbsSubcategory = String(group.subcategory || "").trim();
+        const dbsPortfolioLabel = dbsSubcategory &&
+          dbsSubcategory.toLowerCase() !== dbsClassification.toLowerCase()
+          ? `${dbsClassification} – ${dbsSubcategory}`
+          : dbsClassification;
+        const portfolioName = isDbsStatement
+          ? `LRS – DBS ${dbsPortfolioLabel}`
+          : isForeign ? `LRS – ${group.subcategory}` : group.subcategory;
         // Values in Wealth Register Report are already INR-denominated totals
         const investmentCurrency = group.currency || (isForeign ? "USD" : "INR");
-        const description = isForeign
+        const description = isDbsStatement
+          ? `Classified LRS ${group.classification || "investment"} portfolio – ${group.subcategory}. Imported from DBS Investment Statement (${asOfDate}); native values converted to INR with audit metadata retained.`
+          : isForeign
           ? `LRS portfolio – ${group.subcategory}. Imported from Wealth Register Report (${asOfDate}). Investment currency: ${investmentCurrency}.`
           : `${group.subcategory}. Imported from Wealth Register Report (${asOfDate}).`;
 
-        const totalValue = group.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+        const fxRates: Record<string, number> = { INR: 1 };
+        if (isDbsStatement) {
+          for (const currency of Array.from(new Set<string>(group.holdings.map((holding: any) =>
+            String(holding.currency || group.currency || "INR").toUpperCase())))) {
+            fxRates[currency] = currency === "INR" ? 1 : await getClosingExchangeRate(currency, "INR");
+          }
+        }
+        const convertedHoldings = isDbsStatement ? group.holdings.map((holding: any) => {
+          const nativeCurrency = String(holding.currency || group.currency || "INR").toUpperCase();
+          const fxRate = fxRates[nativeCurrency] || 1;
+          return convertDbsHoldingToInr(holding, group.classification, fxRate);
+        }) : group.holdings;
+        const totalValue = convertedHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+        const selectedEntityId = isDbsStatement
+          ? (typeof reviewedEntitySelections[group.groupKey] === "string"
+            ? reviewedEntitySelections[group.groupKey] as string
+            : group.entityResolution?.entityId)
+          : null;
+        if (isDbsStatement && !selectedEntityId) {
+          res.status(400).json({ message: `Select an entity for ${group.classification || group.subcategory} before importing.` });
+          return;
+        }
 
         preparedGroups.push({
           portfolioName,
@@ -3827,26 +3882,50 @@ export async function registerRoutes(
           holdingMarket,
           description,
           totalValue,
-          holdings: group.holdings,
+          holdings: convertedHoldings,
           investmentCurrency,
+          selectedEntityId,
+          sourceName: isDbsStatement
+            ? `DBS Investment Statement:${validation.session.fileHash || "unknown"}`
+            : "Wealth Register Report",
+          classification: group.classification || null,
+          groupKey: group.groupKey,
         });
       }
 
       const created = await withTenantDbContext(userId, tenantId, async tx => {
-        const results: { portfolioName: string; holdings: number }[] = [];
+        const results: { portfolioName: string; holdings: number; classification: string | null; status: "imported" | "already imported" }[] = [];
         for (const group of preparedGroups) {
+          if (isDbsStatement && !await tenantEntity(group.selectedEntityId, tenantId, tx)) {
+            throw new Error(`The reviewed entity for ${group.portfolioName} is not in the active tenant`);
+          }
+          if (isDbsStatement) {
+            const lockKey = dbsStatementImportLockIdentity(
+              tenantId,
+              group.selectedEntityId,
+              group.groupKey,
+              validation.session.fileHash || "unknown",
+            );
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+          }
           const priorPortfolios = (await storage.getPortfolios(undefined, tenantId, tx))
             .filter((portfolio: any) =>
-              portfolio.name === group.portfolioName && portfolio.type === group.assetType);
+              portfolio.name === group.portfolioName &&
+              portfolio.type === group.assetType &&
+              (!isDbsStatement || portfolio.entityId === group.selectedEntityId));
           const alreadyImported = (await Promise.all(
             priorPortfolios.map((portfolio: any) => storage.getSnapshotsByPortfolio(portfolio.id, tx)),
           )).flat().some((snapshot: any) =>
-            snapshot.asOfDate === asOfDate && snapshot.sourceName === "Wealth Register Report");
+            isDbsStatement
+              ? snapshot.sourceName === group.sourceName
+              : snapshot.asOfDate === asOfDate && snapshot.sourceName === "Wealth Register Report");
           if (alreadyImported) {
-            results.push({ portfolioName: group.portfolioName, holdings: group.holdings.length });
+            results.push({ portfolioName: group.portfolioName, holdings: group.holdings.length, classification: group.classification, status: "already imported" });
             continue;
           }
-          const portfolio = await storage.createPortfolio({
+          const portfolio = isDbsStatement && priorPortfolios.length > 0
+            ? priorPortfolios[0]
+            : await storage.createPortfolio({
             name: group.portfolioName,
             type: group.assetType,
             market: group.holdingMarket,
@@ -3854,29 +3933,28 @@ export async function registerRoutes(
             description: group.description,
             userId,
             tenantId,
+             ...(isDbsStatement ? { entityId: group.selectedEntityId } : {}),
           }, tx);
           const snapshot = await storage.createSnapshot({
             asOfDate,
-            sourceName: "Wealth Register Report",
+            sourceName: group.sourceName,
             totalValue: group.totalValue || null,
             portfolioId: portfolio.id,
           }, tx);
           const holdingsToInsert = [];
           for (const holding of group.holdings) {
-            const { entityId, needsReview } = await resolveEntityId(
-              holding.entityName || "",
-              userId,
-              tenantId,
-              tx,
-            );
+            const resolved = isDbsStatement
+              ? { entityId: group.selectedEntityId, needsReview: false }
+              : await resolveEntityId(holding.entityName || "", userId, tenantId, tx);
             holdingsToInsert.push({
               snapshotId: snapshot.id,
-              entityId,
+              entityId: resolved.entityId,
               companyName: holding.companyName,
               ticker: null,
               exchange: null,
               market: group.holdingMarket,
-              // Values are already INR-denominated in the Wealth Register.
+              // Wealth Register values are INR totals; DBS native values were
+              // converted above and retain their originals in rawRowJson.
               currency: "INR",
               accountId: holding.accountId || null,
               quantity: holding.quantity,
@@ -3890,7 +3968,7 @@ export async function registerRoutes(
               gainPct: holding.gainPct || null,
               irr: holding.irrPct ?? null,
               purchaseDate: null,
-              needsReview: holding.needsReview || needsReview,
+              needsReview: isDbsStatement ? false : holding.needsReview || resolved.needsReview,
               rawHoldingText: holding.rawHoldingText || holding.companyName,
               rawRowJson: {
                 ...(holding.rawRowJson || {}),
@@ -3899,7 +3977,7 @@ export async function registerRoutes(
             });
           }
           await storage.createHoldings(holdingsToInsert, tx);
-          results.push({ portfolioName: group.portfolioName, holdings: holdingsToInsert.length });
+          results.push({ portfolioName: group.portfolioName, holdings: holdingsToInsert.length, classification: group.classification, status: "imported" });
         }
         return results;
       });

@@ -5,6 +5,7 @@ export type WealthRegisterParseSession = {
   userId: string;
   expiresAt: number;
   result: WealthRegisterResult;
+  fileHash?: string;
 };
 
 export type WealthRegisterSessionValidation =

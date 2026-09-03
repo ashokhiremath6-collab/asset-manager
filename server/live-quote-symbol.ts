@@ -125,6 +125,13 @@ const NON_LIVE_PRICED_INSTRUMENT = [
   /\b(?:coupon rate|maturity date)\b/i,
 ];
 
+/** DBS statement rows are classified at import time; only its Equity rows are stocks. */
+export function isDbsNonEquityStatementHolding(holding: any): boolean {
+  const raw = holding?.rawRowJson;
+  if (!raw || typeof raw !== "object" || raw.sourceKind !== "dbs-investment-statement") return false;
+  return String(raw.statementClassification || "").trim().toLowerCase() !== "equity";
+}
+
 export function normalizeQuoteCompanyName(value: string): string {
   return value
     .toLowerCase()
@@ -201,6 +208,7 @@ function nameSimilarity(left: string, right: string): number {
 }
 
 export function isLiveQuoteEligibleHolding(holding: any, portfolioType?: string | null): boolean {
+  if (isDbsNonEquityStatementHolding(holding)) return false;
   if ((holding?.quantity || 0) <= 0) return false;
   if (holding?.securityStatus && holding.securityStatus !== "listed") return false;
   if (holding?.ticker?.toUpperCase?.().includes("-UNLISTED")) return false;
