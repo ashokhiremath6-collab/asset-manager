@@ -20,7 +20,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
-import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { formatAssetDate } from "@shared/asset-date";
 
 export default function ForeignStocks() {
   const { toast } = useToast();
@@ -30,6 +30,7 @@ export default function ForeignStocks() {
   const [showWealthImport, setShowWealthImport] = useState(false);
   const [wealthStep, setWealthStep] = useState<"upload" | "preview" | "done">("upload");
   const [wealthParsed, setWealthParsed] = useState<any>(null);
+  const [wealthParseSessionId, setWealthParseSessionId] = useState<string | null>(null);
   const [wealthSelected, setWealthSelected] = useState<Set<string>>(new Set());
   const [wealthUploading, setWealthUploading] = useState(false);
   const [wealthConfirming, setWealthConfirming] = useState(false);
@@ -172,9 +173,10 @@ export default function ForeignStocks() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Upload failed");
       if (!Array.isArray(data.groups) || data.groups.length === 0) {
-        throw new Error("No importable LRS holdings or summary value were found in this workbook.");
+        throw new Error("No importable LRS holdings or summary value were found in this report.");
       }
       setWealthParsed(data);
+      setWealthParseSessionId(data.parseSessionId);
       setWealthSelected(new Set(data.groups.map((g: any) => g.groupKey || g.subcategory)));
       setWealthStep("preview");
     } catch (err: any) {
@@ -185,15 +187,14 @@ export default function ForeignStocks() {
   }
 
   async function handleWealthConfirm() {
-    if (!wealthParsed) return;
+    if (!wealthParsed || !wealthParseSessionId) return;
     setWealthConfirming(true);
     try {
       const res = await fetch("/api/snapshots/confirm-wealth-register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          groups: wealthParsed.groups,
-          reportDate: assetDateToIso(wealthParsed.reportDate),
+          parseSessionId: wealthParseSessionId,
           selectedGroups: Array.from(wealthSelected),
         }),
       });
@@ -214,6 +215,7 @@ export default function ForeignStocks() {
   function resetWealthDialog() {
     setWealthStep("upload");
     setWealthParsed(null);
+    setWealthParseSessionId(null);
     setWealthSelected(new Set());
     setWealthResult([]);
     if (wealthFileRef.current) wealthFileRef.current.value = "";
@@ -343,7 +345,7 @@ export default function ForeignStocks() {
           {wealthStep === "upload" && (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                Upload your DBS Wealth Register Report Excel file. The report will be parsed and each LRS sub-category (Bank Cash, Bonds, Stocks, etc.) will become a separate LRS portfolio.
+                 Upload your DBS Wealth Register Report in Excel or PDF format. The report will be parsed and each supported LRS sub-category will become a separate LRS portfolio.
               </p>
               <div
                 className="border-2 border-dashed border-muted rounded-lg p-8 text-center cursor-pointer hover:border-primary/50 transition-colors"
@@ -362,14 +364,14 @@ export default function ForeignStocks() {
                   <>
                     <Upload className="size-8 mx-auto text-muted-foreground mb-3" />
                     <p className="text-sm font-medium">Click to upload or drag & drop</p>
-                    <p className="text-xs text-muted-foreground mt-1">Excel (.xlsx, .xls) files only</p>
+                     <p className="text-xs text-muted-foreground mt-1">Excel (.xlsx, .xls) or PDF</p>
                   </>
                 )}
               </div>
               <input
                 ref={wealthFileRef}
                 type="file"
-                accept=".xlsx,.xls"
+                 accept=".xlsx,.xls,.pdf,application/pdf"
                 className="hidden"
                 data-testid="input-wealth-file"
                 onChange={(e) => {

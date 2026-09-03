@@ -33,6 +33,8 @@ import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
 import { parseExcelBuffer, parseLenientNumber } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, isLikelyNonHoldingText, looksLikeContractNoteSpreadsheet, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
+import { tryParseWealthRegisterPdf } from "./wealth-register-pdf-parser";
+import { validateWealthRegisterParseSession, type WealthRegisterParseSession } from "./wealth-register-session";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { unlockPdfIfNeeded, isPdfUpload } from "./pdf-unlock";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript, extractPdfText } from "./concall-summary";
@@ -49,6 +51,11 @@ import {
 import { persistBankStatementConfirmation } from "./bank-cash-store";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
+import {
+  activeDirectEquityScopeHeads,
+  compareDirectEquityLedgerRows,
+  isRebasableDirectEquityRow,
+} from "./direct-equity-ledger-rebase";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
@@ -173,6 +180,46 @@ type ContractNoteParseSession = {
 const CONTRACT_NOTE_SESSION_TTL_MS = 30 * 60 * 1000;
 const CONTRACT_NOTE_SESSION_LIMIT = 200;
 const contractNoteParseSessions = new Map<string, ContractNoteParseSession>();
+
+type CachedWealthRegisterParseSession = Omit<WealthRegisterParseSession, "expiresAt">;
+const WEALTH_REGISTER_SESSION_TTL_MS = 30 * 60 * 1000;
+const WEALTH_REGISTER_SESSION_LIMIT = 200;
+const wealthRegisterParseSessions = new Map<string, WealthRegisterParseSession>();
+
+function cacheWealthRegisterParseSession(session: CachedWealthRegisterParseSession): string {
+  const now = Date.now();
+  wealthRegisterParseSessions.forEach((cached, id) => {
+    if (cached.expiresAt <= now) wealthRegisterParseSessions.delete(id);
+  });
+  while (wealthRegisterParseSessions.size >= WEALTH_REGISTER_SESSION_LIMIT) {
+    const oldest = wealthRegisterParseSessions.keys().next().value;
+    if (!oldest) break;
+    wealthRegisterParseSessions.delete(oldest);
+  }
+  const id = crypto.randomUUID();
+  wealthRegisterParseSessions.set(id, { ...session, expiresAt: now + WEALTH_REGISTER_SESSION_TTL_MS });
+  return id;
+}
+
+function getWealthRegisterParseSession(id: string): WealthRegisterParseSession | null {
+  const session = wealthRegisterParseSessions.get(id);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    wealthRegisterParseSessions.delete(id);
+    return null;
+  }
+  return session;
+}
+
+function wealthRegisterReportDateToIso(reportDate: string | null): string {
+  if (!reportDate) return new Date().toISOString().split("T")[0];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(reportDate)) return reportDate;
+  const parsed = new Date(reportDate);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error("The cached Wealth Register report date is invalid. Please upload the report again.");
+  }
+  return parsed.toISOString().slice(0, 10);
+}
 
 function cacheContractNoteParseSession(session: Omit<ContractNoteParseSession, "expiresAt">): string {
   const now = Date.now();
@@ -3695,16 +3742,29 @@ export async function registerRoutes(
   // ─── Wealth Register Upload (preview) ──────────────────────────
   app.post("/api/snapshots/upload-wealth-register", upload.single("file"), async (req: Request, res: Response) => {
     try {
+      // Resolve authorization before inspecting a file or invoking the PDF AI flow.
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const userId = getUserId(req);
       const file = req.file;
       if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
-      const result = tryParseWealthRegister(file.buffer);
+      const pdf = isPdfUpload(file);
+      const result = pdf
+        ? await tryParseWealthRegisterPdf(file.buffer)
+        : tryParseWealthRegister(file.buffer);
       if (!result) {
-        res.status(400).json({ message: "File does not appear to be a Wealth Register Report. Please upload the correct Excel file." });
+        res.status(400).json({ message: "File does not appear to be a supported Wealth Register Report. Please upload the original Excel or text-readable PDF report." });
         return;
       }
-      res.json(result);
+      const parseSessionId = cacheWealthRegisterParseSession({ tenantId, userId, result });
+      res.json({ ...result, parseSessionId });
     } catch (err: any) {
-      res.status(500).json({ message: err.message || "Failed to parse file" });
+      const passwordProtected = err?.code === "PASSWORD_REQUIRED" || /password|encrypted/i.test(err?.message || "");
+      res.status(passwordProtected ? 400 : 500).json({
+        message: passwordProtected
+          ? "This PDF is password-protected. Upload an unlocked copy of the Wealth Register."
+          : err.message || "Failed to parse file",
+      });
     }
   });
 
@@ -3714,21 +3774,23 @@ export async function registerRoutes(
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const userId = getUserId(req);
-      const { groups, reportDate, selectedGroups } = req.body as {
-        groups: any[];
-        reportDate: string | null;
-        selectedGroups: string[];
+      const { parseSessionId, selectedGroups } = req.body as {
+        parseSessionId?: unknown;
+        selectedGroups?: unknown;
       };
-
-      if (!groups || !Array.isArray(groups) || groups.length === 0) {
-        res.status(400).json({ message: "No groups provided" }); return;
+      if (typeof parseSessionId !== "string" || !parseSessionId) {
+        res.status(400).json({ message: "A Wealth Register preview session is required." }); return;
       }
-
-      const groupIdOf = (g: any) => g.groupKey || g.subcategory;
-      const selectedSet = new Set<string>(selectedGroups || groups.map(groupIdOf));
-      const asOfDate = reportDate || new Date().toISOString().split("T")[0];
+      const session = getWealthRegisterParseSession(parseSessionId);
+      const validation = validateWealthRegisterParseSession(session, tenantId, userId, selectedGroups);
+      if (!validation.ok) {
+        res.status(400).json({ message: validation.message }); return;
+      }
+      const groups = validation.session.result.groups;
+      const selectedSet = new Set(validation.selectedGroupKeys);
+      const asOfDate = wealthRegisterReportDateToIso(validation.session.result.reportDate);
       const selectedGroupsToImport = groups.filter((group: any) =>
-        selectedSet.has(groupIdOf(group)) &&
+        selectedSet.has(group.groupKey) &&
         Array.isArray(group.holdings) &&
         group.holdings.length > 0);
       if (selectedGroupsToImport.length === 0) {
@@ -6121,6 +6183,102 @@ export async function registerRoutes(
     }, tx);
   };
 
+  // Direct-stock statement balances are materialized, rather than being a
+  // transaction-derived position.  Consequently an old applied row cannot be
+  // inverted in isolation: later sales may have consumed some of its basis.
+  // Rebuild the statement delta from its imported baseline instead.  This is
+  // deliberately append-only; the temporary unwind is a database operation,
+  // not ledger evidence.
+  const appendReversalEvidenceOnly = async (tx: any, row: any, actorUserId: string, reason: string) =>
+    storage.createTradeTransaction({
+      ...row, id: undefined, createdAt: undefined, contractNoteImportId: null,
+      action: oppositeFundAction(normalizeFundTransactionAction(row.action)!),
+      amount: row.action === "DIVIDEND" ? row.amount : (row.amount != null ? -row.amount : null),
+      realizedGain: row.realizedGain != null ? -row.realizedGain : null,
+      reversalOfTransactionId: row.id, reversalReason: reason,
+      correctionOfTransactionId: null, correctedByUserId: actorUserId,
+      destinationKey: null, rowFingerprint: null,
+    }, tx);
+
+  const rebaseDirectEquityCorrection = async (
+    tx: any, tenantId: string, actorUserId: string, target: any,
+    replacement: any | null, reason: string,
+  ) => {
+    const all = await storage.getTradeTransactions(tenantId, tx);
+    // Scope by snapshot AND security/owner identity. When a correction moves
+    // the row to another owner/security, include both source and destination
+    // scopes; unrelated positions in a combined statement remain untouched.
+    const headsById = new Map(
+      activeDirectEquityScopeHeads(all, target).map((head) => [head.id, head]),
+    );
+    if (replacement) {
+      for (const head of activeDirectEquityScopeHeads(all, replacement)) {
+        headsById.set(head.id, head);
+      }
+    }
+    const heads = Array.from(headsById.values()).sort(compareDirectEquityLedgerRows);
+
+    // Recover the imported statement baseline exactly by undoing the active
+    // heads newest-first.  Failure (including an impossible inverse) aborts
+    // this enclosing transaction, so no audit rows or balances leak out.
+    const ordered = heads;
+    for (const head of [...ordered].reverse()) {
+      await applyLedgerHoldingEffect(tx, tenantId, actorUserId, head, -1);
+    }
+
+    await appendReversalEvidenceOnly(tx, target, actorUserId, reason);
+    let replacementRow: any = null;
+    if (replacement) {
+      replacementRow = await storage.createTradeTransaction({
+        ...replacement, id: undefined, createdAt: undefined, contractNoteImportId: null,
+        correctionOfTransactionId: target.id, correctedByUserId: actorUserId,
+        reversalOfTransactionId: null, reversalReason: null,
+        destinationKey: null, rowFingerprint: null,
+      }, tx);
+    }
+
+    const replay = ordered.filter((head) => head.id !== target.id);
+    // The replacement was just inserted, but represents the original event
+    // for ordering purposes (particularly for multiple same-day trades).
+    if (replacementRow) replay.push({ ...replacementRow, createdAt: target.createdAt });
+    let returned = replacementRow;
+    for (const head of replay.sort(compareDirectEquityLedgerRows)) {
+      // A sale's basis is derived from the replayed balance, not from the old
+      // evidence.  If it changed, preserve both values through a new reversal
+      // and replacement lineage rather than mutating the old sale record.
+      let derivedAvg: number | null = null;
+      if (head.action === "SELL" || head.action === "SWITCH_OUT") {
+        const portfolio = await storage.getPortfolioForTenant(head.portfolioId, tenantId, tx);
+        const snapshots = sortSnapshotsByStatementDate(
+          await storage.getSnapshotsByPortfolio(head.portfolioId, tx),
+        );
+        const snapshot = snapshots.find((item) => item.id === head.appliedSnapshotId);
+        const holdings = snapshot ? await storage.getHoldingsBySnapshot(snapshot.id, tx) : [];
+        const holding = (head.appliedHoldingId && holdings.find((item) => item.id === head.appliedHoldingId)) ||
+          holdings.find((item) =>
+            (head.isin ? item.isin === head.isin : head.ticker ? item.ticker?.toLowerCase() === String(head.ticker).toLowerCase() :
+              item.companyName.toLowerCase() === String(head.name).toLowerCase()) &&
+            (head.entityId ? (item.entityId || portfolio?.entityId || null) === head.entityId : true));
+        derivedAvg = holding?.avgCost ?? (holding?.purchaseValue != null && holding.quantity
+          ? holding.purchaseValue / holding.quantity : null);
+      }
+      await applyLedgerHoldingEffect(tx, tenantId, actorUserId, head, 1);
+      if (derivedAvg != null && (head.avgCostAtSale == null || Math.abs(head.avgCostAtSale - derivedAvg) > 1e-7)) {
+        await appendReversalEvidenceOnly(tx, head, actorUserId, "Sale basis recalculated during Direct Stocks rebase");
+        const corrected = await storage.createTradeTransaction({
+          ...head, id: undefined, createdAt: undefined, contractNoteImportId: null,
+          avgCostAtSale: derivedAvg,
+          realizedGain: head.price != null ? (head.price - derivedAvg) * head.quantity : null,
+          correctionOfTransactionId: head.id, correctedByUserId: actorUserId,
+          reversalOfTransactionId: null, reversalReason: null,
+          destinationKey: null, rowFingerprint: null,
+        }, tx);
+        if (head.id === replacementRow?.id) returned = corrected;
+      }
+    }
+    return returned;
+  };
+
   // User-visible delete is an audited undo. Imported evidence and the original
   // ledger row remain immutable.
   app.delete("/api/trade-transactions/:id", async (req: Request, res: Response) => {
@@ -6156,7 +6314,11 @@ export async function registerRoutes(
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
       }
       for (const candidate of affected.sort((a, b) => a.id.localeCompare(b.id))) {
-        await appendLedgerReversal(tx, candidate, getUserId(req), "Deleted by analyst");
+        if (isRebasableDirectEquityRow(candidate)) {
+          await rebaseDirectEquityCorrection(tx, tenantId, getUserId(req), candidate, null, "Deleted by analyst");
+        } else {
+          await appendLedgerReversal(tx, candidate, getUserId(req), "Deleted by analyst");
+        }
       }
       res.json({ ok: true, reversedTransactionIds: affected.map(candidate => candidate.id) });
       });
@@ -6307,16 +6469,20 @@ export async function registerRoutes(
         patch.switchPairId = null;
         patch.switchLinkState = "UNLINKED";
       }
-      await appendLedgerReversal(tx, row, getUserId(req), "Corrected by analyst");
       const replacement = { ...row, ...patch };
-      const links = await applyLedgerHoldingEffect(tx, tenantId, getUserId(req), replacement, 1);
-      const updated = await storage.createTradeTransaction({
-        ...replacement, id: undefined, createdAt: undefined, contractNoteImportId: null,
-        correctionOfTransactionId: row.id, correctedByUserId: getUserId(req),
-        reversalOfTransactionId: null, reversalReason: null,
-        appliedSnapshotId: links.snapshotId, appliedHoldingId: links.holdingId,
-        destinationKey: null, rowFingerprint: null,
-      }, tx);
+       const updated = isRebasableDirectEquityRow(row)
+         ? await rebaseDirectEquityCorrection(tx, tenantId, getUserId(req), row, replacement, "Corrected by analyst")
+         : await (async () => {
+             await appendLedgerReversal(tx, row, getUserId(req), "Corrected by analyst");
+             const links = await applyLedgerHoldingEffect(tx, tenantId, getUserId(req), replacement, 1);
+             return storage.createTradeTransaction({
+               ...replacement, id: undefined, createdAt: undefined, contractNoteImportId: null,
+               correctionOfTransactionId: row.id, correctedByUserId: getUserId(req),
+               reversalOfTransactionId: null, reversalReason: null,
+               appliedSnapshotId: links.snapshotId, appliedHoldingId: links.holdingId,
+               destinationKey: null, rowFingerprint: null,
+             }, tx);
+           })();
       res.json(updated);
       });
     } catch (error) {

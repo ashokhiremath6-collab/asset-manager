@@ -20,3 +20,9 @@ The importer is section-aware: it walks top-level sections and opens a portfolio
 **Entity linking must be tenant-scoped:** `resolveEntityId` auto-creates entities. If it creates them with only a userId (no tenantId), they are invisible to tenant-scoped reads like `getEntities(undefined, tenantId)` and show as "Not linked". Always pass the active tenantId so lookup AND creation are tenant-scoped.
 **Why:** tenant-owned reads filter by tenant_id; an entity with null tenant_id silently disappears from the UI even though the portfolio references it.
 **How to apply:** any importer that resolves/creates entities for tenant-owned records must thread tenantId through. Orphaned (null-tenant) entities can be self-healed by reattaching to the single tenant that references them via a portfolio — only when exactly one tenant references them, never nondeterministically.
+
+Excel and PDF previews are server-authoritative, short-lived sessions bound to the active tenant and uploading user. Confirmation may select cached group keys only; it must never accept parsed holdings or report dates back from the browser.
+
+**Why:** PDF extraction uses an external model and all browser preview data is editable by callers. Persisting either payload directly would bypass normalization, section restrictions, and tenant ownership.
+
+**How to apply:** authorize before parsing or external processing, cache only normalized results, and make confirmation derive every saved field from that cache.

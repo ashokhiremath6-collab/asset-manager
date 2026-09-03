@@ -69,12 +69,12 @@ export default function StockPosition() {
   });
   const updateTrade = useMutation({
     mutationFn: (trade: Trade) => api.updateTradeTransaction(trade.id, { action: trade.action, tradeDate: trade.tradeDate, quantity: Number(trade.quantity), price: trade.price === "" ? null : Number(trade.price), notes: trade.notes || null }),
-    onSuccess: () => { client.invalidateQueries({ queryKey: ["trade-transactions"] }); setEditing(null); toast({ title: "Correction recorded", description: "The original history row is retained and the current balance is unchanged." }); },
+    onSuccess: () => { client.invalidateQueries({ queryKey: ["trade-transactions"] }); client.invalidateQueries({ queryKey: ["stock-position-holdings", snapshotId] }); setEditing(null); toast({ title: "Correction recorded", description: editing?.entryMode === "HISTORY_ONLY" ? "The original history row is retained and the current balance is unchanged." : "The original row is retained and the corrected transaction has been applied to the current balance." }); },
     onError: (error: Error) => toast({ title: "Correction failed", description: error.message, variant: "destructive" }),
   });
   const deleteTrade = useMutation({
     mutationFn: (id: string) => api.deleteTradeTransaction(id),
-    onSuccess: () => { client.invalidateQueries({ queryKey: ["trade-transactions"] }); setDeleting(null); toast({ title: "History row reversed", description: "The audit record is retained and the current balance is unchanged." }); },
+    onSuccess: () => { client.invalidateQueries({ queryKey: ["trade-transactions"] }); client.invalidateQueries({ queryKey: ["stock-position-holdings", snapshotId] }); setDeleting(null); toast({ title: "Transaction reversed", description: deleting?.entryMode === "HISTORY_ONLY" ? "The audit record is retained and the current balance is unchanged." : "The audit record is retained and its effect has been removed from the current balance." }); },
     onError: (error: Error) => toast({ title: "Could not reverse trade", description: error.message, variant: "destructive" }),
   });
   if (holdingsQuery.isLoading) return <div className="space-y-5"><Skeleton className="h-8 w-72" /><Skeleton className="h-44 w-full" /><Skeleton className="h-72 w-full" /></div>;
@@ -128,7 +128,7 @@ export default function StockPosition() {
               const isReversal = !!trade.reversalOfTransactionId;
               const isReplacement = !!trade.correctionOfTransactionId;
               const hasBeenReversed = trades.some((candidate) => candidate.reversalOfTransactionId === trade.id);
-              const canChange = trade.entryMode === "HISTORY_ONLY" && !isReversal && !hasBeenReversed;
+               const canChange = !isReversal && !hasBeenReversed;
               return <tr key={trade.id} className="border-t border-border/70 hover:bg-muted/25">
                 <td className="px-5 py-3 font-mono text-xs">{formatAssetDate(trade.tradeDate)}</td>
                 <td><Badge variant="outline" className={trade.action === "BUY" ? "border-emerald-700/40 text-emerald-800" : "border-destructive/40 text-destructive"}>{trade.action}</Badge></td>
@@ -138,8 +138,8 @@ export default function StockPosition() {
                 <td className={`text-right font-mono text-xs ${Number(trade.realizedGain) >= 0 ? "text-emerald-700" : "text-destructive"}`} data-private>{trade.realizedGain == null ? "—" : money(trade.realizedGain, trade.currency)}</td>
                 <td>{isReversal ? <Badge variant="secondary">Reversal</Badge> : hasBeenReversed ? <Badge variant="secondary">Superseded</Badge> : isReplacement ? <Badge variant="secondary">Replacement</Badge> : trade.entryMode === "HISTORY_ONLY" ? <Badge className="bg-slate-700 hover:bg-slate-700">History only</Badge> : <Badge variant="outline">Balance applied</Badge>}</td>
                 <td className="px-5"><div className="flex justify-end gap-1">
-                  <Button size="icon" variant="ghost" disabled={!canChange} title={canChange ? "Correct history row" : "Balance-applied rows are managed from their source workflow"} onClick={() => setEditing({...trade, tradeDate: trade.tradeDate?.slice(0,10) || "", quantity:String(trade.quantity || ""), price: trade.price == null ? "" : String(trade.price), notes:trade.notes || ""})}><FilePenLine className="size-3.5" /></Button>
-                  <Button size="icon" variant="ghost" disabled={!canChange} title={canChange ? "Reverse history row" : "Balance-applied rows are managed from their source workflow"} onClick={() => setDeleting(trade)}><Trash2 className="size-3.5 text-destructive" /></Button>
+                   <Button size="icon" variant="ghost" disabled={!canChange} title={canChange ? "Correct transaction" : "This audit row has already been reversed or replaced"} onClick={() => setEditing({...trade, tradeDate: trade.tradeDate?.slice(0,10) || "", quantity:String(trade.quantity || ""), price: trade.price == null ? "" : String(trade.price), notes:trade.notes || ""})}><FilePenLine className="size-3.5" /></Button>
+                   <Button size="icon" variant="ghost" disabled={!canChange} title={canChange ? "Reverse transaction" : "This audit row has already been reversed or replaced"} onClick={() => setDeleting(trade)}><Trash2 className="size-3.5 text-destructive" /></Button>
                 </div></td>
               </tr>;
             })}</tbody>
@@ -147,7 +147,7 @@ export default function StockPosition() {
         </div>
       )}
     </section>
-    {editing && <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/30 p-4"><div className="w-full max-w-lg rounded-lg border bg-card shadow-xl"><div className="border-b px-5 py-4"><h2 className="font-semibold">Correct history entry</h2><p className="mt-1 text-xs text-muted-foreground">A replacement entry will be created. Neither row affects the current balance.</p></div><div className="grid gap-3 p-5 sm:grid-cols-2"><Input type="date" value={editing.tradeDate} onChange={e=>setEditing({...editing,tradeDate:e.target.value})} /><Input type="number" value={editing.quantity} onChange={e=>setEditing({...editing,quantity:e.target.value})} /><Input type="number" value={editing.price} onChange={e=>setEditing({...editing,price:e.target.value})} /><Input value={editing.notes} placeholder="Correction memo" onChange={e=>setEditing({...editing,notes:e.target.value})} /></div><div className="flex justify-end gap-2 border-t px-5 py-3"><Button variant="ghost" onClick={()=>setEditing(null)}>Cancel</Button><Button disabled={updateTrade.isPending} onClick={()=>updateTrade.mutate(editing)}>{updateTrade.isPending ? "Saving…" : "Save correction"}</Button></div></div></div>}
-    <ConfirmDialog open={!!deleting} onOpenChange={(open)=>!open&&setDeleting(null)} title="Reverse this history entry?" description="A reversal remains visible in the audit trail. The current position balance will not change." confirmLabel="Reverse history entry" variant="destructive" onConfirm={()=>deleting&&deleteTrade.mutate(deleting.id)} />
+    {editing && <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/30 p-4"><div className="w-full max-w-lg rounded-lg border bg-card shadow-xl"><div className="border-b px-5 py-4"><h2 className="font-semibold">Correct transaction</h2><p className="mt-1 text-xs text-muted-foreground">{editing.entryMode === "HISTORY_ONLY" ? "A replacement entry will be created without changing the current balance." : "The original effect will be reversed, then the corrected transaction will be applied to the current balance."}</p></div><div className="grid gap-3 p-5 sm:grid-cols-2"><Input type="date" value={editing.tradeDate} onChange={e=>setEditing({...editing,tradeDate:e.target.value})} /><Input type="number" value={editing.quantity} onChange={e=>setEditing({...editing,quantity:e.target.value})} /><Input type="number" value={editing.price} onChange={e=>setEditing({...editing,price:e.target.value})} /><Input value={editing.notes} placeholder="Correction memo" onChange={e=>setEditing({...editing,notes:e.target.value})} /></div><div className="flex justify-end gap-2 border-t px-5 py-3"><Button variant="ghost" onClick={()=>setEditing(null)}>Cancel</Button><Button disabled={updateTrade.isPending} onClick={()=>updateTrade.mutate(editing)}>{updateTrade.isPending ? "Saving…" : "Save correction"}</Button></div></div></div>}
+    <ConfirmDialog open={!!deleting} onOpenChange={(open)=>!open&&setDeleting(null)} title="Reverse this transaction?" description={deleting?.entryMode === "HISTORY_ONLY" ? "A reversal remains visible in the audit trail. The current position balance will not change." : "A reversal remains visible in the audit trail and removes this transaction's effect from the current balance."} confirmLabel="Reverse transaction" variant="destructive" onConfirm={()=>deleting&&deleteTrade.mutate(deleting.id)} />
   </div>;
 }
