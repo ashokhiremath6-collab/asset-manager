@@ -24,6 +24,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
+import { calculateBlendedPmsXirr } from "@shared/pms-xirr";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface PmsItem {
@@ -181,6 +182,7 @@ export default function PMS() {
   const globalBase = (pmsList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
   const totalValue = globalBase.reduce((s, p) => s + p.latestValue, 0);
   const totalStocks = globalBase.reduce((s, p) => s + p.holdingsCount, 0);
+  const blendedXirr = calculateBlendedPmsXirr(globalBase);
 
   // Unique entities for filter pills
   const entityOptions = useMemo(() => {
@@ -401,7 +403,7 @@ export default function PMS() {
 
       {/* Summary stats */}
       {!isLoading && (pmsList?.length ?? 0) > 0 && (
-        <div className="grid grid-cols-3 gap-4" data-testid="pms-summary-banner">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" data-testid="pms-summary-banner">
           <Card className="border-border/60">
             <CardContent className="px-5 py-4">
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total AUM</p>
@@ -423,6 +425,27 @@ export default function PMS() {
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Entities</p>
               <p className="text-2xl font-bold tracking-tight mt-1.5">{entityOptions.length}</p>
               <p className="text-xs text-muted-foreground mt-0.5">{entityOptions.join(" · ") || "—"}</p>
+            </CardContent>
+          </Card>
+          <Card className="border-border/60">
+            <CardContent className="px-5 py-4">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Blended XIRR</p>
+              <p
+                className={cn(
+                  "text-2xl font-bold font-mono tracking-tight mt-1.5",
+                  blendedXirr.xirr == null
+                    ? "text-muted-foreground"
+                    : blendedXirr.xirr >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-red-600 dark:text-red-400",
+                )}
+                data-testid="text-pms-blended-xirr"
+              >
+                {blendedXirr.xirr == null ? "—" : `${blendedXirr.xirr.toFixed(2)}%`}
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Current-value weighted across {blendedXirr.includedPortfolios} of {globalBase.length} portfolios
+              </p>
             </CardContent>
           </Card>
         </div>
