@@ -21,6 +21,7 @@ import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { assetDateToIso, formatAssetDate, formatAssetTimestamp } from "@shared/asset-date";
 import { formatCurrency } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
+import { calculateBlendedMfXirr } from "@shared/mf-xirr";
 
 function ReconciliationWorkspace({ data, entities, loading, onResolve, onCreate }: { data: any; entities: any[]; loading: boolean; onResolve: (item: any, action: string, entityId?: string) => void; onCreate: (item: any) => void }) {
   const runs = data?.runs || [];
@@ -570,6 +571,7 @@ export default function MutualFunds() {
         const total = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.currentValue) || 0), 0);
         const invested = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.purchaseValue) || 0), 0);
         const gain = total - invested;
+        const blendedXirr = calculateBlendedMfXirr(filteredHoldings);
         const liveRows = filteredHoldings.filter((h: any) => h.livePriced);
         const liveHoldings = liveRows.length;
         const statementFallbackHoldings = filteredHoldings.length - liveHoldings;
@@ -581,32 +583,65 @@ export default function MutualFunds() {
         const staleNavFeed = freshness?.feedAvailable === false || liveHoldings === 0 || scopedLiveNavsAreStale;
         const fmt = (v: number) => Math.abs(v) >= 1e7 ? `₹${(v / 1e7).toFixed(2)} Cr` : Math.abs(v) >= 1e5 ? `₹${(v / 1e5).toFixed(2)} L` : `₹${Math.round(v).toLocaleString("en-IN")}`;
         return (
-          <Card data-testid="card-mf-summary">
-            <CardContent className="py-4 flex flex-wrap items-center gap-x-8 gap-y-2">
-              <div>
-                <p className="text-xs text-muted-foreground">Total Mutual Funds — selected view</p>
-                <p className="text-2xl font-bold font-mono" data-private data-testid="text-mf-family-total">{fmt(total)}</p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Invested</p>
-                <p className="text-sm font-semibold font-mono" data-private>{invested > 0 ? fmt(invested) : "—"}</p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Un-realized Gain/Loss</p>
-                <p className={`text-sm font-semibold font-mono ${gain >= 0 ? "text-emerald-600" : "text-red-600"}`} data-private>
-                  {invested > 0 ? `${fmt(gain)} (${((gain / invested) * 100).toFixed(2)}%)` : "—"}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Valuation source</p>
-                <p className="text-sm font-semibold">
-                  <span className="text-emerald-700 dark:text-emerald-400" data-testid="text-mf-live-nav-count">{liveHoldings} live AMFI</span>
-                  <span className="text-muted-foreground"> · </span>
-                  <span className="text-amber-700 dark:text-amber-400" data-testid="text-mf-statement-fallback-count">{statementFallbackHoldings} statement fallback</span>
-                </p>
-              </div>
-              {staleNavFeed && (
-                <div className="basis-full flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200" data-testid="alert-mf-stale-nav">
+          <div className="space-y-3" data-testid="card-mf-summary">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+              <Card className="border-border/60">
+                <CardContent className="px-5 py-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Total Mutual Funds</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tracking-tight" data-private data-testid="text-mf-family-total">{fmt(total)}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Selected view</p>
+                </CardContent>
+              </Card>
+              <Card className="border-border/60">
+                <CardContent className="px-5 py-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Invested</p>
+                  <p className="mt-1.5 text-2xl font-bold font-mono tracking-tight" data-private>{invested > 0 ? fmt(invested) : "—"}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Purchase value</p>
+                </CardContent>
+              </Card>
+              <Card className="border-border/60">
+                <CardContent className="px-5 py-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Unrealized Gain/Loss</p>
+                  <p className={`mt-1.5 text-2xl font-bold font-mono tracking-tight ${gain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`} data-private>
+                    {invested > 0 ? fmt(gain) : "—"}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{invested > 0 ? `${((gain / invested) * 100).toFixed(2)}%` : "Unavailable"}</p>
+                </CardContent>
+              </Card>
+              <Card className="border-border/60">
+                <CardContent className="px-5 py-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Blended XIRR</p>
+                  <p
+                    className={`mt-1.5 text-2xl font-bold font-mono tracking-tight ${
+                      blendedXirr.xirr == null
+                        ? "text-muted-foreground"
+                        : blendedXirr.xirr >= 0
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-red-600 dark:text-red-400"
+                    }`}
+                    data-testid="text-mf-blended-xirr"
+                  >
+                    {blendedXirr.xirr == null ? "—" : `${blendedXirr.xirr.toFixed(2)}%`}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Weighted across {blendedXirr.includedHoldings} of {filteredHoldings.length} holdings
+                  </p>
+                </CardContent>
+              </Card>
+              <Card className="border-border/60">
+                <CardContent className="px-5 py-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Valuation Source</p>
+                  <p className="mt-1.5 text-sm font-semibold leading-6">
+                    <span className="text-emerald-700 dark:text-emerald-400" data-testid="text-mf-live-nav-count">{liveHoldings} live AMFI</span>
+                    <span className="text-muted-foreground"> · </span>
+                    <span className="text-amber-700 dark:text-amber-400" data-testid="text-mf-statement-fallback-count">{statementFallbackHoldings} fallback</span>
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Current-value coverage</p>
+                </CardContent>
+              </Card>
+            </div>
+            {staleNavFeed && (
+              <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200" data-testid="alert-mf-stale-nav">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                   <span>
                     {freshness?.refreshPending
@@ -617,10 +652,9 @@ export default function MutualFunds() {
                         ? "No holdings in this view could be safely priced from the current AMFI NAV feed. Values remain at their last imported statement price."
                         : `The newest live AMFI NAV in this view is from ${latestLiveNavDate ? formatAssetDate(latestLiveNavDate) : "an unknown date"}, which is older than expected. Statement fallbacks have not been force-matched.`}
                   </span>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+              </div>
+            )}
+          </div>
         );
       })()}
 
