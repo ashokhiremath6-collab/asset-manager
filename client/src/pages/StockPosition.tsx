@@ -14,6 +14,7 @@ import {
   stockTradeMatchesPosition,
   validateStockTradeDraft,
 } from "@/lib/stock-position";
+import { activeTradeRows, resolveEditableTrade } from "@/lib/trade-lineage";
 
 type Holding = any;
 type Trade = any;
@@ -63,6 +64,7 @@ export default function StockPosition() {
     },
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ["trade-transactions"] });
+      client.invalidateQueries({ queryKey: ["stock-position-holdings", snapshotId] });
       setDrafts([newDraft()]); setShowErrors(false); toast({ title: "Share history saved", description: `${drafts.length} transaction ${drafts.length === 1 ? "was" : "were"} recorded without changing the current balance.` });
     },
     onError: (error: Error) => toast({ title: "Batch was not saved", description: error.message, variant: "destructive" }),
@@ -81,6 +83,14 @@ export default function StockPosition() {
   if (holdingsQuery.isError) return <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-7"><h1 className="text-lg font-semibold">Position data is unavailable</h1><p className="mt-1 text-sm text-muted-foreground">The register could not be read. No ledger changes were made.</p><Button className="mt-4" onClick={() => holdingsQuery.refetch()}>Try again</Button></div>;
   if (!holding) return <div className="rounded-lg border bg-card p-8"><h1 className="text-lg font-semibold">Position not found</h1><p className="mt-1 text-sm text-muted-foreground">This position may belong to a superseded snapshot.</p><Link href="/portfolio" className="mt-4 inline-flex text-sm font-medium text-primary">Return to Direct Stocks</Link></div>;
   const gain = Number(holding.gainValue ?? Number(holding.currentValue || 0) - Number(holding.purchaseValue || 0));
+  const activeTrades = activeTradeRows(trades);
+  const ledgerUnits = activeTrades.reduce((total, trade) => {
+    const quantity = Number(trade.quantity) || 0;
+    return total + (trade.action === "BUY" ? quantity : trade.action === "SELL" ? -quantity : 0);
+  }, 0);
+  const holdingUnits = Number(holding.quantity) || 0;
+  const unitDifference = ledgerUnits - holdingUnits;
+  const historyTallies = Math.abs(unitDifference) <= Math.max(0.000001, Math.abs(holdingUnits) * 0.00001);
   return <div className="mx-auto max-w-[1500px] space-y-5 pb-10 animate-in fade-in duration-300">
     <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
       <div><Link href="/portfolio" className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[.13em] text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Direct stocks</Link>
@@ -95,8 +105,8 @@ export default function StockPosition() {
         <div className="rounded-md border border-border bg-muted/40 px-4 py-2 text-right"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-muted-foreground">Position value</p><p className="font-mono text-lg font-semibold" data-private>{money(holding.currentValue, holding.currency)}</p></div>
       </div>
     </div>
-    <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-5">
-      {[["Units", num(holding.quantity)], ["Average cost", money(holding.avgCost, holding.currency)], ["Market price", money(holding.marketPrice, holding.currency)], ["Invested value", money(holding.purchaseValue, holding.currency)], ["Unrealized gain", `${gain >= 0 ? "+" : ""}${money(gain, holding.currency)} · ${Number(holding.gainPct || 0).toFixed(2)}%`]].map(([label, value], index) => <div key={label} className="bg-card px-4 py-3"><p className="text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{label}</p><p data-private className={`mt-1 font-mono text-sm font-medium ${index === 4 ? gain >= 0 ? "text-emerald-700" : "text-destructive" : ""}`}>{value}</p></div>)}
+    <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-6">
+      {[["Units", num(holding.quantity)], ["Average cost", money(holding.avgCost, holding.currency)], ["Market price", money(holding.marketPrice, holding.currency)], ["Invested value", money(holding.purchaseValue, holding.currency)], ["Unrealized gain", `${gain >= 0 ? "+" : ""}${money(gain, holding.currency)} · ${Number(holding.gainPct || 0).toFixed(2)}%`], ["Since-inception XIRR", holding.irr == null ? "—" : `${Number(holding.irr).toFixed(2)}%`]].map(([label, value], index) => <div key={label} className="bg-card px-4 py-3"><p className="text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{label}</p><p data-private data-testid={label === "Since-inception XIRR" ? "text-stock-position-xirr" : undefined} className={`mt-1 font-mono text-sm font-medium ${index === 4 ? gain >= 0 ? "text-emerald-700" : "text-destructive" : index === 5 && holding.irr != null ? Number(holding.irr) >= 0 ? "text-emerald-700" : "text-destructive" : ""}`}>{value}</p></div>)}
     </section>
     <section className="rounded-lg border border-border bg-card shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Record share history</h2><p className="text-xs text-muted-foreground">Add past or newly completed transactions. Current units and valuation will not change.</p></div><Button variant="outline" size="sm" onClick={() => setDrafts((rows) => [...rows, newDraft()])}><Plus className="mr-1.5 size-3.5" /> Add row</Button></div>
@@ -110,7 +120,7 @@ export default function StockPosition() {
       </div>{showErrors && errors[index].map(error => <p key={error} className="mt-1 pl-[113px] text-xs text-destructive">{error}</p>)}</div>)}</div></div>
       <div className="flex items-center justify-between border-t bg-muted/20 px-5 py-3"><p className="text-xs text-muted-foreground">Stock, portfolio, and owner are verified and locked by the server. This is record-only.</p><Button disabled={saveBatch.isPending} onClick={() => {setShowErrors(true); if (!errors.some(row => row.length)) saveBatch.mutate();}}><Save className="mr-2 size-4" />{saveBatch.isPending ? "Saving history…" : `Save ${drafts.length} transaction${drafts.length === 1 ? "" : "s"}`}</Button></div>
     </section>
-    <section className="rounded-lg border border-border bg-card"><div className="flex items-center justify-between border-b px-5 py-3"><div><h2 className="font-semibold">Transaction audit trail</h2><p className="text-xs text-muted-foreground">Corrections create a replacement; reversals remain visible.</p></div><Badge variant="outline">{trades.length} entries</Badge></div>
+    <section className="rounded-lg border border-border bg-card"><div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3"><div><h2 className="font-semibold">Transaction audit trail</h2><p className="text-xs text-muted-foreground">Corrections create a replacement; reversals remain visible. You can correct an old row again—the latest active version will open.</p></div><div className="flex items-center gap-2"><Badge variant={historyTallies ? "default" : "destructive"} data-testid="badge-stock-history-tally">{historyTallies ? "History tallies" : `${num(Math.abs(unitDifference))} unit difference`}</Badge><Badge variant="outline">{trades.length} entries</Badge></div></div>
       {tradesQuery.isLoading ? (
         <div className="p-5"><Skeleton className="h-24 w-full" /></div>
       ) : trades.length === 0 ? (
@@ -128,7 +138,9 @@ export default function StockPosition() {
               const isReversal = !!trade.reversalOfTransactionId;
               const isReplacement = !!trade.correctionOfTransactionId;
               const hasBeenReversed = trades.some((candidate) => candidate.reversalOfTransactionId === trade.id);
-               const canChange = !isReversal && !hasBeenReversed;
+               const editableTrade = resolveEditableTrade(trade, trades);
+               const canEdit = !!editableTrade;
+               const canReverse = !isReversal && !hasBeenReversed;
               return <tr key={trade.id} className="border-t border-border/70 hover:bg-muted/25">
                 <td className="px-5 py-3 font-mono text-xs">{formatAssetDate(trade.tradeDate)}</td>
                 <td><Badge variant="outline" className={trade.action === "BUY" ? "border-emerald-700/40 text-emerald-800" : "border-destructive/40 text-destructive"}>{trade.action}</Badge></td>
@@ -138,8 +150,8 @@ export default function StockPosition() {
                 <td className={`text-right font-mono text-xs ${Number(trade.realizedGain) >= 0 ? "text-emerald-700" : "text-destructive"}`} data-private>{trade.realizedGain == null ? "—" : money(trade.realizedGain, trade.currency)}</td>
                 <td>{isReversal ? <Badge variant="secondary">Reversal</Badge> : hasBeenReversed ? <Badge variant="secondary">Superseded</Badge> : isReplacement ? <Badge variant="secondary">Replacement</Badge> : trade.entryMode === "HISTORY_ONLY" ? <Badge className="bg-slate-700 hover:bg-slate-700">History only</Badge> : <Badge variant="outline">Balance applied</Badge>}</td>
                 <td className="px-5"><div className="flex justify-end gap-1">
-                   <Button size="icon" variant="ghost" disabled={!canChange} title={canChange ? "Correct transaction" : "This audit row has already been reversed or replaced"} onClick={() => setEditing({...trade, tradeDate: trade.tradeDate?.slice(0,10) || "", quantity:String(trade.quantity || ""), price: trade.price == null ? "" : String(trade.price), notes:trade.notes || ""})}><FilePenLine className="size-3.5" /></Button>
-                   <Button size="icon" variant="ghost" disabled={!canChange} title={canChange ? "Reverse transaction" : "This audit row has already been reversed or replaced"} onClick={() => setDeleting(trade)}><Trash2 className="size-3.5 text-destructive" /></Button>
+                   <Button size="icon" variant="ghost" disabled={!canEdit} title={canEdit ? editableTrade?.id === trade.id ? "Correct transaction" : "Correct the latest active version of this transaction" : "This transaction was reversed without a replacement"} onClick={() => editableTrade && setEditing({...editableTrade, tradeDate: editableTrade.tradeDate?.slice(0,10) || "", quantity:String(editableTrade.quantity || ""), price: editableTrade.price == null ? "" : String(editableTrade.price), notes:editableTrade.notes || ""})}><FilePenLine className="size-3.5" /></Button>
+                   <Button size="icon" variant="ghost" disabled={!canReverse} title={canReverse ? "Reverse transaction" : "Only the latest active transaction can be reversed"} onClick={() => setDeleting(trade)}><Trash2 className="size-3.5 text-destructive" /></Button>
                 </div></td>
               </tr>;
             })}</tbody>
