@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
+import { selectDashboardSnapshotForScope, suppressSupersededDbsHoldings } from "./dashboard-snapshot-scope";
 
 const portfolio = { entityId: null };
 const entries = [
@@ -144,4 +144,87 @@ test("unfiltered dashboard does not retain an older copy of an owner already pre
     selected?.holdings.map((holding) => holding.security),
     ["A", "B"],
   );
+});
+
+test("opening-evidence DBS snapshots remain historical and do not inflate current holdings", () => {
+  const selected = selectDashboardSnapshotForScope(portfolio, [
+    {
+      latest: {
+        id: "accepted-opening-evidence",
+        asOfDate: "2026-07-31",
+        sourceName: "DBS Investment Statement:file-hash",
+        evidenceKind: "HISTORY_ONLY",
+      },
+      holdings: [{ entityId: "ashok", security: "AMD" }],
+    },
+  ], null, false);
+
+  assert.equal(selected, null);
+});
+
+test("legacy unmarked DBS imports fail closed while reconciled DBS snapshots are current", () => {
+  const selected = selectDashboardSnapshotForScope(portfolio, [
+    {
+      latest: {
+        id: "legacy-july",
+        asOfDate: "2026-07-31",
+        sourceName: "DBS Investment Statement:old-file",
+        evidenceKind: null,
+      },
+      holdings: [{ entityId: "ashok", security: "OLD-AMD" }],
+    },
+    {
+      latest: {
+        id: "reconciled-august",
+        asOfDate: "2026-08-31",
+        sourceName: "DBS Investment Statement:new-file",
+        evidenceKind: "DBS_RECONCILED",
+      },
+      holdings: [{ entityId: "ashok", security: "AMD" }],
+    },
+  ], null, false);
+
+  assert.equal(selected?.latest.id, "reconciled-august");
+  assert.deepEqual(selected?.holdings.map((holding) => holding.security), ["AMD"]);
+});
+
+test("a reconciled DBS statement replaces legacy DBS rows for that entity only", () => {
+  const selected = suppressSupersededDbsHoldings([
+    {
+      portfolio: { name: "LRS – Stocks DBS Singapore", entityId: null },
+      latest: { id: "legacy", evidenceKind: null },
+      holdings: [
+        { entityId: "ashok", companyName: "AMD" },
+        { entityId: "chitra", companyName: "Alphabet" },
+      ],
+    },
+    {
+      portfolio: { name: "LRS – DBS Equity", entityId: "ashok" },
+      latest: { id: "august", evidenceKind: "DBS_RECONCILED" },
+      holdings: [{ entityId: "ashok", companyName: "AMD" }],
+    },
+  ]);
+
+  assert.equal(selected.length, 2);
+  assert.deepEqual(selected[0].holdings.map((holding) => holding.entityId), ["chitra"]);
+  assert.equal(selected[0].partial, true);
+  assert.deepEqual(selected[1].holdings.map((holding) => holding.entityId), ["ashok"]);
+});
+
+test("a reconciled DBS statement replaces DBS bank rows even in a generic LRS portfolio", () => {
+  const selected = suppressSupersededDbsHoldings([
+    {
+      portfolio: { name: "LRS – Bank Cash", entityId: null },
+      latest: { id: "legacy", evidenceKind: null },
+      holdings: [{ entityId: "ashok", companyName: "DBS Bank-EUR-Savings" }],
+    },
+    {
+      portfolio: { name: "LRS – DBS Cash", entityId: "ashok" },
+      latest: { id: "august", evidenceKind: "DBS_RECONCILED" },
+      holdings: [{ entityId: "ashok", companyName: "Cash" }],
+    },
+  ]);
+
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].latest.id, "august");
 });

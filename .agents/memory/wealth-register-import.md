@@ -50,3 +50,9 @@ DBS preview totals must use the statement's printed SGD-equivalent subtotals; ne
 **Why:** native values are intentionally retained for correct per-holding INR conversion, but their raw sum has no financial meaning and can materially understate the portfolio.
 
 **How to apply:** show printed reference-currency totals in preview, retain native values separately for persistence/audit, and block staging when classified subtotals do not cover the printed grand total.
+
+An accepted DBS statement with unavailable predecessor evidence is historical evidence only: retain its snapshots and rows for the next statement's reconciliation, but never include it in current holdings, totals, or portfolio counts. Only a successfully reconciled DBS statement becomes current.
+
+**Why:** an opening statement imported after a newer manually recorded position doubled the visible portfolio even though the acknowledgement explicitly described a history-only save.
+
+**How to apply:** mark unavailable accepted snapshots as history-only, mark reconciled DBS snapshots explicitly current, and fail closed for legacy DBS snapshots without evidence classification. Reconciliation reads history; current-portfolio projections do not.

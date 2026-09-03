@@ -82,7 +82,7 @@ import { getMarketClock, shouldRunEndOfDayRefresh, startEndOfDayScheduler } from
 import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { registerResearchReportRoutes } from "./research-reports-routes";
-import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
+import { selectDashboardSnapshotForScope, suppressSupersededDbsHoldings } from "./dashboard-snapshot-scope";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
 import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES } from "./real-estate-vault";
@@ -2670,10 +2670,14 @@ export async function registerRoutes(
       const fsSecurityResolver = await loadSecurityQuoteResolver();
       // Gather every portfolio's latest holdings first, then fetch ALL live
       // quotes in one batch — no per-portfolio Yahoo calls.
-      const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
-      for (const fp of foreignPortfolios) {
+      const fsCandidates = (await Promise.all(foreignPortfolios.map(async (fp: any) => {
         const current = await loadCurrentPortfolioHoldingsAcrossOwners(fp);
-        if (!current) continue;
+        return current ? { portfolio: fp, ...current } : null;
+      }))).filter(Boolean) as any[];
+      const fsCurrent = suppressSupersededDbsHoldings(fsCandidates);
+      const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
+      for (const current of fsCurrent) {
+        const fp = current.portfolio;
         const { latest, holdings } = current;
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
@@ -2734,7 +2738,7 @@ export async function registerRoutes(
       const lrsSecurityResolver = await loadSecurityQuoteResolver();
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
-      const lrsData = (await Promise.all(lrsPortfolios.map(async (p: any) => {
+      const lrsCandidates = (await Promise.all(lrsPortfolios.map(async (p: any) => {
         const current = await loadCurrentPortfolioHoldingsAcrossOwners(p);
         if (!current) return null;
         const { latest, holdings } = current;
@@ -2744,8 +2748,9 @@ export async function registerRoutes(
           const sym = resolveDatabaseFirstQuoteSymbol(h, lrsSecurityResolver, p.market);
           if (sym) symByHolding.set(h.id, sym);
         }
-        return { p, latest, holdings, symByHolding };
-      }))).filter(Boolean) as Array<{ p: any; latest: any; holdings: any[]; symByHolding: Map<string, string> }>;
+        return { portfolio: p, p, latest, holdings, symByHolding, partial: current.partial };
+      }))).filter(Boolean) as Array<{ portfolio: any; p: any; latest: any; holdings: any[]; symByHolding: Map<string, string> }>;
+      const lrsData = suppressSupersededDbsHoldings(lrsCandidates);
       // Phase 2: ONE batched Yahoo call for every symbol across all portfolios.
       const lrsAllSymbols = Array.from(new Set(lrsData.flatMap((d) => Array.from(d.symByHolding.values()))));
       const quotes = lrsAllSymbols.length > 0 ? await getLiveQuotes(lrsAllSymbols) : {};
@@ -4049,6 +4054,7 @@ export async function registerRoutes(
         }
         const results: { portfolioName: string; holdings: number; classification: string | null; status: "imported" | "already imported" }[] = [];
         for (const group of preparedGroups) {
+          let snapshotEvidenceKind: string | null = null;
           if (isDbsStatement && !await tenantEntity(group.selectedEntityId, tenantId, tx)) {
             throw new Error(`The reviewed entity for ${group.portfolioName} is not in the active tenant`);
           }
@@ -4073,6 +4079,9 @@ export async function registerRoutes(
             if (reconciliation.status === "UNAVAILABLE" && !acknowledgedUnavailable.has(reconciliation.key)) {
               throw new LedgerCorrectionError(400, `Acknowledge unavailable opening evidence for ${group.classification || group.portfolioName} before confirming.`);
             }
+            snapshotEvidenceKind = reconciliation.status === "RECONCILED"
+              ? "DBS_RECONCILED"
+              : "HISTORY_ONLY";
           }
           if (isDbsStatement) {
             const lockKey = dbsStatementImportLockIdentity(
@@ -4113,6 +4122,7 @@ export async function registerRoutes(
           const snapshot = await storage.createSnapshot({
             asOfDate,
             sourceName: group.sourceName,
+            evidenceKind: snapshotEvidenceKind,
             totalValue: group.totalValue || null,
             portfolioId: portfolio.id,
           }, tx);

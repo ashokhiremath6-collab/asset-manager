@@ -8,6 +8,8 @@ type SnapshotLike = {
   id: string;
   asOfDate?: string | null;
   createdAt?: string | Date | null;
+  sourceName?: string | null;
+  evidenceKind?: string | null;
 };
 
 type HoldingScope = {
@@ -22,6 +24,61 @@ export type SnapshotEntry<
   holdings: THolding[];
 };
 
+type CurrentPortfolioEntry<
+  TPortfolio extends PortfolioScope & { name?: string | null },
+  TSnapshot extends SnapshotLike,
+  THolding extends HoldingScope & {
+    companyName?: string | null;
+    rawHoldingText?: string | null;
+  },
+> = {
+  portfolio: TPortfolio;
+  latest: TSnapshot;
+  holdings: THolding[];
+  partial?: boolean;
+};
+
+export function suppressSupersededDbsHoldings<
+  TPortfolio extends PortfolioScope & { name?: string | null },
+  TSnapshot extends SnapshotLike,
+  THolding extends HoldingScope & {
+    companyName?: string | null;
+    rawHoldingText?: string | null;
+  },
+>(
+  entries: CurrentPortfolioEntry<TPortfolio, TSnapshot, THolding>[],
+): CurrentPortfolioEntry<TPortfolio, TSnapshot, THolding>[] {
+  const authoritativeEntities = new Set<string>();
+  for (const entry of entries) {
+    if (entry.latest.evidenceKind !== "DBS_RECONCILED") continue;
+    for (const holding of entry.holdings) {
+      const entityId = holding.entityId || entry.portfolio.entityId;
+      if (entityId) authoritativeEntities.add(entityId);
+    }
+  }
+  if (authoritativeEntities.size === 0) return entries;
+
+  return entries.flatMap((entry) => {
+    if (entry.latest.evidenceKind === "DBS_RECONCILED") return [entry];
+    const filtered = entry.holdings.filter((holding) => {
+      const entityId = holding.entityId || entry.portfolio.entityId;
+      if (!entityId || !authoritativeEntities.has(entityId)) return true;
+      const dbsEvidence = [
+        entry.portfolio.name,
+        holding.companyName,
+        holding.rawHoldingText,
+      ].some((value) => /\bDBS\b/i.test(String(value || "")));
+      return !dbsEvidence;
+    });
+    if (filtered.length === 0) return [];
+    return [{
+      ...entry,
+      holdings: filtered,
+      partial: entry.partial || filtered.length !== entry.holdings.length,
+    }];
+  });
+}
+
 export function selectDashboardSnapshotForScope<
   TSnapshot extends SnapshotLike,
   THolding extends HoldingScope,
@@ -31,8 +88,21 @@ export function selectDashboardSnapshotForScope<
   entityIds: Set<string> | null,
   includeUnassigned: boolean,
 ): (SnapshotEntry<TSnapshot, THolding> & { partial?: boolean }) | null {
-  const entriesBySnapshotId = new Map(entries.map((entry) => [entry.latest.id, entry]));
-  const orderedSnapshots = sortSnapshotsByStatementDate(entries.map((entry) => entry.latest));
+  const currentEntries = entries.filter((entry) => {
+    if (entry.latest.evidenceKind === "HISTORY_ONLY") return false;
+    // DBS statements accepted without predecessor evidence are history-only.
+    // Early imports predated evidence_kind, so an unmarked DBS snapshot must
+    // also fail closed instead of inflating the current portfolio.
+    if (
+      entry.latest.sourceName?.startsWith("DBS Investment Statement:") &&
+      entry.latest.evidenceKind !== "DBS_RECONCILED"
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const entriesBySnapshotId = new Map(currentEntries.map((entry) => [entry.latest.id, entry]));
+  const orderedSnapshots = sortSnapshotsByStatementDate(currentEntries.map((entry) => entry.latest));
 
   if (!entityIds) {
     const mergedHoldings: THolding[] = [];
