@@ -25,9 +25,11 @@ export function DbsStatementVault() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const queryKey = ["/api/lrs/statements"];
-  const { data = [], isLoading } = useQuery<Statement[]>({
+  const { data = [], isLoading, isFetching, isError, refetch } = useQuery<Statement[]>({
     queryKey,
     enabled: open,
+    staleTime: 0,
+    refetchOnMount: "always",
     queryFn: async () => {
       const response = await fetch("/api/lrs/statements");
       if (!response.ok) throw new Error("Could not load statements");
@@ -57,7 +59,14 @@ export function DbsStatementVault() {
           <DialogTitle>DBS Statement Vault</DialogTitle>
           <DialogDescription>Original statements retained securely within this workspace.</DialogDescription>
         </DialogHeader>
-        {isLoading ? <p className="py-10 text-center text-sm text-muted-foreground">Loading statements…</p> :
+        {isLoading || (isFetching && data.length === 0) ? <p className="py-10 text-center text-sm text-muted-foreground">Loading statements…</p> :
+          isError ? (
+            <div className="py-10 text-center">
+              <p className="font-medium">Statements could not be loaded</p>
+              <p className="text-sm text-muted-foreground mt-1">Your stored documents have not been removed.</p>
+              <Button variant="outline" className="mt-4" onClick={() => refetch()}>Try again</Button>
+            </div>
+          ) :
           data.length === 0 ? (
             <div className="py-10 text-center">
               <FileText className="size-9 mx-auto text-muted-foreground mb-3" />

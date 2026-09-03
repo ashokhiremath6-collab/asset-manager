@@ -220,6 +220,7 @@ export default function ForeignStocks() {
       setWealthResult(data.created);
       setWealthStep("done");
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/lrs/statements"] });
       queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     } catch (err: any) {
