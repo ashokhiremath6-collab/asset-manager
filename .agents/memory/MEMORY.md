@@ -55,3 +55,4 @@
 - [Autoscale startup safety](autoscale-startup-safety.md) — never run schema/RLS setup in production start; open the web port immediately or cold starts fail health checks.
 - [Security-master trust boundary](security-master-trust-boundary.md) — global stock identities come only from curated/admin-approved sources; tenant imports may link but never create or mutate them.
 - [Canonical data startup ownership](canonical-data-startup.md) — startup reads global security/PMS/PE directories; only the explicit locked bootstrap may insert missing canonical records.
+- [Destructive action menus](destructive-action-menus.md) — always hide delete actions inside a three-dot overflow menu; never show standalone trash buttons.

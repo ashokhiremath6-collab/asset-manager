@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Eye, FileText, FolderOpen, Trash2 } from "lucide-react";
+import { Download, Eye, FileText, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { useToast } from "@/hooks/use-toast";
 import { formatAssetDate } from "@shared/asset-date";
 
@@ -95,9 +96,11 @@ export function DbsStatementVault() {
                     <Button variant="ghost" size="icon" asChild title="Download statement">
                       <a href={`/api/lrs/statements/${statement.id}/file?download=true`}><Download className="size-4" /></a>
                     </Button>
-                    <Button variant="ghost" size="icon" className="text-destructive" title="Delete stored PDF" onClick={() => remove(statement)}>
-                      <Trash2 className="size-4" />
-                    </Button>
+                    <DeleteActionMenu
+                      itemLabel="stored PDF"
+                      triggerLabel={`${statement.fileName} actions`}
+                      onDelete={() => remove(statement)}
+                    />
                   </div>
                 </div>
               ))}

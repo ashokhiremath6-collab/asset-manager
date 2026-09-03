@@ -23,3 +23,11 @@ test("confirming an LRS import invalidates the statement vault", () => {
     /invalidateQueries\(\{\s*queryKey:\s*\["\/api\/lrs\/statements"\]\s*\}\)/,
   );
 });
+
+test("the DBS vault hides delete inside the shared three-dot menu", () => {
+  const source = readFileSync("client/src/components/DbsStatementVault.tsx", "utf8");
+
+  assert.match(source, /import\s+\{\s*DeleteActionMenu\s*\}\s+from\s+"@\/components\/ActionsMenu"/);
+  assert.match(source, /<DeleteActionMenu[\s\S]*?itemLabel="stored PDF"[\s\S]*?onDelete=\{\(\) => remove\(statement\)\}/);
+  assert.doesNotMatch(source, /<Trash2/);
+});
