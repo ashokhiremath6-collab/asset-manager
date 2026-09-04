@@ -125,6 +125,12 @@ export type ManualTransactionInput = {
 export type ManualTransactionBatchItem = ManualTransactionInput & {
   portfolioId: string;
 };
+export type MfReconciliationAction =
+  | { action: "ASSIGN"; entityId?: string | null; entityName?: string }
+  | { action: "IGNORE" }
+  | { action: "LINK_EXISTING"; targetKind: string; targetId: string }
+  | { action: "UPDATE_EXISTING" }
+  | { action: "ADD_NEW"; destination: "MUTUAL_FUND" | "SHORT_TERM_FUND" };
 export type LinkSwitchTransactionsInput = {
   switchOutTransactionId: string;
   switchInTransactionId: string;
@@ -215,10 +221,12 @@ export const api = {
     fetchAPI("/mf-reconciliations/start", { method: "POST", body: JSON.stringify(data) }),
   getMfReconciliations: () => fetchAPI("/mf-reconciliations"),
   getMfReconciliation: (id: string) => fetchAPI(`/mf-reconciliations/${id}`),
+  getMfReconciliationCandidates: (runId: string, itemId: string) =>
+    fetchAPI(`/mf-reconciliations/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/candidates`),
   resolveMfReconciliationItem: (
     runId: string,
     itemId: string,
-    body: { action: string; entityId?: string | null; entityName?: string },
+    body: MfReconciliationAction,
   ) =>
     fetchAPI(`/mf-reconciliations/${runId}/items/${itemId}`, { method: "PATCH", body: JSON.stringify(body) }),
 

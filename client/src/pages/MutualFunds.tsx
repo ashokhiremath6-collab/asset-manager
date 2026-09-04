@@ -1,5 +1,5 @@
 import { useEntityFilter, resolveEntitySelection } from "@/contexts/EntityFilterContext";
-import { useState, useRef, useMemo } from "react";
+import { useState, useRef, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet, List, LayoutGrid } from "lucide-react";
@@ -23,11 +23,30 @@ import { formatCurrency } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { calculateBlendedMfXirr } from "@shared/mf-xirr";
 
-function ReconciliationWorkspace({ data, entities, loading, onResolve, onCreate }: { data: any; entities: any[]; loading: boolean; onResolve: (item: any, action: string, entityId?: string) => void; onCreate: (item: any) => void }) {
+function ReconciliationWorkspace({ data, entities, loading, pending, resolutionVersion, onResolve, onCreate }: { data: any; entities: any[]; loading: boolean; pending: boolean; resolutionVersion: number; onResolve: (item: any, body: any) => void; onCreate: (item: any) => void }) {
   const runs = data?.runs || [];
   const latest = runs[0];
   const items = latest?.items || data?.openExceptions || [];
-  const openItems = items.filter((i: any) => i.resolutionStatus === "OPEN" || !i.resolutionStatus);
+  const openItems = items.filter((i: any) => i.resolutionStatus === "OPEN" || i.resolution === "OPEN" || (!i.resolutionStatus && !i.resolution));
+  const [reviewItem, setReviewItem] = useState<any>(null);
+  const [ignoreItem, setIgnoreItem] = useState<any>(null);
+  const { data: candidateData, isLoading: candidatesLoading, isError: candidatesError } = useQuery({
+    queryKey: ["mf-reconciliation-candidates", reviewItem?.runId, reviewItem?.id],
+    queryFn: () => api.getMfReconciliationCandidates(reviewItem.runId, reviewItem.id),
+    enabled: !!reviewItem?.runId && !!reviewItem?.id,
+  });
+  const source = candidateData?.item || reviewItem;
+  const candidates = candidateData?.candidates || [];
+  // Keep the server's order within each group while placing candidates with
+  // explicit match signals ahead of unranked possibilities.
+  const orderedCandidates = [...candidates].sort((a: any, b: any) =>
+    Number((b.matchReasons || []).length > 0) - Number((a.matchReasons || []).length > 0));
+  useEffect(() => {
+    if (resolutionVersion > 0) {
+      setReviewItem(null);
+      setIgnoreItem(null);
+    }
+  }, [resolutionVersion]);
   const counts = latest?.summary || latest?.counts || {};
   const coverage = data?.entityCoverage || [];
   const statusLabel = (s: string) => ({ MATCHED: "Matched", MISSING: "Missing", DIFFERENT: "Different", DUPLICATE: "Duplicate holding", SOURCE_DUPLICATE: "Duplicate in statement", UNMATCHED_ENTITY: "Unmatched entity", ENTITY_CONFLICT: "Entity conflict" } as any)[s] || s;
@@ -35,11 +54,29 @@ function ReconciliationWorkspace({ data, entities, loading, onResolve, onCreate 
   return <section className="space-y-4" data-testid="mf-reconciliation-workspace">
     <div className="flex items-end justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">MF Central control room</p><h2 className="text-xl font-semibold tracking-tight">Reconciliation status</h2></div><Link href="/cas-import" className="text-sm font-medium text-primary hover:underline">Import a new CAS</Link></div>
     {loading ? <Card><CardContent className="py-8 text-sm text-muted-foreground">Loading reconciliation history...</CardContent></Card> : <div className="grid gap-3 md:grid-cols-[1.2fr_1fr_1fr]">
-      <Card className="border-primary/20 bg-primary/[0.035]"><CardContent className="p-4"><p className="text-xs text-muted-foreground">Family coverage</p><div className="mt-2 flex items-baseline gap-2"><span className="text-3xl font-semibold">{counts.matched ?? counts.MATCHED ?? 0}</span><span className="text-sm text-muted-foreground">folios matched</span></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-emerald-600" style={{ width: `${(counts.total || items.length) ? Math.round(((counts.matched || counts.MATCHED || 0) / (counts.total || items.length)) * 100) : 0}%` }} /></div><p className="mt-2 text-xs text-muted-foreground">{openItems.length} open exception{openItems.length === 1 ? "" : "s"} · {latest ? formatAssetTimestamp(latest.createdAt) : "No runs yet"}</p></CardContent></Card>
+      <Card className="border-primary/20 bg-primary/[0.035]"><CardContent className="p-4"><p className="text-xs text-muted-foreground">Family coverage</p><div className="mt-2 flex items-baseline gap-2"><span className="text-3xl font-semibold">{counts.matched ?? counts.MATCHED ?? 0}</span><span className="text-sm text-muted-foreground">automatic matches</span></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-emerald-600" style={{ width: `${(counts.total || items.length) ? Math.round(((counts.matched || counts.MATCHED || 0) / (counts.total || items.length)) * 100) : 0}%` }} /></div><p className="mt-2 text-xs text-muted-foreground">{counts.resolved ?? counts.RESOLVED ?? 0} resolved · {openItems.length} open exception{openItems.length === 1 ? "" : "s"}</p><p className="mt-1 text-xs text-muted-foreground">Automatic matches are not a verification of current balances.</p></CardContent></Card>
       <Card><CardHeader className="p-4 pb-2"><CardTitle className="text-sm">Entity coverage</CardTitle></CardHeader><CardContent className="p-4 pt-1 space-y-2">{entities.map((e: any) => { const row = coverage.find((c: any) => String(c.entityId) === String(e.id)); const checked = row?.reconciled === true; return <div key={e.id} className="flex items-center justify-between gap-2 text-sm"><span className="truncate">{e.name}</span><div className="flex items-center gap-1.5"><Badge variant={checked ? "default" : "outline"}>{checked ? "Checked" : "Never checked"}</Badge>{row?.openExceptionCount > 0 && <Badge variant="destructive">{row.openExceptionCount} open</Badge>}</div></div>; })}{!entities.length && <p className="text-xs text-muted-foreground">Add entities to track folio coverage.</p>}</CardContent></Card>
       <Card><CardHeader className="p-4 pb-2"><CardTitle className="text-sm">Recent runs</CardTitle></CardHeader><CardContent className="p-4 pt-1 space-y-2">{runs.slice(0, 4).map((r: any) => <div key={r.id} className="flex items-center justify-between text-sm"><div><div className="font-medium">{r.holderName || r.sourceFileName || "CAS statement"}</div><div className="text-xs text-muted-foreground">{r.statementDate ? formatAssetDate(r.statementDate) : formatAssetTimestamp(r.createdAt)}</div></div><Badge variant="outline">{r.status || "Complete"}</Badge></div>)}{!runs.length && <p className="text-xs text-muted-foreground">No reconciliation runs yet.</p>}</CardContent></Card>
     </div>}
-    {openItems.length > 0 && <Card><CardHeader className="p-4 pb-3"><CardTitle className="flex items-center gap-2 text-sm"><AlertTriangle className="size-4 text-amber-600" />Open exceptions <Badge variant="secondary">{openItems.length}</Badge></CardTitle></CardHeader><CardContent className="p-0"><div className="divide-y">{openItems.slice(0, 12).map((item: any) => { const assignedId = item.assignedEntityId || item.entityId; return <div key={item.id} className="flex flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-medium">{item.schemeName || "Unknown scheme"}</span><Badge variant="outline" className={statusClass(item.comparisonStatus)}>{statusLabel(item.comparisonStatus)}</Badge></div><p className="mt-1 truncate text-xs text-muted-foreground">{item.entityName || "Unassigned"} · Folio {item.folioNo || "—"} · {item.sourceIsin || "ISIN unavailable"}</p></div><div className="flex flex-wrap gap-2"><Select value={assignedId || "none"} onValueChange={value => value !== "none" && onResolve(item, "ASSIGN", value)}><SelectTrigger data-testid={`select-exception-entity-${item.id}`} className="h-8 w-[190px] text-xs"><SelectValue placeholder="Assign existing entity" /></SelectTrigger><SelectContent><SelectItem value="none">Assign existing entity</SelectItem>{entities.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select><Button data-testid={`button-create-entity-${item.id}`} size="sm" variant="outline" onClick={() => onCreate(item)}>New entity</Button><Button data-testid={`button-ignore-exception-${item.id}`} size="sm" variant="ghost" onClick={() => onResolve(item, "IGNORE")}>Ignore</Button>{(item.comparisonStatus === "MISSING" || item.comparisonStatus === "DIFFERENT") && assignedId && <Button data-testid={`button-apply-exception-${item.id}`} size="sm" onClick={() => onResolve(item, "APPLY")}>Apply to holdings</Button>}</div></div>; })}</div></CardContent></Card>}
+    {openItems.length > 0 && <Card><CardHeader className="p-4 pb-3"><CardTitle className="flex items-center gap-2 text-sm"><AlertTriangle className="size-4 text-amber-600" />Open exceptions <Badge variant="secondary">{openItems.length}</Badge></CardTitle></CardHeader><CardContent className="p-0"><div className="divide-y max-h-[65vh] overflow-y-auto" data-testid="mf-open-exception-list">{openItems.map((item: any) => { const assignedId = item.assignedEntityId || item.entityId; const comparisonStatus = item.comparisonStatus || item.matchStatus; return <div key={item.id} data-testid={`mf-exception-${item.id}`} className="flex flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-medium">{item.sourceSchemeName || item.schemeName || "Unknown scheme"}</span><Badge variant="outline" className={statusClass(comparisonStatus)}>{statusLabel(comparisonStatus)}</Badge></div><p className="mt-1 truncate text-xs text-muted-foreground">{item.entityName || "Unassigned"} · Folio {item.sourceFolio || item.folioNo || "—"} · {item.sourceIsin || "ISIN unavailable"}</p>{!assignedId && <p className="mt-1 text-xs text-amber-700">Assign an owner before reviewing candidates.</p>}</div><div className="flex flex-wrap gap-2"><Select disabled={pending} value={assignedId || "none"} onValueChange={value => value !== "none" && onResolve(item, { action: "ASSIGN", entityId: value })}><SelectTrigger data-testid={`select-exception-entity-${item.id}`} className="h-8 w-[190px] text-xs"><SelectValue placeholder="Assign existing entity" /></SelectTrigger><SelectContent><SelectItem value="none">Assign existing entity</SelectItem>{entities.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select><Button disabled={pending} data-testid={`button-create-entity-${item.id}`} size="sm" variant="outline" onClick={() => onCreate(item)}>New entity</Button><Button disabled={pending || !assignedId} title={!assignedId ? "Assign an owner before reviewing candidates" : undefined} data-testid={`button-review-exception-${item.id}`} size="sm" onClick={() => setReviewItem(item)}>Review</Button><Button disabled={pending} data-testid={`button-ignore-exception-${item.id}`} size="sm" variant="ghost" onClick={() => setIgnoreItem(item)}>Ignore</Button></div></div>; })}</div></CardContent></Card>}
+    <Dialog open={!!reviewItem} onOpenChange={(open) => !open && !pending && setReviewItem(null)}>
+      <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto" data-testid="mf-reconciliation-review-dialog">
+        <DialogHeader><DialogTitle>Review reconciliation exception</DialogTitle><DialogDescription>No changes occur until you confirm one of the actions below.</DialogDescription></DialogHeader>
+        <Card className="border-primary/20"><CardHeader className="p-4 pb-2"><CardTitle className="text-sm">CAS source</CardTitle></CardHeader><CardContent className="grid grid-cols-2 gap-2 p-4 pt-1 text-sm"><span>Scheme: {source?.sourceSchemeName || source?.schemeName || "—"}</span><span>ISIN: {source?.sourceIsin || source?.isin || "—"}</span><span>Folio: {source?.sourceFolio || source?.folioNo || "—"}</span><span>Units: {source?.sourceUnits ?? source?.units ?? "—"}</span><span>NAV: {source?.sourceNav ?? source?.nav ?? "—"}</span><span>Value: {source?.sourceValue ?? source?.currentValue ?? "—"}</span></CardContent></Card>
+        <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">A matching scheme with a different folio may be a separate investment. Verify the folio before linking or updating.</p>
+        {candidatesLoading && <p className="text-sm text-muted-foreground">Loading existing investments…</p>}
+        {candidatesError && <p className="text-sm text-destructive">Could not load existing investment candidates. Leave this exception pending and retry the review.</p>}
+        {!candidatesLoading && !candidatesError && <div className="space-y-2" data-testid="mf-candidate-section">
+          <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Suggested existing investments</h3><span className="text-xs text-muted-foreground">Recommendations appear first</span></div>
+          {candidates.length === 0 && <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">No existing investments were suggested. Review the CAS details and choose an appropriate destination only if this is a new holding.</p>}
+          {orderedCandidates.map((candidate: any) => { const kind = candidate.targetKind || candidate.kind || candidate.type || "MUTUAL_FUND"; const id = candidate.targetId || candidate.id; const reasons = (candidate.matchReasons || []).map((reason: string) => reason === "normalized_scheme_name" ? "Scheme name is similar" : reason === "close_units" ? "Units are close" : reason.replace(/_/g, " ")); const destination = kind === "SHORT_TERM_FUND" ? "Short Term Funds" : "Mutual Funds"; return <Card key={`${kind}-${id}`} data-testid={`mf-candidate-${id}`}><CardContent className="p-4"><div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between"><div className="text-sm"><div className="flex flex-wrap items-center gap-2"><p className="font-medium">{candidate.schemeName || candidate.name || candidate.portfolioName || "Existing investment"}</p><Badge variant="secondary">{destination}</Badge>{reasons.length > 0 && <Badge variant="outline">Recommended</Badge>}</div><p className="text-muted-foreground">ISIN: {candidate.isin || candidate.ISIN || candidate.sourceIsin || "—"} · Folio: {candidate.folioNo || candidate.folio || candidate.accountId || "—"} · Units: {candidate.units ?? candidate.quantity ?? "—"} · NAV: {candidate.nav ?? candidate.marketPrice ?? "—"} · Value: {candidate.value ?? candidate.currentValue ?? "—"}</p>{reasons.length > 0 ? <p className="mt-1 text-xs text-muted-foreground">Why suggested: {reasons.join(" · ")}</p> : <p className="mt-1 text-xs text-muted-foreground">No automatic match signals — review carefully before linking.</p>}</div>{id && <Button disabled={pending} data-testid={`button-link-candidate-${id}`} onClick={() => onResolve(reviewItem, { action: "LINK_EXISTING", targetKind: kind, targetId: id })}>Link & update</Button>}</div></CardContent></Card>; })}
+        </div>}
+        {!candidatesLoading && !candidatesError && (source?.matchStatus === "DIFFERENT" || source?.comparisonStatus === "DIFFERENT") && <Button disabled={pending} variant="outline" data-testid="button-update-exact-mf" onClick={() => onResolve(reviewItem, { action: "UPDATE_EXISTING" })}>Update exact Mutual Fund comparison</Button>}
+        {!candidatesLoading && !candidatesError && <div className="flex flex-wrap gap-2"><Button disabled={pending} data-testid="button-add-to-mutual-funds" onClick={() => onResolve(reviewItem, { action: "ADD_NEW", destination: "MUTUAL_FUND" })}>Add to Mutual Funds</Button><Button disabled={pending} variant="outline" data-testid="button-add-to-short-term-funds" onClick={() => onResolve(reviewItem, { action: "ADD_NEW", destination: "SHORT_TERM_FUND" })}>Add to Short Term Funds</Button></div>}
+        <DialogFooter><Button variant="outline" disabled={pending} onClick={() => setReviewItem(null)} data-testid="button-leave-pending">Leave pending</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <ConfirmDialog open={!!ignoreItem} onOpenChange={(open) => !open && setIgnoreItem(null)} title="Ignore this reconciliation exception?" description="This removes it from the open exception list. No holding will be created or updated." confirmLabel="Ignore exception" onConfirm={() => ignoreItem && onResolve(ignoreItem, { action: "IGNORE" })} />
   </section>;
 }
 
@@ -69,6 +106,7 @@ export default function MutualFunds() {
   const [showNewEntity, setShowNewEntity] = useState(false);
   const [newEntityName, setNewEntityName] = useState("");
   const [entityForItem, setEntityForItem] = useState<any>(null);
+  const [resolutionVersion, setResolutionVersion] = useState(0);
 
   const { data: allPortfolios, isLoading } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -123,7 +161,17 @@ export default function MutualFunds() {
   };
   const resolveItemMutation = useMutation({
     mutationFn: ({ runId, itemId, body }: any) => api.resolveMfReconciliationItem(runId, itemId, body),
-    onSuccess: () => { refreshReconciliations(); setEntityForItem(null); toast({ title: "Exception updated" }); },
+    onSuccess: (_result, variables: any) => {
+      refreshReconciliations();
+      queryClient.invalidateQueries({ queryKey: ["mf-consolidated"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["short-term-funds"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/short-term-funds"] });
+      setResolutionVersion(version => version + 1);
+      setEntityForItem(null);
+      const action = variables?.body?.action;
+      toast({ title: action === "LINK_EXISTING" ? "Investment linked and updated" : action === "UPDATE_EXISTING" ? "Existing investment updated" : action === "ADD_NEW" ? "Statement investment added" : action === "IGNORE" ? "Exception ignored" : "Exception updated" });
+    },
     onError: (err: any) => toast({ title: "Could not update exception", description: err.message, variant: "destructive" }),
   });
   const createExceptionEntityMutation = useMutation({
@@ -525,7 +573,9 @@ export default function MutualFunds() {
         data={reconciliationData}
         entities={entities || []}
         loading={reconciliationLoading}
-        onResolve={(item: any, action: string, entityId?: string) => resolveItemMutation.mutate({ runId: item.runId, itemId: item.id, body: { action, entityId } })}
+        pending={resolveItemMutation.isPending}
+        resolutionVersion={resolutionVersion}
+        onResolve={(item: any, body: any) => resolveItemMutation.mutate({ runId: item.runId, itemId: item.id, body })}
         onCreate={(item: any) => { setEntityForItem(item); setShowNewEntity(true); }}
       />
 

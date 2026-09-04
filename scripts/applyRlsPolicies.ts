@@ -645,6 +645,137 @@ async function apply() {
     await client.query(`ALTER TABLE instrument_identity_resolutions FORCE ROW LEVEL SECURITY`);
     console.log("[rls] retained reconciliation evidence tables: tenant policies applied");
 
+    // Cross-store authoritative investment identity guard. Both writers take
+    // one tenant-scoped lock; the trigger deliberately never takes portfolio
+    // locks. MF snapshot insertion already takes the tenant snapshot lock first,
+    // so the order is snapshot lock -> identity lock for MF writers. Debt
+    // writers only take the identity lock and perform MVCC reads, avoiding a
+    // lock-order cycle.
+    await client.query(`
+      CREATE OR REPLACE FUNCTION mf_effective_holding_isin(
+        top_level_isin text, raw_row jsonb, raw_text text
+      ) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+        SELECT coalesce(
+          nullif(trim(top_level_isin), ''),
+          nullif(trim(raw_row->>'isin'), ''),
+          nullif(trim(raw_row->>'ISIN'), ''),
+          nullif(trim(raw_row->>'ISIN / CUSIP / Symbol'), ''),
+          nullif(trim(substring(raw_text from '(?i)ISIN:[[:space:]]*([A-Z0-9]{10,14})')), '')
+        )
+      $$;
+    `);
+    await client.query(`
+      CREATE OR REPLACE FUNCTION guard_debt_fund_investment_identity()
+      RETURNS trigger LANGUAGE plpgsql AS $$
+      DECLARE conflict_id text;
+      BEGIN
+        IF NEW.tenant_id IS NULL OR NEW.source_isin IS NULL OR trim(NEW.source_isin) = '' THEN
+          RETURN NEW;
+        END IF;
+        PERFORM pg_advisory_xact_lock(hashtext('investment-identity-write:' || NEW.tenant_id));
+        SELECT eh.id INTO conflict_id
+        FROM portfolios p
+        JOIN snapshots s ON s.portfolio_id = p.id
+        JOIN equity_holdings eh ON eh.snapshot_id = s.id
+        WHERE p.tenant_id = NEW.tenant_id
+          AND p.type IN ('MUTUAL_FUND', 'EQUITY_MF')
+          AND s.evidence_kind IS DISTINCT FROM 'HISTORY_ONLY'
+          AND s.id = (
+            SELECT s2.id FROM snapshots s2
+            WHERE s2.portfolio_id = p.id
+              AND s2.evidence_kind IS DISTINCT FROM 'HISTORY_ONLY'
+            ORDER BY s2.created_at DESC, s2.id DESC LIMIT 1
+          )
+          AND upper(trim(mf_effective_holding_isin(eh.isin, eh.raw_row_json, eh.raw_holding_text))) = upper(trim(NEW.source_isin))
+          AND upper(trim(coalesce(eh.account_id, ''))) = upper(trim(coalesce(NEW.source_folio, '')))
+        LIMIT 1;
+        IF conflict_id IS NOT NULL THEN
+          RAISE EXCEPTION USING
+            ERRCODE = 'P0001',
+            MESSAGE = 'INVESTMENT_IDENTITY_CONFLICT: identity already exists in a current MF holding';
+        END IF;
+        RETURN NEW;
+      END $$;
+      DROP TRIGGER IF EXISTS debt_funds_investment_identity_guard ON debt_funds;
+      CREATE TRIGGER debt_funds_investment_identity_guard
+        BEFORE INSERT OR UPDATE OF tenant_id, source_isin, source_folio ON debt_funds
+        FOR EACH ROW EXECUTE FUNCTION guard_debt_fund_investment_identity();
+    `);
+
+    await client.query(`
+      CREATE OR REPLACE FUNCTION guard_mf_holding_investment_identity()
+      RETURNS trigger LANGUAGE plpgsql AS $$
+      DECLARE
+        new_tenant text;
+        new_portfolio text;
+        new_type text;
+        new_evidence text;
+        new_effective_isin text;
+        conflict_id text;
+      BEGIN
+        new_effective_isin := mf_effective_holding_isin(NEW.isin, NEW.raw_row_json, NEW.raw_holding_text);
+        IF new_effective_isin IS NULL THEN RETURN NEW; END IF;
+        SELECT p.tenant_id, p.id, p.type, s.evidence_kind
+          INTO new_tenant, new_portfolio, new_type, new_evidence
+        FROM snapshots s JOIN portfolios p ON p.id = s.portfolio_id
+        WHERE s.id = NEW.snapshot_id;
+        IF new_tenant IS NULL OR new_type NOT IN ('MUTUAL_FUND', 'EQUITY_MF')
+           OR new_evidence = 'HISTORY_ONLY' THEN RETURN NEW; END IF;
+        PERFORM pg_advisory_xact_lock(hashtext('investment-identity-write:' || new_tenant));
+
+        SELECT df.id INTO conflict_id FROM debt_funds df
+        WHERE df.tenant_id = new_tenant
+          AND df.source_isin IS NOT NULL
+          AND upper(trim(df.source_isin)) = upper(trim(new_effective_isin))
+          AND upper(trim(coalesce(df.source_folio, ''))) = upper(trim(coalesce(NEW.account_id, '')))
+        LIMIT 1;
+        IF conflict_id IS NOT NULL THEN
+          RAISE EXCEPTION USING ERRCODE = 'P0001',
+            MESSAGE = 'INVESTMENT_IDENTITY_CONFLICT: identity already exists in debt_funds';
+        END IF;
+
+        SELECT eh.id INTO conflict_id FROM equity_holdings eh
+        WHERE eh.snapshot_id = NEW.snapshot_id
+          AND eh.id IS DISTINCT FROM NEW.id
+          AND upper(trim(mf_effective_holding_isin(eh.isin, eh.raw_row_json, eh.raw_holding_text))) = upper(trim(new_effective_isin))
+          AND upper(trim(coalesce(eh.account_id, ''))) = upper(trim(coalesce(NEW.account_id, '')))
+        LIMIT 1;
+        IF conflict_id IS NOT NULL THEN
+          RAISE EXCEPTION USING ERRCODE = 'P0001',
+            MESSAGE = 'INVESTMENT_IDENTITY_CONFLICT: duplicate identity in the same snapshot';
+        END IF;
+
+        SELECT eh.id INTO conflict_id
+        FROM portfolios p
+        JOIN snapshots s ON s.portfolio_id = p.id
+        JOIN equity_holdings eh ON eh.snapshot_id = s.id
+        WHERE p.tenant_id = new_tenant
+          AND p.id <> new_portfolio
+          AND p.type IN ('MUTUAL_FUND', 'EQUITY_MF')
+          AND s.evidence_kind IS DISTINCT FROM 'HISTORY_ONLY'
+          AND s.id = (
+            SELECT s2.id FROM snapshots s2
+            WHERE s2.portfolio_id = p.id
+              AND s2.evidence_kind IS DISTINCT FROM 'HISTORY_ONLY'
+            ORDER BY s2.created_at DESC, s2.id DESC LIMIT 1
+          )
+          AND eh.id IS DISTINCT FROM NEW.id
+          AND upper(trim(mf_effective_holding_isin(eh.isin, eh.raw_row_json, eh.raw_holding_text))) = upper(trim(new_effective_isin))
+          AND upper(trim(coalesce(eh.account_id, ''))) = upper(trim(coalesce(NEW.account_id, '')))
+        LIMIT 1;
+        IF conflict_id IS NOT NULL THEN
+          RAISE EXCEPTION USING ERRCODE = 'P0001',
+            MESSAGE = 'INVESTMENT_IDENTITY_CONFLICT: identity exists in another current MF portfolio';
+        END IF;
+        RETURN NEW;
+      END $$;
+      DROP TRIGGER IF EXISTS equity_holdings_investment_identity_guard ON equity_holdings;
+      CREATE TRIGGER equity_holdings_investment_identity_guard
+        BEFORE INSERT OR UPDATE OF snapshot_id, isin, account_id, raw_row_json, raw_holding_text ON equity_holdings
+        FOR EACH ROW EXECUTE FUNCTION guard_mf_holding_investment_identity();
+    `);
+    console.log("[rls] cross-store investment identity guards applied");
+
     await client.query("COMMIT");
     console.log("[rls] All RLS policies applied successfully.");
   } catch (e: any) {

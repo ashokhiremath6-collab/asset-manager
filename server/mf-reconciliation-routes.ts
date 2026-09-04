@@ -29,6 +29,7 @@ import {
   portfolios,
   snapshots,
   equityHoldings,
+  debtFunds,
   type MfReconciliationRun,
   type MfReconciliationItem,
   type InsertMfReconciliationRun,
@@ -57,11 +58,15 @@ import {
   holdingKey,
   positionIdentityLockKey,
   evaluateSourceDateFreshness,
+  candidateMatchReasons,
+  compareSourceToCurrentDebtFunds,
+  deriveDebtInvestedAmount,
   type CurrentHolding,
   type EntityRecord,
   type AliasRecord,
   type EntityMatchResult,
   type ComparisonResult,
+  type CurrentDebtFund,
 } from "./mf-reconciliation";
 import type { CasParseResult, CasMutualFund } from "./cas-parser";
 
@@ -203,6 +208,11 @@ export async function loadCurrentMfHoldings(
   return result;
 }
 
+async function loadCurrentDebtFunds(tx: TenantDbTx, tenantId: string): Promise<CurrentDebtFund[]> {
+  const rows = await tx.select().from(debtFunds).where(eq(debtFunds.tenantId, tenantId));
+  return rows.map(f => ({ id: f.id, entityId: f.entityId, sourceIsin: f.sourceIsin, sourceFolio: f.sourceFolio, units: f.units, currentValue: f.currentValue }));
+}
+
 // ─── TX-aware entity portfolio map builder ────────────────────────────────────
 
 export async function buildEntityPortfolioMap(
@@ -303,6 +313,20 @@ async function compareItemTx(
     entityPortfolioIds,
     allCurrentHoldings,
   );
+  const debtStatus = compareSourceToCurrentDebtFunds(
+    item.sourceIsin, item.sourceFolio, item.sourceUnits, item.sourceValue,
+    item.assignedEntityId, await loadCurrentDebtFunds(tx, tenantId),
+  );
+  // An identity in both stores is ambiguous even if both happen to be owned by
+  // this entity. Debt records intentionally are not presented as snapshots.
+  if (debtStatus !== "MISSING") {
+    if (comparison.matchedHoldings.length || comparison.conflictHoldings.length ||
+      ["DUPLICATE", "ENTITY_CONFLICT"].includes(debtStatus)) {
+      comparison.status = debtStatus === "DUPLICATE" ? "DUPLICATE" : "ENTITY_CONFLICT";
+    } else {
+      comparison.status = debtStatus;
+    }
+  }
 
   const firstMatch = comparison.matchedHoldings[0];
   const firstConflict = comparison.conflictHoldings[0];
@@ -453,6 +477,7 @@ export function registerMfReconciliationRoutes(
 
           // Load current MF holdings within the tx
           const allCurrentHoldings = await loadCurrentMfHoldings(tx, tenantId);
+          const allCurrentDebtFunds = await loadCurrentDebtFunds(tx, tenantId);
 
           // Build entity portfolio map within the tx
           const entityPortfolioMap = await buildEntityPortfolioMap(tx, tenantId);
@@ -493,6 +518,16 @@ export function registerMfReconciliationRoutes(
                 epIds,
                 allCurrentHoldings,
               );
+              const debtStatus = compareSourceToCurrentDebtFunds(
+                f.isin, f.folioNo, f.units, f.currentValue, assignedEntityId,
+                allCurrentDebtFunds,
+              );
+              if (debtStatus !== "MISSING") {
+                comparison.status = comparison.matchedHoldings.length || comparison.conflictHoldings.length ||
+                  ["DUPLICATE", "ENTITY_CONFLICT"].includes(debtStatus)
+                  ? (debtStatus === "DUPLICATE" ? "DUPLICATE" : "ENTITY_CONFLICT")
+                  : debtStatus;
+              }
               matchStatus = comparison.status;
               const firstMatch = comparison.matchedHoldings[0];
               const firstConflict = comparison.conflictHoldings[0];
@@ -760,6 +795,68 @@ export function registerMfReconciliationRoutes(
   });
 
   // ── PATCH /api/mf-reconciliations/:runId/items/:itemId ──────────────────
+  // Candidates are suggestions only; identity is always selected explicitly by
+  // the reviewer and revalidated by PATCH under locks.
+  app.get("/api/mf-reconciliations/:runId/items/:itemId/candidates", requireAuth, async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const userId = getUserId(req);
+      const runId = String(req.params.runId);
+      const itemId = String(req.params.itemId);
+      const payload = await withTenantDbContext(userId, tenantId, async tx => {
+        const [item] = await tx.select().from(mfReconciliationItems).where(and(
+          eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId),
+          eq(mfReconciliationItems.tenantId, tenantId),
+        ));
+        if (!item) throw Object.assign(new Error("Reconciliation item not found"), { code: "NOT_FOUND" });
+        if (!item.assignedEntityId || item.resolution === "APPLIED" || item.resolution === "IGNORED") {
+          throw Object.assign(new Error("Candidates are available only for an open assigned item"), { code: "ITEM_RESOLVED" });
+        }
+        const holdings = (await loadCurrentMfHoldings(tx, tenantId)).filter(h => h.entityId === item.assignedEntityId);
+        const candidates: any[] = [];
+        const holdingRows = holdings.length ? await tx.select().from(equityHoldings).where(inArray(equityHoldings.id, holdings.map(h => h.id))) : [];
+        const holdingRowMap = new Map(holdingRows.map(row => [row.id, row]));
+        const snapshotRows = holdings.length ? await tx.select({ id: snapshots.id, asOfDate: snapshots.asOfDate }).from(snapshots).where(inArray(snapshots.id, holdings.map(h => h.snapshotId))) : [];
+        const snapshotMap = new Map(snapshotRows.map(row => [row.id, row]));
+        for (const holding of holdings) {
+          const row = holdingRowMap.get(holding.id);
+          if (!row) continue;
+          const snap = snapshotMap.get(holding.snapshotId);
+          candidates.push({
+            targetKind: "MF_HOLDING", targetId: holding.id, name: row.companyName,
+            entity: item.assignedEntityId, units: holding.quantity, value: holding.currentValue,
+            nav: row.marketPrice, ISIN: holding.isin, folio: holding.accountId,
+            exactIdentity: holdingKey(holding.isin, holding.accountId) === holdingKey(item.sourceIsin, item.sourceFolio), currentAsOfDate: snap?.asOfDate ?? null,
+            currentDate: snap?.asOfDate ?? null,
+            matchReasons: candidateMatchReasons(item.sourceSchemeName, item.sourceUnits, row.companyName, holding.quantity),
+          });
+        }
+        const debts = await tx.select().from(debtFunds).where(and(
+          eq(debtFunds.tenantId, tenantId), eq(debtFunds.entityId, item.assignedEntityId),
+        ));
+        for (const fund of debts) candidates.push({
+          targetKind: "SHORT_TERM_FUND", targetId: fund.id, name: fund.fundName,
+          entity: item.assignedEntityId, units: fund.units, value: fund.currentValue,
+          nav: fund.nav, ISIN: fund.sourceIsin, folio: fund.sourceFolio,
+          exactIdentity: holdingKey(fund.sourceIsin, fund.sourceFolio) === holdingKey(item.sourceIsin, item.sourceFolio), currentUpdatedAt: fund.updatedAt,
+          currentDate: fund.sourceAsOfDate ?? fund.updatedAt,
+          matchReasons: candidateMatchReasons(item.sourceSchemeName, item.sourceUnits, fund.fundName, fund.units),
+        });
+        candidates.sort((a, b) => {
+          const score = (c: any) => (c.exactIdentity ? 8 : 0) + (c.matchReasons.includes("normalized_scheme_name") ? 4 : 0) + (c.matchReasons.includes("close_units") ? 2 : 0);
+          return score(b) - score(a) || String(a.name).localeCompare(String(b.name));
+        });
+        return { item, candidates };
+      });
+      res.json(payload);
+    } catch (err: any) {
+      if (err?.code === "NOT_FOUND") { res.status(404).json({ message: err.message }); return; }
+      if (err?.code === "ITEM_RESOLVED") { res.status(409).json({ message: err.message }); return; }
+      console.error("[mf-recon] candidates error:", err);
+      res.status(500).json({ message: err.message || "Failed to load candidates" });
+    }
+  });
+
   app.patch("/api/mf-reconciliations/:runId/items/:itemId", requireAuth, async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -767,19 +864,26 @@ export function registerMfReconciliationRoutes(
       const userId = getUserId(req);
       const runId = String(req.params.runId);
       const itemId = String(req.params.itemId);
-      const {
+      let {
         action,
         entityId: bodyEntityId,
         entityName: bodyEntityName,
+        targetKind,
+        targetId,
+        destination,
       } = req.body as {
-        action: "ASSIGN" | "IGNORE" | "APPLY";
+        action: "ASSIGN" | "IGNORE" | "APPLY" | "LINK_EXISTING" | "ADD_NEW" | "UPDATE_EXISTING";
         entityId?: string;
         entityName?: string;
+        targetKind?: "MF_HOLDING" | "SHORT_TERM_FUND";
+        targetId?: string;
+        destination?: "MUTUAL_FUND" | "SHORT_TERM_FUND";
       };
 
-      if (!action || !["ASSIGN", "IGNORE", "APPLY"].includes(action)) {
-        res.status(400).json({ message: "action must be ASSIGN, IGNORE, or APPLY" }); return;
+      if (!action || !["ASSIGN", "IGNORE", "APPLY", "LINK_EXISTING", "ADD_NEW", "UPDATE_EXISTING"].includes(action)) {
+        res.status(400).json({ message: "Invalid reconciliation action" }); return;
       }
+      const requestedAction = action;
 
       const allTenantEntities = await storage.getEntities(undefined, tenantId);
       const entityMap = new Map(allTenantEntities.map(e => [e.id, e.name]));
@@ -947,6 +1051,98 @@ export function registerMfReconciliationRoutes(
         return;
       }
 
+      // Explicit candidate linking. This is intentionally separate from legacy
+      // APPLY: a name/units suggestion never chooses a row implicitly.
+      if (action === "LINK_EXISTING") {
+        if (!targetId || !targetKind || !["MF_HOLDING", "SHORT_TERM_FUND"].includes(targetKind)) {
+          res.status(400).json({ message: "LINK_EXISTING requires targetKind and targetId" }); return;
+        }
+        let result: MfReconciliationItem;
+        await withTenantDbContext(userId, tenantId, async tx => {
+          const [run] = await tx.select().from(mfReconciliationRuns).where(and(eq(mfReconciliationRuns.id, runId), eq(mfReconciliationRuns.tenantId, tenantId)));
+          const [item] = await tx.select().from(mfReconciliationItems).where(and(eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId), eq(mfReconciliationItems.tenantId, tenantId)));
+          if (!run || !item) throw Object.assign(new Error("Reconciliation run or item not found"), { code: "NOT_FOUND" });
+          if (!item.assignedEntityId) throw Object.assign(new Error("Cannot link without an assigned entity"), { code: "APPLY_NO_ENTITY" });
+          if (item.resolution === "APPLIED" || item.resolution === "IGNORED") throw Object.assign(new Error("This reconciliation item has already been resolved"), { code: "ITEM_RESOLVED" });
+          if (item.matchStatus === "SOURCE_DUPLICATE" || item.matchStatus === "MATCHED") throw Object.assign(new Error("This item cannot be linked"), { code: "APPLY_MATCHED" });
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
+          const beforeState = { matchStatus: item.matchStatus, resolution: item.resolution, targetKind, targetId };
+          let appliedSnapshotId: string | null = null;
+          let debtAudit: any = null;
+          if (targetKind === "MF_HOLDING") {
+            const currents = await loadCurrentMfHoldings(tx, tenantId);
+            const target = currents.find(h => h.id === targetId && h.entityId === item.assignedEntityId);
+            if (!target) throw Object.assign(new Error("Selected MF holding is not a current holding of the assigned entity"), { code: "APPLY_CONFLICT" });
+            // deterministic portfolio locks precede tenant snapshot lock
+            const portfolioRows = await tx.select({ id: portfolios.id }).from(portfolios).where(and(eq(portfolios.tenantId, tenantId), inArray(portfolios.type, [...MF_RECONCILIATION_PORTFOLIO_TYPES])));
+            for (const p of portfolioRows.map(x => x.id).sort()) await acquirePortfolioWriteLock(tx, tenantId, p);
+            await acquireTenantMfSnapshotWriteLock(tx, tenantId);
+            const live = await loadCurrentMfHoldings(tx, tenantId);
+            const lockedTarget = live.find(h => h.id === targetId && h.entityId === item.assignedEntityId);
+            if (!lockedTarget) throw Object.assign(new Error("Selected MF holding changed; reload candidates"), { code: "APPLY_STALE" });
+            const exactElsewhere = live.some(h => h.id !== targetId && holdingKey(h.isin, h.accountId) === holdingKey(item.sourceIsin, item.sourceFolio));
+            const debtExact = await tx.select({ id: debtFunds.id }).from(debtFunds).where(and(eq(debtFunds.tenantId, tenantId), sql`upper(trim(${debtFunds.sourceIsin})) = upper(trim(${item.sourceIsin})) and upper(trim(coalesce(${debtFunds.sourceFolio}, ''))) = upper(trim(${item.sourceFolio ?? ""}))`));
+            if (exactElsewhere || debtExact.length) throw Object.assign(new Error("Exact source identity already exists in another position"), { code: "APPLY_CONFLICT" });
+            const latest = await getLatestPortfolioSnapshot(tx, lockedTarget.portfolioId);
+            if (!latest) throw new Error("Selected MF holding has no current snapshot");
+            assertSourceDateCanAdvanceCurrentState(run.sourceAsOfDate, [latest.asOfDate]);
+            const old = await tx.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, latest.id));
+            const [snap] = await tx.insert(snapshots).values({ portfolioId: lockedTarget.portfolioId, asOfDate: run.sourceAsOfDate!, sourceName: "MF Reconciliation Link", evidenceKind: "MF_CENTRAL_RECONCILIATION", totalValue: null }).returning();
+            let total = 0;
+            for (const h of old) {
+              const data: any = { ...h, snapshotId: snap.id }; delete data.id;
+              if (h.id === targetId) Object.assign(data, { isin: item.sourceIsin, accountId: item.sourceFolio, quantity: item.sourceUnits ?? h.quantity, currentValue: item.sourceValue ?? h.currentValue, marketPrice: item.sourceNav ?? h.marketPrice, avgCost: item.sourceAvgCost ?? h.avgCost, purchaseValue: item.sourceTotalCost ?? h.purchaseValue, rawRowJson: { ...((h.rawRowJson as any) ?? {}), isin: item.sourceIsin, folioNo: item.sourceFolio, reconciledFrom: item.id } });
+              total += data.currentValue ?? 0; await tx.insert(equityHoldings).values(data);
+            }
+            await tx.update(snapshots).set({ totalValue: total }).where(eq(snapshots.id, snap.id));
+            appliedSnapshotId = snap.id;
+          } else {
+            const [fund] = await tx.select().from(debtFunds).where(and(eq(debtFunds.id, targetId), eq(debtFunds.tenantId, tenantId), eq(debtFunds.entityId, item.assignedEntityId)));
+            if (!fund) throw Object.assign(new Error("Selected short-term fund does not belong to the assigned entity"), { code: "APPLY_CONFLICT" });
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`mf-recon-debt-fund:${tenantId}:${targetId}`}))`);
+            const currentDates = await loadLatestMfSnapshotDatesForEntity(tx, tenantId, item.assignedEntityId);
+            assertSourceDateCanAdvanceCurrentState(run.sourceAsOfDate, [fund.sourceAsOfDate, ...currentDates]);
+            const mfExact = (await loadCurrentMfHoldings(tx, tenantId)).some(h => holdingKey(h.isin, h.accountId) === holdingKey(item.sourceIsin, item.sourceFolio));
+            const debtExact = await tx.select({ id: debtFunds.id }).from(debtFunds).where(and(eq(debtFunds.tenantId, tenantId), sql`upper(trim(${debtFunds.sourceIsin})) = upper(trim(${item.sourceIsin})) and upper(trim(coalesce(${debtFunds.sourceFolio}, ''))) = upper(trim(${item.sourceFolio ?? ""}))`));
+            if (mfExact || debtExact.some(d => d.id !== targetId)) throw Object.assign(new Error("Exact source identity already exists in another position"), { code: "APPLY_CONFLICT" });
+            const [debtUpdated] = await tx.update(debtFunds).set({ sourceIsin: item.sourceIsin, sourceFolio: item.sourceFolio, sourceAsOfDate: run.sourceAsOfDate, reconciliationProvenance: { reconciliationItemId: item.id, runId }, units: item.sourceUnits ?? fund.units, currentValue: item.sourceValue ?? fund.currentValue, nav: item.sourceNav ?? fund.nav, investedAmount: deriveDebtInvestedAmount(item.sourceTotalCost, item.sourceAvgCost, item.sourceUnits, fund.investedAmount), updatedAt: new Date() }).where(and(eq(debtFunds.id, targetId), eq(debtFunds.tenantId, tenantId), eq(debtFunds.entityId, item.assignedEntityId))).returning();
+            if (!debtUpdated) throw Object.assign(new Error("Selected short-term fund changed; reload candidates"), { code: "APPLY_STALE" });
+            debtAudit = { before: { id: fund.id, entityId: fund.entityId, sourceIsin: fund.sourceIsin, sourceFolio: fund.sourceFolio, sourceAsOfDate: fund.sourceAsOfDate, reconciliationProvenance: fund.reconciliationProvenance, units: fund.units, currentValue: fund.currentValue, nav: fund.nav, investedAmount: fund.investedAmount, updatedAt: fund.updatedAt }, after: { id: debtUpdated.id, entityId: debtUpdated.entityId, sourceIsin: debtUpdated.sourceIsin, sourceFolio: debtUpdated.sourceFolio, sourceAsOfDate: debtUpdated.sourceAsOfDate, reconciliationProvenance: debtUpdated.reconciliationProvenance, units: debtUpdated.units, currentValue: debtUpdated.currentValue, nav: debtUpdated.nav, investedAmount: debtUpdated.investedAmount, updatedAt: debtUpdated.updatedAt } };
+          }
+          const [updated] = await tx.update(mfReconciliationItems).set({ resolution: "APPLIED", appliedSnapshotId, appliedAt: new Date(), appliedByUserId: userId, reviewedByUserId: userId, reviewedAt: new Date() } as any).where(and(eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId), eq(mfReconciliationItems.tenantId, tenantId))).returning();
+          if (!updated) throw Object.assign(new Error("Reconciliation item changed; reload and review"), { code: "APPLY_STALE" });
+          await tx.insert(mfReconciliationEvents).values({ runId, itemId, tenantId, action: "LINK_EXISTING", actorUserId: userId, beforeStateJson: { ...beforeState, debtFund: debtAudit?.before }, afterStateJson: { resolution: "APPLIED", targetKind, targetId, appliedSnapshotId, debtFund: debtAudit?.after }, evidenceJson: { selectedTarget: { targetKind, targetId }, debtFund: debtAudit } } satisfies InsertMfReconciliationEvent);
+          await refreshRunStatusTx(tx, runId, tenantId); result = updated;
+        });
+        res.json(enrichItem(result!, entityMap)); return;
+      }
+
+      if (action === "ADD_NEW" && destination === "SHORT_TERM_FUND") {
+        let result: MfReconciliationItem;
+        await withTenantDbContext(userId, tenantId, async tx => {
+          const [run] = await tx.select().from(mfReconciliationRuns).where(and(eq(mfReconciliationRuns.id, runId), eq(mfReconciliationRuns.tenantId, tenantId)));
+          const [item] = await tx.select().from(mfReconciliationItems).where(and(eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId), eq(mfReconciliationItems.tenantId, tenantId)));
+          if (!run || !item) throw Object.assign(new Error("Reconciliation run or item not found"), { code: "NOT_FOUND" });
+          if (!item.assignedEntityId || item.matchStatus !== "MISSING") throw Object.assign(new Error("ADD_NEW requires a MISSING item with an assigned entity"), { code: "APPLY_CONFLICT" });
+          if (item.resolution === "APPLIED" || item.resolution === "IGNORED") throw Object.assign(new Error("This reconciliation item has already been resolved"), { code: "ITEM_RESOLVED" });
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
+          assertSourceDateCanAdvanceCurrentState(run.sourceAsOfDate, await loadLatestMfSnapshotDatesForEntity(tx, tenantId, item.assignedEntityId));
+          const exactMf = (await loadCurrentMfHoldings(tx, tenantId)).some(h => holdingKey(h.isin, h.accountId) === holdingKey(item.sourceIsin, item.sourceFolio));
+          const exactDebt = await tx.select({ id: debtFunds.id }).from(debtFunds).where(and(eq(debtFunds.tenantId, tenantId), sql`upper(trim(${debtFunds.sourceIsin})) = upper(trim(${item.sourceIsin})) and upper(trim(coalesce(${debtFunds.sourceFolio}, ''))) = upper(trim(${item.sourceFolio ?? ""}))`));
+          if (exactMf || exactDebt.length) throw Object.assign(new Error("Exact source identity already exists"), { code: "APPLY_CONFLICT" });
+          const [newDebt] = await tx.insert(debtFunds).values({ tenantId, userId, entityId: item.assignedEntityId, fundName: item.sourceSchemeName ?? item.sourceIsin, category: "Short Term Funds", investedAmount: deriveDebtInvestedAmount(item.sourceTotalCost, item.sourceAvgCost, item.sourceUnits, item.sourceValue), currentValue: item.sourceValue ?? 0, units: item.sourceUnits, nav: item.sourceNav, sourceIsin: item.sourceIsin, sourceFolio: item.sourceFolio, sourceAsOfDate: run.sourceAsOfDate, reconciliationProvenance: { reconciliationItemId: item.id, runId } }).returning();
+          if (!newDebt) throw new Error("Failed to create short-term fund");
+          const [updated] = await tx.update(mfReconciliationItems).set({ resolution: "APPLIED", appliedAt: new Date(), appliedByUserId: userId, reviewedByUserId: userId, reviewedAt: new Date() } as any).where(and(eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId), eq(mfReconciliationItems.tenantId, tenantId))).returning();
+          if (!updated) throw Object.assign(new Error("Reconciliation item changed; reload and review"), { code: "APPLY_STALE" });
+          const newDebtAudit = { id: newDebt.id, entityId: newDebt.entityId, sourceIsin: newDebt.sourceIsin, sourceFolio: newDebt.sourceFolio, sourceAsOfDate: newDebt.sourceAsOfDate, reconciliationProvenance: newDebt.reconciliationProvenance, units: newDebt.units, currentValue: newDebt.currentValue, nav: newDebt.nav, investedAmount: newDebt.investedAmount, updatedAt: newDebt.updatedAt };
+          await tx.insert(mfReconciliationEvents).values({ runId, itemId, tenantId, action: "ADD_NEW", actorUserId: userId, beforeStateJson: { resolution: item.resolution, debtFund: null }, afterStateJson: { resolution: "APPLIED", destination, debtFund: newDebtAudit }, evidenceJson: { debtFund: { before: null, after: newDebtAudit } } } satisfies InsertMfReconciliationEvent);
+          await refreshRunStatusTx(tx, runId, tenantId); result = updated;
+        });
+        res.json(enrichItem(result!, entityMap)); return;
+      }
+      if (action === "ADD_NEW" && destination !== "MUTUAL_FUND") { res.status(400).json({ message: "ADD_NEW requires destination MUTUAL_FUND or SHORT_TERM_FUND" }); return; }
+      if (action === "ADD_NEW" || action === "UPDATE_EXISTING") action = "APPLY";
+
       // ── APPLY ────────────────────────────────────────────────────────────
       if (action === "APPLY") {
         let result: MfReconciliationItem;
@@ -978,6 +1174,12 @@ export function registerMfReconciliationRoutes(
           }
           if (item.matchStatus === "MATCHED") {
             throw Object.assign(new Error("Cannot apply: item is already MATCHED — no change needed"), { code: "APPLY_MATCHED" });
+          }
+          if (requestedAction === "UPDATE_EXISTING" && item.matchStatus !== "DIFFERENT") {
+            throw Object.assign(new Error("UPDATE_EXISTING is only valid for a DIFFERENT item"), { code: "APPLY_CONFLICT" });
+          }
+          if (requestedAction === "ADD_NEW" && item.matchStatus !== "MISSING") {
+            throw Object.assign(new Error("ADD_NEW MUTUAL_FUND is only valid for a MISSING item"), { code: "APPLY_CONFLICT" });
           }
 
           const assignedEntityId = item.assignedEntityId;
@@ -1031,6 +1233,12 @@ export function registerMfReconciliationRoutes(
           }
 
           let currentStatus = freshPatch.matchStatus;
+          if (requestedAction === "UPDATE_EXISTING" && currentStatus !== "DIFFERENT") {
+            throw Object.assign(new Error("Selected position is no longer DIFFERENT; reload and review"), { code: "APPLY_CONFLICT" });
+          }
+          if (requestedAction === "ADD_NEW" && currentStatus !== "MISSING") {
+            throw Object.assign(new Error("Position is no longer MISSING; reload and review"), { code: "APPLY_CONFLICT" });
+          }
 
           // Reject states that cannot be applied
           if (currentStatus === "MATCHED") {
@@ -1048,11 +1256,45 @@ export function registerMfReconciliationRoutes(
           if (currentStatus === "SOURCE_DUPLICATE") {
             throw Object.assign(new Error("Cannot apply: source duplicate rows must be resolved manually"), { code: "APPLY_SOURCE_DUPLICATE" });
           }
+          // A reconciliation identity cannot be represented simultaneously in
+          // the MF snapshot store and the short-term-fund store.
+          const debtIdentityConflict = await tx.select({ id: debtFunds.id }).from(debtFunds).where(and(
+            eq(debtFunds.tenantId, tenantId),
+            sql`upper(trim(${debtFunds.sourceIsin})) = upper(trim(${item.sourceIsin})) and upper(trim(coalesce(${debtFunds.sourceFolio}, ''))) = upper(trim(${item.sourceFolio ?? ""}))`,
+          ));
+          const isDebtUpdateTarget = requestedAction === "UPDATE_EXISTING" &&
+            currentStatus === "DIFFERENT" && !freshPatch.currentPortfolioId;
+          if (debtIdentityConflict.length && !isDebtUpdateTarget) {
+            throw Object.assign(new Error("Cannot apply: exact source identity already exists as a short-term fund"), { code: "APPLY_CONFLICT" });
+          }
 
           const beforeState = { matchStatus: item.matchStatus, resolution: item.resolution };
-          let appliedSnapshotId: string;
+          let appliedSnapshotId: string | null = null;
+          let debtUpdateAudit: any = null;
 
           if (currentStatus === "DIFFERENT") {
+            // A DIFFERENT status with no MF snapshot is an exact debt-fund
+            // identity. UPDATE_EXISTING updates that mutable record directly.
+            if (!freshPatch.currentPortfolioId) {
+              const debtRows = await tx.select().from(debtFunds).where(and(
+                eq(debtFunds.tenantId, tenantId), eq(debtFunds.entityId, assignedEntityId),
+                sql`upper(trim(${debtFunds.sourceIsin})) = upper(trim(${item.sourceIsin})) and upper(trim(coalesce(${debtFunds.sourceFolio}, ''))) = upper(trim(${item.sourceFolio ?? ""}))`,
+              ));
+              if (debtRows.length !== 1) throw Object.assign(new Error("Exact short-term fund identity is no longer unique"), { code: "APPLY_CONFLICT" });
+              const fund = debtRows[0];
+              assertSourceDateCanAdvanceCurrentState(run.sourceAsOfDate, [
+                fund.sourceAsOfDate,
+                ...(await loadLatestMfSnapshotDatesForEntity(tx, tenantId, assignedEntityId)),
+              ]);
+              await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`mf-recon-debt-fund:${tenantId}:${fund.id}`}))`);
+              const [updatedFund] = await tx.update(debtFunds).set({
+                units: item.sourceUnits ?? fund.units, currentValue: item.sourceValue ?? fund.currentValue,
+                nav: item.sourceNav ?? fund.nav, investedAmount: deriveDebtInvestedAmount(item.sourceTotalCost, item.sourceAvgCost, item.sourceUnits, fund.investedAmount),
+                sourceAsOfDate: run.sourceAsOfDate, reconciliationProvenance: { reconciliationItemId: item.id, runId }, updatedAt: new Date(),
+              }).where(and(eq(debtFunds.id, fund.id), eq(debtFunds.tenantId, tenantId), eq(debtFunds.entityId, assignedEntityId))).returning();
+              if (!updatedFund) throw Object.assign(new Error("Short-term fund changed; reload and review"), { code: "APPLY_STALE" });
+              debtUpdateAudit = { before: { id: fund.id, entityId: fund.entityId, sourceIsin: fund.sourceIsin, sourceFolio: fund.sourceFolio, sourceAsOfDate: fund.sourceAsOfDate, reconciliationProvenance: fund.reconciliationProvenance, units: fund.units, currentValue: fund.currentValue, nav: fund.nav, investedAmount: fund.investedAmount, updatedAt: fund.updatedAt }, after: { id: updatedFund.id, entityId: updatedFund.entityId, sourceIsin: updatedFund.sourceIsin, sourceFolio: updatedFund.sourceFolio, sourceAsOfDate: updatedFund.sourceAsOfDate, reconciliationProvenance: updatedFund.reconciliationProvenance, units: updatedFund.units, currentValue: updatedFund.currentValue, nav: updatedFund.nav, investedAmount: updatedFund.investedAmount, updatedAt: updatedFund.updatedAt } };
+            } else {
             const livePortfolioId = freshPatch.currentPortfolioId!;
 
             const latestSnap = await getLatestPortfolioSnapshot(tx, livePortfolioId);
@@ -1096,6 +1338,7 @@ export function registerMfReconciliationRoutes(
             }
             await tx.update(snapshots).set({ totalValue: newTotal }).where(eq(snapshots.id, newSnap.id));
             appliedSnapshotId = newSnap.id;
+            }
           } else if (currentStatus === "MISSING") {
             if (item.matchStatus !== "MISSING") {
               const eKey = entityTargetLockKey(tenantId, assignedEntityId);
@@ -1128,8 +1371,9 @@ export function registerMfReconciliationRoutes(
               reconPortfolio = created;
             }
 
-            // Acquire portfolio write lock after find/create
-            await acquirePortfolioWriteLock(tx, tenantId, reconPortfolio.id);
+            // Existing portfolios were acquired in sorted order before the
+            // tenant lock. A just-created target is private to this transaction,
+            // so no post-tenant portfolio lock is taken (avoids inversion).
 
             // Final re-read within the portfolio lock
             const latestSnap = await getLatestPortfolioSnapshot(tx, reconPortfolio.id);
@@ -1234,19 +1478,21 @@ export function registerMfReconciliationRoutes(
             } as any)
             .where(and(
               eq(mfReconciliationItems.id, itemId),
+              eq(mfReconciliationItems.runId, runId),
               eq(mfReconciliationItems.tenantId, tenantId),
             ))
             .returning();
+          if (!updated) throw Object.assign(new Error("Reconciliation item changed; reload and review"), { code: "APPLY_STALE" });
 
           await tx.insert(mfReconciliationEvents).values({
             runId,
             itemId,
             tenantId,
-            action: "APPLY",
+            action: requestedAction,
             actorUserId: userId,
-            beforeStateJson: beforeState,
-            afterStateJson: { matchStatus: freshPatch.matchStatus, resolution: "APPLIED", appliedSnapshotId },
-            evidenceJson: freshPatch.comparisonEvidenceJson,
+            beforeStateJson: { ...beforeState, debtFund: debtUpdateAudit?.before },
+            afterStateJson: { matchStatus: freshPatch.matchStatus, resolution: "APPLIED", appliedSnapshotId, debtFund: debtUpdateAudit?.after },
+            evidenceJson: { ...freshPatch.comparisonEvidenceJson, debtFund: debtUpdateAudit },
           } satisfies InsertMfReconciliationEvent);
 
           await refreshRunStatusTx(tx, runId, tenantId);
@@ -1267,6 +1513,9 @@ export function registerMfReconciliationRoutes(
       if (code === "APPLY_STALE") { res.status(409).json({ message: err.message }); return; }
       if (code === "APPLY_STALE_DATE") { res.status(409).json({ message: err.message }); return; }
       if (code === "ITEM_RESOLVED") { res.status(409).json({ message: err.message }); return; }
+      if (code === "P0001" && String(err?.message ?? "").includes("INVESTMENT_IDENTITY_CONFLICT")) {
+        res.status(409).json({ message: err.message }); return;
+      }
       if (code === "23505") { res.status(409).json({ message: "Conflict: duplicate resource" }); return; }
       console.error("[mf-recon] patch error:", err);
       res.status(500).json({ message: err.message || "Failed to update reconciliation item" });

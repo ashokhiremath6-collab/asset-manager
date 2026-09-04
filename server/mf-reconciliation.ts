@@ -117,6 +117,35 @@ export function normalizeNameForMatch(s: string | null | undefined): string {
   return (s ?? "").trim().toUpperCase().replace(/\s+/g, " ");
 }
 
+/** Conservative display-name normalisation used only to suggest candidates. */
+export function normalizeSchemeNameForSuggestion(s: string | null | undefined): string {
+  return normalizeNameForMatch(s)
+    .replace(/[^A-Z0-9]+/g, " ")
+    .replace(/\b(DIRECT|REGULAR|GROWTH|DIVIDEND|IDCW|PLAN|OPTION)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function candidateMatchReasons(
+  sourceName: string | null | undefined,
+  sourceUnits: number | null | undefined,
+  candidateName: string | null | undefined,
+  candidateUnits: number | null | undefined,
+): string[] {
+  const reasons: string[] = [];
+  const source = normalizeSchemeNameForSuggestion(sourceName);
+  const candidate = normalizeSchemeNameForSuggestion(candidateName);
+  if (source && candidate && (source === candidate || source.includes(candidate) || candidate.includes(source))) {
+    reasons.push("normalized_scheme_name");
+  }
+  if (sourceUnits != null && candidateUnits != null) {
+    const difference = Math.abs(sourceUnits - candidateUnits);
+    const tolerance = Math.max(UNITS_TOLERANCE, Math.abs(sourceUnits) * 0.01);
+    if (difference <= tolerance) reasons.push("close_units");
+  }
+  return reasons;
+}
+
 // ─── Source duplicate classification ────────────────────────────────────────
 
 /**
@@ -362,6 +391,46 @@ export interface ComparisonResult {
   matchedHoldings: CurrentHolding[];
   /** Any holdings from OTHER entities with the same ISIN+folio (conflict evidence) */
   conflictHoldings: CurrentHolding[];
+}
+
+export interface CurrentDebtFund {
+  id: string;
+  entityId: string | null;
+  sourceIsin: string | null;
+  sourceFolio: string | null;
+  units: number | null;
+  currentValue: number | null;
+}
+
+/** Exact CAS identities in the mutable debt-fund store. */
+export function compareSourceToCurrentDebtFunds(
+  sourceIsin: string,
+  sourceFolio: string | null | undefined,
+  sourceUnits: number | null | undefined,
+  sourceValue: number | null | undefined,
+  assignedEntityId: string | null | undefined,
+  funds: CurrentDebtFund[],
+): MatchStatus {
+  if (!assignedEntityId) return "UNMATCHED_ENTITY";
+  const matches = funds.filter(f => f.sourceIsin && sourceKey(f.sourceIsin, f.sourceFolio) === sourceKey(sourceIsin, sourceFolio));
+  const owned = matches.filter(f => f.entityId === assignedEntityId);
+  if (owned.length > 1) return "DUPLICATE";
+  if (matches.length !== owned.length) return "ENTITY_CONFLICT";
+  if (!owned.length) return "MISSING";
+  return Math.abs((owned[0].units ?? 0) - (sourceUnits ?? 0)) > UNITS_TOLERANCE ||
+    Math.abs((owned[0].currentValue ?? 0) - (sourceValue ?? 0)) > VALUE_TOLERANCE ? "DIFFERENT" : "MATCHED";
+}
+
+/** Never substitute an average unit cost for a total cost. */
+export function deriveDebtInvestedAmount(
+  totalCost: number | null | undefined,
+  avgCost: number | null | undefined,
+  units: number | null | undefined,
+  fallback: number | null | undefined,
+): number {
+  if (totalCost != null && Number.isFinite(totalCost) && totalCost >= 0) return totalCost;
+  if (avgCost != null && units != null && Number.isFinite(avgCost) && Number.isFinite(units) && avgCost >= 0 && units >= 0) return avgCost * units;
+  return fallback ?? 0;
 }
 
 // ─── Comparison evidence builder ─────────────────────────────────────────────

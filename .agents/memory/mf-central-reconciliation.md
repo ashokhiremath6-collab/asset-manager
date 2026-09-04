@@ -38,3 +38,9 @@ MF Central summary PDFs do not print ISINs. Resolve a row only through an exact 
 **Why:** Current-NAV matching breaks on older statements, fuzzy scheme-name matching can cross schemes, and treating the first concatenated AMFI token as universal can label an IDCW folio with the wrong option identity.
 
 **How to apply:** Never synthesize an ISIN or fall back across Growth, payout, and reinvestment. Exclude ambiguous, missing-ISIN, demat-client-ID-only, and malformed rows with visible errors; zero-balance rows are safe only after authoritative identity and complete numeric parsing.
+
+Cross-store ISIN+folio uniqueness is a database boundary, not merely a reconciliation-route check. Current MF writes and Short Term Fund writes must share one tenant-scoped identity lock and reject a normalized identity already current in the other store.
+
+**Why:** Ordinary imports and legacy writers can race a reconciliation route. Legacy MF rows may also carry their only ISIN in preserved JSON or raw text, so checking only the dedicated ISIN column leaves a duplicate-identity bypass.
+
+**How to apply:** Keep the database-policy identity guards installed. Use the same effective MF ISIN priority as reconciliation (column, supported JSON keys, then raw-text ISIN), and fire the guard whenever any of those sources or the folio changes. Allow older same-portfolio snapshots and history-only evidence, but block same-snapshot and cross-current-portfolio duplicates.

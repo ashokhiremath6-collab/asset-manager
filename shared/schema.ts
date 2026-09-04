@@ -1058,12 +1058,21 @@ export const debtFunds = pgTable("debt_funds", {
   riskLevel: text("risk_level"),
   growwRating: real("groww_rating"),
   notes: text("notes"),
+  // CAS/MF Central identity is deliberately stored separately from the
+  // display name: names and plan labels are not authoritative identifiers.
+  sourceIsin: text("source_isin"),
+  sourceFolio: text("source_folio"),
+  sourceAsOfDate: text("source_as_of_date"),
+  reconciliationProvenance: jsonb("reconciliation_provenance"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
   tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_debt_funds_tenant_id").on(t.tenantId),
   index("idx_debt_funds_tenant_user").on(t.tenantId, t.userId),
+  uniqueIndex("uq_debt_funds_tenant_normalized_identity")
+    .on(t.tenantId, sql`upper(trim(${t.sourceIsin}))`, sql`upper(trim(coalesce(${t.sourceFolio}, '')))` )
+    .where(sql`${t.sourceIsin} is not null`),
 ]);
 
 export const insertDebtFundSchema = createInsertSchema(debtFunds).omit({ id: true, createdAt: true, updatedAt: true });

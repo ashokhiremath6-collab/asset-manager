@@ -30,6 +30,10 @@ import {
   holdingKey,
   normalizePan,
   normalizeNameForMatch,
+  normalizeSchemeNameForSuggestion,
+  candidateMatchReasons,
+  compareSourceToCurrentDebtFunds,
+  deriveDebtInvestedAmount,
   UNITS_TOLERANCE,
   VALUE_TOLERANCE,
   type EntityRecord,
@@ -75,6 +79,35 @@ test("normalizePan trims and uppercases", () => {
 test("normalizeNameForMatch collapses whitespace and uppercases", () => {
   assert.equal(normalizeNameForMatch("  Rahul  Sharma  "), "RAHUL SHARMA");
   assert.equal(normalizeNameForMatch(null), "");
+});
+
+test("candidate scheme normalization ignores non-authoritative plan labels", () => {
+  assert.equal(
+    normalizeSchemeNameForSuggestion(" Axis   Short-Term Fund - Direct Growth Plan "),
+    normalizeSchemeNameForSuggestion("AXIS SHORT TERM FUND REGULAR IDCW"),
+  );
+});
+
+test("candidate suggestions explain name and close-unit signals without identity", () => {
+  assert.deepEqual(
+    candidateMatchReasons("Axis Short Term Fund Direct Growth", 100, "AXIS SHORT-TERM FUND REGULAR", 100.5),
+    ["normalized_scheme_name", "close_units"],
+  );
+  assert.deepEqual(candidateMatchReasons("Unrelated fund", 100, "Other fund", 150), []);
+});
+
+test("exact debt identities compare by entity and normal tolerances", () => {
+  const funds = [{ id: "d1", entityId: "e1", sourceIsin: ISIN, sourceFolio: FOLIO, units: 100, currentValue: 5000 }];
+  assert.equal(compareSourceToCurrentDebtFunds(ISIN, FOLIO, 100, 5000, "e1", funds), "MATCHED");
+  assert.equal(compareSourceToCurrentDebtFunds(ISIN, FOLIO, 101, 5000, "e1", funds), "DIFFERENT");
+  assert.equal(compareSourceToCurrentDebtFunds(ISIN, FOLIO, 100, 5000, "e2", funds), "ENTITY_CONFLICT");
+  assert.equal(compareSourceToCurrentDebtFunds(ISIN.toLowerCase(), ` ${FOLIO} `, 100, 5000, "e1", funds), "MATCHED");
+});
+
+test("debt invested amount never treats average cost as total", () => {
+  assert.equal(deriveDebtInvestedAmount(900, 10, 100, 0), 900);
+  assert.equal(deriveDebtInvestedAmount(null, 10, 100, 0), 1000);
+  assert.equal(deriveDebtInvestedAmount(null, 10, null, 777), 777);
 });
 
 // ─── sourceKey ───────────────────────────────────────────────────────────────
