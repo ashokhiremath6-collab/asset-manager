@@ -752,7 +752,8 @@ test("deterministically parses positioned DBS holding blocks and physical transa
       line(2, 900, [[200, "Portfolio Details"]]),
       line(2, 880, [[40, "Your Total Fund"]]),
       line(2, 860, [[40, "Mutual Fund"], [735, "50"]]),
-      line(2, 840, [[40, "USD"], [90, "1"], [140, "Synthetic Current Fund"], [340, "LIVE LX"], [410, "40"], [435, "40"], [580, "50"], [665, "50"], [735, "50"], [790, "1"]]),
+      line(2, 840, [[40, "USD"], [90, "1"], [140, "Synthetic Current Fund"], [322, "OMGSAAU ID(USD)"], [410, "40"], [435, "40"], [580, "50"], [665, "50"], [735, "50"], [790, "1"]]),
+      line(2, 830, [[323, "IE00BYVJR809USD"]]),
     ],
   }, {
     page: 3,
@@ -778,6 +779,9 @@ test("deterministically parses positioned DBS holding blocks and physical transa
   if (!parsed.recognized) return;
   const extraction = parsed.extraction as { groups: Array<{ holdings: unknown[] }>; transactions: Array<{ legKind: string; quantity: number }> };
   assert.equal(extraction.groups[0].holdings.length, 1);
+  const parsedFund = extraction.groups[1].holdings[0] as { securityCode: string; isin: string };
+  assert.equal(parsedFund.securityCode, "OMGSAAU ID(USD)");
+  assert.equal(parsedFund.isin, "IE00BYVJR809USD");
   assert.deepEqual(
     extraction.transactions.map(row => row.legKind),
     ["CASH", "CASH", "SECURITY", "SECURITY"],

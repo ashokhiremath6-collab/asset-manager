@@ -220,10 +220,13 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     }
     const codeValues = inBand(items, 315, 410).map(clean).filter(Boolean);
     const isin = codeValues.find(value => /^[A-Z]{2}[A-Z0-9]{9,15}(?:\(C\))?$/i.test(value)) || null;
+    // Prefer the printed market/security code and retain ISIN separately.
+    // Some DBS fund codes contain a currency suffix such as "ID(USD)", which
+    // is not shaped like an ordinary two-letter exchange suffix.
     const code = codeValues.find(value =>
-      !/^(?:Average|Leader|Laggard|Not Rated)\b/i.test(value) &&
-      (/^[A-Z0-9()]+\s+[A-Z]{2}(?:\(C\))?$/i.test(value) ||
-        /^[A-Z]{2}[A-Z0-9]{9,15}(?:\(C\))?$/i.test(value)),
+      value !== isin &&
+      /[A-Z]/i.test(value) &&
+      !/^(?:Average|Leader|Laggard|Not Rated)\b/i.test(value)
     ) || isin;
     const name = clean(inBand(items, 135, 335).join(" "));
     if (!name) {
