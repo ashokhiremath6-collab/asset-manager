@@ -4726,6 +4726,44 @@ export async function registerRoutes(
     }
   });
 
+  // ─── PMS Statement Vault ───────────────────────────────────────────────────
+  // Lists attachment metadata only. Original file bytes remain behind the
+  // tenant-checked snapshot attachment endpoint.
+  app.get("/api/pms/statements/vault", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const userId = getUserId(req);
+      const schema = await import("@shared/schema");
+      const rows = await withTenantDbContext(userId, tenantId, (tx) =>
+        tx.select({
+          attachmentId: schema.statementAttachments.id,
+          snapshotId: schema.snapshots.id,
+          statementDate: schema.snapshots.asOfDate,
+          uploadedAt: schema.statementAttachments.createdAt,
+          fileName: schema.statementAttachments.fileName,
+          mimeType: schema.statementAttachments.mimeType,
+          fileSize: sql<number>`octet_length(${schema.statementAttachments.fileData})`,
+          portfolioId: schema.portfolios.id,
+          portfolioName: schema.portfolios.name,
+          entityId: schema.portfolios.entityId,
+          entityName: schema.entities.name,
+        })
+          .from(schema.statementAttachments)
+          .innerJoin(schema.snapshots, eq(schema.statementAttachments.snapshotId, schema.snapshots.id))
+          .innerJoin(schema.portfolios, eq(schema.snapshots.portfolioId, schema.portfolios.id))
+          .leftJoin(schema.entities, eq(schema.portfolios.entityId, schema.entities.id))
+          .where(and(
+            eq(schema.portfolios.tenantId, tenantId),
+            eq(schema.portfolios.type, "PMS"),
+          ))
+          .orderBy(desc(schema.snapshots.asOfDate), desc(schema.statementAttachments.createdAt)));
+      res.json(rows.map((row: any) => ({ ...row, fileSize: Number(row.fileSize || 0) })));
+    } catch (err: any) {
+      console.error("[pms-statement-vault] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to load PMS statement vault" });
+    }
+  });
+
   // ─── Add PMS Statement (AI-extracted, per fund) ─────────────────────────────
   // Step 1: upload a PMS statement (PDF/image) → AI extracts headline figures for review
   app.post("/api/pms/:portfolioId/statement/parse", upload.single("file"), async (req: Request, res: Response) => {
@@ -5163,7 +5201,12 @@ export async function registerRoutes(
       const snapshot = await storage.getSnapshot(param(req, "id"));
       if (!snapshot) { res.status(404).json({ message: "Snapshot not found" }); return; }
       const portfolio = snapshot.portfolioId ? await storage.getPortfolio(snapshot.portfolioId) : null;
-      if (!portfolio || !assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      // Statement files are private financial documents. Unlike ordinary
+      // legacy rows, a null tenant is never treated as accessible.
+      if (!portfolio || portfolio.tenantId !== tenantId) {
+        res.status(404).json({ message: "Statement not found" });
+        return;
+      }
       const att = await storage.getStatementAttachment(snapshot.id);
       if (!att) { res.status(404).json({ message: "No attachment for this statement" }); return; }
       res.setHeader("Content-Type", att.mimeType);

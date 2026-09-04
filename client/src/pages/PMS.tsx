@@ -25,6 +25,7 @@ import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
 import { calculateBlendedPmsXirr } from "@shared/pms-xirr";
+import { PmsStatementVault } from "@/components/PmsStatementVault";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface PmsItem {
@@ -306,6 +307,7 @@ export default function PMS() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+        <PmsStatementVault />
         <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf,image/*" className="hidden" onChange={handleWrFile} data-testid="input-import-pms-excel" />
         <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-pms">
           {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import Excel/PDF</>}
