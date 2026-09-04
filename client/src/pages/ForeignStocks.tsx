@@ -45,6 +45,7 @@ export default function ForeignStocks() {
   const [wealthResult, setWealthResult] = useState<any[]>([]);
   const [wealthRetryFile, setWealthRetryFile] = useState<File | null>(null);
   const [wealthUploadLimitError, setWealthUploadLimitError] = useState<string | null>(null);
+  const [wealthUploadErrorCode, setWealthUploadErrorCode] = useState<string | null>(null);
   const wealthFileRef = useRef<HTMLInputElement>(null);
   const wealthUploadInFlight = useRef(false);
   const wealthReconciliationRevision = useRef(0);
@@ -186,15 +187,17 @@ export default function ForeignStocks() {
     },
   });
 
-  async function handleWealthUpload(file: File) {
+  async function handleWealthUpload(file: File, aiReviewFallback = false) {
     if (wealthUploadInFlight.current) return;
     wealthUploadInFlight.current = true;
     setWealthUploading(true);
     setWealthRetryFile(file);
     setWealthUploadLimitError(null);
+    setWealthUploadErrorCode(null);
     try {
       const formData = new FormData();
       formData.append("file", file);
+      if (aiReviewFallback) formData.append("aiReviewFallback", "true");
       const res = await fetch("/api/snapshots/upload-wealth-register", { method: "POST", body: formData });
       const data = await res.json();
       if (!res.ok) {
@@ -207,6 +210,7 @@ export default function ForeignStocks() {
       }
       setWealthRetryFile(null);
       setWealthUploadLimitError(null);
+      setWealthUploadErrorCode(null);
       if (wealthFileRef.current) wealthFileRef.current.value = "";
       setWealthParsed(data);
       setWealthParseSessionId(data.parseSessionId);
@@ -219,11 +223,13 @@ export default function ForeignStocks() {
       setWealthReconciliationChecked(data.sourceKind !== "dbs-investment-statement");
       setWealthStep("preview");
     } catch (err: any) {
-      if (err?.code === "DBS_PDF_PROCESSING_LIMIT") {
+      if (err?.code === "DBS_PDF_PROCESSING_LIMIT" || err?.code === "DBS_LAYOUT_UNRECOGNIZED") {
         setWealthUploadLimitError(err.message);
+        setWealthUploadErrorCode(err.code);
       } else {
         setWealthRetryFile(null);
         setWealthUploadLimitError(null);
+        setWealthUploadErrorCode(null);
       }
       toast({ title: "Upload failed", description: err.message, variant: "destructive" });
     } finally {
@@ -299,6 +305,7 @@ export default function ForeignStocks() {
     setWealthResult([]);
     setWealthRetryFile(null);
     setWealthUploadLimitError(null);
+    setWealthUploadErrorCode(null);
     if (wealthFileRef.current) wealthFileRef.current.value = "";
   }
 
@@ -473,9 +480,16 @@ export default function ForeignStocks() {
                     type="button"
                     variant="outline"
                     disabled={wealthUploading}
-                    onClick={() => handleWealthUpload(wealthRetryFile)}
+                    onClick={() => handleWealthUpload(
+                      wealthRetryFile,
+                      wealthUploadErrorCode === "DBS_LAYOUT_UNRECOGNIZED",
+                    )}
                   >
-                    {wealthUploading ? "Retrying..." : `Retry ${wealthRetryFile.name}`}
+                    {wealthUploading
+                      ? "Reviewing..."
+                      : wealthUploadErrorCode === "DBS_LAYOUT_UNRECOGNIZED"
+                        ? "Use AI review fallback"
+                        : `Retry ${wealthRetryFile.name}`}
                   </Button>
                 </div>
               )}

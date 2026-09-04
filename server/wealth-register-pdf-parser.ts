@@ -37,6 +37,7 @@ export const DBS_PDF_PROCESSING_LIMIT_MS = 105_000;
 export const DBS_PDF_PROCESSING_LIMIT_CODE = "DBS_PDF_PROCESSING_LIMIT";
 export const DBS_PDF_PROCESSING_LIMIT_MESSAGE =
   "DBS statement parsing exceeded the processing limit. No data was staged. Please retry the same file.";
+export const DBS_LAYOUT_UNRECOGNIZED_CODE = "DBS_LAYOUT_UNRECOGNIZED";
 
 export class DbsPdfProcessingLimitError extends Error {
   readonly code = DBS_PDF_PROCESSING_LIMIT_CODE;
@@ -44,6 +45,15 @@ export class DbsPdfProcessingLimitError extends Error {
   constructor() {
     super(DBS_PDF_PROCESSING_LIMIT_MESSAGE);
     this.name = "DbsPdfProcessingLimitError";
+  }
+}
+
+export class DbsLayoutUnrecognizedError extends Error {
+  readonly code = DBS_LAYOUT_UNRECOGNIZED_CODE;
+
+  constructor() {
+    super("This DBS statement layout is not recognized by the deterministic importer. Nothing was staged.");
+    this.name = "DbsLayoutUnrecognizedError";
   }
 }
 
@@ -287,7 +297,7 @@ export function dbsExtractedCashBalancesMatch(
 ): boolean {
   const accountPattern = /Account\s+No\.\s+(MCSA\s+[A-Z0-9-]+-[A-Z]{3}-\d+)/gi;
   const matches = [...transactionalDetails.matchAll(accountPattern)];
-  if (!matches.length) return true;
+  if (!matches.length) return false;
   const balances = new Map<string, { opening?: number; closing?: number; currency: string }>();
   const parseAmount = (value: string | undefined): number | undefined => {
     if (!value) return undefined;
@@ -309,7 +319,7 @@ export function dbsExtractedCashBalancesMatch(
   }
   const complete = [...balances.entries()].filter(([, value]) =>
     value.opening != null && value.closing != null);
-  if (!complete.length) return true;
+  if (!complete.length || complete.length !== balances.size) return false;
   const normalized = normalizeDbsLrsTransactions(transactions as DbsLrsTransactionInput[]);
   const sums = new Map<string, number>();
   for (const row of normalized.rows) {
@@ -318,10 +328,246 @@ export function dbsExtractedCashBalancesMatch(
     sums.set(key, (sums.get(key) || 0) + row.signedCashAmount);
   }
   return complete.every(([account, value]) => {
-    const movement = sums.get(`${account}|${value.currency}`);
-    return movement != null &&
-      Math.abs((value.opening! + movement) - value.closing!) <= 0.02;
+    const movement = sums.get(`${account}|${value.currency}`) ?? 0;
+    return Math.abs((value.opening! + movement) - value.closing!) <= 0.02;
   });
+}
+
+const DBS_DATE_TOKEN = /^\d{1,2}[-/][A-Z]{3}[-/]\d{4}$/i;
+const DBS_CURRENCY_TOKEN = /^[A-Z]{3}$/;
+
+function dbsCells(line: string): string[] {
+  if (line.includes("|")) {
+    return line.split("|").map(value => value.trim());
+  }
+  if (line.includes("\t")) {
+    return line.split(/\t/).map(value => value.trim());
+  }
+  // Plain spaces do not preserve empty PDF table columns. Reject this layout
+  // instead of risking a Credit becoming a Debit (or shifting holding values).
+  return [];
+}
+
+function dbsHeaderMap(cells: string[]): Map<string, number> {
+  return new Map(cells.map((cell, index) => [
+    cell.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(),
+    index,
+  ]));
+}
+
+function dbsColumn(
+  cells: string[],
+  header: Map<string, number>,
+  ...names: string[]
+): string {
+  for (const name of names) {
+    const index = header.get(name);
+    if (index != null) return cells[index] || "";
+  }
+  return "";
+}
+
+function dbsNumber(value: string): number | null {
+  const normalized = value.replace(/[(),\s]/g, match => match === "(" ? "-" : "");
+  const parsed = Number(normalized.replace(/[^\d.+-]/g, ""));
+  return normalized && Number.isFinite(parsed) ? parsed : null;
+}
+
+function dbsStatementDate(rawText: string): string | null {
+  return isoDate(rawText.match(/Statement\s+as\s+of\s*:?\s*([^\n]+)/i)?.[1]);
+}
+
+/**
+ * Parses DBS Portfolio Details text only when a known, column-labelled table
+ * layout is present. Returning null is deliberate: partial guesses must never
+ * bypass statement reconciliation.
+ */
+export function parseDbsPortfolioDetailsDeterministically(
+  portfolioDetails: string,
+  rawText = portfolioDetails,
+): Record<string, unknown> | null {
+  const lines = portfolioDetails.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const entityName = text(rawText.match(/(?:Customer|Client)\s+Name\s*:?\s*([^\n]+)/i)?.[1]);
+  const accountId = text(rawText.match(/Portfolio\s+(?:Number|No\.)\s*:?\s*([^\n]+)/i)?.[1]);
+  const reportDate = dbsStatementDate(rawText);
+  const groups: ExtractedGroup[] = [];
+  let section = "";
+  let classification = "";
+
+  for (let index = 0; index < lines.length; index++) {
+    const heading = lines[index];
+    const totalHeading = heading.match(/^Your\s+Total\s+(Cash(?:\s+and\s+Cash\s+Investments)?|Equity|Fixed\s+Income|Fund)\b/i);
+    if (totalHeading) {
+      section = /^cash/i.test(totalHeading[1]) ? "Cash" : totalHeading[1];
+      classification = section === "Cash" ? "Cash" : section;
+      continue;
+    }
+    if (/^(?:Mutual Fund|Alternatives Fund|Capital Protected Notes|Structured Products)$/i.test(heading)) {
+      classification = heading;
+      if (!section) section = /fund/i.test(heading) ? "Fund" : heading;
+      continue;
+    }
+
+    const headerCells = dbsCells(heading);
+    const header = dbsHeaderMap(headerCells);
+    const hasName = ["security name", "description", "investment", "currency"].some(name => header.has(name));
+    const hasValue = ["market value", "amount"].some(name => header.has(name));
+    if (!section || !hasName || !hasValue) continue;
+
+    const holdings: ExtractedHolding[] = [];
+    for (index += 1; index < lines.length; index++) {
+      const rowText = lines[index];
+      if (/^(?:Your\s+Total|Total\s+|Transactional\s+Details|Additional\s+Information)/i.test(rowText)) {
+        index--;
+        break;
+      }
+      const cells = dbsCells(rowText);
+      if (cells.length < Math.min(3, headerCells.length)) continue;
+      const currency = dbsColumn(cells, header, "currency").toUpperCase();
+      if (!DBS_CURRENCY_TOKEN.test(currency)) continue;
+      const companyName = dbsColumn(cells, header, "security name", "description", "investment") ||
+        (section === "Cash" ? `${currency} cash` : "");
+      const currentValue = dbsNumber(dbsColumn(cells, header, "market value", "amount"));
+      if (!companyName || currentValue == null) continue;
+      holdings.push({
+        companyName,
+        entityName,
+        accountId,
+        currency,
+        quantity: section === "Cash"
+          ? 1
+          : dbsNumber(dbsColumn(cells, header, "quantity", "nominal")) ?? 0,
+        avgCost: dbsNumber(dbsColumn(cells, header, "cost price")),
+        marketPrice: dbsNumber(dbsColumn(cells, header, "market price")),
+        purchaseValue: dbsNumber(dbsColumn(cells, header, "cost value")),
+        currentValue,
+        gainValue: dbsNumber(dbsColumn(cells, header, "unrealized p l", "unrealised p l")),
+        valuationDate: reportDate,
+        securityCode: dbsColumn(cells, header, "security code") || null,
+        isin: dbsColumn(cells, header, "isin") || null,
+        issuer: dbsColumn(cells, header, "issuer") || null,
+        couponRate: dbsColumn(cells, header, "coupon", "coupon rate") || null,
+        maturityDate: dbsColumn(cells, header, "maturity date") || null,
+        creditRating: dbsColumn(cells, header, "rating", "credit rating") || null,
+      });
+    }
+    if (holdings.length) {
+      groups.push({
+        section,
+        classification,
+        subcategory: classification,
+        asOfDate: reportDate,
+        currency: text(holdings[0].currency),
+        holdings,
+      });
+    }
+  }
+  if (!groups.length) return null;
+  return {
+    reportTitle: "DBS Investment Statement",
+    reportDate,
+    groups,
+    transactions: [],
+  };
+}
+
+function dbsTransactionAction(description: string, explicit: string): string | null {
+  const value = `${explicit} ${description}`.toUpperCase();
+  if (/\bSPLIT\b/.test(value)) return "SPLIT";
+  if (/\b(?:SUBSCRIPTION|SUBSCRIBE)\b/.test(value)) return "SUBSCRIPTION";
+  if (/\b(?:REDEMPTION|REDEEM)\b/.test(value)) return "REDEMPTION";
+  if (/\b(?:BUY|PURCHASE)\b/.test(value)) return "BUY";
+  if (/\b(?:SELL|SALE)\b/.test(value)) return "SELL";
+  if (/\bDIVIDEND\b/.test(value)) return "DIVIDEND";
+  if (/\b(?:INTEREST|COUPON)\b/.test(value)) return "INTEREST";
+  if (/\b(?:FEE|CHARGE|COMMISSION)\b/.test(value)) return "FEE";
+  if (/\bFX\b.*\b(?:IN|CREDIT)\b|\bFOREIGN EXCHANGE CREDIT\b/.test(value)) return "FX_IN";
+  if (/\bFX\b.*\b(?:OUT|DEBIT)\b|\bFOREIGN EXCHANGE DEBIT\b/.test(value)) return "FX_OUT";
+  if (/\b(?:TRANSFER|DEPOSIT)\b.*\b(?:IN|CREDIT)\b/.test(value)) return "CASH_TRANSFER_IN";
+  if (/\b(?:TRANSFER|WITHDRAWAL)\b.*\b(?:OUT|DEBIT)\b/.test(value)) return "CASH_TRANSFER_OUT";
+  return null;
+}
+
+/** Deterministically parses known DBS Transactional Details column layouts. */
+export function parseDbsTransactionalDetailsDeterministically(
+  transactionalDetails: string,
+): DbsLrsTransactionInput[] | null {
+  const lines = transactionalDetails.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const rows: DbsLrsTransactionInput[] = [];
+  let tableSource = "";
+  let cashAccount = "";
+  let ordinal = 0;
+  let recognizedTable = false;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (/^(?:Cash|Equity|Fund|Fixed Income|FX)\s+Transactions?$/i.test(line)) {
+      tableSource = line;
+      continue;
+    }
+    const account = line.match(/^Account\s+No\.\s+(.+)$/i)?.[1];
+    if (account) {
+      cashAccount = text(account);
+      continue;
+    }
+    const headerCells = dbsCells(line);
+    const header = dbsHeaderMap(headerCells);
+    if (!header.has("transaction date") || !header.has("ref no")) continue;
+    recognizedTable = true;
+    for (index += 1; index < lines.length; index++) {
+      const rowText = lines[index];
+      if (/^(?:Account\s+No\.|Cash|Equity|Fund|Fixed Income|FX)\b/i.test(rowText) ||
+          /^(?:Balance\s+|Total\s+|Additional\s+Information)/i.test(rowText)) {
+        index--;
+        break;
+      }
+      const cells = dbsCells(rowText);
+      const transactionDate = dbsColumn(cells, header, "transaction date", "trade date");
+      const reference = dbsColumn(cells, header, "ref no", "reference");
+      if (!DBS_DATE_TOKEN.test(transactionDate) || !reference) continue;
+      const description = dbsColumn(cells, header, "description", "security name", "investment");
+      const explicitAction = dbsColumn(cells, header, "action", "transaction type");
+      const action = dbsTransactionAction(description, explicitAction);
+      const currency = dbsColumn(cells, header, "currency").toUpperCase() ||
+        cashAccount.match(/-([A-Z]{3})-\d+$/i)?.[1]?.toUpperCase() || "";
+      if (!action || !DBS_CURRENCY_TOKEN.test(currency)) continue;
+      const isCash = /^Cash\s+Transactions?$/i.test(tableSource);
+      rows.push({
+        reference,
+        transactionDate,
+        valueDate: dbsColumn(cells, header, "value date"),
+        action,
+        securityCode: dbsColumn(cells, header, "security code", "isin"),
+        securityName: description,
+        quantity: dbsNumber(dbsColumn(cells, header, "quantity")) ?? 0,
+        price: dbsNumber(dbsColumn(cells, header, "price")),
+        currency,
+        amount: isCash ? null : dbsNumber(dbsColumn(cells, header, "amount", "settlement amount", "acquisition value")),
+        debit: isCash ? dbsNumber(dbsColumn(cells, header, "debit")) : null,
+        credit: isCash ? dbsNumber(dbsColumn(cells, header, "credit")) : null,
+        cashAccount: isCash ? cashAccount : null,
+        rowOrdinal: ordinal++,
+        legKind: /^FX/i.test(tableSource) ? "FX" : isCash ? "CASH" : "SECURITY",
+        tableSource: tableSource || "Transactional Details",
+        classification: isCash ? "Cash" : tableSource.replace(/\s+Transactions?$/i, ""),
+        rawText: rowText,
+      });
+    }
+  }
+  return recognizedTable ? rows : null;
+}
+
+export function parseDbsStatementDeterministically(
+  rawText: string,
+  sections = extractDbsInvestmentSections(rawText),
+): Record<string, unknown> | null {
+  if (!sections) return null;
+  const parsed = parseDbsPortfolioDetailsDeterministically(sections.portfolioDetails, rawText);
+  if (!parsed) return null;
+  if (!sections.transactionalDetails) return null;
+  const transactions = parseDbsTransactionalDetailsDeterministically(sections.transactionalDetails);
+  if (!transactions || !dbsExtractedCashBalancesMatch(sections.transactionalDetails, transactions)) return null;
+  parsed.transactions = transactions;
+  return parsed;
 }
 
 function isCompletionTimeout(error: unknown): boolean {
@@ -518,11 +764,32 @@ export function normalizeWealthRegisterPdfExtraction(
     });
   }
 
-  if (!groups.length) return null;
   const normalizedTransactions = isDbsStatement
     ? normalizeDbsLrsTransactions(Array.isArray(input.transactions) ? input.transactions as DbsLrsTransactionInput[] : [])
     : { rows: [], errors: [] };
   if (isDbsStatement) {
+    // A fully sold position is correctly absent from closing holdings, but its
+    // statement classification must remain selectable so its ledger rows can
+    // reconcile the predecessor to zero and be persisted.
+    for (const row of normalizedTransactions.rows) {
+      const classification = text(row.classification);
+      if (row.legKind !== "SECURITY" || !classification ||
+          groups.some(group => text(group.classification).toLowerCase() === classification.toLowerCase())) {
+        continue;
+      }
+      groups.push({
+        groupKey: `${classification.toLowerCase()}::${classification}`,
+        subcategory: classification,
+        section: classification,
+        assetType: "FOREIGN_STOCKS",
+        asOfDate: isoDate(input.reportDate),
+        currency: row.currency,
+        holdings: [],
+        classification,
+        destinationModule: "LRS",
+        nativeTotals: {},
+      });
+    }
     const identity = (value: unknown) => text(value).toLowerCase().replace(/[^a-z0-9]/g, "");
     const securityGroups = groups.filter(group => !/\bcash\b/i.test(group.classification || group.section));
     const cashGroups = groups.filter(group => /\bcash\b/i.test(group.classification || group.section));
@@ -638,6 +905,7 @@ export function normalizeWealthRegisterPdfExtraction(
       row.confidence = row.warnings.length ? 0.65 : 0.95;
     }
   }
+  if (!groups.length) return null;
   return {
     isWealthRegister: true,
     reportTitle: text(input.reportTitle) || "Wealth Register Report (PDF)",
@@ -708,6 +976,9 @@ export function applyDbsStatementReportingTotals(
     const classification = String(group.classification || group.subcategory).trim();
     const normalized = classification.toLowerCase();
     let reportingTotal = detailedTotals.get(normalized) ?? null;
+    if (group.holdings.length === 0) {
+      reportingTotal = 0;
+    }
     if (/\bcash\b/i.test(classification)) {
       reportingTotal = topLevelTotals.get("cash and cash investments") ?? reportingTotal;
     } else if (normalized === "equity") {
@@ -746,6 +1017,7 @@ export function supportedWealthRegisterPdfKind(
 
 export async function tryParseWealthRegisterPdf(
   buffer: Buffer,
+  options: { allowDbsAiReviewFallback?: boolean } = {},
 ): Promise<WealthRegisterResult | null> {
   const parser = new PDFParse({ data: buffer, verbosity: 0 });
   let rawText = "";
@@ -796,15 +1068,24 @@ export async function tryParseWealthRegisterPdf(
     openai.chat.completions.create(request, options) as Promise<CompletionResult>;
   const clock = { now: () => Date.now() };
   const deadline = clock.now() + DBS_PDF_PROCESSING_LIMIT_MS;
-  const holdingsJson = reportKind === "dbs-investment-statement"
-    ? await extractDbsStatementJson(extractionText, sections?.transactionalDetails || null, {
-      complete, clock, deadline,
-    })
+  let holdingsJson = reportKind === "dbs-investment-statement"
+    ? parseDbsStatementDeterministically(rawText, sections)
     : await boundedCompletionJson(
       complete, clock, deadline, PROMPT,
       `Detected report kind: ${reportKind}\n\n${extractionText}`,
       "gpt-5", 16_384,
     );
+  if (!holdingsJson && reportKind === "dbs-investment-statement") {
+    if (!options.allowDbsAiReviewFallback) throw new DbsLayoutUnrecognizedError();
+    if (!sections?.transactionalDetails) {
+      throw new Error("The DBS Transactional Details and cash balances could not be read. Nothing was staged.");
+    }
+    holdingsJson = await extractDbsStatementJson(
+      extractionText,
+      sections?.transactionalDetails || null,
+      { complete, clock, deadline },
+    );
+  }
   if (!holdingsJson) return null;
   const normalized = normalizeWealthRegisterPdfExtraction(holdingsJson, reportKind);
   if (!normalized) return null;

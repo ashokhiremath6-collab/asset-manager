@@ -3839,15 +3839,16 @@ export async function registerRoutes(
   // ─── Wealth Register Upload (preview) ──────────────────────────
   app.post("/api/snapshots/upload-wealth-register", upload.single("file"), async (req: Request, res: Response) => {
     try {
-      // Resolve authorization before inspecting a file or invoking the PDF AI flow.
+      // Resolve authorization before inspecting a file or invoking the explicit PDF AI review flow.
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const userId = getUserId(req);
       const file = req.file;
       if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
       const pdf = isPdfUpload(file.originalname, file.mimetype);
+      const allowDbsAiReviewFallback = req.body?.aiReviewFallback === "true";
       const result = pdf
-        ? await tryParseWealthRegisterPdf(file.buffer)
+        ? await tryParseWealthRegisterPdf(file.buffer, { allowDbsAiReviewFallback })
         : tryParseWealthRegister(file.buffer);
       if (!result) {
         res.status(400).json({ message: "File does not appear to be a supported DBS Wealth Register or Investment Statement. Please upload the original Excel report or a text-readable PDF containing Portfolio Details." });
@@ -3906,8 +3907,9 @@ export async function registerRoutes(
     } catch (err: any) {
       const passwordProtected = err?.code === "PASSWORD_REQUIRED" || /password|encrypted/i.test(err?.message || "");
       const processingLimit = err?.code === DBS_PDF_PROCESSING_LIMIT_CODE;
-      res.status(passwordProtected ? 400 : processingLimit ? 504 : 500).json({
-        ...(processingLimit ? { code: DBS_PDF_PROCESSING_LIMIT_CODE } : {}),
+      const unrecognizedDbsLayout = err?.code === "DBS_LAYOUT_UNRECOGNIZED";
+      res.status(passwordProtected ? 400 : unrecognizedDbsLayout ? 422 : processingLimit ? 504 : 500).json({
+        ...(processingLimit || unrecognizedDbsLayout ? { code: err.code } : {}),
         message: passwordProtected
           ? "This PDF is password-protected. Upload an unlocked copy of the Wealth Register."
           : err.message || "Failed to parse file",
@@ -4020,16 +4022,20 @@ export async function registerRoutes(
         ? unavailableReconciliationKeys.filter((key): key is string => typeof key === "string")
         : []);
       const asOfDate = wealthRegisterReportDateToIso(validation.session.result.reportDate);
+      const isDbsStatement = validation.session.result.sourceKind === "dbs-investment-statement";
       const selectedGroupsToImport = groups.filter((group: any) =>
         selectedSet.has(group.groupKey) &&
         Array.isArray(group.holdings) &&
-        group.holdings.length > 0);
+        (group.holdings.length > 0 ||
+          (isDbsStatement && selectedTransactions.some((row: any) =>
+            row.legKind === "SECURITY" &&
+            String(row.classification || "").trim().toLowerCase() ===
+              String(group.classification || "").trim().toLowerCase()))));
       if (selectedGroupsToImport.length === 0) {
-        res.status(400).json({ message: "Select at least one LRS group with holdings or a summary value." });
+        res.status(400).json({ message: "Select at least one LRS group with holdings, a summary value, or sold-position activity." });
         return;
       }
       const preparedGroups: any[] = [];
-      const isDbsStatement = validation.session.result.sourceKind === "dbs-investment-statement";
       if (isDbsStatement && !dbsStatementReportingTotalsMatch(validation.session.result)) {
         res.status(409).json({
           message: "DBS section totals do not match the printed statement Total Asset. Nothing was imported; upload the statement again.",

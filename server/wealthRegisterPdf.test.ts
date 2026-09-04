@@ -9,9 +9,171 @@ import {
   extractDbsInvestmentSections,
   normalizeWealthRegisterPdfExtraction,
   extractDbsPortfolioDetailsText,
+  parseDbsPortfolioDetailsDeterministically,
+  parseDbsStatementDeterministically,
+  parseDbsTransactionalDetailsDeterministically,
   supportedWealthRegisterPdfKind,
 } from "./wealth-register-pdf-parser";
 import { parseDbsConsolidatedPositionedPages } from "./dbs-consolidated-statement-parser";
+
+const deterministicDbsStatement = `
+DBS Bank Ltd
+Investment Statement SGD equivalent
+Cash and Cash Investments 120.00
+Equity 200.00
+Total Asset 320.00
+Total Investment 320.00
+Customer Name: Example Investor
+Portfolio Number: PORT-001
+Statement as of: 31-MAY-2026
+Portfolio Details
+Your Total Asset
+Your Total Cash and Cash Investments
+Currency | Amount | Market Value
+USD | 120.00 | 120.00
+Total Cash and Cash Investments 120.00
+Your Total Equity
+Security Name | Security Code | Currency | Quantity | Cost Price | Market Price | Cost Value | Market Value | Unrealized P/L
+Example Semiconductor Corp | EXM US | USD | 2 | 80.00 | 100.00 | 160.00 | 200.00 | 40.00
+Total Equity 200.00
+Your Transactional Details
+Cash Transaction
+Account No. MCSA S-123-0-USD-1
+30-APR-2026 Balance carried forward 100.00
+Transaction Date | Value Date | Ref. No. | Description | Currency | Debit | Credit
+01-MAY-2026 | 03-MAY-2026 | BUY-1 | Purchase Example Semiconductor Corp | USD | 20.00 |
+31-MAY-2026 Balance in your favour 80.00
+Equity Transaction
+Transaction Date | Value Date | Ref. No. | Action | Security Name | Security Code | Currency | Quantity | Price | Amount
+01-MAY-2026 | 03-MAY-2026 | BUY-1 | Buy | Example Semiconductor Corp | EXM US | USD | 2 | 10.00 | 20.00
+Additional Information
+`;
+
+test("deterministically extracts DBS Portfolio Details holdings", () => {
+  const sections = extractDbsInvestmentSections(deterministicDbsStatement);
+  assert.ok(sections);
+  const parsed = parseDbsPortfolioDetailsDeterministically(sections.portfolioDetails, deterministicDbsStatement);
+  assert.ok(parsed);
+  const groups = parsed.groups as any[];
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups[1].holdings[0], {
+    companyName: "Example Semiconductor Corp",
+    entityName: "Example Investor",
+    accountId: "PORT-001",
+    currency: "USD",
+    quantity: 2,
+    avgCost: 80,
+    marketPrice: 100,
+    purchaseValue: 160,
+    currentValue: 200,
+    gainValue: 40,
+    valuationDate: "2026-05-31",
+    securityCode: "EXM US",
+    isin: null,
+    issuer: null,
+    couponRate: null,
+    maturityDate: null,
+    creditRating: null,
+  });
+});
+
+test("deterministically extracts stable DBS transaction fields and cash reconciliation", () => {
+  const sections = extractDbsInvestmentSections(deterministicDbsStatement);
+  assert.ok(sections?.transactionalDetails);
+  const rows = parseDbsTransactionalDetailsDeterministically(sections.transactionalDetails);
+  assert.ok(rows);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(row => ({
+    reference: row.reference, action: row.action, securityCode: row.securityCode,
+    quantity: row.quantity, currency: row.currency, cashAccount: row.cashAccount,
+    legKind: row.legKind, classification: row.classification,
+  })), [
+    {
+      reference: "BUY-1", action: "BUY", securityCode: "", quantity: 0,
+      currency: "USD", cashAccount: "MCSA S-123-0-USD-1", legKind: "CASH",
+      classification: "Cash",
+    },
+    {
+      reference: "BUY-1", action: "BUY", securityCode: "EXM US", quantity: 2,
+      currency: "USD", cashAccount: null, legKind: "SECURITY",
+      classification: "Equity",
+    },
+  ]);
+  assert.ok(parseDbsStatementDeterministically(deterministicDbsStatement));
+});
+
+test("preserves blank DBS table cells without shifting credit into debit", () => {
+  const rows = parseDbsTransactionalDetailsDeterministically(`
+Cash Transaction
+Account No. MCSA S-123-0-USD-1
+Transaction Date | Value Date | Ref. No. | Description | Currency | Debit | Credit
+01-MAY-2026 | 03-MAY-2026 | CASH-1 | Transfer in credit | USD | | 20.00
+`);
+  assert.ok(rows);
+  assert.equal(rows[0].debit, null);
+  assert.equal(rows[0].credit, 20);
+});
+
+test("rejects ambiguous space-only DBS tables instead of shifting blank columns", () => {
+  assert.equal(parseDbsTransactionalDetailsDeterministically(`
+Cash Transaction
+Account No. MCSA S-123-0-USD-1
+Transaction Date  Value Date  Ref. No.  Description  Currency  Debit  Credit
+01-MAY-2026  03-MAY-2026  CASH-1  Transfer in credit  USD    20.00
+`), null);
+});
+
+test("requires readable DBS opening and closing cash evidence", () => {
+  const withoutBalances = deterministicDbsStatement
+    .replace("30-APR-2026 | 30-APR-2026 | OPEN | Balance carried forward | USD | | 100.00\n", "")
+    .replace("31-MAY-2026 | 31-MAY-2026 | CLOSE | Balance in your favour | USD | | 80.00\n", "")
+    .replace("30-APR-2026 Balance carried forward 100.00\n", "")
+    .replace("31-MAY-2026 Balance in your favour 80.00\n", "");
+  assert.equal(parseDbsStatementDeterministically(withoutBalances), null);
+});
+
+test("accepts a recognized no-activity period when printed cash is unchanged", () => {
+  const noActivity = deterministicDbsStatement
+    .replace("Cash and Cash Investments 120.00", "Cash and Cash Investments 100.00")
+    .replace("Total Asset 320.00", "Total Asset 300.00")
+    .replace("Total Investment 320.00", "Total Investment 300.00")
+    .replace("USD | 120.00 | 120.00", "USD | 100.00 | 100.00")
+    .replace("Total Cash and Cash Investments 120.00", "Total Cash and Cash Investments 100.00")
+    .replace("01-MAY-2026 | 03-MAY-2026 | BUY-1 | Purchase Example Semiconductor Corp | USD | 20.00 |\n", "")
+    .replace("31-MAY-2026 Balance in your favour 80.00", "31-MAY-2026 Balance in your favour 100.00")
+    .replace("01-MAY-2026 | 03-MAY-2026 | BUY-1 | Buy | Example Semiconductor Corp | EXM US | USD | 2 | 10.00 | 20.00\n", "");
+  const parsed = parseDbsStatementDeterministically(noActivity);
+  assert.ok(parsed);
+  assert.deepEqual(parsed.transactions, []);
+});
+
+test("keeps sold-to-zero transaction positions even when absent from closing holdings", () => {
+  const transactionText = `
+Transactional Details
+Equity Transaction
+Transaction Date | Value Date | Ref. No. | Action | Security Name | Security Code | Currency | Quantity | Price | Amount
+15-MAY-2026 | 17-MAY-2026 | SOLD-1 | Sell | Exited Company | EXIT US | USD | 5 | 20.00 | 100.00
+Additional Information`;
+  const rows = parseDbsTransactionalDetailsDeterministically(transactionText);
+  assert.ok(rows);
+  assert.equal(rows[0].action, "SELL");
+  assert.equal(rows[0].securityCode, "EXIT US");
+  assert.equal(rows[0].quantity, 5);
+  const normalized = normalizeWealthRegisterPdfExtraction({
+    reportTitle: "DBS Investment Statement",
+    reportDate: "2026-05-31",
+    groups: [{
+      section: "Cash", classification: "Cash", subcategory: "Cash",
+      holdings: [{ companyName: "USD cash", currency: "USD", currentValue: 100 }],
+    }],
+    transactions: rows,
+  }, "dbs-investment-statement");
+  assert.ok(normalized);
+  const soldGroup = normalized.groups.find(group => group.classification === "Equity");
+  assert.ok(soldGroup);
+  assert.deepEqual(soldGroup.holdings, []);
+  assert.equal(normalized.transactionEvents?.[0].classification, "Equity");
+});
 
 const boundedStatementTransactions = `
   Account No. MCSA S-123-0-USD-1
