@@ -1,4 +1,16 @@
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { fetchAmfiSchemeMaster, fetchNavHistory, type AmfiScheme } from "./mf-data";
+
+// pdfjs uses a fake worker under Node. Its default relative path resolves next
+// to the bundled server in production, so make that location explicit. The
+// build copies the matching worker module into dist.
+pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(
+  process.env.NODE_ENV === "production"
+    ? path.resolve(process.cwd(), "dist/pdf.worker.mjs")
+    : path.resolve(process.cwd(), "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"),
+).href;
 
 export interface CasHolding {
   isin: string;
@@ -162,6 +174,305 @@ function parseIndianNumber(str: string): number {
 function extractIsin(line: string): string | null {
   const match = line.match(/\b(INE[A-Z0-9]{9}|INF[A-Z0-9]{9})\b/);
   return match ? match[1] : null;
+}
+
+function isMfCentralSummary(rows: TextRow[]): boolean {
+  return rows.some(row => /Consolidated Account Summary/i.test(row.line))
+    && rows.some(row => row.line.includes("SoA Holdings"))
+    && rows.some(row => row.line.includes("Scheme Details") && row.line.includes("NAV Date"));
+}
+
+function normalizeMfCentralSchemeName(value: string): string {
+  return value
+    .toUpperCase()
+    .replace(/\((?:FORMERLY(?: KNOWN AS)?|ERSTWHILE)[^)]*\)/g, " ")
+    .replace(/\bFORMERLY KNOWN AS\b.*$/g, " ")
+    .replace(/\bERSTWHILE\b.*$/g, " ")
+    .replace(/\bINCOME DISTRIBUTION CUM CAPITAL WITHDRAWAL\b/g, " IDCW ")
+    .replace(/\bDIVIDEND\b/g, " IDCW ")
+    .replace(/\bCUMULATIVE\b/g, " GROWTH ")
+    .replace(/&/g, " AND ")
+    .replace(/[^A-Z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function mfCentralPlanAndOptionMatch(source: string, candidate: string): boolean {
+  const sourceDirect = /\bDIRECT\b/.test(source);
+  const candidateDirect = /\bDIRECT\b/.test(candidate);
+  if (sourceDirect !== candidateDirect) return false;
+
+  const sourceIdcw = /\bIDCW\b/.test(source);
+  const candidateIdcw = /\bIDCW\b/.test(candidate);
+  const sourceGrowth = /\bGROWTH\b/.test(source);
+  const candidateGrowth = /\bGROWTH\b/.test(candidate);
+  if (sourceIdcw && !candidateIdcw) return false;
+  if (sourceGrowth && !candidateGrowth) return false;
+  if (sourceIdcw && candidateGrowth && !candidateIdcw) return false;
+  if (sourceGrowth && candidateIdcw && !candidateGrowth) return false;
+
+  const exactMarkers = [
+    "INSTITUTIONAL", "RETAIL", "BONUS", "DAILY", "WEEKLY", "FORTNIGHTLY",
+    "MONTHLY", "QUARTERLY", "ANNUAL", "YEARLY",
+  ];
+  for (const marker of exactMarkers) {
+    if (source.includes(` ${marker} `) !== candidate.includes(` ${marker} `)) return false;
+  }
+  for (const planLetter of ["A", "B", "C"]) {
+    const pattern = new RegExp(`\\bPLAN ${planLetter}\\b`);
+    if (pattern.test(source) !== pattern.test(candidate)) return false;
+  }
+  return true;
+}
+
+type MfCentralSchemeCandidate = { code: string; isin: string };
+
+function mfCentralSourceMatchesBase(source: string, base: string): boolean {
+  const trimmedSource = source.trim();
+  if (trimmedSource === base) return true;
+  if (!trimmedSource.startsWith(`${base} `)) return false;
+  const suffix = trimmedSource.slice(base.length).trim();
+  const allowedSuffixTokens = new Set([
+    "DIRECT", "REGULAR", "GROWTH", "IDCW", "PLAN", "OPTION", "PAYOUT",
+    "REINVESTMENT", "DAILY", "WEEKLY", "FORTNIGHTLY", "MONTHLY",
+    "QUARTERLY", "ANNUAL", "YEARLY", "HALF", "HALFYEARLY", "BONUS",
+  ]);
+  return suffix.split(" ").every(token => allowedSuffixTokens.has(token));
+}
+
+function exactMfCentralCandidateIsin(
+  source: string,
+  candidate: string,
+  scheme: Pick<AmfiScheme, "isinGrowth" | "isinPayout" | "isinReinvestment">,
+): string | null {
+  const candidateIdcw = /\bIDCW\b/.test(candidate);
+  if (!candidateIdcw) return scheme.isinGrowth;
+
+  const sourceReinvestment = /\bREINVESTMENT\b/.test(source);
+  const sourcePayout = /\bPAYOUT\b/.test(source);
+  if (sourceReinvestment) return scheme.isinReinvestment;
+  if (sourcePayout) return scheme.isinPayout;
+  const optionIsins = new Set([scheme.isinPayout, scheme.isinReinvestment].filter(Boolean));
+  return optionIsins.size === 1 ? Array.from(optionIsins)[0]! : null;
+}
+
+function findMfCentralSchemeCandidates(
+  schemeName: string,
+  schemes: Map<string, Pick<AmfiScheme, "schemeName" | "navName" | "isinGrowth" | "isinPayout" | "isinReinvestment">>,
+): MfCentralSchemeCandidate[] {
+  const source = ` ${normalizeMfCentralSchemeName(schemeName)} `;
+  const matches: MfCentralSchemeCandidate[] = [];
+  for (const [code, scheme] of schemes) {
+    const base = normalizeMfCentralSchemeName(scheme.schemeName);
+    if (!base || !mfCentralSourceMatchesBase(source, base)) continue;
+    const candidate = ` ${normalizeMfCentralSchemeName(scheme.navName || scheme.schemeName)} `;
+    if (!mfCentralPlanAndOptionMatch(source, candidate)) continue;
+    const isin = exactMfCentralCandidateIsin(source, candidate, scheme);
+    if (!isin || !/^INF[A-Z0-9]{9}$/.test(isin)) continue;
+    matches.push({ code, isin });
+  }
+  return matches;
+}
+
+export function resolveMfCentralSummaryIsin(
+  schemeName: string,
+  schemes: Map<string, Pick<AmfiScheme, "schemeName" | "navName" | "isinGrowth" | "isinPayout" | "isinReinvestment">>,
+): string | null {
+  const matchingIsins = new Set(findMfCentralSchemeCandidates(schemeName, schemes).map(candidate => candidate.isin));
+  return matchingIsins.size === 1 ? Array.from(matchingIsins)[0] : null;
+}
+
+function mfCentralDateToIso(value: string): string | null {
+  const named = /^(\d{2})-([A-Za-z]{3})-(\d{4})$/.exec(value.trim());
+  const numeric = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value.trim());
+  const months: Record<string, string> = {
+    jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
+    jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12",
+  };
+  if (named) {
+    const month = months[named[2].toLowerCase()];
+    return month ? `${named[3]}-${month}-${named[1]}` : null;
+  }
+  return numeric ? `${numeric[3]}-${numeric[2]}-${numeric[1]}` : null;
+}
+
+type MfCentralHistoryLoader = (
+  schemeCode: string,
+) => Promise<{ data?: Array<{ date: string; nav: string }> } | null>;
+
+export async function resolveMfCentralSummaryIsinAtDate(
+  schemeName: string,
+  navDate: string,
+  navText: string,
+  schemes: Map<string, Pick<AmfiScheme, "schemeName" | "navName" | "isinGrowth" | "isinPayout" | "isinReinvestment">>,
+  loadHistory: MfCentralHistoryLoader = (schemeCode) => fetchNavHistory(schemeCode, 0),
+): Promise<string | null> {
+  const candidates = findMfCentralSchemeCandidates(schemeName, schemes);
+  const candidateIsins = new Set(candidates.map(candidate => candidate.isin));
+  if (candidateIsins.size === 1) return Array.from(candidateIsins)[0];
+  if (candidateIsins.size === 0) return null;
+
+  const expectedDate = mfCentralDateToIso(navDate);
+  const expectedNav = parseIndianNumber(navText);
+  if (!expectedDate || !Number.isFinite(expectedNav) || expectedNav <= 0) return null;
+  const decimals = navText.includes(".") ? navText.split(".").at(-1)!.replace(/\D/g, "").length : 0;
+  const tolerance = 0.5 * (10 ** -decimals) + 1e-9;
+  const datedMatches = await Promise.all(candidates.map(async candidate => {
+    const history = await loadHistory(candidate.code);
+    const point = history?.data?.find(entry => mfCentralDateToIso(entry.date) === expectedDate);
+    if (!point) return null;
+    const nav = Number.parseFloat(point.nav);
+    return Number.isFinite(nav) && Math.abs(nav - expectedNav) <= tolerance ? candidate.isin : null;
+  }));
+  const matchingIsins = new Set(datedMatches.filter((isin): isin is string => !!isin));
+  return matchingIsins.size === 1 ? Array.from(matchingIsins)[0] : null;
+}
+
+type MfCentralSummaryRawHolding = {
+  schemeName: string;
+  folioNo: string;
+  units: number;
+  totalCost: number;
+  currentNav: number;
+  navDate: string;
+  navText: string;
+  currentValue: number;
+  isDemat: boolean;
+};
+
+export function parseMfCentralSummaryHoldings(
+  rows: TextRow[],
+): { holdings: MfCentralSummaryRawHolding[]; malformedRows: number } {
+  const parsed: MfCentralSummaryRawHolding[] = [];
+  let malformedRows = 0;
+  const folioPattern = /^\d{3,}(?:\/\d+)?$/;
+  const pageNumbers = Array.from(new Set(rows.map(row => row.pageIdx))).sort((a, b) => a - b);
+  for (const pageIdx of pageNumbers) {
+    const pageRows = rows.filter(row => row.pageIdx === pageIdx);
+    if (!pageRows.some(row => row.line.includes("Scheme Details") && row.line.includes("NAV Date"))) continue;
+    const isDemat = pageRows.some(row => row.line.includes("Client Id") && row.line.includes("Scheme Details"));
+    const dataRows = pageRows
+      .filter(row =>
+        row.items.some(item => item.x < 90 && folioPattern.test(item.text))
+        && row.items.some(item => item.x >= 500 && item.x < 590 && /^\d{2}-[A-Za-z]{3}-\d{4}$/.test(item.text)))
+      .sort((a, b) => b.y - a.y);
+
+    for (let index = 0; index < dataRows.length; index++) {
+      const row = dataRows[index];
+      const upperY = index === 0 ? 440 : (dataRows[index - 1].y + row.y) / 2;
+      const lowerY = index === dataRows.length - 1 ? 40 : (row.y + dataRows[index + 1].y) / 2;
+      const schemeName = pageRows
+        .filter(candidate => candidate.y <= upperY && candidate.y >= lowerY)
+        .sort((a, b) => b.y - a.y)
+        .flatMap(candidate => candidate.items.filter(item => item.x >= 90 && item.x < 330).map(item => item.text))
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const folioNo = row.items.find(item => item.x < 90 && folioPattern.test(item.text))?.text || "";
+      const numericInBand = (minX: number, maxX: number) => row.items
+        .filter(item => item.x >= minX && item.x < maxX && /^\(?[\d,]+(?:\.\d+)?\)?$/.test(item.text))
+        .map(item => ({ value: parseIndianNumber(item.text), text: item.text }));
+      const invested = numericInBand(330, 430).at(-1);
+      const units = numericInBand(430, 500).at(-1);
+      const nav = numericInBand(590, 660).at(-1);
+      const currentValue = numericInBand(660, 750).at(-1);
+      const navDate = row.items.find(item =>
+        item.x >= 500 && item.x < 590 && /^\d{2}-[A-Za-z]{3}-\d{4}$/.test(item.text))?.text || "";
+      if (!schemeName || !folioNo || !invested || !units || !nav || !currentValue || !navDate) {
+        malformedRows++;
+        continue;
+      }
+      parsed.push({
+        schemeName,
+        folioNo,
+        units: units.value,
+        totalCost: invested.value,
+        currentNav: nav.value,
+        navDate,
+        navText: nav.text,
+        currentValue: currentValue.value,
+        isDemat,
+      });
+    }
+  }
+  return { holdings: parsed, malformedRows };
+}
+
+async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
+  const panRow = rows.find(row => /PAN\s*:\s*[A-Z]{5}\d{4}[A-Z]/i.test(row.line));
+  const panNumber = panRow?.line.match(/PAN\s*:\s*([A-Z]{5}\d{4}[A-Z])/i)?.[1]?.toUpperCase() || null;
+  const holderName = panRow
+    ? rows
+      .filter(row => row.pageIdx === panRow.pageIdx && row.y < panRow.y && row.y >= panRow.y - 35)
+      .find(row => row.items.some(item => item.x < 300) && /^[A-Za-z][A-Za-z .'-]{2,}$/.test(row.line))?.line || ""
+    : "";
+  const rawDate = rows
+    .map(row => row.line.match(/As on Date:\s*(\d{2})-([A-Za-z]{3,4})-(\d{4})/i))
+    .find(Boolean);
+  const month = rawDate?.[2]?.slice(0, 3);
+  const statementDate = rawDate ? `${rawDate[1]}-${month?.[0].toUpperCase()}${month?.slice(1).toLowerCase()}-${rawDate[3]}` : null;
+  const { holdings: rawHoldings, malformedRows } = parseMfCentralSummaryHoldings(rows);
+  const dematRows = rawHoldings.filter(row => row.isDemat);
+  const soaRows = rawHoldings.filter(row => !row.isDemat);
+  const schemes = await fetchAmfiSchemeMaster();
+  const schemeMasterUnavailable = schemes.size === 0;
+  const unresolvedPositive: MfCentralSummaryRawHolding[] = [];
+  const folios: CasMutualFund[] = [];
+
+  for (const row of soaRows) {
+    const isin = await resolveMfCentralSummaryIsinAtDate(
+      row.schemeName,
+      row.navDate,
+      row.navText,
+      schemes,
+    );
+    if (!isin) {
+      if (row.units > 0 || row.currentValue > 0) unresolvedPositive.push(row);
+      continue;
+    }
+    folios.push({
+      isin,
+      schemeName: row.schemeName,
+      folioNo: row.folioNo,
+      units: row.units,
+      avgCost: row.units > 0 ? row.totalCost / row.units : null,
+      totalCost: row.totalCost,
+      currentNav: row.currentNav,
+      currentValue: row.currentValue,
+      unrealisedGain: row.currentValue - row.totalCost,
+      annualisedReturn: null,
+      isDebtFund: /liquid|duration|money market|medium term|dynamic bond|corporate bond|credit risk|gilt|floater|overnight|debt|income|short term|bond/i.test(row.schemeName),
+    });
+  }
+
+  const errors: string[] = [];
+  if (schemeMasterUnavailable) {
+    errors.push("The AMFI scheme master is temporarily unavailable, so no MF Central holdings were reconciled.");
+  } else if (unresolvedPositive.length) {
+    errors.push(`${unresolvedPositive.length} positive-balance SoA holding${unresolvedPositive.length === 1 ? "" : "s"} could not be matched uniquely to the AMFI scheme master and were excluded: ${unresolvedPositive.map(row => row.schemeName).join("; ")}.`);
+  }
+  if (dematRows.some(row => row.units > 0 || row.currentValue > 0)) {
+    errors.push("Demat mutual-fund rows were excluded because this summary provides a client ID rather than a folio number.");
+  }
+  if (malformedRows) {
+    errors.push(`${malformedRows} MF Central table row${malformedRows === 1 ? "" : "s"} had missing or unreadable values and were excluded.`);
+  }
+  if (!folios.length) {
+    errors.push("No identity-safe mutual-fund folios could be resolved from this MF Central summary.");
+  }
+  const totalValue = folios.reduce((sum, folio) => sum + folio.currentValue, 0);
+  console.log(`[cas-parse] MF Central summary: ${folios.length}/${soaRows.length} SoA rows resolved; ${unresolvedPositive.length} positive rows unresolved; ${dematRows.length} demat rows excluded`);
+  return {
+    holderName,
+    panNumber,
+    statementDate,
+    portfolioValue: totalValue,
+    dpAccounts: [],
+    mutualFunds: { folios, totalValue },
+    fixedIncomeHoldings: [],
+    insurancePolicies: [],
+    errors,
+  };
 }
 
 async function extractAllRows(data: Uint8Array, password: string): Promise<TextRow[]> {
@@ -717,6 +1028,10 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
       throw { code: "PASSWORD_REQUIRED", message: "Invalid password for CAS PDF" };
     }
     throw err;
+  }
+
+  if (isMfCentralSummary(allRows)) {
+    return parseMfCentralSummary(allRows);
   }
 
   let holderName = "";

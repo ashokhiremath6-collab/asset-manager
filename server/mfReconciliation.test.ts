@@ -355,6 +355,12 @@ test("MISSING when entity assigned but no holding", () => {
   assert.equal(r.status, "MISSING");
 });
 
+test("MATCHED when a zero-balance historical folio has no current holding", () => {
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 0, 0, "e1", e1PortfolioIds, []);
+  assert.equal(r.status, "MATCHED");
+  assert.equal(r.matchedHoldings.length, 0);
+});
+
 test("MATCHED when units and value within tolerance", () => {
   const holdings: CurrentHolding[] = [
     makeHolding("h1", PORT_E1, "e1", ISIN, FOLIO, 100, 5000),

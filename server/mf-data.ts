@@ -1712,6 +1712,8 @@ export interface AmfiScheme {
   navName: string;
   launchDate: string;
   isinGrowth: string | null;
+  isinPayout: string | null;
+  isinReinvestment: string | null;
 }
 
 // Optional DB persistence so a fresh process (cold start after deploy or
@@ -1889,31 +1891,7 @@ export async function fetchAmfiSchemeMaster(): Promise<Map<string, AmfiScheme>> 
       if (!res.ok) throw new Error(`AMFI scheme master HTTP ${res.status}`);
       const text = await res.text();
 
-      const masterMap = new Map<string, AmfiScheme>();
-      const lines = text.split('\n');
-      for (let i = 1; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line) continue;
-        // Use simple CSV split (no quoted fields in this CSV)
-        const parts = line.split(',');
-        if (parts.length < 8) continue;
-        const code = parts[1].trim();
-        if (!code || !/^\d+$/.test(code)) continue;
-        // Last column may be ISIN without proper separator (AMFI header is malformed)
-        const isinRaw = parts.length > 9 ? parts[9].trim() : '';
-        // Extract only the first ISIN-like token (INF... 12 chars)
-        const isinMatch = isinRaw.match(/INF[A-Z0-9]{9}/);
-        masterMap.set(code, {
-          amc: parts[0].trim(),
-          code,
-          schemeName: parts[2].trim(),
-          schemeType: parts[3].trim(),
-          schemeCategory: parts[4].trim(),
-          navName: parts[5].trim(),
-          launchDate: parts[7].trim(),
-          isinGrowth: isinMatch ? isinMatch[0] : null,
-        });
-      }
+      const masterMap = parseAmfiSchemeMasterCsv(text);
       amfiMasterCache = { data: masterMap, ts: Date.now() };
       console.log(`[amfi] Loaded ${masterMap.size} schemes from AMFI master catalog`);
       return masterMap;
@@ -1930,6 +1908,38 @@ export async function fetchAmfiSchemeMaster(): Promise<Map<string, AmfiScheme>> 
   })();
 
   return amfiMasterFetchPromise;
+}
+
+export function parseAmfiSchemeMasterCsv(text: string): Map<string, AmfiScheme> {
+  const masterMap = new Map<string, AmfiScheme>();
+  const lines = text.split('\n');
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    // AMFI does not quote fields in this file. Its final header is malformed:
+    // payout/growth and reinvestment ISINs are concatenated in one column.
+    const parts = line.split(',');
+    if (parts.length < 8) continue;
+    const code = parts[1].trim();
+    if (!code || !/^\d+$/.test(code)) continue;
+    const navName = parts[5].trim();
+    const isinTokens = (parts.length > 9 ? parts[9] : '').match(/INF[A-Z0-9]{9}/g) ?? [];
+    const isIdcw = /\b(?:IDCW|DIVIDEND)\b|income distribution cum capital withdrawal/i.test(navName);
+    const isGrowth = /\b(?:GROWTH|CUMULATIVE)\b/i.test(navName) && !isIdcw;
+    masterMap.set(code, {
+      amc: parts[0].trim(),
+      code,
+      schemeName: parts[2].trim(),
+      schemeType: parts[3].trim(),
+      schemeCategory: parts[4].trim(),
+      navName,
+      launchDate: parts[7].trim(),
+      isinGrowth: isGrowth ? isinTokens[0] ?? null : null,
+      isinPayout: isIdcw ? isinTokens[0] ?? null : null,
+      isinReinvestment: isIdcw ? isinTokens[1] ?? null : null,
+    });
+  }
+  return masterMap;
 }
 
 /**

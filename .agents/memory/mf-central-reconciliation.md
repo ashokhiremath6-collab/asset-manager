@@ -32,3 +32,9 @@ Legacy `EQUITY_MF` portfolios are part of the same reconciliation universe as `M
 **Why:** Excluding the legacy type from current-state reads can misclassify an existing ISIN+folio as missing and create a duplicate position.
 
 **How to apply:** Include both types in holdings discovery, entity maps, snapshot freshness, coverage, and apply locking. New reconciliation-owned portfolios may still use the canonical `MUTUAL_FUND` type.
+
+MF Central summary PDFs do not print ISINs. Resolve a row only through an exact normalized AMFI scheme-base + plan/option match; use the statement-date NAV only to disambiguate exact candidates. AMFI's scheme CSV concatenates payout and reinvestment ISINs in one malformed column, so preserve them separately and leave generic IDCW unresolved when they differ.
+
+**Why:** Current-NAV matching breaks on older statements, fuzzy scheme-name matching can cross schemes, and treating the first concatenated AMFI token as universal can label an IDCW folio with the wrong option identity.
+
+**How to apply:** Never synthesize an ISIN or fall back across Growth, payout, and reinvestment. Exclude ambiguous, missing-ISIN, demat-client-ID-only, and malformed rows with visible errors; zero-balance rows are safe only after authoritative identity and complete numeric parsing.

@@ -14,6 +14,7 @@ import {
   FileText,
   Shield,
   CheckCircle2,
+  AlertTriangle,
   Loader2,
   ExternalLink,
 } from "lucide-react";
@@ -405,6 +406,16 @@ export default function CasImport() {
              </CardDescription>
            </CardHeader>
            <CardContent className="space-y-3">
+              {!!casResult.errors?.length && (
+                <div className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
+                  {casResult.errors.map((error: string) => (
+                    <p key={error} className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                      <span>{error}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
              <div className="flex items-center gap-2 text-xs text-muted-foreground">
                <Badge variant="outline">{casResult.mutualFunds.folios.length} folios</Badge>
                <span>PAN matches are preselected. Name suggestions are intentionally left unassigned: choose the suggested entity in each selector to confirm it.</span>

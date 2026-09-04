@@ -467,6 +467,11 @@ export function compareSourceToCurrentHoldings(
   }
 
   if (entityOwned.length === 0) {
+    // A zero-balance row in a CAS is evidence of a closed historical folio,
+    // not a position that needs to be created in the current snapshot.
+    if (Math.abs(sourceUnits ?? 0) <= UNITS_TOLERANCE && Math.abs(sourceValue ?? 0) <= VALUE_TOLERANCE) {
+      return { status: "MATCHED", matchedHoldings: [], conflictHoldings: [] };
+    }
     return { status: "MISSING", matchedHoldings: [], conflictHoldings: [] };
   }
 

@@ -1,6 +1,6 @@
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
-import { rm, readFile } from "fs/promises";
+import { copyFile, rm, readFile } from "fs/promises";
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
@@ -62,6 +62,10 @@ async function buildAll() {
     external: externals,
     logLevel: "info",
   });
+  await copyFile(
+    "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+    "dist/pdf.worker.mjs",
+  );
 
 }
 
