@@ -228,3 +228,70 @@ test("a reconciled DBS statement replaces DBS bank rows even in a generic LRS po
   assert.equal(selected.length, 1);
   assert.equal(selected[0].latest.id, "august");
 });
+
+test("a reconciled DBS statement replaces generic Wealth Register rows from the same DBS account", () => {
+  const selected = suppressSupersededDbsHoldings([
+    {
+      portfolio: { name: "LRS – Bonds and Debentures", entityId: null },
+      latest: { id: "legacy", sourceName: "Wealth Register Report", evidenceKind: null },
+      holdings: [
+        { entityId: "ashok", accountId: "S-392549-0", companyName: "Equity Linked Note" },
+        { entityId: "ashok", accountId: "OTHER-BANK-1", companyName: "Export Import Bank Note" },
+      ],
+    },
+    {
+      portfolio: { name: "LRS – DBS Fixed Income", entityId: "ashok" },
+      latest: { id: "august", sourceName: "DBS Investment Statement:new", evidenceKind: "DBS_RECONCILED" },
+      holdings: [{ entityId: "ashok", accountId: "S-392549-0", companyName: "Sumitomo Life Note" }],
+    },
+  ]);
+
+  assert.equal(selected.length, 2);
+  assert.deepEqual(selected[0].holdings.map((holding) => holding.companyName), ["Export Import Bank Note"]);
+  assert.equal(selected[0].partial, true);
+  assert.equal(selected[1].latest.id, "august");
+});
+
+test("a reconciled DBS statement replaces a matching generic fund despite a stale legacy account alias", () => {
+  const selected = suppressSupersededDbsHoldings([
+    {
+      portfolio: { name: "LRS – Equity Mutual Funds", entityId: null },
+      latest: { id: "legacy", sourceName: "Wealth Register Report", evidenceKind: null },
+      holdings: [
+        { entityId: "ashok", accountId: "2549", companyName: "Amova Singapore Dividend Equity Fund" },
+        { entityId: "ashok", accountId: "OTHER-BANK-1", companyName: "Unrelated Global Fund" },
+      ],
+    },
+    {
+      portfolio: { name: "LRS – DBS Mutual Fund", entityId: "ashok" },
+      latest: { id: "august", sourceName: "DBS Investment Statement:new", evidenceKind: "DBS_RECONCILED" },
+      holdings: [{
+        entityId: "ashok",
+        accountId: "S-392549-0",
+        companyName: "Amova Singapore Dividend Equity Fund - SGD - Mdis - Cash",
+      }],
+    },
+  ]);
+
+  assert.equal(selected.length, 2);
+  assert.deepEqual(selected[0].holdings.map((holding) => holding.companyName), ["Unrelated Global Fund"]);
+  assert.equal(selected[0].partial, true);
+});
+
+test("matching accounts in non-Wealth-Register portfolios are not broadly suppressed", () => {
+  const selected = suppressSupersededDbsHoldings([
+    {
+      portfolio: { name: "Manual International Holdings", entityId: "ashok" },
+      latest: { id: "manual", sourceName: "Manual", evidenceKind: null },
+      holdings: [{ entityId: "ashok", accountId: "S-392549-0", companyName: "Separately recorded asset" }],
+    },
+    {
+      portfolio: { name: "LRS – DBS Equity", entityId: "ashok" },
+      latest: { id: "august", sourceName: "DBS Investment Statement:new", evidenceKind: "DBS_RECONCILED" },
+      holdings: [{ entityId: "ashok", accountId: "S-392549-0", companyName: "AMD" }],
+    },
+  ]);
+
+  assert.equal(selected.length, 2);
+  assert.equal(selected[0].latest.id, "manual");
+});

@@ -28,6 +28,7 @@ type CurrentPortfolioEntry<
   TPortfolio extends PortfolioScope & { name?: string | null },
   TSnapshot extends SnapshotLike,
   THolding extends HoldingScope & {
+    accountId?: string | null;
     companyName?: string | null;
     rawHoldingText?: string | null;
   },
@@ -42,6 +43,7 @@ export function suppressSupersededDbsHoldings<
   TPortfolio extends PortfolioScope & { name?: string | null },
   TSnapshot extends SnapshotLike,
   THolding extends HoldingScope & {
+    accountId?: string | null;
     companyName?: string | null;
     rawHoldingText?: string | null;
   },
@@ -49,11 +51,25 @@ export function suppressSupersededDbsHoldings<
   entries: CurrentPortfolioEntry<TPortfolio, TSnapshot, THolding>[],
 ): CurrentPortfolioEntry<TPortfolio, TSnapshot, THolding>[] {
   const authoritativeEntities = new Set<string>();
+  const authoritativeAccountIds = new Map<string, Set<string>>();
+  const authoritativeNames = new Map<string, Set<string>>();
+  const normalizeAccountId = (value: unknown) =>
+    String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const normalizeName = (value: unknown) =>
+    String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const addScopedValue = (target: Map<string, Set<string>>, entityId: string, value: string) => {
+    if (!value) return;
+    if (!target.has(entityId)) target.set(entityId, new Set());
+    target.get(entityId)!.add(value);
+  };
   for (const entry of entries) {
     if (entry.latest.evidenceKind !== "DBS_RECONCILED") continue;
     for (const holding of entry.holdings) {
       const entityId = holding.entityId || entry.portfolio.entityId;
-      if (entityId) authoritativeEntities.add(entityId);
+      if (!entityId) continue;
+      authoritativeEntities.add(entityId);
+      addScopedValue(authoritativeAccountIds, entityId, normalizeAccountId(holding.accountId));
+      addScopedValue(authoritativeNames, entityId, normalizeName(holding.companyName));
     }
   }
   if (authoritativeEntities.size === 0) return entries;
@@ -68,7 +84,21 @@ export function suppressSupersededDbsHoldings<
         holding.companyName,
         holding.rawHoldingText,
       ].some((value) => /\bDBS\b/i.test(String(value || "")));
-      return !dbsEvidence;
+      if (dbsEvidence) return false;
+      if (entry.latest.sourceName !== "Wealth Register Report") return true;
+
+      const accountId = normalizeAccountId(holding.accountId);
+      const sameDbsAccount = !!accountId && authoritativeAccountIds.get(entityId)?.has(accountId);
+      if (sameDbsAccount) return false;
+
+      const holdingName = normalizeName(holding.companyName);
+      const sameInstrument = !!holdingName && Array.from(authoritativeNames.get(entityId) || []).some(
+        (authoritativeName) =>
+          authoritativeName === holdingName ||
+          (Math.min(authoritativeName.length, holdingName.length) >= 16 &&
+            (authoritativeName.startsWith(holdingName) || holdingName.startsWith(authoritativeName))),
+      );
+      return !sameInstrument;
     });
     if (filtered.length === 0) return [];
     return [{

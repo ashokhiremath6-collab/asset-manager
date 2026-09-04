@@ -1,0 +1,10 @@
+---
+name: DBS current-view supersession
+description: How reconciled DBS snapshots replace overlapping legacy LRS rows without hiding unrelated investments.
+---
+
+A reconciled DBS account snapshot supersedes older Wealth Register rows for the same entity when the legacy row belongs to the same account or clearly matches an instrument in the reconciled statement. Keep legacy rows from other accounts or custodians.
+
+**Why:** Legacy Wealth Register buckets can have generic names such as Bonds and Debentures or Equity Mutual Funds, so checking only for “DBS” in the portfolio or holding label leaves duplicate values in current totals. Suppressing every legacy row for the entity would instead hide unrelated foreign investments.
+
+**How to apply:** Perform this only as a current-view projection. Scope by entity, accept only DBS_RECONCILED evidence as authoritative, use account identity first and conservative normalized instrument-name matching for stale account aliases, and never delete the older snapshots.
