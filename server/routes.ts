@@ -20025,6 +20025,16 @@ Respond with ONLY valid JSON:
       if (!shouldRunEndOfDayRefresh(now, lastMarketRefreshDate)) return;
       const lockClient = await pool.connect();
       let lockHeld = false;
+      let lockClientFailure: Error | null = null;
+      // A checked-out pg client is temporarily no longer protected by the
+      // pool-level error listener. The database may recycle that connection
+      // while this scheduler is doing slower network work; consume the client
+      // error so it cannot become an unhandled EventEmitter exception.
+      const onLockClientError = (error: Error) => {
+        lockClientFailure = error;
+        console.error("[eod-market-data] Advisory-lock database connection was recycled:", error.message);
+      };
+      lockClient.on("error", onLockClientError);
       try {
         const lockResult = await lockClient.query(
           "SELECT pg_try_advisory_lock(hashtext($1)) AS acquired",
@@ -20115,13 +20125,19 @@ Respond with ONLY valid JSON:
           `[eod-market-data] Closing refresh complete: ${quoteResult.fetched}/${quoteResult.expected} quotes, ${navCount} NAVs, ${tenantIds.length} tenant classifications`,
         );
       } finally {
-        if (lockHeld) {
-          await lockClient.query(
-            "SELECT pg_advisory_unlock(hashtext($1))",
-            [LIVE_QUOTE_DB_CACHE_KEY],
-          ).catch(() => {});
+        let releaseFailure = lockClientFailure;
+        if (lockHeld && !lockClientFailure) {
+          try {
+            await lockClient.query(
+              "SELECT pg_advisory_unlock(hashtext($1))",
+              [LIVE_QUOTE_DB_CACHE_KEY],
+            );
+          } catch (error) {
+            releaseFailure = error instanceof Error ? error : new Error(String(error));
+          }
         }
-        lockClient.release();
+        lockClient.removeListener("error", onLockClientError);
+        lockClient.release(releaseFailure || lockClientFailure || undefined);
       }
     });
   }

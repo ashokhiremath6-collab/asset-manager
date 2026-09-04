@@ -89,6 +89,9 @@ test("normal holdings endpoints do not call external market-data providers", () 
     "Fetched closing quotes must be persisted before slower downstream refreshes",
   );
   assert.match(scheduledRefresh, /quoteResult\.ok/);
+  assert.match(scheduledRefresh, /lockClient\.on\("error", onLockClientError\)/);
+  assert.match(scheduledRefresh, /releaseFailure = error instanceof Error/);
+  assert.match(scheduledRefresh, /lockClient\.release\(releaseFailure \|\| lockClientFailure \|\| undefined\)/);
   assert.ok(
     quoteCollector.indexOf("getScreenerData") < quoteCollector.indexOf("yahooFinanceRoutes.quote"),
     "Indian listed quotes must prefer Screener before Yahoo fallback",

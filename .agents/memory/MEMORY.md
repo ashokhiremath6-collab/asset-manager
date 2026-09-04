@@ -59,3 +59,4 @@
 - [Alternative investment XIRR timing](alternative-xirr-timing.md) — income/repayments enter XIRR only through the latest dated valuation; later payments wait for a newer statement.
 - [Withholding tax accounting](withholding-tax-accounting.md) — store gross income, tax withheld, and net cash together; XIRR uses net while tax statements report all three by currency.
 - [Canonical bank aggregation](canonical-bank-aggregation.md) — every wealth total must use latest bank-account balances, not legacy CASH holding rows.
+- [Checked-out PostgreSQL clients](checked-out-postgres-clients.md) — long-held pool clients need their own error listeners and must be released with any connection/unlock error.
