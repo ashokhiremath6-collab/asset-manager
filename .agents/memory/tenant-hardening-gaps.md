@@ -3,8 +3,11 @@ name: Multi-tenant hardening gaps
 description: Known gaps in tenant isolation the user wants kept in mind for all future work (fix deferred)
 ---
 
-User decision (Jul 2026): gaps acknowledged, fix deferred — but ALL future
-work must bear them in mind and must not widen them.
+User decision (reaffirmed 04-Sep-2026): foundation gaps acknowledged and
+remediation parked for now — but ALL future work must bear them in mind and
+must not widen them. The deferred review also covers canonical entity/asset
+classification, date-correct historical snapshots, and atomic evidence-backed
+imports; tenant isolation remains the first dependency when work resumes.
 
 Known gaps:
 - RLS covers only 7 tables (goals, watchlist, notes, decisions, triggers,
