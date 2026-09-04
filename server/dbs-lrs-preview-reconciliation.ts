@@ -1,26 +1,51 @@
 import type { WealthGroup, WealthHolding, WealthTransactionEvent } from "./wealth-register-parser";
 import { reconcileLrsCash, reconcileLrsHoldings, type DbsLrsTransaction, type LrsOpeningHolding } from "./dbs-lrs-transactions";
 
-type PriorSnapshot = { id: string; asOfDate: string; sourceName?: string | null };
-type PriorHolding = {
+export type DbsPriorSnapshot = { id: string; portfolioId?: string | null; asOfDate: string; sourceName?: string | null };
+export type DbsPriorHolding = {
   snapshotId: string; accountId?: string | null; companyName: string; quantity?: number | null;
   currentValue?: number | null; rawRowJson?: any;
 };
+type DbsPortfolioEvidence = { id: string; entityId?: string | null };
+export type DbsEntityEvidence = {
+  entityId: string;
+  snapshots: DbsPriorSnapshot[];
+  holdings: DbsPriorHolding[];
+};
+
+/** Applies the same portfolio/entity boundary to every predecessor lookup. */
+export function scopeDbsEntityEvidence(input: {
+  entityId: string;
+  portfolios: DbsPortfolioEvidence[];
+  snapshots: DbsPriorSnapshot[];
+  holdings: DbsPriorHolding[];
+}): DbsEntityEvidence {
+  const portfolioIds = new Set(input.portfolios
+    .filter(portfolio => portfolio.entityId === input.entityId)
+    .map(portfolio => portfolio.id));
+  const snapshots = input.snapshots.filter(snapshot => !!snapshot.portfolioId && portfolioIds.has(snapshot.portfolioId));
+  const snapshotIds = new Set(snapshots.map(snapshot => snapshot.id));
+  return {
+    entityId: input.entityId,
+    snapshots,
+    holdings: input.holdings.filter(holding => snapshotIds.has(holding.snapshotId)),
+  };
+}
 
 const norm = (v: unknown) => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const dateValue = (value: string) => {
   const time = new Date(`${value.slice(0, 10)}T00:00:00.000Z`).getTime();
   return Number.isFinite(time) ? time : Number.NaN;
 };
-const classificationOf = (holding: PriorHolding) =>
+const classificationOf = (holding: DbsPriorHolding) =>
   String(holding.rawRowJson?.statementClassification || "").trim().toLowerCase();
-const nativeValue = (holding: PriorHolding) => {
+const nativeValue = (holding: DbsPriorHolding) => {
   const value = Number(holding.rawRowJson?.nativeCurrentValue ?? holding.currentValue);
   return Number.isFinite(value) ? value : 0;
 };
-const nativeCurrency = (holding: PriorHolding) =>
+const nativeCurrency = (holding: DbsPriorHolding) =>
   String(holding.rawRowJson?.nativeCurrency || holding.rawRowJson?.investmentCurrency || "INR").toUpperCase();
-const securityCode = (holding: PriorHolding) =>
+const securityCode = (holding: DbsPriorHolding) =>
   String(holding.rawRowJson?.securityCode || holding.rawRowJson?.ISIN || "").trim() || null;
 const isCashGroup = (group: WealthGroup) => /\bcash\b/i.test(group.classification || group.section || "");
 const accountKey = (account: string, currency: string) => `${account || "unassigned"}:${currency}`;
@@ -41,23 +66,21 @@ export type DbsPreviewReconciliation = {
  */
 export function reconcileDbsPreviewGroup(input: {
   group: WealthGroup;
-  entityId: string;
   reportDate: string;
   transactions: WealthTransactionEvent[];
-  snapshots: PriorSnapshot[];
-  holdings: PriorHolding[];
+  evidence: DbsEntityEvidence;
 }): DbsPreviewReconciliation {
   const classification = String(input.group.classification || "").trim().toLowerCase();
   const accounts = Array.from(new Set(input.group.holdings.map(h => h.accountId || "")));
   const key = `${input.group.groupKey}:${accounts.sort().join("|") || "unassigned"}`;
   const targetTime = dateValue(input.reportDate);
-  const eligible = input.snapshots
+  const eligible = input.evidence.snapshots
     .filter(snapshot => /DBS Investment Statement:/i.test(snapshot.sourceName || "") && dateValue(snapshot.asOfDate) < targetTime)
     .sort((a, b) => dateValue(b.asOfDate) - dateValue(a.asOfDate));
-  let prior: PriorSnapshot | null = null;
-  let priorRows: PriorHolding[] = [];
+  let prior: DbsPriorSnapshot | null = null;
+  let priorRows: DbsPriorHolding[] = [];
   for (const candidate of eligible) {
-    const matching = input.holdings.filter(holding =>
+    const matching = input.evidence.holdings.filter(holding =>
       holding.snapshotId === candidate.id &&
       classificationOf(holding) === classification &&
       accounts.includes(holding.accountId || ""));

@@ -38,10 +38,20 @@ export default function ForeignStocks() {
   const [wealthTransactionSelections, setWealthTransactionSelections] = useState<Set<string>>(new Set());
   const [wealthUnavailableAcknowledgments, setWealthUnavailableAcknowledgments] = useState<Set<string>>(new Set());
   const [wealthReconciliationChecked, setWealthReconciliationChecked] = useState(false);
+  const [wealthReconciliationReceipt, setWealthReconciliationReceipt] = useState<string | null>(null);
+  const [wealthReconciliationFingerprint, setWealthReconciliationFingerprint] = useState<string | null>(null);
   const [wealthUploading, setWealthUploading] = useState(false);
   const [wealthConfirming, setWealthConfirming] = useState(false);
   const [wealthResult, setWealthResult] = useState<any[]>([]);
   const wealthFileRef = useRef<HTMLInputElement>(null);
+  const wealthReconciliationRevision = useRef(0);
+
+  function invalidateWealthReconciliation() {
+    wealthReconciliationRevision.current += 1;
+    setWealthReconciliationChecked(false);
+    setWealthReconciliationReceipt(null);
+    setWealthReconciliationFingerprint(null);
+  }
 
   const [newPortfolio, setNewPortfolio] = useState({
     name: "",
@@ -191,6 +201,7 @@ export default function ForeignStocks() {
         .filter((g: any) => g.entityResolution?.entityId)
         .map((g: any) => [g.groupKey || g.subcategory, g.entityResolution.entityId])));
       setWealthTransactionSelections(new Set((data.transactionEvents || []).map((row: any) => row.canonicalRowId)));
+      invalidateWealthReconciliation();
       setWealthReconciliationChecked(data.sourceKind !== "dbs-investment-statement");
       setWealthStep("preview");
     } catch (err: any) {
@@ -213,6 +224,8 @@ export default function ForeignStocks() {
           selectedTransactionRowIds: Array.from(wealthTransactionSelections),
           unavailableReconciliationKeys: Array.from(wealthUnavailableAcknowledgments),
           entitySelections: wealthEntitySelections,
+          reconciliationReceipt: wealthReconciliationReceipt,
+          reconciliationFingerprint: wealthReconciliationFingerprint,
         }),
       });
       const data = await res.json();
@@ -231,6 +244,8 @@ export default function ForeignStocks() {
   }
   async function recheckWealthReconciliation() {
     if (!wealthParseSessionId || !wealthParsed) return;
+    const revision = wealthReconciliationRevision.current;
+    const sessionId = wealthParseSessionId;
     setWealthConfirming(true);
     try {
       const res = await fetch("/api/snapshots/recheck-wealth-register", {
@@ -239,15 +254,20 @@ export default function ForeignStocks() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Could not recheck reconciliation");
+      // Never let a response for an older selection/session re-enable import.
+      if (revision !== wealthReconciliationRevision.current || sessionId !== wealthParseSessionId) return;
       setWealthParsed((current: any) => ({ ...current, groups: current.groups.map((group: any) =>
         data.reconciliations?.[group.groupKey] ? { ...group, reconciliation: data.reconciliations[group.groupKey] } : group) }));
       setWealthUnavailableAcknowledgments(new Set());
+      setWealthReconciliationReceipt(data.reconciliationReceipt || null);
+      setWealthReconciliationFingerprint(data.reconciliationFingerprint || null);
       setWealthReconciliationChecked(true);
     } catch (err: any) { toast({ title: "Recheck failed", description: err.message, variant: "destructive" }); }
     finally { setWealthConfirming(false); }
   }
 
   function resetWealthDialog() {
+    invalidateWealthReconciliation();
     setWealthStep("upload");
     setWealthParsed(null);
     setWealthParseSessionId(null);
@@ -255,7 +275,6 @@ export default function ForeignStocks() {
     setWealthEntitySelections({});
     setWealthTransactionSelections(new Set());
     setWealthUnavailableAcknowledgments(new Set());
-    setWealthReconciliationChecked(false);
     setWealthResult([]);
     if (wealthFileRef.current) wealthFileRef.current.value = "";
   }
@@ -470,7 +489,7 @@ export default function ForeignStocks() {
                        onClick={() => {
                         const next = new Set(wealthSelected);
                          if (checked) next.delete(groupKey); else next.add(groupKey);
-                         setWealthReconciliationChecked(false);
+                         invalidateWealthReconciliation();
                         setWealthSelected(next);
                       }}
                       data-testid={`wealth-group-${g.subcategory.replace(/\s+/g, "-")}`}
@@ -512,8 +531,9 @@ export default function ForeignStocks() {
                              <Select
                                value={wealthEntitySelections[groupKey] || ""}
                                 onValueChange={(entityId) => {
-                                  setWealthEntitySelections((current) => {
-                                    const next = { ...current, [groupKey]: entityId };
+                                   invalidateWealthReconciliation();
+                                   setWealthEntitySelections((current): Record<string, string> => {
+                                     const next: Record<string, string> = { ...current, [groupKey]: entityId };
                                     wealthParsed.groups.forEach((group: any) => {
                                       const candidateKey = group.groupKey || group.subcategory;
                                       if (wealthSelected.has(candidateKey) && group.entityResolution?.needsReview) {
@@ -522,7 +542,6 @@ export default function ForeignStocks() {
                                     });
                                     return next;
                                   });
-                                  setWealthReconciliationChecked(false);
                                   setWealthUnavailableAcknowledgments(new Set());
                                 }}
                              >
@@ -551,7 +570,7 @@ export default function ForeignStocks() {
                         <Checkbox checked={checked} onCheckedChange={() => setWealthTransactionSelections(current => {
                           const next = new Set(current);
                           if (checked) next.delete(row.canonicalRowId); else next.add(row.canonicalRowId);
-                           setWealthReconciliationChecked(false);
+                            invalidateWealthReconciliation();
                            setWealthUnavailableAcknowledgments(new Set());
                           return next;
                         })} />

@@ -9,6 +9,8 @@ export type WealthRegisterParseSession = {
   fileName?: string;
   mimeType?: string;
   fileData?: Buffer;
+  reconciliationReceipt?: string;
+  reconciliationFingerprint?: string;
 };
 
 export type WealthRegisterSessionValidation =
@@ -50,4 +52,25 @@ export function validateWealthRegisterParseSession(
     return { ok: false, message: "One or more selected transaction rows are not in this preview." };
   }
   return { ok: true, session, selectedGroupKeys: selected, selectedTransactionRowIds: selectedRows };
+}
+
+/** A receipt authorizes exactly one server-rechecked canonical selection. */
+export function storeWealthReconciliationReceipt(
+  session: WealthRegisterParseSession,
+  fingerprint: string,
+  receipt: string,
+): void {
+  session.reconciliationFingerprint = fingerprint;
+  session.reconciliationReceipt = receipt;
+}
+
+export function matchesWealthReconciliationReceipt(
+  session: WealthRegisterParseSession,
+  receipt: unknown,
+  fingerprint: string,
+): boolean {
+  return typeof receipt === "string" &&
+    !!session.reconciliationReceipt &&
+    receipt === session.reconciliationReceipt &&
+    session.reconciliationFingerprint === fingerprint;
 }

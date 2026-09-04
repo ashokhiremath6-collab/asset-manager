@@ -198,7 +198,8 @@ export function reconcileLrsHoldings(
     const difference = open + movement - close;
     return { identity: key, opening: open, movement, closing: close, difference, reconciled: Math.abs(difference) <= Math.max(1e-6, Math.abs(close) * 1e-5) };
   });
-  const exceptions = instruments.filter(row => !row.reconciled).map(row => `${row.identity} differs by ${row.difference}.`);
+  const exceptions = instruments.filter(row => !row.reconciled).map(row =>
+    `${row.identity}: opening ${row.opening}, selected movement ${row.movement}, closing ${row.closing}, difference ${row.difference}.`);
   return { available: true as const, reconciled: exceptions.length === 0, exceptions, instruments };
 }
 
@@ -216,7 +217,8 @@ export function reconcileLrsCash(
     const difference = (opening[key] ?? 0) + movement - (closing[key] ?? 0);
     return { key, opening: opening[key] ?? 0, movement, closing: closing[key] ?? 0, difference, reconciled: Math.abs(difference) <= 0.01 };
   });
-  const exceptions = accounts.filter(row => !row.reconciled).map(row => `${row.key} differs by ${row.difference}.`);
+  const exceptions = accounts.filter(row => !row.reconciled).map(row =>
+    `${row.key}: opening ${row.opening}, selected movement ${row.movement}, closing ${row.closing}, difference ${row.difference}.`);
   return { available: true as const, reconciled: exceptions.length === 0, exceptions, accounts };
 }
 

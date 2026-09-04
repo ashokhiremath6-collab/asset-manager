@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateWealthRegisterParseSession } from "./wealth-register-session";
+import {
+  matchesWealthReconciliationReceipt,
+  storeWealthReconciliationReceipt,
+  validateWealthRegisterParseSession,
+} from "./wealth-register-session";
 
 const result = {
   isWealthRegister: true as const,
@@ -44,4 +48,22 @@ test("rejects transaction row ids that were not issued by the bound preview", ()
     session, "tenant-a", "user-a", ["equity::equity"], 1_000, ["invented-row"],
   );
   assert.equal(tampered.ok, false);
+});
+
+test("requires a server-issued receipt bound to the rechecked selection fingerprint", () => {
+  const session: any = { tenantId: "tenant-a", userId: "user-a", expiresAt: 2_000, result };
+  storeWealthReconciliationReceipt(session, "groups:a|transactions:one|entity:entity-a", "opaque-server-random-receipt");
+  assert.equal(matchesWealthReconciliationReceipt(
+    session, "opaque-server-random-receipt", "groups:a|transactions:one|entity:entity-a",
+  ), true);
+  // A deterministic/computed fingerprint is not itself a receipt.
+  assert.equal(matchesWealthReconciliationReceipt(
+    session, "groups:a|transactions:one|entity:entity-a", "groups:a|transactions:one|entity:entity-a",
+  ), false);
+  assert.equal(matchesWealthReconciliationReceipt(
+    session, "opaque-server-random-receipt", "groups:a|transactions:two|entity:entity-a",
+  ), false);
+  assert.equal(matchesWealthReconciliationReceipt(
+    session, "opaque-server-random-receipt", "groups:a|transactions:one|entity:entity-b",
+  ), false);
 });

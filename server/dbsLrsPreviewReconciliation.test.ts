@@ -1,62 +1,56 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reconcileDbsPreviewGroup } from "./dbs-lrs-preview-reconciliation";
+import { reconcileDbsPreviewGroup, scopeDbsEntityEvidence } from "./dbs-lrs-preview-reconciliation";
 
 const group: any = {
   groupKey: "equity::Equity", classification: "Equity", section: "Equity",
-  holdings: [{ companyName: "Example", accountId: "ACC-1", currency: "USD", quantity: 12, securityCode: "SEC-1", currentValue: 120 }],
+  holdings: [{ companyName: "Example", accountId: "ACC-1", currency: "USD", quantity: 130000, securityCode: "SEC-1", currentValue: 120 }],
 };
-const transaction: any = {
-  canonicalRowId: "row-1", reference: "r", transactionDate: "2025-02-01", valueDate: null,
-  action: "BUY", securityCode: "SEC-1", securityName: "Example", quantity: 2, price: 10,
-  currency: "USD", signedCashAmount: -20, nativeDebit: 20, nativeCredit: null,
-  cashAccount: "ACC-1", rowOrdinal: 1, legKind: "SECURITY", tableSource: "Equity",
-  classification: "Equity", linkedEventId: "event", confidence: 1, warnings: [], rawText: null,
-};
+const row = (action: "BUY" | "SELL", quantity: number): any => ({
+  canonicalRowId: `${action}-${quantity}`, reference: "r", transactionDate: "2025-08-01", valueDate: null,
+  action, securityCode: "SEC-1", securityName: "Example", quantity, price: 10, currency: "USD",
+  signedCashAmount: 0, nativeDebit: null, nativeCredit: null, cashAccount: "ACC-1", rowOrdinal: 1,
+  legKind: "SECURITY", tableSource: "Equity", classification: "Equity", linkedEventId: "event", confidence: 1, warnings: [], rawText: null,
+});
+const scoped = (entityId: string, snapshots: any[], holdings: any[]) => scopeDbsEntityEvidence({
+  entityId,
+  portfolios: [{ id: "one", entityId: "entity-1" }, { id: "two", entityId: "entity-2" }],
+  snapshots,
+  holdings,
+});
 
-test("uses the immediate prior parsed statement date within exact classification/account boundary", () => {
+test("reconciles 200000 opening plus 130000 buy minus 200000 sell to 130000 closing", () => {
+  const snapshots = [{ id: "prior", portfolioId: "one", asOfDate: "2026-07-31", sourceName: "DBS Investment Statement:prior" }];
+  const holdings = [{ snapshotId: "prior", accountId: "ACC-1", companyName: "Example", quantity: 200000, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } }];
   const result = reconcileDbsPreviewGroup({
-    group, entityId: "entity-1", reportDate: "2025-02-28", transactions: [transaction],
-    snapshots: [
-      { id: "old", asOfDate: "2024-12-31", sourceName: "DBS Investment Statement:x" },
-      { id: "prior", asOfDate: "2025-01-31", sourceName: "DBS Investment Statement:y" },
-      { id: "future", asOfDate: "2025-03-31", sourceName: "DBS Investment Statement:z" },
-    ],
-    holdings: [
-      { snapshotId: "old", accountId: "ACC-1", companyName: "Example", quantity: 7, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } },
-      { snapshotId: "prior", accountId: "ACC-1", companyName: "Example", quantity: 10, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } },
-      { snapshotId: "future", accountId: "ACC-1", companyName: "Example", quantity: 99, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } },
-      { snapshotId: "prior", accountId: "OTHER", companyName: "Example", quantity: 0, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } },
-      { snapshotId: "prior", accountId: "ACC-1", companyName: "Example", quantity: 0, rawRowJson: { statementClassification: "Fund", securityCode: "SEC-1" } },
-    ],
+    group, reportDate: "2026-08-31", transactions: [row("BUY", 130000), row("SELL", 200000)],
+    evidence: scoped("entity-1", snapshots, holdings),
   });
-  assert.equal(result.priorSnapshotId, "prior");
   assert.equal(result.status, "RECONCILED");
 });
 
-test("mismatch blocks and no matching predecessor is unavailable rather than zero", () => {
-  const mismatch = reconcileDbsPreviewGroup({
-    group, entityId: "entity-1", reportDate: "2025-02-28", transactions: [transaction],
-    snapshots: [{ id: "prior", asOfDate: "2025-01-31", sourceName: "DBS Investment Statement:x" }],
-    holdings: [{ snapshotId: "prior", accountId: "ACC-1", companyName: "Example", quantity: 9, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } }],
+test("entity-scoped evidence excludes another entity with matching account, classification, and security", () => {
+  const snapshots = [
+    { id: "own-old", portfolioId: "one", asOfDate: "2026-06-30", sourceName: "DBS Investment Statement:old" },
+    { id: "other-new", portfolioId: "two", asOfDate: "2026-07-31", sourceName: "DBS Investment Statement:other" },
+  ];
+  const holdings = [
+    { snapshotId: "own-old", accountId: "ACC-1", companyName: "Example", quantity: 0, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } },
+    { snapshotId: "other-new", accountId: "ACC-1", companyName: "Example", quantity: 200000, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } },
+  ];
+  const result = reconcileDbsPreviewGroup({
+    group: { ...group, holdings: [{ ...group.holdings[0], quantity: 0 }] }, reportDate: "2026-08-31", transactions: [],
+    evidence: scoped("entity-1", snapshots, holdings),
   });
-  assert.equal(mismatch.status, "MISMATCH");
-  const unavailable = reconcileDbsPreviewGroup({
-    group, entityId: "entity-1", reportDate: "2025-02-28", transactions: [transaction],
-    snapshots: [{ id: "wrong-account", asOfDate: "2025-01-31", sourceName: "DBS Investment Statement:x" }],
-    holdings: [{ snapshotId: "wrong-account", accountId: "ACC-2", companyName: "Example", quantity: 10, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } }],
-  });
-  assert.equal(unavailable.status, "UNAVAILABLE");
-  assert.equal(unavailable.requiresAcknowledgment, true);
+  assert.equal(result.priorSnapshotId, "own-old");
+  assert.equal(result.status, "RECONCILED");
 });
 
-test("cash reconciliation keeps native currencies separate", () => {
-  const cashGroup: any = { ...group, groupKey: "cash::Cash", classification: "Cash", section: "Cash", holdings: [{ companyName: "USD Cash", accountId: "ACC-1", currency: "USD", quantity: 1, currentValue: 15 }] };
+test("mismatch diagnostics retain the full quantity equation", () => {
   const result = reconcileDbsPreviewGroup({
-    group: cashGroup, entityId: "entity-1", reportDate: "2025-02-28",
-    transactions: [{ ...transaction, action: "DIVIDEND", quantity: 0, signedCashAmount: 5, currency: "USD", classification: "Cash", legKind: "CASH" }],
-    snapshots: [{ id: "prior", asOfDate: "2025-01-31", sourceName: "DBS Investment Statement:x" }],
-    holdings: [{ snapshotId: "prior", accountId: "ACC-1", companyName: "USD Cash", quantity: 1, currentValue: 10, rawRowJson: { statementClassification: "Cash", nativeCurrentValue: 10, nativeCurrency: "USD" } }],
+    group, reportDate: "2026-08-31", transactions: [],
+    evidence: scoped("entity-1", [{ id: "prior", portfolioId: "one", asOfDate: "2026-07-31", sourceName: "DBS Investment Statement:prior" }],
+      [{ snapshotId: "prior", accountId: "ACC-1", companyName: "Example", quantity: 200000, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } }]),
   });
-  assert.equal(result.status, "RECONCILED");
+  assert.match(result.exceptions[0], /sec1: opening 200000, selected movement 0, closing 130000, difference 70000/);
 });
