@@ -56,3 +56,5 @@
 - [Security-master trust boundary](security-master-trust-boundary.md) — global stock identities come only from curated/admin-approved sources; tenant imports may link but never create or mutate them.
 - [Canonical data startup ownership](canonical-data-startup.md) — startup reads global security/PMS/PE directories; only the explicit locked bootstrap may insert missing canonical records.
 - [Destructive action menus](destructive-action-menus.md) — always hide delete actions inside a three-dot overflow menu; never show standalone trash buttons.
+- [Alternative investment XIRR timing](alternative-xirr-timing.md) — income/repayments enter XIRR only through the latest dated valuation; later payments wait for a newer statement.
+- [Withholding tax accounting](withholding-tax-accounting.md) — store gross income, tax withheld, and net cash together; XIRR uses net while tax statements report all three by currency.

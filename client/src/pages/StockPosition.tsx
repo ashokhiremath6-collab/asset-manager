@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
-import { ArrowLeft, Copy, Plus, Save, Search, X, } from "lucide-react";
+import { ArrowLeft, Copy, Download, Plus, Save, Search, X, } from "lucide-react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,13 +19,13 @@ import { isEditableStockHistoryRow, reconcileStockHistory } from "@shared/stock-
 type Holding = any;
 type Trade = any;
 type DraftAction = "BUY" | "SELL" | "SUBSCRIPTION" | "REDEMPTION" | "DIVIDEND" | "INTEREST" | "FEE" | "SPLIT";
-type Draft = { id: number; sourceId?: string; action: DraftAction; tradeDate: string; quantity: string; price: string; amount: string; notes: string };
+type Draft = { id: number; sourceId?: string; action: DraftAction; tradeDate: string; quantity: string; price: string; amount: string; withholdingTax: string; notes: string };
 let draftId = 1;
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const money = (value: unknown, currency = "INR") => new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", { style: "currency", currency, maximumFractionDigits: 2 }).format(Number(value || 0));
 const num = (value: unknown) => Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 4 });
 
-function newDraft(): Draft { return { id: draftId++, action: "BUY", tradeDate: today(), quantity: "", price: "", amount: "", notes: "" }; }
+function newDraft(): Draft { return { id: draftId++, action: "BUY", tradeDate: today(), quantity: "", price: "", amount: "", withholdingTax: "", notes: "" }; }
 
 export default function StockPosition() {
   const { portfolioId, snapshotId, holdingId } = useParams<{
@@ -72,13 +72,24 @@ export default function StockPosition() {
         tradeDate: trade.tradeDate?.slice(0, 10) || "",
         quantity: String(trade.quantity ?? ""),
         price: trade.price == null ? "" : String(trade.price),
-        amount: trade.amount == null ? "" : String(trade.amount),
+        amount: trade.grossAmount != null
+          ? String(trade.grossAmount)
+          : trade.amount == null ? "" : String(Number(trade.amount) + Number(trade.withholdingTax || 0)),
+        withholdingTax: trade.withholdingTax == null ? "" : String(trade.withholdingTax),
         notes: trade.notes || "",
       }));
     setDrafts(rows.length ? rows : [newDraft()]);
     setExpectedActiveIds(activeHistoryTrades.map(trade => trade.id));
   }, [activeHistoryVersion, tradesQuery.isSuccess, historyDirty]);
-  const errors = drafts.map((draft) => validateStockTradeDraft(draft, today()));
+  const errors = drafts.map((draft) => {
+    const rowErrors = validateStockTradeDraft(draft, today());
+    if (isLrs && (draft.action === "DIVIDEND" || draft.action === "INTEREST")) {
+      const gross = Number(draft.amount);
+      const tax = Number(draft.withholdingTax || 0);
+      if (!Number.isFinite(tax) || tax < 0 || tax >= gross) rowErrors.push("Withholding tax must be zero or less than the gross payment.");
+    }
+    return rowErrors;
+  });
   const confirmHistory = useMutation({
     mutationFn: () => {
       if (!holding || !portfolioId) throw new Error("This position is missing its portfolio identity.");
@@ -88,6 +99,9 @@ export default function StockPosition() {
         quantity: ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? 0 : Number(draft.quantity),
         price: ["DIVIDEND", "INTEREST", "FEE", "SPLIT"].includes(draft.action) ? null : Number(draft.price),
         amount: ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? Number(draft.amount) : undefined,
+        grossAmount: ["DIVIDEND", "INTEREST"].includes(draft.action) ? Number(draft.amount) : undefined,
+        withholdingTax: isLrs && ["DIVIDEND", "INTEREST"].includes(draft.action) ? Number(draft.withholdingTax || 0) : undefined,
+        taxJurisdiction: isLrs && Number(draft.withholdingTax || 0) > 0 ? "Singapore" : undefined,
         tradeDate: assetDateToIso(draft.tradeDate), notes: draft.notes.trim() || undefined,
       }));
       return api.confirmStockHistory(portfolioId, snapshotId, holdingId, expectedActiveIds, transactions);
@@ -116,6 +130,13 @@ export default function StockPosition() {
         <div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-semibold tracking-tight">{holding.companyName}</h1><Badge variant="outline" className="font-mono">{holding.ticker || "UNLISTED"}</Badge>{holding.livePriced && <Badge className="bg-emerald-800 hover:bg-emerald-800">Live price</Badge>}</div>
         <p className="mt-1 text-sm text-muted-foreground">{holding.entityName || "Unassigned entity"} <span className="px-1.5">/</span> {holding.portfolioName || "Direct Equity"} <span className="px-1.5">/</span> ISIN {holding.isin || "not recorded"}</p></div>
       <div className="flex items-center gap-2">
+        {isLrs && (
+          <Button variant="outline" size="sm" asChild>
+            <a href="/api/reports/withholding-tax?format=csv" data-testid="download-lrs-withholding-tax">
+              <Download className="mr-1.5 size-3.5" /> Withholding tax statement
+            </a>
+          </Button>
+        )}
         <Button variant="outline" size="sm" asChild>
           <Link href={`/research?company=${encodeURIComponent(holding.companyName)}${holding.ticker ? `&ticker=${encodeURIComponent(holding.ticker)}` : ""}&from=${encodeURIComponent(`/portfolio/stock/${portfolioId}/${snapshotId}/${holdingId}`)}`}>
             <Search className="mr-1.5 size-3.5" /> Open research
@@ -129,13 +150,14 @@ export default function StockPosition() {
     </section>
     <section className="rounded-lg border border-border bg-card shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete {isLrs ? "investment" : "share"} history</h2><p className="text-xs text-muted-foreground">Edit the full active history here. Nothing is recorded until the transactions reconcile and you confirm.</p></div><Button variant="outline" size="sm" onClick={() => { setDrafts((rows) => [...rows, newDraft()]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button></div>
-      <div className="overflow-x-auto"><div className="min-w-[1010px] p-4"><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1.4fr_76px] gap-3 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground"><span>Action</span><span>Date</span><span>Quantity</span><span>Price / payout</span><span>Total value</span><span>Memo</span><span /></div>
-      {drafts.map((draft, index) => <div key={draft.id} className={`mb-2 rounded-md border p-2 ${showErrors && errors[index].length ? "border-destructive/60 bg-destructive/5" : "border-border bg-background"}`}><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1.4fr_76px] items-center gap-3">
+      <div className="overflow-x-auto"><div className="min-w-[1160px] p-4"><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] gap-3 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground"><span>Action</span><span>Date</span><span>Quantity</span><span>Price / gross payout</span><span>Tax withheld</span><span>Net value</span><span>Memo</span><span /></div>
+      {drafts.map((draft, index) => <div key={draft.id} className={`mb-2 rounded-md border p-2 ${showErrors && errors[index].length ? "border-destructive/60 bg-destructive/5" : "border-border bg-background"}`}><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] items-center gap-3">
         <div className="flex flex-wrap rounded border p-0.5">{((isLrs ? ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE", "SPLIT"] : ["BUY", "SELL", "DIVIDEND"]) as DraftAction[]).map(action => <button key={action} onClick={() => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row, action} : row)); setHistoryDirty(true); }} className={`flex-1 rounded px-1.5 py-1 text-[9px] font-semibold ${draft.action === action ? action === "BUY" || action === "SUBSCRIPTION" ? "bg-emerald-800 text-white" : action === "SELL" || action === "REDEMPTION" || action === "FEE" ? "bg-destructive text-white" : "bg-sky-700 text-white" : "text-muted-foreground"}`}>{action}</button>)}</div>
         <Input type="date" value={draft.tradeDate} onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,tradeDate:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />
         {["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">No unit change</div> : <Input type="number" value={draft.quantity} onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,quantity:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />}
         {draft.action === "SPLIT" ? <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">Zero cash</div> : <Input type="number" value={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? draft.amount : draft.price} placeholder={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? "Cash amount" : "Price per unit"} onChange={(event) => { const field = ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? "amount" : "price"; setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,[field]:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />}
-        <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-right font-mono text-xs" data-private>{["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? Number(draft.amount) > 0 ? money(draft.amount, holding.currency) : "—" : draft.action === "SPLIT" ? "—" : Number(draft.quantity) > 0 && Number(draft.price) > 0 ? money(Number(draft.quantity) * Number(draft.price), holding.currency) : "—"}</div>
+        {isLrs && ["DIVIDEND", "INTEREST"].includes(draft.action) ? <Input type="number" min="0" value={draft.withholdingTax} placeholder="Singapore tax" onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,withholdingTax:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" data-testid={`input-stock-withholding-${index}`} /> : <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">—</div>}
+        <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-right font-mono text-xs" data-private>{["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? Number(draft.amount) > 0 ? money(Number(draft.amount) - (isLrs && ["DIVIDEND", "INTEREST"].includes(draft.action) ? Number(draft.withholdingTax || 0) : 0), holding.currency) : "—" : draft.action === "SPLIT" ? "—" : Number(draft.quantity) > 0 && Number(draft.price) > 0 ? money(Number(draft.quantity) * Number(draft.price), holding.currency) : "—"}</div>
         <Input value={draft.notes} placeholder="Broker note or rationale" onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,notes:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 text-xs" />
         <div className="flex gap-1"><Button variant="ghost" size="icon" title="Duplicate row" onClick={() => { setDrafts(rows => { const i=rows.indexOf(draft); return [...rows.slice(0,i+1), {...draft,id:draftId++,sourceId:undefined}, ...rows.slice(i+1)]; }); setHistoryDirty(true); }}><Copy className="size-3.5" /></Button><Button variant="ghost" size="icon" disabled={drafts.length === 1} title="Remove row" onClick={() => { setDrafts(rows => rows.filter(row => row.id !== draft.id)); setHistoryDirty(true); }}><X className="size-3.5" /></Button></div>
       </div>{showErrors && errors[index].map(error => <p key={error} className="mt-1 pl-[113px] text-xs text-destructive">{error}</p>)}</div>)}</div></div>
@@ -153,7 +175,7 @@ export default function StockPosition() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-sm">
             <thead className="bg-muted/30 text-left text-[10px] uppercase tracking-[.12em] text-muted-foreground">
-              <tr><th className="px-5 py-3">Date</th><th className="py-3">Action</th><th className="py-3 text-right">Quantity</th><th className="py-3 text-right">Price</th><th className="py-3 text-right">Amount</th><th className="py-3 text-right">Realized gain</th><th className="py-3">Audit status</th><th className="px-5 py-3" /></tr>
+              <tr><th className="px-5 py-3">Date</th><th className="py-3">Action</th><th className="py-3 text-right">Quantity</th><th className="py-3 text-right">Price</th><th className="py-3 text-right">Gross</th><th className="py-3 text-right">Tax withheld</th><th className="py-3 text-right">Net amount</th><th className="py-3 text-right">Realized gain</th><th className="py-3">Audit status</th><th className="px-5 py-3" /></tr>
             </thead>
             <tbody>{trades.map(trade => {
               const isReversal = !!trade.reversalOfTransactionId;
@@ -164,6 +186,8 @@ export default function StockPosition() {
                  <td><Badge variant="outline" className={trade.action === "BUY" ? "border-emerald-700/40 text-emerald-800" : trade.action === "DIVIDEND" ? "border-sky-700/40 text-sky-700" : "border-destructive/40 text-destructive"}>{trade.action}</Badge></td>
                  <td className="text-right font-mono text-xs" data-private>{trade.action === "DIVIDEND" ? "—" : num(trade.quantity)}</td>
                  <td className="text-right font-mono text-xs" data-private>{trade.action === "DIVIDEND" ? "—" : money(trade.price, trade.currency)}</td>
+                 <td className="text-right font-mono text-xs" data-private>{money(trade.grossAmount ?? trade.amount ?? Number(trade.quantity) * Number(trade.price), trade.currency)}</td>
+                 <td className="text-right font-mono text-xs" data-private>{Number(trade.withholdingTax || 0) > 0 ? money(trade.withholdingTax, trade.currency) : "—"}</td>
                  <td className="text-right font-mono text-xs" data-private>{money(trade.amount ?? Number(trade.quantity) * Number(trade.price), trade.currency)}</td>
                 <td className={`text-right font-mono text-xs ${Number(trade.realizedGain) >= 0 ? "text-emerald-700" : "text-destructive"}`} data-private>{trade.realizedGain == null ? "—" : money(trade.realizedGain, trade.currency)}</td>
                 <td>{isReversal ? <Badge variant="secondary">Reversal</Badge> : hasBeenReversed ? <Badge variant="secondary">Superseded</Badge> : isReplacement ? <Badge variant="secondary">Replacement</Badge> : trade.entryMode === "HISTORY_ONLY" ? <Badge className="bg-slate-700 hover:bg-slate-700">History only</Badge> : <Badge variant="outline">Balance applied</Badge>}</td>

@@ -193,12 +193,12 @@ export interface IStorage {
   updatePrivateInvestment(id: string, data: Partial<InsertPrivateInvestment>): Promise<PrivateInvestment | undefined>;
   deletePrivateInvestment(id: string): Promise<void>;
   deleteAllPrivateInvestments(tenantId: string): Promise<number>;
-  getPrivateEquityFunds(userId?: UserIdFilter, tenantId?: string): Promise<PrivateEquityFund[]>;
-  getPrivateEquityFund(id: string): Promise<PrivateEquityFund | undefined>;
+  getPrivateEquityFunds(userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<PrivateEquityFund[]>;
+  getPrivateEquityFund(id: string, tx?: DbClient): Promise<PrivateEquityFund | undefined>;
   getPrivateEquityFundsByEntity(entityId: string): Promise<PrivateEquityFund[]>;
-  createPrivateEquityFund(data: InsertPrivateEquityFund): Promise<PrivateEquityFund>;
-  updatePrivateEquityFund(id: string, data: Partial<InsertPrivateEquityFund>): Promise<PrivateEquityFund | undefined>;
-  deletePrivateEquityFund(id: string): Promise<void>;
+  createPrivateEquityFund(data: InsertPrivateEquityFund, tx?: DbClient): Promise<PrivateEquityFund>;
+  updatePrivateEquityFund(id: string, data: Partial<InsertPrivateEquityFund>, tx?: DbClient): Promise<PrivateEquityFund | undefined>;
+  deletePrivateEquityFund(id: string, tx?: DbClient): Promise<void>;
   deleteAllPrivateEquityFunds(tenantId: string): Promise<number>;
   getSimulationPortfolios(userId?: UserIdFilter, tenantId?: string): Promise<SimulationPortfolio[]>;
   getSimulationPortfolio(id: string): Promise<SimulationPortfolio | undefined>;
@@ -220,8 +220,9 @@ export interface IStorage {
   getPmsCashFlows(portfolioId: string, tx?: DbClient): Promise<PmsCashFlow[]>;
   getPmsCashFlow(id: string): Promise<PmsCashFlow | undefined>;
   createPmsCashFlow(data: InsertPmsCashFlow, tx?: DbClient): Promise<PmsCashFlow>;
-  updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined>;
-  deletePmsCashFlow(id: string): Promise<void>;
+  getPmsCashFlow(id: string, tx?: DbClient): Promise<PmsCashFlow | undefined>;
+  updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>, tx?: DbClient): Promise<PmsCashFlow | undefined>;
+  deletePmsCashFlow(id: string, tx?: DbClient): Promise<void>;
   getPmsIndustrySchemes(): Promise<PmsIndustryScheme[]>;
   createPmsIndustryScheme(data: InsertPmsIndustryScheme): Promise<PmsIndustryScheme>;
   updatePmsIndustryScheme(id: string, data: Partial<InsertPmsIndustryScheme>): Promise<PmsIndustryScheme | undefined>;
@@ -1176,29 +1177,29 @@ export class DatabaseStorage implements IStorage {
     return rows.length;
   }
   // ─── Private Equity Funds ─────────────────────────────
-  async getPrivateEquityFunds(userId?: UserIdFilter, tenantId?: string): Promise<PrivateEquityFund[]> {
-    if (tenantId) return db.select().from(privateEquityFunds).where(eq(privateEquityFunds.tenantId, tenantId)).orderBy(desc(privateEquityFunds.createdAt));
+  async getPrivateEquityFunds(userId?: UserIdFilter, tenantId?: string, tx: DbClient = db): Promise<PrivateEquityFund[]> {
+    if (tenantId) return tx.select().from(privateEquityFunds).where(eq(privateEquityFunds.tenantId, tenantId)).orderBy(desc(privateEquityFunds.createdAt));
     const w = userIdWhere(privateEquityFunds.userId, userId);
-    if (w) return db.select().from(privateEquityFunds).where(w).orderBy(desc(privateEquityFunds.createdAt));
-    return db.select().from(privateEquityFunds).orderBy(desc(privateEquityFunds.createdAt));
+    if (w) return tx.select().from(privateEquityFunds).where(w).orderBy(desc(privateEquityFunds.createdAt));
+    return tx.select().from(privateEquityFunds).orderBy(desc(privateEquityFunds.createdAt));
   }
-  async getPrivateEquityFund(id: string): Promise<PrivateEquityFund | undefined> {
-    const [fund] = await db.select().from(privateEquityFunds).where(eq(privateEquityFunds.id, id));
+  async getPrivateEquityFund(id: string, tx: DbClient = db): Promise<PrivateEquityFund | undefined> {
+    const [fund] = await tx.select().from(privateEquityFunds).where(eq(privateEquityFunds.id, id));
     return fund;
   }
   async getPrivateEquityFundsByEntity(entityId: string): Promise<PrivateEquityFund[]> {
     return db.select().from(privateEquityFunds).where(eq(privateEquityFunds.entityId, entityId)).orderBy(desc(privateEquityFunds.createdAt));
   }
-  async createPrivateEquityFund(data: InsertPrivateEquityFund): Promise<PrivateEquityFund> {
-    const [created] = await db.insert(privateEquityFunds).values(data).returning();
+  async createPrivateEquityFund(data: InsertPrivateEquityFund, tx: DbClient = db): Promise<PrivateEquityFund> {
+    const [created] = await tx.insert(privateEquityFunds).values(data).returning();
     return created;
   }
-  async updatePrivateEquityFund(id: string, data: Partial<InsertPrivateEquityFund>): Promise<PrivateEquityFund | undefined> {
-    const [updated] = await db.update(privateEquityFunds).set({ ...data, updatedAt: new Date() }).where(eq(privateEquityFunds.id, id)).returning();
+  async updatePrivateEquityFund(id: string, data: Partial<InsertPrivateEquityFund>, tx: DbClient = db): Promise<PrivateEquityFund | undefined> {
+    const [updated] = await tx.update(privateEquityFunds).set({ ...data, updatedAt: new Date() }).where(eq(privateEquityFunds.id, id)).returning();
     return updated;
   }
-  async deletePrivateEquityFund(id: string): Promise<void> {
-    await db.delete(privateEquityFunds).where(eq(privateEquityFunds.id, id));
+  async deletePrivateEquityFund(id: string, tx: DbClient = db): Promise<void> {
+    await tx.delete(privateEquityFunds).where(eq(privateEquityFunds.id, id));
   }
   async deleteAllPrivateEquityFunds(tenantId: string): Promise<number> {
     const rows = await db.delete(privateEquityFunds).where(eq(privateEquityFunds.tenantId, tenantId)).returning({ id: privateEquityFunds.id });
@@ -1279,20 +1280,20 @@ export class DatabaseStorage implements IStorage {
   async getPmsCashFlows(portfolioId: string, tx?: DbClient): Promise<PmsCashFlow[]> {
     return (tx ?? db).select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, portfolioId)).orderBy(desc(pmsCashFlows.date));
   }
-  async getPmsCashFlow(id: string): Promise<PmsCashFlow | undefined> {
-    const [row] = await db.select().from(pmsCashFlows).where(eq(pmsCashFlows.id, id));
+  async getPmsCashFlow(id: string, tx?: DbClient): Promise<PmsCashFlow | undefined> {
+    const [row] = await (tx ?? db).select().from(pmsCashFlows).where(eq(pmsCashFlows.id, id));
     return row;
   }
   async createPmsCashFlow(data: InsertPmsCashFlow, tx?: DbClient): Promise<PmsCashFlow> {
     const [row] = await (tx ?? db).insert(pmsCashFlows).values(data).returning();
     return row;
   }
-  async updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined> {
-    const [updated] = await db.update(pmsCashFlows).set(data).where(eq(pmsCashFlows.id, id)).returning();
+  async updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>, tx?: DbClient): Promise<PmsCashFlow | undefined> {
+    const [updated] = await (tx ?? db).update(pmsCashFlows).set(data).where(eq(pmsCashFlows.id, id)).returning();
     return updated;
   }
-  async deletePmsCashFlow(id: string): Promise<void> {
-    await db.delete(pmsCashFlows).where(eq(pmsCashFlows.id, id));
+  async deletePmsCashFlow(id: string, tx?: DbClient): Promise<void> {
+    await (tx ?? db).delete(pmsCashFlows).where(eq(pmsCashFlows.id, id));
   }
   // ─── PMS Industry Schemes ─────────────────────────────
   async getPmsIndustrySchemes(): Promise<PmsIndustryScheme[]> {

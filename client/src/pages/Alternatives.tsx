@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Plus, Layers, ArrowRight, Search, ChevronUp, ChevronDown, Pencil,
-  Loader2, Upload, FileSpreadsheet, List, LayoutGrid,
+  Loader2, Upload, FileSpreadsheet, List, LayoutGrid, Download, ReceiptText,
 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { calculateBlendedPmsXirr } from "@shared/pms-xirr";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface AltItem {
@@ -40,6 +41,8 @@ interface AltItem {
   asOfDate: string | null;
   irr: number | null;
   purchaseDate: string | null;
+  statedIrr: number | null;
+  paymentCount: number;
 }
 
 type SortKey = "name" | "entityName" | "category" | "manager" | "latestValue" | "irr" | "asOfDate";
@@ -167,6 +170,7 @@ export default function Alternatives() {
   // Summary stats
   const globalBase = (altList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
   const totalValue = globalBase.reduce((s, p) => s + p.latestValue, 0);
+  const blendedXirr = calculateBlendedPmsXirr(globalBase);
 
   // Unique entities for filter pills
   const entityOptions = useMemo(() => {
@@ -275,6 +279,7 @@ export default function Alternatives() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+        <WithholdingTaxStatement />
         <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleWrFile} data-testid="input-import-alternatives-excel" />
         <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-alternatives">
           {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import from Wealth Register</>}
@@ -385,7 +390,7 @@ export default function Alternatives() {
 
       {/* Summary stats */}
       {!isLoading && (altList?.length ?? 0) > 0 && (
-        <div className="grid grid-cols-3 gap-4" data-testid="alternatives-summary-banner">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-testid="alternatives-summary-banner">
           <Card className="border-border/60">
             <CardContent className="px-5 py-4">
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Value</p>
@@ -393,6 +398,27 @@ export default function Alternatives() {
                 <AmountWithTooltip value={totalValue} display={fmtValue(totalValue)} />
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">Across {altList?.length} investments</p>
+            </CardContent>
+          </Card>
+          <Card className="border-border/60">
+            <CardContent className="px-5 py-4">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Blended XIRR</p>
+              <p
+                className={cn(
+                  "text-2xl font-bold font-mono tracking-tight mt-1.5",
+                  blendedXirr.xirr == null
+                    ? "text-muted-foreground"
+                    : blendedXirr.xirr >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-red-600 dark:text-red-400",
+                )}
+                data-testid="text-alternatives-blended-xirr"
+              >
+                {blendedXirr.xirr == null ? "Unavailable" : `${blendedXirr.xirr.toFixed(2)}%`}
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Current-value weighted across {blendedXirr.includedPortfolios} of {globalBase.length} investments
+              </p>
             </CardContent>
           </Card>
           <Card className="border-border/60">
@@ -538,9 +564,7 @@ export default function Alternatives() {
                 currency: alt.currency,
                 entityName: alt.entityName || null,
                 detailActions: [
-                  ...(alt.category?.toLowerCase() === "invits"
-                    ? [{ label: "Record income", onClick: () => setIncomeAlt(alt) }]
-                    : []),
+                  { label: "Record payment", onClick: () => setIncomeAlt(alt) },
                   { label: "Open fund page", onClick: () => { window.location.href = `/pms/${alt.id}`; } },
                 ],
               }))}
@@ -628,18 +652,16 @@ export default function Alternatives() {
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
                            <span className="text-[11px] text-muted-foreground">Constituent source required</span>
-                          {alt.category?.toLowerCase() === "invits" && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-7 gap-1 px-2 text-xs"
-                              onClick={() => setIncomeAlt(alt)}
-                              data-testid={`button-record-income-alternative-${alt.id}`}
-                            >
-                              <Plus className="size-3" /> Income
-                            </Button>
-                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 gap-1 px-2 text-xs"
+                            onClick={() => setIncomeAlt(alt)}
+                            data-testid={`button-record-income-alternative-${alt.id}`}
+                          >
+                            <Plus className="size-3" /> Payment
+                          </Button>
                           <button
                             onClick={e => { e.stopPropagation(); setStatementAlt(alt); }}
                             className="p-1.5 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors"
@@ -812,36 +834,178 @@ export default function Alternatives() {
   );
 }
 
+type WithholdingTaxRow = {
+  id: string;
+  financialYear: string;
+  paymentDate: string;
+  entityName: string | null;
+  investmentName: string;
+  paymentType: string;
+  currency: string;
+  grossIncome: number;
+  withholdingTax: number;
+  netCashReceived: number;
+  withholdingRatePct: number | null;
+  taxJurisdiction: string;
+};
+
+function WithholdingTaxStatement() {
+  const [open, setOpen] = useState(false);
+  const [financialYear, setFinancialYear] = useState("all");
+  const { data, isLoading, isError, refetch } = useQuery<{ rows: WithholdingTaxRow[]; totalsByCurrency: any[] }>({
+    queryKey: ["/api/reports/withholding-tax"],
+    queryFn: async () => {
+      const response = await fetch("/api/reports/withholding-tax");
+      if (!response.ok) throw new Error("Could not load withholding-tax statement");
+      return response.json();
+    },
+    enabled: open,
+  });
+  const rows = data?.rows || [];
+  const financialYears = Array.from(new Set(rows.map((row) => row.financialYear))).sort().reverse();
+  const visibleRows = financialYear === "all" ? rows : rows.filter((row) => row.financialYear === financialYear);
+  const totals = Array.from(visibleRows.reduce((map, row) => {
+    const item = map.get(row.currency) || { currency: row.currency, gross: 0, tax: 0, net: 0 };
+    item.gross += row.grossIncome;
+    item.tax += row.withholdingTax;
+    item.net += row.netCashReceived;
+    map.set(row.currency, item);
+    return map;
+  }, new Map<string, { currency: string; gross: number; tax: number; net: number }>()).values());
+  const downloadUrl = `/api/reports/withholding-tax?format=csv${financialYear === "all" ? "" : `&financialYear=${encodeURIComponent(financialYear)}`}`;
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline" data-testid="button-withholding-tax-statement">
+          <ReceiptText className="mr-2 size-4" /> Withholding Tax
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[88vh] max-w-5xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Withholding Tax Statement</DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="w-48 space-y-1">
+            <Label>Financial year</Label>
+            <Select value={financialYear} onValueChange={setFinancialYear}>
+              <SelectTrigger data-testid="select-withholding-tax-fy"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All financial years</SelectItem>
+                {financialYears.map((fy) => <SelectItem key={fy} value={fy}>{fy}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <Button variant="outline" asChild disabled={visibleRows.length === 0}>
+            <a href={downloadUrl} data-testid="download-withholding-tax-csv"><Download className="mr-2 size-4" /> Download CSV</a>
+          </Button>
+        </div>
+        {isLoading ? (
+          <p className="py-10 text-center text-sm text-muted-foreground">Loading statement…</p>
+        ) : isError ? (
+          <div className="py-10 text-center">
+            <p className="font-medium">Statement could not be loaded</p>
+            <Button variant="outline" className="mt-3" onClick={() => refetch()}>Try again</Button>
+          </div>
+        ) : visibleRows.length === 0 ? (
+          <div className="py-10 text-center">
+            <ReceiptText className="mx-auto mb-3 size-9 text-muted-foreground" />
+            <p className="font-medium">No withholding tax recorded</p>
+            <p className="mt-1 text-sm text-muted-foreground">Add tax withheld when recording an interest or dividend payment.</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {totals.map((total) => (
+                <Card key={total.currency}>
+                  <CardContent className="p-4">
+                    <p className="text-xs font-medium text-muted-foreground">{total.currency}</p>
+                    <p className="mt-1 text-lg font-bold font-mono" data-private>Tax {total.tax.toLocaleString("en-IN")}</p>
+                    <p className="text-xs text-muted-foreground" data-private>
+                      Gross {total.gross.toLocaleString("en-IN")} · Net {total.net.toLocaleString("en-IN")}
+                    </p>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+            <div className="overflow-x-auto rounded-md border">
+              <table className="w-full min-w-[850px] text-sm">
+                <thead className="bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 text-left">Date</th>
+                    <th className="px-3 py-2 text-left">Entity / Investment</th>
+                    <th className="px-3 py-2 text-left">Type</th>
+                    <th className="px-3 py-2 text-right">Gross</th>
+                    <th className="px-3 py-2 text-right">Tax withheld</th>
+                    <th className="px-3 py-2 text-right">Net received</th>
+                    <th className="px-3 py-2 text-right">Rate</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {visibleRows.map((row) => (
+                    <tr key={row.id}>
+                      <td className="px-3 py-2 whitespace-nowrap">{formatAssetDate(row.paymentDate)}</td>
+                      <td className="px-3 py-2"><p className="font-medium">{row.investmentName}</p><p className="text-xs text-muted-foreground">{row.entityName || "Unassigned"} · {row.financialYear}</p></td>
+                      <td className="px-3 py-2">{row.paymentType === "INTEREST" ? "Interest" : "Dividend"}<p className="text-xs text-muted-foreground">{row.taxJurisdiction}</p></td>
+                      <td className="px-3 py-2 text-right font-mono" data-private>{row.currency} {row.grossIncome.toLocaleString("en-IN")}</td>
+                      <td className="px-3 py-2 text-right font-mono" data-private>{row.currency} {row.withholdingTax.toLocaleString("en-IN")}</td>
+                      <td className="px-3 py-2 text-right font-mono" data-private>{row.currency} {row.netCashReceived.toLocaleString("en-IN")}</td>
+                      <td className="px-3 py-2 text-right font-mono">{row.withholdingRatePct?.toFixed(2)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function IncomeDistributionDialog({ alt, onClose }: { alt: AltItem | null; onClose: () => void }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [form, setForm] = useState({
     date: new Date().toISOString().split("T")[0],
     amount: "",
+    withholdingTax: "",
+    type: "INTEREST",
     description: "",
   });
+  const { data: flows = [], isLoading: flowsLoading } = useQuery<any[]>({
+    queryKey: ["pms-cash-flows", alt?.id],
+    queryFn: () => api.getPmsCashFlows(alt!.id),
+    enabled: !!alt,
+  });
+  const payments = flows
+    .filter((flow) => ["INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT"].includes(flow.type))
+    .sort((a, b) => b.date.localeCompare(a.date));
 
   const resetAndClose = () => {
-    setForm({ date: new Date().toISOString().split("T")[0], amount: "", description: "" });
+    setForm({ date: new Date().toISOString().split("T")[0], amount: "", withholdingTax: "", type: "INTEREST", description: "" });
     onClose();
   };
 
   const mutation = useMutation({
     mutationFn: () => api.createPmsCashFlow(alt!.id, {
       date: assetDateToIso(form.date)!,
-      amount: Number(form.amount),
-      type: "DISTRIBUTION",
+      grossAmount: Number(form.amount),
+      withholdingTax: form.type === "INTEREST" || form.type === "DIVIDEND" ? Number(form.withholdingTax || 0) : 0,
+      taxJurisdiction: form.withholdingTax ? "Singapore" : null,
+      type: form.type,
       financialYear: null,
       description: form.description.trim() || null,
     }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", alt?.id] });
       queryClient.invalidateQueries({ queryKey: ["pms-real-irr", alt?.id] });
-      toast({ title: "Income recorded", description: `${alt?.name} income was added to its cash-flow history.` });
+      queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
+      toast({ title: "Payment recorded", description: `${alt?.name} payment was added to its XIRR cash-flow history.` });
       resetAndClose();
     },
     onError: (err: any) => toast({
-      title: "Could not record income",
+      title: "Could not record payment",
       description: err.message || "Please check the details and try again.",
       variant: "destructive",
     }),
@@ -855,18 +1019,34 @@ function IncomeDistributionDialog({ alt, onClose }: { alt: AltItem | null; onClo
   const canSave = !!assetDateToIso(form.date)
     && Number.isFinite(Number(form.amount))
     && Number(form.amount) > 0
+    && Number.isFinite(Number(form.withholdingTax || 0))
+    && Number(form.withholdingTax || 0) >= 0
+    && Number(form.withholdingTax || 0) < Number(form.amount)
     && !mutation.isPending;
+  const supportsWithholding = form.type === "INTEREST" || form.type === "DIVIDEND";
+  const netReceived = Number(form.amount || 0) - (supportsWithholding ? Number(form.withholdingTax || 0) : 0);
 
   return (
     <Dialog open={!!alt} onOpenChange={(open) => { if (!open) resetAndClose(); }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Record Income — {alt?.name}</DialogTitle>
+          <DialogTitle>Record Payment — {alt?.name}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Record an InvIT distribution, dividend, or other income receipt. It will appear in this investment's cash-flow history.
+            Record interest, dividends, or a repayment of invested principal. The dated payment will be included in this investment's XIRR.
           </p>
+          <div className="space-y-1">
+            <Label>Payment type</Label>
+            <Select value={form.type} onValueChange={(type) => setForm({ ...form, type })}>
+              <SelectTrigger data-testid="select-alternative-payment-type"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="INTEREST">Interest payment</SelectItem>
+                <SelectItem value="DIVIDEND">Dividend payment</SelectItem>
+                <SelectItem value="PRINCIPAL_REPAYMENT">Principal repayment</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="invit-income-date">Date</Label>
@@ -880,7 +1060,7 @@ function IncomeDistributionDialog({ alt, onClose }: { alt: AltItem | null; onClo
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="invit-income-amount">Amount ({sym})</Label>
+              <Label htmlFor="invit-income-amount">{supportsWithholding ? "Gross amount" : "Amount"} ({sym})</Label>
               <Input
                 id="invit-income-amount"
                 type="number"
@@ -892,11 +1072,31 @@ function IncomeDistributionDialog({ alt, onClose }: { alt: AltItem | null; onClo
               />
             </div>
           </div>
+          {supportsWithholding && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="alternative-withholding-tax">Singapore withholding tax ({sym})</Label>
+                <Input
+                  id="alternative-withholding-tax"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={form.withholdingTax}
+                  onChange={(e) => setForm({ ...form, withholdingTax: e.target.value })}
+                  data-testid="input-alternative-withholding-tax"
+                />
+              </div>
+              <div className="rounded-md border bg-muted/20 p-3">
+                <p className="text-xs text-muted-foreground">Net cash received</p>
+                <p className="mt-1 font-mono font-semibold" data-private>{sym}{Math.max(netReceived, 0).toLocaleString("en-IN")}</p>
+              </div>
+            </div>
+          )}
           <div className="space-y-1">
             <Label htmlFor="invit-income-description">Description (optional)</Label>
             <Input
               id="invit-income-description"
-              placeholder="e.g. Q2 distribution"
+              placeholder="e.g. Q2 interest or partial principal repayment"
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
               data-testid="input-invit-income-description"
@@ -908,8 +1108,35 @@ function IncomeDistributionDialog({ alt, onClose }: { alt: AltItem | null; onClo
             onClick={() => mutation.mutate()}
             data-testid="button-save-invit-income"
           >
-            {mutation.isPending ? "Saving…" : "Save Income"}
+            {mutation.isPending ? "Saving…" : "Save Payment"}
           </Button>
+          <div className="border-t pt-4">
+            <p className="mb-2 text-sm font-medium">Recorded payments</p>
+            {flowsLoading ? (
+              <p className="text-xs text-muted-foreground">Loading payments…</p>
+            ) : payments.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No interest, dividend, or principal payments recorded yet.</p>
+            ) : (
+              <div className="max-h-40 space-y-2 overflow-y-auto">
+                {payments.map((payment) => (
+                  <div key={payment.id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-medium">
+                        {payment.type === "INTEREST" ? "Interest" : payment.type === "DIVIDEND" ? "Dividend" : "Principal repayment"}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">{formatAssetDate(payment.date)}{payment.description ? ` · ${payment.description}` : ""}</p>
+                      {Number(payment.withholdingTax || 0) > 0 && (
+                        <p className="text-xs text-muted-foreground">
+                          Gross {sym}{Number(payment.grossAmount).toLocaleString("en-IN")} · tax {sym}{Number(payment.withholdingTax).toLocaleString("en-IN")} · net {sym}{Number(payment.amount).toLocaleString("en-IN")}
+                        </p>
+                      )}
+                    </div>
+                    <span className="shrink-0 font-mono font-medium" data-private>{sym}{Number(payment.amount).toLocaleString("en-IN")}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

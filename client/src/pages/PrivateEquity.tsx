@@ -21,6 +21,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { useToast } from "@/hooks/use-toast";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { calculateBlendedPmsXirr } from "@shared/pms-xirr";
 import {
   Plus, Pencil, TrendingUp,
   IndianRupee, ChevronDown, ChevronRight, CircleDollarSign,
@@ -298,23 +299,36 @@ export default function PrivateEquity() {
   // When the master entity filter is active, derive summary numbers from the
   // filtered fund list so cards match the visible rows.
   const globallyFilteredFunds = (allFunds || []).filter((f: any) => globalEntityFilter.matchesId(f.entityId));
-  const derivedSummary = (() => {
-    const committed = globallyFilteredFunds.reduce((s: number, f: any) => s + (f.committedCapital || 0), 0);
-    const called = globallyFilteredFunds.reduce((s: number, f: any) => s + (f.calledCapital || 0), 0);
-    const nav = globallyFilteredFunds.reduce((s: number, f: any) => s + (f.nav || 0), 0);
-    const distributed = globallyFilteredFunds.reduce((s: number, f: any) => s + (f.distributions || 0), 0);
-    return {
-      totalFunds: globallyFilteredFunds.length,
-      totalCommitted: committed,
-      totalCalled: called,
-      totalNav: nav,
-      totalDistributed: distributed,
-      uncalledCapital: Math.max(committed - called, 0),
-      overallTvpi: called > 0 ? (nav + distributed) / called : 0,
-      overallDpi: called > 0 ? distributed / called : 0,
-    } as any;
-  })();
-  const displaySummary = globalEntityFilter.isActive ? derivedSummary : summary;
+  const currencySummaries = Array.from(globallyFilteredFunds.reduce((map: Map<string, any>, fund: any) => {
+    const currency = /^[A-Z]{3}$/.test(String(fund.currency || "").toUpperCase())
+      ? String(fund.currency).toUpperCase()
+      : "INR";
+    const totals = map.get(currency) || {
+      currency, totalFunds: 0, totalCommitted: 0, totalCalled: 0, totalNav: 0, totalDistributed: 0, funds: [],
+    };
+    totals.totalFunds += 1;
+    totals.totalCommitted += fund.committedCapital || 0;
+    totals.totalCalled += fund.calledCapital || 0;
+    totals.totalNav += fund.status === "Active" ? fund.nav || 0 : 0;
+    totals.totalDistributed += fund.distributions || 0;
+    totals.funds.push(fund);
+    map.set(currency, totals);
+    return map;
+  }, new Map<string, any>()).values()).map((totals: any) => ({
+    ...totals,
+    uncalledCapital: Math.max(totals.totalCommitted - totals.totalCalled, 0),
+    overallTvpi: totals.totalCalled > 0 ? (totals.totalNav + totals.totalDistributed) / totals.totalCalled : null,
+    overallDpi: totals.totalCalled > 0 ? totals.totalDistributed / totals.totalCalled : null,
+    blendedXirr: calculateBlendedPmsXirr(
+      totals.funds.map((fund: any) => ({ latestValue: fund.nav, irr: fund.irr })),
+    ),
+  }));
+  const displaySummary = currencySummaries.length === 1
+    ? currencySummaries[0]
+    : { totalFunds: globallyFilteredFunds.length };
+  const blendedXirr = currencySummaries.length === 1
+    ? currencySummaries[0].blendedXirr
+    : { xirr: null, includedPortfolios: 0 };
 
   const calledPct = displaySummary?.totalCommitted > 0
     ? ((displaySummary.totalCalled / displaySummary.totalCommitted) * 100)
@@ -656,7 +670,25 @@ export default function PrivateEquity() {
       </Dialog>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4" data-private>
+      {currencySummaries.length > 1 && (
+        <Card>
+          <CardContent className="p-4">
+            <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Totals by currency</p>
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-private>
+              {currencySummaries.map((totals: any) => (
+                <div key={totals.currency} className="rounded-md border p-3">
+                  <p className="font-semibold">{totals.currency}</p>
+                  <p className="mt-1 text-sm">Committed: {fmtCurrency(totals.totalCommitted, totals.currency)}</p>
+                  <p className="text-sm">NAV: {fmtCurrency(totals.totalNav, totals.currency)}</p>
+                  <p className="text-sm">Uncalled: {fmtCurrency(totals.uncalledCapital, totals.currency)}</p>
+                  <p className="text-sm">Blended XIRR: {totals.blendedXirr.xirr == null ? "Unavailable" : `${totals.blendedXirr.xirr.toFixed(2)}%`}</p>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4" data-private>
         <Card className="border-border/60">
           <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
@@ -671,6 +703,35 @@ export default function PrivateEquity() {
               </div>
               <div className="size-9 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0 ml-3">
                 <Briefcase className="size-4 text-primary" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
+            <div className="flex items-center justify-between">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Blended XIRR</p>
+                <p
+                  className={`text-2xl font-bold font-mono tracking-tight mt-1.5 ${
+                    blendedXirr.xirr == null
+                      ? "text-muted-foreground"
+                      : blendedXirr.xirr >= 0
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-red-600 dark:text-red-400"
+                  }`}
+                  data-testid="text-pe-blended-xirr"
+                >
+                  {currencySummaries.length > 1 ? "By currency" : blendedXirr.xirr == null ? "Unavailable" : `${blendedXirr.xirr.toFixed(2)}%`}
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {currencySummaries.length > 1
+                    ? "Currencies are never combined"
+                    : `NAV-weighted across ${blendedXirr.includedPortfolios} of ${globallyFilteredFunds.length} funds`}
+                </p>
+              </div>
+              <div className="size-9 rounded-lg bg-emerald-500/10 flex items-center justify-center flex-shrink-0 ml-3">
+                <TrendingUp className="size-4 text-emerald-600" />
               </div>
             </div>
           </CardContent>
@@ -781,7 +842,7 @@ export default function PrivateEquity() {
               testIdPrefix="pe"
               rows={filteredFunds.map((fund: any): ChevronRow => {
                 const entity = entities?.find((e: any) => e.id === fund.entityId);
-                const purchase = fund.calledCapital;
+                const purchase = fund.calledCapital ?? fund.committedCapital;
                 const current = fund.nav;
                 const gv = current != null && purchase != null ? current - purchase : null;
                 const gp = purchase != null && purchase !== 0 && current != null
@@ -805,12 +866,14 @@ export default function PrivateEquity() {
                   gainPct: gp,
                   currency: fund.currency || "INR",
                   entityName: entity ? entity.name : null,
-                  detailActions: [],
+                  detailActions: [
+                    { label: "Edit investment", onClick: () => openEdit(fund) },
+                  ],
                 };
               })}
               purchaseDateEndpoint={(id) => `/api/private-equity/${id}`}
                       editEndpoint={(id) => `/api/private-equity/${id}`}
-                      editMethod="POST"
+                      editMethod="PATCH"
                       correctionFamily="private_equity"
                       editNotice="This imported fund is corrected through an immutable audit overlay. The source record remains unchanged and commitments, NAV, and return totals may refresh."
               editFields={[{ key: "name", apiKey: "fundName", label: "Fund Name" }, { key: "irr", apiKey: "irr" }]}
@@ -830,8 +893,16 @@ export default function PrivateEquity() {
           const entity = entities?.find((e: any) => e.id === entityKey);
           const entityLabel = entity ? entityShortName(entity.name) : "Unassigned";
           const isExpanded = expandedEntities.has("all") || expandedEntities.has(entityKey);
-          const entityCommitted = funds.reduce((s: number, f: any) => s + (f.committedCapital || 0), 0);
-          const entityNav = funds.reduce((s: number, f: any) => s + (f.nav || 0), 0);
+          const entityCurrencyTotals = Array.from(funds.reduce((map: Map<string, any>, fund: any) => {
+            const currency = /^[A-Z]{3}$/.test(String(fund.currency || "").toUpperCase())
+              ? String(fund.currency).toUpperCase()
+              : "INR";
+            const totals = map.get(currency) || { currency, committed: 0, nav: 0 };
+            totals.committed += fund.committedCapital || 0;
+            totals.nav += fund.nav || 0;
+            map.set(currency, totals);
+            return map;
+          }, new Map<string, any>()).values());
 
           return (
             <Card key={entityKey} data-testid={`card-pe-entity-${entityKey}`}>
@@ -843,8 +914,11 @@ export default function PrivateEquity() {
                 <span className="font-semibold text-sm">{entityLabel}</span>
                 <Badge variant="outline" className="text-[10px]">{funds.length}</Badge>
                 <div className="ml-auto flex items-center gap-6 text-xs text-muted-foreground" data-private>
-                  <span>Committed: <span className="font-mono font-medium text-foreground"><AmountWithTooltip value={entityCommitted} currency={funds[0]?.currency} display={fmtCurrency(entityCommitted, funds[0]?.currency)} /></span></span>
-                  <span>NAV: <span className="font-mono font-medium text-foreground"><AmountWithTooltip value={entityNav} currency={funds[0]?.currency} display={fmtCurrency(entityNav, funds[0]?.currency)} /></span></span>
+                  {entityCurrencyTotals.map((totals: any) => (
+                    <span key={totals.currency}>
+                      {totals.currency}: <span className="font-mono font-medium text-foreground">{fmtCurrency(totals.committed, totals.currency)} committed · {fmtCurrency(totals.nav, totals.currency)} NAV</span>
+                    </span>
+                  ))}
                 </div>
               </div>
               {isExpanded && (
@@ -921,9 +995,15 @@ export default function PrivateEquity() {
                             </Badge>
                           </TableCell>
                           <TableCell className="text-right pr-6">
-                            <div className="flex items-center justify-end gap-1">
-                              <span className="text-[11px] text-muted-foreground">Use source correction</span>
-                            </div>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 gap-1 px-2 text-xs"
+                              onClick={() => openEdit(fund)}
+                              data-testid={`button-edit-pe-${fund.id}`}
+                            >
+                              <Pencil className="size-3" /> Edit
+                            </Button>
                           </TableCell>
                         </TableRow>
                       ))}

@@ -749,6 +749,9 @@ export const pmsCashFlows = pgTable("pms_cash_flows", {
   portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
   date: text("date").notNull(),
   amount: real("amount").notNull(),
+  grossAmount: real("gross_amount"),
+  withholdingTax: real("withholding_tax"),
+  taxJurisdiction: text("tax_jurisdiction"),
   type: text("type").notNull(),
   financialYear: text("financial_year"),
   description: text("description"),
@@ -772,11 +775,13 @@ export const pmsCashFlows = pgTable("pms_cash_flows", {
     .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.evidenceIdentity} IS NOT NULL`),
   check("pms_flows_date_check", sql`${t.date} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
   check("pms_flows_amount_check", sql`${t.amount} > 0`),
+  check("pms_flows_gross_amount_check", sql`${t.grossAmount} IS NULL OR ${t.grossAmount} > 0`),
+  check("pms_flows_withholding_tax_check", sql`${t.withholdingTax} IS NULL OR ${t.withholdingTax} >= 0`),
   check("pms_flows_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
   check("pms_flows_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
   check("pms_flows_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
   check("pms_flows_source_check", sql`${t.sourceType} IN ('MANUAL','STATEMENT','IMPORT')`),
-  check("pms_flows_type_check", sql`${t.type} IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT','INVESTMENT','DISTRIBUTION')`),
+  check("pms_flows_type_check", sql`${t.type} IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT','INVESTMENT','DISTRIBUTION','INTEREST','DIVIDEND','PRINCIPAL_REPAYMENT')`),
 ]);
 
 export const insertPmsCashFlowSchema = createInsertSchema(pmsCashFlows).omit({ id: true, createdAt: true });
@@ -1625,6 +1630,9 @@ export const tradeTransactions = pgTable("trade_transactions", {
   quantity: real("quantity").notNull(),
   price: real("price"),
   amount: real("amount"), // quantity × price when price known
+  grossAmount: real("gross_amount"),
+  withholdingTax: real("withholding_tax"),
+  taxJurisdiction: text("tax_jurisdiction"),
   charges: real("charges"),
   avgCostAtSale: real("avg_cost_at_sale"), // SELL only
   realizedGain: real("realized_gain"), // SELL only: (price − avgCostAtSale) × quantity

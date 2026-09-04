@@ -624,6 +624,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2" data-private>
                 {(directHistory.currencies || []).map((currencyReport: any) => {
                   const xirr = currencyReport.consolidated?.xirrPct;
+                  const unavailablePositions = (currencyReport.securities || []).filter(
+                    (security: any) => security.xirrPct == null,
+                  ).length;
+                  const firstReconciliationWarning = currencyReport.consolidated?.reconciliation?.warnings?.[0];
                   return (
                     <div key={currencyReport.currency} className="text-right">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -637,6 +641,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       >
                         {xirr == null ? "Unavailable" : fmtPct(xirr)}
                       </p>
+                      {xirr == null && unavailablePositions > 0 && (
+                        <p className="mt-1 max-w-64 text-xs text-muted-foreground">
+                          {unavailablePositions} position{unavailablePositions === 1 ? "" : "s"} need complete reconciled trade history
+                          {firstReconciliationWarning ? ` · ${firstReconciliationWarning}` : ""}
+                        </p>
+                      )}
                     </div>
                   );
                 })}

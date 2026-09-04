@@ -2917,6 +2917,7 @@ export async function registerRoutes(
       for (const e of allEntities) entityMap[e.id] = e.name;
 
       const altPortfolios = allPortfolios.filter((p: any) => p.type === "ALTERNATIVES");
+      const { calculateAlternativeXirrPct } = await import("./alternative-xirr");
       const results = await Promise.all(altPortfolios.map(async (alt: any) => {
         const snaps = await storage.getSnapshotsByPortfolio(alt.id);
         const sortedSnaps = [...snaps].sort((a: any, b: any) => {
@@ -2931,6 +2932,8 @@ export async function registerRoutes(
         let holdingsCount = 0;
         let asOfDate: string | null = null;
         let irr: number | null = null;
+        let statedIrr: number | null = null;
+        let paymentCount = 0;
         if (latest) {
           latestValue = latest.totalValue || 0;
           const holdings = await storage.getHoldingsBySnapshot(latest.id);
@@ -2941,7 +2944,27 @@ export async function registerRoutes(
             const cv = typeof h.currentValue === "number" ? h.currentValue : 0;
             if (typeof h.irr === "number" && cv > 0) { irrA += h.irr * cv; irrW += cv; }
           }
-          irr = irrW > 0 ? irrA / irrW : (latest.rSI ?? null);
+          statedIrr = irrW > 0 ? irrA / irrW : (latest.rSI ?? null);
+
+          const flows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+            storage.getPmsCashFlows(alt.id, tx));
+          const initialAmount = holdings.reduce((sum: number, holding: any) =>
+            sum + (typeof holding.purchaseValue === "number"
+              ? holding.purchaseValue
+              : typeof holding.avgCost === "number" && typeof holding.quantity === "number"
+                ? holding.avgCost * holding.quantity
+                : 0), 0);
+          const calculated = calculateAlternativeXirrPct({
+            flows,
+            fallbackInvestment: {
+              amount: initialAmount,
+              date: alt.purchaseDate || holdings.find((holding: any) => holding.purchaseDate)?.purchaseDate || null,
+            },
+            currentValue: latestValue,
+            currentValueDate: latest.asOfDate || null,
+          });
+          paymentCount = calculated.paymentCount;
+          irr = calculated.xirrPct ?? statedIrr;
         }
         return {
           id: alt.id,
@@ -2957,6 +2980,9 @@ export async function registerRoutes(
           latestValue,
           holdingsCount,
           asOfDate,
+          irr,
+          statedIrr,
+          paymentCount,
         };
       }));
       res.json(results);
@@ -3250,7 +3276,11 @@ export async function registerRoutes(
       if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
-      const latestSnapshot = snaps[0] || null;
+      const latestSnapshot = [...snaps].sort((a: any, b: any) => {
+        const byDate = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
+        if (byDate !== 0) return byDate;
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+      })[0] || null;
       let holdings: any[] = [];
       let totalValue = 0;
       let entityBreakdown: Record<string, number> = {};
@@ -6439,7 +6469,8 @@ export async function registerRoutes(
     const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     const normalized: Array<{
       sourceId: string | null; action: "BUY" | "SELL" | "SUBSCRIPTION" | "REDEMPTION" | "DIVIDEND" | "INTEREST" | "FEE" | "SPLIT"; quantity: number;
-      price: number | null; amount: number; tradeDate: string; notes: string | null;
+      price: number | null; amount: number; grossAmount: number | null; withholdingTax: number | null; taxJurisdiction: string | null;
+      tradeDate: string; notes: string | null;
     }> = [];
     const submittedSourceIds = new Set<string>();
     for (let index = 0; index < rows.length; index++) {
@@ -6449,6 +6480,8 @@ export async function registerRoutes(
       const quantity = Number(input?.quantity);
       const price = Number(input?.price);
       const amount = Number(input?.amount);
+      const grossAmount = input?.grossAmount;
+      const withholdingTax = input?.withholdingTax;
       const tradeDate = input?.tradeDate;
       const sourceId = typeof input?.sourceId === "string" && input.sourceId ? input.sourceId : null;
       if (sourceId && submittedSourceIds.has(sourceId)) {
@@ -6474,6 +6507,20 @@ export async function registerRoutes(
         res.status(400).json({ message: `transactions[${index}]: cash amount must be a positive number`, row: index });
         return;
       }
+      const { normalizeWithholdingPayment } = await import("./withholding-tax");
+      const normalizedPayment = isCashOnlyAction
+        ? normalizeWithholdingPayment({
+            type: action,
+            amount,
+            grossAmount: grossAmount == null || grossAmount === "" ? amount : grossAmount,
+            withholdingTax,
+            taxJurisdiction: input?.taxJurisdiction,
+          })
+        : null;
+      if (normalizedPayment && !normalizedPayment.ok) {
+        res.status(400).json({ message: `transactions[${index}]: ${normalizedPayment.message}`, row: index });
+        return;
+      }
       if (typeof tradeDate !== "string" || !isValidIso(tradeDate) || tradeDate > todayIsoIst) {
         res.status(400).json({ message: `transactions[${index}]: tradeDate must be a valid date no later than today`, row: index });
         return;
@@ -6482,7 +6529,10 @@ export async function registerRoutes(
         sourceId, action,
         quantity: isCashOnlyAction ? 0 : quantity,
         price: isCashOnlyAction || action === "SPLIT" ? null : price,
-        amount: isCashOnlyAction ? amount : action === "SPLIT" ? 0 : quantity * price,
+        amount: normalizedPayment?.ok ? normalizedPayment.netAmount : action === "SPLIT" ? 0 : quantity * price,
+        grossAmount: normalizedPayment?.ok ? normalizedPayment.grossAmount : null,
+        withholdingTax: normalizedPayment?.ok ? normalizedPayment.withholdingTax : null,
+        taxJurisdiction: normalizedPayment?.ok ? normalizedPayment.taxJurisdiction : null,
         tradeDate,
         notes: typeof input.notes === "string" ? input.notes.trim() || null : null,
       });
@@ -6551,6 +6601,9 @@ export async function registerRoutes(
             ticker: holding.ticker || null, isin: holding.isin || null, exchange: holding.exchange || null,
              series: holding.series || null, assetType: portfolio.type === "FOREIGN_STOCKS" ? "foreign_stock" : "equity", quantity: row.quantity, price: row.price,
             amount: row.amount, currency: holding.currency || portfolio.currency || "INR",
+            grossAmount: row.grossAmount,
+            withholdingTax: portfolio.type === "FOREIGN_STOCKS" ? row.withholdingTax : null,
+            taxJurisdiction: portfolio.type === "FOREIGN_STOCKS" ? row.taxJurisdiction : null,
             tradeDate: row.tradeDate, notes: row.notes, entryMode: "HISTORY_ONLY",
             switchLinkState: "NOT_APPLICABLE", appliedSnapshotId: snapshot.id, appliedHoldingId: holding.id,
             correctionOfTransactionId: row.sourceId, correctedByUserId: getUserId(req),
@@ -12397,51 +12450,54 @@ RULES:
       }
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-      const allExistingFunds = await storage.getPrivateEquityFunds(undefined, tenantId);
-      const created: any[] = [];
-      for (const fund of funds) {
-        if (!fund.fundName) continue;
-        const existing = allExistingFunds.find(
-          (e) => e.fundName.toLowerCase() === fund.fundName.toLowerCase() && e.entityId === fund.entityId
-        );
-        if (existing) {
-          const mergeData: any = {};
-          if (fund.committedCapital != null) mergeData.committedCapital = fund.committedCapital;
-          if (fund.calledCapital != null) mergeData.calledCapital = fund.calledCapital;
-          if (fund.distributions != null) mergeData.distributions = fund.distributions;
-          if (fund.nav != null) mergeData.nav = fund.nav;
-          if (fund.irr != null) mergeData.irr = fund.irr;
-          if (fund.fundManager) mergeData.fundManager = fund.fundManager;
-          if (fund.strategy) mergeData.strategy = fund.strategy;
-          if (fund.vintageYear) mergeData.vintageYear = fund.vintageYear;
-          if (fund.currency) mergeData.currency = fund.currency;
-          if (fund.status) mergeData.status = fund.status;
-          if (fund.investmentDate) mergeData.investmentDate = fund.investmentDate;
-          const merged = { ...existing, ...mergeData };
-          const metrics = computePEMetrics(merged);
-          const updated = await storage.updatePrivateEquityFund(existing.id, { ...mergeData, ...metrics });
-          created.push({ ...updated, action: "updated" });
-        } else {
-          const data: any = {
-            fundName: fund.fundName,
-            entityId: fund.entityId || null,
-            fundManager: fund.fundManager || null,
-            strategy: fund.strategy || null,
-            vintageYear: fund.vintageYear || null,
-            committedCapital: fund.committedCapital || null,
-            calledCapital: fund.calledCapital || null,
-            distributions: fund.distributions || null,
-            nav: fund.nav || null,
-            irr: fund.irr || null,
-            currency: fund.currency || "INR",
-            status: fund.status || "Active",
-            investmentDate: fund.investmentDate || null,
-          };
-          const metrics = computePEMetrics(data);
-          const c = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req), tenantId });
-          created.push({ ...c, action: "created" });
+      const created = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const allExistingFunds = await storage.getPrivateEquityFunds(undefined, tenantId, tx);
+        const results: any[] = [];
+        for (const fund of funds) {
+          if (!fund.fundName) continue;
+          const existing = allExistingFunds.find(
+            (e) => e.fundName.toLowerCase() === fund.fundName.toLowerCase() && e.entityId === fund.entityId
+          );
+          if (existing) {
+            const mergeData: any = {};
+            if (fund.committedCapital != null) mergeData.committedCapital = fund.committedCapital;
+            if (fund.calledCapital != null) mergeData.calledCapital = fund.calledCapital;
+            if (fund.distributions != null) mergeData.distributions = fund.distributions;
+            if (fund.nav != null) mergeData.nav = fund.nav;
+            if (fund.irr != null) mergeData.irr = fund.irr;
+            if (fund.fundManager) mergeData.fundManager = fund.fundManager;
+            if (fund.strategy) mergeData.strategy = fund.strategy;
+            if (fund.vintageYear) mergeData.vintageYear = fund.vintageYear;
+            if (fund.currency) mergeData.currency = fund.currency;
+            if (fund.status) mergeData.status = fund.status;
+            if (fund.investmentDate) mergeData.investmentDate = fund.investmentDate;
+            const merged = { ...existing, ...mergeData };
+            const metrics = computePEMetrics(merged);
+            const updated = await storage.updatePrivateEquityFund(existing.id, { ...mergeData, ...metrics }, tx);
+            results.push({ ...updated, action: "updated" });
+          } else {
+            const data: any = {
+              fundName: fund.fundName,
+              entityId: fund.entityId || null,
+              fundManager: fund.fundManager || null,
+              strategy: fund.strategy || null,
+              vintageYear: fund.vintageYear || null,
+              committedCapital: fund.committedCapital || null,
+              calledCapital: fund.calledCapital || null,
+              distributions: fund.distributions || null,
+              nav: fund.nav || null,
+              irr: fund.irr || null,
+              currency: fund.currency || "INR",
+              status: fund.status || "Active",
+              investmentDate: fund.investmentDate || null,
+            };
+            const metrics = computePEMetrics(data);
+            const createdFund = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req), tenantId }, tx);
+            results.push({ ...createdFund, action: "created" });
+          }
         }
-      }
+        return results;
+      });
       res.json({ imported: created.length, funds: created });
     } catch (err: any) {
       console.error("[pe-bulk-create] Error:", err);
@@ -12452,8 +12508,9 @@ RULES:
   app.get("/api/private-equity", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-      const funds = await overlayHoldingRead(req, tenantId, "private_equity",
-        await storage.getPrivateEquityFunds(undefined, tenantId));
+      const rawFunds = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        storage.getPrivateEquityFunds(undefined, tenantId, tx));
+      const funds = await overlayHoldingRead(req, tenantId, "private_equity", rawFunds);
       res.json(funds);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -12463,26 +12520,45 @@ RULES:
   app.get("/api/private-equity/summary", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-      const funds = await overlayHoldingRead(req, tenantId, "private_equity",
-        await storage.getPrivateEquityFunds(undefined, tenantId));
-      const active = funds.filter(f => f.status === "Active");
-      const totalCommitted = funds.reduce((s, f) => s + (f.committedCapital || 0), 0);
-      const totalCalled = funds.reduce((s, f) => s + (f.calledCapital || 0), 0);
-      const totalDistributed = funds.reduce((s, f) => s + (f.distributions || 0), 0);
-      const totalNav = active.reduce((s, f) => s + (f.nav || 0), 0);
-      const overallTvpi = totalCalled > 0 ? (totalDistributed + totalNav) / totalCalled : null;
-      const overallDpi = totalCalled > 0 ? totalDistributed / totalCalled : null;
-      const uncalled = totalCommitted - totalCalled;
+      const rawFunds = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        storage.getPrivateEquityFunds(undefined, tenantId, tx));
+      const funds = await overlayHoldingRead(req, tenantId, "private_equity", rawFunds);
+      const totalsByCurrency = Array.from(funds.reduce((map: Map<string, any>, fund: any) => {
+        const currency = /^[A-Z]{3}$/.test(String(fund.currency || "").toUpperCase())
+          ? String(fund.currency).toUpperCase()
+          : "INR";
+        const totals = map.get(currency) || {
+          currency, totalFunds: 0, activeFunds: 0, totalCommitted: 0, totalCalled: 0,
+          totalDistributed: 0, totalNav: 0,
+        };
+        totals.totalFunds += 1;
+        if (fund.status === "Active") {
+          totals.activeFunds += 1;
+          totals.totalNav += fund.nav || 0;
+        }
+        totals.totalCommitted += fund.committedCapital || 0;
+        totals.totalCalled += fund.calledCapital || 0;
+        totals.totalDistributed += fund.distributions || 0;
+        map.set(currency, totals);
+        return map;
+      }, new Map<string, any>()).values()).map((totals: any) => ({
+        ...totals,
+        uncalledCapital: totals.totalCommitted - totals.totalCalled,
+        overallTvpi: totals.totalCalled > 0 ? (totals.totalDistributed + totals.totalNav) / totals.totalCalled : null,
+        overallDpi: totals.totalCalled > 0 ? totals.totalDistributed / totals.totalCalled : null,
+      }));
+      const singleCurrency = totalsByCurrency.length === 1 ? totalsByCurrency[0] : null;
       res.json({
         totalFunds: funds.length,
-        activeFunds: active.length,
-        totalCommitted,
-        totalCalled,
-        totalDistributed,
-        totalNav,
-        uncalledCapital: uncalled,
-        overallTvpi,
-        overallDpi,
+        activeFunds: funds.filter(f => f.status === "Active").length,
+        totalCommitted: singleCurrency?.totalCommitted ?? null,
+        totalCalled: singleCurrency?.totalCalled ?? null,
+        totalDistributed: singleCurrency?.totalDistributed ?? null,
+        totalNav: singleCurrency?.totalNav ?? null,
+        uncalledCapital: singleCurrency?.uncalledCapital ?? null,
+        overallTvpi: singleCurrency?.overallTvpi ?? null,
+        overallDpi: singleCurrency?.overallDpi ?? null,
+        totalsByCurrency,
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -12492,7 +12568,8 @@ RULES:
   app.get("/api/private-equity/:id", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-      const fund = await storage.getPrivateEquityFund(param(req, "id"));
+      const fund = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        storage.getPrivateEquityFund(param(req, "id"), tx));
       if (!fund) return res.status(404).json({ message: "Fund not found" });
       if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
       res.json((await overlayHoldingRead(req, tenantId, "private_equity", [fund]))[0]);
@@ -12509,7 +12586,8 @@ RULES:
       const investmentDateError = purchaseDateValidationError(data.investmentDate);
       if (investmentDateError) return res.status(400).json({ message: investmentDateError });
       const metrics = computePEMetrics(data);
-      const fund = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req), tenantId });
+      const fund = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req), tenantId }, tx));
       res.json(fund);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -12538,15 +12616,16 @@ RULES:
           return res.status(400).json({ message: "Invalid entity for this workspace" });
         }
       }
-      const existing = await storage.getPrivateEquityFund(param(req, "id"));
-      if (!existing) return res.status(404).json({ message: "Fund not found" });
-      if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      const existing = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        storage.getPrivateEquityFund(param(req, "id"), tx));
+      if (!existing || existing.tenantId !== tenantId) return res.status(404).json({ message: "Fund not found" });
       if (!canLegacyDirectHoldingUpdate("private_equity", existing)) {
         return res.status(409).json({ message: "Source-backed holdings cannot be overwritten; create a holding correction", correctionEndpoint: `/api/holding-corrections/private_equity/${existing.id}` });
       }
       const merged = { ...existing, ...data };
       const metrics = computePEMetrics(merged);
-      const updated = await storage.updatePrivateEquityFund(param(req, "id"), { ...data, ...metrics });
+      const updated = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        storage.updatePrivateEquityFund(param(req, "id"), { ...data, ...metrics }, tx));
       res.json(updated);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -12558,10 +12637,12 @@ RULES:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const id = param(req, "id");
-      const fund = await storage.getPrivateEquityFund(id);
+      const fund = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        storage.getPrivateEquityFund(id, tx));
       if (!fund) { res.status(404).json({ message: "Fund not found" }); return; }
       if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
-      await storage.deletePrivateEquityFund(id);
+      await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        storage.deletePrivateEquityFund(id, tx));
       res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -13289,7 +13370,8 @@ RULES:
     const portfolio = await storage.getPortfolio(param(req, "id"));
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-    const data = await storage.getPmsCashFlows(portfolio.id);
+    const data = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+      storage.getPmsCashFlows(portfolio.id, tx));
     res.json(data);
   });
 
@@ -13301,20 +13383,33 @@ RULES:
       const portfolio = await storage.getPortfolio(portfolioId);
       if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-      const { tenantId: _t, date, amount, type, financialYear, description } = req.body;
+      const { tenantId: _t, date, amount, grossAmount, withholdingTax, taxJurisdiction, type, financialYear, description } = req.body;
       if (!date || !type) return res.status(400).json({ message: "date and type are required" });
-      const numAmount = Number(amount);
-      if (isNaN(numAmount) || numAmount <= 0) return res.status(400).json({ message: "amount must be a positive number" });
-      const validTypes = ["INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION"];
+      const { snapshotDateToIso } = await import("@shared/snapshot-date");
+      const normalizedDate = snapshotDateToIso(date);
+      if (!normalizedDate) return res.status(400).json({ message: "date must be a valid calendar date" });
+      const { normalizeWithholdingPayment } = await import("./withholding-tax");
+      const normalizedPayment = normalizeWithholdingPayment({
+        type, amount, grossAmount, withholdingTax, taxJurisdiction,
+      });
+      if (!normalizedPayment.ok) return res.status(400).json({ message: normalizedPayment.message });
+       const validTypes = ["INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION", "INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT"];
       if (!validTypes.includes(type)) return res.status(400).json({ message: `type must be one of: ${validTypes.join(", ")}` });
-      const flow = await storage.createPmsCashFlow({
+      const flow = await withTenantDbContext(getUserId(req), tenantId, (tx) => storage.createPmsCashFlow({
         portfolioId: portfolio.id,
-        date,
-        amount: numAmount,
+        date: normalizedDate,
+        amount: normalizedPayment.netAmount,
+        grossAmount: normalizedPayment.grossAmount,
+        withholdingTax: normalizedPayment.withholdingTax,
+        taxJurisdiction: normalizedPayment.taxJurisdiction,
         type,
         financialYear: financialYear || null,
         description: description || null,
-      });
+         tenantId,
+         entityId: portfolio.entityId || null,
+         currency: portfolio.currency || "INR",
+         actorUserId: getUserId(req),
+      }, tx));
       res.json(flow);
     } catch (err: any) {
       res.status(400).json({ message: err.message });
@@ -13326,25 +13421,53 @@ RULES:
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
-    const existing = await storage.getPmsCashFlow(id);
-    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
-    const portfolio = await storage.getPortfolio(existing.portfolioId);
-    if (!portfolio || !assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-    const { tenantId: _t, tenant_id: _t2, portfolioId: _p, ...body } = req.body;
-    if ("date" in body && (typeof body.date !== "string" || !body.date.trim())) {
-      return res.status(400).json({ message: "date must be a non-empty string" });
-    }
-    if ("amount" in body) {
-      const numAmount = Number(body.amount);
-      if (isNaN(numAmount) || numAmount <= 0) return res.status(400).json({ message: "amount must be a positive number" });
-      body.amount = numAmount;
+    const EDITABLE = ["date", "amount", "grossAmount", "withholdingTax", "taxJurisdiction", "type", "financialYear", "description"] as const;
+    const body: Record<string, any> = {};
+    for (const key of EDITABLE) if (key in req.body) body[key] = req.body[key];
+    if ("date" in body) {
+      const { snapshotDateToIso } = await import("@shared/snapshot-date");
+      const normalizedDate = typeof body.date === "string" ? snapshotDateToIso(body.date) : null;
+      if (!normalizedDate) return res.status(400).json({ message: "date must be a valid calendar date" });
+      body.date = normalizedDate;
     }
     if ("type" in body) {
-      const validTypes = ["INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION"];
+      const validTypes = ["INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION", "INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT"];
       if (!validTypes.includes(body.type)) return res.status(400).json({ message: `type must be one of: ${validTypes.join(", ")}` });
     }
     try {
-      const updated = await storage.updatePmsCashFlow(id, body);
+      const updated = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const existing = await storage.getPmsCashFlow(id, tx);
+        if (!existing) return null;
+        const portfolio = await storage.getPortfolioForTenant(existing.portfolioId, tenantId, tx);
+        if (!portfolio || portfolio.tenantId !== tenantId) return null;
+        const nextType = body.type || existing.type;
+        const isIncome = nextType === "INTEREST" || nextType === "DIVIDEND";
+        const existingGross = existing.grossAmount
+          ?? (Number(existing.amount) + Number(existing.withholdingTax || 0));
+        const grossCandidate = isIncome
+          ? ("grossAmount" in body ? body.grossAmount : ("amount" in body ? body.amount : existingGross))
+          : ("amount" in body ? body.amount : existing.amount);
+        const { normalizeWithholdingPayment } = await import("./withholding-tax");
+        const normalizedPayment = normalizeWithholdingPayment({
+          type: nextType,
+          grossAmount: grossCandidate,
+          withholdingTax: isIncome
+            ? ("withholdingTax" in body ? body.withholdingTax : existing.withholdingTax)
+            : 0,
+          taxJurisdiction: isIncome
+            ? ("taxJurisdiction" in body ? body.taxJurisdiction : existing.taxJurisdiction)
+            : null,
+        });
+        if (!normalizedPayment.ok) throw new Error(normalizedPayment.message);
+        return storage.updatePmsCashFlow(id, {
+          ...body,
+          type: nextType,
+          amount: normalizedPayment.netAmount,
+          grossAmount: normalizedPayment.grossAmount,
+          withholdingTax: normalizedPayment.withholdingTax,
+          taxJurisdiction: normalizedPayment.taxJurisdiction,
+        }, tx);
+      });
       if (!updated) return res.status(404).json({ message: "Not found" });
       res.json(updated);
     } catch (err: any) {
@@ -13356,11 +13479,15 @@ RULES:
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
-    const existing = await storage.getPmsCashFlow(id);
-    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
-    const portfolio = await storage.getPortfolio(existing.portfolioId);
-    if (!portfolio || !assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-    await storage.deletePmsCashFlow(id);
+    const deleted = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      const existing = await storage.getPmsCashFlow(id, tx);
+      if (!existing) return false;
+      const portfolio = await storage.getPortfolio(existing.portfolioId);
+      if (!portfolio || portfolio.tenantId !== tenantId) return false;
+      await storage.deletePmsCashFlow(id, tx);
+      return true;
+    });
+    if (!deleted) return res.status(404).json({ message: "Not found" });
     res.json({ ok: true });
   });
 
@@ -13374,11 +13501,17 @@ RULES:
       if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
 
-      const flows = await storage.getPmsCashFlows(portfolioId);
+      const flows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        storage.getPmsCashFlows(portfolioId, tx));
 
       const snaps = await storage.getSnapshotsByPortfolio(portfolioId);
-      const latestSnapshot = snaps[0] || null;
+      const latestSnapshot = [...snaps].sort((a: any, b: any) => {
+        const byDate = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
+        if (byDate !== 0) return byDate;
+        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+      })[0] || null;
       const currentValue = latestSnapshot?.totalValue || 0;
+      const terminalDateMs = parseSnapshotDateMs(latestSnapshot?.asOfDate || "");
 
       const statedCashFlows: { date: Date; amount: number }[] = [];
       const realCashFlows: { date: Date; amount: number }[] = [];
@@ -13388,12 +13521,14 @@ RULES:
       let totalTaxPaid = 0;
 
       for (const f of flows) {
-        const d = new Date(f.date);
-        if (f.type === "INVESTMENT") {
+        const flowDateMs = parseSnapshotDateMs(f.date);
+        if (flowDateMs <= 0 || (terminalDateMs > 0 && flowDateMs > terminalDateMs)) continue;
+        const d = new Date(flowDateMs);
+        if (f.type === "INVESTMENT" || f.type === "CONTRIBUTION") {
           statedCashFlows.push({ date: d, amount: -f.amount });
           realCashFlows.push({ date: d, amount: -f.amount });
           totalInvested += f.amount;
-        } else if (f.type === "WITHDRAWAL" || f.type === "DISTRIBUTION") {
+        } else if (["WITHDRAWAL", "DISTRIBUTION", "CAPITAL_DISTRIBUTION", "INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT"].includes(f.type)) {
           statedCashFlows.push({ date: d, amount: f.amount });
           realCashFlows.push({ date: d, amount: f.amount });
           totalWithdrawn += f.amount;
@@ -13403,8 +13538,8 @@ RULES:
         }
       }
 
-      if (currentValue > 0) {
-        const terminalDate = latestSnapshot?.asOfDate ? new Date(latestSnapshot.asOfDate) : new Date();
+      if (currentValue > 0 && terminalDateMs > 0) {
+        const terminalDate = new Date(terminalDateMs);
         statedCashFlows.push({ date: terminalDate, amount: currentValue });
         realCashFlows.push({ date: terminalDate, amount: currentValue });
       }
@@ -13428,6 +13563,127 @@ RULES:
     } catch (err: any) {
       console.error("[real-irr] Error:", err);
       res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/reports/withholding-tax", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const requestedFy = typeof req.query.financialYear === "string" ? req.query.financialYear.trim() : "";
+      const [portfolios, entities] = await Promise.all([
+        storage.getPortfolios(undefined, tenantId),
+        storage.getEntities(undefined, tenantId),
+      ]);
+      const entityNames = new Map(entities.map((entity: any) => [entity.id, entity.name]));
+      const alternatives = portfolios.filter((portfolio: any) => portfolio.type === "ALTERNATIVES");
+      const portfoliosById = new Map(portfolios.map((portfolio: any) => [portfolio.id, portfolio]));
+      const { financialYearOf } = await import("./pms-capital-flows");
+      const rows = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const nested = await Promise.all(alternatives.map(async (portfolio: any) => {
+          const flows = await storage.getPmsCashFlows(portfolio.id, tx);
+          return flows
+            .filter((flow: any) =>
+              (flow.type === "INTEREST" || flow.type === "DIVIDEND")
+              && Number(flow.withholdingTax || 0) > 0)
+            .map((flow: any) => {
+              const gross = Number(flow.grossAmount || (flow.amount + Number(flow.withholdingTax || 0)));
+              const withheld = Number(flow.withholdingTax || 0);
+              const fy = flow.financialYear || financialYearOf(flow.date);
+              return {
+                id: flow.id,
+                financialYear: fy,
+                paymentDate: flow.date,
+                entityId: portfolio.entityId || null,
+                entityName: portfolio.entityId ? entityNames.get(portfolio.entityId) || null : null,
+                investmentName: portfolio.name,
+                paymentType: flow.type,
+                currency: /^[A-Z]{3}$/.test(String(portfolio.currency || "").toUpperCase())
+                  ? String(portfolio.currency).toUpperCase()
+                  : "INR",
+                grossIncome: gross,
+                withholdingTax: withheld,
+                netCashReceived: Number(flow.amount),
+                withholdingRatePct: gross > 0 ? (withheld / gross) * 100 : null,
+                taxJurisdiction: flow.taxJurisdiction || "Singapore",
+                description: flow.description || null,
+              };
+            });
+        }));
+        const allTrades = await storage.getTradeTransactions(tenantId, tx);
+        const supersededTradeIds = new Set(allTrades.flatMap((trade: any) => [
+          trade.reversalOfTransactionId,
+          trade.correctionOfTransactionId,
+        ]).filter(Boolean));
+        const lrsRows = allTrades
+          .filter((trade: any) =>
+            !trade.reversalOfTransactionId
+            && !supersededTradeIds.has(trade.id)
+            && (trade.action === "INTEREST" || trade.action === "DIVIDEND")
+            && Number(trade.withholdingTax || 0) > 0
+            && (trade.portfolioType === "FOREIGN_STOCKS" || trade.assetType === "foreign_stock"))
+          .map((trade: any) => {
+            const portfolio: any = trade.portfolioId ? portfoliosById.get(trade.portfolioId) : null;
+            const gross = Number(trade.grossAmount || (Number(trade.amount) + Number(trade.withholdingTax || 0)));
+            const withheld = Number(trade.withholdingTax || 0);
+            const currencySource = portfolio?.currency || trade.currency || "";
+            const currency = /^[A-Z]{3}$/.test(String(currencySource).toUpperCase())
+              ? String(currencySource).toUpperCase()
+              : "SGD";
+            return {
+              id: `trade:${trade.id}`,
+              financialYear: financialYearOf(trade.tradeDate),
+              paymentDate: trade.tradeDate,
+              entityId: trade.entityId || null,
+              entityName: trade.entityName || (trade.entityId ? entityNames.get(trade.entityId) || null : null),
+              investmentName: trade.name,
+              paymentType: trade.action,
+              currency,
+              grossIncome: gross,
+              withholdingTax: withheld,
+              netCashReceived: Number(trade.amount),
+              withholdingRatePct: gross > 0 ? (withheld / gross) * 100 : null,
+              taxJurisdiction: trade.taxJurisdiction || "Singapore",
+              description: trade.notes || null,
+            };
+          });
+        return [...nested.flat(), ...lrsRows]
+          .filter((row: any) => !requestedFy || row.financialYear === requestedFy)
+          .sort((a: any, b: any) => b.paymentDate.localeCompare(a.paymentDate));
+      });
+
+      if (req.query.format === "csv") {
+        const csvCell = (value: unknown) => {
+          let text = String(value ?? "");
+          if (typeof value === "string" && /^[=+\-@]/.test(text)) text = `'${text}`;
+          return `"${text.replace(/"/g, '""')}"`;
+        };
+        const headers = [
+          "Financial Year", "Payment Date", "Entity", "Investment", "Payment Type", "Currency",
+          "Gross Income", "Withholding Tax", "Net Cash Received", "Withholding Rate %", "Tax Jurisdiction", "Description",
+        ];
+        const csvRows = rows.map((row: any) => [
+          row.financialYear, row.paymentDate, row.entityName, row.investmentName, row.paymentType,
+          row.currency, row.grossIncome, row.withholdingTax, row.netCashReceived,
+          row.withholdingRatePct?.toFixed(4), row.taxJurisdiction, row.description,
+        ].map(csvCell).join(","));
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="withholding-tax${requestedFy ? `-${requestedFy.replace(/[^A-Za-z0-9-]/g, "-")}` : ""}.csv"`);
+        res.send([headers.map(csvCell).join(","), ...csvRows].join("\n"));
+        return;
+      }
+
+      const totalsByCurrency = Array.from(rows.reduce((map: Map<string, any>, row: any) => {
+        const totals = map.get(row.currency) || { currency: row.currency, grossIncome: 0, withholdingTax: 0, netCashReceived: 0 };
+        totals.grossIncome += row.grossIncome;
+        totals.withholdingTax += row.withholdingTax;
+        totals.netCashReceived += row.netCashReceived;
+        map.set(row.currency, totals);
+        return map;
+      }, new Map<string, any>()).values());
+      res.json({ rows, totalsByCurrency });
+    } catch (err: any) {
+      console.error("[withholding-tax-report] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to build withholding tax statement" });
     }
   });
 
