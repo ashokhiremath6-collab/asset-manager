@@ -127,8 +127,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     [familyGroupData],
   );
   const consolidatedFamilyGroup = familyGroups.find((group: any) => group.isConsolidated);
-  const effectiveLocalScope = localScope === "all" && consolidatedFamilyGroup
-    ? `group:${consolidatedFamilyGroup.id}`
+  const defaultFamilyGroup = familyGroups.find(
+    (group: any) => group.name.trim().toLowerCase() === "hiremath family" && !group.isConsolidated,
+  ) || consolidatedFamilyGroup;
+  const effectiveLocalScope = localScope === "all" && defaultFamilyGroup
+    ? `group:${defaultFamilyGroup.id}`
     : localScope;
   const localEntityFilter = useMemo(
     () => resolveEntitySelection(effectiveLocalScope, entitiesList || [], familyGroups, familyGroupData?.members || []),
