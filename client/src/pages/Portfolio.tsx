@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFoo
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users } from "lucide-react";
+import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users, TrendingUp } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
@@ -135,6 +135,23 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     [effectiveLocalScope, entitiesList, familyGroups, familyGroupData],
   );
   const localScopeActive = isDirectEquity && effectiveLocalScope !== "all";
+  const directHistoryScope = localScopeActive ? localEntityFilter : globalEntityFilter;
+  const {
+    data: directHistory,
+    isLoading: loadingDirectHistory,
+    isError: directHistoryError,
+  } = useQuery<any>({
+    queryKey: [
+      "direct-equity-complete-history",
+      directHistoryScope.entityIds,
+      directHistoryScope.includeUnassigned,
+    ],
+    queryFn: () => api.getDirectEquityCompleteHistory({
+      entityIds: directHistoryScope.entityIds,
+      includeUnassigned: directHistoryScope.includeUnassigned,
+    }),
+    enabled: isDirectEquity && !isSubPortfolio,
+  });
   const matchesSelectedName = (name: string | null | undefined) =>
     localScopeActive
       ? localEntityFilter.matchesName(name)
@@ -578,6 +595,52 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             </button>
           </div>
         </div>
+      )}
+
+      {isDirectEquity && !isSubPortfolio && (
+        <Card className="border-primary/20" data-testid="card-direct-stocks-portfolio-xirr">
+          <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <TrendingUp className="size-5" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold">Entire Portfolio XIRR</p>
+                <p className="text-xs text-muted-foreground">
+                  Since inception · reconciled cash flows · {directHistoryScope.label}
+                </p>
+              </div>
+            </div>
+            {loadingDirectHistory ? (
+              <Skeleton className="h-9 w-28" />
+            ) : directHistoryError ? (
+              <span className="text-sm font-medium text-muted-foreground">Unavailable</span>
+            ) : !(directHistory?.currencies || []).length ? (
+              <span className="text-sm font-medium text-muted-foreground">No history available</span>
+            ) : (
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2" data-private>
+                {(directHistory.currencies || []).map((currencyReport: any) => {
+                  const xirr = currencyReport.consolidated?.xirrPct;
+                  return (
+                    <div key={currencyReport.currency} className="text-right">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        {currencyReport.currency}
+                      </p>
+                      <p
+                        className={`text-2xl font-bold tabular-nums ${
+                          xirr == null ? "text-muted-foreground" : xirr >= 0 ? "text-emerald-600" : "text-rose-600"
+                        }`}
+                        data-testid={`text-direct-stocks-portfolio-xirr-${currencyReport.currency}`}
+                      >
+                        {xirr == null ? "Unavailable" : fmtPct(xirr)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {/* Snapshot Selector */}
