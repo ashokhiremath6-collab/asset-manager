@@ -34,7 +34,10 @@ import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
 import { parseExcelBuffer, parseLenientNumber } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, isLikelyNonHoldingText, looksLikeContractNoteSpreadsheet, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
-import { tryParseWealthRegisterPdf } from "./wealth-register-pdf-parser";
+import {
+  DBS_PDF_PROCESSING_LIMIT_CODE,
+  tryParseWealthRegisterPdf,
+} from "./wealth-register-pdf-parser";
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { convertDbsHoldingToInr, dbsStatementImportLockIdentity } from "./dbs-statement-import";
 import { reconcileDbsPreviewGroup, scopeDbsEntityEvidence } from "./dbs-lrs-preview-reconciliation";
@@ -3902,7 +3905,9 @@ export async function registerRoutes(
       res.json({ ...result, parseSessionId });
     } catch (err: any) {
       const passwordProtected = err?.code === "PASSWORD_REQUIRED" || /password|encrypted/i.test(err?.message || "");
-      res.status(passwordProtected ? 400 : 500).json({
+      const processingLimit = err?.code === DBS_PDF_PROCESSING_LIMIT_CODE;
+      res.status(passwordProtected ? 400 : processingLimit ? 504 : 500).json({
+        ...(processingLimit ? { code: DBS_PDF_PROCESSING_LIMIT_CODE } : {}),
         message: passwordProtected
           ? "This PDF is password-protected. Upload an unlocked copy of the Wealth Register."
           : err.message || "Failed to parse file",

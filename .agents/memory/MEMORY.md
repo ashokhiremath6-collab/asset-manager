@@ -61,3 +61,4 @@
 - [Canonical bank aggregation](canonical-bank-aggregation.md) — every wealth total must use latest bank-account balances, not legacy CASH holding rows.
 - [Checked-out PostgreSQL clients](checked-out-postgres-clients.md) — long-held pool clients need their own error listeners and must be released with any connection/unlock error.
 - [DBS reconciliation parity](dbs-reconciliation-parity.md) — preview and confirmation must use identical entity-scoped evidence and a server-issued receipt bound to the reviewed selection.
+- [DBS PDF parsing budget](dbs-pdf-parsing-budget.md) — never repeat an identical long AI extraction; share one deadline and preserve the selected file in browser memory for typed timeout retries.

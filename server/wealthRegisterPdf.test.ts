@@ -2,12 +2,123 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyDbsStatementReportingTotals,
+  DBS_PDF_PROCESSING_LIMIT_CODE,
+  DBS_PDF_PROCESSING_LIMIT_MESSAGE,
   dbsExtractedCashBalancesMatch,
+  extractDbsStatementJson,
   extractDbsInvestmentSections,
   normalizeWealthRegisterPdfExtraction,
   extractDbsPortfolioDetailsText,
   supportedWealthRegisterPdfKind,
 } from "./wealth-register-pdf-parser";
+
+const boundedStatementTransactions = `
+  Account No. MCSA S-123-0-USD-1
+  30-APR-2026 Balance carried forward 100.00
+  31-MAY-2026 Balance in your favour 120.00
+`;
+
+const cashTransaction = {
+  reference: "REF-1",
+  transactionDate: "2026-05-01",
+  action: "CASH_TRANSFER_IN",
+  currency: "USD",
+  credit: 20,
+  cashAccount: "MCSA S-123-0-USD-1",
+  legKind: "CASH",
+  tableSource: "Cash Transaction",
+};
+
+function completion(value: unknown) {
+  return { choices: [{ message: { content: JSON.stringify(value) } }] };
+}
+
+test("DBS orchestration makes one parallel holdings and mini transaction request", async () => {
+  const calls: Array<{ model: string; timeout: number }> = [];
+  const result = await extractDbsStatementJson("holdings", boundedStatementTransactions, {
+    clock: { now: () => 1_000 },
+    deadline: 106_000,
+    complete: async (request, options) => {
+      calls.push({ model: request.model, timeout: options.timeout });
+      return request.model === "gpt-5-mini"
+        ? completion({ transactions: [cashTransaction] })
+        : completion({ reportTitle: "DBS Investment Statement", groups: [] });
+    },
+  });
+  assert.ok(result);
+  assert.deepEqual(calls, [
+    { model: "gpt-5", timeout: 105_000 },
+    { model: "gpt-5-mini", timeout: 105_000 },
+  ]);
+  assert.deepEqual(result.transactions, [cashTransaction]);
+});
+
+test("DBS transaction fallback uses only the shared deadline's remaining budget", async () => {
+  let now = 1_000;
+  const calls: Array<{ model: string; tokens: number; timeout: number }> = [];
+  const result = await extractDbsStatementJson("holdings", boundedStatementTransactions, {
+    clock: { now: () => now },
+    deadline: 106_000,
+    complete: async (request, options) => {
+      calls.push({
+        model: request.model,
+        tokens: request.max_completion_tokens,
+        timeout: options.timeout,
+      });
+      if (request.model === "gpt-5-mini") {
+        now = 41_000;
+        return completion({ transactions: [{ ...cashTransaction, credit: 10 }] });
+      }
+      return request.max_completion_tokens === 12_288
+        ? completion({ transactions: [cashTransaction] })
+        : completion({ reportTitle: "DBS Investment Statement", groups: [] });
+    },
+  });
+  assert.ok(result);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2], { model: "gpt-5", tokens: 12_288, timeout: 65_000 });
+});
+
+test("DBS orchestration stops at an exhausted deadline without a duplicate request", async () => {
+  let now = 1_000;
+  let calls = 0;
+  await assert.rejects(
+    extractDbsStatementJson("holdings", boundedStatementTransactions, {
+      clock: { now: () => now },
+      deadline: 106_000,
+      complete: async (request) => {
+        calls++;
+        if (request.model === "gpt-5-mini") {
+          now = 106_000;
+          return completion({ transactions: [{ ...cashTransaction, credit: 10 }] });
+        }
+        return completion({ groups: [] });
+      },
+    }),
+    (error: any) => error?.code === DBS_PDF_PROCESSING_LIMIT_CODE,
+  );
+  assert.equal(calls, 2);
+});
+
+test("DBS SDK timeout becomes the explicit no-staging processing-limit error", async () => {
+  let calls = 0;
+  await assert.rejects(
+    extractDbsStatementJson("holdings", null, {
+      clock: { now: () => 1_000 },
+      deadline: 106_000,
+      complete: async () => {
+        calls++;
+        const error = new Error("Request timed out");
+        error.name = "APIConnectionTimeoutError";
+        throw error;
+      },
+    }),
+    (error: any) =>
+      error?.code === DBS_PDF_PROCESSING_LIMIT_CODE &&
+      error?.message === DBS_PDF_PROCESSING_LIMIT_MESSAGE,
+  );
+  assert.equal(calls, 1);
+});
 
 test("uses printed SGD section totals instead of summing mixed native currencies", () => {
   const parsed = normalizeWealthRegisterPdfExtraction({

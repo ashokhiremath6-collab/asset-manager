@@ -43,7 +43,10 @@ export default function ForeignStocks() {
   const [wealthUploading, setWealthUploading] = useState(false);
   const [wealthConfirming, setWealthConfirming] = useState(false);
   const [wealthResult, setWealthResult] = useState<any[]>([]);
+  const [wealthRetryFile, setWealthRetryFile] = useState<File | null>(null);
+  const [wealthUploadLimitError, setWealthUploadLimitError] = useState<string | null>(null);
   const wealthFileRef = useRef<HTMLInputElement>(null);
+  const wealthUploadInFlight = useRef(false);
   const wealthReconciliationRevision = useRef(0);
 
   function invalidateWealthReconciliation() {
@@ -184,16 +187,27 @@ export default function ForeignStocks() {
   });
 
   async function handleWealthUpload(file: File) {
+    if (wealthUploadInFlight.current) return;
+    wealthUploadInFlight.current = true;
     setWealthUploading(true);
+    setWealthRetryFile(file);
+    setWealthUploadLimitError(null);
     try {
       const formData = new FormData();
       formData.append("file", file);
       const res = await fetch("/api/snapshots/upload-wealth-register", { method: "POST", body: formData });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Upload failed");
+      if (!res.ok) {
+        const error = new Error(data.message || "Upload failed") as Error & { code?: string };
+        error.code = data.code;
+        throw error;
+      }
       if (!Array.isArray(data.groups) || data.groups.length === 0) {
         throw new Error("No importable LRS holdings or summary value were found in this report.");
       }
+      setWealthRetryFile(null);
+      setWealthUploadLimitError(null);
+      if (wealthFileRef.current) wealthFileRef.current.value = "";
       setWealthParsed(data);
       setWealthParseSessionId(data.parseSessionId);
       setWealthSelected(new Set(data.groups.map((g: any) => g.groupKey || g.subcategory)));
@@ -205,8 +219,15 @@ export default function ForeignStocks() {
       setWealthReconciliationChecked(data.sourceKind !== "dbs-investment-statement");
       setWealthStep("preview");
     } catch (err: any) {
+      if (err?.code === "DBS_PDF_PROCESSING_LIMIT") {
+        setWealthUploadLimitError(err.message);
+      } else {
+        setWealthRetryFile(null);
+        setWealthUploadLimitError(null);
+      }
       toast({ title: "Upload failed", description: err.message, variant: "destructive" });
     } finally {
+      wealthUploadInFlight.current = false;
       setWealthUploading(false);
     }
   }
@@ -276,6 +297,8 @@ export default function ForeignStocks() {
     setWealthTransactionSelections(new Set());
     setWealthUnavailableAcknowledgments(new Set());
     setWealthResult([]);
+    setWealthRetryFile(null);
+    setWealthUploadLimitError(null);
     if (wealthFileRef.current) wealthFileRef.current.value = "";
   }
 
@@ -410,11 +433,12 @@ export default function ForeignStocks() {
                  Upload your DBS Wealth Register Report in Excel or PDF format, or a DBS Consolidated Investment Statement PDF containing Portfolio Details. Supported international investments will be prepared for review before import.
               </p>
               <div
-                className="border-2 border-dashed border-muted rounded-lg p-8 text-center cursor-pointer hover:border-primary/50 transition-colors"
-                onClick={() => wealthFileRef.current?.click()}
+                className={`border-2 border-dashed border-muted rounded-lg p-8 text-center transition-colors ${wealthUploading ? "cursor-not-allowed opacity-70" : "cursor-pointer hover:border-primary/50"}`}
+                onClick={() => { if (!wealthUploading) wealthFileRef.current?.click(); }}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
+                  if (wealthUploadInFlight.current) return;
                   const f = e.dataTransfer.files[0];
                   if (f) handleWealthUpload(f);
                 }}
@@ -437,10 +461,24 @@ export default function ForeignStocks() {
                 className="hidden"
                 data-testid="input-wealth-file"
                 onChange={(e) => {
+                   if (wealthUploadInFlight.current) return;
                   const f = e.target.files?.[0];
                   if (f) handleWealthUpload(f);
                 }}
               />
+              {wealthUploadLimitError && wealthRetryFile && (
+                <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 space-y-3">
+                  <p className="text-sm text-destructive">{wealthUploadLimitError}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={wealthUploading}
+                    onClick={() => handleWealthUpload(wealthRetryFile)}
+                  >
+                    {wealthUploading ? "Retrying..." : `Retry ${wealthRetryFile.name}`}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 

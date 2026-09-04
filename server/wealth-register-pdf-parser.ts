@@ -29,6 +29,36 @@ type ExtractedGroup = {
   classification?: unknown;
 };
 
+export const DBS_PDF_PROCESSING_LIMIT_MS = 105_000;
+export const DBS_PDF_PROCESSING_LIMIT_CODE = "DBS_PDF_PROCESSING_LIMIT";
+export const DBS_PDF_PROCESSING_LIMIT_MESSAGE =
+  "DBS statement parsing exceeded the processing limit. No data was staged. Please retry the same file.";
+
+export class DbsPdfProcessingLimitError extends Error {
+  readonly code = DBS_PDF_PROCESSING_LIMIT_CODE;
+
+  constructor() {
+    super(DBS_PDF_PROCESSING_LIMIT_MESSAGE);
+    this.name = "DbsPdfProcessingLimitError";
+  }
+}
+
+type CompletionResult = {
+  choices: Array<{ message?: { content?: string | null } }>;
+};
+
+export type DbsCompletion = (
+  request: {
+    model: string;
+    messages: Array<{ role: "system" | "user"; content: string }>;
+    max_completion_tokens: number;
+    reasoning_effort: "low";
+  },
+  options: { timeout: number; maxRetries: 0 },
+) => Promise<CompletionResult>;
+
+export type DbsExtractionClock = { now: () => number };
+
 const PROMPT = `Extract this supported DBS investment holdings report into JSON.
 
 The input is either:
@@ -288,6 +318,109 @@ export function dbsExtractedCashBalancesMatch(
     return movement != null &&
       Math.abs((value.opening! + movement) - value.closing!) <= 0.02;
   });
+}
+
+function isCompletionTimeout(error: unknown): boolean {
+  if (error instanceof DbsPdfProcessingLimitError) return true;
+  if (!error || typeof error !== "object") return false;
+  const value = error as { name?: unknown; code?: unknown; message?: unknown };
+  return value.name === "AbortError" ||
+    value.name === "APIConnectionTimeoutError" ||
+    value.code === "ETIMEDOUT" ||
+    value.code === "ECONNABORTED" ||
+    /\b(?:timed?\s*out|timeout|deadline)\b/i.test(String(value.message || ""));
+}
+
+function parseCompletionJson(response: CompletionResult): Record<string, unknown> | null {
+  const content = response.choices[0]?.message?.content || "";
+  const match = content.match(/\{[\s\S]*\}/);
+  if (!match) return null;
+  try {
+    const parsed = JSON.parse(match[0]);
+    return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+async function boundedCompletionJson(
+  complete: DbsCompletion,
+  clock: DbsExtractionClock,
+  deadline: number,
+  system: string,
+  user: string,
+  model: string,
+  maxCompletionTokens: number,
+): Promise<Record<string, unknown> | null> {
+  const remaining = Math.floor(deadline - clock.now());
+  if (remaining <= 0) throw new DbsPdfProcessingLimitError();
+  try {
+    const response = await complete({
+      model,
+      messages: [{ role: "system", content: system }, { role: "user", content: user.slice(0, 100_000) }],
+      max_completion_tokens: maxCompletionTokens,
+      reasoning_effort: "low",
+    }, { timeout: remaining, maxRetries: 0 });
+    if (clock.now() >= deadline) throw new DbsPdfProcessingLimitError();
+    return parseCompletionJson(response);
+  } catch (error) {
+    if (clock.now() >= deadline || isCompletionTimeout(error)) {
+      throw new DbsPdfProcessingLimitError();
+    }
+    throw error;
+  }
+}
+
+/**
+ * Runs the two independent DBS extractions once and in parallel. A more
+ * accurate GPT-5 transaction pass is permitted only when mini returned valid
+ * JSON rows which failed the statement's printed cash-balance invariant.
+ */
+export async function extractDbsStatementJson(
+  extractionText: string,
+  transactionalDetails: string | null,
+  dependencies: {
+    complete: DbsCompletion;
+    clock?: DbsExtractionClock;
+    deadline?: number;
+  },
+): Promise<Record<string, unknown> | null> {
+  const clock = dependencies.clock || { now: () => Date.now() };
+  const deadline = dependencies.deadline ?? clock.now() + DBS_PDF_PROCESSING_LIMIT_MS;
+  const holdingsPromise = boundedCompletionJson(
+    dependencies.complete, clock, deadline, PROMPT,
+    `Detected report kind: dbs-investment-statement\n\n${extractionText}`,
+    "gpt-5", 16_384,
+  );
+  const transactionsPromise = transactionalDetails
+    ? boundedCompletionJson(
+      dependencies.complete, clock, deadline, DBS_TRANSACTION_PROMPT,
+      transactionalDetails, "gpt-5-mini", 8_192,
+    )
+    : Promise.resolve(null);
+  const [holdingsJson, transactionJson] = await Promise.all([holdingsPromise, transactionsPromise]);
+  if (!holdingsJson) return null;
+  if (!transactionalDetails) return holdingsJson;
+  if (!transactionJson || !Array.isArray(transactionJson.transactions)) {
+    throw new Error("The DBS transaction pages could not be extracted reliably. Nothing was staged; please retry the original statement.");
+  }
+
+  let transactions = transactionJson.transactions;
+  if (!dbsExtractedCashBalancesMatch(transactionalDetails, transactions)) {
+    const fallback = await boundedCompletionJson(
+      dependencies.complete, clock, deadline, DBS_TRANSACTION_PROMPT,
+      transactionalDetails, "gpt-5", 12_288,
+    );
+    if (fallback && Array.isArray(fallback.transactions) &&
+        dbsExtractedCashBalancesMatch(transactionalDetails, fallback.transactions)) {
+      transactions = fallback.transactions;
+    }
+  }
+  if (!dbsExtractedCashBalancesMatch(transactionalDetails, transactions)) {
+    throw new Error("The DBS cash transactions do not reproduce the statement balances. Nothing was staged; please retry the original statement.");
+  }
+  holdingsJson.transactions = transactions;
+  return holdingsJson;
 }
 
 export function normalizeWealthRegisterPdfExtraction(
@@ -617,69 +750,20 @@ export async function tryParseWealthRegisterPdf(
     ].join("\n\n")
     : rawText;
   if (!extractionText) return null;
-  const extractJson = async (
-    system: string,
-    user: string,
-    attempts: number,
-    model = "gpt-5",
-    maxCompletionTokens = 16_384,
-  ): Promise<Record<string, unknown> | null> => {
-    for (let attempt = 0; attempt < attempts; attempt++) {
-      try {
-        const response = await openai.chat.completions.create({
-          model,
-          messages: [{ role: "system", content: system }, { role: "user", content: user.slice(0, 100_000) }],
-          max_completion_tokens: maxCompletionTokens,
-          reasoning_effort: "low",
-        }, { timeout: 120_000, maxRetries: 0 });
-        const content = response.choices[0]?.message?.content || "";
-        const match = content.match(/\{[\s\S]*\}/);
-        if (match) return JSON.parse(match[0]);
-      } catch (error) {
-        if (attempt + 1 >= attempts) throw error;
-      }
-    }
-    return null;
-  };
-  const holdingsPromise = extractJson(
-    PROMPT,
-    `Detected report kind: ${reportKind}\n\n${extractionText}`,
-    reportKind === "dbs-investment-statement" ? 2 : 1,
-  );
-  const transactionsPromise = reportKind === "dbs-investment-statement" && sections?.transactionalDetails
-    ? extractJson(
-      DBS_TRANSACTION_PROMPT,
-      sections.transactionalDetails,
-      2,
-      "gpt-5-mini",
-      8_192,
-    )
-    : Promise.resolve(null);
-  const [holdingsJson, transactionJson] = await Promise.all([holdingsPromise, transactionsPromise]);
+  const complete: DbsCompletion = (request, options) =>
+    openai.chat.completions.create(request, options) as Promise<CompletionResult>;
+  const clock = { now: () => Date.now() };
+  const deadline = clock.now() + DBS_PDF_PROCESSING_LIMIT_MS;
+  const holdingsJson = reportKind === "dbs-investment-statement"
+    ? await extractDbsStatementJson(extractionText, sections?.transactionalDetails || null, {
+      complete, clock, deadline,
+    })
+    : await boundedCompletionJson(
+      complete, clock, deadline, PROMPT,
+      `Detected report kind: ${reportKind}\n\n${extractionText}`,
+      "gpt-5", 16_384,
+    );
   if (!holdingsJson) return null;
-  if (reportKind === "dbs-investment-statement" && sections?.transactionalDetails) {
-    if (!transactionJson || !Array.isArray(transactionJson.transactions)) {
-      throw new Error("The DBS transaction pages could not be extracted reliably. Please retry the original statement.");
-    }
-    let transactions = transactionJson.transactions;
-    if (!dbsExtractedCashBalancesMatch(sections.transactionalDetails, transactions)) {
-      const fallback = await extractJson(
-        DBS_TRANSACTION_PROMPT,
-        sections.transactionalDetails,
-        1,
-        "gpt-5",
-        12_288,
-      );
-      if (fallback && Array.isArray(fallback.transactions) &&
-          dbsExtractedCashBalancesMatch(sections.transactionalDetails, fallback.transactions)) {
-        transactions = fallback.transactions;
-      }
-    }
-    if (!dbsExtractedCashBalancesMatch(sections.transactionalDetails, transactions)) {
-      throw new Error("The DBS cash transactions do not reproduce the statement balances. Nothing was staged; please retry the original statement.");
-    }
-    holdingsJson.transactions = transactions;
-  }
   const normalized = normalizeWealthRegisterPdfExtraction(holdingsJson, reportKind);
   if (!normalized) return null;
   return reportKind === "dbs-investment-statement" && sections
