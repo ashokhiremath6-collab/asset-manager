@@ -15,6 +15,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   computeEntityMatch,
@@ -25,6 +26,7 @@ import {
   extractHoldingIsin,
   sourceKey,
   positionIdentityLockKey,
+  investmentIdentityWriteLockKey,
   parseReconciliationDateMs,
   evaluateSourceDateFreshness,
   holdingKey,
@@ -132,6 +134,22 @@ test("position identity lock is tenant-scoped and normalizes ISIN+folio", () => 
     positionIdentityLockKey("tenant-a", "INF200K01RR0", "1234/56"),
     positionIdentityLockKey("tenant-b", "INF200K01RR0", "1234/56"),
   );
+});
+
+test("investment identity write lock shares the database guard namespace", () => {
+  assert.equal(investmentIdentityWriteLockKey("tenant-a"), "investment-identity-write:tenant-a");
+  assert.notEqual(investmentIdentityWriteLockKey("tenant-a"), investmentIdentityWriteLockKey("tenant-b"));
+});
+
+test("reconciliation identity writes take portfolio/snapshot locks before shared tenant and position locks", () => {
+  const source = readFileSync("server/mf-reconciliation-routes.ts", "utf8");
+  const link = source.slice(source.indexOf('if (action === "LINK_EXISTING")'), source.indexOf('if (action === "ADD_NEW" && destination === "SHORT_TERM_FUND")'));
+  assert.ok(link.indexOf("acquireTenantMfSnapshotWriteLock") < link.indexOf("investmentIdentityWriteLockKey"));
+  assert.ok(link.indexOf("investmentIdentityWriteLockKey") < link.indexOf("positionIdentityLockKey"));
+
+  const apply = source.slice(source.indexOf("// ── APPLY"), source.indexOf("// ── Error handling"));
+  assert.ok(apply.indexOf("acquireTenantMfSnapshotWriteLock") < apply.indexOf("investmentIdentityWriteLockKey"));
+  assert.ok(apply.indexOf("investmentIdentityWriteLockKey") < apply.indexOf("positionIdentityLockKey"));
 });
 
 test("reconciliation date parsing accepts ISO and statement dates", () => {

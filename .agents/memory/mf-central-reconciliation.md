@@ -9,6 +9,12 @@ MF Central/CAS reconciliation is a discovery-and-review workflow, not a replacem
 
 **How to apply:** Keep authoritative parsed CAS data server-side and tenant/user-bound. Use normalized ISIN + folio as the sole position identity; scheme names are evidence only.
 
+Fund name + folio may be presented as a strong user-confirmed linking aid when ISIN is missing, but it is never an automatic identity.
+
+**Why:** Folios are scoped to an AMC/registrar rather than globally unique, one folio may contain multiple schemes, and scheme names can change or blur Direct/Regular and Growth/IDCW options.
+
+**How to apply:** Show the complete scheme/plan/option name and folio for manual review. Persist an entered folio independently, but require exact ISIN + folio before future runs can match automatically.
+
 Every approved holding change must serialize first on a transaction advisory lock keyed by tenant + normalized ISIN + folio, then coordinate with the tenant-wide MF snapshot-write lock before re-reading current state. All MF snapshot inserts participate through a database trigger.
 
 **Why:** Portfolio- or entity-only locks still allow simultaneous applies to create the same folio under different entities, while reconciliation-only locks do not protect against legacy snapshot writers.

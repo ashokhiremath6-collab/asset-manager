@@ -42,6 +42,11 @@ export function positionIdentityLockKey(
   return `mf-recon-position:${tenantId}:${sourceKey(isin, folio)}`;
 }
 
+/** Tenant-wide lock shared with the database identity guards. */
+export function investmentIdentityWriteLockKey(tenantId: string): string {
+  return `investment-identity-write:${tenantId}`;
+}
+
 export function parseReconciliationDateMs(value: string | null | undefined): number | null {
   if (!value?.trim()) return null;
   const raw = value.trim();

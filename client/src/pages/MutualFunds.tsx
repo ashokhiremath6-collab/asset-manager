@@ -225,9 +225,8 @@ export default function MutualFunds() {
       gainPct: h.gainPct ?? null,
       currency: h.currency ?? null,
       entityName: h.entityName && h.entityName !== "Unknown" ? h.entityName : null,
-      isin: h.rawRowJson?.ISIN ?? h.rawRowJson?.["ISIN / CUSIP / Symbol"] ?? null,
+      isin: h.isin ?? null,
       folio: h.accountId ?? null,
-      folioEditable: true,
       extraFields: h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : undefined,
       detailActions: h.portfolioId ? [{ label: "Open portfolio", onClick: () => { window.location.href = `/mutual-funds/${h.portfolioId}`; } }] : undefined,
     }));
@@ -751,7 +750,7 @@ export default function MutualFunds() {
               {holdingsLoading ? (
                 <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
               ) : (
-                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="mf" rowSort="name" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. This creates an audited correction overlay for the holding." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
+                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="mf" rowSort="name" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. This creates an audited correction overlay for the holding." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "folio", apiKey: "accountId" }, { key: "isin", apiKey: "isin" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
               )}
             </CardContent>
           </Card>

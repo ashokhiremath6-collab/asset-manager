@@ -3109,9 +3109,14 @@ export async function registerRoutes(
         const latest = snaps[0];
         if (!latest) continue;
         if (!latestDate || latest.asOfDate > latestDate) latestDate = latest.asOfDate;
-        const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        const sourceHoldings = await storage.getHoldingsBySnapshot(latest.id);
+        const holdings = await overlayHoldingRead(req, tenantId, "equity_holding", sourceHoldings);
         totalValue += latest.totalValue || 0;
         for (const h of holdings) {
+          // Keep the response total on the same effective baseline as the
+          // rows before applying the independent live-NAV delta below.
+          const sourceValue = h.correction?.sourceValues?.currentValue ?? h.currentValue;
+          totalValue += (h.currentValue || 0) - (sourceValue || 0);
           const entity = allEntities.find(e => e.id === h.entityId);
           const entityName = entity?.name || "Unknown";
           // Backfill stated IRR from the raw statement row for rows imported

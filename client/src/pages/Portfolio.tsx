@@ -98,6 +98,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
   const portfolioId = propPortfolioId || directEquityPortfolio?.id || null;
   const isPMS = portfolioMeta?.type === "PMS";
+  const isMutualFundPortfolio = portfolioMeta?.type === "MUTUAL_FUND" || portfolioMeta?.type === "EQUITY_MF";
   const isDirectEquity = !portfolioMeta?.type || portfolioMeta.type === "DIRECT_EQUITY";
   const isSubPortfolio = !!portfolioMeta?.type && portfolioMeta.type !== "DIRECT_EQUITY";
   const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -770,7 +771,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     testIdPrefix="de"
                     editEndpoint={(id) => `/api/holdings/${id}`}
                     correctionFamily="equity_holding"
-                    editFields={[{ key: "name", apiKey: "companyName" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }]}
+                    editFields={isMutualFundPortfolio
+                      ? [{ key: "name", apiKey: "companyName" }, { key: "folio", apiKey: "accountId" }, { key: "isin", apiKey: "isin" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }]
+                      : [{ key: "name", apiKey: "companyName" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }]}
                     editNotice="This row came from an imported portfolio snapshot. Saving records a correction against that source row; it does not silently rewrite the imported statement. Returns, allocation, and any consolidated view will refresh."
                     editSaveLabel="Record correction"
                     rows={displayedHoldings.map((h: any): ChevronRow => ({
@@ -791,6 +794,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       purchaseDate: h.purchaseDate ?? null,
                       purchaseValue: h.purchaseValue ?? null,
                       currentValue: h.currentValue ?? null,
+                      folio: h.accountId ?? null,
+                      isin: h.isin ?? null,
                       gainValue: h.gainValue ?? null,
                       gainPct: h.gainPct ?? null,
                       currency: portfolioCurrency,

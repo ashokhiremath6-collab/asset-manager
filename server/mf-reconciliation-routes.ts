@@ -56,6 +56,7 @@ import {
   buildComparisonEvidence,
   extractHoldingIsin,
   holdingKey,
+  investmentIdentityWriteLockKey,
   positionIdentityLockKey,
   evaluateSourceDateFreshness,
   candidateMatchReasons,
@@ -69,6 +70,7 @@ import {
   type CurrentDebtFund,
 } from "./mf-reconciliation";
 import type { CasParseResult, CasMutualFund } from "./cas-parser";
+import { overlayHoldingRows, successorEquityHoldingData } from "./holding-corrections";
 
 export const MF_RECONCILIATION_PORTFOLIO_TYPES = ["MUTUAL_FUND", "EQUITY_MF"] as const;
 
@@ -182,9 +184,10 @@ export async function loadCurrentMfHoldings(
       .limit(1);
     if (!latestSnap) continue;
 
-    const holdings = await tx.select()
+    const sourceHoldings = await tx.select()
       .from(equityHoldings)
       .where(eq(equityHoldings.snapshotId, latestSnap.id));
+    const holdings = await overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings);
 
     for (const h of holdings) {
       const isin = extractHoldingIsin(
@@ -1065,7 +1068,6 @@ export function registerMfReconciliationRoutes(
           if (!item.assignedEntityId) throw Object.assign(new Error("Cannot link without an assigned entity"), { code: "APPLY_NO_ENTITY" });
           if (item.resolution === "APPLIED" || item.resolution === "IGNORED") throw Object.assign(new Error("This reconciliation item has already been resolved"), { code: "ITEM_RESOLVED" });
           if (item.matchStatus === "SOURCE_DUPLICATE" || item.matchStatus === "MATCHED") throw Object.assign(new Error("This item cannot be linked"), { code: "APPLY_MATCHED" });
-          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
           const beforeState = { matchStatus: item.matchStatus, resolution: item.resolution, targetKind, targetId };
           let appliedSnapshotId: string | null = null;
           let debtAudit: any = null;
@@ -1077,6 +1079,8 @@ export function registerMfReconciliationRoutes(
             const portfolioRows = await tx.select({ id: portfolios.id }).from(portfolios).where(and(eq(portfolios.tenantId, tenantId), inArray(portfolios.type, [...MF_RECONCILIATION_PORTFOLIO_TYPES])));
             for (const p of portfolioRows.map(x => x.id).sort()) await acquirePortfolioWriteLock(tx, tenantId, p);
             await acquireTenantMfSnapshotWriteLock(tx, tenantId);
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
             const live = await loadCurrentMfHoldings(tx, tenantId);
             const lockedTarget = live.find(h => h.id === targetId && h.entityId === item.assignedEntityId);
             if (!lockedTarget) throw Object.assign(new Error("Selected MF holding changed; reload candidates"), { code: "APPLY_STALE" });
@@ -1087,10 +1091,11 @@ export function registerMfReconciliationRoutes(
             if (!latest) throw new Error("Selected MF holding has no current snapshot");
             assertSourceDateCanAdvanceCurrentState(run.sourceAsOfDate, [latest.asOfDate]);
             const old = await tx.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, latest.id));
+            const effectiveOld = await overlayHoldingRows(tx, tenantId, "equity_holding", old);
             const [snap] = await tx.insert(snapshots).values({ portfolioId: lockedTarget.portfolioId, asOfDate: run.sourceAsOfDate!, sourceName: "MF Reconciliation Link", evidenceKind: "MF_CENTRAL_RECONCILIATION", totalValue: null }).returning();
             let total = 0;
-            for (const h of old) {
-              const data: any = { ...h, snapshotId: snap.id }; delete data.id;
+            for (const h of effectiveOld) {
+              const data: any = successorEquityHoldingData(h, snap.id);
               if (h.id === targetId) Object.assign(data, { isin: item.sourceIsin, accountId: item.sourceFolio, quantity: item.sourceUnits ?? h.quantity, currentValue: item.sourceValue ?? h.currentValue, marketPrice: item.sourceNav ?? h.marketPrice, avgCost: item.sourceAvgCost ?? h.avgCost, purchaseValue: item.sourceTotalCost ?? h.purchaseValue, rawRowJson: { ...((h.rawRowJson as any) ?? {}), isin: item.sourceIsin, folioNo: item.sourceFolio, reconciledFrom: item.id } });
               total += data.currentValue ?? 0; await tx.insert(equityHoldings).values(data);
             }
@@ -1099,6 +1104,8 @@ export function registerMfReconciliationRoutes(
           } else {
             const [fund] = await tx.select().from(debtFunds).where(and(eq(debtFunds.id, targetId), eq(debtFunds.tenantId, tenantId), eq(debtFunds.entityId, item.assignedEntityId)));
             if (!fund) throw Object.assign(new Error("Selected short-term fund does not belong to the assigned entity"), { code: "APPLY_CONFLICT" });
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
             await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`mf-recon-debt-fund:${tenantId}:${targetId}`}))`);
             const currentDates = await loadLatestMfSnapshotDatesForEntity(tx, tenantId, item.assignedEntityId);
             assertSourceDateCanAdvanceCurrentState(run.sourceAsOfDate, [fund.sourceAsOfDate, ...currentDates]);
@@ -1125,6 +1132,7 @@ export function registerMfReconciliationRoutes(
           if (!run || !item) throw Object.assign(new Error("Reconciliation run or item not found"), { code: "NOT_FOUND" });
           if (!item.assignedEntityId || item.matchStatus !== "MISSING") throw Object.assign(new Error("ADD_NEW requires a MISSING item with an assigned entity"), { code: "APPLY_CONFLICT" });
           if (item.resolution === "APPLIED" || item.resolution === "IGNORED") throw Object.assign(new Error("This reconciliation item has already been resolved"), { code: "ITEM_RESOLVED" });
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
           assertSourceDateCanAdvanceCurrentState(run.sourceAsOfDate, await loadLatestMfSnapshotDatesForEntity(tx, tenantId, item.assignedEntityId));
           const exactMf = (await loadCurrentMfHoldings(tx, tenantId)).some(h => holdingKey(h.isin, h.accountId) === holdingKey(item.sourceIsin, item.sourceFolio));
@@ -1188,13 +1196,6 @@ export function registerMfReconciliationRoutes(
           // entire tenant, including requests assigned to different entities.
           // The live ownership comparison below therefore observes any earlier
           // successful apply before deciding whether this request may write.
-          const identityLock = positionIdentityLockKey(
-            tenantId,
-            item.sourceIsin,
-            item.sourceFolio,
-          );
-          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${identityLock}))`);
-
           // Lock every existing MF portfolio in deterministic order before the
           // tenant-wide snapshot lock. Existing writers take portfolio then the
           // DB-triggered tenant lock, so this order prevents lock inversion while
@@ -1209,6 +1210,8 @@ export function registerMfReconciliationRoutes(
             await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
           }
           await acquireTenantMfSnapshotWriteLock(tx, tenantId);
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
 
           if (item.matchStatus === "MISSING") {
             // Acquire entity-level advisory lock to serialize portfolio find/create
@@ -1304,6 +1307,7 @@ export function registerMfReconciliationRoutes(
             const oldHoldings = await tx.select()
               .from(equityHoldings)
               .where(eq(equityHoldings.snapshotId, latestSnap.id));
+            const effectiveOldHoldings = await overlayHoldingRows(tx, tenantId, "equity_holding", oldHoldings);
 
             const [newSnap] = await tx.insert(snapshots).values({
               portfolioId: livePortfolioId,
@@ -1313,10 +1317,9 @@ export function registerMfReconciliationRoutes(
             }).returning();
 
             let newTotal = 0;
-            for (const h of oldHoldings) {
+            for (const h of effectiveOldHoldings) {
               const isTargetHolding = h.id === freshPatch.currentHoldingId;
-              const holdingData: any = { ...h, id: undefined, snapshotId: newSnap.id };
-              delete holdingData.id;
+              const holdingData: any = successorEquityHoldingData(h, newSnap.id);
 
               if (isTargetHolding) {
                 holdingData.quantity = item.sourceUnits ?? h.quantity;
@@ -1386,11 +1389,12 @@ export function registerMfReconciliationRoutes(
             const oldHoldings = latestSnap
               ? await tx.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, latestSnap.id))
               : [];
+            const effectiveOldHoldings = await overlayHoldingRows(tx, tenantId, "equity_holding", oldHoldings);
 
             // A target-portfolio writer may have committed while this request was
             // waiting for the lock. Never append a second copy from stale MISSING evidence.
             const sourceIdentity = holdingKey(item.sourceIsin, item.sourceFolio);
-            const targetMatches = oldHoldings.filter(h =>
+            const targetMatches = effectiveOldHoldings.filter(h =>
               holdingKey(
                 extractHoldingIsin(
                   h.isin,
@@ -1415,9 +1419,8 @@ export function registerMfReconciliationRoutes(
             }).returning();
 
             let newTotal = 0;
-            for (const h of oldHoldings) {
-              const holdingData: any = { ...h, id: undefined, snapshotId: newSnap.id };
-              delete holdingData.id;
+            for (const h of effectiveOldHoldings) {
+              const holdingData: any = successorEquityHoldingData(h, newSnap.id);
               await tx.insert(equityHoldings).values(holdingData);
               newTotal += h.currentValue ?? 0;
             }

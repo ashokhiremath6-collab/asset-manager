@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyHoldingCorrectionOverlay, canLegacyDirectHoldingUpdate, validateHoldingChanges } from "./holding-corrections";
+import {
+  applyHoldingCorrectionOverlay,
+  canLegacyDirectHoldingUpdate,
+  equityHoldingIdentityCollision,
+  successorEquityHoldingData,
+  validateHoldingChanges,
+} from "./holding-corrections";
+import { extractHoldingIsin } from "./mf-reconciliation";
 
 test("holding correction overlays compose without changing source evidence", () => {
   const source = Object.freeze({ id: "h1", quantity: 10, currentValue: 100, rawRowJson: { original: true } });
@@ -81,6 +88,88 @@ test("holding corrections reject source and unknown fields", () => {
   assert.throws(
     () => validateHoldingChanges(["purchaseDate"], { purchaseDate: "not-a-date" }),
     /valid YYYY-MM-DD/,
+  );
+});
+
+test("equity holding identity corrections normalize folio and ISIN", () => {
+  assert.deepEqual(
+    validateHoldingChanges(["accountId", "isin"], { accountId: "  1234/56  ", isin: " inf200k01rr0 " }),
+    { accountId: "1234/56", isin: "INF200K01RR0" },
+  );
+  assert.deepEqual(validateHoldingChanges(["accountId"], { accountId: "  " }), { accountId: null });
+  assert.throws(() => validateHoldingChanges(["isin"], { isin: "" }), /cannot be empty/);
+  assert.throws(() => validateHoldingChanges(["isin"], { isin: null }), /cannot be empty/);
+  assert.throws(
+    () => validateHoldingChanges(["accountId"], { accountId: "x".repeat(61) }),
+    /at most 60/,
+  );
+  assert.throws(
+    () => validateHoldingChanges(["isin"], { isin: "US123" }),
+    /12 characters/,
+  );
+  assert.throws(
+    () => validateHoldingChanges(["isin"], { isin: "1NF200K01RR0" }),
+    /2 letters/,
+  );
+  assert.throws(
+    () => validateHoldingChanges(["isin"], { isin: "INF200K01RRA" }),
+    /final digit/,
+  );
+});
+
+test("equity holding identity correction overlays round-trip without mutating source", () => {
+  const source = Object.freeze({ id: "mf1", accountId: "old-folio", isin: "INF200K01RR0" });
+  const effective = applyHoldingCorrectionOverlay(source, [
+    { afterValues: { accountId: "new-folio", isin: "INF200K01SS0" } },
+  ], "equity_holding");
+  assert.deepEqual(source, { id: "mf1", accountId: "old-folio", isin: "INF200K01RR0" });
+  assert.equal(effective.accountId, "new-folio");
+  assert.equal(effective.isin, "INF200K01SS0");
+});
+
+test("successor snapshot data retains effective identity, raw evidence, and strips correction display metadata", () => {
+  const source = {
+    id: "mf1", accountId: "source-folio", isin: null,
+    rawRowJson: { isin: "INF200K01RR0", imported: true },
+  };
+  const effective = {
+    ...applyHoldingCorrectionOverlay(source, [{ afterValues: { accountId: "confirmed-folio", isin: "INF200K01SS0" } }]),
+    correction: { version: 1, sourceValues: source },
+  };
+  assert.deepEqual(successorEquityHoldingData(effective, "successor"), {
+    snapshotId: "successor",
+    accountId: "confirmed-folio",
+    isin: "INF200K01SS0",
+    rawRowJson: { isin: "INF200K01RR0", imported: true },
+  });
+  assert.equal(source.isin, null, "raw source identity remains immutable");
+});
+
+test("an untouched missing top-level ISIN still resolves immutable raw-row evidence", () => {
+  const source = { id: "mf-raw", isin: null, rawRowJson: { ISIN: "INF200K01RR0" } };
+  const effective = applyHoldingCorrectionOverlay(source, [{ afterValues: { accountId: "confirmed-folio" } }]);
+  assert.equal(extractHoldingIsin(effective.isin as null, effective.rawRowJson as Record<string, unknown>), "INF200K01RR0");
+  assert.throws(() => validateHoldingChanges(["isin"], { isin: "   " }), /cannot be empty/);
+});
+
+test("equity holding identity corrections reject normalized debt and MF collisions", () => {
+  const isin = "INF200K01RR0";
+  assert.equal(
+    equityHoldingIdentityCollision("self", isin, "123/4", [{ isin: isin.toLowerCase(), folio: " 123/4 " }], []),
+    "DEBT_FUND",
+  );
+  assert.equal(
+    equityHoldingIdentityCollision("self", isin, "123/4", [], [
+      { id: "other", isin, accountId: "123/4" },
+    ]),
+    "MF_HOLDING",
+  );
+  assert.equal(
+    equityHoldingIdentityCollision("self", isin, "123/4", [], [
+      { id: "self", isin, accountId: "123/4" },
+      { id: "different", isin, accountId: "another-folio" },
+    ]),
+    null,
   );
 });
 

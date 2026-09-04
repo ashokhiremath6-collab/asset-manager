@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   debtFunds,
@@ -23,6 +23,11 @@ import {
   normalizePrivateInvestmentPricing,
   privateInvestmentMetricsAreInvalidated,
 } from "@shared/private-investment-domain";
+import {
+  extractHoldingIsin,
+  holdingKey,
+  investmentIdentityWriteLockKey,
+} from "./mf-reconciliation";
 
 export type HoldingFamily =
   | "equity_holding"
@@ -59,7 +64,7 @@ const conservativeImported = () => "IMPORTED" as const;
 const adapters: Record<HoldingFamily, Adapter> = {
   equity_holding: {
     table: equityHoldings,
-    editable: ["companyName", "entityId", "quantity", "avgCost", "purchaseValue", "marketPrice", "currentValue", "purchaseDate"],
+    editable: ["companyName", "entityId", "accountId", "isin", "quantity", "avgCost", "purchaseValue", "marketPrice", "currentValue", "purchaseDate"],
     sourceKind: conservativeImported,
     tenantRecord: async (tx, id, tenantId) => {
       const [row] = await tx.select({ holding: equityHoldings })
@@ -144,7 +149,21 @@ export function validateHoldingChanges(editable: readonly string[], input: unkno
     "exitAmount",
   ]);
   const requiredNames = new Set(["companyName", "name", "propertyName", "fundName", "instrumentName"]);
-  for (const [key, value] of entries) {
+  const normalizedEntries: Array<[string, unknown]> = [];
+  for (const [key, originalValue] of entries) {
+    let value = originalValue;
+    if (key === "accountId") {
+      if (value !== null && typeof value !== "string") throw new Error("accountId must be a string or null");
+      value = typeof value === "string" ? value.trim() || null : null;
+      if (typeof value === "string" && value.length > 60) throw new Error("accountId must be at most 60 characters");
+    }
+    if (key === "isin") {
+      if (typeof value !== "string" || !value.trim()) throw new Error("isin cannot be empty");
+      value = value.trim().toUpperCase();
+      if (!/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(value)) {
+        throw new Error("isin must be 12 characters: 2 letters, 9 letters or digits, and a final digit");
+      }
+    }
     if (nonnegativeFields.has(key) && value !== null && typeof value !== "number") {
       throw new Error(`${key} must be a number or null`);
     }
@@ -163,8 +182,9 @@ export function validateHoldingChanges(editable: readonly string[], input: unkno
     if (value !== null && !["string", "number", "boolean"].includes(typeof value)) {
       throw new Error(`${key} has an invalid value`);
     }
+    normalizedEntries.push([key, value]);
   }
-  return Object.fromEntries(entries);
+  return Object.fromEntries(normalizedEntries);
 }
 
 const requestSchema = z.object({
@@ -231,6 +251,81 @@ export async function overlayHoldingRows(
       },
     };
   });
+}
+
+/** Build a successor snapshot row from effective values, never UI-only metadata. */
+export function successorEquityHoldingData(
+  effective: Record<string, any>,
+  snapshotId: string,
+): Record<string, any> {
+  const { id: _id, correction: _correction, ...data } = effective;
+  return { ...data, snapshotId };
+}
+
+export function equityHoldingIdentityCollision(
+  holdingId: string,
+  isin: string,
+  accountId: string | null | undefined,
+  debtRows: Array<{ isin: string | null; folio: string | null }>,
+  holdingRows: Array<{ id: string; isin: string | null; accountId: string | null }>,
+): "DEBT_FUND" | "MF_HOLDING" | null {
+  const key = holdingKey(isin, accountId);
+  if (debtRows.some(row => row.isin && holdingKey(row.isin, row.folio) === key)) return "DEBT_FUND";
+  if (holdingRows.some(row => row.id !== holdingId && row.isin && holdingKey(row.isin, row.accountId) === key)) {
+    return "MF_HOLDING";
+  }
+  return null;
+}
+
+async function assertEquityHoldingIdentityAvailable(
+  tx: any,
+  tenantId: string,
+  holdingId: string,
+  effective: Record<string, any>,
+): Promise<void> {
+  const isin = extractHoldingIsin(
+    effective.isin,
+    effective.rawRowJson as Record<string, any> | null | undefined,
+    effective.rawHoldingText,
+  );
+  if (!isin) return;
+
+  const debtMatches = await tx.select({ id: debtFunds.id, isin: debtFunds.sourceIsin, folio: debtFunds.sourceFolio })
+    .from(debtFunds)
+    .where(eq(debtFunds.tenantId, tenantId));
+  const mfPortfolios = await tx.select({ id: portfolios.id })
+    .from(portfolios)
+    .where(and(
+      eq(portfolios.tenantId, tenantId),
+      inArray(portfolios.type, ["MUTUAL_FUND", "EQUITY_MF"]),
+    ));
+  const currentRows: Array<Record<string, any>> = [];
+  for (const portfolio of mfPortfolios) {
+    const [latestSnapshot] = await tx.select({ id: snapshots.id })
+      .from(snapshots)
+      .where(eq(snapshots.portfolioId, portfolio.id))
+      .orderBy(desc(snapshots.createdAt), desc(snapshots.id))
+      .limit(1);
+    if (!latestSnapshot) continue;
+    currentRows.push(...await tx.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, latestSnapshot.id)));
+  }
+  const effectiveRows = await overlayHoldingRows(tx, tenantId, "equity_holding", currentRows);
+  const collision = equityHoldingIdentityCollision(
+    holdingId,
+    isin,
+    effective.accountId,
+    debtMatches,
+    effectiveRows.map(row => {
+      const rowIsin = extractHoldingIsin(row.isin, row.rawRowJson, row.rawHoldingText);
+      return { id: row.id, isin: rowIsin, accountId: row.accountId };
+    }),
+  );
+  if (collision === "DEBT_FUND") {
+    throw new CorrectionInputError("This ISIN and folio already identify a current debt fund", 409);
+  }
+  if (collision === "MF_HOLDING") {
+    throw new CorrectionInputError("This ISIN and folio already identify another current mutual fund holding", 409);
+  }
 }
 
 /**
@@ -386,6 +481,10 @@ export function registerHoldingCorrectionRoutes(app: Express) {
          const after = family === "private_investment"
            ? applyHoldingCorrectionOverlay(before, [{ afterValues: changes }], family)
            : { ...before, ...changes };
+         if (family === "equity_holding" && ("isin" in changes || "accountId" in changes)) {
+           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
+           await assertEquityHoldingIdentityAvailable(tx, tenantId, source.id, after);
+         }
         const mode = adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY";
         if (mode === "DIRECT") {
           const directChanges = family === "private_investment"

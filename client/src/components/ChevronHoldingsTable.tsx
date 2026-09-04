@@ -273,7 +273,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
 /** One editable field in the row "⋮ → Edit entry" dialog. */
 export interface ChevronEditField {
   /** Which ChevronRow value pre-fills the input. */
-  key: "name" | "purchaseDate" | "quantity" | "avgCost" | "marketPrice" | "purchaseValue" | "currentValue" | "irr";
+  key: "name" | "folio" | "isin" | "purchaseDate" | "quantity" | "avgCost" | "marketPrice" | "purchaseValue" | "currentValue" | "irr";
   /** Field name sent in the PATCH/PUT body (backing table's column, e.g. "companyName"). */
   apiKey: string;
   label?: string;
@@ -281,6 +281,8 @@ export interface ChevronEditField {
 
 const EDIT_FIELD_DEFAULTS: Record<ChevronEditField["key"], { label: string; numeric: boolean }> = {
   name: { label: "Name", numeric: false },
+  folio: { label: "Folio Number", numeric: false },
+  isin: { label: "ISIN", numeric: false },
   purchaseDate: { label: "Purchase Date", numeric: false },
   quantity: { label: "Quantity / Units", numeric: true },
   avgCost: { label: "Average Cost", numeric: true },
@@ -366,6 +368,12 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
           return;
         }
         body[f.apiKey] = iso;
+      } else if (f.key === "isin") {
+        if (!raw && (initial[f.key] ?? "").trim()) {
+          toast({ title: "ISIN cannot be cleared", description: "An existing ISIN is authoritative and must remain present.", variant: "destructive" });
+          return;
+        }
+        body[f.apiKey] = raw.toUpperCase() || null;
       } else {
         body[f.apiKey] = raw || null;
       }
@@ -398,9 +406,14 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
                   inputMode={def.numeric ? "decimal" : "text"}
                   className="h-8 text-sm font-mono"
                   data-testid={`input-edit-${f.key}`}
-                   placeholder={f.key === "purchaseDate" ? "DD-MM-YY" : undefined}
-                   maxLength={f.key === "purchaseDate" ? 10 : undefined}
+                  placeholder={f.key === "purchaseDate" ? "DD-MM-YY" : f.key === "folio" ? "e.g. 12345678/90" : f.key === "isin" ? "e.g. INF000A01023" : undefined}
+                  maxLength={f.key === "purchaseDate" ? 10 : f.key === "folio" ? 60 : f.key === "isin" ? 12 : undefined}
                 />
+                {f.key === "isin" && (
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                    ISIN plus folio is authoritative; fund name plus folio is only a user-confirmed linking aid.
+                  </p>
+                )}
               </div>
             );
           })}

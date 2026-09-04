@@ -24,6 +24,7 @@ export interface MfLiveNavOverlay {
   /** Live NAV for a holding, or null when the fund can't be matched. */
   lookup(h: {
     quantity?: number | null;
+    isin?: string | null;
     ticker?: string | null;
     companyName?: string | null;
     rawRowJson?: unknown;
@@ -279,7 +280,7 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
     lookup(h) {
       const units = typeof h.quantity === "number" && h.quantity > 0 ? h.quantity : null;
       if (!units) return null;
-      const isin: string | undefined = (h.rawRowJson as any)?.isin || h.ticker || undefined;
+      const isin: string | undefined = h.isin || (h.rawRowJson as any)?.isin || h.ticker || undefined;
       if (isin && /^INF/i.test(isin)) {
         const hit = isinIndex.get(isin.toUpperCase());
         if (hit) return hit;

@@ -6,7 +6,7 @@ import { withTenantDbContext } from "./tenantContext";
 import { buildEntityPortfolioMap, loadCurrentMfHoldings } from "./mf-reconciliation-routes";
 import { compareSourceToCurrentHoldings } from "./mf-reconciliation";
 import {
-  users, tenants, tenantMembers, entities, portfolios, snapshots, equityHoldings,
+  users, tenants, tenantMembers, entities, portfolios, snapshots, equityHoldings, holdingCorrections,
 } from "@shared/schema";
 
 const TAG = `mf-equity-mf-recon-${Date.now()}`;
@@ -23,6 +23,7 @@ before(async () => {
 });
 
 after(async () => {
+  await db.delete(holdingCorrections).where(eq(holdingCorrections.tenantId, tenantId));
   const ps = await db.select({ id: portfolios.id }).from(portfolios).where(eq(portfolios.tenantId, tenantId));
   const pids = ps.map(p => p.id);
   if (pids.length) {
@@ -38,6 +39,51 @@ after(async () => {
   await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, tenantId));
   await db.delete(tenants).where(eq(tenants.id, tenantId));
   await db.delete(users).where(eq(users.id, userId));
+});
+
+test("current MF loading uses corrected ISIN and folio without mutating snapshot evidence", async () => {
+  const sourceIsin = "INF200K01TT0";
+  const correctedIsin = "INF200K01UU0";
+  const sourceFolio = "SOURCE-FOLIO";
+  const correctedFolio = "CONFIRMED-FOLIO";
+
+  const result = await withTenantDbContext(userId, tenantId, async (tx) => {
+    const [entity] = await tx.insert(entities).values({ name: `${TAG}-corrected`, userId, tenantId }).returning();
+    const [portfolio] = await tx.insert(portfolios).values({
+      name: `${TAG}-corrected`, type: "MUTUAL_FUND", entityId: entity.id, userId, tenantId, market: "India", currency: "INR",
+    }).returning();
+    const [snapshot] = await tx.insert(snapshots).values({
+      portfolioId: portfolio.id, asOfDate: "2026-08-21", sourceName: TAG, totalValue: 6000,
+    }).returning();
+    const [holding] = await tx.insert(equityHoldings).values({
+      snapshotId: snapshot.id,
+      companyName: "Corrected Mutual Fund",
+      isin: sourceIsin,
+      accountId: sourceFolio,
+      quantity: 120,
+      currentValue: 6000,
+    }).returning();
+    await tx.insert(holdingCorrections).values({
+      tenantId,
+      holdingFamily: "equity_holding",
+      holdingId: holding.id,
+      correctionMode: "OVERLAY",
+      version: 1,
+      beforeValues: { isin: sourceIsin, accountId: sourceFolio },
+      afterValues: { isin: correctedIsin, accountId: correctedFolio },
+      reason: "Confirmed against MF Central statement",
+      actorUserId: userId,
+    });
+
+    const loaded = (await loadCurrentMfHoldings(tx, tenantId)).find(row => row.id === holding.id);
+    const [source] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, holding.id));
+    return { loaded, source };
+  });
+
+  assert.equal(result.loaded?.isin, correctedIsin);
+  assert.equal(result.loaded?.accountId, correctedFolio);
+  assert.equal(result.source.isin, sourceIsin);
+  assert.equal(result.source.accountId, sourceFolio);
 });
 
 test("legacy EQUITY_MF holding is loaded and blocks a duplicate reconciliation apply", async () => {
@@ -72,7 +118,10 @@ test("legacy EQUITY_MF holding is loaded and blocks a duplicate reconciliation a
     return { holdings, comparison };
   });
 
-  assert.equal(result.holdings.length, 1);
+  assert.equal(
+    result.holdings.filter(holding => holding.isin === ISIN && holding.accountId === FOLIO).length,
+    1,
+  );
   assert.equal(result.comparison.status, "MATCHED");
   assert.equal(
     result.comparison.status === "MISSING",
