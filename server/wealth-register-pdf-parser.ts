@@ -6,6 +6,10 @@ import type {
   WealthRegisterResult,
 } from "./wealth-register-parser";
 import { normalizeDbsLrsTransactions, type DbsLrsTransactionInput } from "./dbs-lrs-transactions";
+import {
+  extractDbsPositionedPages,
+  parseDbsConsolidatedPositionedPages,
+} from "./dbs-consolidated-statement-parser";
 
 type ExtractedHolding = Partial<WealthHolding> & {
   companyName?: unknown;
@@ -553,6 +557,18 @@ export function normalizeWealthRegisterPdfExtraction(
           });
         }
       } else {
+        // A security transaction can legitimately refer to a position sold to
+        // zero and therefore absent from closing Portfolio Details. Preserve
+        // the exact printed table classification so its matching cash leg is
+        // still paired to the correct asset class.
+        if (row.reference && row.classification) {
+          byReference.set(row.reference, {
+            action: row.action,
+            classification: row.classification,
+            securityCode: row.securityCode,
+            securityName: row.securityName,
+          });
+        }
         row.warnings.push(matches.length ? "Security identity matches multiple statement classifications." : "Security identity does not match a Portfolio Details holding.");
       }
     }
@@ -740,6 +756,32 @@ export async function tryParseWealthRegisterPdf(
   }
   const reportKind = supportedWealthRegisterPdfKind(rawText);
   if (!reportKind) return null;
+  if (reportKind === "dbs-investment-statement") {
+    const deterministic = parseDbsConsolidatedPositionedPages(
+      await extractDbsPositionedPages(new Uint8Array(buffer)),
+    );
+    // A recognized DBS layout is never sent to AI. In particular, failures of
+    // the statement's own balance/reconciliation checks are data errors, not a
+    // reason to obtain a different extraction from a model.
+    if (deterministic.recognized) {
+      const normalized = normalizeWealthRegisterPdfExtraction(
+        deterministic.extraction,
+        "dbs-investment-statement",
+      );
+      if (!normalized) {
+        throw new Error("The DBS Portfolio Details tables could not be parsed reliably. Nothing was staged.");
+      }
+      if (deterministic.transactionalText &&
+          !dbsExtractedCashBalancesMatch(deterministic.transactionalText, deterministic.extraction.transactions as unknown[])) {
+        throw new Error("The DBS cash transactions do not reproduce the statement balances. Nothing was staged; please retry the original statement.");
+      }
+      return applyDbsStatementReportingTotals(
+        normalized,
+        rawText,
+        deterministic.portfolioText,
+      );
+    }
+  }
   const sections = reportKind === "dbs-investment-statement"
     ? extractDbsInvestmentSections(rawText)
     : null;

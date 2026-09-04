@@ -11,6 +11,7 @@ import {
   extractDbsPortfolioDetailsText,
   supportedWealthRegisterPdfKind,
 } from "./wealth-register-pdf-parser";
+import { parseDbsConsolidatedPositionedPages } from "./dbs-consolidated-statement-parser";
 
 const boundedStatementTransactions = `
   Account No. MCSA S-123-0-USD-1
@@ -568,4 +569,82 @@ test("preserves unfamiliar DBS statement headings rather than defaulting them to
   }, "dbs-investment-statement");
   assert.ok(parsed);
   assert.equal(parsed.groups[0].classification, "Capital Protected Notes");
+});
+
+test("deterministically parses positioned DBS holding blocks and physical transaction legs", () => {
+  const line = (page: number, y: number, items: Array<[number, string]>) => ({
+    page, y, items: items.map(([x, text]) => ({ x, text })), line: items.map(([, text]) => text).join(" "),
+  });
+  const positionedPages = [{
+    page: 1,
+    lines: [
+      line(1, 900, [[40, "DBS Bank Ltd"], [200, "Portfolio Details"]]),
+      line(1, 890, [[40, "Portfolio Number: S-TEST-0"], [400, "Statement as of: 31-AUG-2026"]]),
+      line(1, 880, [[40, "Your Total Asset"]]),
+      line(1, 860, [[40, "Your Total Equity"]]),
+      line(1, 840, [[40, "USD"], [90, "1"], [140, "Synthetic Current Security"], [340, "LIVE US"], [410, "10"], [435, "10"], [470, "11"], [540, "11"], [580, "1"], [735, "11"], [790, "1"]]),
+    ],
+  }, {
+    page: 2,
+    lines: [
+      line(2, 900, [[200, "Portfolio Details"]]),
+      line(2, 880, [[40, "Your Total Fund"]]),
+      line(2, 860, [[40, "Mutual Fund"], [735, "50"]]),
+      line(2, 840, [[40, "USD"], [90, "1"], [140, "Synthetic Current Fund"], [340, "LIVE LX"], [410, "40"], [435, "40"], [580, "50"], [665, "50"], [735, "50"], [790, "1"]]),
+    ],
+  }, {
+    page: 3,
+    lines: [
+      line(3, 900, [[40, "Your Transactional Details"]]),
+      line(3, 880, [[40, "Cash Transaction"]]),
+      line(3, 860, [[40, "Account No. MCSA S-TEST-USD-1"]]),
+      line(3, 840, [[40, "01-JAN-2026"], [112, "02-JAN-2026"], [177, "652000001"], [221, "Sell"], [336, "Synthetic Sold Security"], [690, "100"], [760, "100"]]),
+      line(3, 820, [[40, "03-JAN-2026"], [112, "04-JAN-2026"], [177, "652000002"], [221, "Redemption"], [336, "Synthetic Sold Fund"], [690, "200"], [760, "300"]]),
+      line(3, 800, [[40, "Equity Transaction"]]),
+      line(3, 780, [[40, "01-JAN-2026"], [144, "02-JAN-2026"], [246, "SOLD US"], [349, "Synthetic Sold Security"], [642, "10"], [770, "USD"]]),
+      line(3, 760, [[40, "652000001"], [144, "Sell"], [680, "10"], [770, "100"]]),
+      line(3, 740, [[40, "Mutual Fund Transaction"]]),
+      line(3, 720, [[40, "03-JAN-2026"], [144, "04-JAN-2026"], [246, "SOLD LX"], [349, "Synthetic Sold Fund"], [642, "2"], [770, "USD"]]),
+      line(3, 700, [[40, "652000002"], [144, "Redemption"], [680, "100"], [770, "200"]]),
+      line(3, 680, [[40, "Additional Information"]]),
+      line(3, 660, [[40, "Cash Transaction"]]),
+      line(3, 640, [[40, "05-JAN-2026"], [177, "652999999"], [221, "Credit"], [690, "999"]]),
+    ],
+  }];
+  const parsed = parseDbsConsolidatedPositionedPages(positionedPages);
+  assert.equal(parsed.recognized, true);
+  if (!parsed.recognized) return;
+  const extraction = parsed.extraction as { groups: Array<{ holdings: unknown[] }>; transactions: Array<{ legKind: string; quantity: number }> };
+  assert.equal(extraction.groups[0].holdings.length, 1);
+  assert.deepEqual(
+    extraction.transactions.map(row => row.legKind),
+    ["CASH", "CASH", "SECURITY", "SECURITY"],
+  );
+  assert.equal(extraction.transactions[2].quantity, 10);
+  const normalized = normalizeWealthRegisterPdfExtraction(parsed.extraction, "dbs-investment-statement");
+  assert.ok(normalized);
+  assert.deepEqual(
+    normalized.transactionEvents?.map(row => row.classification),
+    ["Equity", "Mutual Fund", "Equity", "Mutual Fund"],
+  );
+  const incompletePages = structuredClone(positionedPages);
+  incompletePages[0].lines[4].items = incompletePages[0].lines[4].items.filter(item => item.x !== 735);
+  assert.throws(
+    () => parseDbsConsolidatedPositionedPages(incompletePages),
+    /Nothing was staged/,
+  );
+  const shiftedDatePages = structuredClone(positionedPages);
+  const shiftedDate = shiftedDatePages[2].lines[6].items.find(item => item.x === 40);
+  assert.ok(shiftedDate);
+  shiftedDate.x = 100;
+  assert.throws(
+    () => parseDbsConsolidatedPositionedPages(shiftedDatePages),
+    /Nothing was staged/,
+  );
+  const orphanedReferencePages = structuredClone(positionedPages);
+  orphanedReferencePages[2].lines.splice(6, 1);
+  assert.throws(
+    () => parseDbsConsolidatedPositionedPages(orphanedReferencePages),
+    /Nothing was staged/,
+  );
 });
