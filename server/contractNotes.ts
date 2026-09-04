@@ -11,6 +11,10 @@ import {
 import { storage } from "./storage";
 import { computeOpenPositionIrr } from "./xirr";
 import { acquirePortfolioWriteLock, getLatestPortfolioSnapshot } from "./portfolio-write-lock";
+import {
+  classifyDirectEquityImportRows,
+  type DirectEquityImportClassification,
+} from "./direct-equity-complete-history";
 
 // ─── Extended trade type ────────────────────────────────────────────────────
 // Carries everything the parser may extract from a broker document. The
@@ -60,6 +64,42 @@ export type ImportSourceMeta = {
 
 export type ContractNoteEntryMode = "APPLIED" | "HISTORY_ONLY";
 
+export async function previewHistoryOnlyContractNoteReconciliation(tx: any, args: {
+  tenantId: string;
+  trades: ContractNoteTrade[];
+  tradeDate: string;
+  currency: string;
+  portfolioId: string | null;
+  portfolioName: string;
+  entityId: string | null;
+}): Promise<Record<string, DirectEquityImportClassification>> {
+  const existingLedgerRows = await storage.getTradeTransactions(args.tenantId, tx);
+  const incomingRows = args.trades.map((trade) => {
+    const rowId = trade.rowId || makeRowFingerprint(
+      makeDestinationKey(args.tenantId, args.portfolioId ? `PF:${args.portfolioId}` : args.portfolioName),
+      trade,
+      args.tradeDate,
+    );
+    return {
+      rowId,
+      action: trade.action,
+      name: trade.name,
+      isin: trade.isin || null,
+      exchange: trade.exchange || null,
+      symbol: trade.symbol || null,
+      series: trade.series || null,
+      quantity: trade.quantity,
+      netAmount: trade.netAmount,
+      currency: args.currency,
+      entityId: args.entityId,
+      portfolioId: args.portfolioId,
+      portfolioName: args.portfolioName,
+      tradeDate: args.tradeDate,
+    };
+  });
+  return classifyDirectEquityImportRows({ existingLedgerRows, incomingRows });
+}
+
 async function recordHistoryOnlyContractNoteTrades(tx: any, args: {
   tenantId: string;
   noteImportId: string;
@@ -75,7 +115,15 @@ async function recordHistoryOnlyContractNoteTrades(tx: any, args: {
   currency: string;
   sourceMeta: ImportSourceMeta;
 }): Promise<any[]> {
-  const ledgerRows = args.trades.map((trade) => ({
+  const classifications = await previewHistoryOnlyContractNoteReconciliation(tx, args);
+  const ledgerRows = args.trades.map((trade) => {
+    const rowId = trade.rowId || makeRowFingerprint(
+      args.destinationKey,
+      trade,
+      args.fingerprintDate,
+    );
+    const reconciliation = classifications[rowId];
+    return {
     tenantId: args.tenantId,
     portfolioId: args.portfolioId,
     portfolioName: args.portfolioName,
@@ -111,14 +159,54 @@ async function recordHistoryOnlyContractNoteTrades(tx: any, args: {
     parserVersion: args.sourceMeta.parserVersion ?? null,
     contractNoteImportId: args.noteImportId,
     entryMode: "HISTORY_ONLY",
-  }));
+    reconciliationStatus: reconciliation?.status || "UNAVAILABLE",
+    reconciliationJson: reconciliation ? {
+      matchedTransactionIds: reconciliation.matchedTransactionIds,
+      reason: reconciliation.reason,
+      manualQuantity: reconciliation.manualQuantity,
+      importedQuantity: reconciliation.importQuantity,
+      manualAmount: reconciliation.manualAmount,
+      importedAmount: reconciliation.importAmount,
+    } : {
+      reason: "Reconciliation classification was unavailable.",
+    },
+  };
+  });
   if (ledgerRows.length > 0) {
     await tx.insert(tradeTransactions).values(ledgerRows);
   }
-  return args.trades.map((trade) => ({
-    name: trade.name,
-    action: trade.action,
+  const reconciliationItems = args.trades.map((trade) => {
+    const rowId = trade.rowId || makeRowFingerprint(args.destinationKey, trade, args.fingerprintDate);
+    const reconciliation = classifications[rowId];
+    return {
+      rowId,
+      name: trade.name,
+      action: trade.action,
+      status: reconciliation?.status || "UNAVAILABLE",
+      matchedTransactionIds: reconciliation?.matchedTransactionIds || [],
+      reason: reconciliation?.reason || "Reconciliation classification was unavailable.",
+    };
+  });
+  const reconciliationSummary = reconciliationItems.reduce<Record<string, number>>((summary, item) => {
+    summary[item.status] = (summary[item.status] || 0) + 1;
+    return summary;
+  }, {});
+  await tx.update(contractNoteImports).set({
+    sourceMetadata: {
+      ...(args.sourceMeta.sourceMetadata || {}),
+      reconciliation: {
+        summary: reconciliationSummary,
+        items: reconciliationItems,
+      },
+    },
+  }).where(eq(contractNoteImports.id, args.noteImportId));
+  return reconciliationItems.map((item) => ({
+    name: item.name,
+    action: item.action,
     applied: "recorded",
+    reconciliationStatus: item.status,
+    reconciliationReason: item.reason,
+    matchedTransactionIds: item.matchedTransactionIds,
   }));
 }
 

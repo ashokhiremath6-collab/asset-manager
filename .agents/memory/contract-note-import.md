@@ -9,11 +9,23 @@ The browser may select row IDs and confirm review, but it must never submit auth
 
 **How to apply:** Resolve selected rows and parsed header metadata from the server session at import time. Preserve one ledger row per source fill, including raw evidence and broker IDs.
 
-The import mode is also server-session authority. `HISTORY_ONLY` preserves the same source evidence and canonical tenant entity identity as a normal import, but neither import nor reversal may write holdings or snapshots.
+The import mode is also server-session authority. Direct-stock contract-note review accepts only `HISTORY_ONLY`; neither import nor reversal may write holdings or snapshots. Manual current holdings remain the sole authority for open quantity, cost, and terminal value.
 
-**Why:** Older notes are valid history, but applying them after current statements are loaded double-counts positions; a browser-controlled mode could bypass the intended accounting treatment.
+**Why:** Applying any note after the manual current register is established can double-count positions or overwrite the user's authoritative present-day record; a browser-controlled mode could bypass the intended accounting treatment.
 
-**How to apply:** Bind mode at parse time, persist it on the import and ledger rows, keep deduplication shared across modes, and allow only one append-only reversal chain per import.
+**How to apply:** Bind `HISTORY_ONLY` at parse time, reject any other requested mode at parse and confirmation, persist it on the import and ledger rows, and allow only one append-only reversal chain per import.
+
+Imported fills reconcile to manual history within the exact entity, destination book, strong security identity, action, and date. Exact aggregate overlap is evidence-only; a disagreement also remains evidence-only and manual history wins; only an imported group with no manual counterpart adds economics.
+
+**Why:** Contract notes prove source facts but must not duplicate a manually entered economic event or override a deliberate correction. Matching across brokerage books, family entities, or names can silently suppress a legitimate trade.
+
+**How to apply:** Persist `MATCHED_EXISTING`, `RECORDED_NEW`, `CONFLICT`, or `UNAVAILABLE` plus matched manual IDs and aggregate amounts. Reconcile before same-day cash-flow aggregation. Use ISIN, then exact exchange+symbol+series; never names or bare tickers.
+
+Historical holding statements are complete quantity checkpoints, never candidates for the current snapshot. Performance must fail closed when ledger quantity cannot bridge consecutive checkpoints or the authoritative current quantity.
+
+**Why:** A plausible XIRR or gain calculated from missing buys, oversells, unsupported splits, or a historical statement accidentally treated as current is materially misleading.
+
+**How to apply:** Mark statement snapshots `HISTORY_ONLY`, exclude them from every current-snapshot selector, compare consecutive checkpoint quantities against unique intervening buys/sells, and return unavailable gains/XIRR instead of guessed values when coverage is incomplete.
 
 Holding mutation may match only exact ISIN, then exact exchange + symbol + series. Names are evidence, never an automatic mutation key. Entity selection is an exact boundary; blank means unassigned only.
 

@@ -1,5 +1,9 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { snapshots } from "@shared/schema";
+
+export function currentStateSnapshots<T extends { evidenceKind?: string | null }>(rows: T[]): T[] {
+  return rows.filter((snapshot) => snapshot.evidenceKind !== "HISTORY_ONLY");
+}
 
 /**
  * Serializes every write that derives or mutates a portfolio snapshot.
@@ -35,7 +39,10 @@ export async function acquireTenantMfSnapshotWriteLock(
 export async function getLatestPortfolioSnapshot(tx: any, portfolioId: string): Promise<any | null> {
   const [latest] = await tx.select()
     .from(snapshots)
-    .where(eq(snapshots.portfolioId, portfolioId))
+    .where(and(
+      eq(snapshots.portfolioId, portfolioId),
+      sql`${snapshots.evidenceKind} is distinct from 'HISTORY_ONLY'`,
+    ))
     .orderBy(desc(snapshots.createdAt), desc(snapshots.id))
     .limit(1);
   return latest || null;

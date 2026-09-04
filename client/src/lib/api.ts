@@ -229,6 +229,13 @@ export const api = {
   updateEntityPan: (id: string, panNumber: string) =>
     fetchAPI(`/entities/${id}/pan`, { method: "PATCH", body: JSON.stringify({ panNumber }) }),
   getTradeTransactions: () => fetchAPI("/trade-transactions"),
+  getDirectEquityCompleteHistory: (params?: { entityIds?: string[] | null; includeUnassigned?: boolean }) => {
+    const query = new URLSearchParams();
+    if (params?.entityIds !== undefined) query.set("entityIds", (params.entityIds || []).join(","));
+    if (params?.includeUnassigned) query.set("includeUnassigned", "1");
+    const suffix = query.toString();
+    return fetchAPI(`/trade-transactions/direct-equity-complete-history${suffix ? `?${suffix}` : ""}`);
+  },
   deleteTradeTransaction: (id: string) => fetchAPI(`/trade-transactions/${id}`, { method: "DELETE" }),
   updateTradeTransaction: (id: string, body: {
     action?: TradeTransactionAction;

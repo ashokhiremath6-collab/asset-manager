@@ -1681,6 +1681,18 @@ export const tradeTransactions = pgTable("trade_transactions", {
   // Set when the row came from a contract-note import — links the ledger row
   // to its contract_note_imports fingerprint so the whole note can be undone.
   contractNoteImportId: varchar("contract_note_import_id").references(() => contractNoteImports.id, { onDelete: "set null" }),
+  // Contract-note history reconciliation is append-only. Imported evidence is
+  // retained even when a manually reconstructed event is authoritative; these
+  // fields state whether the imported row contributes an economic cash flow.
+  reconciliationStatus: text("reconciliation_status"), // MATCHED_EXISTING | RECORDED_NEW | CONFLICT | UNAVAILABLE
+  reconciliationJson: jsonb("reconciliation_json").$type<{
+    matchedTransactionIds?: string[];
+    reason?: string;
+    manualQuantity?: number;
+    importedQuantity?: number;
+    manualAmount?: number;
+    importedAmount?: number;
+  } | null>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [
   index("idx_trade_transactions_tenant_id").on(t.tenantId),
@@ -1688,6 +1700,7 @@ export const tradeTransactions = pgTable("trade_transactions", {
   index("idx_trade_transactions_tenant_date").on(t.tenantId, t.tradeDate),
   index("idx_trade_transactions_switch_pair").on(t.tenantId, t.switchPairId),
   index("idx_trade_transactions_linked_event").on(t.tenantId, t.linkedEventId),
+  index("idx_trade_transactions_reconciliation").on(t.tenantId, t.reconciliationStatus),
   index("idx_trade_transactions_reversal").on(t.reversalOfTransactionId),
   index("idx_trade_transactions_correction").on(t.correctionOfTransactionId),
   uniqueIndex("uq_trade_transactions_destination_row").on(t.tenantId, t.destinationKey, t.rowFingerprint),

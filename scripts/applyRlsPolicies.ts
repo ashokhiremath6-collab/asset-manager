@@ -322,7 +322,8 @@ async function apply() {
         USING (tenant_id = current_app_tenant_id())
     `);
     await client.query(`ALTER TABLE trade_transactions ENABLE ROW LEVEL SECURITY`);
-    console.log("[rls] trade_transactions: 4 policies applied, RLS enabled");
+    await client.query(`ALTER TABLE trade_transactions FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] trade_transactions: 4 policies applied, RLS enabled and forced");
 
     // ── contract_note_imports (contract note dedup fingerprints) ─────────────
     await client.query(`DROP POLICY IF EXISTS contract_note_imports_select_policy ON contract_note_imports`);
@@ -352,7 +353,8 @@ async function apply() {
         USING (tenant_id = current_app_tenant_id())
     `);
     await client.query(`ALTER TABLE contract_note_imports ENABLE ROW LEVEL SECURITY`);
-    console.log("[rls] contract_note_imports: 4 policies applied, RLS enabled");
+    await client.query(`ALTER TABLE contract_note_imports FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] contract_note_imports: 4 policies applied, RLS enabled and forced");
     console.log("[rls] catalysts: 4 policies applied, RLS enabled");
 
     // ── mf_reconciliation_runs (SELECT + INSERT + UPDATE; no DELETE — retained records) ──

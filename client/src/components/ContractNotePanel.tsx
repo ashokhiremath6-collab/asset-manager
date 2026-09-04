@@ -13,8 +13,8 @@ import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/as
 /**
  * Shared contract-note import panel: upload a broker contract note,
  * review the extracted trades, and confirm — trades are added to the trade
- * ledger and the matching equity-line holdings (PROMOTER or IIFL bucket)
- * are updated automatically. Includes recent imports with an auditable reversal.
+ * history ledger without changing the manually maintained current holdings.
+ * Includes recent imports with an auditable reversal.
  */
 
 function fmtINR(val: number | null | undefined) {
@@ -78,6 +78,22 @@ type ContractNoteParse = {
   documentConfidence?: number | null;
   sourceMetadata?: Record<string, unknown> | null;
   parseSessionId: string;
+};
+
+type ContractNoteReconciliationItem = {
+  rowId: string;
+  status: "MATCHED_EXISTING" | "RECORDED_NEW" | "CONFLICT" | "UNAVAILABLE";
+  matchedTransactionIds: string[];
+  reason: string;
+  manualQuantity: number;
+  importQuantity: number;
+  manualAmount: number;
+  importAmount: number;
+};
+
+type ContractNoteReconciliationPreview = {
+  items: ContractNoteReconciliationItem[];
+  summary: Record<string, number>;
 };
 
 type HoldingLinkRequest = {
@@ -210,7 +226,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   const fileRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState("");
   const [password, setPassword] = useState("");
-  const [entryMode, setEntryMode] = useState<"APPLIED" | "HISTORY_ONLY">("APPLIED");
+  const entryMode = "HISTORY_ONLY" as const;
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [parsed, setParsed] = useState<ContractNoteParse | null>(null);
@@ -227,10 +243,41 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     queryKey: ["entities"],
     queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
   });
+  const reconciliationDate = assetDateToIso(tradeDate);
+  const { data: reconciliationPreview, isFetching: reconciliationLoading } = useQuery<ContractNoteReconciliationPreview>({
+    queryKey: [
+      "contract-note-reconciliation-preview",
+      parsed?.parseSessionId,
+      reconciliationDate,
+      entityName,
+      "bucket" in target ? target.bucket : target.portfolioId,
+    ],
+    enabled: !!parsed?.parseSessionId && !!reconciliationDate,
+    queryFn: async () => {
+      const res = await fetch("/api/contract-notes/reconcile-preview", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          parseSessionId: parsed!.parseSessionId,
+          tradeDate: reconciliationDate,
+          ...("bucket" in target ? { bucket: target.bucket } : { portfolioId: target.portfolioId }),
+          entityName: entityName || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Could not reconcile this preview");
+      return data;
+    },
+    retry: false,
+  });
+  const reconciliationByRowId = new Map(
+    (reconciliationPreview?.items || []).map((item) => [item.rowId, item]),
+  );
 
   const parseFile = async (
     file: File,
-    selectedEntryMode: "APPLIED" | "HISTORY_ONLY" = entryMode,
+    selectedEntryMode: "HISTORY_ONLY" = entryMode,
   ) => {
     latestFile.current = file;
     setFileName(file.name);
@@ -352,11 +399,18 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       if (!res.ok) throw new Error(data.message || "Import failed");
       toast({
         title: `${data.entryMode === "HISTORY_ONLY" ? "Recorded" : "Imported"} ${data.imported} trade${data.imported === 1 ? "" : "s"}`,
-        description: data.duplicatesSkipped
-          ? `${data.duplicatesSkipped} duplicate fill${data.duplicatesSkipped === 1 ? " was" : "s were"} skipped.`
-          : data.entryMode === "HISTORY_ONLY"
-            ? "Historical ledger updated. Current units, cost and valuation were not changed."
-            : "Ledger updated and a new holdings snapshot was created.",
+        description: [
+          data.duplicatesSkipped
+            ? `${data.duplicatesSkipped} duplicate fill${data.duplicatesSkipped === 1 ? " was" : "s were"} skipped.`
+            : null,
+          data.reconciliationSummary?.MATCHED_EXISTING
+            ? `${data.reconciliationSummary.MATCHED_EXISTING} trade${data.reconciliationSummary.MATCHED_EXISTING === 1 ? "" : "s"} linked to existing manual history without adding another cash flow.`
+            : null,
+          data.reconciliationSummary?.CONFLICT
+            ? `${data.reconciliationSummary.CONFLICT} conflict${data.reconciliationSummary.CONFLICT === 1 ? "" : "s"} retained as evidence; manual history remains authoritative.`
+            : null,
+          "Current units, cost and valuation were not changed.",
+        ].filter(Boolean).join(" "),
       });
       onDone();
     } catch (err: any) {
@@ -390,30 +444,14 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           <Input value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Usually your PAN" data-testid="input-contract-note-password" />
         </div>
         <div className="space-y-1.5">
-          <Label>How should these trades be recorded?</Label>
-          <Select
-            value={entryMode}
-            onValueChange={(value) => {
-              const nextMode = value as "APPLIED" | "HISTORY_ONLY";
-              setEntryMode(nextMode);
-              if (latestFile.current) void parseFile(latestFile.current, nextMode);
-            }}
-            disabled={parsing}
-          >
-            <SelectTrigger data-testid="select-contract-note-entry-mode">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="APPLIED">Apply to current balance</SelectItem>
-              <SelectItem value="HISTORY_ONLY">Historical record only</SelectItem>
-            </SelectContent>
-          </Select>
+          <Label>Import protection</Label>
+          <div className="flex h-10 items-center rounded-md border bg-muted/40 px-3 text-sm" data-testid="text-contract-note-history-only">
+            History and reconciliation only
+          </div>
         </div>
       </div>
       <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        {entryMode === "HISTORY_ONLY"
-          ? "Historical record only adds audited BUY/SELL rows. It never changes current units, cost, value or snapshots."
-          : "Apply to current balance records the trades and creates the updated holdings snapshot."}
+        Contract notes add audited BUY/SELL evidence for reconciliation. They never change current units, cost, value or snapshots.
       </div>
 
       {parsed && parsed.trades.length > 0 && (
@@ -434,6 +472,21 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
             <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
               Equity Segment Summary and detailed fills do not fully reconcile. No rows were selected automatically;
               review the warnings and affected rows before importing.
+            </div>
+          )}
+          {reconciliationLoading && (
+            <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              Checking the selected trades against existing manual history…
+            </div>
+          )}
+          {!!reconciliationPreview?.summary?.MATCHED_EXISTING && (
+            <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400" data-testid="text-contract-note-matched-history">
+              {reconciliationPreview.summary.MATCHED_EXISTING} trade{reconciliationPreview.summary.MATCHED_EXISTING === 1 ? "" : "s"} match existing manual history. The source evidence will be linked without creating another performance cash flow.
+            </div>
+          )}
+          {(!!reconciliationPreview?.summary?.CONFLICT || !!reconciliationPreview?.summary?.UNAVAILABLE) && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400" data-testid="text-contract-note-reconciliation-warning">
+              {reconciliationPreview.summary.CONFLICT || 0} conflicting and {reconciliationPreview.summary.UNAVAILABLE || 0} unavailable trade{(reconciliationPreview.summary.CONFLICT || 0) + (reconciliationPreview.summary.UNAVAILABLE || 0) === 1 ? "" : "s"} will be retained as evidence only. Manual history remains authoritative and current holdings will not change.
             </div>
           )}
           {parsed.warnings.map((w, i) => (
@@ -557,13 +610,25 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
                   <th className="px-2 py-1.5 font-semibold">Stock</th>
                   <th className="px-2 py-1.5 font-semibold">Identifiers</th>
                   <th className="px-2 py-1.5 font-semibold">Side</th>
+                   <th className="px-2 py-1.5 font-semibold">Reconciliation</th>
                   <th className="px-2 py-1.5 font-semibold text-right">Qty</th>
                   <th className="px-2 py-1.5 font-semibold text-right">Price</th>
                   <th className="px-2 py-1.5 font-semibold text-right">Net Amount</th>
                 </tr>
               </thead>
               <tbody>
-                {parsed.trades.map((t, i) => (
+                {parsed.trades.map((t, i) => {
+                  const reconciliation = reconciliationByRowId.get(t.rowId);
+                  const reconciliationLabel = reconciliation?.status === "MATCHED_EXISTING"
+                    ? "Matches manual history"
+                    : reconciliation?.status === "RECORDED_NEW"
+                      ? "New history"
+                      : reconciliation?.status === "CONFLICT"
+                        ? "Conflict"
+                        : reconciliation?.status === "UNAVAILABLE"
+                          ? "Evidence only"
+                          : "Checking…";
+                  return (
                   <tr key={i} className={`border-t ${t.needsReview ? "bg-amber-500/5" : ""}`} data-testid={`row-cn-trade-${i}`}>
                     <td className="px-2 py-1.5">
                       <input type="checkbox" checked={selected[i]} onChange={(e) => setSelected((s) => s.map((v, j) => (j === i ? e.target.checked : v)))} data-testid={`checkbox-cn-trade-${i}`} />
@@ -606,11 +671,24 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
                     <td className="px-2 py-1.5">
                       <Badge variant="outline" className={t.action === "BUY" ? "text-emerald-700 border-emerald-300" : "text-red-700 border-red-300"}>{t.action}</Badge>
                     </td>
+                    <td className="px-2 py-1.5">
+                      <Badge
+                        variant="outline"
+                        className={reconciliation?.status === "MATCHED_EXISTING"
+                          ? "border-emerald-300 text-emerald-700 dark:text-emerald-400"
+                          : reconciliation?.status === "CONFLICT" || reconciliation?.status === "UNAVAILABLE"
+                            ? "border-amber-300 text-amber-700 dark:text-amber-400"
+                            : ""}
+                        title={reconciliation?.reason}
+                      >
+                        {reconciliationLabel}
+                      </Badge>
+                    </td>
                     <td className="px-2 py-1.5 text-right font-mono">{fmtQty(t.quantity)}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{fmtUnit(t.price)}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{fmtINR(t.netAmount)}</td>
                   </tr>
-                ))}
+                );})}
               </tbody>
             </table>
           </div>
@@ -623,7 +701,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
             {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
             {holdingLinkRequest
               ? `Confirm link & import ${chosen.length} trade${chosen.length === 1 ? "" : "s"}`
-              : `Confirm ${chosen.length} trade${chosen.length === 1 ? "" : "s"} — update ledger & holdings`}
+              : `Confirm ${chosen.length} trade${chosen.length === 1 ? "" : "s"} — reconcile history only`}
           </Button>
         </div>
       )}

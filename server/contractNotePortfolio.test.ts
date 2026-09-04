@@ -175,8 +175,12 @@ test("history-only import and undo preserve the exact holding snapshot and total
     .where(eq(tradeTransactions.contractNoteImportId, noteImportId));
   assert.equal(forwardLedger.length, 2);
   assert.ok(forwardLedger.every((row) => row.entryMode === "HISTORY_ONLY"));
+  assert.ok(forwardLedger.every((row) => row.reconciliationStatus === "RECORDED_NEW"));
   assert.equal(forwardLedger.find((row) => row.action === "BUY")?.charges, 5);
   assert.equal(forwardLedger.find((row) => row.action === "SELL")?.realizedGain, null);
+  const [savedImport] = await db.select().from(contractNoteImports)
+    .where(eq(contractNoteImports.id, noteImportId));
+  assert.deepEqual((savedImport.sourceMetadata as any)?.reconciliation?.summary, { RECORDED_NEW: 2 });
 
   await withTenantDbContext(userId, tenantId, (tx) =>
     undoContractNoteImport(tx as any, { tenantId, noteId: noteImportId }));
@@ -196,6 +200,83 @@ test("history-only import and undo preserve the exact holding snapshot and total
   assert.equal(allLedger.length, 4);
   assert.ok(allLedger.every((row) => row.entryMode === "HISTORY_ONLY"));
   assert.equal(allLedger.filter((row) => row.reversalOfTransactionId).length, 2);
+});
+
+test("history-only imports persist exact manual links and fail closed on conflicts", async () => {
+  await wipe();
+  await seedHolding();
+  const [manual] = await db.insert(tradeTransactions).values({
+    tenantId,
+    userId,
+    portfolioId,
+    portfolioName: `${TAG} Direct Equity`,
+    portfolioType: "DIRECT_EQUITY",
+    entityId: null,
+    entityName: null,
+    action: "BUY",
+    name: `${TAG} Matched Ltd`,
+    isin: "INE004A01030",
+    exchange: "NSE",
+    ticker: "MATCH",
+    symbol: "MATCH",
+    series: "EQ",
+    assetType: "equity",
+    quantity: 10,
+    price: 100,
+    amount: 1005,
+    signedCashAmount: -1005,
+    currency: "INR",
+    tradeDate: "2026-08-10",
+    entryMode: "HISTORY_ONLY",
+  }).returning();
+  const beforeSnapshots = await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId));
+  const beforeHoldings = await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+
+  const matched = await runImport([{
+    name: `${TAG} Matched Ltd`,
+    symbol: "MATCH",
+    isin: "INE004A01030",
+    exchange: "NSE",
+    series: "EQ",
+    action: "BUY",
+    quantity: 10,
+    price: 100,
+    netAmount: 1005,
+  }], "HISTORY_ONLY");
+  assert.equal(matched.results[0].reconciliationStatus, "MATCHED_EXISTING");
+  assert.deepEqual(matched.results[0].matchedTransactionIds, [manual.id]);
+  const [matchedLedger] = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.contractNoteImportId, matched.noteImportId));
+  assert.equal(matchedLedger.reconciliationStatus, "MATCHED_EXISTING");
+  assert.deepEqual((matchedLedger.reconciliationJson as any)?.matchedTransactionIds, [manual.id]);
+
+  const conflicted = await runImport([{
+    name: `${TAG} Matched Ltd`,
+    symbol: "MATCH",
+    isin: "INE004A01030",
+    exchange: "NSE",
+    series: "EQ",
+    action: "BUY",
+    quantity: 9,
+    price: 100,
+    netAmount: 900,
+  }], "HISTORY_ONLY");
+  assert.equal(conflicted.results[0].reconciliationStatus, "CONFLICT");
+  const [conflictLedger] = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.contractNoteImportId, conflicted.noteImportId));
+  assert.equal(conflictLedger.reconciliationStatus, "CONFLICT");
+  assert.deepEqual((conflictLedger.reconciliationJson as any)?.matchedTransactionIds, [manual.id]);
+
+  assert.deepEqual(
+    await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId)),
+    beforeSnapshots,
+    "matched/conflicting evidence must not create or mutate snapshots",
+  );
+  assert.deepEqual(
+    await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId)),
+    beforeHoldings,
+    "matched/conflicting evidence must not alter current holdings",
+  );
 });
 
 test("BUY of a new stock creates a holding; SELL full-exit removes it; undo restores (append-only)", async () => {

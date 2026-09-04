@@ -55,7 +55,7 @@ import {
 } from "./bank-cash-domain";
 import { persistBankStatementConfirmation } from "./bank-cash-store";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
-import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
+import { acquirePortfolioWriteLock, currentStateSnapshots } from "./portfolio-write-lock";
 import {
   activeDirectEquityScopeHeads,
   compareDirectEquityLedgerRows,
@@ -3687,6 +3687,7 @@ export async function registerRoutes(
         const snapshot = await storage.createSnapshot({
           asOfDate: canonicalAsOfDate,
           sourceName: sourceName || "Excel Upload",
+          evidenceKind: isHistorical ? "HISTORY_ONLY" : null,
           totalValue: totalValue || null,
           portfolioId: resolvedPortfolioId,
         }, tx);
@@ -6005,10 +6006,20 @@ export async function registerRoutes(
     // Direct Equity owners can have independently dated snapshots. Select the
     // newest statement containing the requested holding/owner rather than the
     // portfolio's newest snapshot for some other family member.
-    const orderedSnapshots = sortSnapshotsByStatementDate(
-      await storage.getSnapshotsByPortfolio(portfolio!.id, tx),
-    );
     const holdingsBySnapshot = new Map<string, Awaited<ReturnType<typeof storage.getHoldingsBySnapshot>>>();
+    const allPortfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio!.id, tx);
+    if (holdingId) {
+      for (const historical of allPortfolioSnapshots.filter((candidate) => candidate.evidenceKind === "HISTORY_ONLY")) {
+        const historicalHoldings = await storage.getHoldingsBySnapshot(historical.id, tx);
+        holdingsBySnapshot.set(historical.id, historicalHoldings);
+        if (historicalHoldings.some((holding) => holding.id === holdingId)) {
+          throw new RowValidationError(index, 409, "Historical statement holdings are evidence only and cannot be changed");
+        }
+      }
+    }
+    const orderedSnapshots = sortSnapshotsByStatementDate(
+      currentStateSnapshots(allPortfolioSnapshots),
+    );
     let snapshot = null as typeof orderedSnapshots[number] | null;
     if (holdingId || entityId) {
       for (const candidate of orderedSnapshots) {
@@ -6526,6 +6537,184 @@ export async function registerRoutes(
     res.json(data);
   });
 
+  app.get("/api/trade-transactions/direct-equity-complete-history", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const rawEntityIds = typeof req.query.entityIds === "string"
+        ? req.query.entityIds.split(",").map((id) => id.trim()).filter(Boolean)
+        : null;
+      const includeUnassigned = req.query.includeUnassigned === "1";
+      const userId = getUserId(req);
+      const data = await withTenantDbContext(userId, tenantId, async (tx) => {
+        const [transactions, workspaceEntities, tenantPortfolios, promoterRows, iiflRows] = await Promise.all([
+          storage.getTradeTransactions(tenantId, tx),
+          storage.getEntities(undefined, tenantId, tx),
+          storage.getPortfolios(undefined, tenantId, tx),
+          storage.getEquityLineHoldings("PROMOTER", undefined, tenantId, tx),
+          storage.getEquityLineHoldings("IIFL", undefined, tenantId, tx),
+        ]);
+        const directPortfolios = tenantPortfolios.filter((portfolio: any) => portfolio.type === "DIRECT_EQUITY");
+        const portfolioEvidence = await Promise.all(directPortfolios.map(async (portfolio: any) => {
+          const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id, tx);
+          const entries = await Promise.all(portfolioSnapshots.map(async (snapshot: any) => ({
+            latest: snapshot,
+            holdings: await storage.getHoldingsBySnapshot(snapshot.id, tx),
+          })));
+          const selected = selectDashboardSnapshotForScope(portfolio, entries, null, false);
+          const normalizeHolding = (holding: any) => ({
+            ...holding,
+            entityId: holding.entityId || portfolio.entityId || null,
+            entityName: null,
+            currency: holding.currency || portfolio.currency || "INR",
+          });
+          const currentHoldings = (selected?.holdings || []).map(normalizeHolding);
+          const quantitySnapshots = entries
+            .filter((entry: any) => entry.latest.evidenceKind === "HISTORY_ONLY" && parseSnapshotAsOf(entry.latest.asOfDate))
+            .map((entry: any) => ({
+              id: entry.latest.id,
+              portfolioId: portfolio.id,
+              asOfDate: parseSnapshotAsOf(entry.latest.asOfDate)!,
+              evidenceKind: "HISTORY_ONLY",
+              holdings: entry.holdings.map(normalizeHolding),
+            }));
+          if (selected?.latest) {
+            const currentEntityIds = new Set(currentHoldings.map((holding: any) => holding.entityId || null));
+            const latestHistoricalByEntity = new Map<string | null, any[]>();
+            for (const snapshot of quantitySnapshots) {
+              for (const holding of snapshot.holdings) {
+                latestHistoricalByEntity.set(holding.entityId || null, snapshot.holdings.filter(
+                  (candidate: any) => (candidate.entityId || null) === (holding.entityId || null),
+                ));
+              }
+            }
+            const zeroExitRows = Array.from(latestHistoricalByEntity.entries())
+              .filter(([entityId]) => !currentEntityIds.has(entityId))
+              .flatMap(([, holdings]) => holdings.map((holding: any) => ({
+                ...holding,
+                id: `current-zero:${holding.id}`,
+                quantity: 0,
+                purchaseValue: 0,
+                currentValue: 0,
+              })));
+            quantitySnapshots.push({
+              id: `current:${portfolio.id}`,
+              portfolioId: portfolio.id,
+              asOfDate: currentIstIsoDate(),
+              evidenceKind: "CURRENT",
+              holdings: [...currentHoldings, ...zeroExitRows],
+            });
+          }
+          return {
+            portfolioId: portfolio.id,
+            currentHoldings,
+            quantitySnapshots,
+            hasAuthoritativeCurrent: !!selected?.latest && selected.latest.evidenceKind !== "HISTORY_ONLY",
+          };
+        }));
+        return {
+          transactions,
+          workspaceEntities,
+          currentPortfolioHoldings: portfolioEvidence.flatMap((item) => item.currentHoldings),
+          quantitySnapshots: portfolioEvidence.flatMap((item) => item.quantitySnapshots),
+          missingAuthoritativeCurrentPortfolioIds: portfolioEvidence
+            .filter((item) => !item.hasAuthoritativeCurrent)
+            .map((item) => item.portfolioId),
+          equityLineRows: [...promoterRows, ...iiflRows],
+        };
+      });
+      const validEntityIds = new Set(data.workspaceEntities.map((entity: any) => entity.id));
+      if (rawEntityIds?.some((id) => !validEntityIds.has(id))) {
+        return res.status(400).json({ message: "One or more selected entities are not in this workspace" });
+      }
+      const selectedEntityIds = rawEntityIds ? new Set(rawEntityIds) : null;
+      const entityNameCounts = new Map<string, number>();
+      for (const entity of data.workspaceEntities) {
+        const key = entity.name.trim().toUpperCase();
+        entityNameCounts.set(key, (entityNameCounts.get(key) || 0) + 1);
+      }
+      const uniqueEntityByName = new Map<string, any>();
+      for (const entity of data.workspaceEntities) {
+        const key = entity.name.trim().toUpperCase();
+        if (entityNameCounts.get(key) === 1) uniqueEntityByName.set(key, entity);
+      }
+      const uniqueSelectedNames = new Set<string>();
+      for (const entity of data.workspaceEntities) {
+        if (!selectedEntityIds || selectedEntityIds.has(entity.id)) {
+          const key = entity.name.trim().toUpperCase();
+          if (entityNameCounts.get(key) === 1) uniqueSelectedNames.add(key);
+        }
+      }
+      const scope = {
+        entityIds: selectedEntityIds,
+        uniqueEntityNames: selectedEntityIds ? uniqueSelectedNames : null,
+        includeUnassigned,
+      };
+      const entityNames = Object.fromEntries(
+        data.workspaceEntities.map((entity: any) => [entity.id, entity.name]),
+      );
+      const snapshotHoldings = data.currentPortfolioHoldings.map((holding: any) => ({
+        ...holding,
+        entityName: holding.entityId ? entityNames[holding.entityId] || null : null,
+      }));
+      const lineHoldings = data.equityLineRows.map((holding: any) => {
+        const exactEntity = holding.entityName
+          ? uniqueEntityByName.get(holding.entityName.trim().toUpperCase())
+          : null;
+        return {
+          id: holding.id,
+          entityId: exactEntity?.id || null,
+          entityName: exactEntity?.name || holding.entityName || null,
+          companyName: holding.name,
+          ticker: holding.ticker,
+          isin: holding.isin,
+          exchange: holding.exchange,
+          series: holding.series,
+          quantity: holding.quantity,
+          purchaseValue: holding.purchaseValue,
+          currentValue: holding.currentValue,
+          currency: "INR",
+        };
+      });
+      const currentHoldings = [...snapshotHoldings, ...lineHoldings]
+        .filter((holding: any) => matchesIdentitySafeEntityScope(holding, scope));
+      const ledgerRows = data.transactions
+        .filter((row: any) => row.portfolioType === "DIRECT_EQUITY" && row.assetType === "equity")
+        .filter((row: any) => matchesIdentitySafeEntityScope(row, scope));
+      const quantitySnapshots = data.quantitySnapshots.map((snapshot: any) => ({
+        ...snapshot,
+        holdings: snapshot.holdings.filter((holding: any) => matchesIdentitySafeEntityScope(holding, scope)),
+      })).filter((snapshot: any) => snapshot.holdings.length > 0);
+      const {
+        buildDirectEquityCompleteHistory,
+        buildDirectEquitySnapshotQuantityChecks,
+      } = await import("./direct-equity-complete-history");
+      const snapshotQuantityChecks = buildDirectEquitySnapshotQuantityChecks({
+        ledgerRows,
+        snapshots: quantitySnapshots,
+        entityNames,
+        requireAuthoritativeCurrentForPortfolioIds: data.missingAuthoritativeCurrentPortfolioIds,
+        terminalDate: currentIstIsoDate(),
+      });
+      const report = buildDirectEquityCompleteHistory({
+        ledgerRows,
+        holdings: currentHoldings,
+        entityNames,
+        terminalDate: currentIstIsoDate(),
+        snapshotQuantityChecks,
+      });
+      res.json({
+        ...report,
+        snapshotQuantityChecks,
+        terminalDate: currentIstIsoDate(),
+        currentHoldingCount: currentHoldings.length,
+        ledgerRowCount: ledgerRows.length,
+      });
+    } catch (err: any) {
+      console.error("[direct-equity-complete-history] Error:", err);
+      res.status(500).json({ message: err.message || "Could not build complete direct-stock history" });
+    }
+  });
+
   // A computed projection over the permanent ledger. No feed or rollup rows
   // are stored: the default seven-day window is only a presentation policy.
   app.get("/api/dashboard/activity", async (req: Request, res: Response) => {
@@ -6695,7 +6884,13 @@ export async function registerRoutes(
     const portfolio = await storage.getPortfolioForTenant(row.portfolioId, tenantId, tx);
     if (!portfolio) throw new LedgerCorrectionError(404, "Portfolio not found");
     await acquirePortfolioWriteLock(tx, tenantId, portfolio.id);
-    const snapshots = sortSnapshotsByStatementDate(await storage.getSnapshotsByPortfolio(portfolio.id, tx));
+    const allSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id, tx);
+    if (row.appliedSnapshotId && allSnapshots.some(
+      (snapshot) => snapshot.id === row.appliedSnapshotId && snapshot.evidenceKind === "HISTORY_ONLY",
+    )) {
+      throw new LedgerCorrectionError(409, "Historical statement holdings are evidence only and cannot be corrected");
+    }
+    const snapshots = sortSnapshotsByStatementDate(currentStateSnapshots(allSnapshots));
     const snapshot = (row.appliedSnapshotId && snapshots.find(s => s.id === row.appliedSnapshotId)) || snapshots[0];
     if (!snapshot) throw new LedgerCorrectionError(409, "No portfolio snapshot is available for this correction");
     const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
@@ -6834,9 +7029,9 @@ export async function registerRoutes(
       let derivedAvg: number | null = null;
       if (head.action === "SELL" || head.action === "SWITCH_OUT") {
         const portfolio = await storage.getPortfolioForTenant(head.portfolioId, tenantId, tx);
-        const snapshots = sortSnapshotsByStatementDate(
+        const snapshots = sortSnapshotsByStatementDate(currentStateSnapshots(
           await storage.getSnapshotsByPortfolio(head.portfolioId, tx),
-        );
+        ));
         const snapshot = snapshots.find((item) => item.id === head.appliedSnapshotId);
         const holdings = snapshot ? await storage.getHoldingsBySnapshot(snapshot.id, tx) : [];
         const holding = (head.appliedHoldingId && holdings.find((item) => item.id === head.appliedHoldingId)) ||
@@ -7578,14 +7773,13 @@ export async function registerRoutes(
       const file = req.file;
       if (!file) return res.status(400).json({ message: "No file uploaded" });
       if (!await unlockReqPdfs(req, res, tenantId)) return;
-      const entryMode = req.body?.entryMode === "HISTORY_ONLY"
-        ? "HISTORY_ONLY"
-        : req.body?.entryMode === "APPLIED"
-          ? "APPLIED"
-          : null;
-      if (!entryMode) {
-        return res.status(400).json({ message: "Choose how this contract note should be recorded." });
+      if (req.body?.entryMode && req.body.entryMode !== "HISTORY_ONLY") {
+        return res.status(409).json({
+          message: "Contract notes are reconciliation evidence only. They cannot change the manually maintained current holdings.",
+          code: "HISTORY_ONLY_REQUIRED",
+        });
       }
+      const entryMode = "HISTORY_ONLY" as const;
 
       const requestedBucket = req.body?.bucket === "PROMOTER" || req.body?.bucket === "IIFL"
         ? req.body.bucket
@@ -7620,18 +7814,18 @@ export async function registerRoutes(
       if (result.fileHash || (result.noteNumber && result.tradeDate)) {
         const { contractNoteImports } = await import("@shared/schema");
         const { and: andOp, eq: eqOp, or: orOp } = await import("drizzle-orm");
-        const { db } = await import("./db");
-        const [existing] = await db.select().from(contractNoteImports).where(andOp(
-          eqOp(contractNoteImports.tenantId, tenantId),
-          eqOp(contractNoteImports.destinationKey, destinationKey),
-          orOp(
-            ...(result.fileHash ? [eqOp(contractNoteImports.sourceFileHash, result.fileHash)] : []),
-            ...(result.noteNumber && result.tradeDate ? [andOp(
-              eqOp(contractNoteImports.noteNumber, result.noteNumber),
-              eqOp(contractNoteImports.tradeDate, result.tradeDate),
-            )] : []),
-          ),
-        ));
+        const [existing] = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+          tx.select().from(contractNoteImports).where(andOp(
+            eqOp(contractNoteImports.tenantId, tenantId),
+            eqOp(contractNoteImports.destinationKey, destinationKey),
+            orOp(
+              ...(result.fileHash ? [eqOp(contractNoteImports.sourceFileHash, result.fileHash)] : []),
+              ...(result.noteNumber && result.tradeDate ? [andOp(
+                eqOp(contractNoteImports.noteNumber, result.noteNumber),
+                eqOp(contractNoteImports.tradeDate, result.tradeDate),
+              )] : []),
+            ),
+          )));
         alreadyImported = !!existing;
       }
 
@@ -7649,6 +7843,94 @@ export async function registerRoutes(
       }
       console.error("[contract-note-parse] Error:", err);
       res.status(422).json({ message: err.message || "Failed to parse contract note" });
+    }
+  });
+
+  app.post("/api/contract-notes/reconcile-preview", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = sifZ.object({
+        parseSessionId: sifZ.string().uuid(),
+        tradeDate: sifZ.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        bucket: sifZ.enum(["PROMOTER", "IIFL"]).optional(),
+        portfolioId: sifZ.string().trim().min(1).max(100).optional(),
+        entityName: sifZ.string().trim().max(200).nullish(),
+        selectedRowIds: sifZ.array(sifZ.string().regex(/^[a-f0-9]{64}$/i)).max(1000).optional(),
+      }).safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid reconciliation preview request" });
+      }
+      const { parseSessionId, tradeDate, bucket, portfolioId, entityName, selectedRowIds } = parsed.data;
+      if ((!bucket && !portfolioId) || (bucket && portfolioId)) {
+        return res.status(400).json({ message: "Choose exactly one destination book." });
+      }
+      const userId = getUserId(req);
+      const session = getContractNoteParseSession(parseSessionId);
+      if (!session || session.tenantId !== tenantId || session.userId !== userId) {
+        return res.status(410).json({
+          message: "This review session expired. Parse the source file again.",
+          code: "PARSE_SESSION_EXPIRED",
+        });
+      }
+      if (session.entryMode !== "HISTORY_ONLY") {
+        return res.status(409).json({
+          message: "This older review session is not protected. Parse the source file again.",
+          code: "HISTORY_ONLY_REQUIRED",
+        });
+      }
+      const destinationLabel = portfolioId ? `PF:${portfolioId}` : bucket!;
+      if (session.destinationLabel !== destinationLabel) {
+        return res.status(400).json({ message: "The reviewed rows belong to a different destination book." });
+      }
+      const sourceDate = /^\d{4}-\d{2}-\d{2}$/.test(session.result.tradeDate || "")
+        ? session.result.tradeDate!
+        : tradeDate;
+      if (!sourceDate) {
+        return res.json({ items: [], summary: { UNAVAILABLE: session.result.trades.length } });
+      }
+      const selectedSet = selectedRowIds ? new Set(selectedRowIds) : null;
+      const trades = session.result.trades.filter((trade) => !selectedSet || selectedSet.has(trade.rowId!));
+      if (selectedSet && trades.length !== selectedSet.size) {
+        return res.status(400).json({ message: "One or more selected rows are not in this review session." });
+      }
+      const tenantEntities = await storage.getEntities(undefined, tenantId);
+      const selectedEntity = entityName
+        ? tenantEntities.find((entity: any) => entity.name === entityName)
+        : undefined;
+      if (entityName && !selectedEntity) {
+        return res.status(400).json({ message: "Select one exact family member from this workspace." });
+      }
+      let portfolioName = bucket === "PROMOTER" ? "Promoter Stocks" : "IIFL Stocks";
+      let reconciliationCurrency = "INR";
+      if (portfolioId) {
+        const portfolio = await storage.getPortfolioForTenant(portfolioId, tenantId);
+        if (!portfolio || portfolio.type !== "DIRECT_EQUITY") {
+          return res.status(404).json({ message: "Direct Equity portfolio not found." });
+        }
+        portfolioName = portfolio.name;
+        reconciliationCurrency = portfolio.currency || "INR";
+      }
+      const { previewHistoryOnlyContractNoteReconciliation } = await import("./contractNotes");
+      const classifications = await withTenantDbContext(userId, tenantId, (tx) =>
+        previewHistoryOnlyContractNoteReconciliation(tx, {
+          tenantId,
+          trades,
+          tradeDate: sourceDate,
+          portfolioId: portfolioId || null,
+          portfolioName,
+          entityId: selectedEntity?.id || null,
+          currency: reconciliationCurrency,
+        }));
+      const items = trades.map((trade) => classifications[trade.rowId!]).filter(Boolean);
+      const summary = items.reduce<Record<string, number>>((counts, item) => {
+        counts[item.status] = (counts[item.status] || 0) + 1;
+        return counts;
+      }, {});
+      res.json({ items, summary });
+    } catch (err: any) {
+      console.error("[contract-note-reconcile-preview] Error:", err);
+      res.status(500).json({ message: err.message || "Could not reconcile the reviewed trades" });
     }
   });
 
@@ -7701,6 +7983,12 @@ export async function registerRoutes(
         return res.status(410).json({
           message: "This review session expired or is no longer available. Parse the source file again.",
           code: "PARSE_SESSION_EXPIRED",
+        });
+      }
+      if (session.entryMode !== "HISTORY_ONLY") {
+        return res.status(409).json({
+          message: "This older review session allowed balance changes. Parse the document again in the protected history-only workflow.",
+          code: "HISTORY_ONLY_REQUIRED",
         });
       }
       const destinationLabel = portfolioId ? `PF:${portfolioId}` : bucket!;
@@ -7813,7 +8101,7 @@ export async function registerRoutes(
           applyContractNoteImportToPortfolio(tx, {
             tenantId, userId, broker, noteNumber: effectiveNoteNumber, tradeDate: effectiveTradeDate,
             portfolio, entityName: authoritativeEntityName, trades: authoritativeTrades, sourceMeta,
-            entryMode: session.entryMode,
+            entryMode: "HISTORY_ONLY",
             legacyHoldingLinks: Object.fromEntries(
               holdingLinks.map((link) => [link.rowId, link.holdingId]),
             ),
@@ -7823,7 +8111,7 @@ export async function registerRoutes(
           applyContractNoteImport(tx, {
             tenantId, userId, broker, noteNumber: effectiveNoteNumber, tradeDate: effectiveTradeDate,
             bucket: bucket!, entityName: authoritativeEntityName, trades: authoritativeTrades, sourceMeta,
-            entryMode: session.entryMode,
+            entryMode: "HISTORY_ONLY",
           }));
       }
 
@@ -7834,7 +8122,12 @@ export async function registerRoutes(
         ok: true,
         imported: outcome.results.length,
         duplicatesSkipped: outcome.duplicatesSkipped || 0,
-        entryMode: session.entryMode,
+        entryMode: "HISTORY_ONLY",
+        reconciliationSummary: outcome.results.reduce((counts: Record<string, number>, row: any) => {
+          const status = row.reconciliationStatus || "UNAVAILABLE";
+          counts[status] = (counts[status] || 0) + 1;
+          return counts;
+        }, {}),
         results: outcome.results,
       });
     } catch (err: any) {
@@ -7864,14 +8157,14 @@ export async function registerRoutes(
       const portfolioId = typeof req.query.portfolioId === "string" ? req.query.portfolioId : undefined;
       const { contractNoteImports } = await import("@shared/schema");
       const { and: andOp, eq: eqOp, desc: descOp } = await import("drizzle-orm");
-      const { db } = await import("./db");
       const conds = [eqOp(contractNoteImports.tenantId, tenantId)];
       if (portfolioId) conds.push(eqOp(contractNoteImports.portfolioId, portfolioId));
       else if (bucket) conds.push(eqOp(contractNoteImports.bucket, bucket));
-      const rows = await db.select().from(contractNoteImports)
-        .where(andOp(...conds))
-        .orderBy(descOp(contractNoteImports.createdAt))
-        .limit(50);
+      const rows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        tx.select().from(contractNoteImports)
+          .where(andOp(...conds))
+          .orderBy(descOp(contractNoteImports.createdAt))
+          .limit(50));
       const reversedIds = new Set(rows
         .map((row) => row.reversalOfImportId)
         .filter((id): id is string => !!id));

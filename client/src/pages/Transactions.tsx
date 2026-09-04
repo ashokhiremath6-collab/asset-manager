@@ -52,6 +52,9 @@ function fmtMoney(v: number | null | undefined, cur: string) {
   const s = cur === "INR" ? (abs >= 1e7 ? `${(abs / 1e7).toFixed(2)} Cr` : abs >= 1e5 ? `${(abs / 1e5).toFixed(2)} L` : abs.toLocaleString("en-IN", { maximumFractionDigits: 0 })) : abs.toLocaleString(undefined, { maximumFractionDigits: 0 });
   return `${v < 0 ? "−" : ""}${sym}${s}`;
 }
+function fmtPct(v: number | null | undefined) {
+  return v == null || !Number.isFinite(v) ? "Unavailable" : `${v.toFixed(2)}%`;
+}
 const fmtDate = (value: string | null | undefined) => formatAssetDate(value);
 const gainClass = (v: number | null | undefined) => v == null ? "text-muted-foreground" : v >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400";
 const transactionLabel: Record<string, string> = {
@@ -140,6 +143,17 @@ export default function Transactions() {
     queryFn: () => api.getGainsSummary({ ...period, entityIds: localEntityIds, includeUnassigned }),
     enabled: !periodInvalid,
   });
+  const {
+    data: directHistory,
+    isFetching: directHistoryLoading,
+    error: directHistoryError,
+  } = useQuery<any>({
+    queryKey: ["direct-equity-complete-history", localEntityIds, includeUnassigned],
+    queryFn: () => api.getDirectEquityCompleteHistory({
+      entityIds: localEntityIds,
+      includeUnassigned,
+    }),
+  });
   const scopedTransactions = useMemo(() => (txns || []).filter(t => {
     if (!matchesIdentitySafeEntityScope(t, globalTransactionScope)) return false;
     return !localTransactionScope ||
@@ -214,6 +228,112 @@ export default function Transactions() {
       <div><h1 className="text-2xl font-bold tracking-tight" data-testid="text-transactions-title">Transactions &amp; Gains</h1><p className="text-sm text-muted-foreground mt-1">Permanent ledger and period statement. Historical valuations are shown only where sourced.</p></div>
       <Badge variant="outline" className="h-7 gap-1.5 font-normal"><Database className="size-3.5" /> Audit ledger · {filtered.length} visible rows</Badge>
     </div>
+    <Card className="border-primary/20" data-testid="card-direct-equity-complete-history">
+      <CardHeader className="pb-3">
+        <CardTitle className="text-sm">Complete Direct Stock History</CardTitle>
+        <CardDescription>
+          Manual history is authoritative. Contract-note matches are evidence only; genuinely missing trades are counted once. Terminal values come only from current open holdings.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5" data-private>
+        {directHistoryLoading ? <Skeleton className="h-[180px] w-full rounded-lg" /> : directHistoryError ? (
+          <p className="text-sm text-rose-700 dark:text-rose-400">The complete direct-stock reconciliation could not be loaded.</p>
+        ) : !(directHistory?.currencies || []).length ? (
+          <p className="text-sm text-muted-foreground">No identified direct-stock ledger history or current holdings are available for this entity scope.</p>
+        ) : (directHistory.currencies || []).map((currencyReport: any) => {
+          const total = currencyReport.consolidated;
+          const quantityMismatch = (currencyReport.securities || []).filter((security: any) => security.quantityReconciliation?.status === "MISMATCH").length;
+          return <div key={currencyReport.currency} className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">{currencyReport.currency}</Badge>
+                <Badge variant={total.reconciliation?.status === "DISCREPANCY" ? "outline" : "secondary"}>
+                  {total.reconciliation?.status === "DISCREPANCY" ? "History discrepancies" : "History reconciled"}
+                </Badge>
+                {!!total.reconciliation?.matchedContractRows && <Badge variant="outline">{total.reconciliation.matchedContractRows} imported trade{total.reconciliation.matchedContractRows === 1 ? "" : "s"} matched</Badge>}
+                {!!quantityMismatch && <Badge variant="outline" className="border-amber-300 text-amber-700 dark:text-amber-400">{quantityMismatch} quantity mismatch{quantityMismatch === 1 ? "" : "es"}</Badge>}
+              </div>
+              <span className="text-xs text-muted-foreground">Terminal date {fmtDate(directHistory.terminalDate)}</span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                ["Current open value", fmtMoney(total.terminalValue, currencyReport.currency), ""],
+                ["Realised gain/loss", fmtMoney(total.realizedGain, currencyReport.currency), gainClass(total.realizedGain)],
+                ["Unrealised gain/loss", fmtMoney(total.unrealizedGain, currencyReport.currency), gainClass(total.unrealizedGain)],
+                ["Since-inception XIRR", fmtPct(total.xirrPct), gainClass(total.xirrPct)],
+              ].map(([label, value, className]) => <div key={label} className="rounded-md border bg-muted/20 px-3 py-2">
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
+                <span className={`mt-1 block text-base font-semibold tabular-nums ${className}`}>{value}</span>
+              </div>)}
+            </div>
+            {(total.reconciliation?.warnings || []).map((warning: string) => (
+              <p key={warning} className="flex gap-1 text-xs text-amber-700 dark:text-amber-400">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />{warning}
+              </p>
+            ))}
+            <div className="overflow-auto rounded-md border">
+              <Table>
+                <TableHeader><TableRow><TableHead>Security</TableHead><TableHead>Entity</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Ledger / current units</TableHead><TableHead className="text-right">Realised</TableHead><TableHead className="text-right">Unrealised</TableHead><TableHead className="text-right">XIRR</TableHead></TableRow></TableHeader>
+                <TableBody>{(currencyReport.securities || []).map((security: any) => <TableRow key={`${security.entityId || "unassigned"}-${security.securityKey}`}>
+                  <TableCell className="font-medium">{security.name}<span className="block font-mono text-[10px] text-muted-foreground">{security.securityKey}</span></TableCell>
+                  <TableCell className="text-sm text-muted-foreground">{security.entityName}</TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap gap-1">
+                      <Badge variant="outline">{security.terminalValue > 0 ? "Open" : "Fully exited"}</Badge>
+                      <Badge variant="outline" className={security.quantityReconciliation?.status === "MISMATCH" ? "border-amber-300 text-amber-700 dark:text-amber-400" : ""}>
+                        Qty {String(security.quantityReconciliation?.status || "UNAVAILABLE").toLowerCase()}
+                      </Badge>
+                      {security.reconciliation?.status === "MATCHED" && <Badge variant="outline">Source matched</Badge>}
+                      {security.reconciliation?.status === "DISCREPANCY" && <Badge variant="outline" className="border-amber-300 text-amber-700 dark:text-amber-400">Source conflict</Badge>}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{security.quantityReconciliation?.ledgerQuantity?.toLocaleString("en-IN")} / {security.quantityReconciliation?.currentQuantity?.toLocaleString("en-IN")}</TableCell>
+                  <TableCell className={`text-right tabular-nums ${gainClass(security.realizedGain)}`}>{fmtMoney(security.realizedGain, currencyReport.currency)}</TableCell>
+                  <TableCell className={`text-right tabular-nums ${gainClass(security.unrealizedGain)}`}>{fmtMoney(security.unrealizedGain, currencyReport.currency)}</TableCell>
+                  <TableCell className={`text-right tabular-nums ${gainClass(security.xirrPct)}`}>{fmtPct(security.xirrPct)}</TableCell>
+                </TableRow>)}</TableBody>
+              </Table>
+            </div>
+          </div>;
+        })}
+        {!!directHistory?.snapshotQuantityChecks?.length && (() => {
+          const checks = directHistory.snapshotQuantityChecks as any[];
+          const matched = checks.filter((check) => check.status === "MATCHED").length;
+          const mismatched = checks.filter((check) => check.status === "MISMATCH").length;
+          const unavailable = checks.filter((check) => check.status === "UNAVAILABLE").length;
+          return <div className="space-y-3 border-t pt-4" data-testid="section-year-end-quantity-reconciliation">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">Year-end quantity bridges</h3>
+                <p className="text-xs text-muted-foreground">Each closing statement quantity is checked against the prior statement plus unique ledger buys and sells in between.</p>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <Badge variant="outline">{matched} matched</Badge>
+                {!!mismatched && <Badge variant="outline" className="border-amber-300 text-amber-700 dark:text-amber-400">{mismatched} mismatched</Badge>}
+                {!!unavailable && <Badge variant="outline">{unavailable} unavailable</Badge>}
+              </div>
+            </div>
+            <div className="overflow-auto rounded-md border">
+              <Table>
+                <TableHeader><TableRow><TableHead>Period</TableHead><TableHead>Security</TableHead><TableHead>Entity</TableHead><TableHead className="text-right">Opening</TableHead><TableHead className="text-right">Buys</TableHead><TableHead className="text-right">Sells</TableHead><TableHead className="text-right">Expected / statement</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
+                <TableBody>{checks.map((check) => <TableRow key={`${check.portfolioId}-${check.entityId}-${check.securityKey}-${check.fromSnapshotId}-${check.toSnapshotId}`}>
+                  <TableCell className="whitespace-nowrap text-xs">{fmtDate(check.fromDate)} → {fmtDate(check.toDate)}</TableCell>
+                  <TableCell className="font-medium">{check.name}<span className="block font-mono text-[10px] text-muted-foreground">{check.securityKey}</span></TableCell>
+                  <TableCell className="text-sm text-muted-foreground">{check.entityName}</TableCell>
+                  <TableCell className="text-right tabular-nums">{check.openingQuantity.toLocaleString("en-IN")}</TableCell>
+                  <TableCell className="text-right tabular-nums">{check.buys.toLocaleString("en-IN")}</TableCell>
+                  <TableCell className="text-right tabular-nums">{check.sells.toLocaleString("en-IN")}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {check.expectedClosingQuantity.toLocaleString("en-IN")} / {check.actualClosingQuantity == null ? "unknown" : check.actualClosingQuantity.toLocaleString("en-IN")}
+                  </TableCell>
+                  <TableCell><Badge variant="outline" className={check.status === "MISMATCH" ? "border-amber-300 text-amber-700 dark:text-amber-400" : ""}>{check.status.toLowerCase()}</Badge></TableCell>
+                </TableRow>)}</TableBody>
+              </Table>
+            </div>
+          </div>;
+        })()}
+      </CardContent>
+    </Card>
     <Card className="border-primary/20">
       <CardHeader className="pb-3"><CardTitle className="text-sm flex items-center gap-2"><CalendarRange className="size-4 text-primary" /> Statement period</CardTitle><CardDescription>Realized gains use trades in the interval; unrealized values are as-of the opening and closing dates.</CardDescription></CardHeader>
       <CardContent className="space-y-3">
