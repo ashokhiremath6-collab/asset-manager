@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   bankParseSessionBelongsTo,
@@ -55,4 +56,15 @@ test("family summary converts supported bank balances to INR and excludes unknow
     ["usd", 168],
   ]);
   assert.deepEqual(result.excludedCurrencies, ["JPY"]);
+});
+
+test("dashboard and family summary both use the canonical bank account projection", () => {
+  const routes = readFileSync("server/routes.ts", "utf8");
+  const dashboardStart = routes.indexOf('app.get("/api/dashboard"');
+  const familySummaryStart = routes.indexOf("// ─── Family Groups Summary");
+  const dashboard = routes.slice(dashboardStart, familySummaryStart);
+  assert.match(dashboard, /bankAccountSummaries\(tenantId, true, tx\)/);
+  assert.match(dashboard, /convertBankCashRowsToInr\(bankCashRows, dashboardBankCashRates\)/);
+  assert.doesNotMatch(dashboard, /getEquityLineHoldings\("CASH"/);
+  assert.doesNotMatch(dashboard, /family: "equity_line" as const, rows: rawCashHoldings/);
 });

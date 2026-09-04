@@ -9771,7 +9771,7 @@ export async function registerRoutes(
       rawFixedIncomeItems,
       rawPromoterHoldings,
       rawIiflHoldings,
-      rawCashHoldings,
+      bankCashRows,
       rawStfHoldings,
       decisions,
       watchlistItems,
@@ -9787,7 +9787,8 @@ export async function registerRoutes(
       storage.getFixedIncomeHoldings(undefined, tenantId),
       storage.getEquityLineHoldings("PROMOTER", undefined, tenantId),
       storage.getEquityLineHoldings("IIFL", undefined, tenantId),
-      storage.getEquityLineHoldings("CASH", undefined, tenantId),
+      withBankCashTenantDbContext(getUserId(req), tenantId,
+        (tx) => bankAccountSummaries(tenantId, true, tx)),
       storage.getEquityLineHoldings("STF", undefined, tenantId),
       storage.getDecisions(undefined, tenantId),
       storage.getWatchlist(undefined, tenantId),
@@ -9795,6 +9796,26 @@ export async function registerRoutes(
       loadSecurityQuoteResolver(),
     ]);
     phase("bulk_load");
+    // Use the same canonical latest-account projection as Bank & Cash and
+    // Family Summary. This excludes converted legacy CASH rows, retains only
+    // genuinely unconverted legacy rows, and never treats foreign cash 1:1.
+    const dashboardBankCashCurrencies = Array.from(new Set(
+      bankCashRows
+        .map((row: any) => String(row.currency || "INR").trim().toUpperCase())
+        .filter((currency: string) => currency !== "INR"),
+    ));
+    const dashboardBankCashRates = new Map<string, number>();
+    await Promise.all(dashboardBankCashCurrencies.map(async (currency) => {
+      const rate = await getExchangeRate(currency, "INR");
+      if (Number.isFinite(rate) && rate > 0 && rate !== 1) dashboardBankCashRates.set(currency, rate);
+    }));
+    const {
+      rows: cashHoldings,
+      excludedCurrencies: dashboardExcludedBankCashCurrencies,
+    } = convertBankCashRowsToInr(bankCashRows, dashboardBankCashRates);
+    if (dashboardExcludedBankCashCurrencies.length) {
+      console.warn(`[dashboard] Excluded bank balances with unavailable INR rates: ${dashboardExcludedBankCashCurrencies.join(", ")}`);
+    }
     const holdingQuoteSymbol = (h: any, portfolio: any): string | undefined =>
       isLiveQuoteEligibleHolding(h, portfolio?.type)
         ? resolveDatabaseFirstQuoteSymbol(h, dashboardSecurityResolver, portfolio?.market)
@@ -9846,7 +9867,6 @@ export async function registerRoutes(
       { family: "fixed_income" as const, rows: rawFixedIncomeItems },
       { family: "equity_line" as const, rows: rawPromoterHoldings },
       { family: "equity_line" as const, rows: rawIiflHoldings },
-      { family: "equity_line" as const, rows: rawCashHoldings },
       { family: "equity_line" as const, rows: rawStfHoldings },
     ];
     const correctedSets = await withTenantDbContext((req.user as any).id, tenantId,
@@ -9860,7 +9880,6 @@ export async function registerRoutes(
     const fixedIncomeItems = correctedSets[correctedSetIndex++];
     const promoterHoldings = correctedSets[correctedSetIndex++];
     const iiflHoldings = correctedSets[correctedSetIndex++];
-    const cashHoldings = correctedSets[correctedSetIndex++];
     const stfHoldings = correctedSets[correctedSetIndex++];
     phase("corrections");
     // Drop duplicate same-name portfolios (same register imported by more
@@ -10239,12 +10258,15 @@ export async function registerRoutes(
 
     let cashTotal = 0;
     for (const ch of cashHoldings) {
-      if (!rowNameMatches(ch.entityName)) continue;
+      if (ch.entityId ? !rowMatches(ch.entityId) : !rowNameMatches(ch.entityName)) continue;
       const chVal = ch.currentValue || 0;
       cashTotal += chVal;
       if (chVal) {
-        const en = resolveEntityNameText(ch.entityName);
-        entityBreakdown[en] = (entityBreakdown[en] || 0) + chVal;
+        if (ch.entityId) addEntityValue(ch.entityId, chVal);
+        else {
+          const en = resolveEntityNameText(ch.entityName);
+          entityBreakdown[en] = (entityBreakdown[en] || 0) + chVal;
+        }
       }
     }
     if (cashTotal > 0) {
