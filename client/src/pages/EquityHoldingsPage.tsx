@@ -18,6 +18,7 @@ import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import type { EquityLineHolding } from "@shared/schema";
 import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
+import { calculateBlendedMfXirr } from "@shared/mf-xirr";
 
 function fmtINR(val: number | null | undefined) {
   if (val == null) return "—";
@@ -70,6 +71,10 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const globalEntityFilter = useEntityFilter();
   const holdings = allLineHoldings.filter((h) => globalEntityFilter.matchesName((h as any).entityName));
   const isBankCash = config.bucket === "CASH";
+  const isIifl = config.bucket === "IIFL";
+  const iiflBlendedXirr = calculateBlendedMfXirr(
+    holdings.map((holding) => ({ irr: holding.irrPct, currentValue: holding.currentValue })),
+  );
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) =>
@@ -200,7 +205,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
         </div>
       </div>
 
-      <div className={`grid grid-cols-2 ${isBankCash ? "md:grid-cols-2 max-w-xl" : "md:grid-cols-4"} gap-4`}>
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${isBankCash ? "md:grid-cols-2 max-w-xl" : isIifl ? "xl:grid-cols-5" : "xl:grid-cols-4"} gap-4`}>
         <Card className="border-border/60">
           <CardContent className="px-5 py-4">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">{isBankCash ? "Bank Accounts" : "Holdings"}</p>
@@ -232,6 +237,28 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
             )}
           </CardContent>
         </Card>}
+        {isIifl && (
+          <Card className="border-border/60">
+            <CardContent className="px-5 py-4">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Blended XIRR</p>
+              <p
+                className={`text-2xl font-bold font-mono tracking-tight mt-1.5 ${
+                  iiflBlendedXirr.xirr == null
+                    ? "text-muted-foreground"
+                    : iiflBlendedXirr.xirr >= 0
+                      ? "text-emerald-600"
+                      : "text-red-600"
+                }`}
+                data-testid="text-iifl-blended-xirr"
+              >
+                {iiflBlendedXirr.xirr == null ? "Unavailable" : `${iiflBlendedXirr.xirr.toFixed(2)}%`}
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Current-value weighted across {iiflBlendedXirr.includedHoldings} of {holdings.length} holdings · INR
+              </p>
+            </CardContent>
+          </Card>
+        )}
       </div>
 
       {!isBankCash && !isLoading && holdings.length > 0 && (
