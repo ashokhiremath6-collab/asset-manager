@@ -242,17 +242,44 @@ export default function ForeignStocks() {
     if (!wealthParsed || !wealthParseSessionId) return;
     setWealthConfirming(true);
     try {
+      const selectedGroups = Array.from(wealthSelected);
+      const selectedTransactionRowIds = Array.from(wealthTransactionSelections);
+      let reconciliationReceipt = wealthReconciliationReceipt;
+      let reconciliationFingerprint = wealthReconciliationFingerprint;
+      if (wealthParsed.sourceKind === "dbs-investment-statement") {
+        const recheckRes = await fetch("/api/snapshots/recheck-wealth-register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            parseSessionId: wealthParseSessionId,
+            selectedGroups,
+            selectedTransactionRowIds,
+            entitySelections: wealthEntitySelections,
+          }),
+        });
+        const recheckData = await recheckRes.json();
+        if (!recheckRes.ok) throw new Error(recheckData.message || "Could not recheck reconciliation");
+        reconciliationReceipt = recheckData.reconciliationReceipt || null;
+        reconciliationFingerprint = recheckData.reconciliationFingerprint || null;
+        setWealthParsed((current: any) => ({ ...current, groups: current.groups.map((group: any) =>
+          recheckData.reconciliations?.[group.groupKey]
+            ? { ...group, reconciliation: recheckData.reconciliations[group.groupKey] }
+            : group) }));
+        setWealthReconciliationReceipt(reconciliationReceipt);
+        setWealthReconciliationFingerprint(reconciliationFingerprint);
+        setWealthReconciliationChecked(true);
+      }
       const res = await fetch("/api/snapshots/confirm-wealth-register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           parseSessionId: wealthParseSessionId,
-          selectedGroups: Array.from(wealthSelected),
-          selectedTransactionRowIds: Array.from(wealthTransactionSelections),
+          selectedGroups,
+          selectedTransactionRowIds,
           unavailableReconciliationKeys: Array.from(wealthUnavailableAcknowledgments),
           entitySelections: wealthEntitySelections,
-          reconciliationReceipt: wealthReconciliationReceipt,
-          reconciliationFingerprint: wealthReconciliationFingerprint,
+          reconciliationReceipt,
+          reconciliationFingerprint,
         }),
       });
       const data = await res.json();

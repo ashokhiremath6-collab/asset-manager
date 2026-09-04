@@ -24,6 +24,22 @@ test("confirming an LRS import invalidates the statement vault", () => {
   );
 });
 
+test("confirming a DBS import uses the receipt from its immediate authoritative recheck", () => {
+  const source = readFileSync("client/src/pages/ForeignStocks.tsx", "utf8");
+  const handlerStart = source.indexOf("async function handleWealthConfirm()");
+  const handlerEnd = source.indexOf("async function recheckWealthReconciliation()", handlerStart);
+  assert.notEqual(handlerStart, -1);
+  assert.notEqual(handlerEnd, -1);
+  const handler = source.slice(handlerStart, handlerEnd);
+
+  const recheckCall = handler.indexOf('fetch("/api/snapshots/recheck-wealth-register"');
+  const confirmCall = handler.indexOf('fetch("/api/snapshots/confirm-wealth-register"');
+  assert.ok(recheckCall >= 0 && confirmCall > recheckCall);
+  assert.match(handler, /reconciliationReceipt\s*=\s*recheckData\.reconciliationReceipt/);
+  assert.match(handler, /reconciliationFingerprint\s*=\s*recheckData\.reconciliationFingerprint/);
+  assert.match(handler, /reconciliationReceipt,\s*reconciliationFingerprint,/);
+});
+
 test("the DBS vault hides delete inside the shared three-dot menu", () => {
   const source = readFileSync("client/src/components/DbsStatementVault.tsx", "utf8");
 
