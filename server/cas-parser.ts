@@ -35,6 +35,19 @@ export interface CasMutualFund {
   unrealisedGain: number | null;
   annualisedReturn: number | null;
   isDebtFund?: boolean;
+  sourceIssue?: "AMFI_IDENTITY_REQUIRED" | "SOURCE_VALUES_INCOMPLETE";
+}
+
+export interface CasSourceException {
+  kind: "UNMATCHED_POSITIVE_SOA" | "UNREADABLE_TABLE_ROW" | "DEMAT_MF_ROW";
+  severity: "REVIEW" | "BLOCKING" | "INFO";
+  schemeName: string | null;
+  identifier: string | null;
+  pageNumber: number;
+  units: number | null;
+  currentValue: number | null;
+  missingFields: string[];
+  message: string;
 }
 
 export interface CasInsurancePolicy {
@@ -88,6 +101,7 @@ export interface CasParseResult {
   fixedIncomeHoldings: CasFixedIncomeHolding[];
   insurancePolicies: CasInsurancePolicy[];
   errors: string[];
+  sourceExceptions?: CasSourceException[];
 }
 
 interface TextItem {
@@ -338,12 +352,43 @@ type MfCentralSummaryRawHolding = {
   navText: string;
   currentValue: number;
   isDemat: boolean;
+  pageNumber: number;
+  sourceLine: string;
 };
 
 export function parseMfCentralSummaryHoldings(
   rows: TextRow[],
-): { holdings: MfCentralSummaryRawHolding[]; malformedRows: number } {
+): {
+  holdings: MfCentralSummaryRawHolding[];
+  malformedRows: number;
+  malformedHoldings: Array<{
+    schemeName: string | null;
+    folioNo: string | null;
+    units: number | null;
+    totalCost: number | null;
+    currentNav: number | null;
+    navDate: string | null;
+    currentValue: number | null;
+    isDemat: boolean;
+    pageNumber: number;
+    sourceLine: string;
+    missingFields: string[];
+  }>;
+} {
   const parsed: MfCentralSummaryRawHolding[] = [];
+  const malformedHoldings: Array<{
+    schemeName: string | null;
+    folioNo: string | null;
+    units: number | null;
+    totalCost: number | null;
+    currentNav: number | null;
+    navDate: string | null;
+    currentValue: number | null;
+    isDemat: boolean;
+    pageNumber: number;
+    sourceLine: string;
+    missingFields: string[];
+  }> = [];
   let malformedRows = 0;
   const folioPattern = /^\d{3,}(?:\/\d+)?$/;
   const pageNumbers = Array.from(new Set(rows.map(row => row.pageIdx))).sort((a, b) => a - b);
@@ -352,9 +397,18 @@ export function parseMfCentralSummaryHoldings(
     if (!pageRows.some(row => row.line.includes("Scheme Details") && row.line.includes("NAV Date"))) continue;
     const isDemat = pageRows.some(row => row.line.includes("Client Id") && row.line.includes("Scheme Details"));
     const dataRows = pageRows
-      .filter(row =>
-        row.items.some(item => item.x < 90 && folioPattern.test(item.text))
-        && row.items.some(item => item.x >= 500 && item.x < 590 && /^\d{2}-[A-Za-z]{3}-\d{4}$/.test(item.text)))
+      .filter(row => {
+        const hasIdentifier = row.items.some(item => item.x < 90 && folioPattern.test(item.text));
+        const hasNavDate = row.items.some(item =>
+          item.x >= 500 && item.x < 590 && /^\d{2}-[A-Za-z]{3}-\d{4}$/.test(item.text));
+        const numericToken = (text: string) => /^(?:-|—|\(?[\d,]+(?:\.\d+)?\)?)$/.test(text.trim());
+        const hasUnits = row.items.some(item => item.x >= 430 && item.x < 500 && numericToken(item.text));
+        const hasCurrentValue = row.items.some(item => item.x >= 660 && item.x < 750 && numericToken(item.text));
+        // Identifier and NAV date are reviewable identity fields, not row-discovery
+        // prerequisites. Discover from any strong physical-row signal so a damaged
+        // field cannot make the source row disappear before completeness checks.
+        return hasIdentifier || (hasNavDate && (hasUnits || hasCurrentValue)) || (hasUnits && hasCurrentValue);
+      })
       .sort((a, b) => b.y - a.y);
 
     for (let index = 0; index < dataRows.length; index++) {
@@ -370,16 +424,41 @@ export function parseMfCentralSummaryHoldings(
         .trim();
       const folioNo = row.items.find(item => item.x < 90 && folioPattern.test(item.text))?.text || "";
       const numericInBand = (minX: number, maxX: number) => row.items
-        .filter(item => item.x >= minX && item.x < maxX && /^\(?[\d,]+(?:\.\d+)?\)?$/.test(item.text))
-        .map(item => ({ value: parseIndianNumber(item.text), text: item.text }));
+        .filter(item => item.x >= minX && item.x < maxX && /^(?:-|—|\(?[\d,]+(?:\.\d+)?\)?)$/.test(item.text.trim()))
+        .map(item => ({
+          value: /^[-—]$/.test(item.text.trim()) ? 0 : parseIndianNumber(item.text),
+          text: item.text,
+        }));
       const invested = numericInBand(330, 430).at(-1);
       const units = numericInBand(430, 500).at(-1);
       const nav = numericInBand(590, 660).at(-1);
       const currentValue = numericInBand(660, 750).at(-1);
       const navDate = row.items.find(item =>
         item.x >= 500 && item.x < 590 && /^\d{2}-[A-Za-z]{3}-\d{4}$/.test(item.text))?.text || "";
-      if (!schemeName || !folioNo || !invested || !units || !nav || !currentValue || !navDate) {
+      const missingFields = [
+        !schemeName ? "scheme name" : null,
+        !folioNo ? (isDemat ? "client ID" : "folio") : null,
+        !invested ? "invested value" : null,
+        !units ? "units" : null,
+        !navDate ? "NAV date" : null,
+        !nav ? "NAV" : null,
+        !currentValue ? "current value" : null,
+      ].filter((value): value is string => !!value);
+      if (missingFields.length) {
         malformedRows++;
+        malformedHoldings.push({
+          schemeName: schemeName || null,
+          folioNo: folioNo || null,
+          units: units?.value ?? null,
+          totalCost: invested?.value ?? null,
+          currentNav: nav?.value ?? null,
+          navDate: navDate || null,
+          currentValue: currentValue?.value ?? null,
+          isDemat,
+          pageNumber: pageIdx + 1,
+          sourceLine: row.line,
+          missingFields,
+        });
         continue;
       }
       parsed.push({
@@ -392,10 +471,12 @@ export function parseMfCentralSummaryHoldings(
         navText: nav.text,
         currentValue: currentValue.value,
         isDemat,
+        pageNumber: pageIdx + 1,
+        sourceLine: row.line,
       });
     }
   }
-  return { holdings: parsed, malformedRows };
+  return { holdings: parsed, malformedRows, malformedHoldings };
 }
 
 async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
@@ -411,7 +492,7 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
     .find(Boolean);
   const month = rawDate?.[2]?.slice(0, 3);
   const statementDate = rawDate ? `${rawDate[1]}-${month?.[0].toUpperCase()}${month?.slice(1).toLowerCase()}-${rawDate[3]}` : null;
-  const { holdings: rawHoldings, malformedRows } = parseMfCentralSummaryHoldings(rows);
+  const { holdings: rawHoldings, malformedRows, malformedHoldings } = parseMfCentralSummaryHoldings(rows);
   const dematRows = rawHoldings.filter(row => row.isDemat);
   const soaRows = rawHoldings.filter(row => !row.isDemat);
   const schemes = await fetchAmfiSchemeMaster();
@@ -427,7 +508,23 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
       schemes,
     );
     if (!isin) {
-      if (row.units > 0 || row.currentValue > 0) unresolvedPositive.push(row);
+      if (row.units > 0 || row.currentValue > 0) {
+        unresolvedPositive.push(row);
+        folios.push({
+          isin: "",
+          schemeName: row.schemeName,
+          folioNo: row.folioNo,
+          units: row.units,
+          avgCost: row.units > 0 ? row.totalCost / row.units : null,
+          totalCost: row.totalCost,
+          currentNav: row.currentNav,
+          currentValue: row.currentValue,
+          unrealisedGain: row.currentValue - row.totalCost,
+          annualisedReturn: null,
+          isDebtFund: /liquid|duration|money market|medium term|dynamic bond|corporate bond|credit risk|gilt|floater|overnight|debt|income|short term|bond/i.test(row.schemeName),
+          sourceIssue: "AMFI_IDENTITY_REQUIRED",
+        });
+      }
       continue;
     }
     folios.push({
@@ -445,23 +542,90 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
     });
   }
 
+  const recoverableMalformed = malformedHoldings.filter(row =>
+    !!row.schemeName && row.units != null && row.currentValue != null && !row.isDemat);
+  const blockingMalformed = malformedHoldings.filter(row =>
+    !row.isDemat && (!row.schemeName || row.units == null || row.currentValue == null));
+  for (const row of recoverableMalformed) {
+    folios.push({
+      isin: "",
+      schemeName: row.schemeName!,
+      folioNo: row.folioNo,
+      units: row.units!,
+      avgCost: row.totalCost != null && row.units! > 0 ? row.totalCost / row.units! : null,
+      totalCost: row.totalCost,
+      currentNav: row.currentNav,
+      currentValue: row.currentValue!,
+      unrealisedGain: row.totalCost != null ? row.currentValue! - row.totalCost : null,
+      annualisedReturn: null,
+      isDebtFund: /liquid|duration|money market|medium term|dynamic bond|corporate bond|credit risk|gilt|floater|overnight|debt|income|short term|bond/i.test(row.schemeName!),
+      sourceIssue: "SOURCE_VALUES_INCOMPLETE",
+    });
+  }
+
+  const sourceExceptions: CasSourceException[] = [
+    ...unresolvedPositive.map(row => ({
+      kind: "UNMATCHED_POSITIVE_SOA" as const,
+      severity: "REVIEW" as const,
+      schemeName: row.schemeName,
+      identifier: row.folioNo,
+      pageNumber: row.pageNumber,
+      units: row.units,
+      currentValue: row.currentValue,
+      missingFields: ["AMFI identity"],
+      message: "Choose the exact public AMFI scheme in the reconciliation review.",
+    })),
+    ...malformedHoldings.map(row => {
+      const recoverable = !row.isDemat && !!row.schemeName && row.units != null && row.currentValue != null;
+      return {
+        kind: "UNREADABLE_TABLE_ROW" as const,
+        severity: (row.isDemat ? "INFO" : recoverable ? "REVIEW" : "BLOCKING") as "INFO" | "REVIEW" | "BLOCKING",
+        schemeName: row.schemeName,
+        identifier: row.folioNo,
+        pageNumber: row.pageNumber,
+        units: row.units,
+        currentValue: row.currentValue,
+        missingFields: row.missingFields,
+        message: row.isDemat
+          ? "This demat row is outside folio reconciliation."
+          : recoverable
+            ? "The row is retained for identity review; no value has been dropped."
+            : "The row is missing a scheme name, units, or current value and must be recovered before reconciliation can start.",
+      };
+    }),
+    ...dematRows.filter(row => row.units > 0 || row.currentValue > 0).map(row => ({
+      kind: "DEMAT_MF_ROW" as const,
+      severity: "INFO" as const,
+      schemeName: row.schemeName,
+      identifier: row.folioNo,
+      pageNumber: row.pageNumber,
+      units: row.units,
+      currentValue: row.currentValue,
+      missingFields: [],
+      message: "Held in demat form; verify it through the matching demat account rather than a folio.",
+    })),
+  ];
+
   const errors: string[] = [];
   if (schemeMasterUnavailable) {
-    errors.push("The AMFI scheme master is temporarily unavailable, so no MF Central holdings were reconciled.");
+    errors.push("The AMFI scheme master is temporarily unavailable. Positive SoA rows are retained as review exceptions.");
   } else if (unresolvedPositive.length) {
-    errors.push(`${unresolvedPositive.length} positive-balance SoA holding${unresolvedPositive.length === 1 ? "" : "s"} could not be matched uniquely to the AMFI scheme master and were excluded: ${unresolvedPositive.map(row => row.schemeName).join("; ")}.`);
+    errors.push(`${unresolvedPositive.length} positive-balance SoA holding${unresolvedPositive.length === 1 ? "" : "s"} require${unresolvedPositive.length === 1 ? "s" : ""} an exact AMFI selection and ${unresolvedPositive.length === 1 ? "has" : "have"} been retained for review.`);
   }
   if (dematRows.some(row => row.units > 0 || row.currentValue > 0)) {
     errors.push("Demat mutual-fund rows were excluded because this summary provides a client ID rather than a folio number.");
   }
-  if (malformedRows) {
-    errors.push(`${malformedRows} MF Central table row${malformedRows === 1 ? "" : "s"} had missing or unreadable values and were excluded.`);
+  if (recoverableMalformed.length) {
+    errors.push(`${recoverableMalformed.length} MF Central table row${recoverableMalformed.length === 1 ? "" : "s"} had incomplete secondary fields but ${recoverableMalformed.length === 1 ? "was" : "were"} retained for review.`);
+  }
+  if (blockingMalformed.length) {
+    errors.push(`${blockingMalformed.length} MF Central table row${blockingMalformed.length === 1 ? "" : "s"} ${blockingMalformed.length === 1 ? "is" : "are"} missing a scheme name, units, or current value and block reconciliation.`);
   }
   if (!folios.length) {
     errors.push("No identity-safe mutual-fund folios could be resolved from this MF Central summary.");
   }
   const totalValue = folios.reduce((sum, folio) => sum + folio.currentValue, 0);
-  console.log(`[cas-parse] MF Central summary: ${folios.length}/${soaRows.length} SoA rows resolved; ${unresolvedPositive.length} positive rows unresolved; ${dematRows.length} demat rows excluded`);
+  console.log(`[cas-parse] MF Central summary: ${folios.length} SoA rows retained; ${unresolvedPositive.length} require AMFI review; ${malformedRows} malformed; ${dematRows.length} demat rows separated`);
   return {
     holderName,
     panNumber,
@@ -472,6 +636,7 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
     fixedIncomeHoldings: [],
     insurancePolicies: [],
     errors,
+    sourceExceptions,
   };
 }
 

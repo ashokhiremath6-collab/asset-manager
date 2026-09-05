@@ -28,6 +28,7 @@ interface CasMutualFund {
   currentNav: number | null;
   currentValue: number;
   isDebtFund?: boolean;
+  sourceIssue?: "AMFI_IDENTITY_REQUIRED" | "SOURCE_VALUES_INCOMPLETE";
 }
 
 interface CasInsurancePolicy {
@@ -86,6 +87,17 @@ interface CasResult {
   fixedIncomeHoldings: CasFixedIncomeHolding[];
   insurancePolicies: CasInsurancePolicy[];
   errors: string[];
+  sourceExceptions?: Array<{
+    kind: "UNMATCHED_POSITIVE_SOA" | "UNREADABLE_TABLE_ROW" | "DEMAT_MF_ROW";
+    severity: "REVIEW" | "BLOCKING" | "INFO";
+    schemeName: string | null;
+    identifier: string | null;
+    pageNumber: number;
+    units: number | null;
+    currentValue: number | null;
+    missingFields: string[];
+    message: string;
+  }>;
   reconciliationSessionId?: string;
   entityMatch?: { entityId?: string; entityName?: string; method?: string; requiresConfirmation?: boolean; candidates?: any[] };
 }
@@ -180,6 +192,10 @@ export default function CasImport() {
 
   const handleFullImport = useCallback(async () => {
     if (!casResult) return;
+    if (casResult.sourceExceptions?.some(exception => exception.severity === "BLOCKING")) {
+      toast({ title: "Source statement is incomplete", description: "Recover the blocking source rows before importing CAS assets.", variant: "destructive" });
+      return;
+    }
     setParsing(true); setParseStep("importing");
     try {
        const data = casResult;
@@ -255,6 +271,10 @@ export default function CasImport() {
 
   const handleStartReconciliation = useCallback(async () => {
     if (!casResult?.reconciliationSessionId) return;
+    if (casResult.sourceExceptions?.some(exception => exception.severity === "BLOCKING")) {
+      toast({ title: "Reconciliation is blocked", description: "Recover the rows missing a scheme name, units, or current value first.", variant: "destructive" });
+      return;
+    }
     setStartingReconciliation(true);
     try {
       const run = await api.startMfReconciliation({
@@ -308,6 +328,13 @@ export default function CasImport() {
   const casFixedIncome = fixedIncomeItems?.filter((fi: any) => fi.notes && fi.notes.includes("CAS")) || [];
   const casInsurance = insurancePoliciesData?.filter((ip: any) => ip.notes && ip.notes.includes("CAS")) || [];
   const totalCasItemCount = casPortfolioCount + casDebtFundCount;
+
+  const sourceExceptions = casResult?.sourceExceptions ?? [];
+  const blockingSourceExceptions = sourceExceptions.filter(exception => exception.severity === "BLOCKING");
+  const reviewSourceExceptions = sourceExceptions.filter(exception => exception.severity === "REVIEW");
+  const dematSourceExceptions = sourceExceptions.filter(exception => exception.kind === "DEMAT_MF_ROW");
+  const sourceLabel = (exception: (typeof sourceExceptions)[number]) =>
+    exception.schemeName || exception.identifier || `Page ${exception.pageNumber} source row`;
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-6" data-testid="cas-import-page">
@@ -416,6 +443,46 @@ export default function CasImport() {
                   ))}
                 </div>
               )}
+              {sourceExceptions.length > 0 && (
+                <div className="space-y-3 rounded-md border p-3" data-testid="cas-source-exceptions">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold">Source-row accounting</p>
+                      <p className="text-xs text-muted-foreground">No positive SoA value is silently discarded. Identity exceptions continue into the control room.</p>
+                    </div>
+                    {blockingSourceExceptions.length > 0
+                      ? <Badge variant="destructive">{blockingSourceExceptions.length} blocking</Badge>
+                      : <Badge variant="outline">Values accounted</Badge>}
+                  </div>
+                  {(blockingSourceExceptions.length > 0 || reviewSourceExceptions.length > 0) && (
+                    <div className="overflow-x-auto rounded-md border">
+                      <table className="w-full text-xs">
+                        <thead className="bg-muted/50 text-left text-muted-foreground"><tr><th className="p-2">Source row</th><th className="p-2">Value</th><th className="p-2">Action</th></tr></thead>
+                        <tbody>
+                          {[...blockingSourceExceptions, ...reviewSourceExceptions].map((exception, index) => (
+                            <tr key={`${exception.kind}-${exception.pageNumber}-${exception.identifier}-${index}`} className="border-t">
+                              <td className="p-2"><div className="font-medium">{sourceLabel(exception)}</div><div className="text-muted-foreground">Page {exception.pageNumber}{exception.identifier ? ` · ${exception.identifier}` : ""}</div></td>
+                              <td className="p-2">{exception.currentValue == null ? "Unreadable" : fmtINR(exception.currentValue)}<div className="text-muted-foreground">{exception.units == null ? "Units unreadable" : `${Number(exception.units).toLocaleString("en-IN")} units`}</div></td>
+                              <td className="p-2">{exception.message}{exception.missingFields.length > 0 && <div className="mt-1 text-muted-foreground">Missing: {exception.missingFields.join(", ")}</div>}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {dematSourceExceptions.length > 0 && (
+                    <div className="space-y-2 rounded-md bg-muted/40 p-2 text-xs">
+                      <p className="font-medium">{dematSourceExceptions.length} positive demat mutual-fund row{dematSourceExceptions.length === 1 ? "" : "s"} must be verified against the corresponding demat account:</p>
+                      {dematSourceExceptions.map((exception, index) => (
+                        <div key={`demat-${exception.pageNumber}-${exception.identifier}-${index}`} className="flex flex-wrap justify-between gap-2 text-muted-foreground">
+                          <span>{sourceLabel(exception)} · Page {exception.pageNumber}</span>
+                          <span>{exception.currentValue == null ? "Value unreadable" : fmtINR(exception.currentValue)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
              <div className="flex items-center gap-2 text-xs text-muted-foreground">
                <Badge variant="outline">{casResult.mutualFunds.folios.length} folios</Badge>
                <span>PAN matches are preselected. Name suggestions are intentionally left unassigned: choose the suggested entity in each selector to confirm it.</span>
@@ -428,7 +495,7 @@ export default function CasImport() {
                      const match = casResult.entityMatch;
                      const isNameSuggestion = match?.method === "NAME";
                      return <tr key={`${mf.isin}-${i}`} className="border-t">
-                       <td className="p-3"><div className="font-medium">{mf.schemeName}</div><div className="text-xs text-muted-foreground">{mf.folioNo || "No folio"} · {mf.isin}</div></td>
+                       <td className="p-3"><div className="flex flex-wrap items-center gap-2"><span className="font-medium">{mf.schemeName}</span>{mf.sourceIssue && <Badge variant="outline" className="text-amber-700">Review required</Badge>}</div><div className="text-xs text-muted-foreground">{mf.folioNo || "No folio"} · {mf.isin || "AMFI identity required"}</div></td>
                        <td className="p-3 font-mono">{Number(mf.units).toLocaleString("en-IN")}</td>
                        <td className="p-3"><Badge variant={match?.method === "PAN" ? "default" : "outline"}>{match?.method === "PAN" ? "PAN auto-match" : isNameSuggestion ? `Name suggestion · ${match.entityName || "review"}` : "No match"}</Badge></td>
                        <td className="p-3 min-w-[210px]"><Select value={assignments[i] || "unassigned"} onValueChange={value => setAssignments(a => ({ ...a, [i]: value === "unassigned" ? "" : value }))}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="unassigned">Unassigned — review later</SelectItem>{(entities || []).map((e: any) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select></td>
@@ -438,8 +505,8 @@ export default function CasImport() {
                </table>
              </div>
              <div className="flex flex-wrap justify-end gap-2">
-               <Button variant="outline" onClick={handleFullImport} disabled={parsing}>Import all CAS assets</Button>
-               <Button data-testid="button-start-mf-reconciliation" onClick={handleStartReconciliation} disabled={startingReconciliation || !casResult.reconciliationSessionId}>{startingReconciliation ? "Starting..." : "Start reconciliation"}</Button>
+               <Button variant="outline" onClick={handleFullImport} disabled={parsing || blockingSourceExceptions.length > 0}>Import all CAS assets</Button>
+               <Button data-testid="button-start-mf-reconciliation" onClick={handleStartReconciliation} disabled={startingReconciliation || !casResult.reconciliationSessionId || blockingSourceExceptions.length > 0}>{startingReconciliation ? "Starting..." : blockingSourceExceptions.length > 0 ? "Resolve source rows first" : "Start reconciliation"}</Button>
              </div>
            </CardContent>
          </Card>

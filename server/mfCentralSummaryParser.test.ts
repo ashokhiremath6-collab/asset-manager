@@ -177,6 +177,34 @@ test("MF Central coordinate parser accepts slash folios and rejects missing nume
   const malformed = parseMfCentralSummaryHoldings([header, missingValue]);
   assert.equal(malformed.holdings.length, 0);
   assert.equal(malformed.malformedRows, 1);
+  assert.deepEqual(malformed.malformedHoldings[0].missingFields, ["current value"]);
+  assert.equal(malformed.malformedHoldings[0].schemeName, "Example Equity Fund - Regular Plan - Growth");
+  assert.equal(malformed.malformedHoldings[0].folioNo, "1234567/56");
+  assert.equal(malformed.malformedHoldings[0].pageNumber, 3);
+
+  const dashValues = {
+    ...valid,
+    items: valid.items.map(item => item.x === 368 ? { ...item, text: "-" } : item),
+  };
+  const parsedDashValues = parseMfCentralSummaryHoldings([header, dashValues]);
+  assert.equal(parsedDashValues.malformedRows, 0);
+  assert.equal(parsedDashValues.holdings[0].totalCost, 0);
+
+  const missingNavDate = {
+    ...valid,
+    items: valid.items.filter(item => item.x !== 508),
+  };
+  const parsedMissingNavDate = parseMfCentralSummaryHoldings([header, missingNavDate]);
+  assert.equal(parsedMissingNavDate.malformedRows, 1);
+  assert.deepEqual(parsedMissingNavDate.malformedHoldings[0].missingFields, ["NAV date"]);
+
+  const missingFolio = {
+    ...valid,
+    items: valid.items.filter(item => item.x !== 34),
+  };
+  const parsedMissingFolio = parseMfCentralSummaryHoldings([header, missingFolio]);
+  assert.equal(parsedMissingFolio.malformedRows, 1);
+  assert.deepEqual(parsedMissingFolio.malformedHoldings[0].missingFields, ["folio"]);
 });
 
 test("production build copies the pdfjs worker to the parser's configured path", () => {

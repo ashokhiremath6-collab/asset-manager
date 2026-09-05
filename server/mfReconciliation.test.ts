@@ -744,6 +744,24 @@ test("different folio numbers do not match", () => {
   assert.equal(r.status, "MISSING");
 });
 
+test("an unresolved source ISIN never matches a current holding with a missing ISIN", () => {
+  const holdingWithMissingIsin: CurrentHolding = {
+    ...makeHolding("h1", "p1", "e1", "", FOLIO, 100, 5000),
+    isin: null,
+  };
+  const comparison = compareSourceToCurrentHoldings(
+    "",
+    FOLIO,
+    100,
+    5000,
+    "e1",
+    new Set(["p1"]),
+    [holdingWithMissingIsin],
+  );
+  assert.equal(comparison.status, "MISSING");
+  assert.deepEqual(comparison.matchedHoldings, []);
+});
+
 // ─── buildComparisonEvidence ──────────────────────────────────────────────────
 
 test("buildComparisonEvidence: MATCHED shape", () => {

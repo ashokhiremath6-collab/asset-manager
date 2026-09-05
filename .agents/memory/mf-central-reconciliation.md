@@ -68,3 +68,9 @@ The original MF Central PDF is immutable evidence and must commit atomically wit
 **Why:** Parsed rows, filenames, and hashes prove what was extracted but cannot reproduce or independently audit the source document.
 
 **How to apply:** Store the PDF behind forced tenant RLS with no update/delete path, return metadata in run history, and serve bytes only through an authenticated tenant-checked download using canonical PDF headers and private no-store caching.
+
+MF Central parser exceptions are part of source accounting, not disposable warnings: retain positive rows with uncertain AMFI identity for review, and block reconciliation only when scheme, units, or current value cannot be recovered.
+
+**Why:** Warning-only exclusions understate the statement total and can make an incomplete reconciliation appear complete; an empty ISIN can also falsely match another empty identity unless rejected before comparison.
+
+**How to apply:** Detect candidate rows without requiring every optional column, list each exception with source evidence, include reviewable values in the run tally, reject invalid ISINs before holding-key matching, and enforce hard blocks on both client and server.

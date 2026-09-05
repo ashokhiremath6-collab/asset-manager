@@ -661,6 +661,16 @@ export function registerMfReconciliationRoutes(
         res.status(403).json({ message: "Session does not belong to this user/tenant" }); return;
       }
 
+      const blockingSourceExceptions = (session.result.sourceExceptions ?? [])
+        .filter(exception => exception.severity === "BLOCKING");
+      if (blockingSourceExceptions.length) {
+        res.status(422).json({
+          message: `${blockingSourceExceptions.length} source row${blockingSourceExceptions.length === 1 ? "" : "s"} still lack a scheme name, units, or current value. Re-export the detailed MF Central statement before starting reconciliation.`,
+          sourceExceptions: blockingSourceExceptions,
+        });
+        return;
+      }
+
       const folios: CasMutualFund[] = session.result.mutualFunds.folios;
       const fileHash = session.fileHash;
 
@@ -735,6 +745,14 @@ export function registerMfReconciliationRoutes(
             } else if (!assignedEntityId) {
               matchStatus = "UNMATCHED_ENTITY";
               comparisonEvidenceJson = { matchedHoldings: [], conflictHoldings: [] };
+            } else if (!isValidMfIsin(f.isin)) {
+              matchStatus = "MISSING";
+              comparisonEvidenceJson = {
+                matchedHoldings: [],
+                conflictHoldings: [],
+                sourceIssue: f.sourceIssue ?? "AMFI_IDENTITY_REQUIRED",
+                requiredInputs: ["sourceIsin"],
+              };
             } else {
               const epIds = entityPortfolioMap.get(assignedEntityId) ?? new Set<string>();
               const comparison = compareSourceToCurrentHoldings(
@@ -790,6 +808,7 @@ export function registerMfReconciliationRoutes(
                 unrealisedGain: f.unrealisedGain,
                 annualisedReturn: f.annualisedReturn,
                 isDebtFund: f.isDebtFund ?? false,
+                sourceIssue: f.sourceIssue ?? null,
               },
               assignedEntityId,
               matchStatus,

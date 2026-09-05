@@ -15,6 +15,7 @@
  */
 
 import type { CasMutualFund } from "./cas-parser";
+import { isValidMfIsin } from "./mf-data";
 
 // ─── Tolerance constants ─────────────────────────────────────────────────────
 
@@ -519,6 +520,9 @@ export function compareSourceToCurrentHoldings(
 ): ComparisonResult {
   if (!assignedEntityId) {
     return { status: "UNMATCHED_ENTITY", matchedHoldings: [], conflictHoldings: [] };
+  }
+  if (!isValidMfIsin(sourceIsin)) {
+    return { status: "MISSING", matchedHoldings: [], conflictHoldings: [] };
   }
 
   const key = sourceKey(sourceIsin, sourceFolio);
