@@ -352,11 +352,6 @@ export default function ForeignStocks() {
           <Button variant="outline" data-testid="button-import-lrs" onClick={() => { resetWealthDialog(); setShowWealthImport(true); }}>
             <Upload className="size-4 mr-2" /> Import LRS
           </Button>
-          <ManualTradeDialog
-            portfolios={(foreignPortfolios as any[]).map((p: any) => ({ id: p.id, name: p.name }))}
-            nameLabel="Stock name"
-            testIdPrefix="lrs-trade"
-          />
           <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-foreign">
@@ -452,6 +447,12 @@ export default function ForeignStocks() {
         </Dialog>
         </div>
       </div>
+      <ManualTradeDialog
+        portfolios={(foreignPortfolios as any[]).map((p: any) => ({ id: p.id, name: p.name }))}
+        nameLabel="Stock name"
+        testIdPrefix="lrs-trade"
+        presentation="inline"
+      />
 
       {/* Wealth Register Import Dialog */}
       <Dialog open={showWealthImport} onOpenChange={(open) => { if (!open) { resetWealthDialog(); } setShowWealthImport(open); }}>

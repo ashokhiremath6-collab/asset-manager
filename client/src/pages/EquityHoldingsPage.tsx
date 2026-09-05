@@ -103,13 +103,6 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           <p className="text-muted-foreground text-sm mt-1">{config.subtitle}</p>
         </div>
         <div className="flex gap-2">
-          {config.bucket === "STF" && (
-            <EquityLineTradeDialog
-              apiBase={config.apiBase}
-              queryKey={config.queryKey}
-              holdings={allLineHoldings}
-            />
-          )}
           <Dialog open={showImport} onOpenChange={setShowImport}>
             <DialogTrigger asChild>
               <Button variant="outline" data-testid="button-open-import">
@@ -204,6 +197,15 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           </Dialog>
         </div>
       </div>
+
+      {config.bucket === "STF" && (
+        <EquityLineTradeDialog
+          apiBase={config.apiBase}
+          queryKey={config.queryKey}
+          holdings={allLineHoldings}
+          presentation="inline"
+        />
+      )}
 
       <div className={`grid grid-cols-1 sm:grid-cols-2 ${isBankCash ? "md:grid-cols-2 max-w-xl" : isIifl ? "xl:grid-cols-5" : "xl:grid-cols-4"} gap-4`}>
         <Card className="border-border/60">

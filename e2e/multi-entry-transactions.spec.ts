@@ -104,6 +104,25 @@ test.describe("manual trade multi-entry dialog", () => {
   });
 });
 
+test.describe("LRS staged trade workspace", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/api/entities", route => route.fulfill(json([])));
+    await page.goto("/multi-entry-transactions-test.html");
+  });
+
+  test("opens inline, preserves staged rows, and resets them when closed", async ({ page }) => {
+    const open = page.getByTestId("button-browser-lrs-trade-open");
+    await expect(page.getByTestId("browser-lrs-trade-workspace").getByText("Record transactions")).toHaveCount(0);
+    await open.click();
+    await expect(page.getByTestId("browser-lrs-trade-workspace").getByText("Record transactions")).toBeVisible();
+    await page.getByTestId("button-browser-lrs-trade-add-row").click();
+    await expect(page.getByTestId("transaction-row-2")).toBeVisible();
+    await page.getByTestId("button-browser-lrs-trade-close").click();
+    await open.click();
+    await expect(page.getByTestId("transaction-row-2")).toHaveCount(0);
+  });
+});
+
 test.describe("manual portfolio mutual fund batches", () => {
   test.beforeEach(async ({ page }) => {
     await page.route("**/api/manual-portfolios", route => route.fulfill(json([{ id: "manual-1", name: "Browser portfolio", currency: "INR", createdAt: "2024-01-01" }])));

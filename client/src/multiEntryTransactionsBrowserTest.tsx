@@ -10,6 +10,12 @@ function Fixture() {
     <main className="p-6 space-y-4">
       <ManualTradeDialog portfolios={[{ id: "portfolio-a", name: "Portfolio A" }]} testIdPrefix="browser-trade" />
       <ManualTradeDialog
+        portfolios={[{ id: "portfolio-a", name: "Portfolio A" }]}
+        nameLabel="Stock name"
+        testIdPrefix="browser-lrs-trade"
+        presentation="inline"
+      />
+      <ManualTradeDialog
         portfolios={[
           { id: "portfolio-a", name: "Portfolio A" },
           { id: "portfolio-b", name: "Portfolio B" },

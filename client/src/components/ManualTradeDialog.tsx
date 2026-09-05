@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ManualTransactionBatchItem } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -435,12 +436,15 @@ export function ManualTradeDialog({
   priceLabel = "Price per unit",
   nameLabel = "Name",
   testIdPrefix = "trade",
+  presentation = "dialog",
 }: {
   portfolios: PortfolioOption[];
   unitLabel?: string;
   priceLabel?: string;
   nameLabel?: string;
   testIdPrefix?: string;
+  /** Dialog is retained for existing callers; inline renders a staged page workspace. */
+  presentation?: "dialog" | "inline";
 }) {
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>(() => [newDraft(portfolios)]);
@@ -553,6 +557,98 @@ export function ManualTradeDialog({
     mutation.mutate();
   };
 
+  const closeWorkspace = () => {
+    if (mutation.isPending) return;
+    setOpen(false);
+    reset();
+  };
+
+  const workspace = (
+    <>
+      <div className="flex shrink-0 items-center gap-3 border-b px-4 py-3 sm:px-6 sm:py-4">
+        {presentation === "inline" ? (
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-semibold">Record transactions</h2>
+            <p className="mt-0.5 text-xs font-normal text-muted-foreground">
+              Stage several buys or sells, then save them together.
+            </p>
+          </div>
+        ) : (
+          <DialogHeader className="min-w-0 flex-1">
+            <DialogTitle>Record transactions</DialogTitle>
+          </DialogHeader>
+        )}
+        {presentation === "inline" && (
+          <Button type="button" variant="ghost" onClick={closeWorkspace} disabled={mutation.isPending} data-testid={`button-${testIdPrefix}-close`}>
+            Close
+          </Button>
+        )}
+      </div>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+        {drafts.map((draft, index) => (
+          <DraftRow
+            key={draft.id}
+            draft={draft}
+            index={index}
+            portfolios={portfolios}
+            entities={entities || []}
+            isMutualFund={isMutualFund}
+            open={open}
+            errors={showErrors ? [...errors[index], ...(serverErrors[index] ? [serverErrors[index]] : [])] : []}
+            unitLabel={unitLabel}
+            priceLabel={priceLabel}
+            nameLabel={nameLabel}
+            testIdPrefix={testIdPrefix}
+            update={(change) => setDrafts((current) => current.map((item) => item.id === draft.id ? { ...item, ...change } : item))}
+            duplicate={() => setDrafts((current) => {
+              const position = current.findIndex((item) => item.id === draft.id);
+              const copy = { ...draft, id: nextDraftId++ };
+              return [...current.slice(0, position + 1), copy, ...current.slice(position + 1)];
+            })}
+            remove={() => setDrafts((current) => current.filter((item) => item.id !== draft.id))}
+            canRemove={drafts.length > 1}
+          />
+        ))}
+        <Button type="button" variant="outline" className="w-full" onClick={() => setDrafts((current) => [...current, newDraft(portfolios)])} data-testid={`button-${testIdPrefix}-add-row`}>
+          <Plus className="mr-2 size-4" /> Add transaction
+        </Button>
+      </div>
+      <DialogFooter className="shrink-0 border-t bg-background px-4 py-3 sm:px-6 sm:py-4">
+        <Button variant="outline" onClick={closeWorkspace} disabled={mutation.isPending} data-testid={`button-${testIdPrefix}-cancel`}>
+          {presentation === "inline" ? "Close" : "Cancel"}
+        </Button>
+        <Button onClick={save} disabled={mutation.isPending} data-testid={`button-${testIdPrefix}-save`}>
+          {mutation.isPending ? "Saving…" : `Save ${drafts.length} transaction${drafts.length === 1 ? "" : "s"}`}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+
+  if (presentation === "inline") {
+    return (
+      <div className="w-full" data-testid={`${testIdPrefix}-workspace`}>
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setOpen(true)}
+            data-testid={`button-${testIdPrefix}-open`}
+            aria-expanded={open}
+          >
+            <ArrowLeftRight className="mr-2 size-4" /> Record Buy / Sell
+          </Button>
+        </div>
+        {open && (
+          <Card className="mt-4 overflow-hidden border-primary/20 shadow-sm">
+            <CardContent className="flex max-h-[calc(100dvh-8rem)] min-h-[32rem] flex-col gap-0 p-0">
+              {workspace}
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    );
+  }
+
   return (
     <Dialog open={open} onOpenChange={(value) => { setOpen(value); if (!value && !mutation.isPending) reset(); }}>
       <DialogTrigger asChild>
@@ -561,44 +657,7 @@ export function ManualTradeDialog({
         </Button>
       </DialogTrigger>
       <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-        <div className="shrink-0 border-b px-6 py-4">
-        <DialogHeader><DialogTitle>Record transactions</DialogTitle></DialogHeader>
-        </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-6 py-4">
-          {drafts.map((draft, index) => (
-            <DraftRow
-              key={draft.id}
-              draft={draft}
-              index={index}
-              portfolios={portfolios}
-              entities={entities || []}
-              isMutualFund={isMutualFund}
-              open={open}
-              errors={showErrors ? [...errors[index], ...(serverErrors[index] ? [serverErrors[index]] : [])] : []}
-              unitLabel={unitLabel}
-              priceLabel={priceLabel}
-              nameLabel={nameLabel}
-              testIdPrefix={testIdPrefix}
-              update={(change) => setDrafts((current) => current.map((item) => item.id === draft.id ? { ...item, ...change } : item))}
-              duplicate={() => setDrafts((current) => {
-                const position = current.findIndex((item) => item.id === draft.id);
-                const copy = { ...draft, id: nextDraftId++ };
-                return [...current.slice(0, position + 1), copy, ...current.slice(position + 1)];
-              })}
-              remove={() => setDrafts((current) => current.filter((item) => item.id !== draft.id))}
-              canRemove={drafts.length > 1}
-            />
-          ))}
-          <Button type="button" variant="outline" className="w-full" onClick={() => setDrafts((current) => [...current, newDraft(portfolios)])} data-testid={`button-${testIdPrefix}-add-row`}>
-            <Plus className="mr-2 size-4" /> Add transaction
-          </Button>
-        </div>
-        <DialogFooter className="sticky bottom-0 shrink-0 border-t bg-background px-6 py-4">
-          <Button variant="outline" onClick={() => setOpen(false)} disabled={mutation.isPending} data-testid={`button-${testIdPrefix}-cancel`}>Cancel</Button>
-          <Button onClick={save} disabled={mutation.isPending} data-testid={`button-${testIdPrefix}-save`}>
-            {mutation.isPending ? "Saving…" : `Save ${drafts.length} transaction${drafts.length === 1 ? "" : "s"}`}
-          </Button>
-        </DialogFooter>
+        {workspace}
       </DialogContent>
     </Dialog>
   );

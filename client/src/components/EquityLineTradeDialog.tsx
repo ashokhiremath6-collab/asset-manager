@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftRight, Copy, Plus, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Copy, Plus, Trash2, X } from "lucide-react";
 import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 import type { EquityLineHolding } from "@shared/schema";
 import { Button } from "@/components/ui/button";
@@ -45,10 +45,13 @@ export function EquityLineTradeDialog({
   apiBase,
   queryKey,
   holdings,
+  presentation = "dialog",
 }: {
   apiBase: string;
   queryKey: string;
   holdings: EquityLineHolding[];
+  /** Inline is intended for the STF page; dialog remains the compatible default. */
+  presentation?: "dialog" | "inline";
 }) {
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>(() => [newDraft()]);
@@ -193,6 +196,51 @@ export function EquityLineTradeDialog({
     if (errors.some((row) => row.length)) return;
     mutation.mutate();
   };
+  const closeWorkspace = () => {
+    if (mutation.isPending) return;
+    setOpen(false);
+    reset();
+  };
+
+  const workspace = (
+    <>
+      <div className="flex shrink-0 items-center gap-3 border-b px-4 py-4 sm:px-6">
+        {presentation === "inline" ? <div className="min-w-0 flex-1"><h2 className="text-base font-semibold">Record transactions</h2><p className="mt-0.5 text-xs text-muted-foreground">Stage subscriptions, redemptions, switches, or dividends, then save them together.</p></div> : <DialogHeader className="min-w-0 flex-1"><DialogTitle>Record transactions</DialogTitle></DialogHeader>}
+        {presentation === "inline" && <Button type="button" variant="ghost" size="sm" onClick={closeWorkspace} disabled={mutation.isPending} data-testid="button-stf-trade-close"><X className="mr-1.5 size-4" />Close</Button>}
+      </div>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+        {drafts.map((draft, index) => {
+          const visibleHoldings = holdings.filter((holding) => !draft.entityName || holding.entityName === draft.entityName);
+          const selectedHolding = holdings.find((holding) => holding.id === draft.holdingId);
+          const destinationHoldings = holdings.filter((holding) => !draft.entityName || holding.entityName === draft.entityName);
+          const isSwitch = draft.action.startsWith("SWITCH");
+          const isNew = draft.action === "BUY" && !draft.holdingId;
+          const rowErrors = showErrors ? [...errors[index], ...(serverErrors[index] ? [serverErrors[index]] : [])] : [];
+          return (
+            <section key={draft.id} className={`rounded-lg border p-3 space-y-2.5 ${index % 2 ? "sm:ml-5" : "sm:mr-5"} ${rowErrors.length ? "border-destructive/60" : ""}`} data-testid={`transaction-row-${index + 1}`}>
+              <div className="flex items-center gap-2"><span className="flex size-7 items-center justify-center rounded-full bg-muted text-sm font-semibold">{index + 1}</span><h3 className="text-sm font-medium">{draft.action === "BUY" ? "Subscription" : draft.action === "SELL" ? "Redemption" : draft.action === "DIVIDEND" ? "Dividend Received" : draft.action === "SWITCH_IN" ? "Switch In" : "Switch Out"} {index + 1}</h3><div className="ml-auto flex gap-1"><Button type="button" size="icon" variant="ghost" title="Duplicate transaction" onClick={() => setDrafts((rows) => [...rows, { ...draft, id: nextDraftId++ }])} data-testid={`button-stf-trade-duplicate-${index + 1}`}><Copy className="size-4" /></Button><Button type="button" size="icon" variant="ghost" title="Remove transaction" disabled={drafts.length === 1} onClick={() => setDrafts((rows) => rows.filter((row) => row.id !== draft.id))} data-testid={`button-stf-trade-remove-${index + 1}`}><Trash2 className="size-4" /></Button></div></div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">{([{ action: "BUY", label: "Subscription" }, { action: "SELL", label: "Redemption" }, { action: "SWITCH_IN", label: "Switch In" }, { action: "SWITCH_OUT", label: "Switch Out" }, { action: "DIVIDEND", label: "Dividend Received" }] as const).map(({ action, label }) => <Button key={action} type="button" size="sm" variant={draft.action === action ? "default" : "outline"} onClick={() => update(draft.id, { action, holdingId: "", name: "", destinationHoldingId: "", destinationName: "", destinationNav: "", linkExpanded: false })} data-testid={fieldTestId(`button-${action.toLowerCase().replace("_", "-")}`, index)}>{label}</Button>)}</div>
+              <div><Label>Family member <span className="text-muted-foreground font-normal">(optional)</span></Label><Select value={draft.entityName || "__none__"} onValueChange={(value) => update(draft.id, { entityName: value === "__none__" ? "" : value, holdingId: "", destinationHoldingId: "" })}><SelectTrigger data-testid={fieldTestId("select-entity", index)}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__none__">— No specific entity —</SelectItem>{entities.slice().sort((a, b) => a.name.localeCompare(b.name)).map((entity) => <SelectItem key={entity.id} value={entity.name}>{entity.name}</SelectItem>)}</SelectContent></Select></div>
+              {isSwitch && !draft.linkExpanded && <Button type="button" size="sm" variant="outline" className="w-full" onClick={() => update(draft.id, { linkExpanded: true })}><ArrowLeftRight className="mr-2 size-3.5" />Link other fund</Button>}
+              {isSwitch && draft.linkExpanded ? <div className="grid gap-3 sm:grid-cols-2"><div><Label>Source fund</Label><Select value={draft.holdingId || "__none__"} onValueChange={(value) => { const holding = holdings.find((row) => row.id === value); update(draft.id, { holdingId: value === "__none__" ? "" : value, entityName: holding?.entityName || draft.entityName }); }}><SelectTrigger data-testid={fieldTestId("select-source-holding", index)}><SelectValue placeholder="Choose source…" /></SelectTrigger><SelectContent>{visibleHoldings.length ? visibleHoldings.slice().sort((a, b) => a.name.localeCompare(b.name)).map((holding) => <SelectItem key={holding.id} value={holding.id}>{holding.name}</SelectItem>) : <SelectItem value="__none__" disabled>No holdings found</SelectItem>}</SelectContent></Select></div><div className="space-y-3"><div><Label>Destination fund</Label><Select value={draft.destinationHoldingId || "__new__"} onValueChange={(value) => update(draft.id, { destinationHoldingId: value === "__new__" ? "" : value, destinationName: "" })}><SelectTrigger data-testid={fieldTestId("select-destination-holding", index)}><SelectValue placeholder="New fund…" /></SelectTrigger><SelectContent><SelectItem value="__new__">New fund…</SelectItem>{destinationHoldings.filter((holding) => holding.id !== draft.holdingId).slice().sort((a, b) => a.name.localeCompare(b.name)).map((holding) => <SelectItem key={holding.id} value={holding.id}>{holding.name}</SelectItem>)}</SelectContent></Select></div>{!draft.destinationHoldingId && <div><Label>Destination fund name</Label><Input value={draft.destinationName} onChange={(event) => update(draft.id, { destinationName: event.target.value })} data-testid={fieldTestId("input-destination-name", index)} /></div>}</div></div> : isSwitch ? <div><Label>Fund</Label><Select value={draft.holdingId || "__none__"} onValueChange={(value) => { const holding = holdings.find((row) => row.id === value); update(draft.id, { holdingId: value === "__none__" ? "" : value, entityName: holding?.entityName || draft.entityName }); }}><SelectTrigger data-testid={fieldTestId("select-source-holding", index)}><SelectValue placeholder="Choose fund…" /></SelectTrigger><SelectContent>{visibleHoldings.length ? visibleHoldings.slice().sort((a, b) => a.name.localeCompare(b.name)).map((holding) => <SelectItem key={holding.id} value={holding.id}>{holding.name}</SelectItem>) : <SelectItem value="__none__" disabled>No holdings found</SelectItem>}</SelectContent></Select>{draft.action === "SWITCH_IN" && !draft.holdingId && <div className="mt-3"><Label>New fund name</Label><Input value={draft.name} onChange={(event) => update(draft.id, { name: event.target.value })} data-testid={fieldTestId("input-name", index)} /></div>}</div> : <>{(draft.action === "SELL" || draft.action === "DIVIDEND" || visibleHoldings.length > 0) && <div><Label>{draft.action === "SELL" ? "Fund to redeem" : draft.action === "DIVIDEND" ? "Fund" : "Existing fund (optional)"}</Label><Select value={draft.holdingId || "__new__"} onValueChange={(value) => { const holding = holdings.find((row) => row.id === value); update(draft.id, { holdingId: value === "__new__" ? "" : value, entityName: holding?.entityName || draft.entityName, name: "" }); }}><SelectTrigger data-testid={fieldTestId("select-holding", index)}><SelectValue placeholder={draft.action === "SELL" || draft.action === "DIVIDEND" ? "Choose fund…" : "New fund…"} /></SelectTrigger><SelectContent>{draft.action === "BUY" && <SelectItem value="__new__">New fund…</SelectItem>}{visibleHoldings.map((holding) => <SelectItem key={holding.id} value={holding.id}>{holding.name}</SelectItem>)}</SelectContent></Select></div>}{isNew && <div><Label>Fund name</Label><Input value={draft.name} onChange={(event) => update(draft.id, { name: event.target.value })} data-testid={fieldTestId("input-name", index)} /></div>}</>}
+              {draft.action === "DIVIDEND" ? <div><Label>Amount received</Label><Input type="number" min="0" step="any" value={draft.amount} onChange={(event) => update(draft.id, { amount: event.target.value })} data-testid={fieldTestId("input-amount", index)} /></div> : <div className="grid grid-cols-2 gap-3"><div><Label>Units</Label><Input type="number" min="0" step="any" value={draft.quantity} onChange={(event) => update(draft.id, { quantity: event.target.value })} data-testid={fieldTestId("input-quantity", index)} />{(draft.action === "SELL" || isSwitch) && selectedHolding && <p className="mt-1 text-xs text-muted-foreground">Available units: {selectedHolding.quantity || 0}</p>}</div><div><Label>{isSwitch ? "Source NAV" : "Price / NAV"} {isNew ? null : <span className="text-muted-foreground font-normal">(optional)</span>}</Label><Input type="number" min="0" step="any" value={draft.price} onChange={(event) => update(draft.id, { price: event.target.value })} data-testid={fieldTestId("input-price", index)} /></div></div>}
+              {isSwitch && draft.linkExpanded && <div><Label>Destination NAV</Label><Input type="number" min="0" step="any" value={draft.destinationNav} onChange={(event) => update(draft.id, { destinationNav: event.target.value })} data-testid={fieldTestId("input-destination-nav", index)} /></div>}
+              <div><Label>Trade date</Label><Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(draft.tradeDate)} onChange={(event) => update(draft.id, { tradeDate: event.target.value })} data-testid={fieldTestId("input-date", index)} /></div><div><Label>Notes <span className="text-muted-foreground font-normal">(optional)</span></Label><Input value={draft.notes} onChange={(event) => update(draft.id, { notes: event.target.value })} placeholder="Reference or memo" data-testid={fieldTestId("input-notes", index)} /></div>{rowErrors.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-xs text-destructive" data-testid={`errors-stf-trade-row-${index + 1}`}>{rowErrors.map((error) => <li key={error}>{error}</li>)}</ul>}
+            </section>
+          );
+        })}
+        <Button type="button" variant="outline" className="w-full" onClick={() => setDrafts((rows) => [...rows, newDraft()])} data-testid="button-stf-trade-add"><Plus className="mr-2 size-4" /> Add transaction</Button>
+      </div>
+      <DialogFooter className="sticky bottom-0 shrink-0 border-t bg-background px-4 py-4 sm:px-6"><Button type="button" variant="outline" onClick={closeWorkspace} disabled={mutation.isPending}>{presentation === "inline" ? "Close" : "Cancel"}</Button><Button onClick={save} disabled={mutation.isPending} data-testid="button-stf-trade-submit">{mutation.isPending ? "Recording…" : drafts.length === 1 ? "Record transaction" : `Record ${drafts.length} transactions`}</Button></DialogFooter>
+    </>
+  );
+
+  if (presentation === "inline") {
+    return <div className="w-full">
+      <div className="flex justify-end"><Button variant="outline" onClick={() => setOpen(true)} data-testid="button-stf-trade-open" aria-expanded={open}><ArrowLeftRight className="h-4 w-4 mr-2" /> Record Buy / Sell</Button></div>
+      {open && <section className="mt-4 flex max-h-[min(78dvh,900px)] flex-col overflow-hidden rounded-xl border bg-card shadow-sm" data-testid="stf-trade-workspace">{workspace}</section>}
+    </div>;
+  }
 
   return (
     <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next && !mutation.isPending) reset(); }}>
@@ -201,85 +249,7 @@ export function EquityLineTradeDialog({
           <ArrowLeftRight className="h-4 w-4 mr-2" /> Record Buy / Sell
         </Button>
       </DialogTrigger>
-      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-        <div className="shrink-0 border-b px-6 py-4">
-        <DialogHeader><DialogTitle>Record transactions</DialogTitle></DialogHeader>
-        </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-6 py-4">
-          {drafts.map((draft, index) => {
-            const visibleHoldings = holdings.filter((holding) => !draft.entityName || holding.entityName === draft.entityName);
-            const selectedHolding = holdings.find((holding) => holding.id === draft.holdingId);
-            const destinationHoldings = holdings.filter((holding) => !draft.entityName || holding.entityName === draft.entityName);
-            const isSwitch = draft.action.startsWith("SWITCH");
-            const isNew = draft.action === "BUY" && !draft.holdingId;
-            const rowErrors = showErrors ? [...errors[index], ...(serverErrors[index] ? [serverErrors[index]] : [])] : [];
-            return (
-              <section key={draft.id} className={`rounded-lg border p-3 space-y-2.5 ${index % 2 ? "sm:ml-5" : "sm:mr-5"} ${rowErrors.length ? "border-destructive/60" : ""}`} data-testid={`transaction-row-${index + 1}`}>
-                <div className="flex items-center gap-2">
-                  <span className="flex size-7 items-center justify-center rounded-full bg-muted text-sm font-semibold">{index + 1}</span>
-                   <h3 className="text-sm font-medium">{draft.action === "BUY" ? "Subscription" : draft.action === "SELL" ? "Redemption" : draft.action === "DIVIDEND" ? "Dividend Received" : draft.action === "SWITCH_IN" ? "Switch In" : "Switch Out"} {index + 1}</h3>
-                  <div className="ml-auto flex gap-1">
-                    <Button type="button" size="icon" variant="ghost" title="Duplicate transaction" onClick={() => setDrafts((rows) => [...rows, { ...draft, id: nextDraftId++ }])} data-testid={`button-stf-trade-duplicate-${index + 1}`}><Copy className="size-4" /></Button>
-                    <Button type="button" size="icon" variant="ghost" title="Remove transaction" disabled={drafts.length === 1} onClick={() => setDrafts((rows) => rows.filter((row) => row.id !== draft.id))} data-testid={`button-stf-trade-remove-${index + 1}`}><Trash2 className="size-4" /></Button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
-                  {([{ action: "BUY", label: "Subscription" }, { action: "SELL", label: "Redemption" }, { action: "SWITCH_IN", label: "Switch In" }, { action: "SWITCH_OUT", label: "Switch Out" }, { action: "DIVIDEND", label: "Dividend Received" }] as const).map(({ action, label }) => (
-                    <Button key={action} type="button" size="sm" variant={draft.action === action ? "default" : "outline"} onClick={() => update(draft.id, { action, holdingId: "", name: "", destinationHoldingId: "", destinationName: "", destinationNav: "", linkExpanded: false })} data-testid={fieldTestId(`button-${action.toLowerCase().replace("_", "-")}`, index)}>{label}</Button>
-                  ))}
-                </div>
-                <div>
-                  <Label>Family member <span className="text-muted-foreground font-normal">(optional)</span></Label>
-                  <Select value={draft.entityName || "__none__"} onValueChange={(value) => update(draft.id, { entityName: value === "__none__" ? "" : value, holdingId: "", destinationHoldingId: "" })}>
-                    <SelectTrigger data-testid={fieldTestId("select-entity", index)}><SelectValue /></SelectTrigger>
-                    <SelectContent><SelectItem value="__none__">— No specific entity —</SelectItem>{entities.slice().sort((a, b) => a.name.localeCompare(b.name)).map((entity) => <SelectItem key={entity.id} value={entity.name}>{entity.name}</SelectItem>)}</SelectContent>
-                  </Select>
-                </div>
-                {isSwitch && !draft.linkExpanded && <Button type="button" size="sm" variant="outline" className="w-full" onClick={() => update(draft.id, { linkExpanded: true })}><ArrowLeftRight className="mr-2 size-3.5" />Link other fund</Button>}
-                {isSwitch && draft.linkExpanded ? (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <Label>Source fund</Label>
-                      <Select value={draft.holdingId || "__none__"} onValueChange={(value) => { const holding = holdings.find((row) => row.id === value); update(draft.id, { holdingId: value === "__none__" ? "" : value, entityName: holding?.entityName || draft.entityName }); }}>
-                        <SelectTrigger data-testid={fieldTestId("select-source-holding", index)}><SelectValue placeholder="Choose source…" /></SelectTrigger>
-                        <SelectContent>{visibleHoldings.length ? visibleHoldings.slice().sort((a, b) => a.name.localeCompare(b.name)).map((holding) => <SelectItem key={holding.id} value={holding.id}>{holding.name}</SelectItem>) : <SelectItem value="__none__" disabled>No holdings found</SelectItem>}</SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-3">
-                      <div><Label>Destination fund</Label><Select value={draft.destinationHoldingId || "__new__"} onValueChange={(value) => update(draft.id, { destinationHoldingId: value === "__new__" ? "" : value, destinationName: "" })}><SelectTrigger data-testid={fieldTestId("select-destination-holding", index)}><SelectValue placeholder="New fund…" /></SelectTrigger><SelectContent><SelectItem value="__new__">New fund…</SelectItem>{destinationHoldings.filter((holding) => holding.id !== draft.holdingId).slice().sort((a, b) => a.name.localeCompare(b.name)).map((holding) => <SelectItem key={holding.id} value={holding.id}>{holding.name}</SelectItem>)}</SelectContent></Select></div>
-                      {!draft.destinationHoldingId && <div><Label>Destination fund name</Label><Input value={draft.destinationName} onChange={(event) => update(draft.id, { destinationName: event.target.value })} data-testid={fieldTestId("input-destination-name", index)} /></div>}
-                    </div>
-                  </div>
-                ) : isSwitch ? (
-                  <div>
-                    <Label>Fund</Label>
-                    <Select value={draft.holdingId || "__none__"} onValueChange={(value) => { const holding = holdings.find((row) => row.id === value); update(draft.id, { holdingId: value === "__none__" ? "" : value, entityName: holding?.entityName || draft.entityName }); }}>
-                      <SelectTrigger data-testid={fieldTestId("select-source-holding", index)}><SelectValue placeholder="Choose fund…" /></SelectTrigger>
-                      <SelectContent>{visibleHoldings.length ? visibleHoldings.slice().sort((a, b) => a.name.localeCompare(b.name)).map((holding) => <SelectItem key={holding.id} value={holding.id}>{holding.name}</SelectItem>) : <SelectItem value="__none__" disabled>No holdings found</SelectItem>}</SelectContent>
-                    </Select>
-                    {draft.action === "SWITCH_IN" && !draft.holdingId && <div className="mt-3"><Label>New fund name</Label><Input value={draft.name} onChange={(event) => update(draft.id, { name: event.target.value })} data-testid={fieldTestId("input-name", index)} /></div>}
-                  </div>
-                ) : (
-                  <>
-                    {(draft.action === "SELL" || draft.action === "DIVIDEND" || visibleHoldings.length > 0) && <div><Label>{draft.action === "SELL" ? "Fund to redeem" : draft.action === "DIVIDEND" ? "Fund" : "Existing fund (optional)"}</Label><Select value={draft.holdingId || "__new__"} onValueChange={(value) => { const holding = holdings.find((row) => row.id === value); update(draft.id, { holdingId: value === "__new__" ? "" : value, entityName: holding?.entityName || draft.entityName, name: "" }); }}><SelectTrigger data-testid={fieldTestId("select-holding", index)}><SelectValue placeholder={draft.action === "SELL" || draft.action === "DIVIDEND" ? "Choose fund…" : "New fund…"} /></SelectTrigger><SelectContent>{draft.action === "BUY" && <SelectItem value="__new__">New fund…</SelectItem>}{visibleHoldings.map((holding) => <SelectItem key={holding.id} value={holding.id}>{holding.name}</SelectItem>)}</SelectContent></Select></div>}
-                    {isNew && <div><Label>Fund name</Label><Input value={draft.name} onChange={(event) => update(draft.id, { name: event.target.value })} data-testid={fieldTestId("input-name", index)} /></div>}
-                  </>
-                )}
-                {draft.action === "DIVIDEND" ? <div><Label>Amount received</Label><Input type="number" min="0" step="any" value={draft.amount} onChange={(event) => update(draft.id, { amount: event.target.value })} data-testid={fieldTestId("input-amount", index)} /></div> : <div className="grid grid-cols-2 gap-3"><div><Label>Units</Label><Input type="number" min="0" step="any" value={draft.quantity} onChange={(event) => update(draft.id, { quantity: event.target.value })} data-testid={fieldTestId("input-quantity", index)} />{(draft.action === "SELL" || isSwitch) && selectedHolding && <p className="mt-1 text-xs text-muted-foreground">Available units: {selectedHolding.quantity || 0}</p>}</div><div><Label>{isSwitch ? "Source NAV" : "Price / NAV"} {isNew ? null : <span className="text-muted-foreground font-normal">(optional)</span>}</Label><Input type="number" min="0" step="any" value={draft.price} onChange={(event) => update(draft.id, { price: event.target.value })} data-testid={fieldTestId("input-price", index)} /></div></div>}
-                {isSwitch && draft.linkExpanded && <div><Label>Destination NAV</Label><Input type="number" min="0" step="any" value={draft.destinationNav} onChange={(event) => update(draft.id, { destinationNav: event.target.value })} data-testid={fieldTestId("input-destination-nav", index)} /></div>}
-                <div><Label>Trade date</Label><Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(draft.tradeDate)} onChange={(event) => update(draft.id, { tradeDate: event.target.value })} data-testid={fieldTestId("input-date", index)} /></div>
-                <div><Label>Notes <span className="text-muted-foreground font-normal">(optional)</span></Label><Input value={draft.notes} onChange={(event) => update(draft.id, { notes: event.target.value })} placeholder="Reference or memo" data-testid={fieldTestId("input-notes", index)} /></div>
-                {rowErrors.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-xs text-destructive" data-testid={`errors-stf-trade-row-${index + 1}`}>{rowErrors.map((error) => <li key={error}>{error}</li>)}</ul>}
-              </section>
-            );
-          })}
-          <Button type="button" variant="outline" className="w-full" onClick={() => setDrafts((rows) => [...rows, newDraft()])} data-testid="button-stf-trade-add"><Plus className="mr-2 size-4" /> Add transaction</Button>
-        </div>
-        <DialogFooter className="sticky bottom-0 shrink-0 border-t bg-background px-6 py-4">
-          <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={mutation.isPending}>Cancel</Button>
-          <Button onClick={save} disabled={mutation.isPending} data-testid="button-stf-trade-submit">{mutation.isPending ? "Recording…" : drafts.length === 1 ? "Record transaction" : `Record ${drafts.length} transactions`}</Button>
-        </DialogFooter>
-      </DialogContent>
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">{workspace}</DialogContent>
     </Dialog>
   );
 }
