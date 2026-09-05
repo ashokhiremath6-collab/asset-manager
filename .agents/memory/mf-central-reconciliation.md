@@ -50,3 +50,15 @@ Cross-store ISIN+folio uniqueness is a database boundary, not merely a reconcili
 **Why:** Ordinary imports and legacy writers can race a reconciliation route. Legacy MF rows may also carry their only ISIN in preserved JSON or raw text, so checking only the dedicated ISIN column leaves a duplicate-identity bypass.
 
 **How to apply:** Keep the database-policy identity guards installed. Use the same effective MF ISIN priority as reconciliation (column, supported JSON keys, then raw-text ISIN), and fire the guard whenever any of those sources or the folio changes. Allow older same-portfolio snapshots and history-only evidence, but block same-snapshot and cross-current-portfolio duplicates.
+
+Public AMFI evidence may establish an exact ISIN, but a scheme-name result is only a suggestion. Growth, payout, and reinvestment variants remain separate choices, and hybrid or unknown categories require an explicit Equity Mutual Funds versus Debt Funds decision.
+
+**Why:** Name matching cannot prove plan/option identity, and silently routing an uncertain category can create the right value in the wrong wealth section.
+
+**How to apply:** Bind every confirmation to the exact current ISIN and AMFI scheme evidence. Reject stale evidence, unavailable catalogues, or destination changes rather than falling back.
+
+Before any holding write, the complete source statement must partition exactly once into Equity Mutual Funds plus Debt Funds, with no unresolved or ignored count/value. All review mutations and writes share a tenant+run transaction lock; the final write transaction reloads current AMFI evidence and revalidates the target destination.
+
+**Why:** A per-row check can pass while another reviewer changes ownership, identity, or routing between preflight and write. A source-wide gate prevents partial classification from entering the register.
+
+**How to apply:** Keep the run-level allocation gate and target-destination check inside the same locked transaction as the holding mutation. Per-position portfolio and identity locks still protect the actual current-state update.

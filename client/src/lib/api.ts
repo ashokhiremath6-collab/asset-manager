@@ -131,6 +131,13 @@ export type MfReconciliationAction =
   | { action: "LINK_EXISTING"; targetKind: string; targetId: string }
   | { action: "UPDATE_EXISTING" }
   | { action: "ADD_NEW"; destination: "MUTUAL_FUND" | "SHORT_TERM_FUND" };
+export type MfReconciliationSourceConfirmation = {
+  action: "CONFIRM_SOURCE";
+  sourceIsin: string;
+  sourceFolio: string;
+  destination: "MUTUAL_FUND" | "SHORT_TERM_FUND";
+  schemeCode?: string | number;
+};
 export type LinkSwitchTransactionsInput = {
   switchOutTransactionId: string;
   switchInTransactionId: string;
@@ -223,6 +230,11 @@ export const api = {
   getMfReconciliation: (id: string) => fetchAPI(`/mf-reconciliations/${id}`),
   getMfReconciliationCandidates: (runId: string, itemId: string) =>
     fetchAPI(`/mf-reconciliations/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/candidates`),
+  confirmMfReconciliationSource: (runId: string, itemId: string, body: MfReconciliationSourceConfirmation) =>
+    fetchAPI(`/mf-reconciliations/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   resolveMfReconciliationItem: (
     runId: string,
     itemId: string,

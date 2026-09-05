@@ -1716,6 +1716,192 @@ export interface AmfiScheme {
   isinReinvestment: string | null;
 }
 
+export type AmfiReconciliationDestination = "MUTUAL_FUND" | "SHORT_TERM_FUND" | "REVIEW";
+
+export interface AmfiReconciliationCandidate {
+  schemeCode: string;
+  schemeName: string;
+  navName: string;
+  isin: string;
+  isinVariant: "GROWTH" | "PAYOUT" | "REINVESTMENT";
+  category: string;
+  destination: AmfiReconciliationDestination;
+  confidence: "EXACT" | "SUGGESTED";
+  reasons: string[];
+}
+
+export interface AmfiReconciliationLookup {
+  status: "EXACT_ISIN" | "SUGGESTED_NAME" | "AMBIGUOUS" | "NOT_FOUND" | "UNAVAILABLE";
+  source: "AMFI";
+  recommended: AmfiReconciliationCandidate | null;
+  candidates: AmfiReconciliationCandidate[];
+  requiresConfirmation: boolean;
+  message: string;
+}
+
+export function normalizeMfIsin(value: string | null | undefined): string {
+  return String(value ?? "").trim().toUpperCase();
+}
+
+export function isValidMfIsin(value: string | null | undefined): boolean {
+  return /^INF[A-Z0-9]{9}$/.test(normalizeMfIsin(value));
+}
+
+export function classifyAmfiReconciliationDestination(
+  schemeCategory: string | null | undefined,
+  schemeType?: string | null,
+): AmfiReconciliationDestination {
+  const text = `${schemeCategory ?? ""} ${schemeType ?? ""}`.toLowerCase();
+  if (/\b(equity|elss|sectoral|thematic|index fund|large cap|mid cap|small cap|focused|value fund|contra fund|dividend yield)\b/.test(text)) {
+    return "MUTUAL_FUND";
+  }
+  if (/\b(debt|liquid|overnight|gilt|money market|duration|corporate bond|credit risk|banking and psu|floater|income fund|fixed maturity|low duration|ultra short|short duration|medium duration|long duration)\b/.test(text)) {
+    return "SHORT_TERM_FUND";
+  }
+  return "REVIEW";
+}
+
+function normalizeAmfiReconciliationName(value: string | null | undefined): string {
+  return String(value ?? "")
+    .toUpperCase()
+    .replace(/\bINCOME DISTRIBUTION CUM CAPITAL WITHDRAWAL\b/g, "IDCW")
+    .replace(/\bDIVIDEND\b/g, "IDCW")
+    .replace(/[^A-Z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function toAmfiReconciliationCandidates(
+  scheme: AmfiScheme,
+  confidence: "EXACT" | "SUGGESTED",
+  reasons: string[],
+): AmfiReconciliationCandidate[] {
+  const common = {
+    schemeCode: scheme.code,
+    schemeName: scheme.schemeName,
+    navName: scheme.navName,
+    category: scheme.schemeCategory,
+    destination: classifyAmfiReconciliationDestination(scheme.schemeCategory, scheme.schemeType),
+    confidence,
+    reasons,
+  };
+  return [
+    scheme.isinGrowth ? { ...common, isin: normalizeMfIsin(scheme.isinGrowth), isinVariant: "GROWTH" as const } : null,
+    scheme.isinPayout ? { ...common, isin: normalizeMfIsin(scheme.isinPayout), isinVariant: "PAYOUT" as const } : null,
+    scheme.isinReinvestment ? { ...common, isin: normalizeMfIsin(scheme.isinReinvestment), isinVariant: "REINVESTMENT" as const } : null,
+  ].filter((candidate): candidate is AmfiReconciliationCandidate => Boolean(candidate));
+}
+
+/**
+ * Public reconciliation evidence from AMFI's scheme master. An exact ISIN is
+ * authoritative; scheme-name results are suggestions and always require an
+ * explicit reviewer confirmation.
+ */
+export function resolveAmfiReconciliationSchemeFromMaster(
+  master: Map<string, AmfiScheme>,
+  input: {
+  isin?: string | null;
+  schemeName?: string | null;
+  },
+): AmfiReconciliationLookup {
+    const isin = normalizeMfIsin(input.isin);
+    if (isValidMfIsin(isin)) {
+      const exact = Array.from(master.values())
+        .flatMap(scheme => toAmfiReconciliationCandidates(scheme, "EXACT", ["exact_isin"]))
+        .filter(candidate => candidate.isin === isin);
+      if (exact.length === 1) {
+        return {
+          status: "EXACT_ISIN",
+          source: "AMFI",
+          recommended: exact[0],
+          candidates: exact,
+          requiresConfirmation: exact[0].destination === "REVIEW",
+          message: exact[0].destination === "REVIEW"
+            ? "AMFI confirms the ISIN, but the destination needs review."
+            : "AMFI confirms this exact ISIN and scheme category.",
+        };
+      }
+      if (exact.length > 1) {
+        return {
+          status: "AMBIGUOUS",
+          source: "AMFI",
+          recommended: null,
+          candidates: exact.slice(0, 8),
+          requiresConfirmation: true,
+          message: "More than one AMFI scheme record uses this ISIN. Choose the intended scheme.",
+        };
+      }
+    }
+
+    const name = normalizeAmfiReconciliationName(input.schemeName);
+    if (!name) {
+      return {
+        status: "NOT_FOUND",
+        source: "AMFI",
+        recommended: null,
+        candidates: [],
+        requiresConfirmation: true,
+        message: "Enter an ISIN or scheme name to search the AMFI scheme master.",
+      };
+    }
+    const nameMatches = Array.from(master.values())
+      .filter(scheme => {
+        const schemeName = normalizeAmfiReconciliationName(scheme.schemeName);
+        const navName = normalizeAmfiReconciliationName(scheme.navName);
+        return name === schemeName || name === navName;
+      })
+      .flatMap(scheme => toAmfiReconciliationCandidates(scheme, "SUGGESTED", ["exact_normalized_scheme_name"]))
+      .slice(0, 8);
+
+    if (nameMatches.length === 1) {
+      return {
+        status: "SUGGESTED_NAME",
+        source: "AMFI",
+        recommended: nameMatches[0],
+        candidates: nameMatches,
+        requiresConfirmation: true,
+        message: "AMFI has one exact name match. Confirm the ISIN and destination before applying it.",
+      };
+    }
+    if (nameMatches.length > 1) {
+      return {
+        status: "AMBIGUOUS",
+        source: "AMFI",
+        recommended: null,
+        candidates: nameMatches,
+        requiresConfirmation: true,
+        message: "The scheme name maps to multiple AMFI ISIN variants. Choose the exact plan and option.",
+      };
+    }
+    return {
+      status: "NOT_FOUND",
+      source: "AMFI",
+      recommended: null,
+      candidates: [],
+      requiresConfirmation: true,
+      message: "No exact AMFI name or ISIN match was found. Enter the ISIN and review the destination.",
+    };
+}
+
+export async function resolveAmfiReconciliationScheme(input: {
+  isin?: string | null;
+  schemeName?: string | null;
+}): Promise<AmfiReconciliationLookup> {
+  try {
+    return resolveAmfiReconciliationSchemeFromMaster(await fetchAmfiSchemeMaster(), input);
+  } catch (error) {
+    console.error("[amfi] reconciliation lookup failed:", error);
+    return {
+      status: "UNAVAILABLE",
+      source: "AMFI",
+      recommended: null,
+      candidates: [],
+      requiresConfirmation: true,
+      message: "The public AMFI catalogue is temporarily unavailable. Nothing can be confirmed until it is available.",
+    };
+  }
+}
+
 // Optional DB persistence so a fresh process (cold start after deploy or
 // autoscale wake-up) can serve last-known NAVs instantly instead of falling
 // back to statement values while the AMFI feed downloads.

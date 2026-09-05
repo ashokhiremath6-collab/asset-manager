@@ -71,6 +71,13 @@ import {
 } from "./mf-reconciliation";
 import type { CasParseResult, CasMutualFund } from "./cas-parser";
 import { overlayHoldingRows, successorEquityHoldingData } from "./holding-corrections";
+import {
+  isValidMfIsin,
+  normalizeMfIsin,
+  resolveAmfiReconciliationScheme,
+  type AmfiReconciliationLookup,
+  type AmfiReconciliationDestination,
+} from "./mf-data";
 
 export const MF_RECONCILIATION_PORTFOLIO_TYPES = ["MUTUAL_FUND", "EQUITY_MF"] as const;
 
@@ -402,6 +409,217 @@ function enrichItem(
   };
 }
 
+function persistedReconciliationDestination(item: MfReconciliationItem): AmfiReconciliationDestination | null {
+  const raw = (item.sourceRawJson ?? {}) as Record<string, any>;
+  const value = raw.reconciliationDestination ?? raw.publicIdentity?.destination;
+  return value === "MUTUAL_FUND" || value === "SHORT_TERM_FUND" || value === "REVIEW" ? value : null;
+}
+
+export function requiredReconciliationInputs(
+  item: MfReconciliationItem,
+  lookup: AmfiReconciliationLookup,
+): string[] {
+  const missing: string[] = [];
+  if (!item.assignedEntityId) missing.push("owner");
+  if (!isValidMfIsin(item.sourceIsin)) missing.push("isin");
+  if (!String(item.sourceFolio ?? "").trim()) missing.push("folio");
+  const destination = persistedReconciliationDestination(item)
+    ?? (
+      lookup.status === "EXACT_ISIN"
+      && lookup.recommended?.isin === normalizeMfIsin(item.sourceIsin)
+        ? lookup.recommended.destination
+        : null
+    );
+  if (!destination || destination === "REVIEW") missing.push("destination");
+  const confirmedIdentity = (item.sourceRawJson as any)?.publicIdentity;
+  const hasBoundConfirmation = Boolean(
+    confirmedIdentity?.confirmedAt
+    && normalizeMfIsin(confirmedIdentity.isin) === normalizeMfIsin(item.sourceIsin),
+  );
+  const hasBoundExactLookup = lookup.status === "EXACT_ISIN"
+    && lookup.recommended?.isin === normalizeMfIsin(item.sourceIsin);
+  if (!hasBoundExactLookup && !hasBoundConfirmation) {
+    missing.push("public_match_confirmation");
+  }
+  if (["SOURCE_DUPLICATE", "DUPLICATE", "ENTITY_CONFLICT"].includes(String(item.matchStatus))) {
+    missing.push("identity_conflict");
+  }
+  return Array.from(new Set(missing));
+}
+
+export function buildReconciliationTally(
+  items: MfReconciliationItem[],
+  lookups: Map<string, AmfiReconciliationLookup>,
+): Record<string, unknown> {
+  const tally = {
+    sourceCount: items.length,
+    sourceValue: 0,
+    equityCount: 0,
+    equityValue: 0,
+    debtCount: 0,
+    debtValue: 0,
+    unresolvedCount: 0,
+    unresolvedValue: 0,
+    ignoredCount: 0,
+    ignoredValue: 0,
+    balanced: false,
+    readyToConfirm: false,
+  };
+  for (const item of items) {
+    const value = Number(item.sourceValue ?? 0);
+    tally.sourceValue += value;
+    if (item.resolution === "IGNORED") {
+      tally.ignoredCount += 1;
+      tally.ignoredValue += value;
+      continue;
+    }
+    const lookup = lookups.get(item.id);
+    const destination = persistedReconciliationDestination(item)
+      ?? (lookup?.status === "EXACT_ISIN" ? lookup.recommended?.destination : null);
+    const requiredInputs = lookup
+      ? requiredReconciliationInputs(item, lookup)
+      : ["public_match_confirmation"];
+    if (requiredInputs.length > 0 || !destination || destination === "REVIEW") {
+      tally.unresolvedCount += 1;
+      tally.unresolvedValue += value;
+      continue;
+    }
+    if (destination === "SHORT_TERM_FUND") {
+      tally.debtCount += 1;
+      tally.debtValue += value;
+    } else {
+      tally.equityCount += 1;
+      tally.equityValue += value;
+    }
+  }
+  const includedValue = tally.equityValue + tally.debtValue;
+  tally.balanced = tally.ignoredCount === 0
+    && tally.unresolvedCount === 0
+    && Math.abs(tally.sourceValue - includedValue) <= 0.01;
+  tally.readyToConfirm = tally.balanced;
+  return tally;
+}
+
+async function loadAmfiLookupsForItems(
+  items: MfReconciliationItem[],
+): Promise<Map<string, AmfiReconciliationLookup>> {
+  const byKey = new Map<string, Promise<AmfiReconciliationLookup>>();
+  const itemKeys = new Map<string, string>();
+  for (const item of items) {
+    const key = `${normalizeMfIsin(item.sourceIsin)}::${String(item.sourceSchemeName ?? "").trim().toUpperCase()}`;
+    itemKeys.set(item.id, key);
+    if (!byKey.has(key)) {
+      byKey.set(key, resolveAmfiReconciliationScheme({
+        isin: item.sourceIsin,
+        schemeName: item.sourceSchemeName,
+      }));
+    }
+  }
+  await Promise.all(byKey.values());
+  const resolvedByKey = new Map<string, AmfiReconciliationLookup>();
+  for (const [key, promise] of Array.from(byKey.entries())) {
+    resolvedByKey.set(key, await promise);
+  }
+  return new Map(items.map(item => [item.id, resolvedByKey.get(itemKeys.get(item.id)!)!]));
+}
+
+async function assertItemReadyForDestination(
+  item: MfReconciliationItem,
+  requestedDestination: "MUTUAL_FUND" | "SHORT_TERM_FUND",
+): Promise<void> {
+  if (!isValidMfIsin(item.sourceIsin)) {
+    throw Object.assign(new Error("Confirm a valid AMFI ISIN before applying this item"), { code: "SOURCE_INPUT_REQUIRED" });
+  }
+  if (!String(item.sourceFolio ?? "").trim()) {
+    throw Object.assign(new Error("Confirm the folio number before applying this item"), { code: "SOURCE_INPUT_REQUIRED" });
+  }
+  const lookup = await resolveAmfiReconciliationScheme({
+    isin: item.sourceIsin,
+    schemeName: item.sourceSchemeName,
+  });
+  if (lookup.status === "UNAVAILABLE") {
+    throw Object.assign(new Error(lookup.message), { code: "AMFI_UNAVAILABLE" });
+  }
+  assertItemDestinationFromLookup(item, requestedDestination, lookup);
+}
+
+export function assertItemDestinationFromLookup(
+  item: MfReconciliationItem,
+  requestedDestination: "MUTUAL_FUND" | "SHORT_TERM_FUND",
+  lookup: AmfiReconciliationLookup,
+): void {
+  if (!isValidMfIsin(item.sourceIsin) || !String(item.sourceFolio ?? "").trim()) {
+    throw Object.assign(new Error("Confirm the AMFI ISIN and folio before applying this item"), { code: "SOURCE_INPUT_REQUIRED" });
+  }
+  const confirmedIdentity = (item.sourceRawJson as any)?.publicIdentity;
+  const hasBoundConfirmation = confirmedIdentity?.source === "AMFI"
+    && normalizeMfIsin(confirmedIdentity.isin) === normalizeMfIsin(item.sourceIsin);
+  let authoritativeDestination: AmfiReconciliationDestination | null = hasBoundConfirmation
+    ? persistedReconciliationDestination(item)
+    : null;
+  if (!authoritativeDestination) {
+    if (
+      lookup.status !== "EXACT_ISIN"
+      || !lookup.recommended
+      || lookup.recommended.isin !== normalizeMfIsin(item.sourceIsin)
+    ) {
+      throw Object.assign(new Error("Confirm the public AMFI match before applying this item"), { code: "SOURCE_INPUT_REQUIRED" });
+    }
+    authoritativeDestination = lookup.recommended.destination;
+  }
+  if (!authoritativeDestination || authoritativeDestination === "REVIEW") {
+    throw Object.assign(new Error("Confirm whether this scheme belongs in Equity Mutual Funds or Debt Funds"), { code: "SOURCE_INPUT_REQUIRED" });
+  }
+  if (authoritativeDestination !== requestedDestination) {
+    throw Object.assign(new Error(
+      authoritativeDestination === "SHORT_TERM_FUND"
+        ? "AMFI classifies this scheme as debt; route it to Debt Funds"
+        : "AMFI classifies this scheme as equity; route it to Equity Mutual Funds",
+    ), { code: "SOURCE_DESTINATION_MISMATCH" });
+  }
+}
+
+export function reconciliationRunLockKey(tenantId: string, runId: string): string {
+  return `mf-reconciliation-run:${tenantId}:${runId}`;
+}
+
+async function acquireReconciliationRunLock(
+  tx: TenantDbTx,
+  tenantId: string,
+  runId: string,
+): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${reconciliationRunLockKey(tenantId, runId)}))`);
+}
+
+async function assertRunTallyReadyTx(
+  tx: TenantDbTx,
+  tenantId: string,
+  runId: string,
+  targetItemId: string,
+  requestedDestination: "MUTUAL_FUND" | "SHORT_TERM_FUND",
+): Promise<void> {
+  const items = await tx.select().from(mfReconciliationItems).where(and(
+    eq(mfReconciliationItems.runId, runId),
+    eq(mfReconciliationItems.tenantId, tenantId),
+  ));
+  // Resolve against the rows selected under the run lock. Reusing a lookup
+  // computed before this transaction would allow a concurrent source correction
+  // to invalidate the public evidence between preflight and the holding write.
+  const lookups = await loadAmfiLookupsForItems(items);
+  const tally = buildReconciliationTally(items, lookups) as { readyToConfirm: boolean };
+  if (!tally.readyToConfirm) {
+    throw Object.assign(new Error(
+      "The run changed or is incomplete. Recheck every owner, AMFI identity, folio and destination before applying.",
+    ), { code: "RUN_TALLY_NOT_READY", tally });
+  }
+  const targetItem = items.find(item => item.id === targetItemId);
+  const targetLookup = targetItem ? lookups.get(targetItem.id) : null;
+  if (!targetItem || !targetLookup) {
+    throw Object.assign(new Error("The reconciliation item changed; reload and review"), { code: "APPLY_STALE" });
+  }
+  assertItemDestinationFromLookup(targetItem, requestedDestination, targetLookup);
+}
+
 // ─── Entity advisory lock key (for MISSING target find/create serialization) ──
 
 function entityTargetLockKey(tenantId: string, entityId: string): string {
@@ -564,6 +782,7 @@ export function registerMfReconciliationRoutes(
                 totalCost: f.totalCost,
                 unrealisedGain: f.unrealisedGain,
                 annualisedReturn: f.annualisedReturn,
+                isDebtFund: f.isDebtFund ?? false,
               },
               assignedEntityId,
               matchStatus,
@@ -659,6 +878,7 @@ export function registerMfReconciliationRoutes(
 
       const allTenantEntities = await storage.getEntities(undefined, tenantId);
       const entityMap = new Map(allTenantEntities.map(e => [e.id, e.name]));
+      const publicLookups = await loadAmfiLookupsForItems(allItems);
 
       // Current and legacy MF portfolios → which entities have MF portfolios
       // (no tenant-context needed for portfolios — regular tenant predicate)
@@ -698,6 +918,7 @@ export function registerMfReconciliationRoutes(
           summary: {
             total, matched, different, missing, conflict, duplicate, srcDuplicate, unmatched,
             applied, ignored, pending, openExceptions, entityCount: entityIds.size,
+            tally: buildReconciliationTally(runItems, publicLookups),
           },
         };
       });
@@ -714,9 +935,16 @@ export function registerMfReconciliationRoutes(
         }
       }
 
-      const openExceptionItems = allItems.filter(i =>
-        i.matchStatus !== "MATCHED" && (i.resolution === "PENDING" || i.resolution === "ASSIGNED"),
-      );
+      const openExceptionItems = allItems.filter(i => {
+        if (i.matchStatus !== "MATCHED" && (i.resolution === "PENDING" || i.resolution === "ASSIGNED")) return true;
+        const lookup = publicLookups.get(i.id);
+        return Boolean(
+          lookup
+          && i.resolution !== "APPLIED"
+          && i.resolution !== "IGNORED"
+          && requiredReconciliationInputs(i, lookup).length > 0
+        );
+      });
 
       const entityOpenMap = new Map<string, number>();
       for (const item of openExceptionItems) {
@@ -746,10 +974,17 @@ export function registerMfReconciliationRoutes(
         totalOpenExceptions: openExceptionItems.length,
       };
 
-      const openExceptions = openExceptionItems.map(i => ({
-        ...enrichItem(i, entityMap),
-        runId: i.runId,
-      }));
+      const openExceptions = openExceptionItems.map(i => {
+        const lookup = publicLookups.get(i.id)!;
+        const requiredInputs = requiredReconciliationInputs(i, lookup);
+        return {
+          ...enrichItem(i, entityMap),
+          runId: i.runId,
+          publicLookup: lookup,
+          requiredInputs,
+          resolutionStatus: "OPEN",
+        };
+      });
 
       res.json({ runs: runSummaries, entityCoverage, coverageSummary, openExceptions });
     } catch (err: any) {
@@ -788,9 +1023,14 @@ export function registerMfReconciliationRoutes(
 
       const allTenantEntities = await storage.getEntities(undefined, tenantId);
       const entityMap = new Map(allTenantEntities.map(e => [e.id, e.name]));
+      const publicLookups = await loadAmfiLookupsForItems(rawItems);
 
-      const items = rawItems.map(i => enrichItem(i, entityMap));
-      res.json({ run, items });
+      const items = rawItems.map(i => ({
+        ...enrichItem(i, entityMap),
+        publicLookup: publicLookups.get(i.id),
+        requiredInputs: requiredReconciliationInputs(i, publicLookups.get(i.id)!),
+      }));
+      res.json({ run, items, tally: buildReconciliationTally(rawItems, publicLookups) });
     } catch (err: any) {
       console.error("[mf-recon] get error:", err);
       res.status(500).json({ message: err.message || "Failed to get reconciliation run" });
@@ -851,7 +1091,16 @@ export function registerMfReconciliationRoutes(
         });
         return { item, candidates };
       });
-      res.json(payload);
+      const publicLookup = await resolveAmfiReconciliationScheme({
+        isin: payload.item.sourceIsin,
+        schemeName: payload.item.sourceSchemeName,
+      });
+      res.json({
+        ...payload,
+        publicLookup,
+        requiredInputs: requiredReconciliationInputs(payload.item, publicLookup),
+        confirmedIdentity: (payload.item.sourceRawJson as any)?.publicIdentity ?? null,
+      });
     } catch (err: any) {
       if (err?.code === "NOT_FOUND") { res.status(404).json({ message: err.message }); return; }
       if (err?.code === "ITEM_RESOLVED") { res.status(409).json({ message: err.message }); return; }
@@ -874,22 +1123,194 @@ export function registerMfReconciliationRoutes(
         targetKind,
         targetId,
         destination,
+        sourceIsin,
+        sourceFolio,
+        schemeCode,
       } = req.body as {
-        action: "ASSIGN" | "IGNORE" | "APPLY" | "LINK_EXISTING" | "ADD_NEW" | "UPDATE_EXISTING";
+        action: "ASSIGN" | "IGNORE" | "APPLY" | "LINK_EXISTING" | "ADD_NEW" | "UPDATE_EXISTING" | "CONFIRM_SOURCE";
         entityId?: string;
         entityName?: string;
         targetKind?: "MF_HOLDING" | "SHORT_TERM_FUND";
         targetId?: string;
         destination?: "MUTUAL_FUND" | "SHORT_TERM_FUND";
+        sourceIsin?: string;
+        sourceFolio?: string;
+        schemeCode?: string;
       };
 
-      if (!action || !["ASSIGN", "IGNORE", "APPLY", "LINK_EXISTING", "ADD_NEW", "UPDATE_EXISTING"].includes(action)) {
+      if (!action || !["ASSIGN", "IGNORE", "APPLY", "LINK_EXISTING", "ADD_NEW", "UPDATE_EXISTING", "CONFIRM_SOURCE"].includes(action)) {
         res.status(400).json({ message: "Invalid reconciliation action" }); return;
       }
       const requestedAction = action;
 
       const allTenantEntities = await storage.getEntities(undefined, tenantId);
       const entityMap = new Map(allTenantEntities.map(e => [e.id, e.name]));
+
+      if (["APPLY", "LINK_EXISTING", "ADD_NEW", "UPDATE_EXISTING"].includes(action)) {
+        const requestedDestination =
+          action === "LINK_EXISTING"
+            ? (targetKind === "SHORT_TERM_FUND" ? "SHORT_TERM_FUND" : targetKind === "MF_HOLDING" ? "MUTUAL_FUND" : null)
+            : action === "ADD_NEW"
+              ? destination ?? null
+              : "MUTUAL_FUND";
+        if (requestedDestination === "MUTUAL_FUND" || requestedDestination === "SHORT_TERM_FUND") {
+          const { item, runItems } = await withTenantDbContext(userId, tenantId, async tx => {
+            const [row] = await tx.select().from(mfReconciliationItems).where(and(
+              eq(mfReconciliationItems.id, itemId),
+              eq(mfReconciliationItems.runId, runId),
+              eq(mfReconciliationItems.tenantId, tenantId),
+            ));
+            const rows = await tx.select().from(mfReconciliationItems).where(and(
+              eq(mfReconciliationItems.runId, runId),
+              eq(mfReconciliationItems.tenantId, tenantId),
+            ));
+            return { item: row, runItems: rows };
+          });
+          if (!item) { res.status(404).json({ message: "Reconciliation item not found" }); return; }
+          await assertItemReadyForDestination(item, requestedDestination);
+          const lookups = await loadAmfiLookupsForItems(runItems);
+          const tally = buildReconciliationTally(runItems, lookups) as { readyToConfirm: boolean };
+          if (!tally.readyToConfirm) {
+            res.status(409).json({
+              message: "Complete every owner, ISIN, folio and destination first. Equity Mutual Funds plus Debt Funds must reproduce the MF Central source total before anything is applied.",
+              tally,
+            }); return;
+          }
+        }
+      }
+
+      // ── CONFIRM SOURCE IDENTITY + DESTINATION ───────────────────────────
+      if (action === "CONFIRM_SOURCE") {
+        const normalizedIsin = normalizeMfIsin(sourceIsin);
+        const normalizedFolio = String(sourceFolio ?? "").trim();
+        if (!isValidMfIsin(normalizedIsin)) {
+          res.status(400).json({ message: "Enter a valid 12-character Indian mutual-fund ISIN beginning with INF" }); return;
+        }
+        if (!normalizedFolio) {
+          res.status(400).json({ message: "Folio number is required to establish the investment identity" }); return;
+        }
+        if (destination !== "MUTUAL_FUND" && destination !== "SHORT_TERM_FUND") {
+          res.status(400).json({ message: "Choose Equity Mutual Funds or Debt Funds" }); return;
+        }
+
+        let currentItem: MfReconciliationItem | undefined;
+        await withTenantDbContext(userId, tenantId, async tx => {
+          [currentItem] = await tx.select().from(mfReconciliationItems).where(and(
+            eq(mfReconciliationItems.id, itemId),
+            eq(mfReconciliationItems.runId, runId),
+            eq(mfReconciliationItems.tenantId, tenantId),
+          ));
+        });
+        if (!currentItem) { res.status(404).json({ message: "Reconciliation item not found" }); return; }
+        if (currentItem.resolution === "APPLIED" || currentItem.resolution === "IGNORED") {
+          res.status(409).json({ message: "This reconciliation item has already been resolved" }); return;
+        }
+
+        const publicLookup = await resolveAmfiReconciliationScheme({
+          isin: normalizedIsin,
+          schemeName: currentItem.sourceSchemeName,
+        });
+        if (publicLookup.status === "UNAVAILABLE") {
+          res.status(503).json({ message: publicLookup.message }); return;
+        }
+        const publicCandidate = publicLookup.candidates.find(candidate =>
+          candidate.isin === normalizedIsin && (!schemeCode || candidate.schemeCode === schemeCode),
+        ) ?? null;
+        if (!publicCandidate) {
+          res.status(400).json({
+            message: "The selected ISIN is not present in the current public AMFI scheme master",
+            publicLookup,
+          }); return;
+        }
+        if (publicCandidate.destination !== "REVIEW" && publicCandidate.destination !== destination) {
+          res.status(400).json({
+            message: publicCandidate.destination === "SHORT_TERM_FUND"
+              ? "AMFI classifies this scheme as debt; route it to Debt Funds"
+              : "AMFI classifies this scheme as equity; route it to Equity Mutual Funds",
+          }); return;
+        }
+
+        let result: MfReconciliationItem;
+        await withTenantDbContext(userId, tenantId, async tx => {
+          await acquireReconciliationRunLock(tx, tenantId, runId);
+          const [run] = await tx.select({ id: mfReconciliationRuns.id }).from(mfReconciliationRuns).where(and(
+            eq(mfReconciliationRuns.id, runId), eq(mfReconciliationRuns.tenantId, tenantId),
+          ));
+          const [item] = await tx.select().from(mfReconciliationItems).where(and(
+            eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId),
+            eq(mfReconciliationItems.tenantId, tenantId),
+          ));
+          if (!run || !item) throw Object.assign(new Error("Reconciliation run or item not found"), { code: "NOT_FOUND" });
+          if (item.resolution === "APPLIED" || item.resolution === "IGNORED") {
+            throw Object.assign(new Error("This reconciliation item has already been resolved"), { code: "ITEM_RESOLVED" });
+          }
+          const beforeState = {
+            sourceIsin: item.sourceIsin,
+            sourceFolio: item.sourceFolio,
+            matchStatus: item.matchStatus,
+            sourceRawJson: item.sourceRawJson,
+          };
+          const candidateItem = { ...item, sourceIsin: normalizedIsin, sourceFolio: normalizedFolio };
+          const freshPatch = await compareItemTx(tx, tenantId, candidateItem, await loadCurrentMfHoldings(tx, tenantId));
+          const sourceRawJson = {
+            ...((item.sourceRawJson ?? {}) as Record<string, any>),
+            isin: normalizedIsin,
+            folioNo: normalizedFolio,
+            reconciliationDestination: destination,
+            publicIdentity: {
+              source: "AMFI",
+              schemeCode: publicCandidate.schemeCode,
+              schemeName: publicCandidate.schemeName,
+              navName: publicCandidate.navName,
+              category: publicCandidate.category,
+              isin: publicCandidate.isin,
+              isinVariant: publicCandidate.isinVariant,
+              destination,
+              confidence: publicCandidate.confidence,
+              confirmedByUserId: userId,
+              confirmedAt: new Date().toISOString(),
+            },
+          };
+          const [updated] = await tx.update(mfReconciliationItems).set({
+            sourceIsin: normalizedIsin,
+            sourceFolio: normalizedFolio,
+            sourceRawJson,
+            matchStatus: freshPatch.matchStatus,
+            currentPortfolioId: freshPatch.currentPortfolioId,
+            currentSnapshotId: freshPatch.currentSnapshotId,
+            currentHoldingId: freshPatch.currentHoldingId,
+            currentUnits: freshPatch.currentUnits,
+            currentValue: freshPatch.currentValue,
+            comparisonEvidenceJson: freshPatch.comparisonEvidenceJson,
+            resolution: item.assignedEntityId ? "ASSIGNED" : "PENDING",
+            reviewedByUserId: userId,
+            reviewedAt: new Date(),
+          } as any).where(and(
+            eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId),
+            eq(mfReconciliationItems.tenantId, tenantId),
+          )).returning();
+          if (!updated) throw Object.assign(new Error("Reconciliation item changed; reload and review"), { code: "APPLY_STALE" });
+          await tx.insert(mfReconciliationEvents).values({
+            runId,
+            itemId,
+            tenantId,
+            action: "CONFIRM_SOURCE",
+            actorUserId: userId,
+            beforeStateJson: beforeState,
+            afterStateJson: {
+              sourceIsin: updated.sourceIsin,
+              sourceFolio: updated.sourceFolio,
+              matchStatus: updated.matchStatus,
+              publicIdentity: sourceRawJson.publicIdentity,
+            },
+            evidenceJson: { publicLookup, selectedCandidate: publicCandidate },
+          } satisfies InsertMfReconciliationEvent);
+          await refreshRunStatusTx(tx, runId, tenantId);
+          result = updated;
+        });
+        res.json(enrichItem(result!, entityMap));
+        return;
+      }
 
       // ── ASSIGN ──────────────────────────────────────────────────────────
       if (action === "ASSIGN") {
@@ -909,6 +1330,7 @@ export function registerMfReconciliationRoutes(
         let createdEntityName: string | null = null;
 
         await withTenantDbContext(userId, tenantId, async (tx) => {
+          await acquireReconciliationRunLock(tx, tenantId, runId);
           // Re-select item inside tx
           const [item] = await tx.select()
             .from(mfReconciliationItems)
@@ -1008,6 +1430,7 @@ export function registerMfReconciliationRoutes(
         let result: MfReconciliationItem;
 
         await withTenantDbContext(userId, tenantId, async (tx) => {
+          await acquireReconciliationRunLock(tx, tenantId, runId);
           const [item] = await tx.select()
             .from(mfReconciliationItems)
             .where(and(
@@ -1062,6 +1485,14 @@ export function registerMfReconciliationRoutes(
         }
         let result: MfReconciliationItem;
         await withTenantDbContext(userId, tenantId, async tx => {
+          await acquireReconciliationRunLock(tx, tenantId, runId);
+          await assertRunTallyReadyTx(
+            tx,
+            tenantId,
+            runId,
+            itemId,
+            targetKind === "SHORT_TERM_FUND" ? "SHORT_TERM_FUND" : "MUTUAL_FUND",
+          );
           const [run] = await tx.select().from(mfReconciliationRuns).where(and(eq(mfReconciliationRuns.id, runId), eq(mfReconciliationRuns.tenantId, tenantId)));
           const [item] = await tx.select().from(mfReconciliationItems).where(and(eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId), eq(mfReconciliationItems.tenantId, tenantId)));
           if (!run || !item) throw Object.assign(new Error("Reconciliation run or item not found"), { code: "NOT_FOUND" });
@@ -1127,6 +1558,8 @@ export function registerMfReconciliationRoutes(
       if (action === "ADD_NEW" && destination === "SHORT_TERM_FUND") {
         let result: MfReconciliationItem;
         await withTenantDbContext(userId, tenantId, async tx => {
+          await acquireReconciliationRunLock(tx, tenantId, runId);
+          await assertRunTallyReadyTx(tx, tenantId, runId, itemId, "SHORT_TERM_FUND");
           const [run] = await tx.select().from(mfReconciliationRuns).where(and(eq(mfReconciliationRuns.id, runId), eq(mfReconciliationRuns.tenantId, tenantId)));
           const [item] = await tx.select().from(mfReconciliationItems).where(and(eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId), eq(mfReconciliationItems.tenantId, tenantId)));
           if (!run || !item) throw Object.assign(new Error("Reconciliation run or item not found"), { code: "NOT_FOUND" });
@@ -1156,6 +1589,8 @@ export function registerMfReconciliationRoutes(
         let result: MfReconciliationItem;
 
         await withTenantDbContext(userId, tenantId, async (tx) => {
+          await acquireReconciliationRunLock(tx, tenantId, runId);
+          await assertRunTallyReadyTx(tx, tenantId, runId, itemId, "MUTUAL_FUND");
           // Re-select run + item inside tx
           const [run] = await tx.select()
             .from(mfReconciliationRuns)
@@ -1516,6 +1951,13 @@ export function registerMfReconciliationRoutes(
       if (code === "APPLY_STALE") { res.status(409).json({ message: err.message }); return; }
       if (code === "APPLY_STALE_DATE") { res.status(409).json({ message: err.message }); return; }
       if (code === "ITEM_RESOLVED") { res.status(409).json({ message: err.message }); return; }
+      if (code === "SOURCE_INPUT_REQUIRED" || code === "SOURCE_DESTINATION_MISMATCH") {
+        res.status(409).json({ message: err.message }); return;
+      }
+      if (code === "RUN_TALLY_NOT_READY") {
+        res.status(409).json({ message: err.message, tally: err.tally }); return;
+      }
+      if (code === "AMFI_UNAVAILABLE") { res.status(503).json({ message: err.message }); return; }
       if (code === "P0001" && String(err?.message ?? "").includes("INVESTMENT_IDENTITY_CONFLICT")) {
         res.status(409).json({ message: err.message }); return;
       }

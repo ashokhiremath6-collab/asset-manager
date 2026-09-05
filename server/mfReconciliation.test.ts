@@ -43,6 +43,13 @@ import {
   type CurrentHolding,
   type ComparisonResult,
 } from "./mf-reconciliation";
+import {
+  assertItemDestinationFromLookup,
+  buildReconciliationTally,
+  reconciliationRunLockKey,
+  requiredReconciliationInputs,
+} from "./mf-reconciliation-routes";
+import type { AmfiReconciliationLookup } from "./mf-data";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -150,6 +157,172 @@ test("reconciliation identity writes take portfolio/snapshot locks before shared
   const apply = source.slice(source.indexOf("// ── APPLY"), source.indexOf("// ── Error handling"));
   assert.ok(apply.indexOf("acquireTenantMfSnapshotWriteLock") < apply.indexOf("investmentIdentityWriteLockKey"));
   assert.ok(apply.indexOf("investmentIdentityWriteLockKey") < apply.indexOf("positionIdentityLockKey"));
+});
+
+test("run allocation rejects public evidence bound to an older ISIN", () => {
+  const item: any = {
+    id: "item-1",
+    sourceIsin: "INF000A01002",
+    sourceFolio: "FOLIO-1",
+    sourceValue: 5000,
+    assignedEntityId: "entity-1",
+    matchStatus: "MATCHED",
+    resolution: "PENDING",
+    sourceRawJson: {},
+  };
+  const staleLookup: AmfiReconciliationLookup = {
+    status: "EXACT_ISIN",
+    source: "AMFI",
+    recommended: {
+      schemeCode: "100001",
+      schemeName: "Example Equity Fund",
+      navName: "Example Equity Fund - Direct - Growth",
+      isin: "INF000A01001",
+      isinVariant: "GROWTH",
+      category: "Equity Scheme - Large Cap Fund",
+      destination: "MUTUAL_FUND",
+      confidence: "EXACT",
+      reasons: ["exact_isin"],
+    },
+    candidates: [],
+    requiresConfirmation: false,
+    message: "Exact",
+  };
+
+  assert.ok(requiredReconciliationInputs(item, staleLookup).includes("public_match_confirmation"));
+  const tally: any = buildReconciliationTally([item], new Map([[item.id, staleLookup]]));
+  assert.equal(tally.readyToConfirm, false);
+  assert.equal(tally.unresolvedCount, 1);
+  assert.equal(tally.unresolvedValue, 5000);
+});
+
+test("run allocation tallies every confirmed source row into equity or debt once", () => {
+  const equity: any = {
+    id: "equity",
+    sourceIsin: "INF000A01001",
+    sourceFolio: "EQ-1",
+    sourceValue: 6000,
+    assignedEntityId: "entity-1",
+    matchStatus: "MATCHED",
+    resolution: "PENDING",
+    sourceRawJson: {},
+  };
+  const debt: any = {
+    id: "debt",
+    sourceIsin: "INF000A01002",
+    sourceFolio: "DEBT-1",
+    sourceValue: 4000,
+    assignedEntityId: "entity-1",
+    matchStatus: "MISSING",
+    resolution: "ASSIGNED",
+    sourceRawJson: {
+      reconciliationDestination: "SHORT_TERM_FUND",
+      publicIdentity: {
+        source: "AMFI",
+        isin: "INF000A01002",
+        destination: "SHORT_TERM_FUND",
+        confirmedAt: "2026-09-05T00:00:00.000Z",
+      },
+    },
+  };
+  const equityLookup: AmfiReconciliationLookup = {
+    status: "EXACT_ISIN",
+    source: "AMFI",
+    recommended: {
+      schemeCode: "1",
+      schemeName: "Equity",
+      navName: "Equity Growth",
+      isin: equity.sourceIsin,
+      isinVariant: "GROWTH",
+      category: "Equity Scheme",
+      destination: "MUTUAL_FUND",
+      confidence: "EXACT",
+      reasons: ["exact_isin"],
+    },
+    candidates: [],
+    requiresConfirmation: false,
+    message: "Exact",
+  };
+  const debtLookup: AmfiReconciliationLookup = {
+    ...equityLookup,
+    status: "NOT_FOUND",
+    recommended: null,
+    message: "Confirmed from an AMFI suggestion",
+  };
+
+  const tally: any = buildReconciliationTally(
+    [equity, debt],
+    new Map([[equity.id, equityLookup], [debt.id, debtLookup]]),
+  );
+  assert.equal(tally.sourceCount, 2);
+  assert.equal(tally.sourceValue, 10000);
+  assert.equal(tally.equityValue, 6000);
+  assert.equal(tally.debtValue, 4000);
+  assert.equal(tally.readyToConfirm, true);
+});
+
+test("all reconciliation mutations share one run lock and final writes reload AMFI evidence", () => {
+  const source = readFileSync("server/mf-reconciliation-routes.ts", "utf8");
+  assert.notEqual(
+    reconciliationRunLockKey("tenant-a", "run-1"),
+    reconciliationRunLockKey("tenant-b", "run-1"),
+  );
+  assert.match(
+    source,
+    /async function assertRunTallyReadyTx[\s\S]*loadAmfiLookupsForItems\(items\)[\s\S]*buildReconciliationTally/,
+  );
+  for (const marker of [
+    "// ── CONFIRM SOURCE IDENTITY",
+    "// ── ASSIGN",
+    "// ── IGNORE",
+    'if (action === "LINK_EXISTING")',
+    'if (action === "ADD_NEW" && destination === "SHORT_TERM_FUND")',
+    "// ── APPLY",
+  ]) {
+    const start = source.indexOf(marker);
+    assert.ok(start >= 0, `missing route marker ${marker}`);
+    assert.ok(
+      source.slice(start, start + 9000).includes("acquireReconciliationRunLock"),
+      `${marker} must acquire the run lock`,
+    );
+  }
+});
+
+test("the final locked destination check rejects a route changed after preflight", () => {
+  const item: any = {
+    id: "item-1",
+    sourceIsin: "INF000A01002",
+    sourceFolio: "DEBT-1",
+    sourceValue: 4000,
+    assignedEntityId: "entity-1",
+    matchStatus: "MISSING",
+    resolution: "ASSIGNED",
+    sourceRawJson: {
+      reconciliationDestination: "SHORT_TERM_FUND",
+      publicIdentity: {
+        source: "AMFI",
+        isin: "INF000A01002",
+        destination: "SHORT_TERM_FUND",
+        confirmedAt: "2026-09-05T00:00:00.000Z",
+      },
+    },
+  };
+  const lookup: AmfiReconciliationLookup = {
+    status: "NOT_FOUND",
+    source: "AMFI",
+    recommended: null,
+    candidates: [],
+    requiresConfirmation: true,
+    message: "The reviewer confirmed a public AMFI candidate.",
+  };
+
+  assert.throws(
+    () => assertItemDestinationFromLookup(item, "MUTUAL_FUND", lookup),
+    /AMFI classifies this scheme as debt/,
+  );
+  assert.doesNotThrow(
+    () => assertItemDestinationFromLookup(item, "SHORT_TERM_FUND", lookup),
+  );
 });
 
 test("reconciliation date parsing accepts ISO and statement dates", () => {
