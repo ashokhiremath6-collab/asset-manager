@@ -47,16 +47,45 @@ test("explicit investment ledger entries replace the inferred opening investment
   assert.ok(result.xirrPct > 9 && result.xirrPct < 11);
 });
 
-test("payment APIs derive ownership and currency from the tenant-scoped parent", () => {
+test("single and batch payment APIs share parent-derived ownership validation", () => {
   const source = readFileSync("server/routes.ts", "utf8");
-  const route = source.match(/app\.post\("\/api\/portfolios\/:id\/cash-flows"[\s\S]*?\n  \}\);/)?.[0] || "";
-  for (const type of ["INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT"]) assert.match(route, new RegExp(type));
-  assert.match(route, /tenantId,/);
-  assert.match(route, /entityId: portfolio\.entityId/);
-  assert.match(route, /currency: portfolio\.currency/);
-  assert.match(route, /actorUserId: getUserId\(req\)/);
-  assert.match(route, /snapshotDateToIso\(date\)/);
-  assert.match(route, /withTenantDbContext\(getUserId\(req\), tenantId/);
+  const builder = source.match(/async function buildPmsCashFlowInsert[\s\S]*?\n  }\n\n  app\.get/)?.[0] || "";
+  for (const type of ["INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT"]) assert.match(source, new RegExp(type));
+  assert.match(builder, /tenantId,/);
+  assert.match(builder, /entityId: portfolio\.entityId/);
+  assert.match(builder, /currency: portfolio\.currency/);
+  assert.match(builder, /actorUserId,/);
+  assert.match(builder, /snapshotDateToIso\(date\)/);
+  assert.match(source, /buildPmsCashFlowInsert\(portfolio, req\.body \|\| \{\}, tenantId, getUserId\(req\)\)/);
+  assert.match(source, /buildPmsCashFlowInsert\(portfolio, entry, tenantId, getUserId\(req\)\)/);
+});
+
+test("batch cash-flow route is strict, capped, validates before its sole transaction, and returns rows", () => {
+  const source = readFileSync("server/routes.ts", "utf8");
+  const route = source.match(/app\.post\("\/api\/portfolios\/:id\/cash-flows\/batch"[\s\S]*?\n  \}\);/)?.[0] || "";
+  assert.match(route, /cashFlowBatchBodySchema\.safeParse\(req\.body\)/);
+  assert.match(source, /\.max\(500,/);
+  assert.match(source, /\}\)\.strict\(\)/);
+  assert.doesNotMatch(route, /\.passthrough\(\)/);
+  assert.match(route, /const entries = await Promise\.all/);
+  assert.match(route, /const created = await withTenantDbContext/);
+  assert.ok(route.indexOf("const entries = await Promise.all") < route.indexOf("const created = await withTenantDbContext"));
+  assert.equal((route.match(/withTenantDbContext/g) || []).length, 1);
+  assert.match(route, /storage\.createPmsCashFlow\(entry, tx\)/);
+  assert.match(route, /res\.json\(created\)/);
+});
+
+test("cash-flow and real-IRR grouping stays within the requested PMS or alternative type", () => {
+  const source = readFileSync("server/routes.ts", "utf8");
+  const ledgerRoute = source.match(/app\.get\("\/api\/portfolios\/:id\/cash-flows"[\s\S]*?\n  \}\);/)?.[0] || "";
+  const irrRoute = source.match(/app\.get\("\/api\/portfolios\/:id\/real-irr"[\s\S]*?\n  \}\);/)?.[0] || "";
+  for (const route of [ledgerRoute, irrRoute]) {
+    assert.match(route, /CASH_FLOW_PORTFOLIO_TYPES\.has\(portfolio\.type\)/);
+    assert.match(route, /candidate\.type === portfolio\.type/);
+    assert.match(route, /candidate\.name\.trim\(\)\.toUpperCase\(\) === portfolio\.name\.trim\(\)\.toUpperCase\(\)/);
+    assert.match(route, /\(candidate\.entityId \|\| ""\) === \(portfolio\.entityId \|\| ""\)/);
+    assert.match(route, /String\(candidate\.currency \|\| "INR"\)\.toUpperCase\(\) === String\(portfolio\.currency \|\| "INR"\)\.toUpperCase\(\)/);
+  }
 });
 
 test("Alternatives exposes all payment choices and a headline XIRR card", () => {
@@ -66,6 +95,8 @@ test("Alternatives exposes all payment choices and a headline XIRR card", () => 
   assert.match(source, /value="DIVIDEND"/);
   assert.match(source, /value="PRINCIPAL_REPAYMENT"/);
   assert.match(source, /queryKey: \["alternatives-list"\]/);
+  assert.match(source, /onClick: \(\) => setCashFlowTargetId\(alt\.id\)/);
+  assert.match(source, /requestedTargetId=\{cashFlowTargetId\}/);
 });
 
 test("Private Equity exposes a NAV-weighted headline XIRR card", () => {

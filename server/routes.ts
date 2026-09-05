@@ -14035,14 +14035,81 @@ RULES:
   });
 
   // ─── PMS Cash Flows & Independent XIRR ─────────────────
+  const CASH_FLOW_TYPES = [
+    "INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION",
+    "INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT",
+  ] as const;
+  const CASH_FLOW_PORTFOLIO_TYPES = new Set(["PMS", "ALTERNATIVES"]);
+  // Keep the batch envelope deliberately narrow. Individual values are validated
+  // by the same builder used by the legacy single-entry endpoint below.
+  const cashFlowBatchBodySchema = sifZ.object({
+    entries: sifZ.array(sifZ.object({
+      date: sifZ.unknown().optional(),
+      amount: sifZ.unknown().optional(),
+      grossAmount: sifZ.unknown().optional(),
+      withholdingTax: sifZ.unknown().optional(),
+      taxJurisdiction: sifZ.unknown().optional(),
+      type: sifZ.unknown().optional(),
+      financialYear: sifZ.unknown().optional(),
+      description: sifZ.unknown().optional(),
+    }).strict()).min(1, "entries must contain at least one entry").max(500, "entries must contain at most 500 entries"),
+  }).strict();
+
+  async function buildPmsCashFlowInsert(
+    portfolio: any,
+    input: Record<string, any>,
+    tenantId: string,
+    actorUserId: string,
+  ) {
+    const { date, amount, grossAmount, withholdingTax, taxJurisdiction, type, financialYear, description } = input;
+    if (!date || !type) throw new Error("date and type are required");
+    if (!CASH_FLOW_TYPES.includes(type)) {
+      throw new Error(`type must be one of: ${CASH_FLOW_TYPES.join(", ")}`);
+    }
+    const { snapshotDateToIso } = await import("@shared/snapshot-date");
+    const normalizedDate = snapshotDateToIso(date);
+    if (!normalizedDate) throw new Error("date must be a valid calendar date");
+    if (normalizedDate > new Date().toISOString().slice(0, 10)) {
+      throw new Error("date cannot be in the future");
+    }
+    const { normalizeWithholdingPayment } = await import("./withholding-tax");
+    const normalizedPayment = normalizeWithholdingPayment({
+      type, amount, grossAmount, withholdingTax, taxJurisdiction,
+    });
+    if (!normalizedPayment.ok) throw new Error(normalizedPayment.message);
+
+    return {
+      portfolioId: portfolio.id,
+      date: normalizedDate,
+      amount: normalizedPayment.netAmount,
+      grossAmount: normalizedPayment.grossAmount,
+      withholdingTax: normalizedPayment.withholdingTax,
+      taxJurisdiction: normalizedPayment.taxJurisdiction,
+      type,
+      financialYear: financialYear || null,
+      description: description || null,
+      // Ownership and provenance are always derived from the authenticated
+      // request and its parent portfolio, never from an entry payload.
+      tenantId,
+      entityId: portfolio.entityId || null,
+      fundGroupKey: `${portfolio.name.trim().replace(/\s+/g, " ").toUpperCase()}::${portfolio.entityId || ""}::${String(portfolio.currency || "INR").toUpperCase()}`,
+      currency: portfolio.currency || "INR",
+      sourceType: "MANUAL",
+      actorUserId,
+    };
+  }
+
   app.get("/api/portfolios/:id/cash-flows", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const portfolio = await storage.getPortfolio(param(req, "id"));
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    if (!CASH_FLOW_PORTFOLIO_TYPES.has(portfolio.type)) {
+      return res.status(400).json({ message: "Cash flows are only available for PMS or ALTERNATIVES portfolios" });
+    }
     const groupIds = (await storage.getPortfolios(undefined, tenantId))
       .filter((candidate: any) =>
-        candidate.type === "PMS"
+        candidate.type === portfolio.type
         && candidate.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
         && (candidate.entityId || "") === (portfolio.entityId || "")
         && String(candidate.currency || "INR").toUpperCase() === String(portfolio.currency || "INR").toUpperCase())
@@ -14062,39 +14129,42 @@ RULES:
       const portfolio = await storage.getPortfolio(portfolioId);
       if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-      const { tenantId: _t, date, amount, grossAmount, withholdingTax, taxJurisdiction, type, financialYear, description } = req.body;
-      if (!date || !type) return res.status(400).json({ message: "date and type are required" });
-      const { snapshotDateToIso } = await import("@shared/snapshot-date");
-      const normalizedDate = snapshotDateToIso(date);
-      if (!normalizedDate) return res.status(400).json({ message: "date must be a valid calendar date" });
-      if (normalizedDate > new Date().toISOString().slice(0, 10)) {
-        return res.status(400).json({ message: "date cannot be in the future" });
+      if (!CASH_FLOW_PORTFOLIO_TYPES.has(portfolio.type)) {
+        return res.status(400).json({ message: "Cash flows are only available for PMS or ALTERNATIVES portfolios" });
       }
-      const { normalizeWithholdingPayment } = await import("./withholding-tax");
-      const normalizedPayment = normalizeWithholdingPayment({
-        type, amount, grossAmount, withholdingTax, taxJurisdiction,
-      });
-      if (!normalizedPayment.ok) return res.status(400).json({ message: normalizedPayment.message });
-       const validTypes = ["INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION", "INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT"];
-      if (!validTypes.includes(type)) return res.status(400).json({ message: `type must be one of: ${validTypes.join(", ")}` });
-      const flow = await withTenantDbContext(getUserId(req), tenantId, (tx) => storage.createPmsCashFlow({
-        portfolioId: portfolio.id,
-        date: normalizedDate,
-        amount: normalizedPayment.netAmount,
-        grossAmount: normalizedPayment.grossAmount,
-        withholdingTax: normalizedPayment.withholdingTax,
-        taxJurisdiction: normalizedPayment.taxJurisdiction,
-        type,
-        financialYear: financialYear || null,
-        description: description || null,
-         tenantId,
-         entityId: portfolio.entityId || null,
-          fundGroupKey: `${portfolio.name.trim().replace(/\s+/g, " ").toUpperCase()}::${portfolio.entityId || ""}::${String(portfolio.currency || "INR").toUpperCase()}`,
-         currency: portfolio.currency || "INR",
-          sourceType: "MANUAL",
-         actorUserId: getUserId(req),
-      }, tx));
+      const flowData = await buildPmsCashFlowInsert(portfolio, req.body || {}, tenantId, getUserId(req));
+      const flow = await withTenantDbContext(getUserId(req), tenantId,
+        (tx) => storage.createPmsCashFlow(flowData, tx));
       res.json(flow);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/portfolios/:id/cash-flows/batch", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = cashFlowBatchBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.issues[0]?.message || "body must be exactly { entries }" });
+      }
+      const portfolio = await storage.getPortfolio(param(req, "id"));
+      if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      if (!CASH_FLOW_PORTFOLIO_TYPES.has(portfolio.type)) {
+        return res.status(400).json({ message: "Cash flows are only available for PMS or ALTERNATIVES portfolios" });
+      }
+      // This completes every fallible validation/normalization before the first
+      // insert, so a malformed row cannot leave a partial batch behind.
+      const entries = await Promise.all(parsed.data.entries.map((entry) =>
+        buildPmsCashFlowInsert(portfolio, entry, tenantId, getUserId(req))));
+      const created = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const rows = [];
+        for (const entry of entries) rows.push(await storage.createPmsCashFlow(entry, tx));
+        return rows;
+      });
+      res.json(created);
     } catch (err: any) {
       res.status(400).json({ message: err.message });
     }
@@ -14186,10 +14256,13 @@ RULES:
       const portfolio = await storage.getPortfolio(portfolioId);
       if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      if (!CASH_FLOW_PORTFOLIO_TYPES.has(portfolio.type)) {
+        return res.status(400).json({ message: "Cash flows are only available for PMS or ALTERNATIVES portfolios" });
+      }
 
       const groupPortfolios = (await storage.getPortfolios(undefined, tenantId))
         .filter((candidate: any) =>
-          candidate.type === "PMS"
+          candidate.type === portfolio.type
           && candidate.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
           && (candidate.entityId || "") === (portfolio.entityId || "")
           && String(candidate.currency || "INR").toUpperCase() === String(portfolio.currency || "INR").toUpperCase());

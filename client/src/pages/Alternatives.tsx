@@ -22,6 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
+import { AlternativeCashFlowEntryPanel } from "@/components/AlternativeCashFlowEntryPanel";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { calculateBlendedPmsXirr } from "@shared/pms-xirr";
 import type { AssetPerformanceComparison } from "@/components/AssetPerformanceComparison";
@@ -86,7 +87,7 @@ export default function Alternatives() {
 
   // Upload statement dialog
   const [statementAlt, setStatementAlt] = useState<AltItem | null>(null);
-  const [incomeAlt, setIncomeAlt] = useState<AltItem | null>(null);
+  const [cashFlowTargetId, setCashFlowTargetId] = useState<string | null>(null);
 
   // Add dialog
   const [showCreate, setShowCreate] = useState(false);
@@ -389,6 +390,11 @@ export default function Alternatives() {
         </Dialog>
         </div>
       </div>
+      <AlternativeCashFlowEntryPanel
+        targets={filtered.map(({ id, name, entityName, currency }) => ({ id, name, entityName, currency }))}
+        requestedTargetId={cashFlowTargetId}
+        onRequestHandled={() => setCashFlowTargetId(null)}
+      />
 
       {/* Summary stats */}
       {!isLoading && (altList?.length ?? 0) > 0 && (
@@ -567,7 +573,7 @@ export default function Alternatives() {
                 entityName: alt.entityName || null,
                 performance: alt.performance,
                 detailActions: [
-                  { label: "Record cash flow", onClick: () => setIncomeAlt(alt) },
+                  { label: "Record cash flow", onClick: () => setCashFlowTargetId(alt.id) },
                   { label: "Open fund page", onClick: () => { window.location.href = `/pms/${alt.id}`; } },
                 ],
               }))}
@@ -795,7 +801,6 @@ export default function Alternatives() {
         alt={statementAlt}
         onClose={() => setStatementAlt(null)}
       />
-      <IncomeDistributionDialog alt={incomeAlt} onClose={() => setIncomeAlt(null)} />
 
       {/* Edit Entity Dialog */}
       <Dialog open={!!editEntityAlt} onOpenChange={open => { if (!open) setEditEntityAlt(null); }}>
