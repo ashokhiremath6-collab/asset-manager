@@ -6,6 +6,7 @@ import {
   canonicalClassTotals,
   canonicalInrValue,
   canonicalPortfolioClass,
+  materializePortfolioHoldingOwners,
   projectCanonicalPortfolios,
   resolveCanonicalInrRates,
   selectCanonicalSnapshot,
@@ -180,4 +181,35 @@ test("portfolio projection applies corrections before global duplicate, owner me
   const lrs = projected.filter((entry) => entry.portfolio.type === "FOREIGN_STOCKS");
   assert.equal(lrs.length, 1, "DBS projection removes superseded legacy holding");
   assert.equal(lrs[0].holdings[0].currentValue, 30);
+});
+
+test("same-name cross-owner portfolios preserve each source portfolio's owner fallback", () => {
+  const ashokEntries = materializePortfolioHoldingOwners([{
+    latest: { id: "ashok-newer", asOfDate: "2026-08-31" },
+    holdings: [{ id: "ashok-untagged", entityId: null, currentValue: 60 }],
+  }], "ashok");
+  const chitraEntries = materializePortfolioHoldingOwners([{
+    latest: { id: "chitra-older", asOfDate: "2026-07-31" },
+    holdings: [{ id: "chitra-untagged", entityId: null, currentValue: 25 }],
+  }], "chitra");
+
+  const chitraOnly = selectCanonicalSnapshot(
+    { entityId: null },
+    [...ashokEntries, ...chitraEntries],
+    new Set(["chitra"]),
+    false,
+  );
+  assert.equal(chitraOnly?.latest.id, "chitra-older");
+  assert.deepEqual(chitraOnly?.holdings.map((holding) => holding.entityId), ["chitra"]);
+
+  const allOwners = selectCanonicalSnapshot(
+    { entityId: null },
+    [...ashokEntries, ...chitraEntries],
+    null,
+    false,
+  );
+  assert.deepEqual(
+    allOwners?.holdings.map((holding) => holding.entityId),
+    ["ashok", "chitra"],
+  );
 });

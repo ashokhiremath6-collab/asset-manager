@@ -124,6 +124,19 @@ export function applyCanonicalHoldingCorrections<T extends {
   }));
 }
 
+/** Make a portfolio-level owner explicit before entries from several records merge. */
+export function materializePortfolioHoldingOwners<
+  THolding extends { entityId?: string | null },
+  TEntry extends { holdings: THolding[] },
+>(entries: TEntry[], portfolioEntityId: string | null | undefined): TEntry[] {
+  if (!portfolioEntityId) return entries;
+  return entries.map((entry) => ({
+    ...entry,
+    holdings: entry.holdings.map((holding) =>
+      holding.entityId ? holding : { ...holding, entityId: portfolioEntityId }),
+  }));
+}
+
 export type FxLookup = (currency: string) => Promise<number | null | undefined>;
 
 /** Resolve each currency once. Unknown foreign currencies are excluded, never treated 1:1. */

@@ -101,6 +101,7 @@ import {
   isCurrentPrivateEquity,
   isCurrentPrivateInvestment,
   isCurrentRealEstate,
+  materializePortfolioHoldingOwners,
   projectCanonicalPortfolios,
   resolveCanonicalInrRates,
   selectCanonicalSnapshot,
@@ -9929,7 +9930,11 @@ export async function registerRoutes(
       const snapshotOwners = new Map<string, any>();
       const snapshotEntries: { latest: any; holdings: any[] }[] = [];
       for (const candidate of candidatePortfolios) {
-        for (const entry of snapshotEntriesByPortfolio.get(candidate.id) ?? []) {
+        const candidateEntries = materializePortfolioHoldingOwners(
+          snapshotEntriesByPortfolio.get(candidate.id) ?? [],
+          candidate.entityId,
+        );
+        for (const entry of candidateEntries) {
           snapshotOwners.set(entry.latest.id, candidate);
           snapshotEntries.push(entry);
         }
@@ -19515,7 +19520,11 @@ Respond with ONLY valid JSON:
         const snapshotOwners = new Map<string, any>();
         const entries: { latest: any; holdings: any[] }[] = [];
         for (const p of portfoliosInScope) {
-          for (const entry of familySnapshotEntries.get(p.id) ?? []) {
+          const sourceEntries = materializePortfolioHoldingOwners(
+            familySnapshotEntries.get(p.id) ?? [],
+            p.entityId,
+          );
+          for (const entry of sourceEntries) {
             snapshotOwners.set(entry.latest.id, p);
             entries.push(entry);
           }

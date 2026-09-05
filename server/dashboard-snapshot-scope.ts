@@ -163,75 +163,57 @@ export function selectDashboardSnapshotForScope<
   const entriesBySnapshotId = new Map(currentEntries.map((entry) => [entry.latest.id, entry]));
   const orderedSnapshots = sortSnapshotsByStatementDate(currentEntries.map((entry) => entry.latest));
 
-  if (!entityIds) {
-    const mergedHoldings: THolding[] = [];
-    const seenOwners = new Set<string>();
-    let newestContributingSnapshot: TSnapshot | null = null;
-    let contributingSnapshots = 0;
-
-    for (const snapshot of orderedSnapshots) {
-      const entry = entriesBySnapshotId.get(snapshot.id);
-      if (!entry) continue;
-      const holdingsByOwner = new Map<string, THolding[]>();
-      for (const holding of entry.holdings) {
-        const owner = holding.entityId || portfolio.entityId || "__unassigned__";
-        if (!holdingsByOwner.has(owner)) holdingsByOwner.set(owner, []);
-        holdingsByOwner.get(owner)!.push(holding);
-      }
-
-      let contributed = false;
-      for (const [owner, holdings] of holdingsByOwner) {
-        if (seenOwners.has(owner)) continue;
-        seenOwners.add(owner);
-        mergedHoldings.push(...holdings);
-        contributed = true;
-      }
-      if (contributed) {
-        newestContributingSnapshot ??= snapshot;
-        contributingSnapshots++;
-      }
-    }
-
-    if (mergedHoldings.length > 0 && newestContributingSnapshot) {
-      return {
-        latest: newestContributingSnapshot,
-        holdings: mergedHoldings,
-        partial: contributingSnapshots > 1,
-      };
-    }
-    const newest = orderedSnapshots[0];
-    return newest ? entriesBySnapshotId.get(newest.id) ?? null : null;
-  }
+  // Build one current view by taking each owner's newest eligible statement
+  // slice. A family scope may contain several owners whose latest rows live in
+  // different snapshots; stopping at the first matching snapshot drops the
+  // other owners and makes Dashboard disagree with Family Summary.
+  const mergedHoldings: THolding[] = [];
+  const seenOwners = new Set<string>();
+  let newestContributingSnapshot: TSnapshot | null = null;
+  let newestContributingEntry: SnapshotEntry<TSnapshot, THolding> | null = null;
+  let contributingSnapshots = 0;
 
   for (const snapshot of orderedSnapshots) {
     const entry = entriesBySnapshotId.get(snapshot.id);
     if (!entry) continue;
-
-    const portfolioMatches = !!portfolio.entityId && entityIds.has(portfolio.entityId);
-    const hasExplicitEntity = entry.holdings.some((holding) => !!holding.entityId);
-    const hasSelectedExplicitEntity = entry.holdings.some(
-      (holding) => !!holding.entityId && entityIds.has(holding.entityId),
-    );
-    // A mixed snapshot owned by another branch must not become the primary
-    // family's active snapshot merely because one row is still unassigned.
-    // Fully unassigned snapshots remain in the branch that owns that bucket.
-    if (
-      !portfolioMatches &&
-      !hasSelectedExplicitEntity &&
-      !(includeUnassigned && !hasExplicitEntity)
-    ) {
-      continue;
+    const holdingsByOwner = new Map<string, THolding[]>();
+    for (const holding of entry.holdings) {
+      const owner = holding.entityId || portfolio.entityId || "__unassigned__";
+      const ownerInScope = !entityIds ||
+        (owner === "__unassigned__" ? includeUnassigned : entityIds.has(owner));
+      if (!ownerInScope) continue;
+      if (!holdingsByOwner.has(owner)) holdingsByOwner.set(owner, []);
+      holdingsByOwner.get(owner)!.push(holding);
     }
 
-    const holdings = entry.holdings.filter((holding) => {
-      const rowEntityId = holding.entityId || portfolio.entityId || "";
-      return rowEntityId ? entityIds.has(rowEntityId) : includeUnassigned;
-    });
-    if (holdings.length === 0) continue;
-    return holdings.length === entry.holdings.length
-      ? entry
-      : { ...entry, holdings, partial: true };
+    let contributed = false;
+    for (const [owner, holdings] of holdingsByOwner) {
+      if (seenOwners.has(owner)) continue;
+      seenOwners.add(owner);
+      mergedHoldings.push(...holdings);
+      contributed = true;
+    }
+    if (contributed) {
+      newestContributingSnapshot ??= snapshot;
+      newestContributingEntry ??= entry;
+      contributingSnapshots++;
+    }
   }
 
-  return null;
+  if (mergedHoldings.length > 0 && newestContributingSnapshot && newestContributingEntry) {
+    if (
+      contributingSnapshots === 1 &&
+      mergedHoldings.length === newestContributingEntry.holdings.length
+    ) {
+      return newestContributingEntry;
+    }
+    return {
+      latest: newestContributingSnapshot,
+      holdings: mergedHoldings,
+      partial: true,
+    };
+  }
+  if (entityIds) return null;
+  const newest = orderedSnapshots[0];
+  return newest ? entriesBySnapshotId.get(newest.id) ?? null : null;
 }

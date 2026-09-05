@@ -29,7 +29,7 @@ test("dashboard selects the newest snapshot containing the active family scope",
   assert.deepEqual(selected?.holdings.map((holding) => holding.entityId), ["ashok", "chitra"]);
 });
 
-test("one unassigned row cannot make another branch's mixed snapshot override the family register", () => {
+test("a newer unassigned row is merged without dropping the selected family's older owner slices", () => {
   const selected = selectDashboardSnapshotForScope(
     portfolio,
     [
@@ -51,8 +51,47 @@ test("one unassigned row cannot make another branch's mixed snapshot override th
     new Set(["ashok", "chitra"]),
     true,
   );
-  assert.equal(selected?.latest.id, "family-current");
-  assert.equal(selected?.holdings.length, 2);
+  assert.equal(selected?.latest.id, "mixed-varun-newer");
+  assert.deepEqual(
+    selected?.holdings.map((holding) => holding.entityId),
+    [null, "ashok", "chitra"],
+  );
+  assert.equal(selected?.partial, true);
+});
+
+test("filtered family scope merges each selected owner's newest eligible snapshot", () => {
+  const selected = selectDashboardSnapshotForScope(
+    portfolio,
+    [
+      {
+        latest: { id: "ashok-current", asOfDate: "2026-08-31" },
+        holdings: [
+          { entityId: "ashok", value: 64 },
+          { entityId: "varun", value: 35 },
+        ],
+      },
+      {
+        latest: { id: "chitra-current", asOfDate: "2026-07-31" },
+        holdings: [
+          { entityId: "ashok", value: 60 },
+          { entityId: "chitra", value: 21 },
+        ],
+      },
+    ],
+    new Set(["ashok", "chitra"]),
+    true,
+  );
+
+  assert.equal(selected?.latest.id, "ashok-current");
+  assert.equal(selected?.partial, true);
+  assert.deepEqual(
+    selected?.holdings.map((holding) => holding.entityId),
+    ["ashok", "chitra"],
+  );
+  assert.equal(
+    selected?.holdings.reduce((sum, holding) => sum + holding.value, 0),
+    85,
+  );
 });
 
 test("holding entity tags override a portfolio-level entity", () => {
