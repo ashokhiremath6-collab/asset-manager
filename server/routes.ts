@@ -4785,13 +4785,18 @@ export async function registerRoutes(
         }
         const { flows: candidates } = normalizeExtractedCapitalFlows(rawFlows);
         if (candidates.length > 0) {
-          const allPortfolios = await storage.getPortfolios(undefined, tenantId);
-          const groupIds = allPortfolios
-            .filter((p: any) => p.type === "PMS"
-              && p.name.trim().toUpperCase() === name.trim().toUpperCase()
-              && (p.entityId || "") === (entityId || ""))
-            .map((p: any) => p.id);
-          const existing = (await Promise.all(groupIds.map((id: string) => storage.getPmsCashFlows(id)))).flat();
+          const existing = await withTenantDbContext(userId, tenantId, async (tx) => {
+            const allPortfolios = await storage.getPortfolios(undefined, tenantId, tx);
+            const groupIds = allPortfolios
+              .filter((p: any) => p.type === "PMS"
+                && p.name.trim().toUpperCase() === name.trim().toUpperCase()
+                && (p.entityId || "") === (entityId || "")
+                && String(p.currency || "INR").toUpperCase() === currency.toUpperCase())
+              .map((p: any) => p.id);
+            return (await Promise.all(
+              groupIds.map((id: string) => storage.getPmsCashFlows(id, tx)),
+            )).flat();
+          });
           const deduped = dedupeCapitalFlows(candidates, existing);
           flowsToInsert = deduped.toInsert;
           flowsSkipped = deduped.skipped.length;
@@ -4858,8 +4863,10 @@ export async function registerRoutes(
           });
         }
 
-        // Capital flows land in the same transaction — a failure rolls back
+       // Capital flows land in the same transaction — a failure rolls back
         // the portfolio, snapshot, holding, attachment, and flows together.
+        const { buildPmsFundGroupKey } = await import("./pms-cash-flow-xirr");
+        const fundGroupKey = buildPmsFundGroupKey({ name, entityId, currency });
         const evidence = `[from statement dated ${asOfDate}${req.file?.originalname ? `: ${req.file.originalname}` : ""}]`;
         for (const f of flowsToInsert) {
           await tx.insert(schema.pmsCashFlows).values({
@@ -4869,6 +4876,14 @@ export async function registerRoutes(
             type: f.type,
             financialYear: financialYearOf(f.date),
             description: (f.description ? `${f.description} ${evidence}` : evidence).slice(0, 400),
+            tenantId,
+            entityId,
+            fundGroupKey,
+            currency,
+            sourceType: "STATEMENT",
+            evidenceReference: req.file?.originalname || `statement-${asOfDate}`,
+            evidenceMetadata: { statementDate: asOfDate },
+            actorUserId: userId,
           });
         }
 
@@ -5084,7 +5099,8 @@ export async function registerRoutes(
           const groupIds = allPortfolios
             .filter((p: any) => p.type === "PMS"
               && p.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
-              && (p.entityId || "") === (portfolio.entityId || ""))
+              && (p.entityId || "") === (portfolio.entityId || "")
+              && String(p.currency || "INR").toUpperCase() === String(portfolio.currency || "INR").toUpperCase())
             .map((p: any) => p.id);
           const existing = (await Promise.all(
             groupIds.map((id: string) => storage.getPmsCashFlows(id, tx)),
@@ -5094,6 +5110,12 @@ export async function registerRoutes(
             existing,
           );
           const evidence = `[from statement dated ${asOfDate}${req.file?.originalname ? `: ${req.file.originalname}` : ""}]`;
+          const { buildPmsFundGroupKey } = await import("./pms-cash-flow-xirr");
+          const fundGroupKey = buildPmsFundGroupKey({
+            name: portfolio.name,
+            entityId: portfolio.entityId,
+            currency: portfolio.currency,
+          });
           for (const f of toInsert) {
             await storage.createPmsCashFlow({
               portfolioId: portfolio.id,
@@ -5102,6 +5124,14 @@ export async function registerRoutes(
               type: f.type,
               financialYear: capitalFlowTools.financialYearOf(f.date),
               description: (f.description ? `${f.description} ${evidence}` : evidence).slice(0, 400),
+              tenantId,
+              entityId: portfolio.entityId || null,
+              fundGroupKey,
+              currency: String(portfolio.currency || "INR").toUpperCase(),
+              sourceType: "STATEMENT",
+              evidenceReference: req.file?.originalname || `statement-${asOfDate}`,
+              evidenceMetadata: { statementDate: asOfDate },
+              actorUserId: getUserId(req),
             }, tx);
           }
           flowsAdded = toInsert.length;
@@ -5186,7 +5216,7 @@ export async function registerRoutes(
         fallbackIrrPct: latestHolding?.irr ?? null,
       });
 
-      const result = await db.transaction(async (tx: any) => {
+      const result = await withTenantDbContext(getUserId(req), tenantId, async (tx: any) => {
         const snapshot = await storage.createSnapshot({
           portfolioId: portfolio.id,
           asOfDate: date,
@@ -5217,6 +5247,7 @@ export async function registerRoutes(
           rawHoldingText: portfolio.name,
           rawRowJson: { irr: irrPct, asOfDate: date, source: "manual-pms-corpus", isPmsMandate: true },
         }, tx);
+        const { buildPmsFundGroupKey } = await import("./pms-cash-flow-xirr");
         const [flow] = await tx.insert(pmsCashFlows).values({
           portfolioId: portfolio.id,
           date,
@@ -5224,6 +5255,17 @@ export async function registerRoutes(
           type: "INVESTMENT",
           financialYear: null,
           description: description || "Additional PMS corpus",
+          tenantId,
+          entityId: portfolio.entityId || null,
+          fundGroupKey: buildPmsFundGroupKey({
+            name: portfolio.name,
+            entityId: portfolio.entityId,
+            currency: portfolio.currency,
+          }),
+          currency: String(portfolio.currency || "INR").toUpperCase(),
+          sourceType: "MANUAL",
+          evidenceReference: "Manual PMS corpus",
+          actorUserId: getUserId(req),
         }).returning();
         return { snapshot, holding, flow };
       });
@@ -13535,14 +13577,23 @@ RULES:
     });
   });
 
-  // ─── PMS Cash Flows & Real IRR ─────────────────────────
+  // ─── PMS Cash Flows & Independent XIRR ─────────────────
   app.get("/api/portfolios/:id/cash-flows", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const portfolio = await storage.getPortfolio(param(req, "id"));
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-    const data = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
-      storage.getPmsCashFlows(portfolio.id, tx));
+    const groupIds = (await storage.getPortfolios(undefined, tenantId))
+      .filter((candidate: any) =>
+        candidate.type === "PMS"
+        && candidate.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
+        && (candidate.entityId || "") === (portfolio.entityId || "")
+        && String(candidate.currency || "INR").toUpperCase() === String(portfolio.currency || "INR").toUpperCase())
+      .map((candidate: any) => candidate.id);
+    const data = await withTenantDbContext(getUserId(req), tenantId, async (tx) =>
+      (await Promise.all(groupIds.map((id: string) => storage.getPmsCashFlows(id, tx))))
+        .flat()
+        .sort((a: any, b: any) => String(b.date).localeCompare(String(a.date))));
     res.json(data);
   });
 
@@ -13559,6 +13610,9 @@ RULES:
       const { snapshotDateToIso } = await import("@shared/snapshot-date");
       const normalizedDate = snapshotDateToIso(date);
       if (!normalizedDate) return res.status(400).json({ message: "date must be a valid calendar date" });
+      if (normalizedDate > new Date().toISOString().slice(0, 10)) {
+        return res.status(400).json({ message: "date cannot be in the future" });
+      }
       const { normalizeWithholdingPayment } = await import("./withholding-tax");
       const normalizedPayment = normalizeWithholdingPayment({
         type, amount, grossAmount, withholdingTax, taxJurisdiction,
@@ -13578,7 +13632,9 @@ RULES:
         description: description || null,
          tenantId,
          entityId: portfolio.entityId || null,
+          fundGroupKey: `${portfolio.name.trim().replace(/\s+/g, " ").toUpperCase()}::${portfolio.entityId || ""}::${String(portfolio.currency || "INR").toUpperCase()}`,
          currency: portfolio.currency || "INR",
+          sourceType: "MANUAL",
          actorUserId: getUserId(req),
       }, tx));
       res.json(flow);
@@ -13599,6 +13655,9 @@ RULES:
       const { snapshotDateToIso } = await import("@shared/snapshot-date");
       const normalizedDate = typeof body.date === "string" ? snapshotDateToIso(body.date) : null;
       if (!normalizedDate) return res.status(400).json({ message: "date must be a valid calendar date" });
+      if (normalizedDate > new Date().toISOString().slice(0, 10)) {
+        return res.status(400).json({ message: "date cannot be in the future" });
+      }
       body.date = normalizedDate;
     }
     if ("type" in body) {
@@ -13665,71 +13724,73 @@ RULES:
   app.get("/api/portfolios/:id/real-irr", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-      const { calculateXIRR } = await import("./xirr");
       const portfolioId = param(req, "id");
 
       const portfolio = await storage.getPortfolio(portfolioId);
       if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
 
-      const flows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
-        storage.getPmsCashFlows(portfolioId, tx));
+      const groupPortfolios = (await storage.getPortfolios(undefined, tenantId))
+        .filter((candidate: any) =>
+          candidate.type === "PMS"
+          && candidate.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
+          && (candidate.entityId || "") === (portfolio.entityId || "")
+          && String(candidate.currency || "INR").toUpperCase() === String(portfolio.currency || "INR").toUpperCase());
+      const groupIds = groupPortfolios.map((candidate: any) => candidate.id);
+      const [flows, snapshotsByPortfolio] = await Promise.all([
+        withTenantDbContext(getUserId(req), tenantId, async (tx) =>
+          (await Promise.all(groupIds.map((id: string) => storage.getPmsCashFlows(id, tx)))).flat()),
+        Promise.all(groupIds.map((id: string) => storage.getSnapshotsByPortfolio(id))),
+      ]);
 
-      const snaps = await storage.getSnapshotsByPortfolio(portfolioId);
-      const latestSnapshot = [...snaps].sort((a: any, b: any) => {
+      const snaps = snapshotsByPortfolio.flat();
+      const orderedSnapshots = [...snaps].sort((a: any, b: any) => {
         const byDate = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
         if (byDate !== 0) return byDate;
         return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
-      })[0] || null;
-      const currentValue = latestSnapshot?.totalValue || 0;
-      const terminalDateMs = parseSnapshotDateMs(latestSnapshot?.asOfDate || "");
+      });
+      const COMPLETE_PMS_VALUATION_SOURCES = new Set(["PMS Statement", "Wealth Register Report"]);
+      const latestSnapshot = orderedSnapshots.find((snapshot: any) =>
+        COMPLETE_PMS_VALUATION_SOURCES.has(snapshot.sourceName)) || null;
+      const latestHoldings = latestSnapshot
+        ? await storage.getHoldingsBySnapshot(latestSnapshot.id)
+        : [];
+      const currentValue = Number(
+        latestSnapshot?.totalValue
+        ?? latestHoldings.reduce((sum: number, holding: any) => sum + Number(holding.currentValue || 0), 0),
+      );
 
-      const statedCashFlows: { date: Date; amount: number }[] = [];
-      const realCashFlows: { date: Date; amount: number }[] = [];
-
-      let totalInvested = 0;
-      let totalWithdrawn = 0;
-      let totalTaxPaid = 0;
-
-      for (const f of flows) {
-        const flowDateMs = parseSnapshotDateMs(f.date);
-        if (flowDateMs <= 0 || (terminalDateMs > 0 && flowDateMs > terminalDateMs)) continue;
-        const d = new Date(flowDateMs);
-        if (f.type === "INVESTMENT" || f.type === "CONTRIBUTION") {
-          statedCashFlows.push({ date: d, amount: -f.amount });
-          realCashFlows.push({ date: d, amount: -f.amount });
-          totalInvested += f.amount;
-        } else if (["WITHDRAWAL", "DISTRIBUTION", "CAPITAL_DISTRIBUTION", "INTEREST", "DIVIDEND", "PRINCIPAL_REPAYMENT"].includes(f.type)) {
-          statedCashFlows.push({ date: d, amount: f.amount });
-          realCashFlows.push({ date: d, amount: f.amount });
-          totalWithdrawn += f.amount;
-        } else if (f.type === "TAX_PAYMENT") {
-          realCashFlows.push({ date: d, amount: -f.amount });
-          totalTaxPaid += f.amount;
-        }
+      const { calculatePmsXirrComparison, selectReportedPmsXirrPct } =
+        await import("./pms-cash-flow-xirr");
+      let reportedXirrPct: number | null = null;
+      let reportedXirrSource: string | null = null;
+      let reportedAsOfDate: string | null = null;
+      if (latestSnapshot) {
+        const reported = selectReportedPmsXirrPct(latestSnapshot.rSI, latestHoldings);
+        reportedXirrPct = reported.valuePct;
+        reportedXirrSource = reported.source;
+        reportedAsOfDate = reported.valuePct != null ? latestSnapshot.asOfDate || null : null;
       }
 
-      if (currentValue > 0 && terminalDateMs > 0) {
-        const terminalDate = new Date(terminalDateMs);
-        statedCashFlows.push({ date: terminalDate, amount: currentValue });
-        realCashFlows.push({ date: terminalDate, amount: currentValue });
-      }
-
-      const statedIRR = statedCashFlows.length >= 2 ? calculateXIRR(statedCashFlows) : null;
-      const realIRR = realCashFlows.length >= 2 ? calculateXIRR(realCashFlows) : null;
+      const comparison = calculatePmsXirrComparison({
+        flows,
+        currentValue,
+        terminalDate: latestSnapshot?.asOfDate || null,
+        reportedXirrPct,
+      });
 
       res.json({
-        statedIRR,
-        realIRR,
+        ...comparison,
+        // Backward-compatible aliases for older clients.
+        statedIRR: comparison.calculatedXirr,
+        realIRR: comparison.calculatedPostTaxXirr,
         currentValue,
-        totalInvested,
-        totalWithdrawn,
-        totalTaxPaid,
-        netInvested: totalInvested - totalWithdrawn,
-        absoluteGain: currentValue + totalWithdrawn - totalInvested,
-        realAbsoluteGain: currentValue + totalWithdrawn - totalInvested - totalTaxPaid,
+        totalWithdrawn: comparison.totalReturned,
+        realAbsoluteGain: comparison.postTaxAbsoluteGain,
         flowCount: flows.length,
         asOfDate: latestSnapshot?.asOfDate || null,
+        reportedAsOfDate,
+        reportedXirrSource,
       });
     } catch (err: any) {
       console.error("[real-irr] Error:", err);

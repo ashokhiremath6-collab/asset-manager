@@ -30,9 +30,9 @@
 - [Live quote overlay](live-quote-overlay.md) — Yahoo repricing must currency-match the portfolio (native-currency quotes otherwise misvalue); stored values are the fallback.
 - [Quote cache propagation](live-quote-cache-propagation.md) — autoscale instances can briefly serve an older persisted cache; Indian ISIN mappings should not depend only on company-name aliases.
 - [MF live NAV overlay](mf-live-nav-overlay.md) — mf-consolidated reprices holdings units×AMFI NAV at read time; totals = snapshot base + live delta; other MF consumers still use stored values.
-- [PMS re-import history](pms-reimport-history.md) — each PMS statement import creates a NEW portfolio row; group by name+entityId and union snapshots (createdAt tie-break) to build a fund's value-series.
+- [PMS re-import history](pms-reimport-history.md) — each statement creates a new row; group by name+entityId+currency and union snapshots (createdAt tie-break).
 - [PMS inception dates](pms-inception-dates.md) — portfolio date is canonical; statement uploads carry corrected prior dates forward and promote them atomically.
-- [PMS capital-flow extraction](pms-capital-flow-extraction.md) — statement-extracted pms_cash_flows must dedupe by date+type+amount across the fund's name+entityId group; per-row statement evidence in description.
+- [PMS capital-flow extraction](pms-capital-flow-extraction.md) — dedupe by date+type+amount across the name+entityId+currency group; preserve statement evidence.
 - [Trade ledger design](trade-ledger-design.md) — trade_transactions rules: IST trade dates for FY grouping, record-only deletes, RLS block required for new tenant tables; curl auth tests need https dev domain.
 - [yahoo-finance2 v3 instance](yahoo-finance2-v3-instance.md) — bare default.quote() works in dev but throws in the bundled prod build; always reuse a module-level instance.
 - [Contract note import](contract-note-import.md) — server-authoritative review sessions; per-fill evidence; identifier-only matching; append-only corrective reversals.
@@ -65,3 +65,4 @@
 - [DBS deterministic statement parsing](dbs-deterministic-statement-parsing.md) — supported layouts use positioned PDF text locally and fail closed on any row or reconciliation gap.
 - [DBS current-view supersession](dbs-current-view-supersession.md) — reconciled account snapshots replace matching legacy Wealth Register rows without deleting history or hiding other custodians.
 - [Current-value aggregation parity](current-value-aggregation-parity.md) — Dashboard and Family Summary must share one correction, snapshot, valuation, FX, and owner-allocation policy.
+- [Universal XIRR adapters](universal-xirr-adapters.md) — normalize existing asset ledgers at read time; never blend holding returns or invent missing transaction history.

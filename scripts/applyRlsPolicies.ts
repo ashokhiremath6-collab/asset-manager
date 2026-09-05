@@ -596,6 +596,38 @@ async function apply() {
     await client.query(`DROP POLICY IF EXISTS pms_cash_flows_insert_policy ON pms_cash_flows`);
     await client.query(`DROP POLICY IF EXISTS pms_cash_flows_update_policy ON pms_cash_flows`);
     await client.query(`DROP POLICY IF EXISTS pms_cash_flows_delete_policy ON pms_cash_flows`);
+    await client.query(`ALTER TABLE pms_cash_flows DISABLE ROW LEVEL SECURITY`);
+    await client.query(`
+      UPDATE pms_cash_flows AS flow
+      SET
+        tenant_id = COALESCE(flow.tenant_id, portfolio.tenant_id),
+        entity_id = COALESCE(flow.entity_id, portfolio.entity_id),
+        currency = COALESCE(
+          NULLIF(upper(trim(flow.currency)), ''),
+          NULLIF(upper(trim(portfolio.currency)), ''),
+          'INR'
+        ),
+        fund_group_key = COALESCE(
+          NULLIF(flow.fund_group_key, ''),
+          upper(regexp_replace(trim(portfolio.name), '\\s+', ' ', 'g'))
+            || '::' || COALESCE(portfolio.entity_id::text, '')
+            || '::' || COALESCE(NULLIF(upper(trim(portfolio.currency)), ''), 'INR')
+        ),
+        source_type = COALESCE(NULLIF(flow.source_type, ''), 'LEGACY'),
+        evidence_reference = COALESCE(
+          NULLIF(flow.evidence_reference, ''),
+          'Legacy PMS cash flow'
+        )
+      FROM portfolios AS portfolio
+      WHERE flow.portfolio_id = portfolio.id
+        AND (
+          flow.tenant_id IS NULL
+          OR flow.currency IS NULL
+          OR flow.fund_group_key IS NULL
+          OR flow.source_type IS NULL
+          OR flow.evidence_reference IS NULL
+        )
+    `);
     await client.query(`
       CREATE POLICY pms_cash_flows_select_policy ON pms_cash_flows
         FOR SELECT USING (tenant_id = current_app_tenant_id())
@@ -619,6 +651,7 @@ async function apply() {
     `);
     await client.query(`ALTER TABLE pms_cash_flows ENABLE ROW LEVEL SECURITY`);
     await client.query(`ALTER TABLE pms_cash_flows FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] pms_cash_flows: legacy rows backfilled; 4 policies applied, RLS enabled and forced");
 
     for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
       await client.query(`DROP POLICY IF EXISTS ${table}_select_policy ON ${table}`);

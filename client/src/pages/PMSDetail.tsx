@@ -22,7 +22,7 @@ import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/as
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
   const portfolioId = params.id;
-  const [showPerformance, setShowPerformance] = useState(false);
+  const [showPerformance, setShowPerformance] = useState(true);
 
   const { data: portfolio, isLoading } = useQuery({
     queryKey: ["/api/portfolios", portfolioId],
@@ -73,7 +73,7 @@ export default function PMSDetail() {
             data-testid="button-toggle-performance"
           >
             <Calculator className="size-3.5" />
-            Performance & Tax
+            Cash Flows & XIRR
             {showPerformance ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
           </Button>
         </div>
@@ -201,10 +201,15 @@ const FY_OPTIONS = [
 ];
 
 const FLOW_TYPES = [
-  { value: "INVESTMENT", label: "Investment", icon: DollarSign, color: "text-blue-400" },
-  { value: "TAX_PAYMENT", label: "Tax Payment", icon: Receipt, color: "text-red-400" },
-  { value: "WITHDRAWAL", label: "Withdrawal", icon: TrendingDown, color: "text-amber-400" },
-  { value: "DISTRIBUTION", label: "Distribution", icon: TrendingUp, color: "text-emerald-700 font-semibold" },
+  { value: "INVESTMENT", label: "Inflow — investment into PMS", shortLabel: "Investment", color: "text-blue-500", sign: "−", help: "Money added to the PMS. This is a negative investor cash flow for XIRR." },
+  { value: "WITHDRAWAL", label: "Outflow — withdrawal from PMS", shortLabel: "Withdrawal", color: "text-emerald-600", sign: "+", help: "Capital returned from the PMS. This is a positive investor cash flow for XIRR." },
+  { value: "DISTRIBUTION", label: "Distribution received", shortLabel: "Distribution", color: "text-emerald-600", sign: "+", help: "A distribution received without closing the remaining PMS value." },
+  { value: "DIVIDEND", label: "Dividend received", shortLabel: "Dividend", color: "text-emerald-600", sign: "+", help: "Dividend cash received from the PMS." },
+  { value: "INTEREST", label: "Interest received", shortLabel: "Interest", color: "text-emerald-600", sign: "+", help: "Interest cash received from the PMS." },
+  { value: "PRINCIPAL_REPAYMENT", label: "Principal repayment", shortLabel: "Principal repayment", color: "text-emerald-600", sign: "+", help: "Principal returned while the PMS remains open." },
+  { value: "TAX_PAYMENT", label: "Tax payment", shortLabel: "Tax payment", color: "text-red-500", sign: "−", help: "Included only in the after-tax XIRR." },
+  { value: "CONTRIBUTION", label: "Contribution", shortLabel: "Contribution", color: "text-blue-500", sign: "−", help: "An older imported investment entry." },
+  { value: "CAPITAL_DISTRIBUTION", label: "Capital distribution", shortLabel: "Capital distribution", color: "text-emerald-600", sign: "+", help: "An older imported capital-return entry." },
 ];
 
 function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string; currency: string }) {
@@ -228,7 +233,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
   const { data: irrData, isLoading: irrLoading } = useQuery({
     queryKey: ["pms-real-irr", portfolioId],
     queryFn: () => api.getPmsRealIRR(portfolioId),
-    enabled: cashFlows.length > 0,
+    enabled: !!portfolioId,
   });
 
   const createMutation = useMutation({
@@ -291,7 +296,14 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
     return `${(v * 100).toFixed(2)}%`;
   };
 
-  const typeConfig = (t: string) => FLOW_TYPES.find(f => f.value === t) || FLOW_TYPES[0];
+  const typeConfig = (t: string) => FLOW_TYPES.find(f => f.value === t) || {
+    value: t,
+    label: t,
+    shortLabel: t,
+    color: "text-muted-foreground",
+    sign: "",
+    help: "",
+  };
 
   return (
     <Card className="border-primary/20" data-testid="card-performance-tax">
@@ -299,17 +311,17 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
         <div className="flex items-center justify-between">
           <CardTitle className="text-base flex items-center gap-2">
             <Calculator className="size-4 text-primary" />
-            Performance & Tax Tracker
+            PMS Cash Flow Ledger & XIRR
           </CardTitle>
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button size="sm" variant="outline" className="gap-1" data-testid="button-add-cash-flow">
-                <Plus className="size-3.5" /> Add Entry
+                <Plus className="size-3.5" /> Add inflow / outflow
               </Button>
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Record Cash Flow</DialogTitle>
+                <DialogTitle>Record PMS cash flow</DialogTitle>
               </DialogHeader>
               <div className="space-y-4 mt-4">
                 <div>
@@ -324,6 +336,9 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                       ))}
                     </SelectContent>
                   </Select>
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    {typeConfig(newFlow.type).help}
+                  </p>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -390,46 +405,74 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
       </CardHeader>
       <CardContent className="space-y-4">
         {irrData && (
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
-            <MetricTile label="Total Invested" value={fmtAmt(irrData.totalInvested)} />
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <MetricTile label="Total Inflows" value={fmtAmt(irrData.totalInvested)} sub="Invested into PMS" />
+            <MetricTile label="Total Outflows" value={fmtAmt(irrData.totalReturned)} sub="Returned to investor" />
             <MetricTile label="Current Value" value={fmtAmt(irrData.currentValue)} sub={irrData.asOfDate ? `as of ${formatAssetDate(irrData.asOfDate)}` : undefined} />
-            <MetricTile label="Taxes Paid" value={fmtAmt(irrData.totalTaxPaid)} className="text-red-400" />
-            <MetricTile label="Gain (Pre-Tax)" value={fmtAmt(irrData.absoluteGain)} className={irrData.absoluteGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"} />
             <MetricTile
-              label="Stated XIRR"
-              value={fmtPct(irrData.statedIRR)}
+              label="Reported XIRR"
+              value={fmtPct(irrData.reportedXirr)}
               className="text-blue-400"
-              sub="Pre-tax"
+              sub={irrData.reportedAsOfDate ? `Statement ${formatAssetDate(irrData.reportedAsOfDate)}` : "Not reported"}
             />
             <MetricTile
-              label="Real XIRR"
-              value={fmtPct(irrData.realIRR)}
-              className={irrData.realIRR != null && irrData.realIRR >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}
-              sub="Post-tax"
+              label="Calculated XIRR"
+              value={fmtPct(irrData.calculatedXirr)}
+              className={irrData.calculatedXirr != null && irrData.calculatedXirr >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}
+              sub={`${irrData.includedFlowCount || 0} dated ledger entries`}
               highlight
             />
+            <MetricTile
+              label="Variance"
+              value={irrData.variancePercentagePoints == null ? "--" : `${irrData.variancePercentagePoints >= 0 ? "+" : ""}${irrData.variancePercentagePoints.toFixed(2)} pp`}
+              className="text-amber-500"
+              sub="Calculated minus reported"
+            />
+            <MetricTile
+              label="After-tax XIRR"
+              value={fmtPct(irrData.calculatedPostTaxXirr)}
+              className={irrData.calculatedPostTaxXirr != null && irrData.calculatedPostTaxXirr >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}
+              sub={irrData.totalTaxPaid > 0 ? `${fmtAmt(irrData.totalTaxPaid)} tax included` : "No tax entries"}
+            />
+            <MetricTile label="Gain (Pre-Tax)" value={fmtAmt(irrData.absoluteGain)} className={irrData.absoluteGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"} />
           </div>
         )}
 
-        {irrData && irrData.statedIRR != null && irrData.realIRR != null && (
+        {irrData && irrData.calculatedXirr != null && irrData.reportedXirr != null && (
           <div className="bg-muted/30 rounded-lg px-4 py-3 border">
-            <div className="flex items-center gap-4 text-sm">
-              <span className="text-muted-foreground">Tax Drag:</span>
-              <span className="font-mono font-semibold text-red-400">
-                {((irrData.statedIRR - irrData.realIRR) * 100).toFixed(2)}% p.a.
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+              <span className="text-muted-foreground">Independent check:</span>
+              <span className="font-mono font-semibold text-amber-500">
+                {Math.abs(irrData.variancePercentagePoints).toFixed(2)} percentage points {irrData.variancePercentagePoints >= 0 ? "above" : "below"} reported
               </span>
               <span className="text-muted-foreground text-xs">
-                (Stated {fmtPct(irrData.statedIRR)} → Real {fmtPct(irrData.realIRR)})
+                ({fmtPct(irrData.calculatedXirr)} calculated vs {fmtPct(irrData.reportedXirr)} reported)
               </span>
             </div>
+          </div>
+        )}
+
+        {irrData && irrData.calculatedXirr == null && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm">
+            <p className="font-medium text-amber-600">Calculated XIRR needs the complete cash-flow history.</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Add the opening investment and every later investment or withdrawal. The latest statement value is added automatically as the terminal cash flow.
+            </p>
+          </div>
+        )}
+
+        {irrData?.afterValuationFlowCount > 0 && (
+          <div className="rounded-lg border px-4 py-3 text-xs text-muted-foreground">
+            {irrData.afterValuationFlowCount} cash flow{irrData.afterValuationFlowCount === 1 ? "" : "s"} after the latest valuation
+            {irrData.asOfDate ? ` (${formatAssetDate(irrData.asOfDate)})` : ""} will enter XIRR after a newer statement is added.
           </div>
         )}
 
         {cashFlows.length === 0 && !flowsLoading ? (
           <div className="text-center py-8 text-muted-foreground text-sm">
             <Receipt className="size-8 mx-auto mb-2 opacity-40" />
-            <p>No cash flows recorded yet.</p>
-            <p className="text-xs mt-1">Add your investments and tax payments to calculate your Real XIRR.</p>
+            <p>No inflows or outflows recorded yet.</p>
+            <p className="text-xs mt-1">Add the complete dated history to calculate and compare XIRR.</p>
           </div>
         ) : (
           <div className="overflow-auto max-h-[calc(100vh-280px)]">
@@ -452,11 +495,11 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                       <TableCell className="font-mono text-sm">{formatAssetDate(flow.date)}</TableCell>
                       <TableCell>
                         <Badge variant="outline" className={`text-xs ${tc.color}`}>
-                          {tc.label}
+                          {tc.shortLabel}
                         </Badge>
                       </TableCell>
                       <TableCell className={`text-right font-mono text-sm font-medium ${tc.color}`}>
-                        {fmtAmt(flow.amount)}
+                        {tc.sign}{fmtAmt(flow.amount)}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">{flow.financialYear || "--"}</TableCell>
                       <TableCell className="text-sm text-muted-foreground max-w-[200px] truncate">{flow.description || "--"}</TableCell>
@@ -493,7 +536,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                       <TableCell className="text-right font-mono text-sm">
                         {Object.entries(totals).map(([type, total]) => (
                           <div key={type} className={`text-xs ${typeConfig(type).color}`}>
-                            {typeConfig(type).label}: {fmtAmt(total)}
+                            {typeConfig(type).shortLabel}: {fmtAmt(total)}
                           </div>
                         ))}
                       </TableCell>
@@ -511,7 +554,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
         open={!!confirmDeleteId}
         onOpenChange={(open) => { if (!open) setConfirmDeleteId(null); }}
         title="Delete this cash flow entry?"
-        description="This will remove this entry and recalculate the XIRR figures."
+        description="This will remove this entry and recalculate the independent XIRR figures."
         confirmLabel="Delete"
         onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
       />
@@ -534,6 +577,9 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                   ))}
                 </SelectContent>
               </Select>
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    {typeConfig(editForm.type).help}
+                  </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>

@@ -79,8 +79,8 @@ test("Private Equity exposes a NAV-weighted headline XIRR card", () => {
 test("fund-detail XIRR uses valuation dates and excludes later payments", () => {
   const source = readFileSync("server/routes.ts", "utf8");
   const route = source.match(/app\.get\("\/api\/portfolios\/:id\/real-irr"[\s\S]*?\n  \}\);/)?.[0] || "";
-  assert.match(route, /\[\.\.\.snaps\]\.sort/);
+  assert.match(route, /orderedSnapshots = \[\.\.\.snaps\]\.sort/);
   assert.match(route, /parseSnapshotDateMs\(b\.asOfDate\) - parseSnapshotDateMs\(a\.asOfDate\)/);
-  assert.match(route, /flowDateMs > terminalDateMs/);
-  assert.match(route, /f\.type === "INVESTMENT" \|\| f\.type === "CONTRIBUTION"/);
+  assert.match(route, /calculatePmsXirrComparison/);
+  assert.match(route, /reportedXirrPct/);
 });
