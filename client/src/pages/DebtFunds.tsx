@@ -554,14 +554,13 @@ export default function DebtFunds() {
     const invested = f.investedAmount ?? null;
     const gainValue = invested != null && f.currentValue != null ? f.currentValue - invested : null;
     const gainPctVal = invested != null && invested !== 0 && f.currentValue != null ? ((f.currentValue - invested) / invested) * 100 : null;
-    const irr = computeAnnualizedIRR(f.investedAmount, f.currentValue, f.purchaseDate);
     return {
       id: f.id,
       name: f.fundName,
       subLabel: f.entityId ? (entityMap.get(f.entityId) ?? null) : null,
       groupId: cat,
       groupLabel: cat,
-      irr,
+      irr: null,
       quantity: f.units ?? null,
       avgCost: null,
       marketPrice: f.nav ?? null,
@@ -574,6 +573,12 @@ export default function DebtFunds() {
       currency: "INR",
       entityName: f.entityId ? (entityMap.get(f.entityId) ?? null) : null,
       isin: f.schemeCode ?? null,
+      performance: {
+        reportedXirr: null,
+        calculatedXirr: null,
+        calculationStatus: "incomplete",
+        unavailableReason: "This annualized display is based on purchase and current values, not a complete dated fund-transaction ledger. Record the full transaction history before calculating XIRR.",
+      },
       extraFields: {
         "Fund House": f.fundHouse, Category: f.category, "Sub-category": f.subCategory,
         YTM: f.ytm, "Expense Ratio": f.expenseRatio, "Exit Load": f.exitLoad, Notes: f.notes,
@@ -908,7 +913,7 @@ export default function DebtFunds() {
                       {!noCostBasisTotal && <TableHead className="text-right">Invested (₹)</TableHead>}
                       <TableHead className="text-right">Current (₹)</TableHead>
                       {!noCostBasisTotal && <TableHead className="text-right">Returns (₹)</TableHead>}
-                      {!noCostBasisTotal && <TableHead className="text-right">XIRR p.a.</TableHead>}
+                      {!noCostBasisTotal && <TableHead className="text-right">Annualized estimate</TableHead>}
                       <TableHead className="text-right">YTM</TableHead>
                       <TableHead className="text-right">Mod. Dur.</TableHead>
                       <TableHead className="text-right">1Y Ret</TableHead>

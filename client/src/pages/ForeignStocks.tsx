@@ -137,6 +137,7 @@ export default function ForeignStocks() {
       currentValue: h.currentValue ?? null,
       gainValue: h.gainValue ?? null,
       gainPct: h.gainPct ?? null,
+      performanceEndpoint: `/api/holdings/${h.id}/performance`,
       currency: h.currency ?? null,
       entityName: h.entityName ?? null,
       isin: h.rawRowJson?.ISIN ?? h.ticker ?? null,

@@ -283,6 +283,7 @@ export default function MutualFunds() {
       currentValue: h.currentValue ?? null,
       gainValue: h.gainValue ?? null,
       gainPct: h.gainPct ?? null,
+      performanceEndpoint: `/api/holdings/${h.id}/performance`,
       currency: h.currency ?? null,
       entityName: h.entityName && h.entityName !== "Unknown" ? h.entityName : null,
       isin: h.isin ?? null,

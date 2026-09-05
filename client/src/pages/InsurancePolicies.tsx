@@ -36,6 +36,7 @@ import {
   type InsuranceCategory,
   type InsurancePurpose,
 } from "@shared/insurance-policy";
+import { AssetPerformanceComparisonCard } from "@/components/AssetPerformanceComparison";
 
 const CATEGORY_LABELS: Record<InsuranceCategory, string> = {
   CARS: "Cars",
@@ -430,6 +431,7 @@ function PolicySection({
                   <th className="px-4 py-3 text-right font-medium">Premium paid</th>
                   <th className="px-4 py-3 text-right font-medium">Sum insured</th>
                   {showInvestmentValue && <th className="px-4 py-3 text-right font-medium">Current value</th>}
+                  {showInvestmentValue && <th className="px-4 py-3 font-medium">Performance</th>}
                   <th className="px-4 py-3 font-medium">Document</th>
                   <th className="w-20 px-4 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
@@ -497,6 +499,7 @@ function PolicyTableRow(props: PolicyDisplayProps) {
       <td className="whitespace-nowrap px-4 py-4 text-right font-medium" data-private>{fmtINR(policyPremium(policy))}</td>
       <td className="whitespace-nowrap px-4 py-4 text-right font-semibold" data-private>{fmtINR(policyCover(policy))}</td>
       {showInvestmentValue && <td className="whitespace-nowrap px-4 py-4 text-right font-semibold text-blue-700 dark:text-blue-300" data-private>{fmtINR(insuranceInvestmentValue(policy))}</td>}
+      {showInvestmentValue && <td className="px-4 py-4"><InsurancePerformanceDialog policy={policy} /></td>}
       <td className="px-4 py-4"><PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged, readOnly }} /></td>
       <td className="px-4 py-4">
         {!readOnly && <div className="flex justify-end gap-1">
@@ -550,8 +553,35 @@ function PolicyCard(props: PolicyDisplayProps) {
         <div data-private><p className="text-xs text-muted-foreground">Sum insured</p><p className="font-semibold">{fmtINR(policyCover(policy))}</p></div>
         {showInvestmentValue && <div className="text-right" data-private><p className="text-xs text-muted-foreground">Current fund / surrender value</p><p className="font-semibold text-blue-700 dark:text-blue-300">{fmtINR(insuranceInvestmentValue(policy))}</p></div>}
       </div>
+      {showInvestmentValue && <InsurancePerformanceDialog policy={policy} />}
       <PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged, readOnly }} />
     </div>
+  );
+}
+
+function InsurancePerformanceDialog({ policy }: { policy: RegisterPolicy }) {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" className="h-8 text-xs" data-testid={`button-insurance-performance-${policy.id}`}>
+          XIRR check
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{policy.policyName} — Performance</DialogTitle>
+        </DialogHeader>
+        <AssetPerformanceComparisonCard
+          performance={{
+            reportedXirr: null,
+            calculatedXirr: null,
+            asOfDate: policyEndDate(policy),
+            calculationStatus: "incomplete",
+            unavailableReason: "Premium totals and the latest fund or surrender value are not a complete dated investment ledger. Record every premium, withdrawal, distribution, charge, and terminal valuation before calculating XIRR.",
+          }}
+        />
+      </DialogContent>
+    </Dialog>
   );
 }
 

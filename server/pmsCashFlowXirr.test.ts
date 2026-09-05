@@ -47,6 +47,20 @@ test("PMS XIRR excludes flows later than the terminal statement", () => {
   assert.ok(result.calculatedXirr != null);
 });
 
+test("a malformed authoritative flow makes calculated XIRR unavailable", () => {
+  const result = calculatePmsXirrComparison({
+    flows: [
+      { date: "2024-01-01", amount: 1_000, type: "INVESTMENT" },
+      { date: "not-a-date", amount: 100, type: "WITHDRAWAL" },
+    ],
+    currentValue: 1_100,
+    terminalDate: "2025-01-01",
+  });
+  assert.equal(result.invalidFlowCount, 1);
+  assert.equal(result.calculatedXirr, null);
+  assert.equal(result.calculatedPostTaxXirr, null);
+});
+
 test("PMS pre-tax XIRR uses gross income while post-tax XIRR uses net cash", () => {
   const result = calculatePmsXirrComparison({
     flows: [

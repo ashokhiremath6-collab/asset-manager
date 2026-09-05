@@ -18,6 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { AssetPerformanceComparisonCard } from "@/components/AssetPerformanceComparison";
 
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
@@ -409,63 +410,26 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
             <MetricTile label="Total Inflows" value={fmtAmt(irrData.totalInvested)} sub="Invested into PMS" />
             <MetricTile label="Total Outflows" value={fmtAmt(irrData.totalReturned)} sub="Returned to investor" />
             <MetricTile label="Current Value" value={fmtAmt(irrData.currentValue)} sub={irrData.asOfDate ? `as of ${formatAssetDate(irrData.asOfDate)}` : undefined} />
-            <MetricTile
-              label="Reported XIRR"
-              value={fmtPct(irrData.reportedXirr)}
-              className="text-blue-400"
-              sub={irrData.reportedAsOfDate ? `Statement ${formatAssetDate(irrData.reportedAsOfDate)}` : "Not reported"}
-            />
-            <MetricTile
-              label="Calculated XIRR"
-              value={fmtPct(irrData.calculatedXirr)}
-              className={irrData.calculatedXirr != null && irrData.calculatedXirr >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}
-              sub={`${irrData.includedFlowCount || 0} dated ledger entries`}
-              highlight
-            />
-            <MetricTile
-              label="Variance"
-              value={irrData.variancePercentagePoints == null ? "--" : `${irrData.variancePercentagePoints >= 0 ? "+" : ""}${irrData.variancePercentagePoints.toFixed(2)} pp`}
-              className="text-amber-500"
-              sub="Calculated minus reported"
-            />
-            <MetricTile
-              label="After-tax XIRR"
-              value={fmtPct(irrData.calculatedPostTaxXirr)}
-              className={irrData.calculatedPostTaxXirr != null && irrData.calculatedPostTaxXirr >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}
-              sub={irrData.totalTaxPaid > 0 ? `${fmtAmt(irrData.totalTaxPaid)} tax included` : "No tax entries"}
-            />
             <MetricTile label="Gain (Pre-Tax)" value={fmtAmt(irrData.absoluteGain)} className={irrData.absoluteGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"} />
           </div>
         )}
 
-        {irrData && irrData.calculatedXirr != null && irrData.reportedXirr != null && (
-          <div className="bg-muted/30 rounded-lg px-4 py-3 border">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-              <span className="text-muted-foreground">Independent check:</span>
-              <span className="font-mono font-semibold text-amber-500">
-                {Math.abs(irrData.variancePercentagePoints).toFixed(2)} percentage points {irrData.variancePercentagePoints >= 0 ? "above" : "below"} reported
-              </span>
-              <span className="text-muted-foreground text-xs">
-                ({fmtPct(irrData.calculatedXirr)} calculated vs {fmtPct(irrData.reportedXirr)} reported)
-              </span>
-            </div>
-          </div>
-        )}
-
-        {irrData && irrData.calculatedXirr == null && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm">
-            <p className="font-medium text-amber-600">Calculated XIRR needs the complete cash-flow history.</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Add the opening investment and every later investment or withdrawal. The latest statement value is added automatically as the terminal cash flow.
-            </p>
-          </div>
-        )}
-
-        {irrData?.afterValuationFlowCount > 0 && (
-          <div className="rounded-lg border px-4 py-3 text-xs text-muted-foreground">
-            {irrData.afterValuationFlowCount} cash flow{irrData.afterValuationFlowCount === 1 ? "" : "s"} after the latest valuation
-            {irrData.asOfDate ? ` (${formatAssetDate(irrData.asOfDate)})` : ""} will enter XIRR after a newer statement is added.
-          </div>
+        {irrData && (
+          <AssetPerformanceComparisonCard
+            performance={{
+              rateUnit: "fraction",
+              reportedXirr: irrData.reportedXirr,
+              reportedAsOfDate: irrData.reportedAsOfDate,
+              calculatedXirr: irrData.calculatedXirr,
+              calculatedPostTaxXirr: irrData.calculatedPostTaxXirr,
+              variancePercentagePoints: irrData.variancePercentagePoints,
+              includedFlowCount: irrData.includedFlowCount,
+              afterValuationFlowCount: irrData.afterValuationFlowCount,
+              asOfDate: irrData.asOfDate,
+              calculationStatus: irrData.calculationStatus ?? (irrData.calculatedXirr == null ? "incomplete" : "ok"),
+              unavailableReason: irrData.unavailableReason || "Add the opening investment and every later investment or withdrawal. The latest complete statement value is added automatically as the terminal cash flow.",
+            }}
+          />
         )}
 
         {cashFlows.length === 0 && !flowsLoading ? (

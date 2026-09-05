@@ -9,4 +9,4 @@ description: Cross-asset rules for calculated-versus-reported performance withou
 
 **How to apply:** Calculate one XIRR from the combined dated flows for the requested asset boundary. Investments are negative; withdrawals, distributions, income, and repayments are positive. Add a calculation-only terminal valuation. Compare a reported return only when it belongs to that same terminal statement/date.
 
-If complete dated history or a trustworthy terminal valuation is missing, show “Calculated XIRR unavailable—complete history required.” Do not infer missing flows from purchase value. Keep currencies isolated, and retain flows after the terminal date in the ledger while excluding them until a newer valuation exists.
+If complete dated history or a trustworthy terminal valuation is missing, show “Calculated XIRR unavailable—complete history required.” Do not infer missing flows from purchase value. Any malformed active authoritative flow invalidates the calculation; never skip it and claim complete coverage. Keep currencies isolated, and retain flows after the terminal date in the ledger while excluding them until a newer valuation exists.

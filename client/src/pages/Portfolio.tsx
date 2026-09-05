@@ -798,6 +798,18 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       isin: h.isin ?? null,
                       gainValue: h.gainValue ?? null,
                       gainPct: h.gainPct ?? null,
+                      performanceEndpoint: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1
+                        ? undefined
+                        : `/api/holdings/${h.id}/performance`,
+                      performance: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1
+                        ? {
+                            rateUnit: "percentage-points",
+                            reportedXirr: h.irr ?? null,
+                            calculatedXirr: null,
+                            calculationStatus: "incomplete",
+                            unavailableReason: "This aggregate row combines multiple source holdings. Open an underlying holding to calculate XIRR from its reconciled transaction ledger.",
+                          }
+                        : undefined,
                       currency: portfolioCurrency,
                       provenance: `${h.sourceName || activeSnapshot?.sourceName || "Imported statement"}${h.snapshotDate || activeSnapshot?.asOfDate ? ` · as of ${formatAssetDate(h.snapshotDate || activeSnapshot?.asOfDate)}` : ""}`,
                       editDisabledReason: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1

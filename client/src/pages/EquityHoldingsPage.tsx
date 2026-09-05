@@ -312,6 +312,21 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                 groupId: config.sectionLabel || h.entityName || "Unassigned",
                 groupLabel: config.sectionLabel || h.entityName || "Unassigned",
                 irr: h.irrPct ?? null,
+                performance: isBankCash
+                  ? {
+                      rateUnit: "percentage-points",
+                      reportedXirr: null,
+                      calculatedXirr: null,
+                      calculationStatus: "not-applicable",
+                      unavailableReason: "Ordinary bank cash is a balance, not an investment with investor cash flows, so XIRR is not applicable.",
+                    }
+                  : {
+                      rateUnit: "percentage-points",
+                      reportedXirr: h.irrPct ?? null,
+                      calculatedXirr: null,
+                      calculationStatus: "incomplete",
+                      unavailableReason: "This source does not provide a complete authoritative dated transaction history, so no independent XIRR is calculated.",
+                    },
                 quantity: h.quantity ?? null,
                 avgCost: h.avgCost ?? null,
                 marketPrice: h.marketPrice ?? null,

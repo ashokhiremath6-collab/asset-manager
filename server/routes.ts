@@ -3005,7 +3005,7 @@ export async function registerRoutes(
       for (const e of allEntities) entityMap[e.id] = e.name;
 
       const altPortfolios = allPortfolios.filter((p: any) => p.type === "ALTERNATIVES");
-      const { calculateAlternativeXirrPct } = await import("./alternative-xirr");
+      const { calculatePmsXirrComparison } = await import("./pms-cash-flow-xirr");
       const results = await Promise.all(altPortfolios.map(async (alt: any) => {
         const snaps = await storage.getSnapshotsByPortfolio(alt.id);
         const sortedSnaps = [...snaps].sort((a: any, b: any) => {
@@ -3022,37 +3022,54 @@ export async function registerRoutes(
         let irr: number | null = null;
         let statedIrr: number | null = null;
         let paymentCount = 0;
+        let performance: Record<string, unknown> = {
+          rateUnit: "fraction",
+          reportedXirr: null,
+          calculatedXirr: null,
+          calculatedPostTaxXirr: null,
+          variancePercentagePoints: null,
+          includedFlowCount: 0,
+          afterValuationFlowCount: 0,
+          asOfDate: null,
+          reportedAsOfDate: null,
+          calculationStatus: "unavailable",
+          unavailableReason: "Add the complete dated investment and receipt history before calculating XIRR.",
+        };
         if (latest) {
           latestValue = latest.totalValue || 0;
           const holdings = await storage.getHoldingsBySnapshot(latest.id);
           holdingsCount = holdings.length;
           asOfDate = latest.asOfDate || null;
-          let irrW = 0, irrA = 0;
-          for (const h of holdings) {
-            const cv = typeof h.currentValue === "number" ? h.currentValue : 0;
-            if (typeof h.irr === "number" && cv > 0) { irrA += h.irr * cv; irrW += cv; }
-          }
-          statedIrr = irrW > 0 ? irrA / irrW : (latest.rSI ?? null);
+          statedIrr = typeof latest.rSI === "number"
+            ? latest.rSI
+            : holdings.length === 1 && typeof holdings[0]?.irr === "number"
+              ? holdings[0].irr
+              : null;
 
           const flows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
             storage.getPmsCashFlows(alt.id, tx));
-          const initialAmount = holdings.reduce((sum: number, holding: any) =>
-            sum + (typeof holding.purchaseValue === "number"
-              ? holding.purchaseValue
-              : typeof holding.avgCost === "number" && typeof holding.quantity === "number"
-                ? holding.avgCost * holding.quantity
-                : 0), 0);
-          const calculated = calculateAlternativeXirrPct({
+          paymentCount = flows.length;
+          const comparison = calculatePmsXirrComparison({
             flows,
-            fallbackInvestment: {
-              amount: initialAmount,
-              date: alt.purchaseDate || holdings.find((holding: any) => holding.purchaseDate)?.purchaseDate || null,
-            },
             currentValue: latestValue,
-            currentValueDate: latest.asOfDate || null,
+            terminalDate: latest.asOfDate || null,
+            reportedXirrPct: statedIrr,
           });
-          paymentCount = calculated.paymentCount;
-          irr = calculated.xirrPct ?? statedIrr;
+          irr = comparison.calculatedXirr != null
+            ? comparison.calculatedXirr * 100
+            : statedIrr;
+          performance = {
+            ...comparison,
+            rateUnit: "fraction",
+            asOfDate: latest.asOfDate || null,
+            reportedAsOfDate: statedIrr != null ? latest.asOfDate || null : null,
+            calculationStatus: comparison.calculatedXirr == null ? "incomplete" : "ok",
+            unavailableReason: comparison.calculatedXirr == null
+              ? comparison.invalidFlowCount > 0
+                ? "At least one ledger entry has an invalid date, amount, or cash-flow type. Correct every invalid entry before calculating XIRR."
+                : "Add the opening investment and every later contribution, withdrawal, distribution, income payment, and repayment. The latest statement value is added automatically as the terminal cash flow."
+              : null,
+          };
         }
         return {
           id: alt.id,
@@ -3071,6 +3088,7 @@ export async function registerRoutes(
           irr,
           statedIrr,
           paymentCount,
+          performance,
         };
       }));
       res.json(results);
@@ -5851,6 +5869,100 @@ export async function registerRoutes(
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     await storage.deleteSnapshot(id);
     res.json({ ok: true });
+  });
+
+  app.get("/api/holdings/:id/performance", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const holding = await storage.getHolding(param(req, "id"));
+      if (!holding) return res.status(404).json({ message: "Holding not found" });
+      const snapshot = await storage.getSnapshot(holding.snapshotId);
+      if (!snapshot) return res.status(404).json({ message: "Snapshot not found" });
+      const portfolio = await storage.getPortfolio(snapshot.portfolioId);
+      if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+
+      const [snapshotHoldings, transactions] = await Promise.all([
+        storage.getHoldingsBySnapshot(snapshot.id),
+        withTenantDbContext(getUserId(req), tenantId, (tx) =>
+          storage.getTradeTransactions(tenantId, tx)),
+      ]);
+      const identityKey = holdingCashFlowIdentityKey(holding);
+      const allowIdentityMatch = snapshotHoldings
+        .filter((candidate: any) => holdingCashFlowIdentityKey(candidate) === identityKey)
+        .length === 1;
+      const { snapshotDateToIso } = await import("@shared/snapshot-date");
+      const terminalIso = snapshotDateToIso(snapshot.asOfDate);
+      const currency = String(holding.currency || portfolio.currency || "INR").toUpperCase();
+      const identityTransactions = transactions.filter((transaction: any) => {
+        if (transaction.portfolioId !== portfolio.id) return false;
+        if ((transaction.entityId || null) !== (holding.entityId || null)) return false;
+        if (transaction.appliedHoldingId === holding.id) return true;
+        return allowIdentityMatch && tradeCashFlowIdentityKey(transaction) === identityKey;
+      });
+      const hasUnknownCurrency = identityTransactions.some((transaction: any) =>
+        !transaction.currency || !String(transaction.currency).trim());
+      const sameCurrencyTransactions = identityTransactions.filter((transaction: any) =>
+        String(transaction.currency || "").trim().toUpperCase() === currency);
+      const afterValuationTransactions = terminalIso
+        ? sameCurrencyTransactions.filter((transaction: any) => {
+            const effectiveDate = transaction.valueDate || transaction.tradeDate;
+            return typeof effectiveDate === "string" && effectiveDate > terminalIso;
+          })
+        : [];
+      const eligibleTransactions = terminalIso
+        ? sameCurrencyTransactions.filter((transaction: any) => {
+            const effectiveDate = transaction.valueDate || transaction.tradeDate;
+            return typeof effectiveDate !== "string" || effectiveDate <= terminalIso;
+          })
+        : [];
+      const ledgerCashFlows = hasUnknownCurrency
+        ? null
+        : buildHoldingLedgerCashFlows({
+            holding,
+            portfolioId: portfolio.id,
+            transactions: eligibleTransactions,
+            allowIdentityMatch,
+          });
+      const terminalValue = Number(holding.currentValue);
+      const reportedXirr = typeof holding.irr === "number" && Number.isFinite(holding.irr)
+        ? holding.irr
+        : null;
+      let calculatedXirr: number | null = null;
+      let includedFlowCount = 0;
+      if (ledgerCashFlows && terminalIso && Number.isFinite(terminalValue) && terminalValue > 0) {
+        const flowsWithTerminal = [
+          ...ledgerCashFlows,
+          { date: new Date(`${terminalIso}T00:00:00.000Z`), amount: terminalValue },
+        ];
+        const { calculateXIRR } = await import("./xirr");
+        const rate = calculateXIRR(flowsWithTerminal);
+        calculatedXirr = rate == null || !Number.isFinite(rate) ? null : rate * 100;
+        includedFlowCount = flowsWithTerminal.length;
+      }
+
+      res.json({
+        rateUnit: "percentage-points",
+        reportedXirr,
+        reportedAsOfDate: reportedXirr != null ? terminalIso : null,
+        calculatedXirr,
+        calculatedPostTaxXirr: null,
+        variancePercentagePoints: calculatedXirr != null && reportedXirr != null
+          ? calculatedXirr - reportedXirr
+          : null,
+        includedFlowCount,
+        afterValuationFlowCount: afterValuationTransactions.length,
+        asOfDate: terminalIso,
+        calculationStatus: calculatedXirr == null ? "incomplete" : "ok",
+        unavailableReason: calculatedXirr == null
+          ? hasUnknownCurrency
+            ? "A matching ledger entry has no authoritative currency, so it cannot be included safely. No XIRR was inferred from purchase value."
+            : "The existing transaction ledger does not fully reconcile to the current units, or the holding lacks a dated terminal valuation. No XIRR was inferred from purchase value."
+          : null,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to calculate holding performance" });
+    }
   });
 
   const snapPerfCache = new Map<string, { data: any; ts: number }>();
@@ -13781,6 +13893,13 @@ RULES:
 
       res.json({
         ...comparison,
+        rateUnit: "fraction",
+        calculationStatus: comparison.calculatedXirr == null ? "incomplete" : "ok",
+        unavailableReason: comparison.calculatedXirr == null
+          ? comparison.invalidFlowCount > 0
+            ? "At least one ledger entry has an invalid date, amount, or cash-flow type. Correct every invalid entry before calculating XIRR."
+            : "Add the opening investment and every later contribution, withdrawal, distribution, income payment, and repayment. A latest complete statement valuation is also required."
+          : null,
         // Backward-compatible aliases for older clients.
         statedIRR: comparison.calculatedXirr,
         realIRR: comparison.calculatedPostTaxXirr,

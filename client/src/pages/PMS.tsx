@@ -584,6 +584,7 @@ export default function PMS() {
                 gainPct: pms.gainPct ?? null,
                 currency: pms.currency,
                 entityName: pms.entityName || null,
+                performanceEndpoint: `/api/portfolios/${pms.id}/real-irr`,
                 detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } }],
               }))}
               editNotice="PMS values are statement-derived. Open the fund page to correct the underlying statement or contribution history; this consolidated row is read-only."

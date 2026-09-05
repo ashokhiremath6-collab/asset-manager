@@ -29,7 +29,7 @@ function gainPct(purchase?: number | null, current?: number | null): number | nu
 
 // Annualized return (IRR / CAGR) for a single cash outflow at purchase and the
 // current market value: (current / purchase)^(1/years) - 1.
-function annualizedIRR(
+function estimatedAnnualizedReturn(
   purchase?: number | null,
   current?: number | null,
   purchaseDate?: string | null,
@@ -92,14 +92,13 @@ export default function RealEstate() {
     const purchaseValue = p.purchasePrice ?? null;
     const gainValue = purchaseValue != null && p.currentValue != null ? p.currentValue - purchaseValue : null;
     const gainPctVal = gainPct(p.purchasePrice, p.currentValue);
-    const irr = annualizedIRR(p.purchasePrice, p.currentValue, p.purchaseDate);
     return {
       id: p.id,
       name: p.propertyName,
       subLabel: (p as any).entityId ? (entityMap.get((p as any).entityId) ?? null) : null,
       groupId: groupLabel,
       groupLabel,
-      irr,
+      irr: null,
       quantity: null,
       avgCost: null,
       marketPrice: null,
@@ -110,6 +109,12 @@ export default function RealEstate() {
       gainValue,
       gainPct: gainPctVal,
       currency: "INR",
+      performance: {
+        reportedXirr: null,
+        calculatedXirr: null,
+        calculationStatus: "incomplete",
+        unavailableReason: "Purchase price and current property value are not a complete cash-flow history. Dated improvements, rent, expenses, debt flows, and sale proceeds are required for an independent XIRR.",
+      },
       rowActions: [{ label: "Documents", onClick: () => setVaultProperty(p) }],
     };
   });
@@ -231,7 +236,7 @@ export default function RealEstate() {
           <>
           {properties.map((property) => {
             const g = gainPct(property.purchasePrice, property.currentValue);
-            const irr = annualizedIRR(property.purchasePrice, property.currentValue, property.purchaseDate);
+            const irr = estimatedAnnualizedReturn(property.purchasePrice, property.currentValue, property.purchaseDate);
             return (
               <Card key={property.id} data-testid={`card-property-${property.id}`}>
                 <CardContent className="py-4">
@@ -271,7 +276,7 @@ export default function RealEstate() {
                             className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest cursor-help"
                             title="Annualized return (CAGR) for holdings ≥ 1 year; absolute return for holdings under 1 year."
                           >
-                            XIRR
+                            Annualized estimate
                           </div>
                           <div
                             className={`text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5 ${irr == null ? "text-muted-foreground" : irr >= 0 ? "text-emerald-600" : "text-red-600"}`}

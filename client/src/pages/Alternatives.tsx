@@ -24,6 +24,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { calculateBlendedPmsXirr } from "@shared/pms-xirr";
+import type { AssetPerformanceComparison } from "@/components/AssetPerformanceComparison";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface AltItem {
@@ -43,6 +44,7 @@ interface AltItem {
   purchaseDate: string | null;
   statedIrr: number | null;
   paymentCount: number;
+  performance: AssetPerformanceComparison;
 }
 
 type SortKey = "name" | "entityName" | "category" | "manager" | "latestValue" | "irr" | "asOfDate";
@@ -563,8 +565,9 @@ export default function Alternatives() {
                 gainPct: null,
                 currency: alt.currency,
                 entityName: alt.entityName || null,
+                performance: alt.performance,
                 detailActions: [
-                  { label: "Record payment", onClick: () => setIncomeAlt(alt) },
+                  { label: "Record cash flow", onClick: () => setIncomeAlt(alt) },
                   { label: "Open fund page", onClick: () => { window.location.href = `/pms/${alt.id}`; } },
                 ],
               }))}
@@ -1001,7 +1004,7 @@ function IncomeDistributionDialog({ alt, onClose }: { alt: AltItem | null; onClo
       queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", alt?.id] });
       queryClient.invalidateQueries({ queryKey: ["pms-real-irr", alt?.id] });
       queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
-      toast({ title: "Payment recorded", description: `${alt?.name} payment was added to its XIRR cash-flow history.` });
+      toast({ title: "Cash flow recorded", description: `${alt?.name} entry was added to its XIRR cash-flow history.` });
       resetAndClose();
     },
     onError: (err: any) => toast({
@@ -1030,17 +1033,20 @@ function IncomeDistributionDialog({ alt, onClose }: { alt: AltItem | null; onClo
     <Dialog open={!!alt} onOpenChange={(open) => { if (!open) resetAndClose(); }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Record Payment — {alt?.name}</DialogTitle>
+          <DialogTitle>Record Cash Flow — {alt?.name}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Record interest, dividends, or a repayment of invested principal. The dated payment will be included in this investment's XIRR.
+            Record every dated investment and investor receipt. A calculated XIRR becomes available only when the complete history is present.
           </p>
           <div className="space-y-1">
             <Label>Payment type</Label>
             <Select value={form.type} onValueChange={(type) => setForm({ ...form, type })}>
               <SelectTrigger data-testid="select-alternative-payment-type"><SelectValue /></SelectTrigger>
               <SelectContent>
+                <SelectItem value="INVESTMENT">Investment / contribution</SelectItem>
+                <SelectItem value="WITHDRAWAL">Withdrawal</SelectItem>
+                <SelectItem value="DISTRIBUTION">Distribution</SelectItem>
                 <SelectItem value="INTEREST">Interest payment</SelectItem>
                 <SelectItem value="DIVIDEND">Dividend payment</SelectItem>
                 <SelectItem value="PRINCIPAL_REPAYMENT">Principal repayment</SelectItem>

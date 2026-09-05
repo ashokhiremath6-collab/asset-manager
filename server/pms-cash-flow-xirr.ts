@@ -158,10 +158,14 @@ export function calculatePmsXirrComparison(input: {
     postTaxCashFlows.push({ date: terminalDate, amount: currentValue });
   }
 
-  const calculatedXirr = preTaxCashFlows.length >= 2
+  const hasCompleteValuation = !!terminalDate
+    && Number.isFinite(currentValue)
+    && currentValue >= 0;
+  const canCalculate = invalidFlowCount === 0 && hasCompleteValuation;
+  const calculatedXirr = canCalculate && preTaxCashFlows.length >= 2
     ? calculateXIRR(preTaxCashFlows)
     : null;
-  const calculatedPostTaxXirr = postTaxCashFlows.length >= 2
+  const calculatedPostTaxXirr = canCalculate && postTaxCashFlows.length >= 2
     ? calculateXIRR(postTaxCashFlows)
     : null;
   const reportedXirr = input.reportedXirrPct != null

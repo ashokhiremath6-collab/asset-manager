@@ -12,6 +12,10 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
+import {
+  AssetPerformanceComparisonCard,
+  type AssetPerformanceComparison,
+} from "@/components/AssetPerformanceComparison";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -65,6 +69,10 @@ export interface ChevronRow {
   provenance?: string | null;
   /** Aggregate and ledger-derived rows expose their correction path rather than a misleading edit action. */
   editDisabledReason?: string | null;
+  /** Source-specific calculated-vs-reported performance evidence. */
+  performance?: AssetPerformanceComparison;
+  /** Optional lazy endpoint returning AssetPerformanceComparison-compatible fields. */
+  performanceEndpoint?: string;
 }
 
 function fmtMoney(val: number, cur?: string | null) {
@@ -116,6 +124,11 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
     queryFn: async () => (await apiRequest("GET", "/api/trade-transactions")).json(),
     enabled: !!row,
   });
+  const { data: remotePerformance, isLoading: performanceLoading } = useQuery<AssetPerformanceComparison>({
+    queryKey: ["asset-performance", row?.performanceEndpoint],
+    queryFn: async () => (await apiRequest("GET", row!.performanceEndpoint!)).json(),
+    enabled: !!row?.performanceEndpoint,
+  });
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   // Exact normalized-name match only (no substring matching — holdings often
   // share name prefixes), further narrowed by entity when both sides know it.
@@ -133,6 +146,14 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
   if (!row) return null;
   const cur = row.currency || "INR";
   const gain = row.gainValue ?? ((row.currentValue ?? 0) - (row.purchaseValue ?? 0));
+  const performance: AssetPerformanceComparison = remotePerformance || row.performance || {
+    rateUnit: "percentage-points",
+    reportedXirr: row.irr ?? null,
+    reportedAsOfDate: row.priceDate ?? null,
+    calculatedXirr: null,
+    calculationStatus: "unavailable",
+    unavailableReason: "This asset does not yet have complete authoritative dated cash-flow history. The stored return is kept separate and no XIRR is inferred from purchase value.",
+  };
   const fields: Array<[string, React.ReactNode]> = [
     [purchaseDateLabel, formatAssetDate(row.purchaseDate)],
     ["Purchase Value", row.purchaseValue != null ? fmtMoneyFull(row.purchaseValue, cur) : "—"],
@@ -204,6 +225,12 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
               )}
             </div>
           )}
+        </div>
+        <div className="border-t pt-4">
+          <AssetPerformanceComparisonCard
+            performance={performance}
+            isLoading={performanceLoading}
+          />
         </div>
         <div className="mt-2">
           <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">Transactions recorded in this app</div>
