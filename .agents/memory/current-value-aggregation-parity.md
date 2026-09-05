@@ -1,0 +1,10 @@
+---
+name: Current-value aggregation parity
+description: Canonical current-value rules shared by Dashboard, Family Summary, and future wealth totals.
+---
+
+Every current-value surface must apply the same ordered policy: tenant corrections before selection, canonical duplicate/current-snapshot selection, current-view supersession, native-currency valuation, exactly one INR conversion, then holding-owner allocation with only the unexplained residual assigned to the primary fallback. Status inclusion and asset-class identity, including Alternatives subcategories, must also remain shared.
+
+**Why:** Independent endpoint logic previously allowed one surface to keep stale or superseded rows, ignore corrections, double-convert currency, collapse categories, or place a correct grand total under the wrong family member.
+
+**How to apply:** Route new asset classes and valuation changes through the canonical aggregation policy rather than adding route-local totals. Keep live quote/NAV eligibility separate from ownership allocation: any snapshot-backed holding may carry an owner even when it is not live-priced.

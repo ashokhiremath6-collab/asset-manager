@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildCanonicalRowSlices,
+  applyCanonicalHoldingCorrections,
+  canonicalClassTotals,
+  canonicalInrValue,
+  canonicalPortfolioClass,
+  projectCanonicalPortfolios,
+  resolveCanonicalInrRates,
+  selectCanonicalSnapshot,
+  type CanonicalSlice,
+} from "./current-value-aggregation";
+import { makeResolveGroupForEntity, makeResolveGroupForName } from "./familySummaryBucketing";
+
+test("dashboard classes equal consolidated family classes for one canonical current fixture", async () => {
+  const { rates, unavailable } = await resolveCanonicalInrRates(
+    ["INR", "USD", "EUR"],
+    async (currency) => ({ USD: 83, EUR: 90 })[currency],
+  );
+  assert.deepEqual(unavailable, []);
+
+  const rows = buildCanonicalRowSlices({
+    privateInvestments: [
+      { id: "pi-active", status: "Active", currentValuation: 10, currency: "USD", entityId: "ashok" },
+      { id: "pi-inactive", status: "Inactive", currentValuation: 999, currency: "INR", entityId: "ashok" },
+    ],
+    privateEquity: [
+      { id: "pe-active", status: "Partially Realized", nav: 20, currency: "EUR", entityId: "varun" },
+      { id: "pe-closed", status: "Exited", nav: 999, currency: "INR", entityId: "varun" },
+    ],
+    insurance: [
+      { id: "insurance-investment", purpose: "INVESTMENT", currentValue: 30, currency: "INR", entityId: null },
+      { id: "insurance-protection", purpose: "PROTECTION", sumAssured: 1_000_000, currency: "INR", entityId: "ashok" },
+    ],
+    debtFunds: [{ id: "debt", currentValue: 40, currency: "USD", entityId: "ashok" }],
+    realEstate: [
+      { id: "home", status: "Held", currentValue: 50, currency: "INR", entityId: "ashok" },
+      { id: "sold-home", status: "Sold", currentValue: 999, currency: "INR", entityId: "ashok" },
+    ],
+    fixedIncome: [{ id: "fi", currentValue: 60, currency: "EUR", entityId: "varun" }],
+    promoter: [{ id: "promoter", currentValue: 70, currency: "INR", entityName: "Ashok" }],
+    iifl: [{ id: "iifl", currentValue: 80, currency: "INR", entityName: "Unknown owner" }],
+    bankCash: [{ id: "cash", currentValue: 90, currency: "INR", entityId: null }],
+    shortTermFunds: [{ id: "stf", currentValue: 100, currency: "USD", entityName: "Varun" }],
+  }, rates);
+
+  const portfolioEntries = projectCanonicalPortfolios([
+    {
+      portfolio: { id: "de", type: "DIRECT_EQUITY", name: "Stocks", entityId: "ashok" },
+      latest: { id: "de-current", asOfDate: "2026-08-31" },
+      holdings: [{ entityId: "ashok", currentValue: 110 }],
+    },
+    {
+      portfolio: { id: "pms", type: "PMS", name: "PMS", entityId: "varun" },
+      latest: { id: "pms-current", asOfDate: "2026-08-31" },
+      holdings: [{ entityId: "varun", currentValue: 120 }],
+    },
+    {
+      portfolio: { id: "mf", type: "MUTUAL_FUND", name: "MF", entityId: null },
+      latest: { id: "mf-current", asOfDate: "2026-08-31" },
+      holdings: [{ entityId: null, currentValue: 130 }],
+    },
+    {
+      portfolio: { id: "alt-gold", type: "ALTERNATIVES", name: "Gold", category: "Commodities", entityId: "ashok" },
+      latest: { id: "alt-current", asOfDate: "2026-08-31" },
+      holdings: [{ entityId: "ashok", currentValue: 140 }],
+    },
+    {
+      portfolio: { id: "alt-other", type: "ALTERNATIVES", name: "Other", category: "", entityId: null },
+      latest: { id: "alt-other-current", asOfDate: "2026-08-31" },
+      holdings: [{ entityId: null, currentValue: 150 }],
+    },
+    {
+      portfolio: { id: "legacy-dbs", type: "FOREIGN_STOCKS", name: "LRS – DBS legacy", entityId: "ashok", currency: "USD" },
+      latest: { id: "legacy", asOfDate: "2026-07-31", sourceName: "Wealth Register Report" },
+      holdings: [{ entityId: "ashok", companyName: "DBS old", currentValue: 999 }],
+    },
+    {
+      portfolio: { id: "dbs", type: "FOREIGN_STOCKS", name: "LRS – DBS current", entityId: "ashok", currency: "USD" },
+      latest: { id: "dbs-current", asOfDate: "2026-08-31", evidenceKind: "DBS_RECONCILED" },
+      holdings: [{ entityId: "ashok", companyName: "DBS new", currentValue: 2 }],
+    },
+  ]);
+
+  const portfolioSlices: CanonicalSlice[] = portfolioEntries.map((entry) => {
+    const nativeValue = entry.holdings.reduce((sum, holding) => sum + holding.currentValue, 0);
+    const valueInr = canonicalInrValue(nativeValue, entry.portfolio.currency, rates);
+    assert.notEqual(valueInr, null);
+    return {
+      assetClass: canonicalPortfolioClass(entry.portfolio),
+      sourceType: entry.portfolio.type!,
+      valueInr: valueInr!,
+      entityId: entry.portfolio.entityId,
+      sourceId: entry.portfolio.id,
+    };
+  });
+  const canonical = [...portfolioSlices, ...rows.slices];
+  const dashboardTotals = canonicalClassTotals(canonical);
+
+  const groupData = new Map([["primary", {}], ["other", {}]]);
+  const entityNames = new Map([["ashok", "Ashok"], ["varun", "Varun"]]);
+  const members = new Map([["ashok", "primary"], ["varun", "other"]]);
+  const byEntity = makeResolveGroupForEntity(entityNames, members, groupData);
+  const byName = makeResolveGroupForName(members, groupData, "primary");
+  const familySlices = new Map<string, CanonicalSlice[]>();
+  for (const slice of canonical) {
+    const group = slice.entityId
+      ? byEntity(slice.entityId, "primary")
+      : slice.entityName ? byName(slice.entityName) : "primary";
+    const bucket = familySlices.get(group) || [];
+    bucket.push(slice);
+    familySlices.set(group, bucket);
+  }
+  const consolidatedFamilyTotals = canonicalClassTotals([...familySlices.values()].flat());
+  assert.deepEqual(consolidatedFamilyTotals, dashboardTotals);
+  assert.equal(dashboardTotals["LRS"], 2 * 83, "reconciled DBS supersedes legacy DBS");
+  assert.equal(dashboardTotals["Private Investments"], 10 * 83, "inactive PI excluded");
+  assert.equal(dashboardTotals["Private Equity"], 20 * 90, "disallowed PE status excluded");
+  assert.equal(dashboardTotals["Real Estate"], 50, "sold property excluded");
+  assert.equal(dashboardTotals["Insurance Investments"], 30, "protection-only policy excluded");
+  assert.equal(dashboardTotals["Alternatives — Commodities"], 140);
+  assert.equal(dashboardTotals["Alternatives (uncategorized)"], 150);
+  assert.ok((familySlices.get("primary") || []).some((slice) => slice.sourceId === "cash"),
+    "unassigned value falls back and is not dropped");
+});
+
+test("canonical snapshot selection rejects history-only DBS and orders by statement date", () => {
+  const selected = selectCanonicalSnapshot({ entityId: "ashok" }, [
+    {
+      latest: {
+        id: "uploaded-later-history",
+        asOfDate: "2026-09-30",
+        createdAt: "2026-10-10",
+        sourceName: "DBS Investment Statement:opening",
+        evidenceKind: "HISTORY_ONLY",
+      },
+      holdings: [{ entityId: "ashok" }],
+    },
+    {
+      latest: { id: "current", asOfDate: "2026-08-31", createdAt: "2026-09-01" },
+      holdings: [{ entityId: "ashok" }],
+    },
+    {
+      latest: { id: "old-upload", asOfDate: "2026-07-31", createdAt: "2026-10-20" },
+      holdings: [{ entityId: "ashok" }],
+    },
+  ], null, false);
+  assert.equal(selected?.latest.id, "current");
+});
+
+test("portfolio projection applies corrections before global duplicate, owner merge and DBS projection", () => {
+  const corrected = applyCanonicalHoldingCorrections([
+    {
+      portfolio: { id: "old", type: "PMS", name: "Mandate", entityId: "ashok" },
+      latest: { id: "old-snapshot", asOfDate: "2026-07-31" },
+      holdings: [{ id: "holding-old", entityId: "ashok", currentValue: 10 }],
+    },
+    {
+      portfolio: { id: "new", type: "PMS", name: "Mandate", entityId: "ashok" },
+      latest: { id: "new-snapshot", asOfDate: "2026-08-31" },
+      holdings: [{ id: "holding-new", entityId: "ashok", currentValue: 20 }],
+    },
+    {
+      portfolio: { id: "legacy", type: "FOREIGN_STOCKS", name: "LRS DBS legacy", entityId: "ashok" },
+      latest: { id: "legacy-snapshot", asOfDate: "2026-08-01", sourceName: "Wealth Register Report" },
+      holdings: [{ id: "legacy-holding", entityId: "ashok", companyName: "DBS bond", currentValue: 999 }],
+    },
+    {
+      portfolio: { id: "reconciled", type: "FOREIGN_STOCKS", name: "LRS DBS current", entityId: "ashok" },
+      latest: { id: "reconciled-snapshot", asOfDate: "2026-08-31", evidenceKind: "DBS_RECONCILED" },
+      holdings: [{ id: "reconciled-holding", entityId: "ashok", companyName: "DBS bond", currentValue: 30 }],
+    },
+  ], [{ id: "holding-new", entityId: "ashok", currentValue: 25 }]) as any[];
+  const projected = projectCanonicalPortfolios(corrected);
+  assert.equal(projected.find((entry) => entry.portfolio.type === "PMS")?.latest.id, "new-snapshot",
+    "newest statement wins regardless of source iteration order");
+  assert.equal(projected.find((entry) => entry.portfolio.type === "PMS")?.holdings[0].currentValue, 25,
+    "effective correction survives into the selected holding");
+  const lrs = projected.filter((entry) => entry.portfolio.type === "FOREIGN_STOCKS");
+  assert.equal(lrs.length, 1, "DBS projection removes superseded legacy holding");
+  assert.equal(lrs[0].holdings[0].currentValue, 30);
+});

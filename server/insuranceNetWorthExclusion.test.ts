@@ -4,6 +4,10 @@ import test from "node:test";
 
 const routes = fs.readFileSync(new URL("./routes.ts", import.meta.url), "utf8");
 const aiInsights = fs.readFileSync(new URL("./ai-insights.ts", import.meta.url), "utf8");
+const currentAggregation = fs.readFileSync(
+  new URL("./current-value-aggregation.ts", import.meta.url),
+  "utf8",
+);
 
 function routeBody(startMarker: string, endMarker: string): string {
   const start = routes.indexOf(startMarker);
@@ -16,8 +20,9 @@ function routeBody(startMarker: string, endMarker: string): string {
 test("dashboard includes only resolved investment insurance value", () => {
   const dashboard = routeBody('app.get("/api/dashboard"', "// ─── Performance Scorecard");
   assert.match(dashboard, /getInsurancePolicies\(undefined, tenantId\)/);
-  assert.match(dashboard, /insuranceInvestmentValue\(policy\)/);
-  assert.match(dashboard, /if \(policy\.archivedAt\) continue/);
+  assert.match(dashboard, /buildCanonicalRowSlices\(\{[\s\S]*insurance: insurancePolicies/);
+  assert.match(currentAggregation, /insuranceInvestmentValue, isCurrentInsuranceInvestment/);
+  assert.match(currentAggregation, /!row\.archivedAt && resolvedInsurancePurpose\(row\) === "INVESTMENT"/);
   assert.match(dashboard, /typeBreakdown\["Insurance Investments"\]/);
   assert.doesNotMatch(dashboard, /policy\.(?:premiumAmount|sumAssured)/);
 });
@@ -25,8 +30,8 @@ test("dashboard includes only resolved investment insurance value", () => {
 test("family summary distributes investment insurance by owning entity only", () => {
   const familySummary = routeBody('app.get("/api/family-groups/summary"', 'app.patch("/api/family-groups/:id"');
   assert.match(familySummary, /getInsurancePolicies\(undefined, tenantId\)/);
-  assert.match(familySummary, /resolvedInsurancePurpose\(policy\) === "INVESTMENT"/);
-  assert.match(familySummary, /!policy\.archivedAt/);
+  assert.match(familySummary, /buildCanonicalRowSlices\(\{[\s\S]*insurance: insurancePolicies/);
+  assert.match(currentAggregation, /!row\.archivedAt && resolvedInsurancePurpose\(row\) === "INVESTMENT"/);
   assert.match(familySummary, /resolveGroupForEntity\(policy\.entityId, ashokFallbackId\)/);
   assert.match(familySummary, /"INSURANCE_INVESTMENT"/);
   assert.doesNotMatch(familySummary, /policy\.(?:premiumAmount|sumAssured)/);

@@ -91,6 +91,20 @@ import {
   selectDashboardSnapshotForScope,
   suppressSupersededDbsHoldings,
 } from "./dashboard-snapshot-scope";
+import {
+  buildCanonicalRowSlices,
+  applyCanonicalHoldingCorrections,
+  canonicalPortfolioClass,
+  dedupeCurrentPortfolioEntries,
+  isCurrentInsuranceInvestment,
+  isCanonicalPortfolio,
+  isCurrentPrivateEquity,
+  isCurrentPrivateInvestment,
+  isCurrentRealEstate,
+  projectCanonicalPortfolios,
+  resolveCanonicalInrRates,
+  selectCanonicalSnapshot,
+} from "./current-value-aggregation";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
 import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES } from "./real-estate-vault";
@@ -854,24 +868,7 @@ function parseSnapshotDateMs(s: string | null | undefined): number {
 // non-MF types because the same scheme name legitimately repeats across
 // family entities (e.g. "Wallfort PMS" held by 4 entities); MUTUAL_FUND keeps
 // its historical name-only dedup behavior.
-function dedupePortfolioEntries<T extends { portfolio: any; latest: any }>(entries: T[]): T[] {
-  const byKey = new Map<string, T>();
-  for (const e of entries) {
-    const p = e.portfolio;
-    const entityPart = p.type === "MUTUAL_FUND" ? "" : (p.entityId || "");
-    const key = `${p.type}::${(p.name || "").trim().toUpperCase()}::${entityPart}`;
-    const prev = byKey.get(key);
-    if (!prev) { byKey.set(key, e); continue; }
-    const prevMs = parseSnapshotDateMs(prev.latest?.asOfDate);
-    const curMs = parseSnapshotDateMs(e.latest?.asOfDate);
-    const prevCreated = new Date(prev.portfolio.createdAt || 0).getTime();
-    const curCreated = new Date(p.createdAt || 0).getTime();
-    if (curMs > prevMs || (curMs === prevMs && curCreated > prevCreated)) {
-      byKey.set(key, e);
-    }
-  }
-  return Array.from(byKey.values());
-}
+const dedupePortfolioEntries = dedupeCurrentPortfolioEntries;
 
 // Registers a full CRUD + import/parse route set for one equity bucket. The
 // bucket is fixed server-side (never trusted from the client), satisfying the
@@ -9558,7 +9555,7 @@ export async function registerRoutes(
     const snapshotEntriesByPortfolio = await loadDashboardSnapshotEntries(allPortfolios.map(p => p.id));
     for (const portfolio of allPortfolios) {
       const snapshotEntries = snapshotEntriesByPortfolio.get(portfolio.id) ?? [];
-      const selected = selectDashboardSnapshotForScope(
+       const selected = selectCanonicalSnapshot(
         portfolio,
         snapshotEntries,
         entityFilter,
@@ -9786,11 +9783,7 @@ export async function registerRoutes(
       return res.json(cachedResponse);
     }
 
-    const isConsolidatedPortfolio = (p: any) => {
-      const n = (p.name || "").trim().toUpperCase();
-      return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
-    };
-    const dashboardPortfolios = allPortfolios.filter(p => !isConsolidatedPortfolio(p));
+    const dashboardPortfolios = allPortfolios.filter(isCanonicalPortfolio);
 
     let grandTotal = 0;
     let allHoldings: any[] = [];
@@ -9810,11 +9803,11 @@ export async function registerRoutes(
     const typeBreakdown: Record<string, number> = {};
 
     const uniqueCurrencies = Array.from(new Set(dashboardPortfolios.map(p => (p.currency || "INR").toUpperCase())));
-    const fxRates: Record<string, number> = { INR: 1 };
-    for (const cur of uniqueCurrencies) {
-      if (cur !== "INR" && !fxRates[cur]) {
-        fxRates[cur] = await getClosingExchangeRate(cur, "INR");
-      }
+    const dashboardPortfolioFx = await resolveCanonicalInrRates(uniqueCurrencies, async (currency) =>
+      getClosingExchangeRate(currency, "INR"));
+    const fxRates: Record<string, number> = Object.fromEntries(dashboardPortfolioFx.rates);
+    if (dashboardPortfolioFx.unavailable.length) {
+      console.warn(`[dashboard] Excluded portfolios with unavailable INR rates: ${dashboardPortfolioFx.unavailable.join(", ")}`);
     }
 
     // Phase 1: gather latest snapshot + holdings for every portfolio so listed
@@ -9858,7 +9851,7 @@ export async function registerRoutes(
     // Use the same canonical latest-account projection as Bank & Cash and
     // Family Summary. This excludes converted legacy CASH rows, retains only
     // genuinely unconverted legacy rows, and never treats foreign cash 1:1.
-    const dashboardBankCashCurrencies = Array.from(new Set(
+    const dashboardBankCashCurrencies: string[] = Array.from(new Set<string>(
       bankCashRows
         .map((row: any) => String(row.currency || "INR").trim().toUpperCase())
         .filter((currency: string) => currency !== "INR"),
@@ -9875,6 +9868,41 @@ export async function registerRoutes(
     if (dashboardExcludedBankCashCurrencies.length) {
       console.warn(`[dashboard] Excluded bank balances with unavailable INR rates: ${dashboardExcludedBankCashCurrencies.join(", ")}`);
     }
+    // Corrections can change ownership and DBS identity fields, so they must be
+    // applied before current-snapshot selection, duplicate projection, or LRS
+    // supersession. Family Summary follows this same order.
+    const allDashboardSnapshotHoldings = Array.from(snapshotEntriesByPortfolio.values())
+      .flatMap((entries) => entries.flatMap((entry) => entry.holdings));
+    const correctionSets = [
+      { family: "equity_holding" as const, rows: allDashboardSnapshotHoldings },
+      { family: "private_investment" as const, rows: rawPiInvestments },
+      { family: "private_equity" as const, rows: rawPeFunds },
+      { family: "debt_fund" as const, rows: rawDebtFunds },
+      { family: "real_estate" as const, rows: rawRealEstateItems },
+      { family: "fixed_income" as const, rows: rawFixedIncomeItems },
+      { family: "equity_line" as const, rows: rawPromoterHoldings },
+      { family: "equity_line" as const, rows: rawIiflHoldings },
+      { family: "equity_line" as const, rows: rawStfHoldings },
+    ];
+    const correctedSets = await withTenantDbContext((req.user as any).id, tenantId,
+      tx => overlayHoldingRowSets(tx, tenantId, correctionSets));
+    let correctedSetIndex = 0;
+    const correctedDashboardHoldings = correctedSets[correctedSetIndex++];
+    for (const [portfolioId, entries] of snapshotEntriesByPortfolio) {
+      snapshotEntriesByPortfolio.set(
+        portfolioId,
+        applyCanonicalHoldingCorrections(entries, correctedDashboardHoldings),
+      );
+    }
+    const piInvestments = correctedSets[correctedSetIndex++];
+    const peFunds = correctedSets[correctedSetIndex++];
+    const debtFunds = correctedSets[correctedSetIndex++];
+    const realEstateItems = correctedSets[correctedSetIndex++];
+    const fixedIncomeItems = correctedSets[correctedSetIndex++];
+    const promoterHoldings = correctedSets[correctedSetIndex++];
+    const iiflHoldings = correctedSets[correctedSetIndex++];
+    const stfHoldings = correctedSets[correctedSetIndex++];
+    phase("corrections");
     const holdingQuoteSymbol = (h: any, portfolio: any): string | undefined =>
       isLiveQuoteEligibleHolding(h, portfolio?.type)
         ? resolveDatabaseFirstQuoteSymbol(h, dashboardSecurityResolver, portfolio?.market)
@@ -9882,8 +9910,10 @@ export async function registerRoutes(
     const portfolioEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
     const livePortfolioGroups = new Map<string, any[]>();
     for (const portfolio of dashboardPortfolios) {
-      if (!LIVE_PRICED_TYPES.has(portfolio.type)) continue;
-      const entityPart = portfolio.entityId || "";
+      // Select over every canonical duplicate set before deduplication. This
+      // preserves the newest statement for PMS/MF/Alternatives too, and lets
+      // partial owner merges follow the same rule as Family Summary.
+      const entityPart = portfolio.type === "MUTUAL_FUND" ? "" : (portfolio.entityId || "");
       const key = `${portfolio.type}::${(portfolio.name || "").trim().toUpperCase()}::${entityPart}`;
       if (!livePortfolioGroups.has(key)) livePortfolioGroups.set(key, []);
       livePortfolioGroups.get(key)!.push(portfolio);
@@ -9891,13 +9921,11 @@ export async function registerRoutes(
     const processedLivePortfolioIds = new Set<string>();
     for (const portfolio of dashboardPortfolios) {
       let candidatePortfolios = [portfolio];
-      if (LIVE_PRICED_TYPES.has(portfolio.type)) {
-        if (processedLivePortfolioIds.has(portfolio.id)) continue;
-        const entityPart = portfolio.entityId || "";
-        const key = `${portfolio.type}::${(portfolio.name || "").trim().toUpperCase()}::${entityPart}`;
-        candidatePortfolios = livePortfolioGroups.get(key) ?? [portfolio];
-        candidatePortfolios.forEach((candidate) => processedLivePortfolioIds.add(candidate.id));
-      }
+      if (processedLivePortfolioIds.has(portfolio.id)) continue;
+      const entityPart = portfolio.type === "MUTUAL_FUND" ? "" : (portfolio.entityId || "");
+      const key = `${portfolio.type}::${(portfolio.name || "").trim().toUpperCase()}::${entityPart}`;
+      candidatePortfolios = livePortfolioGroups.get(key) ?? [portfolio];
+      candidatePortfolios.forEach((candidate) => processedLivePortfolioIds.add(candidate.id));
       const snapshotOwners = new Map<string, any>();
       const snapshotEntries: { latest: any; holdings: any[] }[] = [];
       for (const candidate of candidatePortfolios) {
@@ -9917,34 +9945,37 @@ export async function registerRoutes(
         portfolioEntriesRaw.push({ portfolio: sourcePortfolio, ...selected });
       }
     }
-    const correctionSets = [
-      ...portfolioEntriesRaw.map(entry => ({ family: "equity_holding" as const, rows: entry.holdings })),
-      { family: "private_investment" as const, rows: rawPiInvestments },
-      { family: "private_equity" as const, rows: rawPeFunds },
-      { family: "debt_fund" as const, rows: rawDebtFunds },
-      { family: "real_estate" as const, rows: rawRealEstateItems },
-      { family: "fixed_income" as const, rows: rawFixedIncomeItems },
-      { family: "equity_line" as const, rows: rawPromoterHoldings },
-      { family: "equity_line" as const, rows: rawIiflHoldings },
-      { family: "equity_line" as const, rows: rawStfHoldings },
-    ];
-    const correctedSets = await withTenantDbContext((req.user as any).id, tenantId,
-      tx => overlayHoldingRowSets(tx, tenantId, correctionSets));
-    let correctedSetIndex = 0;
-    for (const entry of portfolioEntriesRaw) entry.holdings = correctedSets[correctedSetIndex++];
-    const piInvestments = correctedSets[correctedSetIndex++];
-    const peFunds = correctedSets[correctedSetIndex++];
-    const debtFunds = correctedSets[correctedSetIndex++];
-    const realEstateItems = correctedSets[correctedSetIndex++];
-    const fixedIncomeItems = correctedSets[correctedSetIndex++];
-    const promoterHoldings = correctedSets[correctedSetIndex++];
-    const iiflHoldings = correctedSets[correctedSetIndex++];
-    const stfHoldings = correctedSets[correctedSetIndex++];
-    phase("corrections");
+    // Resolve every non-portfolio class through the same status/value/FX policy
+    // consumed by Family Summary. Bank rows are already INR-projected above.
+    const rowCurrencies = [
+      ...piInvestments, ...peFunds, ...insurancePolicies, ...debtFunds,
+      ...realEstateItems, ...fixedIncomeItems, ...promoterHoldings,
+      ...iiflHoldings, ...stfHoldings,
+    ].map((row: any) => row.currency || "INR");
+    const canonicalRowRates = await resolveCanonicalInrRates(rowCurrencies, async (currency) =>
+      getClosingExchangeRate(currency, "INR"));
+    const canonicalRows = buildCanonicalRowSlices({
+      privateInvestments: piInvestments,
+      privateEquity: peFunds,
+      insurance: insurancePolicies,
+      debtFunds,
+      realEstate: realEstateItems,
+      fixedIncome: fixedIncomeItems,
+      promoter: promoterHoldings,
+      iifl: iiflHoldings,
+      bankCash: cashHoldings.map((row: any) => ({ ...row, currency: "INR" })),
+      shortTermFunds: stfHoldings,
+    }, canonicalRowRates.rates);
+    const canonicalRowValue = new Map(
+      canonicalRows.slices.map((slice) => [`${slice.sourceType}:${slice.sourceId}`, slice.valueInr]),
+    );
+    if (canonicalRows.excludedCurrencies.length) {
+      console.warn(`[dashboard] Excluded current-value rows with unavailable INR rates: ${canonicalRows.excludedCurrencies.join(", ")}`);
+    }
     // Drop duplicate same-name portfolios (same register imported by more
     // than one shared-group user) before totalling — keep the newest snapshot.
     let portfolioEntries = applyLrsCurrentView(
-      dedupePortfolioEntries(portfolioEntriesRaw),
+       dedupePortfolioEntries(portfolioEntriesRaw),
     );
     if (entityFilter) {
       // Keep a portfolio when it belongs to the entity, or when it contains
@@ -10041,7 +10072,8 @@ export async function registerRoutes(
         pValue = latest.totalValue || 0;
       }
       const currency = (portfolio.currency || "INR").toUpperCase();
-      const fxRate = fxRates[currency] || 1;
+      const fxRate = fxRates[currency];
+      if (!fxRate) continue;
       const valueInr = pValue * fxRate;
       grandTotal += valueInr;
 
@@ -10076,19 +10108,7 @@ export async function registerRoutes(
         });
       }
 
-      const typeLabel = portfolio.type === "DIRECT_EQUITY" ? "Direct Equity"
-        : portfolio.type === "PMS" ? "PMS"
-        : portfolio.type === "MUTUAL_FUND" ? "Mutual Funds"
-        : portfolio.type === "PRIVATE_INVESTMENT" ? "Private Investments"
-        : portfolio.type === "PRIVATE_EQUITY" ? "Private Equity"
-        : portfolio.type === "FOREIGN_STOCKS" ? "LRS"
-        // Alternatives are split by subcategory (portfolios.category) so the
-        // dashboard mirrors the Wealth Register report's structure.
-        : portfolio.type === "ALTERNATIVES"
-          ? ((portfolio.category || "").trim()
-              ? `Alternatives — ${(portfolio.category as string).trim()}`
-              : "Alternatives (uncategorized)")
-        : portfolio.type;
+      const typeLabel = canonicalPortfolioClass(portfolio);
       typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + valueInr;
 
       allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate })));
@@ -10105,15 +10125,11 @@ export async function registerRoutes(
     }
 
     // Include private investments in aggregation (FX-normalized to INR)
-    const activePi = piInvestments.filter(i => i.status === "Active" && rowMatches(i.entityId));
+    const activePi = piInvestments.filter(i =>
+      canonicalRowValue.has(`PRIVATE_INVESTMENT:${i.id}`) && rowMatches(i.entityId));
     const piByEntity: Record<string, number> = {};
     for (const pi of activePi) {
-      const piCurrency = (pi.currency || "INR").toUpperCase();
-      if (piCurrency !== "INR" && !fxRates[piCurrency]) {
-        fxRates[piCurrency] = await getClosingExchangeRate(piCurrency, "INR");
-      }
-      const piFxRate = fxRates[piCurrency] || 1;
-      const valInr = (pi.currentValuation || 0) * piFxRate;
+      const valInr = canonicalRowValue.get(`PRIVATE_INVESTMENT:${pi.id}`) || 0;
       grandTotal += valInr;
       typeBreakdown["Private Investments"] = (typeBreakdown["Private Investments"] || 0) + valInr;
       const entityName = pi.entityId ? entityMap[pi.entityId] || "Unassigned" : "Unassigned";
@@ -10135,15 +10151,11 @@ export async function registerRoutes(
     }
 
     // Include private equity funds in aggregation (FX-normalized to INR)
-    const activePe = peFunds.filter(f => (f.status === "Active" || f.status === "Partially Realized") && rowMatches(f.entityId));
+    const activePe = peFunds.filter(f =>
+      canonicalRowValue.has(`PRIVATE_EQUITY:${f.id}`) && rowMatches(f.entityId));
     const peByEntity: Record<string, number> = {};
     for (const pe of activePe) {
-      const peCurrency = (pe.currency || "INR").toUpperCase();
-      if (peCurrency !== "INR" && !fxRates[peCurrency]) {
-        fxRates[peCurrency] = await getClosingExchangeRate(peCurrency, "INR");
-      }
-      const peFxRate = fxRates[peCurrency] || 1;
-      const valInr = (pe.nav || 0) * peFxRate;
+      const valInr = canonicalRowValue.get(`PRIVATE_EQUITY:${pe.id}`) || 0;
       grandTotal += valInr;
       typeBreakdown["Private Equity"] = (typeBreakdown["Private Equity"] || 0) + valInr;
       const entityName = pe.entityId ? entityMap[pe.entityId] || "Unassigned" : "Unassigned";
@@ -10180,9 +10192,9 @@ export async function registerRoutes(
 
     let insuranceInvestmentTotal = 0;
     for (const policy of insurancePolicies) {
-      if (policy.archivedAt) continue;
+      if (!canonicalRowValue.has(`INSURANCE_INVESTMENT:${policy.id}`)) continue;
       if (!rowMatches(policy.entityId)) continue;
-      const value = insuranceInvestmentValue(policy);
+      const value = canonicalRowValue.get(`INSURANCE_INVESTMENT:${policy.id}`) || 0;
       insuranceInvestmentTotal += value;
       if (value) addEntityValue(policy.entityId, value);
     }
@@ -10204,7 +10216,7 @@ export async function registerRoutes(
     let debtFundsTotal = 0;
     for (const df of debtFunds) {
       if (!rowMatches(df.entityId)) continue;
-      const dfVal = df.currentValue || 0;
+      const dfVal = canonicalRowValue.get(`DEBT_FUND:${df.id}`) || 0;
       debtFundsTotal += dfVal;
       if (dfVal) addEntityValue(df.entityId, dfVal);
     }
@@ -10225,8 +10237,8 @@ export async function registerRoutes(
 
     let realEstateTotal = 0;
     for (const re of realEstateItems) {
-      if (re.status === "Sold" || !rowMatches(re.entityId)) continue;
-      const reVal = re.currentValue || 0;
+      if (!canonicalRowValue.has(`REAL_ESTATE:${re.id}`) || !rowMatches(re.entityId)) continue;
+      const reVal = canonicalRowValue.get(`REAL_ESTATE:${re.id}`) || 0;
       realEstateTotal += reVal;
       if (reVal) addEntityValue(re.entityId, reVal);
     }
@@ -10248,7 +10260,7 @@ export async function registerRoutes(
     let fixedIncomeTotal = 0;
     for (const fi of fixedIncomeItems) {
       if (!rowMatches(fi.entityId)) continue;
-      const fiVal = fi.currentValue || 0;
+      const fiVal = canonicalRowValue.get(`FIXED_INCOME:${fi.id}`) || 0;
       fixedIncomeTotal += fiVal;
       if (fiVal) addEntityValue(fi.entityId, fiVal);
     }
@@ -10270,7 +10282,7 @@ export async function registerRoutes(
     let promoterTotal = 0;
     for (const ph of promoterHoldings) {
       if (!rowNameMatches(ph.entityName)) continue;
-      const phVal = ph.currentValue || 0;
+      const phVal = canonicalRowValue.get(`PROMOTER:${ph.id}`) || 0;
       promoterTotal += phVal;
       if (phVal) {
         const en = resolveEntityNameText(ph.entityName);
@@ -10295,7 +10307,7 @@ export async function registerRoutes(
     let iiflTotal = 0;
     for (const ih of iiflHoldings) {
       if (!rowNameMatches(ih.entityName)) continue;
-      const ihVal = ih.currentValue || 0;
+      const ihVal = canonicalRowValue.get(`IIFL:${ih.id}`) || 0;
       iiflTotal += ihVal;
       if (ihVal) {
         const en = resolveEntityNameText(ih.entityName);
@@ -10318,9 +10330,9 @@ export async function registerRoutes(
     }
 
     let cashTotal = 0;
-    for (const ch of cashHoldings) {
+    for (const ch of cashHoldings as any[]) {
       if (ch.entityId ? !rowMatches(ch.entityId) : !rowNameMatches(ch.entityName)) continue;
-      const chVal = ch.currentValue || 0;
+      const chVal = canonicalRowValue.get(`CASH:${ch.id}`) || 0;
       cashTotal += chVal;
       if (chVal) {
         if (ch.entityId) addEntityValue(ch.entityId, chVal);
@@ -10348,7 +10360,7 @@ export async function registerRoutes(
     let stfTotal = 0;
     for (const sh of stfHoldings) {
       if (!rowNameMatches(sh.entityName)) continue;
-      const shVal = sh.currentValue || 0;
+      const shVal = canonicalRowValue.get(`STF:${sh.id}`) || 0;
       stfTotal += shVal;
       if (shVal) {
         const en = resolveEntityNameText(sh.entityName);
@@ -19303,7 +19315,7 @@ Respond with ONLY valid JSON:
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
 
-      const [groups, members, allPortfolios, allEntities, rawDfs, rawFiItems, rawPrivInv, rawPeFs,
+      const [groups, members, allPortfoliosRaw, allEntities, rawDfs, rawFiItems, rawPrivInv, rawPeFs,
               rawPromoterHoldings, rawIiflHoldings, bankCashRows, rawStfHoldings, rawRealEstate, insurancePolicies] = await Promise.all([
         storage.getFamilyGroups(tenantId),
         storage.getFamilyGroupMembers(tenantId),
@@ -19321,6 +19333,7 @@ Respond with ONLY valid JSON:
         storage.getRealEstateProperties(undefined, tenantId),
         storage.getInsurancePolicies(undefined, tenantId),
       ]);
+      const allPortfolios = allPortfoliosRaw.filter(isCanonicalPortfolio);
       const [dfs, fiItems, privInv, peFs, promoterHoldings, iiflHoldings,
         stfHoldings, realEstate] = await Promise.all([
         overlayHoldingRead(req, tenantId, "debt_fund", rawDfs),
@@ -19336,7 +19349,7 @@ Respond with ONLY valid JSON:
       // Bank & Cash page. Converted legacy CASH rows are already excluded by
       // bankAccountSummaries; genuinely unconverted rows remain visible there
       // and here until reviewed.
-      const bankCashCurrencies = Array.from(new Set(
+      const bankCashCurrencies: string[] = Array.from(new Set<string>(
         bankCashRows
           .map((row: any) => String(row.currency || "INR").trim().toUpperCase())
           .filter((currency: string) => currency !== "INR"),
@@ -19352,6 +19365,32 @@ Respond with ONLY valid JSON:
         rows: cashHoldings,
         excludedCurrencies: excludedBankCashCurrencies,
       } = convertBankCashRowsToInr(bankCashRows, bankCashRates);
+      const familyCurrencies = [
+        ...allPortfolios, ...privInv, ...peFs, ...insurancePolicies, ...dfs,
+        ...realEstate, ...fiItems, ...promoterHoldings, ...iiflHoldings, ...stfHoldings,
+      ].map((row: any) => row.currency || "INR");
+      const familyFx = await resolveCanonicalInrRates(familyCurrencies, async (currency) =>
+        getClosingExchangeRate(currency, "INR"));
+      const familyCanonicalRows = buildCanonicalRowSlices({
+        privateInvestments: privInv,
+        privateEquity: peFs,
+        insurance: insurancePolicies,
+        debtFunds: dfs,
+        realEstate,
+        fixedIncome: fiItems,
+        promoter: promoterHoldings,
+        iifl: iiflHoldings,
+        bankCash: cashHoldings.map((row: any) => ({ ...row, currency: "INR" })),
+        shortTermFunds: stfHoldings,
+      }, familyFx.rates);
+      const familyCanonicalValue = new Map(
+        familyCanonicalRows.slices.map((slice) => [`${slice.sourceType}:${slice.sourceId}`, slice.valueInr]),
+      );
+      const rowValue = (type: string, row: any) =>
+        familyCanonicalValue.get(`${type}:${row.id}`) || 0;
+      if (familyCanonicalRows.excludedCurrencies.length) {
+        console.warn(`[family-summary] Excluded current-value rows with unavailable INR rates: ${familyCanonicalRows.excludedCurrencies.join(", ")}`);
+      }
 
       // entityId → entity name lookup
       const entityNameMap = new Map<string, string>();
@@ -19408,9 +19447,10 @@ Respond with ONLY valid JSON:
         nonConsolidatedGroups[0];
       const primaryGroupId = primaryGroup?.id ?? "";
 
-      // Portfolio types that carry per-holding entity assignments when the portfolio
-      // itself has no entity_id. Value is distributed across groups by holding entity.
-      const HOLDING_ENTITY_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
+      // Only listed-equity portfolios receive market quote overlays. Ownership
+      // allocation is independent: every snapshot-backed portfolio can carry
+      // holding-level entity tags and must respect them.
+      const LIVE_HOLDING_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
 
       const TYPE_LABEL: Record<string, string> = {
         DIRECT_EQUITY: "Direct Equity", MUTUAL_FUND: "Equity MF", PMS: "PMS",
@@ -19450,48 +19490,47 @@ Respond with ONLY valid JSON:
         ? await buildMfLiveNavOverlay()
         : null;
 
-      // ── Persisted quote overlay for DIRECT_EQUITY / FOREIGN_STOCKS ──
-      // Read every symbol from the end-of-day cache in one batch. This never
-      // contacts Yahoo during family-summary navigation.
+      // Build one corrected, current projection for *every* snapshot-backed
+      // portfolio before pricing or bucketing. This is deliberately the same
+      // selection/dedup/DBS path as Dashboard; never select one portfolio at a
+      // time (which made duplicate winner depend on storage iteration order).
       const familySecurityResolver = await loadSecurityQuoteResolver();
-      const familyHoldingGroups = new Map<string, any[]>();
-      for (const p of allPortfolios) {
-        if (!HOLDING_ENTITY_TYPES.has(p.type)) continue;
-        const entityPart = p.entityId || "";
-        const key = `${p.type}::${(p.name || "").trim().toUpperCase()}::${entityPart}`;
-        if (!familyHoldingGroups.has(key)) familyHoldingGroups.set(key, []);
-        familyHoldingGroups.get(key)!.push(p);
+      const familySnapshotEntries = await loadDashboardSnapshotEntries(allPortfolios.map((p) => p.id));
+      const allFamilyHoldings = Array.from(familySnapshotEntries.values()).flatMap((entries) =>
+        entries.flatMap((entry) => entry.holdings));
+      const correctedFamilyHoldings = await overlayHoldingRead(req, tenantId, "equity_holding", allFamilyHoldings);
+      for (const [portfolioId, entries] of familySnapshotEntries) {
+        familySnapshotEntries.set(portfolioId, applyCanonicalHoldingCorrections(entries, correctedFamilyHoldings));
       }
-      const familyHoldingSelections = new Map<string, {
-        portfolio: any;
-        latest: any;
-        holdings: any[];
-        partial?: boolean;
-      }>();
-      for (const portfoliosInScope of familyHoldingGroups.values()) {
+      const familyPortfolioGroups = new Map<string, any[]>();
+      for (const p of allPortfolios) {
+        const entityPart = p.type === "MUTUAL_FUND" ? "" : (p.entityId || "");
+        const key = `${p.type}::${(p.name || "").trim().toUpperCase()}::${entityPart}`;
+        if (!familyPortfolioGroups.has(key)) familyPortfolioGroups.set(key, []);
+        familyPortfolioGroups.get(key)!.push(p);
+      }
+      const familySelectedEntriesRaw: { portfolio: any; latest: any; holdings: any[]; partial?: boolean }[] = [];
+      for (const portfoliosInScope of familyPortfolioGroups.values()) {
         const representative = portfoliosInScope[0];
         const snapshotOwners = new Map<string, any>();
         const entries: { latest: any; holdings: any[] }[] = [];
         for (const p of portfoliosInScope) {
-          const snaps = await storage.getSnapshotsByPortfolio(p.id);
-          for (const latest of snaps) {
-            snapshotOwners.set(latest.id, p);
-            entries.push({
-              latest,
-              holdings: await storage.getHoldingsBySnapshot(latest.id),
-            });
+          for (const entry of familySnapshotEntries.get(p.id) ?? []) {
+            snapshotOwners.set(entry.latest.id, p);
+            entries.push(entry);
           }
         }
-        const selected = selectDashboardSnapshotForScope(representative, entries, null, false);
+        const selected = selectCanonicalSnapshot(representative, entries, null, false);
         if (!selected) continue;
         const sourcePortfolio = snapshotOwners.get(selected.latest.id) ?? representative;
-        familyHoldingSelections.set(sourcePortfolio.id, {
+        familySelectedEntriesRaw.push({
           portfolio: sourcePortfolio,
           ...selected,
         });
       }
+      const canonicalFamilySelections = projectCanonicalPortfolios(familySelectedEntriesRaw);
       const familyLiveSymbolSet = new Set<string>();
-      for (const selected of familyHoldingSelections.values()) {
+      for (const selected of canonicalFamilySelections) {
         const p = selected.portfolio;
         const hlds = selected.holdings;
         for (const h of hlds) {
@@ -19504,31 +19543,34 @@ Respond with ONLY valid JSON:
         ? await getLiveQuotes(Array.from(familyLiveSymbolSet))
         : {};
 
-      for (const p of allPortfolios) {
-        const selectedHoldingEntry = HOLDING_ENTITY_TYPES.has(p.type)
-          ? familyHoldingSelections.get(p.id)
-          : null;
-        if (HOLDING_ENTITY_TYPES.has(p.type) && !selectedHoldingEntry) continue;
-        let latest: any;
-        if (selectedHoldingEntry) {
-          latest = selectedHoldingEntry.latest;
-        } else {
-          const snaps = await storage.getSnapshotsByPortfolio(p.id);
-          if (!snaps.length) continue;
-          latest = snaps[0];
+      for (const selectedEntry of canonicalFamilySelections) {
+        const { portfolio: p, latest } = selectedEntry;
+        const selectedHoldingEntry = selectedEntry;
+        const selectedHoldings = selectedEntry.holdings;
+        const isPartialSelection = !!selectedEntry.partial;
+        let value = isPartialSelection
+          ? selectedHoldings.reduce((sum, holding) => sum + (holding.currentValue || 0), 0)
+          : (latest.totalValue ?? 0);
+        const portfolioCurrency = String(p.currency || "INR").trim().toUpperCase();
+        const portfolioFxRate = familyFx.rates.get(portfolioCurrency);
+        if (portfolioFxRate == null) {
+          console.warn(`[family-summary] Excluded portfolio ${p.id} with unavailable ${portfolioCurrency}/INR rate`);
+          continue;
         }
-        let value = latest.totalValue ?? 0;
         let valuationSource: PortfolioValuationSource | undefined;
         let priceDate: string | null = null;
         let valuationStale = false;
         // Snapshot base + persisted NAV delta; unmatched holdings keep statement values.
         let mfHoldings: any[] | null = null;
         if (p.type === "MUTUAL_FUND" && mfOverlay) {
-          mfHoldings = await storage.getHoldingsBySnapshot(latest.id);
+          mfHoldings = selectedHoldings;
           const navResult = computeMfLiveDelta(mfOverlay, mfHoldings, {
             mutateHoldings: true,
             portfolioCurrency: p.currency,
           });
+          // For a merged/partial selection the base must be the retained
+          // holdings only; otherwise a different owner's snapshot residual
+          // leaks into this family's current value.
           value += navResult.delta;
           valuationSource = classifyValuationSource(navResult.pricedLive, navResult.eligibleHoldings);
           if (valuationSource && valuationSource !== "statement") {
@@ -19540,22 +19582,15 @@ Respond with ONLY valid JSON:
         // may have quantity > 0 and the live overlay will compute a positive
         // value from them (matching Dashboard behavior). Non-live-priced types
         // with a zero snapshot have nothing to contribute, so skip them.
-        if (!value && !HOLDING_ENTITY_TYPES.has(p.type)) continue;
+        if (!value && !LIVE_HOLDING_TYPES.has(p.type)) continue;
 
         let targetGroupId: string | null = p.familyGroupId ?? null;
         if (!targetGroupId && p.entityId) {
           const entityName = entityNameMap.get(p.entityId)?.toLowerCase().trim() ?? "";
           if (entityName) targetGroupId = memberMap.get(entityName) ?? null;
         }
-        // For portfolio types that carry per-holding entity assignments (e.g. a shared
-        // Direct Equity snapshot where each row is tagged to a different family member),
-        // distribute value across groups using the holding-level entityId. This runs
-        // even when the portfolio itself is assigned to a group — the portfolio-level
-        // group then only acts as the fallback for rows without an entity tag.
-        // (Previously holding-level tags were ignored whenever the portfolio was
-        // assigned, which rolled every member's stocks into one branch.)
-        if (HOLDING_ENTITY_TYPES.has(p.type)) {
-          const hlds = selectedHoldingEntry?.holdings ?? [];
+        const hlds = selectedHoldingEntry?.holdings ?? [];
+        if (LIVE_HOLDING_TYPES.has(p.type)) {
           // ── Apply persisted quote overlay (same logic as Dashboard) ──
           // Unresolvable or currency-mismatched holdings keep statement values.
           if (hlds.length > 0) {
@@ -19584,107 +19619,115 @@ Respond with ONLY valid JSON:
             const liveSum = hlds.reduce((s, h) => s + (h.currentValue ?? 0), 0);
             if (liveSum > 0) value = liveSum;
           }
-          const anyTagged = hlds.some((h) => h.entityId);
-          if (hlds.length > 0 && (anyTagged || !targetGroupId)) {
-            const fallbackGid = (targetGroupId && groupData.has(targetGroupId)) ? targetGroupId : primaryGroupId;
-            // Cross-path dedup: if an identical portfolio was already counted via the
-            // assigned (single-group) path at the fallback group, skip; and mark this
-            // portfolio in that key shape so an assigned duplicate is skipped later.
-            const entityPartSlice = p.type === "MUTUAL_FUND" ? "" : (p.entityId || "");
-            const crossKey = `${fallbackGid}:${p.type}:${p.name.trim().toLowerCase()}:${entityPartSlice}`;
-            if (seenPortfolioKey.has(crossKey)) continue;
-            seenPortfolioKey.add(crossKey);
-            {
-              // Aggregate holding current values by resolved group id
-              const byGroup = new Map<string, { value: number; cost: number; holdings: typeof hlds }>();
-              for (const h of hlds) {
-                const eName = h.entityId ? (entityNameMap.get(h.entityId)?.toLowerCase().trim() ?? "") : "";
-                const mapped = eName ? memberMap.get(eName) : null;
-                const gId = (mapped && groupData.has(mapped)) ? mapped : fallbackGid;
-                if (!gId) continue;
-                if (!byGroup.has(gId)) byGroup.set(gId, { value: 0, cost: 0, holdings: [] });
-                const bucket = byGroup.get(gId)!;
-                bucket.value += h.currentValue ?? 0;
-                bucket.cost += h.purchaseValue ?? 0;
-                bucket.holdings.push(h);
-              }
-              // Value preservation: if the snapshot's stated total differs from the
-              // holdings sum (rounding, cash rows, unparsed lines), assign the
-              // residual to the fallback group so family totals match the snapshot.
-              const holdingsSum = hlds.reduce((s, h) => s + (h.currentValue ?? 0), 0);
-              const residual = value - holdingsSum;
-              if (Math.abs(residual) > 1 && fallbackGid && groupData.has(fallbackGid)) {
-                if (!byGroup.has(fallbackGid)) byGroup.set(fallbackGid, { value: 0, cost: 0, holdings: [] });
-                byGroup.get(fallbackGid)!.value += residual;
-              }
-              for (const [gId, chunk] of byGroup) {
-                if (!chunk.value) continue;
-                const gd = groupData.get(gId);
-                if (!gd) continue;
-                // Dedup only within the same ownership scope. A shared register
-                // and an entity-owned portfolio can have the same display name;
-                // treating them as one silently drops the entity portfolio.
-                const sliceKey = familyPortfolioSliceKey(gId, p);
-                if (seenPortfolioKey.has(sliceKey)) continue;
-                seenPortfolioKey.add(sliceKey);
+        }
+        // Family buckets are always INR. Convert the authoritative total and
+        // every owner slice once, after native-currency NAV/quote repricing.
+        value *= portfolioFxRate;
+        for (const h of hlds) {
+          h.currentValue = (h.currentValue ?? 0) * portfolioFxRate;
+          h.purchaseValue = (h.purchaseValue ?? 0) * portfolioFxRate;
+        }
+        // Any snapshot-backed portfolio can contain holdings owned by several
+        // family members. Allocate those rows by owner; only the residual uses
+        // the portfolio/group fallback.
+        const anyTagged = hlds.some((h) => h.entityId);
+        if (hlds.length > 0 && (anyTagged || !targetGroupId)) {
+          const fallbackGid = (targetGroupId && groupData.has(targetGroupId)) ? targetGroupId : primaryGroupId;
+          const entityPartSlice = p.type === "MUTUAL_FUND" ? "" : (p.entityId || "");
+          const crossKey = `${fallbackGid}:${p.type}:${p.name.trim().toLowerCase()}:${entityPartSlice}`;
+          if (seenPortfolioKey.has(crossKey)) continue;
+          seenPortfolioKey.add(crossKey);
 
-                gd.current += chunk.value;
-                const label = TYPE_LABEL[p.type] ?? p.type;
-                const existing = gd.assets.find((a) => a.type === p.type);
-                if (existing) existing.value += chunk.value;
-                else gd.assets.push({ type: p.type, label, value: chunk.value });
-
-                // IRR: weighted average from this slice's holdings, fallback to simple return
-                let portfolioIrr: number | null = weightedIrr(
-                  chunk.holdings.map((h) => ({ irr: h.irr, value: h.currentValue }))
-                );
-                if (portfolioIrr == null && chunk.cost > 0 && chunk.value > 0) {
-                  const ret = ((chunk.value - chunk.cost) / chunk.cost) * 100;
-                  portfolioIrr = Math.abs(ret) <= IRR_SANITY_CAP ? ret : null;
-                }
-                const sliceEntityName = chunk.holdings[0]?.entityId
-                  ? (entityNameMap.get(chunk.holdings[0].entityId) ?? null) : null;
-                gd.portfolios.push({
-                  id: p.id, name: p.name, type: p.type, typeLabel: label,
-                  currentValue: chunk.value, investedValue: chunk.cost, gain: chunk.value - chunk.cost,
-                  gainPct: chunk.cost > 0 ? ((chunk.value - chunk.cost) / chunk.cost) * 100 : 0,
-                  snapshotDate: latest.asOfDate ?? null,
-                  entityName: sliceEntityName,
-                  irr: portfolioIrr,
-                  valuationSource,
-                  priceDate,
-                  valuationStale,
-                });
-              }
-              continue; // fully handled — skip the paths below
-            }
+          const byGroup = new Map<string, { value: number; cost: number; holdings: typeof hlds }>();
+          for (const h of hlds) {
+            const eName = h.entityId ? (entityNameMap.get(h.entityId)?.toLowerCase().trim() ?? "") : "";
+            const mapped = eName ? memberMap.get(eName) : null;
+            const gId = (mapped && groupData.has(mapped)) ? mapped : fallbackGid;
+            if (!gId) continue;
+            if (!byGroup.has(gId)) byGroup.set(gId, { value: 0, cost: 0, holdings: [] });
+            const bucket = byGroup.get(gId)!;
+            bucket.value += h.currentValue ?? 0;
+            bucket.cost += h.purchaseValue ?? 0;
+            bucket.holdings.push(h);
           }
+          const holdingsSum = hlds.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+          const residual = value - holdingsSum;
+          if (Math.abs(residual) > 1 && fallbackGid && groupData.has(fallbackGid)) {
+            if (!byGroup.has(fallbackGid)) byGroup.set(fallbackGid, { value: 0, cost: 0, holdings: [] });
+            byGroup.get(fallbackGid)!.value += residual;
+          }
+          for (const [gId, chunk] of byGroup) {
+            if (!chunk.value) continue;
+            const gd = groupData.get(gId);
+            if (!gd) continue;
+            const sliceKey = familyPortfolioSliceKey(gId, p);
+            if (seenPortfolioKey.has(sliceKey)) continue;
+            seenPortfolioKey.add(sliceKey);
+
+            gd.current += chunk.value;
+            const label = canonicalPortfolioClass(p);
+            const assetType = p.type === "ALTERNATIVES"
+              ? `ALTERNATIVES::${String(p.category || "").trim() || "Uncategorized"}`
+              : p.type;
+            const existing = gd.assets.find((a) => a.type === assetType);
+            if (existing) existing.value += chunk.value;
+            else gd.assets.push({ type: assetType, label, value: chunk.value });
+
+            let portfolioIrr: number | null = weightedIrr(
+              chunk.holdings.map((h) => ({ irr: h.irr, value: h.currentValue })),
+            );
+            if (portfolioIrr == null && chunk.cost > 0 && chunk.value > 0) {
+              const ret = ((chunk.value - chunk.cost) / chunk.cost) * 100;
+              portfolioIrr = Math.abs(ret) <= IRR_SANITY_CAP ? ret : null;
+            }
+            const sliceEntityName = chunk.holdings[0]?.entityId
+              ? (entityNameMap.get(chunk.holdings[0].entityId) ?? null) : null;
+            gd.portfolios.push({
+              id: p.id, name: p.name, type: p.type, typeLabel: label,
+              currentValue: chunk.value, investedValue: chunk.cost, gain: chunk.value - chunk.cost,
+              gainPct: chunk.cost > 0 ? ((chunk.value - chunk.cost) / chunk.cost) * 100 : 0,
+              snapshotDate: latest.asOfDate ?? null,
+              entityName: sliceEntityName,
+              irr: portfolioIrr,
+              valuationSource,
+              priceDate,
+              valuationStale,
+            });
+          }
+          continue;
         }
 
         if (!targetGroupId) {
           unassignedPortfolios.push({
-            id: p.id, name: p.name, type: p.type, typeLabel: TYPE_LABEL[p.type] ?? p.type,
+            id: p.id, name: p.name, type: p.type, typeLabel: canonicalPortfolioClass(p),
             currentValue: value, snapshotDate: latest.asOfDate ?? null,
             entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
             valuationSource, priceDate, valuationStale,
           });
-          continue;
+          // Keep the diagnostic row, but do not exclude its value from the
+          // consolidated current-value aggregate. The primary group owns the
+          // residual/unassigned bucket, matching row-level family bucketing.
+          targetGroupId = primaryGroupId || null;
+          if (!targetGroupId) continue;
         }
 
-        const gd = groupData.get(targetGroupId);
+        let gd = groupData.get(targetGroupId);
         if (!gd) {
           // targetGroupId resolved to a group not in groupData (e.g. the consolidated
           // group, which is excluded from the per-group breakdown). Treat as unassigned
           // so it appears in the diagnostic banner and the gap is surfaced.
           const resolvedGroupName = groups.find((g) => g.id === targetGroupId)?.name ?? null;
           unassignedPortfolios.push({
-            id: p.id, name: p.name, type: p.type, typeLabel: TYPE_LABEL[p.type] ?? p.type,
+            id: p.id, name: p.name, type: p.type, typeLabel: canonicalPortfolioClass(p),
             currentValue: value, snapshotDate: latest.asOfDate ?? null,
             entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
             note: resolvedGroupName ? `linked to "${resolvedGroupName}" (consolidated — not a member group)` : `linked to unknown group ${targetGroupId}`,
             valuationSource, priceDate, valuationStale,
           });
-          continue;
+          targetGroupId = primaryGroupId || null;
+          if (!targetGroupId) continue;
+          gd = groupData.get(targetGroupId);
+          if (!gd) continue;
         }
 
         // Skip exact duplicates: same group + type + name + entity.
@@ -19700,7 +19743,7 @@ Respond with ONLY valid JSON:
         // the Family Summary mirrors the Wealth Register report structure.
         // Portfolios without a category fall under "Alternatives (uncategorized)".
         let assetType = p.type;
-        let label = TYPE_LABEL[p.type] ?? p.type;
+        let label = canonicalPortfolioClass(p);
         if (p.type === "ALTERNATIVES") {
           const cat = ((p as any).category || "").trim();
           assetType = `ALTERNATIVES::${cat || "Uncategorized"}`;
@@ -19727,7 +19770,7 @@ Respond with ONLY valid JSON:
         //    it gives multi-year cumulative P&L which looks like a massively inflated
         //    annual return (e.g. 42% total over 3 yrs != 42% p.a.).
         if (portfolioIrr == null && SNAPSHOT_IRR_TYPES.has(p.type)) {
-          const hlds = mfHoldings ?? await storage.getHoldingsBySnapshot(latest.id);
+          const hlds = mfHoldings ?? selectedHoldings;
           const holdingIrr = weightedIrr(hlds.map((h) => ({ irr: h.irr, value: h.currentValue })));
           if (holdingIrr != null) {
             portfolioIrr = holdingIrr;
@@ -19796,7 +19839,7 @@ Respond with ONLY valid JSON:
       // Bucket private investments per group
       const piByGroup = new Map<string, number>();
       for (const pi of privInv) {
-        const val = pi.currentValuation ?? 0;
+        const val = rowValue("PRIVATE_INVESTMENT", pi);
         if (!val) continue;
         const gid = resolveGroupForEntity(pi.entityId, ashokFallbackId);
         if (!gid) continue;
@@ -19808,14 +19851,14 @@ Respond with ONLY valid JSON:
         gd.current += total;
         const ex = gd.assets.find((a) => a.type === "PRIVATE_INVESTMENT");
         if (ex) ex.value += total; else gd.assets.push({ type: "PRIVATE_INVESTMENT", label: "Private Investments", value: total });
-        const piIrr = weightedIrr(privInv.filter((pi) => resolveGroupForEntity(pi.entityId, ashokFallbackId) === gid).map((pi) => ({ irr: pi.irr, value: pi.currentValuation })));
+        const piIrr = weightedIrr(privInv.filter((pi) => resolveGroupForEntity(pi.entityId, ashokFallbackId) === gid).map((pi) => ({ irr: pi.irr, value: rowValue("PRIVATE_INVESTMENT", pi) })));
         gd.portfolios.push({ id: `synthetic-priv-inv-${gid}`, name: "Private Investments", type: "PRIVATE_INVESTMENT", typeLabel: "Private Investments", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: piIrr });
       }
 
       // Bucket PE funds per group (by entityId of the fund LP)
       const peByGroup = new Map<string, number>();
       for (const pef of peFs) {
-        const val = pef.nav ?? 0;
+        const val = rowValue("PRIVATE_EQUITY", pef);
         if (!val) continue;
         const gid = resolveGroupForEntity(pef.entityId, ashokFallbackId);
         if (!gid) continue;
@@ -19827,7 +19870,7 @@ Respond with ONLY valid JSON:
         gd.current += total;
         const ex = gd.assets.find((a) => a.type === "PRIVATE_EQUITY");
         if (ex) ex.value += total; else gd.assets.push({ type: "PRIVATE_EQUITY", label: "Private Equity", value: total });
-        const peIrr = weightedIrr(peFs.filter((pef) => resolveGroupForEntity(pef.entityId, ashokFallbackId) === gid).map((pef) => ({ irr: pef.irr, value: pef.nav })));
+        const peIrr = weightedIrr(peFs.filter((pef) => resolveGroupForEntity(pef.entityId, ashokFallbackId) === gid).map((pef) => ({ irr: pef.irr, value: rowValue("PRIVATE_EQUITY", pef) })));
         gd.portfolios.push({ id: `synthetic-pe-${gid}`, name: "Private Equity Funds", type: "PRIVATE_EQUITY", typeLabel: "Private Equity", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: peIrr });
       }
 
@@ -19869,7 +19912,7 @@ Respond with ONLY valid JSON:
         const resolveGroupForName = makeResolveGroupForName(memberMap, groupData, ashokFallbackId);
 
         // Debt funds — entityId FK
-        distribute(dfs, (d) => resolveGroupForEntity(d.entityId, ashokFallbackId), (d) => d.currentValue ?? 0,
+        distribute(dfs, (d) => resolveGroupForEntity(d.entityId, ashokFallbackId), (d) => rowValue("DEBT_FUND", d),
           "DEBT_FUND_DIRECT", "Debt Funds", "Debt Funds",
           (rows) => weightedIrr(rows.map((d) => {
             // 1. YTM — forward-looking annualized yield (best metric)
@@ -19891,7 +19934,7 @@ Respond with ONLY valid JSON:
           })));
 
         // Fixed income — entityId FK
-        distribute(fiItems, (f: any) => resolveGroupForEntity(f.entityId, ashokFallbackId), (f: any) => f.currentValue ?? 0,
+        distribute(fiItems, (f: any) => resolveGroupForEntity(f.entityId, ashokFallbackId), (f: any) => rowValue("FIXED_INCOME", f),
           "FIXED_INCOME_DIRECT", "Fixed Income", "Fixed Income",
           (rows) => weightedIrr(rows.map((f: any) => {
             const cv = f.currentValue ?? 0;
@@ -19934,21 +19977,21 @@ Respond with ONLY valid JSON:
           const simpleReturn = ((currentValue - purchaseValue) / purchaseValue) * 100;
           return { irr: Math.abs(simpleReturn) <= IRR_SANITY_CAP ? simpleReturn : null, value: currentValue };
         }));
-        distribute(promoterHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
+        distribute(promoterHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => rowValue("PROMOTER", h),
           "PROMOTER", "Promoter Investments", "Promoter Investments", lineIrr);
-        distribute(iiflHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
+        distribute(iiflHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => rowValue("IIFL", h),
           "IIFL", "IIFL", "IIFL", lineIrr);
         distribute(cashHoldings, (h: any) => h.entityId
           ? resolveGroupForEntity(h.entityId, ashokFallbackId)
-          : resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
-          "BANK_CASH", "Bank & Cash", "Bank & Cash", () => 0);
-        distribute(stfHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
+          : resolveGroupForName(h.entityName), (h: any) => rowValue("CASH", h),
+          "BANK_CASH", "Bank Cash", "Bank Cash", () => 0);
+        distribute(stfHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => rowValue("STF", h),
           "SHORT_TERM_FUNDS", "Short Term Funds", "Short Term Funds", lineIrr);
 
         distribute(
-          insurancePolicies.filter((policy) => !policy.archivedAt && resolvedInsurancePurpose(policy) === "INVESTMENT"),
+          insurancePolicies.filter((policy) => familyCanonicalValue.has(`INSURANCE_INVESTMENT:${policy.id}`)),
           (policy) => resolveGroupForEntity(policy.entityId, ashokFallbackId),
-          insuranceInvestmentValue,
+          (policy) => rowValue("INSURANCE_INVESTMENT", policy),
           "INSURANCE_INVESTMENT",
           "Insurance Investments",
           "Insurance Investments",
@@ -19956,7 +19999,7 @@ Respond with ONLY valid JSON:
         );
 
         // Real estate — entityId FK
-        distribute(realEstate, (p: any) => resolveGroupForEntity(p.entityId, ashokFallbackId), (p: any) => p.currentValue ?? 0,
+        distribute(realEstate, (p: any) => resolveGroupForEntity(p.entityId, ashokFallbackId), (p: any) => rowValue("REAL_ESTATE", p),
           "REAL_ESTATE", "Real Estate", "Real Estate",
           (rows) => weightedIrr(rows.map((prop: any) => {
             const cost = prop.purchasePrice;
