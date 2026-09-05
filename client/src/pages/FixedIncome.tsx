@@ -320,6 +320,7 @@ export default function FixedIncome() {
       gainValue,
       gainPct: gainPctVal,
       currency: "INR",
+      manualCashFlowTarget: { assetClass: "FIXED_INCOME", id: h.id, name: h.instrumentName, currency: "INR" },
       isin: (h as any).isin ?? null,
       extraFields: {
         Type: typeLabel,

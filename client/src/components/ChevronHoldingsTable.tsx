@@ -16,6 +16,8 @@ import {
   AssetPerformanceComparisonCard,
   type AssetPerformanceComparison,
 } from "@/components/AssetPerformanceComparison";
+import { ManualCashFlowDialog, type ManualCashFlowTarget } from "@/components/ManualCashFlowDialog";
+import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -73,6 +75,8 @@ export interface ChevronRow {
   performance?: AssetPerformanceComparison;
   /** Optional lazy endpoint returning AssetPerformanceComparison-compatible fields. */
   performanceEndpoint?: string;
+  /** Manual-ledger record that can receive an atomic batch of dated cash flows. */
+  manualCashFlowTarget?: ManualCashFlowTarget;
 }
 
 function fmtMoney(val: number, cur?: string | null) {
@@ -124,10 +128,12 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
     queryFn: async () => (await apiRequest("GET", "/api/trade-transactions")).json(),
     enabled: !!row,
   });
+  const performanceEndpoint = row?.performanceEndpoint
+    || (row?.manualCashFlowTarget ? manualCashFlowEndpoint(row.manualCashFlowTarget, "performance") : undefined);
   const { data: remotePerformance, isLoading: performanceLoading } = useQuery<AssetPerformanceComparison>({
-    queryKey: ["asset-performance", row?.performanceEndpoint],
-    queryFn: async () => (await apiRequest("GET", row!.performanceEndpoint!)).json(),
-    enabled: !!row?.performanceEndpoint,
+    queryKey: ["asset-performance", performanceEndpoint],
+    queryFn: async () => (await apiRequest("GET", performanceEndpoint!)).json(),
+    enabled: !!performanceEndpoint,
   });
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   // Exact normalized-name match only (no substring matching — holdings often
@@ -232,6 +238,14 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             isLoading={performanceLoading}
           />
         </div>
+        {row.manualCashFlowTarget && (
+          <div className="flex justify-end">
+            <ManualCashFlowDialog
+              target={row.manualCashFlowTarget}
+              trigger={<Button variant="outline" size="sm" data-testid="button-detail-record-cash-flows">Record cash flows</Button>}
+            />
+          </div>
+        )}
         <div className="mt-2">
           <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">Transactions recorded in this app</div>
           {tradesLoading ? (

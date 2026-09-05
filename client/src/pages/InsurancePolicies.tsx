@@ -37,6 +37,8 @@ import {
   type InsurancePurpose,
 } from "@shared/insurance-policy";
 import { AssetPerformanceComparisonCard } from "@/components/AssetPerformanceComparison";
+import { ManualCashFlowDialog, type ManualCashFlowTarget } from "@/components/ManualCashFlowDialog";
+import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
 
 const CATEGORY_LABELS: Record<InsuranceCategory, string> = {
   CARS: "Cars",
@@ -499,7 +501,7 @@ function PolicyTableRow(props: PolicyDisplayProps) {
       <td className="whitespace-nowrap px-4 py-4 text-right font-medium" data-private>{fmtINR(policyPremium(policy))}</td>
       <td className="whitespace-nowrap px-4 py-4 text-right font-semibold" data-private>{fmtINR(policyCover(policy))}</td>
       {showInvestmentValue && <td className="whitespace-nowrap px-4 py-4 text-right font-semibold text-blue-700 dark:text-blue-300" data-private>{fmtINR(insuranceInvestmentValue(policy))}</td>}
-      {showInvestmentValue && <td className="px-4 py-4"><InsurancePerformanceDialog policy={policy} /></td>}
+      {showInvestmentValue && <td className="px-4 py-4"><InsurancePerformanceDialog policy={policy} readOnly={readOnly} /></td>}
       <td className="px-4 py-4"><PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged, readOnly }} /></td>
       <td className="px-4 py-4">
         {!readOnly && <div className="flex justify-end gap-1">
@@ -553,26 +555,44 @@ function PolicyCard(props: PolicyDisplayProps) {
         <div data-private><p className="text-xs text-muted-foreground">Sum insured</p><p className="font-semibold">{fmtINR(policyCover(policy))}</p></div>
         {showInvestmentValue && <div className="text-right" data-private><p className="text-xs text-muted-foreground">Current fund / surrender value</p><p className="font-semibold text-blue-700 dark:text-blue-300">{fmtINR(insuranceInvestmentValue(policy))}</p></div>}
       </div>
-      {showInvestmentValue && <InsurancePerformanceDialog policy={policy} />}
+      {showInvestmentValue && <InsurancePerformanceDialog policy={policy} readOnly={readOnly} />}
       <PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged, readOnly }} />
     </div>
   );
 }
 
-function InsurancePerformanceDialog({ policy }: { policy: RegisterPolicy }) {
+function InsurancePerformanceDialog({ policy, readOnly = false }: { policy: RegisterPolicy; readOnly?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const target: ManualCashFlowTarget = {
+    assetClass: "INSURANCE_INVESTMENT",
+    id: policy.id,
+    name: policy.policyName,
+    currency: (policy as any).currency || "INR",
+  };
+  const endpoint = manualCashFlowEndpoint(target, "performance");
+  const { data: performance, isLoading } = useQuery<any>({
+    queryKey: ["asset-performance", endpoint],
+    queryFn: async () => {
+      const response = await fetch(endpoint, { credentials: "include" });
+      if (!response.ok) throw new Error("Unable to load policy performance");
+      return response.json();
+    },
+    enabled: open,
+  });
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm" className="h-8 text-xs" data-testid={`button-insurance-performance-${policy.id}`}>
           XIRR check
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{policy.policyName} — Performance</DialogTitle>
         </DialogHeader>
         <AssetPerformanceComparisonCard
-          performance={{
+          isLoading={isLoading}
+          performance={performance || {
             reportedXirr: null,
             calculatedXirr: null,
             asOfDate: policyEndDate(policy),
@@ -580,6 +600,7 @@ function InsurancePerformanceDialog({ policy }: { policy: RegisterPolicy }) {
             unavailableReason: "Premium totals and the latest fund or surrender value are not a complete dated investment ledger. Record every premium, withdrawal, distribution, charge, and terminal valuation before calculating XIRR.",
           }}
         />
+        {!readOnly && <div className="flex justify-end"><ManualCashFlowDialog target={target} /></div>}
       </DialogContent>
     </Dialog>
   );

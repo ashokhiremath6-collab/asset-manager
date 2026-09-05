@@ -1262,6 +1262,57 @@ export const insertPropertyCapitalImprovementSchema = createInsertSchema(propert
 export type PropertyCapitalImprovement = typeof propertyCapitalImprovements.$inferSelect;
 export type InsertPropertyCapitalImprovement = z.infer<typeof insertPropertyCapitalImprovementSchema>;
 
+// Append-only, manually staged ledger for asset classes that do not have an
+// authoritative transaction ledger of their own.
+export const manualAssetCashFlows = pgTable("manual_asset_cash_flows", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  assetClass: text("asset_class").notNull(),
+  assetId: varchar("asset_id").notNull(),
+  entityId: varchar("entity_id").references(() => entities.id, { onDelete: "restrict" }),
+  currency: text("currency").notNull(),
+  date: text("date").notNull(),
+  amount: numeric("amount", { precision: 15, scale: 2 }).notNull(),
+  type: text("type").notNull(),
+  grossAmount: numeric("gross_amount", { precision: 15, scale: 2 }),
+  withholdingTax: numeric("withholding_tax", { precision: 15, scale: 2 }),
+  description: text("description"),
+  evidenceReference: text("evidence_reference"),
+  sourceType: text("source_type").notNull().default("MANUAL"),
+  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
+  supersedesId: varchar("supersedes_id"),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_manual_asset_flows_boundary").on(t.tenantId, t.assetClass, t.assetId, t.currency, t.date),
+  index("idx_manual_asset_flows_entity").on(t.tenantId, t.entityId, t.date),
+  uniqueIndex("uq_manual_asset_flows_supersedes").on(t.supersedesId),
+  check("manual_asset_flows_class_check", sql`${t.assetClass} IN ('DEBT_FUND','FIXED_INCOME','REAL_ESTATE','INSURANCE_INVESTMENT','PRIVATE_EQUITY','PRIVATE_INVESTMENT')`),
+  check("manual_asset_flows_date_check", sql`${t.date} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
+  check("manual_asset_flows_amount_check", sql`${t.amount} > 0`),
+  check("manual_asset_flows_gross_check", sql`${t.grossAmount} IS NULL OR ${t.grossAmount} > 0`),
+  check("manual_asset_flows_tax_check", sql`${t.withholdingTax} IS NULL OR ${t.withholdingTax} >= 0`),
+  check("manual_asset_flows_income_net_check", sql`(
+    ${t.type} IN ('INTEREST','DIVIDEND')
+    AND ${t.grossAmount} IS NOT NULL
+    AND ${t.withholdingTax} IS NOT NULL
+    AND ${t.withholdingTax} < ${t.grossAmount}
+    AND ${t.amount} = ${t.grossAmount} - ${t.withholdingTax}
+  ) OR (
+    ${t.type} NOT IN ('INTEREST','DIVIDEND')
+    AND ${t.grossAmount} IS NULL
+    AND ${t.withholdingTax} IS NULL
+  )`),
+  check("manual_asset_flows_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("manual_asset_flows_source_check", sql`${t.sourceType} IN ('MANUAL','STATEMENT','IMPORT')`),
+  check("manual_asset_flows_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
+  check("manual_asset_flows_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
+  check("manual_asset_flows_type_check", sql`${t.type} IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT','INVESTMENT','DISTRIBUTION','INTEREST','DIVIDEND','PRINCIPAL_REPAYMENT')`),
+]);
+export const insertManualAssetCashFlowSchema = createInsertSchema(manualAssetCashFlows).omit({ id: true, createdAt: true });
+export type ManualAssetCashFlow = typeof manualAssetCashFlows.$inferSelect;
+export type InsertManualAssetCashFlow = z.infer<typeof insertManualAssetCashFlowSchema>;
+
 export const assetValuationObservations = pgTable("asset_valuation_observations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),

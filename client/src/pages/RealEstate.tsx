@@ -109,6 +109,7 @@ export default function RealEstate() {
       gainValue,
       gainPct: gainPctVal,
       currency: "INR",
+      manualCashFlowTarget: { assetClass: "REAL_ESTATE", id: p.id, name: p.propertyName, currency: "INR" },
       performance: {
         reportedXirr: null,
         calculatedXirr: null,

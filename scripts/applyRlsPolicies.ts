@@ -653,7 +653,7 @@ async function apply() {
     await client.query(`ALTER TABLE pms_cash_flows FORCE ROW LEVEL SECURITY`);
     console.log("[rls] pms_cash_flows: legacy rows backfilled; 4 policies applied, RLS enabled and forced");
 
-    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations", "manual_asset_cash_flows"]) {
       await client.query(`DROP POLICY IF EXISTS ${table}_select_policy ON ${table}`);
       await client.query(`DROP POLICY IF EXISTS ${table}_insert_policy ON ${table}`);
       await client.query(`
@@ -670,6 +670,7 @@ async function apply() {
       await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
       await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
     }
+    console.log("[rls] retained append-only evidence tables: SELECT+INSERT policies applied, RLS enabled and forced");
 
     await client.query(`DROP POLICY IF EXISTS instrument_identity_resolutions_select_policy ON instrument_identity_resolutions`);
     await client.query(`DROP POLICY IF EXISTS instrument_identity_resolutions_insert_policy ON instrument_identity_resolutions`);

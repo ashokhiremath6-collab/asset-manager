@@ -861,6 +861,7 @@ export default function PrivateInvestments() {
                   gainValue: gv,
                   gainPct: gp,
                   currency: inv.currency || "INR",
+                  manualCashFlowTarget: { assetClass: "PRIVATE_INVESTMENT", id: inv.id, name: inv.companyName, currency: inv.currency || "INR" },
                   entityName: inv.entityId ? entityMap[inv.entityId] || null : null,
                   detailActions: [],
                 };

@@ -21,6 +21,14 @@ import {
   equityHoldings,
   tradeTransactions,
   dbsStatementDocuments,
+  manualAssetCashFlows,
+  assetValuationObservations,
+  debtFunds,
+  fixedIncomeHoldings,
+  realEstateProperties,
+  insurancePolicies,
+  privateEquityFunds,
+  privateInvestments,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -29,6 +37,7 @@ import multer from "multer";
 import passport from "passport";
 import { storage } from "./storage";
 import { db, pool } from "./db";
+import { isManualLedgerSource, selectLatestActiveManualValuation, strictManualLedgerIsoDate, toManualLedgerCents } from "./manual-asset-ledger";
 import { hashPassword } from "./auth";
 import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
@@ -2222,10 +2231,346 @@ export async function registerRoutes(
     return (req.user as any)?.id || "";
   }
 
+  const MANUAL_LEDGER_ASSET_CLASSES = new Set([
+    "DEBT_FUND",
+    "FIXED_INCOME",
+    "REAL_ESTATE",
+    "INSURANCE_INVESTMENT",
+    "PRIVATE_EQUITY",
+    "PRIVATE_INVESTMENT",
+  ]);
+  const MANUAL_LEDGER_FLOW_TYPES = new Set([
+    "CONTRIBUTION",
+    "WITHDRAWAL",
+    "CAPITAL_DISTRIBUTION",
+    "TAX_PAYMENT",
+    "INVESTMENT",
+    "DISTRIBUTION",
+    "INTEREST",
+    "DIVIDEND",
+    "PRINCIPAL_REPAYMENT",
+  ]);
+
+  async function resolveManualLedgerAsset(
+    tx: any,
+    tenantId: string,
+    assetClass: string,
+    assetId: string,
+  ): Promise<{ entityId: string | null; name: string; currency: string; reportedXirrPct: number | null } | null> {
+    let table: any;
+    let nameKey: string;
+    switch (assetClass) {
+      case "DEBT_FUND": table = debtFunds; nameKey = "fundName"; break;
+      case "FIXED_INCOME": table = fixedIncomeHoldings; nameKey = "instrumentName"; break;
+      case "REAL_ESTATE": table = realEstateProperties; nameKey = "propertyName"; break;
+      case "INSURANCE_INVESTMENT": table = insurancePolicies; nameKey = "policyName"; break;
+      case "PRIVATE_EQUITY": table = privateEquityFunds; nameKey = "fundName"; break;
+      case "PRIVATE_INVESTMENT": table = privateInvestments; nameKey = "companyName"; break;
+      default: return null;
+    }
+    const [row] = await tx.select().from(table)
+      .where(and(eq(table.id, assetId), eq(table.tenantId, tenantId)))
+      .limit(1);
+    if (!row) return null;
+    if (assetClass === "INSURANCE_INVESTMENT" && String(row.purpose || "").trim().toUpperCase() !== "INVESTMENT") {
+      return null;
+    }
+    const rawCurrency = assetClass === "PRIVATE_EQUITY" || assetClass === "PRIVATE_INVESTMENT"
+      ? row.currency
+      : "INR";
+    const currency = String(rawCurrency || "INR").trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      throw new Error("The asset has no valid authoritative currency");
+    }
+    const reported = assetClass === "PRIVATE_EQUITY" || assetClass === "PRIVATE_INVESTMENT"
+      ? Number(row.irr)
+      : NaN;
+    return {
+      entityId: row.entityId || null,
+      name: String(row[nameKey] || "").trim(),
+      currency,
+      reportedXirrPct: Number.isFinite(reported) ? reported : null,
+    };
+  }
+
   async function getVisibleUserIds(req: Request): Promise<string[]> {
     const userId = getUserId(req);
     return storage.getVisibleUserIds(userId);
   }
+
+  const manualLedgerEntrySchema = sifZ.object({
+    kind: sifZ.enum(["FLOW", "VALUATION"]),
+    date: sifZ.string(),
+    amount: sifZ.number().finite(),
+    type: sifZ.string().optional(),
+    grossAmount: sifZ.number().finite().nullable().optional(),
+    withholdingTax: sifZ.number().finite().nullable().optional(),
+    description: sifZ.string().max(2000).nullable().optional(),
+    evidenceReference: sifZ.string().max(1000).nullable().optional(),
+    source: sifZ.string().optional(),
+    sourceType: sifZ.string().optional(),
+    entryKind: sifZ.enum(["ORIGINAL", "CORRECTION", "REVERSAL"]).default("ORIGINAL"),
+    supersedesId: sifZ.string().min(1).nullable().optional(),
+  }).strict();
+  const manualLedgerBatchSchema = sifZ.object({
+    entries: sifZ.array(manualLedgerEntrySchema).min(1).max(500),
+  }).strict();
+
+  app.get("/api/manual-assets/:assetClass/:id/cash-flows", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) return res.status(401).json({ message: "Not authenticated" });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const assetClass = param(req, "assetClass").toUpperCase();
+    if (!MANUAL_LEDGER_ASSET_CLASSES.has(assetClass)) {
+      return res.status(404).json({ message: "Manual cash flows are not supported for this asset class" });
+    }
+    const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      const asset = await resolveManualLedgerAsset(tx, tenantId, assetClass, param(req, "id"));
+      if (!asset) return null;
+      const boundary = and(
+        eq(manualAssetCashFlows.tenantId, tenantId),
+        eq(manualAssetCashFlows.assetClass, assetClass),
+        eq(manualAssetCashFlows.assetId, param(req, "id")),
+        eq(manualAssetCashFlows.currency, asset.currency),
+        eq(manualAssetCashFlows.sourceType, "MANUAL"),
+      );
+      const [flows, valuations] = await Promise.all([
+        tx.select().from(manualAssetCashFlows).where(boundary)
+          .orderBy(manualAssetCashFlows.date, manualAssetCashFlows.createdAt),
+        tx.select().from(assetValuationObservations).where(and(
+          eq(assetValuationObservations.tenantId, tenantId),
+          eq(assetValuationObservations.assetClass, assetClass),
+          eq(assetValuationObservations.assetId, param(req, "id")),
+          eq(assetValuationObservations.currency, asset.currency),
+          eq(assetValuationObservations.sourceType, "MANUAL"),
+        )),
+      ]);
+      const history = [
+        ...flows.map((entry: any) => ({ ...entry, kind: "FLOW" as const })),
+        ...valuations.map((entry: any) => ({ ...entry, date: entry.valuationDate, kind: "VALUATION" as const })),
+      ].sort((a, b) => {
+        const aDate = strictManualLedgerIsoDate(a.date);
+        const bDate = strictManualLedgerIsoDate(b.date);
+        const byDate = (aDate ? new Date(`${aDate}T00:00:00.000Z`).getTime() : 0)
+          - (bDate ? new Date(`${bDate}T00:00:00.000Z`).getTime() : 0);
+        return byDate || new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime();
+      });
+      return { assetClass, assetId: param(req, "id"), assetName: asset.name, currency: asset.currency, flows, history };
+    });
+    if (!result) return res.status(404).json({ message: "Asset not found" });
+    res.json(result);
+  });
+
+  app.post("/api/manual-assets/:assetClass/:id/cash-flows/batch", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) return res.status(401).json({ message: "Not authenticated" });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const assetClass = param(req, "assetClass").toUpperCase();
+    if (!MANUAL_LEDGER_ASSET_CLASSES.has(assetClass)) {
+      return res.status(404).json({ message: "Manual cash flows are not supported for this asset class" });
+    }
+    const parsed = manualLedgerBatchSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid entries" });
+    for (const entry of parsed.data.entries) {
+      if (!strictManualLedgerIsoDate(entry.date)) return res.status(400).json({ message: "Every entry date must be a real ISO calendar date" });
+      const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      if (entry.date > todayIsoIst) {
+        return res.status(400).json({ message: "Entry date cannot be in the future" });
+      }
+      if (entry.amount < 0 || (entry.kind === "FLOW" && entry.amount === 0)) {
+        return res.status(400).json({ message: "Flow amounts must be positive and valuation amounts must be non-negative" });
+      }
+      if (toManualLedgerCents(entry.amount) == null) {
+        return res.status(400).json({ message: "Amounts must use no more than two decimal places" });
+      }
+      if (!isManualLedgerSource(entry.source, entry.sourceType)) {
+        return res.status(400).json({ message: "This endpoint accepts MANUAL source entries only" });
+      }
+      const hasParent = !!entry.supersedesId;
+      if ((entry.entryKind === "ORIGINAL" && hasParent) || (entry.entryKind !== "ORIGINAL" && !hasParent)) {
+        return res.status(400).json({ message: "Corrections and reversals must identify the entry they supersede" });
+      }
+      if (entry.kind === "FLOW") {
+        if (!entry.type || !MANUAL_LEDGER_FLOW_TYPES.has(entry.type)) {
+          return res.status(400).json({ message: "A supported cash-flow type is required for every FLOW entry" });
+        }
+        const isIncome = entry.type === "INTEREST" || entry.type === "DIVIDEND";
+        if (!isIncome && (entry.grossAmount != null || entry.withholdingTax != null)) {
+          return res.status(400).json({ message: "grossAmount and withholdingTax are only allowed for INTEREST or DIVIDEND" });
+        }
+        if (isIncome) {
+          if (entry.grossAmount != null && toManualLedgerCents(entry.grossAmount) == null) {
+            return res.status(400).json({ message: "grossAmount must use no more than two decimal places" });
+          }
+          if (entry.withholdingTax != null && toManualLedgerCents(entry.withholdingTax) == null) {
+            return res.status(400).json({ message: "withholdingTax must use no more than two decimal places" });
+          }
+          if (entry.withholdingTax != null && entry.grossAmount == null) {
+            return res.status(400).json({ message: "withholdingTax requires grossAmount" });
+          }
+          const grossCents = toManualLedgerCents(entry.grossAmount ?? entry.amount)!;
+          const taxCents = toManualLedgerCents(entry.withholdingTax ?? 0)!;
+          const amountCents = toManualLedgerCents(entry.amount)!;
+          if (taxCents >= grossCents) {
+            return res.status(400).json({ message: "withholdingTax must be less than grossAmount" });
+          }
+          if (amountCents !== grossCents - taxCents) {
+            return res.status(400).json({ message: "amount must equal grossAmount minus withholdingTax" });
+          }
+        }
+      } else if (
+        entry.type
+        || entry.grossAmount != null
+        || entry.withholdingTax != null
+        || entry.description != null
+      ) {
+        return res.status(400).json({ message: "VALUATION entries cannot contain cash-flow-only fields" });
+      }
+    }
+
+    try {
+      const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const assetId = param(req, "id");
+        const asset = await resolveManualLedgerAsset(tx, tenantId, assetClass, assetId);
+        if (!asset) return null;
+        const saved: Array<{ kind: "FLOW" | "VALUATION"; entry: any }> = [];
+        for (const entry of parsed.data.entries) {
+          if (entry.kind === "FLOW") {
+            if (entry.supersedesId) {
+              const [parent] = await tx.select({ id: manualAssetCashFlows.id }).from(manualAssetCashFlows)
+                .where(and(
+                  eq(manualAssetCashFlows.id, entry.supersedesId),
+                  eq(manualAssetCashFlows.tenantId, tenantId),
+                  eq(manualAssetCashFlows.assetClass, assetClass),
+                  eq(manualAssetCashFlows.assetId, assetId),
+                  eq(manualAssetCashFlows.currency, asset.currency),
+                  eq(manualAssetCashFlows.sourceType, "MANUAL"),
+                )).limit(1);
+              if (!parent) throw new Error("The superseded cash flow is not in this asset ledger");
+            }
+            const income = entry.type === "INTEREST" || entry.type === "DIVIDEND";
+            const grossCents = income ? toManualLedgerCents(entry.grossAmount ?? entry.amount)! : null;
+            const taxCents = income ? toManualLedgerCents(entry.withholdingTax ?? 0)! : null;
+            const netAmount = income ? (grossCents! - taxCents!) / 100 : entry.amount;
+            const [created] = await tx.insert(manualAssetCashFlows).values({
+              tenantId,
+              assetClass,
+              assetId,
+              entityId: asset.entityId,
+              currency: asset.currency,
+              date: entry.date,
+              amount: String(netAmount),
+              type: entry.type!,
+              grossAmount: income
+                ? String(grossCents! / 100)
+                : null,
+              withholdingTax: income
+                ? String(taxCents! / 100)
+                : null,
+              description: entry.description || null,
+              evidenceReference: entry.evidenceReference || null,
+              sourceType: "MANUAL",
+              entryKind: entry.entryKind,
+              supersedesId: entry.supersedesId || null,
+              actorUserId: getUserId(req),
+            }).returning();
+            saved.push({ kind: "FLOW", entry: created });
+          } else {
+            if (entry.supersedesId) {
+              const [parent] = await tx.select({ id: assetValuationObservations.id }).from(assetValuationObservations)
+                .where(and(
+                  eq(assetValuationObservations.id, entry.supersedesId),
+                  eq(assetValuationObservations.tenantId, tenantId),
+                  eq(assetValuationObservations.assetClass, assetClass),
+                  eq(assetValuationObservations.assetId, assetId),
+                  eq(assetValuationObservations.currency, asset.currency),
+                  eq(assetValuationObservations.sourceType, "MANUAL"),
+                )).limit(1);
+              if (!parent) throw new Error("The superseded valuation is not for this asset");
+            }
+            const [created] = await tx.insert(assetValuationObservations).values({
+              tenantId,
+              entityId: asset.entityId,
+              assetClass,
+              assetId,
+              assetName: asset.name,
+              valuationDate: entry.date,
+              amount: String(entry.amount),
+              externalInflows: "0",
+              externalOutflows: "0",
+              currency: asset.currency,
+              sourceType: "MANUAL",
+              evidenceReference: entry.evidenceReference || null,
+              entryKind: entry.entryKind,
+              supersedesId: entry.supersedesId || null,
+              actorUserId: getUserId(req),
+            }).returning();
+            saved.push({ kind: "VALUATION", entry: created });
+          }
+        }
+        return { assetClass, assetId, assetName: asset.name, currency: asset.currency, entries: saved };
+      });
+      if (!result) return res.status(404).json({ message: "Asset not found" });
+      res.status(201).json(result);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message || "Unable to save manual asset entries" });
+    }
+  });
+
+  app.get("/api/manual-assets/:assetClass/:id/performance", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) return res.status(401).json({ message: "Not authenticated" });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const assetClass = param(req, "assetClass").toUpperCase();
+    if (!MANUAL_LEDGER_ASSET_CLASSES.has(assetClass)) {
+      return res.status(404).json({ message: "Manual performance is not supported for this asset class" });
+    }
+    const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      const assetId = param(req, "id");
+      const asset = await resolveManualLedgerAsset(tx, tenantId, assetClass, assetId);
+      if (!asset) return null;
+      const [flows, valuations] = await Promise.all([
+        tx.select().from(manualAssetCashFlows).where(and(
+          eq(manualAssetCashFlows.tenantId, tenantId),
+          eq(manualAssetCashFlows.assetClass, assetClass),
+          eq(manualAssetCashFlows.assetId, assetId),
+          eq(manualAssetCashFlows.currency, asset.currency),
+          eq(manualAssetCashFlows.sourceType, "MANUAL"),
+        )),
+        tx.select().from(assetValuationObservations).where(and(
+          eq(assetValuationObservations.tenantId, tenantId),
+          eq(assetValuationObservations.assetClass, assetClass),
+          eq(assetValuationObservations.assetId, assetId),
+          eq(assetValuationObservations.currency, asset.currency),
+          eq(assetValuationObservations.sourceType, "MANUAL"),
+        )),
+      ]);
+      const { latest: latestValuation, malformed: malformedValuation } =
+        selectLatestActiveManualValuation(valuations);
+      const { calculatePmsXirrComparison } = await import("./pms-cash-flow-xirr");
+      const comparison = calculatePmsXirrComparison({
+        flows: flows.map((flow: any) => ({ ...flow, amount: Number(flow.amount), grossAmount: flow.grossAmount == null ? null : Number(flow.grossAmount) })),
+        currentValue: latestValuation ? Number(latestValuation.amount) : NaN,
+        terminalDate: latestValuation?.valuationDate || null,
+        reportedXirrPct: asset.reportedXirrPct,
+      });
+      const calculationStatus = comparison.calculatedXirr == null ? "incomplete" : "ok";
+      return {
+        ...comparison,
+        rateUnit: "fraction" as const,
+        reportedAsOfDate: asset.reportedXirrPct == null ? null : latestValuation?.valuationDate || null,
+        asOfDate: latestValuation?.valuationDate || null,
+        calculationStatus,
+        unavailableReason: calculationStatus === "ok"
+          ? null
+          : malformedValuation
+            ? "An active terminal valuation has an invalid date or amount. Correct it before calculating XIRR."
+            : comparison.invalidFlowCount > 0
+              ? "At least one active cash flow is malformed. Correct every invalid entry before calculating XIRR."
+              : "Add a complete dated manual cash-flow ledger and a terminal valuation. Purchase and current values are never used as fallback cash flows.",
+      };
+    });
+    if (!result) return res.status(404).json({ message: "Asset not found" });
+    res.json(result);
+  });
 
   // ─── Google OAuth ────────────────────────────────────────────────────────────
   // Only active when GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET are set.

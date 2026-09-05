@@ -571,6 +571,7 @@ export default function DebtFunds() {
       gainValue,
       gainPct: gainPctVal,
       currency: "INR",
+      manualCashFlowTarget: { assetClass: "DEBT_FUND", id: f.id, name: f.fundName, currency: "INR" },
       entityName: f.entityId ? (entityMap.get(f.entityId) ?? null) : null,
       isin: f.schemeCode ?? null,
       performance: {

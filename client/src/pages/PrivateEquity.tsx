@@ -865,6 +865,7 @@ export default function PrivateEquity() {
                   gainValue: gv,
                   gainPct: gp,
                   currency: fund.currency || "INR",
+                  manualCashFlowTarget: { assetClass: "PRIVATE_EQUITY", id: fund.id, name: fund.fundName, currency: fund.currency || "INR" },
                   entityName: entity ? entity.name : null,
                   detailActions: [
                     { label: "Edit investment", onClick: () => openEdit(fund) },

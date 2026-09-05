@@ -10,3 +10,9 @@ description: Cross-asset rules for calculated-versus-reported performance withou
 **How to apply:** Calculate one XIRR from the combined dated flows for the requested asset boundary. Investments are negative; withdrawals, distributions, income, and repayments are positive. Add a calculation-only terminal valuation. Compare a reported return only when it belongs to that same terminal statement/date.
 
 If complete dated history or a trustworthy terminal valuation is missing, show “Calculated XIRR unavailable—complete history required.” Do not infer missing flows from purchase value. Any malformed active authoritative flow invalidates the calculation; never skip it and claim complete coverage. Keep currencies isolated, and retain flows after the terminal date in the ledger while excluding them until a newer valuation exists.
+
+**Manual-ledger exception:** Asset classes with no authoritative transaction source may share one manual-only ledger and manual terminal valuations. Corrections and reversals stay append-only; zero is valid only as a terminal valuation.
+
+**Why:** Mixing imported or statement evidence into a user-staged ledger obscures provenance, while mutable edits break auditability and can silently rewrite historical XIRR.
+
+**How to apply:** Keep manual history, terminal values, and correction parents on the same manual provenance boundary. Never extend this exception to classes that already have an authoritative trade or cash-flow ledger.
