@@ -126,6 +126,13 @@ export const portfolios = pgTable("portfolios", {
   acquisitionCost: real("acquisition_cost"),
   acquisitionDate: text("acquisition_date"),
   provenance: text("provenance"),
+  // Server-written custody identity from an imported NSDL/CDSL CAS. These
+  // fields are excluded from general portfolio create/update request bodies.
+  custodySource: text("custody_source"), // NSDL_CDSL_CAS
+  custodyDepository: text("custody_depository"), // NSDL | CDSL
+  custodyDpId: text("custody_dp_id"),
+  custodyClientId: text("custody_client_id"),
+  custodyEvidenceHash: text("custody_evidence_hash"), // SHA-256 of server-parsed custody CAS
   entityId: varchar("entity_id").references(() => entities.id),
   userId: varchar("user_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -2197,15 +2204,18 @@ export const insertMfReconciliationDocumentSchema = createInsertSchema(mfReconci
 export type MfReconciliationDocument = typeof mfReconciliationDocuments.$inferSelect;
 export type InsertMfReconciliationDocument = z.infer<typeof insertMfReconciliationDocumentSchema>;
 
-// One item per source folio row. Mutable (reviewer resolves items).
+// One item per source MF row. Folio rows are reviewer-resolvable; demat rows
+// are read-only custody verification evidence.
 export const mfReconciliationItems = pgTable("mf_reconciliation_items", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   runId: varchar("run_id").notNull().references(() => mfReconciliationRuns.id, { onDelete: "cascade" }),
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
   // Source folio from CAS
   sourceIndex: integer("source_index").notNull(), // position in original folios array
+  sourceKind: text("source_kind").notNull().default("FOLIO"), // FOLIO | DEMAT
   sourceIsin: text("source_isin").notNull(),
   sourceFolio: text("source_folio"), // folioNo — null if absent
+  sourceDematClientId: text("source_demat_client_id"),
   sourceSchemeName: text("source_scheme_name"),
   sourceUnits: real("source_units"),
   sourceNav: real("source_nav"),
@@ -2251,7 +2261,7 @@ export const mfReconciliationEvents = pgTable("mf_reconciliation_events", {
   runId: varchar("run_id").notNull().references(() => mfReconciliationRuns.id),
   itemId: varchar("item_id").notNull().references(() => mfReconciliationItems.id),
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
-  action: text("action").notNull(), // ASSIGN | IGNORE | APPLY | START
+  action: text("action").notNull(), // ASSIGN | IGNORE | APPLY | START | AUTO_VERIFY_DEMAT
   actorUserId: varchar("actor_user_id").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   beforeStateJson: jsonb("before_state_json").$type<Record<string, any>>(),

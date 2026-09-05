@@ -84,7 +84,7 @@ import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-
 import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
 import { getMarketClock, shouldRunEndOfDayRefresh, startEndOfDayScheduler } from "./eod-market-refresh";
 import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
-import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
+import { cacheCasSession, computeFileHash, computeEntityMatchForCas, getCasSession, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { registerResearchReportRoutes } from "./research-reports-routes";
 import {
   applyLrsCurrentView,
@@ -3291,7 +3291,15 @@ export async function registerRoutes(
   app.post("/api/portfolios", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    const { tenantId: _t, ...body } = req.body;
+    const {
+      tenantId: _t,
+      custodySource: _custodySource,
+      custodyDepository: _custodyDepository,
+      custodyDpId: _custodyDpId,
+      custodyClientId: _custodyClientId,
+      custodyEvidenceHash: _custodyEvidenceHash,
+      ...body
+    } = req.body;
     const dateError = purchaseDateValidationError(body.purchaseDate);
     if (dateError) return res.status(400).json({ message: dateError });
     const created = await storage.createPortfolio({ ...body, userId: getUserId(req), tenantId });
@@ -16997,8 +17005,16 @@ Respond with ONLY valid JSON:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const userId = getUserId(req);
-      const { dpAccounts, mutualFunds, asOfDate, entityName, importMutualFunds, importInsurance, importFixedIncome } = req.body;
-      console.log(`[cas-import] Starting import: ${(dpAccounts || []).length} DP accounts, ${(importMutualFunds || []).length} MFs, ${(importFixedIncome || []).length} FI, ${(importInsurance || []).length} insurance, asOfDate=${asOfDate}`);
+      const {
+        dpAccounts,
+        mutualFunds,
+        asOfDate,
+        entityName,
+        importMutualFunds,
+        importInsurance,
+        importFixedIncome,
+        reconciliationSessionId,
+      } = req.body;
 
       const hasDpAccounts = dpAccounts && Array.isArray(dpAccounts) && dpAccounts.length > 0;
       const hasMfImport = importMutualFunds && Array.isArray(importMutualFunds) && importMutualFunds.length > 0;
@@ -17012,9 +17028,52 @@ Respond with ONLY valid JSON:
       }
 
       const validClassifications = ["DIRECT", "PMS", "AIF", "UNKNOWN"];
+      let custodyEvidenceHash: string | null = null;
+      let dpAccountsForImport: any[] = [];
+      if (hasDpAccounts) {
+        const session = typeof reconciliationSessionId === "string"
+          ? getCasSession(reconciliationSessionId)
+          : null;
+        if (!session || session.tenantId !== tenantId || session.userId !== userId) {
+          res.status(400).json({
+            message: "The custody import preview is missing, expired, or belongs to another workspace",
+          });
+          return;
+        }
+        const evidenceKey = (account: any) => [
+          String(account.depository ?? "").trim().toUpperCase(),
+          String(account.dpId ?? "").trim().toUpperCase(),
+          String(account.clientId ?? "").replace(/\D/g, ""),
+        ].join(":");
+        const sourceByAccount = new Map(
+          session.result.dpAccounts.map(account => [evidenceKey(account), account]),
+        );
+        const selectedKeys = new Set<string>();
+        for (const selected of dpAccounts) {
+          const key = evidenceKey(selected);
+          const source = sourceByAccount.get(key);
+          if (!source || selectedKeys.has(key)) {
+            res.status(400).json({
+              message: "A selected custody account does not match the server-parsed CAS evidence",
+            });
+            return;
+          }
+          selectedKeys.add(key);
+          dpAccountsForImport.push({
+            ...source,
+            classification: validClassifications.includes(selected.classification)
+              ? selected.classification
+              : source.classification,
+            portfolioName: selected.portfolioName,
+            portfolioId: selected.portfolioId,
+          });
+        }
+        custodyEvidenceHash = session.fileHash;
+      }
+      console.log(`[cas-import] Starting import: ${dpAccountsForImport.length} DP accounts, ${(importMutualFunds || []).length} MFs, ${(importFixedIncome || []).length} FI, ${(importInsurance || []).length} insurance, asOfDate=${asOfDate}`);
       const results: any[] = [];
 
-      for (const dp of (dpAccounts || [])) {
+      for (const dp of dpAccountsForImport) {
         if (!dp.holdings || !Array.isArray(dp.holdings) || dp.holdings.length === 0) continue;
         if (!dp.dpId || typeof dp.dpId !== "string") continue;
         if (dp.classification && !validClassifications.includes(dp.classification)) {
@@ -17028,6 +17087,16 @@ Respond with ONLY valid JSON:
 
         const portfolioName = dp.portfolioName || `${dp.dpName} (${dp.dpId})`;
         const portfolioType = dp.classification === "PMS" ? "PMS" : "DIRECT_EQUITY";
+        const canonicalDpId = String(dp.dpId ?? "").trim().toUpperCase();
+        const canonicalClientId = String(dp.clientId ?? "").replace(/\D/g, "");
+        const canonicalDepository = String(dp.depository ?? "").trim().toUpperCase();
+        const hasCanonicalCustodyIdentity =
+          (
+            (canonicalDepository === "NSDL" && /^IN[0-9]{6}$/.test(canonicalDpId))
+            || (canonicalDepository === "CDSL" && /^[0-9]{8}$/.test(canonicalDpId))
+          )
+          && /^[0-9]{8}$/.test(canonicalClientId)
+          ;
 
         let portfolio = null;
         if (dp.portfolioId) {
@@ -17049,7 +17118,43 @@ Respond with ONLY valid JSON:
             entityId: null,
             userId,
             tenantId,
+             ...(hasCanonicalCustodyIdentity ? {
+               custodySource: "NSDL_CDSL_CAS",
+               custodyDepository: canonicalDepository,
+               custodyDpId: canonicalDpId,
+               custodyClientId: canonicalClientId,
+               custodyEvidenceHash,
+             } : {}),
           });
+        }
+
+        if (portfolio && hasCanonicalCustodyIdentity) {
+          const existingCustodyIdentity = [
+            portfolio.custodyDepository,
+            portfolio.custodyDpId,
+            portfolio.custodyClientId,
+          ].filter(Boolean).join(":");
+          const incomingCustodyIdentity = `${canonicalDepository}:${canonicalDpId}:${canonicalClientId}`;
+          if (existingCustodyIdentity && existingCustodyIdentity !== incomingCustodyIdentity) {
+            res.status(409).json({
+              message: "The selected portfolio belongs to a different custody account",
+            });
+            return;
+          }
+          if (
+            portfolio.custodySource !== "NSDL_CDSL_CAS"
+            || portfolio.custodyEvidenceHash !== custodyEvidenceHash
+          ) {
+            const markedPortfolio = await storage.updatePortfolio(portfolio.id, {
+              custodySource: "NSDL_CDSL_CAS",
+              custodyDepository: canonicalDepository,
+              custodyDpId: canonicalDpId,
+              custodyClientId: canonicalClientId,
+              custodyEvidenceHash,
+            });
+            if (!markedPortfolio) throw new Error("Failed to record custody account identity");
+            portfolio = markedPortfolio;
+          }
         }
 
         const { snapshot, createdHoldings } = await withTenantDbContext(userId, tenantId, async (tx) => {

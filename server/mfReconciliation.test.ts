@@ -36,6 +36,10 @@ import {
   candidateMatchReasons,
   compareSourceToCurrentDebtFunds,
   deriveDebtInvestedAmount,
+  normalizeDematClientId,
+  holdingDematClientId,
+  compareDematSourceToCurrentHoldings,
+  classifyDematSourceDuplicates,
   UNITS_TOLERANCE,
   VALUE_TOLERANCE,
   type EntityRecord,
@@ -406,6 +410,129 @@ test("source date freshness allows equal, newer, and first snapshots", () => {
 
 test("holdingKey matches sourceKey for same isin+folio", () => {
   assert.equal(sourceKey("INF200K01RR0", "1234/56"), holdingKey("inf200k01rr0", " 1234/56 "));
+});
+
+test("demat client identities require a DP-qualified custody account", () => {
+  assert.equal(normalizeDematClientId(" 00-123 456 "), "00123456");
+  assert.equal(holdingDematClientId({
+    ...makeHolding("h1", "p1", "e1", ISIN, "IN301234:00123456", 100, 5000),
+    custodySource: "NSDL_CDSL_CAS",
+  }), "00123456");
+  assert.equal(holdingDematClientId({
+    ...makeHolding("h1", "p1", "e1", ISIN, "00123456", 100, 5000),
+    custodySource: "NSDL_CDSL_CAS",
+  }), null);
+  assert.equal(holdingDematClientId(
+    makeHolding("h1", "p1", "e1", ISIN, "IN301234:00123456", 100, 5000),
+  ), null);
+});
+
+test("demat rows match only one exact client account and ISIN", () => {
+  const exact = {
+    ...makeHolding("h1", "p1", "e1", ISIN, "IN301234:00123456", 100, 5000),
+    custodySource: "NSDL_CDSL_CAS" as const,
+  };
+  assert.equal(
+    compareDematSourceToCurrentHoldings(ISIN, "00123456", 100, 5000, [exact]).status,
+    "MATCHED",
+  );
+  assert.equal(
+    compareDematSourceToCurrentHoldings(ISIN, "00123456", 101, 5000, [exact]).status,
+    "DIFFERENT",
+  );
+  assert.equal(
+    compareDematSourceToCurrentHoldings("INF200K01SS0", "00123456", 100, 5000, [exact]).status,
+    "MISSING",
+  );
+  const collision = {
+    ...makeHolding("h2", "p2", "e2", ISIN, "IN309999:00123456", 100, 5000),
+    custodySource: "NSDL_CDSL_CAS" as const,
+  };
+  assert.equal(
+    compareDematSourceToCurrentHoldings(ISIN, "00123456", 100, 5000, [exact, collision]).status,
+    "ENTITY_CONFLICT",
+  );
+});
+
+test("manual lookalike custody strings cannot automatically verify a demat row", () => {
+  const lookalike = makeHolding("h1", "p1", "e1", ISIN, "IN301234:00123456", 100, 5000);
+  const result = compareDematSourceToCurrentHoldings(
+    ISIN, "00123456", 100, 5000, [lookalike],
+  );
+  assert.equal(result.status, "MISSING");
+  assert.equal(result.matchedHoldings.length, 0);
+});
+
+test("an empty trusted account with the same client ID blocks automatic verification", () => {
+  const matchingHolding = {
+    ...makeHolding("h1", "p1", "e1", ISIN, "IN301234:00123456", 100, 5000),
+    custodySource: "NSDL_CDSL_CAS" as const,
+  };
+  const emptyCollidingAccount: CurrentHolding = {
+    id: "custody-account:p2",
+    portfolioId: "p2",
+    snapshotId: "",
+    entityId: "e2",
+    isin: null,
+    accountId: "IN309999:00123456",
+    custodySource: "NSDL_CDSL_CAS",
+    isCustodyAccountIdentity: true,
+    quantity: null,
+    currentValue: null,
+  };
+  const result = compareDematSourceToCurrentHoldings(
+    ISIN, "00123456", 100, 5000, [matchingHolding, emptyCollidingAccount],
+  );
+  assert.equal(result.status, "ENTITY_CONFLICT");
+  assert.equal(result.matchedHoldings.length, 0);
+});
+
+test("custody authority is bound to the server-owned CAS parse session", () => {
+  const source = readFileSync("server/routes.ts", "utf8");
+  const importRoute = source.slice(
+    source.indexOf('app.post("/api/cas/import"'),
+    source.indexOf('app.post("/api/cas/import"', source.indexOf('app.post("/api/cas/import"') + 1),
+  );
+  assert.match(importRoute, /getCasSession\(reconciliationSessionId\)/);
+  assert.match(importRoute, /session\.tenantId !== tenantId \|\| session\.userId !== userId/);
+  assert.match(importRoute, /session\.result\.dpAccounts/);
+  assert.match(importRoute, /\.\.\.source,/);
+  assert.match(importRoute, /custodyEvidenceHash = session\.fileHash/);
+});
+
+test("demat duplicate detection uses the same normalized client identity as matching", () => {
+  const duplicates = classifyDematSourceDuplicates([
+    { isin: ISIN, clientId: "00123456" },
+    { isin: ISIN.toLowerCase(), clientId: "001-23 456" },
+  ]);
+  assert.deepEqual(duplicates.get(0), [1]);
+  assert.deepEqual(duplicates.get(1), [0]);
+});
+
+test("demat rows are tallied separately and cannot be allocated as folio funds", () => {
+  const demat: any = {
+    id: "demat", sourceKind: "DEMAT", sourceIsin: ISIN,
+    sourceDematClientId: "00123456", sourceValue: 5000,
+    matchStatus: "MATCHED", resolution: "PENDING", sourceRawJson: {},
+  };
+  const tally: any = buildReconciliationTally([demat], new Map());
+  assert.equal(tally.dematCount, 1);
+  assert.equal(tally.dematValue, 5000);
+  assert.equal(tally.equityCount, 0);
+  assert.equal(tally.debtCount, 0);
+  assert.equal(tally.readyToConfirm, true);
+});
+
+test("same-file re-upload upgrades legacy runs with auditable demat items", () => {
+  const source = readFileSync("server/mf-reconciliation-routes.ts", "utf8");
+  const duplicateRecovery = source.slice(
+    source.indexOf('if (err?.code === "DUPLICATE_FILE")'),
+    source.indexOf('if (err?.code === "23505")'),
+  );
+  assert.match(duplicateRecovery, /!existingItems\.some\(item => item\.sourceKind === "DEMAT"\)/);
+  assert.match(duplicateRecovery, /buildDematItemInserts/);
+  assert.match(duplicateRecovery, /action: "AUTO_VERIFY_DEMAT"/);
+  assert.match(duplicateRecovery, /refreshRunStatusTx/);
 });
 
 // ─── classifySourceDuplicates ────────────────────────────────────────────────

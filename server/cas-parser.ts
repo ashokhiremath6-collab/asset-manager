@@ -38,6 +38,11 @@ export interface CasMutualFund {
   sourceIssue?: "AMFI_IDENTITY_REQUIRED" | "SOURCE_VALUES_INCOMPLETE";
 }
 
+export interface CasDematMutualFund extends CasMutualFund {
+  clientId: string;
+  pageNumber: number;
+}
+
 export interface CasSourceException {
   kind: "UNMATCHED_POSITIVE_SOA" | "UNREADABLE_TABLE_ROW" | "DEMAT_MF_ROW";
   severity: "REVIEW" | "BLOCKING" | "INFO";
@@ -98,6 +103,7 @@ export interface CasParseResult {
   portfolioValue: number;
   dpAccounts: CasDpAccount[];
   mutualFunds: CasMfSection;
+  dematMutualFunds?: CasDematMutualFund[];
   fixedIncomeHoldings: CasFixedIncomeHolding[];
   insurancePolicies: CasInsurancePolicy[];
   errors: string[];
@@ -499,6 +505,7 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
   const schemeMasterUnavailable = schemes.size === 0;
   const unresolvedPositive: MfCentralSummaryRawHolding[] = [];
   const folios: CasMutualFund[] = [];
+  const dematMutualFunds: CasDematMutualFund[] = [];
 
   for (const row of soaRows) {
     const isin = await resolveMfCentralSummaryIsinAtDate(
@@ -542,6 +549,31 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
     });
   }
 
+  for (const row of dematRows.filter(row => row.units > 0 || row.currentValue > 0)) {
+    const isin = await resolveMfCentralSummaryIsinAtDate(
+      row.schemeName,
+      row.navDate,
+      row.navText,
+      schemes,
+    );
+    dematMutualFunds.push({
+      isin: isin ?? "",
+      schemeName: row.schemeName,
+      folioNo: null,
+      clientId: row.folioNo,
+      pageNumber: row.pageNumber,
+      units: row.units,
+      avgCost: row.units > 0 ? row.totalCost / row.units : null,
+      totalCost: row.totalCost,
+      currentNav: row.currentNav,
+      currentValue: row.currentValue,
+      unrealisedGain: row.currentValue - row.totalCost,
+      annualisedReturn: null,
+      isDebtFund: /liquid|duration|money market|medium term|dynamic bond|corporate bond|credit risk|gilt|floater|overnight|debt|income|short term|bond/i.test(row.schemeName),
+      sourceIssue: isin ? undefined : "AMFI_IDENTITY_REQUIRED",
+    });
+  }
+
   const recoverableMalformed = malformedHoldings.filter(row =>
     !!row.schemeName && row.units != null && row.currentValue != null && !row.isDemat);
   const blockingMalformed = malformedHoldings.filter(row =>
@@ -579,7 +611,7 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
       const recoverable = !row.isDemat && !!row.schemeName && row.units != null && row.currentValue != null;
       return {
         kind: "UNREADABLE_TABLE_ROW" as const,
-        severity: (row.isDemat ? "INFO" : recoverable ? "REVIEW" : "BLOCKING") as "INFO" | "REVIEW" | "BLOCKING",
+        severity: (row.isDemat ? "BLOCKING" : recoverable ? "REVIEW" : "BLOCKING") as "INFO" | "REVIEW" | "BLOCKING",
         schemeName: row.schemeName,
         identifier: row.folioNo,
         pageNumber: row.pageNumber,
@@ -587,7 +619,7 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
         currentValue: row.currentValue,
         missingFields: row.missingFields,
         message: row.isDemat
-          ? "This demat row is outside folio reconciliation."
+          ? "This demat row is incomplete and cannot be verified against a custody account."
           : recoverable
             ? "The row is retained for identity review; no value has been dropped."
             : "The row is missing a scheme name, units, or current value and must be recovered before reconciliation can start.",
@@ -595,14 +627,14 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
     }),
     ...dematRows.filter(row => row.units > 0 || row.currentValue > 0).map(row => ({
       kind: "DEMAT_MF_ROW" as const,
-      severity: "INFO" as const,
+      severity: "REVIEW" as const,
       schemeName: row.schemeName,
       identifier: row.folioNo,
       pageNumber: row.pageNumber,
       units: row.units,
       currentValue: row.currentValue,
       missingFields: [],
-      message: "Held in demat form; verify it through the matching demat account rather than a folio.",
+      message: "Held in demat form; it will be verified against the exact custody client account and will never be imported as a folio.",
     })),
   ];
 
@@ -612,8 +644,8 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
   } else if (unresolvedPositive.length) {
     errors.push(`${unresolvedPositive.length} positive-balance SoA holding${unresolvedPositive.length === 1 ? "" : "s"} require${unresolvedPositive.length === 1 ? "s" : ""} an exact AMFI selection and ${unresolvedPositive.length === 1 ? "has" : "have"} been retained for review.`);
   }
-  if (dematRows.some(row => row.units > 0 || row.currentValue > 0)) {
-    errors.push("Demat mutual-fund rows were excluded because this summary provides a client ID rather than a folio number.");
+  if (dematMutualFunds.length) {
+    errors.push(`${dematMutualFunds.length} demat mutual-fund row${dematMutualFunds.length === 1 ? "" : "s"} will be verified against exact custody client IDs during reconciliation.`);
   }
   if (recoverableMalformed.length) {
     errors.push(`${recoverableMalformed.length} MF Central table row${recoverableMalformed.length === 1 ? "" : "s"} had incomplete secondary fields but ${recoverableMalformed.length === 1 ? "was" : "were"} retained for review.`);
@@ -621,7 +653,7 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
   if (blockingMalformed.length) {
     errors.push(`${blockingMalformed.length} MF Central table row${blockingMalformed.length === 1 ? "" : "s"} ${blockingMalformed.length === 1 ? "is" : "are"} missing a scheme name, units, or current value and block reconciliation.`);
   }
-  if (!folios.length) {
+  if (!folios.length && !dematMutualFunds.length) {
     errors.push("No identity-safe mutual-fund folios could be resolved from this MF Central summary.");
   }
   const totalValue = folios.reduce((sum, folio) => sum + folio.currentValue, 0);
@@ -630,9 +662,10 @@ async function parseMfCentralSummary(rows: TextRow[]): Promise<CasParseResult> {
     holderName,
     panNumber,
     statementDate,
-    portfolioValue: totalValue,
+    portfolioValue: totalValue + dematMutualFunds.reduce((sum, row) => sum + row.currentValue, 0),
     dpAccounts: [],
     mutualFunds: { folios, totalValue },
+    dematMutualFunds,
     fixedIncomeHoldings: [],
     insurancePolicies: [],
     errors,

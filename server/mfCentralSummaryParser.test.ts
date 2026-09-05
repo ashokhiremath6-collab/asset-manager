@@ -207,6 +207,34 @@ test("MF Central coordinate parser accepts slash folios and rejects missing nume
   assert.deepEqual(parsedMissingFolio.malformedHoldings[0].missingFields, ["folio"]);
 });
 
+test("MF Central coordinate parser preserves demat client IDs separately from folios", () => {
+  const header = {
+    y: 452,
+    pageIdx: 4,
+    line: "Client Id Scheme Details NAV Date NAV",
+    items: [{ x: 43, text: "Client Id" }, { x: 171, text: "Scheme Details" }, { x: 508, text: "NAV Date" }],
+  };
+  const row = {
+    y: 416,
+    pageIdx: 4,
+    line: "00123456 Example Equity Fund 1,000.00 100.000 03-Sep-2026 12.5000 1,250.00",
+    items: [
+      { x: 34, text: "00123456" },
+      { x: 102, text: "Example Equity Fund - Regular Plan - Growth" },
+      { x: 368, text: "1,000.00" },
+      { x: 450, text: "100.000" },
+      { x: 508, text: "03-Sep-2026" },
+      { x: 610, text: "12.5000" },
+      { x: 683, text: "1,250.00" },
+    ],
+  };
+  const parsed = parseMfCentralSummaryHoldings([header, row]);
+  assert.equal(parsed.malformedRows, 0);
+  assert.equal(parsed.holdings.length, 1);
+  assert.equal(parsed.holdings[0].isDemat, true);
+  assert.equal(parsed.holdings[0].folioNo, "00123456");
+});
+
 test("production build copies the pdfjs worker to the parser's configured path", () => {
   const buildSource = fs.readFileSync("script/build.ts", "utf8");
   const parserSource = fs.readFileSync("server/cas-parser.ts", "utf8");

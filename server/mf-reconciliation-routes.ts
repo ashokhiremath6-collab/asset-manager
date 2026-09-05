@@ -62,6 +62,8 @@ import {
   evaluateSourceDateFreshness,
   candidateMatchReasons,
   compareSourceToCurrentDebtFunds,
+  compareDematSourceToCurrentHoldings,
+  classifyDematSourceDuplicates,
   deriveDebtInvestedAmount,
   type CurrentHolding,
   type EntityRecord,
@@ -70,7 +72,7 @@ import {
   type ComparisonResult,
   type CurrentDebtFund,
 } from "./mf-reconciliation";
-import type { CasParseResult, CasMutualFund } from "./cas-parser";
+import type { CasParseResult, CasMutualFund, CasDematMutualFund } from "./cas-parser";
 import { overlayHoldingRows, successorEquityHoldingData } from "./holding-corrections";
 import {
   isValidMfIsin,
@@ -223,6 +225,118 @@ export async function loadCurrentMfHoldings(
   }
 
   return result;
+}
+
+async function loadCurrentCustodyHoldings(
+  tx: TenantDbTx,
+  tenantId: string,
+): Promise<CurrentHolding[]> {
+  const tenantPortfolios = await tx.select()
+    .from(portfolios)
+    .where(and(
+      eq(portfolios.tenantId, tenantId),
+      eq(portfolios.custodySource, "NSDL_CDSL_CAS"),
+      sql`${portfolios.custodyEvidenceHash} ~ '^[0-9a-f]{64}$'`,
+    ));
+  const result: CurrentHolding[] = [];
+  for (const p of tenantPortfolios) {
+    const latestSnap = await getLatestPortfolioSnapshot(tx, p.id);
+    if (!latestSnap) continue;
+    const canonicalAccountId = `${p.custodyDpId ?? ""}:${p.custodyClientId ?? ""}`;
+    const hasValidDepositoryIdentity =
+      (p.custodyDepository === "NSDL" && /^IN[0-9]{6}:[0-9]{8}$/.test(canonicalAccountId))
+      || (p.custodyDepository === "CDSL" && /^[0-9]{8}:[0-9]{8}$/.test(canonicalAccountId));
+    if (
+      !hasValidDepositoryIdentity
+    ) continue;
+    result.push({
+      id: `custody-account:${p.id}`,
+      portfolioId: p.id,
+      snapshotId: "",
+      entityId: p.entityId,
+      isin: null,
+      accountId: canonicalAccountId,
+      custodySource: "NSDL_CDSL_CAS",
+      isCustodyAccountIdentity: true,
+      quantity: null,
+      currentValue: null,
+    });
+    const sourceHoldings = await tx.select().from(equityHoldings)
+      .where(eq(equityHoldings.snapshotId, latestSnap.id));
+    const holdings = await overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings);
+    for (const h of holdings) {
+      if (String(h.accountId ?? "").trim().toUpperCase() !== canonicalAccountId) continue;
+      result.push({
+        id: h.id, portfolioId: p.id, snapshotId: latestSnap.id, entityId: p.entityId,
+        isin: extractHoldingIsin(h.isin, h.rawRowJson as Record<string, any> | null, h.rawHoldingText),
+        accountId: canonicalAccountId,
+        custodySource: "NSDL_CDSL_CAS",
+        quantity: h.quantity, currentValue: h.currentValue,
+      });
+    }
+  }
+  return result;
+}
+
+function buildDematItemInserts(
+  tenantId: string,
+  rows: CasDematMutualFund[],
+  sourceIndexOffset: number,
+  custodyHoldings: CurrentHolding[],
+): Omit<InsertMfReconciliationItem, "runId">[] {
+  const duplicateMap = classifyDematSourceDuplicates(rows);
+  return rows.map((f, index) => {
+    const duplicateIndexes = duplicateMap.get(index);
+    const comparison = duplicateIndexes
+      ? { status: "SOURCE_DUPLICATE" as const, matchedHoldings: [], conflictHoldings: [] }
+      : compareDematSourceToCurrentHoldings(
+          f.isin, f.clientId, f.units, f.currentValue, custodyHoldings,
+        );
+    const firstMatch = comparison.matchedHoldings[0];
+    const firstConflict = comparison.conflictHoldings[0];
+    return {
+      tenantId,
+      sourceIndex: sourceIndexOffset + index,
+      sourceKind: "DEMAT",
+      sourceIsin: f.isin,
+      sourceFolio: null,
+      sourceDematClientId: f.clientId,
+      sourceSchemeName: f.schemeName,
+      sourceUnits: f.units,
+      sourceNav: f.currentNav,
+      sourceValue: f.currentValue,
+      sourceAvgCost: f.avgCost,
+      sourceTotalCost: f.totalCost,
+      sourceRawJson: {
+        sourceKind: "DEMAT", clientId: f.clientId, pageNumber: f.pageNumber,
+        isin: f.isin, schemeName: f.schemeName, units: f.units,
+        currentNav: f.currentNav, currentValue: f.currentValue,
+      },
+      assignedEntityId: firstMatch?.entityId ?? null,
+      matchStatus: comparison.status,
+      currentPortfolioId: firstMatch?.portfolioId ?? firstConflict?.portfolioId ?? null,
+      currentSnapshotId: firstMatch?.snapshotId ?? firstConflict?.snapshotId ?? null,
+      currentHoldingId: firstMatch?.id ?? firstConflict?.id ?? null,
+      currentUnits: firstMatch?.quantity ?? null,
+      currentValue: firstMatch?.currentValue ?? null,
+      comparisonEvidenceJson: {
+        ...buildComparisonEvidence(
+          comparison,
+          duplicateIndexes?.map(other => sourceIndexOffset + other),
+        ),
+        matchMethod: "UNIQUE_CLIENT_ID_ACCOUNT_AND_EXACT_ISIN",
+        sourceClientId: f.clientId,
+        custodyAccountId: firstMatch?.accountId ?? firstConflict?.accountId ?? null,
+        custodySource: "NSDL_CDSL_CAS",
+      },
+      resolution: "PENDING",
+      reviewedByUserId: null,
+      reviewedAt: null,
+      appliedSnapshotId: null,
+      appliedAt: null,
+      appliedByUserId: null,
+    };
+  });
 }
 
 async function loadCurrentDebtFunds(tx: TenantDbTx, tenantId: string): Promise<CurrentDebtFund[]> {
@@ -410,7 +524,10 @@ function enrichItem(
     entityId: item.assignedEntityId,
     entityName,
     schemeName: item.sourceSchemeName,
-    folioNo: item.sourceFolio,
+    folioNo: item.sourceKind === "DEMAT"
+      ? `Demat client ${item.sourceDematClientId ?? "unavailable"}`
+      : item.sourceFolio,
+    sourceIdentifier: item.sourceKind === "DEMAT" ? item.sourceDematClientId : item.sourceFolio,
     comparisonStatus: item.matchStatus,
     resolutionStatus: isOpen ? "OPEN" : (item.resolution ?? "PENDING"),
   };
@@ -427,6 +544,12 @@ export function requiredReconciliationInputs(
   lookup: AmfiReconciliationLookup,
 ): string[] {
   const missing: string[] = [];
+  if (item.sourceKind === "DEMAT") {
+    if (!isValidMfIsin(item.sourceIsin)) missing.push("isin");
+    if (!String(item.sourceDematClientId ?? "").trim()) missing.push("demat_client_id");
+    if (item.matchStatus !== "MATCHED") missing.push("custody_match");
+    return Array.from(new Set(missing));
+  }
   if (!item.assignedEntityId) missing.push("owner");
   if (!isValidMfIsin(item.sourceIsin)) missing.push("isin");
   if (!String(item.sourceFolio ?? "").trim()) missing.push("folio");
@@ -465,6 +588,8 @@ export function buildReconciliationTally(
     equityValue: 0,
     debtCount: 0,
     debtValue: 0,
+    dematCount: 0,
+    dematValue: 0,
     unresolvedCount: 0,
     unresolvedValue: 0,
     ignoredCount: 0,
@@ -475,6 +600,16 @@ export function buildReconciliationTally(
   for (const item of items) {
     const value = Number(item.sourceValue ?? 0);
     tally.sourceValue += value;
+    if (item.sourceKind === "DEMAT") {
+      if (item.matchStatus === "MATCHED") {
+        tally.dematCount += 1;
+        tally.dematValue += value;
+      } else {
+        tally.unresolvedCount += 1;
+        tally.unresolvedValue += value;
+      }
+      continue;
+    }
     if (item.resolution === "IGNORED") {
       tally.ignoredCount += 1;
       tally.ignoredValue += value;
@@ -499,7 +634,7 @@ export function buildReconciliationTally(
       tally.equityValue += value;
     }
   }
-  const includedValue = tally.equityValue + tally.debtValue;
+  const includedValue = tally.equityValue + tally.debtValue + tally.dematValue;
   tally.balanced = tally.ignoredCount === 0
     && tally.unresolvedCount === 0
     && Math.abs(tally.sourceValue - includedValue) <= 0.01;
@@ -672,6 +807,7 @@ export function registerMfReconciliationRoutes(
       }
 
       const folios: CasMutualFund[] = session.result.mutualFunds.folios;
+      const dematRows: CasDematMutualFund[] = session.result.dematMutualFunds ?? [];
       const fileHash = session.fileHash;
 
       // Build assignments map
@@ -715,6 +851,7 @@ export function registerMfReconciliationRoutes(
 
           // Load current MF holdings within the tx
           const allCurrentHoldings = await loadCurrentMfHoldings(tx, tenantId);
+          const allCustodyHoldings = await loadCurrentCustodyHoldings(tx, tenantId);
           const allCurrentDebtFunds = await loadCurrentDebtFunds(tx, tenantId);
 
           // Build entity portfolio map within the tx
@@ -827,6 +964,10 @@ export function registerMfReconciliationRoutes(
             });
           }
 
+          itemInserts.push(...buildDematItemInserts(
+            tenantId, dematRows, folios.length, allCustodyHoldings,
+          ));
+
           // Compute initial run status
           const hasOpenException = itemInserts.some(it =>
             it.matchStatus !== "MATCHED" && (it.resolution === "PENDING" || it.resolution === "ASSIGNED"),
@@ -841,7 +982,7 @@ export function registerMfReconciliationRoutes(
             sourceAsOfDate: session.result.statementDate,
             sourceHolderName: session.result.holderName,
             sourcePanNumber: session.result.panNumber,
-            totalSourceRows: folios.length,
+            totalSourceRows: folios.length + dematRows.length,
             status: hasOpenException ? "PENDING" : "COMPLETE",
           } satisfies InsertMfReconciliationRun).returning();
 
@@ -867,7 +1008,9 @@ export function registerMfReconciliationRoutes(
           // Older runs may predate source-document retention. Re-uploading the
           // same CAS repairs that audit gap without creating a second run.
           let sourceDocumentRestored = false;
+          let upgradedDematRows = 0;
           await withTenantDbContext(userId, tenantId, async tx => {
+            await acquireReconciliationRunLock(tx, tenantId, err.existingRunId);
             const inserted = await tx.insert(mfReconciliationDocuments).values({
               runId: err.existingRunId,
               tenantId,
@@ -878,7 +1021,69 @@ export function registerMfReconciliationRoutes(
               fileData: session.fileData,
             }).onConflictDoNothing().returning({ id: mfReconciliationDocuments.id });
             sourceDocumentRestored = inserted.length > 0;
+
+            const [existingRun] = await tx.select().from(mfReconciliationRuns).where(and(
+              eq(mfReconciliationRuns.id, err.existingRunId),
+              eq(mfReconciliationRuns.tenantId, tenantId),
+            ));
+            const existingItems = await tx.select().from(mfReconciliationItems).where(and(
+              eq(mfReconciliationItems.runId, err.existingRunId),
+              eq(mfReconciliationItems.tenantId, tenantId),
+            ));
+            if (
+              existingRun
+              && dematRows.length > 0
+              && !existingItems.some(item => item.sourceKind === "DEMAT")
+            ) {
+              const sourceOffset = existingItems.reduce(
+                (max, item) => Math.max(max, item.sourceIndex + 1),
+                0,
+              );
+              const dematInserts = buildDematItemInserts(
+                tenantId,
+                dematRows,
+                sourceOffset,
+                await loadCurrentCustodyHoldings(tx, tenantId),
+              );
+              const newItems = await tx.insert(mfReconciliationItems)
+                .values(dematInserts.map(item => ({ ...item, runId: existingRun.id })))
+                .returning();
+              upgradedDematRows = newItems.length;
+              for (const item of newItems) {
+                await tx.insert(mfReconciliationEvents).values({
+                  runId: existingRun.id,
+                  itemId: item.id,
+                  tenantId,
+                  action: "AUTO_VERIFY_DEMAT",
+                  actorUserId: userId,
+                  beforeStateJson: null,
+                  afterStateJson: {
+                    sourceKind: item.sourceKind,
+                    matchStatus: item.matchStatus,
+                    currentHoldingId: item.currentHoldingId,
+                  },
+                  evidenceJson: (item.comparisonEvidenceJson ?? {}) as Record<string, any>,
+                } satisfies InsertMfReconciliationEvent);
+              }
+              await tx.update(mfReconciliationRuns).set({
+                totalSourceRows: existingRun.totalSourceRows + newItems.length,
+              }).where(and(
+                eq(mfReconciliationRuns.id, existingRun.id),
+                eq(mfReconciliationRuns.tenantId, tenantId),
+              ));
+              await refreshRunStatusTx(tx, existingRun.id, tenantId);
+            }
           });
+          if (upgradedDematRows > 0) {
+            res.json({
+              message: `${upgradedDematRows} demat mutual-fund row${upgradedDematRows === 1 ? "" : "s"} added to the existing reconciliation run.`,
+              existingRunId: err.existingRunId,
+              sourceDocumentRestored,
+              upgradedDematRows,
+              run: { id: err.existingRunId },
+            });
+            return;
+          }
           res.status(409).json({
             message: sourceDocumentRestored
               ? "This source was already reconciled. Its original PDF has now been attached to the existing run."
@@ -1270,6 +1475,26 @@ export function registerMfReconciliationRoutes(
         res.status(400).json({ message: "Invalid reconciliation action" }); return;
       }
       const requestedAction = action;
+
+      const sourceKind = await withTenantDbContext(userId, tenantId, async tx => {
+        const [item] = await tx.select({ sourceKind: mfReconciliationItems.sourceKind })
+          .from(mfReconciliationItems)
+          .where(and(
+            eq(mfReconciliationItems.id, itemId),
+            eq(mfReconciliationItems.runId, runId),
+            eq(mfReconciliationItems.tenantId, tenantId),
+          ));
+        return item?.sourceKind;
+      });
+      if (!sourceKind) {
+        res.status(404).json({ message: "Reconciliation item not found" }); return;
+      }
+      if (sourceKind === "DEMAT") {
+        res.status(409).json({
+          message: "Demat rows are read-only evidence. Re-import a current custody statement for the same client account to resolve this exception.",
+        });
+        return;
+      }
 
       const allTenantEntities = await storage.getEntities(undefined, tenantId);
       const entityMap = new Map(allTenantEntities.map(e => [e.id, e.name]));

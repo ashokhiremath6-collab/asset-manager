@@ -84,6 +84,7 @@ interface CasResult {
   portfolioValue: number;
   dpAccounts: CasDpAccount[];
   mutualFunds: { folios: CasMutualFund[]; totalValue: number };
+  dematMutualFunds?: Array<CasMutualFund & { clientId: string; pageNumber: number }>;
   fixedIncomeHoldings: CasFixedIncomeHolding[];
   insurancePolicies: CasInsurancePolicy[];
   errors: string[];
@@ -207,6 +208,7 @@ export default function CasImport() {
        }));
        const selectedAccounts = data.dpAccounts.map((dp, i) => ({ ...dp, ...configs[i] })).filter((dp) => dp.selected && dp.holdings.length > 0);
        const importBody = {
+         reconciliationSessionId: data.reconciliationSessionId,
         dpAccounts: selectedAccounts.map((dp) => ({
           depository: dp.depository,
           dpName: dp.dpName,
@@ -472,7 +474,7 @@ export default function CasImport() {
                   )}
                   {dematSourceExceptions.length > 0 && (
                     <div className="space-y-2 rounded-md bg-muted/40 p-2 text-xs">
-                      <p className="font-medium">{dematSourceExceptions.length} positive demat mutual-fund row{dematSourceExceptions.length === 1 ? "" : "s"} must be verified against the corresponding demat account:</p>
+                      <p className="font-medium">{dematSourceExceptions.length} positive demat mutual-fund row{dematSourceExceptions.length === 1 ? "" : "s"} will be matched automatically by exact client ID and ISIN:</p>
                       {dematSourceExceptions.map((exception, index) => (
                         <div key={`demat-${exception.pageNumber}-${exception.identifier}-${index}`} className="flex flex-wrap justify-between gap-2 text-muted-foreground">
                           <span>{sourceLabel(exception)} · Page {exception.pageNumber}</span>

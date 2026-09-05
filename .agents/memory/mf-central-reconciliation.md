@@ -43,7 +43,7 @@ MF Central summary PDFs do not print ISINs. Resolve a row only through an exact 
 
 **Why:** Current-NAV matching breaks on older statements, fuzzy scheme-name matching can cross schemes, and treating the first concatenated AMFI token as universal can label an IDCW folio with the wrong option identity.
 
-**How to apply:** Never synthesize an ISIN or fall back across Growth, payout, and reinvestment. Exclude ambiguous, missing-ISIN, demat-client-ID-only, and malformed rows with visible errors; zero-balance rows are safe only after authoritative identity and complete numeric parsing.
+**How to apply:** Never synthesize an ISIN or fall back across Growth, payout, and reinvestment. Exclude ambiguous, missing-ISIN, and malformed rows with visible errors; handle demat client-ID rows only through the separate custody reconciliation rule below. Zero-balance rows are safe only after authoritative identity and complete numeric parsing.
 
 Cross-store ISIN+folio uniqueness is a database boundary, not merely a reconciliation-route check. Current MF writes and Short Term Fund writes must share one tenant-scoped identity lock and reject a normalized identity already current in the other store.
 
@@ -74,3 +74,9 @@ MF Central parser exceptions are part of source accounting, not disposable warni
 **Why:** Warning-only exclusions understate the statement total and can make an incomplete reconciliation appear complete; an empty ISIN can also falsely match another empty identity unless rejected before comparison.
 
 **How to apply:** Detect candidate rows without requiring every optional column, list each exception with source evidence, include reviewable values in the run tally, reject invalid ISINs before holding-key matching, and enforce hard blocks on both client and server.
+
+Demat mutual-fund rows use client ID + exact ISIN against one uniquely identified current custody account; they are read-only reconciliation evidence and must never enter folio-fund write paths.
+
+**Why:** MF Central omits the DP ID for demat funds. A client ID alone can collide across DPs, while name matching or treating it as a folio can omit or double-count the same position.
+
+**How to apply:** Trust only custody accounts created from a user/tenant-bound server parse of a custody CAS, with canonical depository/DP/client identity and source hash. Require the latest non-history holding to match that account, ISIN, units, and value. Any collision, duplicate source row, missing identity, or difference remains a blocking exception. Re-uploading an identical MF Central source may append missing demat evidence to a legacy run under its run lock, with append-only audit events.

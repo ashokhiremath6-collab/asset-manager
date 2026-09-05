@@ -386,9 +386,77 @@ export interface CurrentHolding {
   snapshotId: string;
   entityId: string | null;
   isin: string | null;
-  accountId: string | null; // folio
+  accountId: string | null; // folio or canonical DP:client custody identity
+  custodySource?: "NSDL_CDSL_CAS" | null;
+  isCustodyAccountIdentity?: boolean;
   quantity: number | null;  // units
   currentValue: number | null;
+}
+
+export function normalizeDematClientId(value: string | null | undefined): string {
+  return (value ?? "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
+}
+
+export function classifyDematSourceDuplicates(
+  rows: Array<{ isin: string; clientId: string }>,
+): Map<number, number[]> {
+  const keyToIndexes = new Map<string, number[]>();
+  rows.forEach((row, index) => {
+    const key = `${row.isin.trim().toUpperCase()}::${normalizeDematClientId(row.clientId)}`;
+    const indexes = keyToIndexes.get(key) ?? [];
+    indexes.push(index);
+    keyToIndexes.set(key, indexes);
+  });
+  const duplicates = new Map<number, number[]>();
+  for (const indexes of Array.from(keyToIndexes.values())) {
+    if (indexes.length < 2) continue;
+    for (const index of indexes) duplicates.set(index, indexes.filter(other => other !== index));
+  }
+  return duplicates;
+}
+
+export function holdingDematClientId(holding: CurrentHolding): string | null {
+  if (holding.custodySource !== "NSDL_CDSL_CAS") return null;
+  const raw = (holding.accountId ?? "").trim();
+  if (!raw || !raw.includes(":")) return null;
+  const parts = raw.split(":");
+  const dpId = normalizeDematClientId(parts.slice(0, -1).join(":"));
+  const clientId = normalizeDematClientId(parts.at(-1));
+  if (!dpId) return null;
+  return clientId || null;
+}
+
+export function compareDematSourceToCurrentHoldings(
+  sourceIsin: string,
+  sourceClientId: string,
+  sourceUnits: number | null | undefined,
+  sourceValue: number | null | undefined,
+  holdings: CurrentHolding[],
+): ComparisonResult {
+  const clientId = normalizeDematClientId(sourceClientId);
+  if (!isValidMfIsin(sourceIsin) || !clientId) {
+    return { status: "MISSING", matchedHoldings: [], conflictHoldings: [] };
+  }
+  const accountHoldings = holdings.filter(h => holdingDematClientId(h) === clientId);
+  const accountIds = new Set(accountHoldings.map(h => (h.accountId ?? "").trim().toUpperCase()));
+  if (accountIds.size !== 1) {
+    return {
+      status: accountIds.size > 1 ? "ENTITY_CONFLICT" : "MISSING",
+      matchedHoldings: [],
+      conflictHoldings: accountHoldings.filter(h => !h.isCustodyAccountIdentity),
+    };
+  }
+  const matches = accountHoldings.filter(h =>
+    !h.isCustodyAccountIdentity
+    && (h.isin ?? "").trim().toUpperCase() === sourceIsin.trim().toUpperCase()
+  );
+  if (matches.length !== 1) {
+    return { status: matches.length > 1 ? "DUPLICATE" : "MISSING", matchedHoldings: matches, conflictHoldings: [] };
+  }
+  const current = matches[0];
+  const different = Math.abs((sourceUnits ?? 0) - (current.quantity ?? 0)) > UNITS_TOLERANCE
+    || Math.abs((sourceValue ?? 0) - (current.currentValue ?? 0)) > VALUE_TOLERANCE;
+  return { status: different ? "DIFFERENT" : "MATCHED", matchedHoldings: matches, conflictHoldings: [] };
 }
 
 export interface ComparisonResult {
