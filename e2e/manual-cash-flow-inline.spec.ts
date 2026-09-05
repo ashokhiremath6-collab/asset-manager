@@ -17,6 +17,10 @@ test.describe("inline staged manual cash-flow entry", () => {
       submitted = route.request().postDataJSON();
       await route.fulfill(json({ created: 3 }));
     });
+    const openButton = page.getByTestId("button-open-manual-cash-flow-entry");
+    await expect(openButton).toBeEnabled();
+    await expect(page.getByTestId("manual-cash-flow-entry-panel")).toBeHidden();
+    await openButton.click();
     const panel = page.getByTestId("manual-cash-flow-entry-panel");
     await expect(panel).toBeVisible();
     await expect(page.getByTestId("select-cash-flow-target")).toContainText("Example Bond");
@@ -43,6 +47,9 @@ test.describe("inline staged manual cash-flow entry", () => {
 
   test("remains reachable on a narrow mobile viewport", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 640 });
+    const openButton = page.getByTestId("button-open-manual-cash-flow-entry");
+    await expect(openButton).toBeEnabled();
+    await openButton.click();
     const panel = page.getByTestId("manual-cash-flow-entry-panel");
     await expect(panel).toBeVisible();
     await expect.poll(async () => {
@@ -50,5 +57,8 @@ test.describe("inline staged manual cash-flow entry", () => {
       return box ? box.x + box.width : Number.POSITIVE_INFINITY;
     }).toBeLessThanOrEqual(360);
     await expect(page.getByTestId("input-inline-cash-flow-date")).toBeVisible();
+    await page.getByTestId("button-close-manual-cash-flow-entry").click();
+    await expect(panel).toBeHidden();
+    await expect(openButton).toBeVisible();
   });
 });

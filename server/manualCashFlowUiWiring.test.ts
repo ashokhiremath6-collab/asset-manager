@@ -55,6 +55,8 @@ test("eligible asset pages expose the inline staged-entry workspace", () => {
     "pages/InsurancePolicies.tsx",
   ];
   const panel = read("components/ManualCashFlowEntryPanel.tsx");
+  assert.match(panel, /data-testid="button-open-manual-cash-flow-entry"/);
+  assert.match(panel, /data-testid="button-close-manual-cash-flow-entry"/);
   assert.match(panel, /data-testid="manual-cash-flow-entry-panel"/);
   assert.match(panel, /data-testid="select-cash-flow-target"/);
   assert.match(panel, /cash-flows\/batch/);

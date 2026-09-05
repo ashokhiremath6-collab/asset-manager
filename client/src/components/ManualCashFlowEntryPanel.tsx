@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { MoreVertical, Plus, Trash2 } from "lucide-react";
+import { MoreVertical, Plus, Trash2, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { apiRequest } from "@/lib/queryClient";
@@ -29,6 +29,7 @@ const symbol = (currency?: string | null) => ({ INR: "₹", USD: "$", GBP: "£",
 export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry" }: { targets: ManualCashFlowTarget[]; title?: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [isOpen, setIsOpen] = useState(false);
   const [targetId, setTargetId] = useState(targets[0]?.id || "");
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [staged, setStaged] = useState<CashFlowEntry[]>([]);
@@ -43,7 +44,7 @@ export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry" }:
   const flowsEndpoint = target ? manualCashFlowEndpoint(target, "cash-flows") : "";
   const performanceEndpoint = target ? manualCashFlowEndpoint(target, "performance") : "";
   const { data, isLoading } = useQuery<CashFlowEntry[] | { entries?: CashFlowEntry[]; history?: CashFlowEntry[]; flows?: CashFlowEntry[]; valuations?: CashFlowEntry[] }>({
-    queryKey: ["manual-cash-flows", target?.assetClass, target?.id], queryFn: async () => (await apiRequest("GET", flowsEndpoint)).json(), enabled: !!target,
+    queryKey: ["manual-cash-flows", target?.assetClass, target?.id], queryFn: async () => (await apiRequest("GET", flowsEndpoint)).json(), enabled: isOpen && !!target,
   });
   const recorded = (Array.isArray(data) ? data : data?.entries || data?.history || [...(data?.flows || []).map((entry) => ({ ...entry, kind: "FLOW" as const })), ...(data?.valuations || []).map((entry) => ({ ...entry, kind: "VALUATION" as const, date: entry.date || entry.valuationDate || "" }))]).filter((entry) => !!entry.date).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const entryStatus = (entry: CashFlowEntry) => entry.entryKind === "REVERSAL" ? "Reversal" : entry.id && recorded.some((item) => item.supersedesId === entry.id) ? "Superseded" : "Active";
@@ -63,9 +64,22 @@ export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry" }:
     setStaged((rows) => [...rows, { kind: isValuation ? "VALUATION" : "FLOW", date, amount: hasWithholding ? gross - tax : gross, ...(!isValuation ? { type: draft.type } : {}), ...(hasWithholding ? { grossAmount: gross, withholdingTax: tax } : {}), ...(!isValuation && draft.description.trim() ? { description: draft.description.trim() } : {}), ...(draft.evidenceReference.trim() ? { evidenceReference: draft.evidenceReference.trim() } : {}), ...(editingParent ? { entryKind: "CORRECTION" as const, supersedesId: editingParent.id } : {}) }]);
     setDraft(emptyDraft()); setEditingParent(null);
   };
-  if (!targets.length) return <Card className="border-dashed"><CardContent className="py-5 text-sm text-muted-foreground">Add an eligible holding to begin recording its dated cash-flow history.</CardContent></Card>;
+  if (!isOpen) return <div className="flex flex-wrap items-center justify-end gap-2">
+    {!targets.length && <span className="text-xs text-muted-foreground">Add an eligible holding before recording cash flows.</span>}
+    <Button
+      type="button"
+      variant="outline"
+      disabled={!targets.length}
+      aria-expanded="false"
+      onClick={() => setIsOpen(true)}
+      data-testid="button-open-manual-cash-flow-entry"
+    >
+      <Plus className="mr-1.5 size-4" />
+      Cash-flow entry
+    </Button>
+  </div>;
   return <Card className="border-primary/20 bg-card" data-testid="manual-cash-flow-entry-panel"><CardContent className="space-y-3 p-4 sm:p-5">
-    <div className="flex flex-col justify-between gap-1 sm:flex-row sm:items-baseline"><div><h2 className="text-sm font-bold tracking-tight">{title}</h2><p className="text-xs text-muted-foreground">Stage dated entries, review the ledger, then save the complete batch together.</p></div><span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Ledger workspace</span></div>
+    <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-bold tracking-tight">{title}</h2><p className="text-xs text-muted-foreground">Stage dated entries, review the ledger, then save the complete batch together.</p></div><Button type="button" variant="ghost" size="sm" onClick={() => setIsOpen(false)} data-testid="button-close-manual-cash-flow-entry"><X className="mr-1 size-4" />Close</Button></div>
     <div className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 md:grid-cols-6">
       <div className="space-y-1 md:col-span-2"><Label>Holding</Label><Select value={targetId} onValueChange={(value) => { setTargetId(value); setStaged([]); setEditingParent(null); }}><SelectTrigger data-testid="select-cash-flow-target"><SelectValue /></SelectTrigger><SelectContent>{targets.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select></div>
       <div className="space-y-1"><Label>Entry type</Label><Select value={draft.type} disabled={!!editingParent} onValueChange={(type: FlowType) => setDraft((row) => ({ ...row, type, withholdingTax: "" }))}><SelectTrigger data-testid="select-inline-cash-flow-type"><SelectValue /></SelectTrigger><SelectContent>{TYPES.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></div>
