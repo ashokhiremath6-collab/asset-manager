@@ -14,6 +14,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { Scale, Plus, Pencil, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 interface FixedIncomeHolding {
@@ -516,6 +517,8 @@ export default function FixedIncome() {
         </Dialog>
         </div>
       </div>
+
+      <ManualCashFlowEntryPanel title="Fixed-income cash-flow entry" targets={holdings.map((holding) => ({ assetClass: "FIXED_INCOME" as const, id: holding.id, name: holding.instrumentName, currency: "INR" }))} />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card className="border-border/60">

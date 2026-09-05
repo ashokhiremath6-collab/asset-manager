@@ -44,3 +44,23 @@ test("only the six manual-ledger asset families expose targets", () => {
     assert.doesNotMatch(read(path), /manualCashFlowTarget/, `${path} must retain its existing entry path`);
   }
 });
+
+test("eligible asset pages expose the inline staged-entry workspace", () => {
+  const pages = [
+    "pages/DebtFunds.tsx",
+    "pages/FixedIncome.tsx",
+    "pages/RealEstate.tsx",
+    "pages/PrivateEquity.tsx",
+    "pages/PrivateInvestments.tsx",
+    "pages/InsurancePolicies.tsx",
+  ];
+  const panel = read("components/ManualCashFlowEntryPanel.tsx");
+  assert.match(panel, /data-testid="manual-cash-flow-entry-panel"/);
+  assert.match(panel, /data-testid="select-cash-flow-target"/);
+  assert.match(panel, /cash-flows\/batch/);
+  assert.match(panel, /Correct entry/);
+  assert.match(panel, /Record reversal/);
+  for (const path of pages) {
+    assert.match(read(path), /ManualCashFlowEntryPanel/, `${path} must render page-level entry`);
+  }
+});

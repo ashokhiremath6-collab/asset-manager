@@ -28,6 +28,7 @@ import {
   Loader2, Check, List, LayoutGrid
 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 
 const STAGES = ["Pre-Seed", "Seed", "Series A", "Series B", "Series C", "Series D+", "Pre-IPO", "Growth", "Buyout", "Other"];
 const INSTRUMENTS = ["Equity", "CCPS", "CCD", "SAFE", "Convertible Note", "Preference Shares", "Warrants", "Other"];
@@ -611,6 +612,8 @@ export default function PrivateInvestments() {
         </Dialog>
         </div>
       </div>
+
+      <ManualCashFlowEntryPanel title="Private investment cash-flow entry" targets={filteredInvestments.map((investment: any) => ({ assetClass: "PRIVATE_INVESTMENT" as const, id: investment.id, name: investment.companyName, currency: investment.currency || "INR" }))} />
 
       {/* Import Preview Dialog */}
       <Dialog open={showImport} onOpenChange={(open) => { if (!open) { setShowImport(false); setImportData(null); setImportSelected(new Set()); } }}>

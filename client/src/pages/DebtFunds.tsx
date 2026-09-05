@@ -28,6 +28,7 @@ import {
   List, LayoutGrid
 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 
 function computeAnnualizedIRR(invested: number | null, current: number | null, purchaseDate: string | null): number | null {
   if (!invested || !current || !purchaseDate || invested <= 0) return null;
@@ -682,6 +683,8 @@ export default function DebtFunds() {
           <DeleteAllButton endpoint="/api/debt-funds" queryKey="debt-funds" count={allDebtFunds.length} itemLabel="fund" />
         </div>
       </div>
+
+      <ManualCashFlowEntryPanel title="Debt fund cash-flow entry" targets={funds.map((fund: any) => ({ assetClass: "DEBT_FUND" as const, id: fund.id, name: fund.fundName, currency: "INR" }))} />
 
       {unassignedFunds.length > 0 && (
         <Card className="border-amber-300 bg-amber-50/40" data-testid="card-debt-owner-assignments">

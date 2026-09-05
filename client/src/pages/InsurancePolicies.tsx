@@ -39,6 +39,7 @@ import {
 import { AssetPerformanceComparisonCard } from "@/components/AssetPerformanceComparison";
 import { ManualCashFlowDialog, type ManualCashFlowTarget } from "@/components/ManualCashFlowDialog";
 import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
+import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 
 const CATEGORY_LABELS: Record<InsuranceCategory, string> = {
   CARS: "Cars",
@@ -227,6 +228,8 @@ export default function InsurancePolicies() {
           </Dialog>
         </div>
       </div>
+
+      <ManualCashFlowEntryPanel title="Investment policy cash-flow entry" targets={investmentPolicies.map((policy) => ({ assetClass: "INSURANCE_INVESTMENT" as const, id: policy.id, name: policy.policyName, currency: (policy as any).currency || "INR" }))} />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard label="Current policies" value={String(currentPolicies.length)} detail={`${activeCount} active · ${archivedPolicies.length} archived`} testId="text-total-policies" />
