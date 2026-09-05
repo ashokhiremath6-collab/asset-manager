@@ -382,6 +382,25 @@ async function apply() {
     await client.query(`ALTER TABLE mf_reconciliation_runs ENABLE ROW LEVEL SECURITY`);
     console.log("[rls] mf_reconciliation_runs: 3 policies applied (no DELETE), RLS enabled");
 
+    // ── mf_reconciliation_documents (SELECT + INSERT only — immutable source PDFs) ──
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_documents_select_policy ON mf_reconciliation_documents`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_documents_insert_policy ON mf_reconciliation_documents`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_documents_update_policy ON mf_reconciliation_documents`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_documents_delete_policy ON mf_reconciliation_documents`);
+    await client.query(`
+      CREATE POLICY mf_reconciliation_documents_select_policy ON mf_reconciliation_documents
+        FOR SELECT
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY mf_reconciliation_documents_insert_policy ON mf_reconciliation_documents
+        FOR INSERT
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE mf_reconciliation_documents ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE mf_reconciliation_documents FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] mf_reconciliation_documents: SELECT+INSERT policies applied, RLS enabled and forced");
+
     // ── mf_reconciliation_items (SELECT + INSERT + UPDATE; no DELETE — retained records) ──
     await client.query(`DROP POLICY IF EXISTS mf_reconciliation_items_select_policy ON mf_reconciliation_items`);
     await client.query(`DROP POLICY IF EXISTS mf_reconciliation_items_insert_policy ON mf_reconciliation_items`);

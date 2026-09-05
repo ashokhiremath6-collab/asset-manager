@@ -23,6 +23,7 @@ import crypto from "crypto";
 import { desc, eq, and, inArray, sql } from "drizzle-orm";
 import {
   mfReconciliationRuns,
+  mfReconciliationDocuments,
   mfReconciliationItems,
   mfReconciliationEvents,
   entities,
@@ -89,6 +90,8 @@ interface CasSession {
   result: CasParseResult;
   fileHash: string;
   fileName: string;
+  mimeType: string;
+  fileData: Buffer;
   expiresAt: number;
 }
 
@@ -108,6 +111,8 @@ export function cacheCasSession(
   result: CasParseResult,
   fileHash: string,
   fileName: string,
+  mimeType: string,
+  fileData: Buffer,
 ): string {
   evictExpiredCasSessions();
   for (const [id, s] of Array.from(casSessionCache.entries())) {
@@ -120,6 +125,8 @@ export function cacheCasSession(
     result,
     fileHash,
     fileName,
+    mimeType,
+    fileData,
     expiresAt: Date.now() + CAS_SESSION_TTL_MS,
   });
   return id;
@@ -819,6 +826,16 @@ export function registerMfReconciliationRoutes(
             status: hasOpenException ? "PENDING" : "COMPLETE",
           } satisfies InsertMfReconciliationRun).returning();
 
+          await tx.insert(mfReconciliationDocuments).values({
+            runId: r.id,
+            tenantId,
+            fileName: session.fileName,
+            mimeType: session.mimeType,
+            fileSize: session.fileData.length,
+            fileHash,
+            fileData: session.fileData,
+          });
+
           const withRunId = itemInserts.map(it => ({ ...it, runId: r.id }));
           const its = withRunId.length > 0
             ? await tx.insert(mfReconciliationItems).values(withRunId).returning()
@@ -828,9 +845,27 @@ export function registerMfReconciliationRoutes(
         }));
       } catch (err: any) {
         if (err?.code === "DUPLICATE_FILE") {
+          // Older runs may predate source-document retention. Re-uploading the
+          // same CAS repairs that audit gap without creating a second run.
+          let sourceDocumentRestored = false;
+          await withTenantDbContext(userId, tenantId, async tx => {
+            const inserted = await tx.insert(mfReconciliationDocuments).values({
+              runId: err.existingRunId,
+              tenantId,
+              fileName: session.fileName,
+              mimeType: session.mimeType,
+              fileSize: session.fileData.length,
+              fileHash,
+              fileData: session.fileData,
+            }).onConflictDoNothing().returning({ id: mfReconciliationDocuments.id });
+            sourceDocumentRestored = inserted.length > 0;
+          });
           res.status(409).json({
-            message: err.message,
+            message: sourceDocumentRestored
+              ? "This source was already reconciled. Its original PDF has now been attached to the existing run."
+              : err.message,
             existingRunId: err.existingRunId,
+            sourceDocumentRestored,
           });
           return;
         }
@@ -858,6 +893,13 @@ export function registerMfReconciliationRoutes(
 
       let runs: MfReconciliationRun[] = [];
       let allItems: MfReconciliationItem[] = [];
+      let sourceDocuments: Array<{
+        runId: string;
+        fileName: string;
+        mimeType: string;
+        fileSize: number;
+        createdAt: Date;
+      }> = [];
 
       await withTenantDbContext(userId, tenantId, async (tx) => {
         runs = await tx.select()
@@ -873,6 +915,16 @@ export function registerMfReconciliationRoutes(
               inArray(mfReconciliationItems.runId, runs.map(r => r.id)),
               eq(mfReconciliationItems.tenantId, tenantId),
             ));
+          sourceDocuments = await tx.select({
+            runId: mfReconciliationDocuments.runId,
+            fileName: mfReconciliationDocuments.fileName,
+            mimeType: mfReconciliationDocuments.mimeType,
+            fileSize: mfReconciliationDocuments.fileSize,
+            createdAt: mfReconciliationDocuments.createdAt,
+          }).from(mfReconciliationDocuments).where(and(
+            inArray(mfReconciliationDocuments.runId, runs.map(r => r.id)),
+            eq(mfReconciliationDocuments.tenantId, tenantId),
+          ));
         }
       });
 
@@ -894,6 +946,7 @@ export function registerMfReconciliationRoutes(
       for (const p of mfPortfolios) { if (p.entityId) mfEntityIds.add(p.entityId); }
 
       // Per-run summaries
+      const sourceDocumentByRun = new Map(sourceDocuments.map(document => [document.runId, document]));
       const runSummaries = runs.map(run => {
         const runItems = allItems.filter(i => i.runId === run.id);
         const total = runItems.length;
@@ -915,6 +968,7 @@ export function registerMfReconciliationRoutes(
           ...run,
           holderName: run.sourceHolderName,
           statementDate: run.sourceAsOfDate,
+          sourceDocument: sourceDocumentByRun.get(run.id) ?? null,
           summary: {
             total, matched, different, missing, conflict, duplicate, srcDuplicate, unmatched,
             applied, ignored, pending, openExceptions, entityCount: entityIds.size,
@@ -1002,6 +1056,13 @@ export function registerMfReconciliationRoutes(
 
       let run: MfReconciliationRun | undefined;
       let rawItems: MfReconciliationItem[] = [];
+      let sourceDocument: {
+        runId: string;
+        fileName: string;
+        mimeType: string;
+        fileSize: number;
+        createdAt: Date;
+      } | null = null;
 
       await withTenantDbContext(userId, tenantId, async (tx) => {
         const [r] = await tx.select()
@@ -1017,6 +1078,17 @@ export function registerMfReconciliationRoutes(
             eq(mfReconciliationItems.tenantId, tenantId),
           ))
           .orderBy(mfReconciliationItems.sourceIndex);
+        const [document] = await tx.select({
+          runId: mfReconciliationDocuments.runId,
+          fileName: mfReconciliationDocuments.fileName,
+          mimeType: mfReconciliationDocuments.mimeType,
+          fileSize: mfReconciliationDocuments.fileSize,
+          createdAt: mfReconciliationDocuments.createdAt,
+        }).from(mfReconciliationDocuments).where(and(
+          eq(mfReconciliationDocuments.runId, runId),
+          eq(mfReconciliationDocuments.tenantId, tenantId),
+        ));
+        sourceDocument = document ?? null;
       });
 
       if (!run) { res.status(404).json({ message: "Reconciliation run not found" }); return; }
@@ -1030,10 +1102,47 @@ export function registerMfReconciliationRoutes(
         publicLookup: publicLookups.get(i.id),
         requiredInputs: requiredReconciliationInputs(i, publicLookups.get(i.id)!),
       }));
-      res.json({ run, items, tally: buildReconciliationTally(rawItems, publicLookups) });
+      res.json({ run, sourceDocument, items, tally: buildReconciliationTally(rawItems, publicLookups) });
     } catch (err: any) {
       console.error("[mf-recon] get error:", err);
       res.status(500).json({ message: err.message || "Failed to get reconciliation run" });
+    }
+  });
+
+  // ── GET /api/mf-reconciliations/:id/document ────────────────────────────
+  app.get("/api/mf-reconciliations/:id/document", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const userId = getUserId(req);
+      const runId = String(req.params.id);
+      const document = await withTenantDbContext(userId, tenantId, async tx => {
+        const [row] = await tx.select({
+          fileName: mfReconciliationDocuments.fileName,
+          mimeType: mfReconciliationDocuments.mimeType,
+          fileSize: mfReconciliationDocuments.fileSize,
+          fileData: mfReconciliationDocuments.fileData,
+        }).from(mfReconciliationDocuments).where(and(
+          eq(mfReconciliationDocuments.runId, runId),
+          eq(mfReconciliationDocuments.tenantId, tenantId),
+        ));
+        return row;
+      });
+      if (!document) {
+        res.status(404).json({ message: "The original PDF was not retained for this reconciliation run" });
+        return;
+      }
+      // The upload route accepts PDF magic only. Never reflect a client-supplied
+      // MIME type into a same-origin response.
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Length", String(document.fileSize));
+      res.setHeader("Cache-Control", "private, no-store");
+      const disposition = req.query.download === "true" ? "attachment" : "inline";
+      res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(document.fileName)}`);
+      res.send(document.fileData);
+    } catch (err: any) {
+      console.error("[mf-recon] source document error:", err);
+      res.status(500).json({ message: err.message || "Failed to load source document" });
     }
   });
 

@@ -62,3 +62,9 @@ Before any holding write, the complete source statement must partition exactly o
 **Why:** A per-row check can pass while another reviewer changes ownership, identity, or routing between preflight and write. A source-wide gate prevents partial classification from entering the register.
 
 **How to apply:** Keep the run-level allocation gate and target-destination check inside the same locked transaction as the holding mutation. Per-position portfolio and identity locks still protect the actual current-state update.
+
+The original MF Central PDF is immutable evidence and must commit atomically with its reconciliation run and source rows. Historical runs that predate retention may be repaired only by re-uploading the identical hashed source into the existing run.
+
+**Why:** Parsed rows, filenames, and hashes prove what was extracted but cannot reproduce or independently audit the source document.
+
+**How to apply:** Store the PDF behind forced tenant RLS with no update/delete path, return metadata in run history, and serve bytes only through an authenticated tenant-checked download using canonical PDF headers and private no-store caching.

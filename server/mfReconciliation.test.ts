@@ -46,6 +46,9 @@ import {
 import {
   assertItemDestinationFromLookup,
   buildReconciliationTally,
+  cacheCasSession,
+  computeFileHash,
+  getCasSession,
   reconciliationRunLockKey,
   requiredReconciliationInputs,
 } from "./mf-reconciliation-routes";
@@ -323,6 +326,48 @@ test("the final locked destination check rejects a route changed after preflight
   assert.doesNotThrow(
     () => assertItemDestinationFromLookup(item, "SHORT_TERM_FUND", lookup),
   );
+});
+
+test("CAS parse sessions retain the exact source PDF until the durable run is created", () => {
+  const fileData = Buffer.from("%PDF-1.7 source evidence");
+  const sessionId = cacheCasSession(
+    "tenant-a",
+    "user-a",
+    { mutualFunds: { folios: [] } } as any,
+    computeFileHash(fileData),
+    "mf-central.pdf",
+    "application/pdf",
+    fileData,
+  );
+  const session = getCasSession(sessionId);
+  assert.ok(session);
+  assert.equal(session.fileName, "mf-central.pdf");
+  assert.equal(session.mimeType, "application/pdf");
+  assert.deepEqual(session.fileData, fileData);
+});
+
+test("MF Central source documents are tenant-scoped, immutable, and downloadable", () => {
+  const schemaSource = readFileSync("shared/schema.ts", "utf8");
+  const routeSource = readFileSync("server/mf-reconciliation-routes.ts", "utf8");
+  const rlsSource = readFileSync("scripts/applyRlsPolicies.ts", "utf8");
+  const table = schemaSource.slice(
+    schemaSource.indexOf('pgTable("mf_reconciliation_documents"'),
+    schemaSource.indexOf("// One item per source folio row"),
+  );
+  assert.match(table, /tenantId: varchar\("tenant_id"\)\.notNull\(\)/);
+  assert.match(table, /fileData: bytea\("file_data"\)\.notNull\(\)/);
+  assert.match(table, /uniqueIndex\("uq_mf_recon_documents_run"\)/);
+
+  assert.match(routeSource, /tx\.insert\(mfReconciliationDocuments\)[\s\S]*runId: r\.id[\s\S]*fileData: session\.fileData/);
+  assert.match(routeSource, /\/api\/mf-reconciliations\/:id\/document[\s\S]*eq\(mfReconciliationDocuments\.tenantId, tenantId\)/);
+  assert.match(routeSource, /res\.setHeader\("Content-Type", "application\/pdf"\)/);
+  assert.match(routeSource, /res\.setHeader\("X-Content-Type-Options", "nosniff"\)/);
+  assert.match(routeSource, /sourceDocumentRestored[\s\S]*onConflictDoNothing/);
+
+  assert.match(rlsSource, /mf_reconciliation_documents_select_policy/);
+  assert.match(rlsSource, /mf_reconciliation_documents_insert_policy/);
+  assert.match(rlsSource, /ALTER TABLE mf_reconciliation_documents FORCE ROW LEVEL SECURITY/);
+  assert.doesNotMatch(rlsSource, /CREATE POLICY mf_reconciliation_documents_(update|delete)_policy/);
 });
 
 test("reconciliation date parsing accepts ISO and statement dates", () => {

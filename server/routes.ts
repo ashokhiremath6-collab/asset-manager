@@ -16938,6 +16938,10 @@ Respond with ONLY valid JSON:
         res.status(400).json({ message: "No file uploaded" });
         return;
       }
+      if (!file.buffer.subarray(0, 1024).includes(Buffer.from("%PDF-"))) {
+        res.status(400).json({ message: "MF Central source must be a valid PDF file" });
+        return;
+      }
 
       // Decrypt in place — tries the provided password, then stored entity PANs.
       if (!await unlockReqPdfs(req, res, tenantId)) return;
@@ -16963,7 +16967,15 @@ Respond with ONLY valid JSON:
       try {
         const userId = getUserId(req);
         const fileHash = computeFileHash(file.buffer);
-        reconciliationSessionId = cacheCasSession(tenantId, userId, result, fileHash, file.originalname || "");
+        reconciliationSessionId = cacheCasSession(
+          tenantId,
+          userId,
+          result,
+          fileHash,
+          file.originalname || "mf-central-cas.pdf",
+          "application/pdf",
+          file.buffer,
+        );
         entityMatch = await computeEntityMatchForCas(result, tenantId);
       } catch (e: any) {
         console.warn("[cas-parse] Reconciliation session cache failed:", e?.message);

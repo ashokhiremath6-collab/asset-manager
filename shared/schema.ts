@@ -2175,6 +2175,28 @@ export const insertMfReconciliationRunSchema = createInsertSchema(mfReconciliati
 export type MfReconciliationRun = typeof mfReconciliationRuns.$inferSelect;
 export type InsertMfReconciliationRun = z.infer<typeof insertMfReconciliationRunSchema>;
 
+// Original source PDF retained with the immutable reconciliation run.
+// Append-only: policies permit SELECT + INSERT, but never UPDATE/DELETE.
+export const mfReconciliationDocuments = pgTable("mf_reconciliation_documents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  runId: varchar("run_id").notNull().references(() => mfReconciliationRuns.id),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileSize: integer("file_size").notNull(),
+  fileHash: text("file_hash").notNull(),
+  fileData: bytea("file_data").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_mf_recon_documents_run").on(t.runId),
+  index("idx_mf_recon_documents_tenant").on(t.tenantId),
+  uniqueIndex("uq_mf_recon_documents_tenant_hash").on(t.tenantId, t.fileHash),
+]);
+
+export const insertMfReconciliationDocumentSchema = createInsertSchema(mfReconciliationDocuments).omit({ id: true, createdAt: true });
+export type MfReconciliationDocument = typeof mfReconciliationDocuments.$inferSelect;
+export type InsertMfReconciliationDocument = z.infer<typeof insertMfReconciliationDocumentSchema>;
+
 // One item per source folio row. Mutable (reviewer resolves items).
 export const mfReconciliationItems = pgTable("mf_reconciliation_items", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

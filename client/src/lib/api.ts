@@ -228,6 +228,8 @@ export const api = {
     fetchAPI("/mf-reconciliations/start", { method: "POST", body: JSON.stringify(data) }),
   getMfReconciliations: () => fetchAPI("/mf-reconciliations"),
   getMfReconciliation: (id: string) => fetchAPI(`/mf-reconciliations/${id}`),
+  mfReconciliationDocumentUrl: (id: string, download = false) =>
+    `${API_BASE}/mf-reconciliations/${encodeURIComponent(id)}/document${download ? "?download=true" : ""}`,
   getMfReconciliationCandidates: (runId: string, itemId: string) =>
     fetchAPI(`/mf-reconciliations/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/candidates`),
   confirmMfReconciliationSource: (runId: string, itemId: string, body: MfReconciliationSourceConfirmation) =>
