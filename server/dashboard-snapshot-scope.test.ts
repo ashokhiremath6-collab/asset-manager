@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectDashboardSnapshotForScope, suppressSupersededDbsHoldings } from "./dashboard-snapshot-scope";
+import {
+  applyLrsCurrentView,
+  selectDashboardSnapshotForScope,
+  suppressSupersededDbsHoldings,
+} from "./dashboard-snapshot-scope";
 
 const portfolio = { entityId: null };
 const entries = [
@@ -294,4 +298,33 @@ test("matching accounts in non-Wealth-Register portfolios are not broadly suppre
 
   assert.equal(selected.length, 2);
   assert.equal(selected[0].latest.id, "manual");
+});
+
+test("dashboard applies the same DBS supersession projection as the LRS summary", () => {
+  const selected = applyLrsCurrentView([
+    {
+      portfolio: { type: "FOREIGN_STOCKS", name: "LRS – Bonds and Debentures", entityId: null },
+      latest: { id: "legacy", sourceName: "Wealth Register Report", evidenceKind: null },
+      holdings: [
+        { entityId: "ashok", accountId: "S-392549-0", companyName: "Equity Linked Note" },
+        { entityId: "ashok", accountId: "OTHER-BANK-1", companyName: "Export Import Bank Note" },
+      ],
+    },
+    {
+      portfolio: { type: "FOREIGN_STOCKS", name: "LRS – DBS Fixed Income", entityId: "ashok" },
+      latest: { id: "august", sourceName: "DBS Investment Statement:new", evidenceKind: "DBS_RECONCILED" },
+      holdings: [{ entityId: "ashok", accountId: "S-392549-0", companyName: "Sumitomo Life Note" }],
+    },
+    {
+      portfolio: { type: "FIXED_INCOME", name: "Domestic Fixed Income", entityId: "ashok" },
+      latest: { id: "domestic", sourceName: "Wealth Register Report", evidenceKind: null },
+      holdings: [{ entityId: "ashok", accountId: "S-392549-0", companyName: "Domestic Bond" }],
+    },
+  ]);
+
+  assert.equal(selected.length, 3);
+  assert.deepEqual(selected[0].holdings.map((holding) => holding.companyName), ["Export Import Bank Note"]);
+  assert.equal(selected[0].partial, true);
+  assert.equal(selected[1].latest.id, "august");
+  assert.equal(selected[2].latest.id, "domestic");
 });

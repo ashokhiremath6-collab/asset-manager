@@ -25,7 +25,7 @@ export type SnapshotEntry<
 };
 
 type CurrentPortfolioEntry<
-  TPortfolio extends PortfolioScope & { name?: string | null },
+  TPortfolio extends PortfolioScope & { name?: string | null; type?: string | null },
   TSnapshot extends SnapshotLike,
   THolding extends HoldingScope & {
     accountId?: string | null;
@@ -40,7 +40,7 @@ type CurrentPortfolioEntry<
 };
 
 export function suppressSupersededDbsHoldings<
-  TPortfolio extends PortfolioScope & { name?: string | null },
+  TPortfolio extends PortfolioScope & { name?: string | null; type?: string | null },
   TSnapshot extends SnapshotLike,
   THolding extends HoldingScope & {
     accountId?: string | null;
@@ -106,6 +106,35 @@ export function suppressSupersededDbsHoldings<
       holdings: filtered,
       partial: entry.partial || filtered.length !== entry.holdings.length,
     }];
+  });
+}
+
+export function applyLrsCurrentView<
+  TPortfolio extends PortfolioScope & { name?: string | null; type?: string | null },
+  TSnapshot extends SnapshotLike,
+  THolding extends HoldingScope & {
+    accountId?: string | null;
+    companyName?: string | null;
+    rawHoldingText?: string | null;
+  },
+>(
+  entries: CurrentPortfolioEntry<TPortfolio, TSnapshot, THolding>[],
+): CurrentPortfolioEntry<TPortfolio, TSnapshot, THolding>[] {
+  const lrsEntries = entries.filter((entry) => entry.portfolio.type === "FOREIGN_STOCKS");
+  if (lrsEntries.length === 0) return entries;
+
+  const projectedLrsEntries = suppressSupersededDbsHoldings(lrsEntries);
+  const projectedByOriginal = new Map(
+    projectedLrsEntries.map((entry) => [entry, entry]),
+  );
+  const projectedBySnapshot = new Map(
+    projectedLrsEntries.map((entry) => [entry.latest.id, entry]),
+  );
+
+  return entries.flatMap((entry) => {
+    if (entry.portfolio.type !== "FOREIGN_STOCKS") return [entry];
+    const projected = projectedByOriginal.get(entry) ?? projectedBySnapshot.get(entry.latest.id);
+    return projected ? [projected] : [];
   });
 }
 

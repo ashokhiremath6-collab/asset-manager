@@ -86,7 +86,11 @@ import { getMarketClock, shouldRunEndOfDayRefresh, startEndOfDayScheduler } from
 import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { registerResearchReportRoutes } from "./research-reports-routes";
-import { selectDashboardSnapshotForScope, suppressSupersededDbsHoldings } from "./dashboard-snapshot-scope";
+import {
+  applyLrsCurrentView,
+  selectDashboardSnapshotForScope,
+  suppressSupersededDbsHoldings,
+} from "./dashboard-snapshot-scope";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
 import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES } from "./real-estate-vault";
@@ -2693,7 +2697,7 @@ export async function registerRoutes(
         const current = await loadCurrentPortfolioHoldingsAcrossOwners(fp);
         return current ? { portfolio: fp, ...current } : null;
       }))).filter(Boolean) as any[];
-      const fsCurrent = suppressSupersededDbsHoldings(fsCandidates);
+      const fsCurrent = applyLrsCurrentView(fsCandidates);
       const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
       for (const current of fsCurrent) {
         const fp = current.portfolio;
@@ -2769,7 +2773,7 @@ export async function registerRoutes(
         }
         return { portfolio: p, p, latest, holdings, symByHolding, partial: current.partial };
       }))).filter(Boolean) as Array<{ portfolio: any; p: any; latest: any; holdings: any[]; symByHolding: Map<string, string> }>;
-      const lrsData = suppressSupersededDbsHoldings(lrsCandidates);
+      const lrsData = applyLrsCurrentView(lrsCandidates);
       // Phase 2: ONE batched Yahoo call for every symbol across all portfolios.
       const lrsAllSymbols = Array.from(new Set(lrsData.flatMap((d) => Array.from(d.symByHolding.values()))));
       const quotes = lrsAllSymbols.length > 0 ? await getLiveQuotes(lrsAllSymbols) : {};
@@ -9939,7 +9943,9 @@ export async function registerRoutes(
     phase("corrections");
     // Drop duplicate same-name portfolios (same register imported by more
     // than one shared-group user) before totalling — keep the newest snapshot.
-    let portfolioEntries = dedupePortfolioEntries(portfolioEntriesRaw);
+    let portfolioEntries = applyLrsCurrentView(
+      dedupePortfolioEntries(portfolioEntriesRaw),
+    );
     if (entityFilter) {
       // Keep a portfolio when it belongs to the entity, or when it contains
       // holdings tagged to the entity (holding tag overrides portfolio tag).
