@@ -10007,7 +10007,7 @@ export async function registerRoutes(
           snapshotEntries.push(entry);
         }
       }
-      const selected = selectDashboardSnapshotForScope(
+      const selected = selectCanonicalSnapshot(
         portfolio,
         snapshotEntries,
         entityFilter,

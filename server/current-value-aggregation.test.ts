@@ -229,11 +229,11 @@ test("partial owner-merged snapshots use retained holdings instead of one headli
   }), 62.29);
 });
 
-test("canonical owner slices preserve both current owners and their entity totals", () => {
+test("PMS statements replace older owner slices instead of carrying them forward", () => {
   const cellularId = "cellular";
   const ashokId = "ashok";
   const slices = selectCanonicalOwnerSlices(
-    { entityId: cellularId },
+    { type: "PMS", entityId: cellularId },
     [
       {
         latest: { id: "jul", asOfDate: "2026-07-31", totalValue: 19 },
@@ -257,17 +257,14 @@ test("canonical owner slices preserve both current owners and their entity total
   const values = new Map(
     slices.map((slice) => [slice.entityId, canonicalSnapshotBaseValue(slice)]),
   );
-  assert.deepEqual(new Set(values.keys()), new Set([cellularId, ashokId]));
-  assert.equal(values.get(cellularId), 21.634286);
-  assert.equal(values.get(ashokId), 20.642176);
-  assert.ok(Math.abs(
-    Array.from(values.values()).reduce((sum, value) => sum + value, 0) - 42.276462,
-  ) < 1e-9);
+  assert.deepEqual(new Set(values.keys()), new Set([cellularId]));
+  assert.equal(values.get(cellularId), 19);
+  assert.equal(values.has(ashokId), false);
 });
 
-test("owner slices use holding totals when a shared snapshot headline covers several owners", () => {
+test("one current PMS statement can still expose several owner slices", () => {
   const slices = selectCanonicalOwnerSlices(
-    { entityId: "owner-a" },
+    { type: "PMS", entityId: "owner-a" },
     [{
       latest: { id: "shared", asOfDate: "2026-07-31", totalValue: 110 },
       holdings: [

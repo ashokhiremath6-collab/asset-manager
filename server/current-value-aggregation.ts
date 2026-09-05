@@ -2,6 +2,7 @@ import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insu
 import {
   applyLrsCurrentView,
   selectDashboardSnapshotForScope,
+  selectLatestDashboardSnapshotForScope,
   type SnapshotEntry,
 } from "./dashboard-snapshot-scope";
 
@@ -92,11 +93,19 @@ export function selectCanonicalSnapshot<TSnapshot extends {
 }, THolding extends {
   entityId?: string | null;
 }>(
-  portfolio: { entityId?: string | null },
+  portfolio: { entityId?: string | null; type?: string | null },
   entries: SnapshotEntry<TSnapshot, THolding>[],
   entityIds: Set<string> | null,
   includeUnassigned: boolean,
 ) {
+  if (portfolio.type === "PMS") {
+    return selectLatestDashboardSnapshotForScope(
+      portfolio,
+      entries,
+      entityIds,
+      includeUnassigned,
+    );
+  }
   return selectDashboardSnapshotForScope(portfolio, entries, entityIds, includeUnassigned);
 }
 
@@ -105,7 +114,7 @@ export function selectCanonicalSnapshot<TSnapshot extends {
  * This keeps an all-owners total equal to Dashboard while preserving entity filters.
  */
 export function selectCanonicalOwnerSlices(
-  portfolio: { entityId?: string | null },
+  portfolio: { entityId?: string | null; type?: string | null },
   entries: SnapshotEntry<any, any>[],
 ): Array<{
   entityId: string | null;

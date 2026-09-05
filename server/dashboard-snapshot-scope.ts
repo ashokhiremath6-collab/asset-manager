@@ -217,3 +217,43 @@ export function selectDashboardSnapshotForScope<
   const newest = orderedSnapshots[0];
   return newest ? entriesBySnapshotId.get(newest.id) ?? null : null;
 }
+
+/**
+ * Full-replacement statements (currently PMS) never carry an older owner's
+ * slice forward. Scope filtering is applied only inside the newest eligible
+ * statement.
+ */
+export function selectLatestDashboardSnapshotForScope<
+  TSnapshot extends SnapshotLike,
+  THolding extends HoldingScope,
+>(
+  portfolio: PortfolioScope,
+  entries: SnapshotEntry<TSnapshot, THolding>[],
+  entityIds: Set<string> | null,
+  includeUnassigned: boolean,
+): (SnapshotEntry<TSnapshot, THolding> & { partial?: boolean }) | null {
+  const currentEntries = entries.filter((entry) => {
+    if (entry.latest.evidenceKind === "HISTORY_ONLY") return false;
+    if (
+      entry.latest.sourceName?.startsWith("DBS Investment Statement:") &&
+      entry.latest.evidenceKind !== "DBS_RECONCILED"
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const entriesBySnapshotId = new Map(currentEntries.map((entry) => [entry.latest.id, entry]));
+  const orderedSnapshots = sortSnapshotsByStatementDate(currentEntries.map((entry) => entry.latest));
+  const newest = orderedSnapshots[0];
+  const entry = newest ? entriesBySnapshotId.get(newest.id) ?? null : null;
+  if (!entry || !entityIds) return entry;
+
+  const filtered = entry.holdings.filter((holding) => {
+    const owner = holding.entityId || portfolio.entityId || "__unassigned__";
+    return owner === "__unassigned__" ? includeUnassigned : entityIds.has(owner);
+  });
+  if (filtered.length === 0) return null;
+  return filtered.length === entry.holdings.length
+    ? entry
+    : { latest: entry.latest, holdings: filtered, partial: true };
+}
