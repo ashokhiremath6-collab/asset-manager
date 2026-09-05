@@ -184,6 +184,7 @@ export default function PMS() {
   const totalValue = globalBase.reduce((s, p) => s + p.latestValue, 0);
   const totalStocks = globalBase.reduce((s, p) => s + p.holdingsCount, 0);
   const blendedXirr = calculateBlendedPmsXirr(globalBase);
+  const globalPortfolioCount = new Set(globalBase.map(p => p.id)).size;
 
   // Unique entities for filter pills
   const entityOptions = useMemo(() => {
@@ -412,7 +413,7 @@ export default function PMS() {
               <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pms-total-value" data-private>
                 <AmountWithTooltip value={totalValue} display={fmtValue(totalValue)} />
               </p>
-              <p className="text-xs text-muted-foreground mt-0.5">Across {pmsList?.length} portfolios</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Across {globalPortfolioCount} portfolios</p>
             </CardContent>
           </Card>
           <Card className="border-border/60">
@@ -566,7 +567,7 @@ export default function PMS() {
             <ChevronHoldingsTable
               testIdPrefix="pms"
               rows={filtered.map((pms): ChevronRow => ({
-                id: pms.id,
+                id: `${pms.id}:${pms.entityId || "unassigned"}`,
                 name: pms.name,
                 subLabel: pms.entityName || null,
                 groupId: pms.entityName || "Unassigned",
@@ -611,7 +612,7 @@ export default function PMS() {
                 <tbody>
                   {filtered.map(pms => (
                     <tr
-                      key={pms.id}
+                      key={`${pms.id}:${pms.entityId || "unassigned"}`}
                       className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors group cursor-pointer"
                       data-testid={`row-pms-${pms.id}`}
                       onClick={() => window.location.href = `/pms/${pms.id}`}

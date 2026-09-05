@@ -95,6 +95,7 @@ import {
   buildCanonicalRowSlices,
   applyCanonicalHoldingCorrections,
   canonicalPortfolioClass,
+  canonicalSnapshotBaseValue,
   dedupeCurrentPortfolioEntries,
   isCurrentInsuranceInvestment,
   isCanonicalPortfolio,
@@ -105,6 +106,7 @@ import {
   projectCanonicalPortfolios,
   resolveCanonicalInrRates,
   selectCanonicalSnapshot,
+  selectCanonicalOwnerSlices,
 } from "./current-value-aggregation";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
@@ -2834,92 +2836,158 @@ export async function registerRoutes(
       const entityMap: Record<string, string> = {};
       for (const e of allEntities) entityMap[e.id] = e.name;
 
-      const pmsPortfolios = allPortfolios.filter((p: any) => p.type === "PMS");
-      const results = await Promise.all(pmsPortfolios.map(async (pms: any) => {
-        const snaps = await storage.getSnapshotsByPortfolio(pms.id);
-        // Latest = newest statement date (asOfDate), createdAt tie-break — matches scorecard,
-        // so a late import of an OLD statement doesn't hijack the displayed value/IRR.
-        const sortedSnaps = [...snaps].sort((a: any, b: any) => {
-          const d = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
-          if (d !== 0) return d;
-          const ac = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-          const bc = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-          return bc - ac;
-        });
-        const latest = sortedSnaps[0] || null;
-        let latestValue = 0;
-        let holdingsCount = 0;
-        let asOfDate: string | null = null;
-        let irr: number | null = null;
-        let investedValue: number | null = null;
-        let purchaseDate: string | null = selectPmsInceptionDate(pms.purchaseDate, []);
-        if (latest) {
-          latestValue = latest.totalValue || 0;
-          const holdings = await withTenantDbContext(getUserId(req), tenantId, async tx =>
-            overlayHoldingRows(
-              tx,
-              tenantId,
-              "equity_holding",
-              await storage.getHoldingsBySnapshot(latest.id, tx),
-            ));
-          holdingsCount = holdings.length;
-          purchaseDate = selectPmsInceptionDate(
-            purchaseDate,
-            holdings.map((holding: any) => holding.purchaseDate),
+      const pmsPortfolios = allPortfolios.filter((p: any) =>
+        p.type === "PMS" && isCanonicalPortfolio(p));
+      const entriesByPortfolio = await loadDashboardSnapshotEntries(pmsPortfolios.map((p) => p.id));
+      const allPmsHoldings = Array.from(entriesByPortfolio.values())
+        .flatMap((entries) => entries.flatMap((entry) => entry.holdings));
+      const correctedPmsHoldings = await overlayHoldingRead(
+        req,
+        tenantId,
+        "equity_holding",
+        allPmsHoldings,
+      );
+      for (const [portfolioId, entries] of entriesByPortfolio) {
+        entriesByPortfolio.set(
+          portfolioId,
+          applyCanonicalHoldingCorrections(entries, correctedPmsHoldings),
+        );
+      }
+
+      const pmsGroups = new Map<string, any[]>();
+      const pmsKey = (portfolio: any) =>
+        `${portfolio.type}::${String(portfolio.name || "").trim().toUpperCase()}::${portfolio.entityId || ""}`;
+      for (const portfolio of pmsPortfolios) {
+        const key = pmsKey(portfolio);
+        if (!pmsGroups.has(key)) pmsGroups.set(key, []);
+        pmsGroups.get(key)!.push(portfolio);
+      }
+
+      const selectionEntriesByKey = new Map<string, { latest: any; holdings: any[] }[]>();
+      const selectedPmsRaw: { portfolio: any; latest: any; holdings: any[]; partial?: boolean }[] = [];
+      for (const portfoliosInScope of pmsGroups.values()) {
+        const representative = portfoliosInScope[0];
+        const snapshotOwners = new Map<string, any>();
+        const entries: { latest: any; holdings: any[] }[] = [];
+        for (const portfolio of portfoliosInScope) {
+          const sourceEntries = materializePortfolioHoldingOwners(
+            entriesByPortfolio.get(portfolio.id) ?? [],
+            portfolio.entityId,
           );
-          asOfDate = latest.asOfDate || null;
-          // Invested amount = sum of holding purchase values (WR/statement
-          // imports store one summary row per mandate with purchaseValue).
-          const investedSum = holdings.reduce((s: number, h: any) => s + (typeof h.purchaseValue === "number" ? h.purchaseValue : 0), 0);
-          if (investedSum > 0) investedValue = investedSum;
-          // Value-weighted stated IRR from holdings; fall back to snapshot-level SI return
-          let irrW = 0, irrA = 0;
-          for (const h of holdings) {
-            const cv = typeof h.currentValue === "number" ? h.currentValue : 0;
-            if (typeof h.irr === "number" && cv > 0) { irrA += h.irr * cv; irrW += cv; }
-          }
-          irr = irrW > 0 ? irrA / irrW : (latest.rSI ?? null);
-          // Repair older manual corpus rows that were saved without XIRR.
-          // The fallback is calculated at read time and does not rewrite history.
-          if (irr == null && latest.sourceName === "Manual PMS corpus" && investedValue != null) {
-            const previous = sortedSnaps[1] || null;
-            if (previous) {
-              const previousHoldings = await storage.getHoldingsBySnapshot(previous.id);
-              const previousInvested = previousHoldings.reduce(
-                (sum: number, h: any) => sum + (typeof h.purchaseValue === "number" ? h.purchaseValue : 0),
-                0,
-              );
-              const previousIrr = previousHoldings.find((h: any) => typeof h.irr === "number")?.irr ?? null;
-              irr = computePmsCorpusXirrPct({
-                priorInvested: previousInvested,
-                purchaseDate: holdings[0]?.purchaseDate || previousHoldings[0]?.purchaseDate || pms.purchaseDate || null,
-                topUpAmount: investedValue - previousInvested,
-                topUpDate: latest.asOfDate,
-                currentValue: latestValue,
-                fallbackIrrPct: previousIrr,
-              });
-            }
+          for (const entry of sourceEntries) {
+            snapshotOwners.set(entry.latest.id, portfolio);
+            entries.push(entry);
           }
         }
+        // A PMS record can contain current slices for different owners on
+        // different statement dates. Emit one row per owner so the page total
+        // and each entity filter both use the same canonical current view.
+        for (const selected of selectCanonicalOwnerSlices(representative, entries)) {
+          const ownerId = selected.entityId;
+          const ownerEntries = entries
+            .map((entry) => ({
+              latest: entry.latest,
+              holdings: entry.holdings.filter(
+                (holding: any) => (holding.entityId || null) === ownerId,
+              ),
+            }))
+            .filter((entry) => entry.holdings.length > 0);
+          const sourcePortfolio = snapshotOwners.get(selected.latest.id) ?? representative;
+          const ownerPortfolio = { ...sourcePortfolio, entityId: ownerId };
+          selectionEntriesByKey.set(pmsKey(ownerPortfolio), ownerEntries);
+          selectedPmsRaw.push({
+            portfolio: ownerPortfolio,
+            ...selected,
+          });
+        }
+      }
+      const selectedPms = projectCanonicalPortfolios(selectedPmsRaw);
+      const pmsRates = await resolveCanonicalInrRates(
+        selectedPms.map(({ portfolio }) => portfolio.currency || "INR"),
+        async (currency) => getClosingExchangeRate(currency, "INR"),
+      );
+
+      const results = selectedPms.map((selected) => {
+        const pms = selected.portfolio;
+        const latest = selected.latest;
+        const holdings = selected.holdings;
+        const currency = String(pms.currency || "INR").trim().toUpperCase();
+        const fxRate = pmsRates.rates.get(currency);
+        const latestValueNative = canonicalSnapshotBaseValue(selected);
+        const investedNative = holdings.reduce(
+          (sum: number, holding: any) =>
+            sum + (typeof holding.purchaseValue === "number" ? holding.purchaseValue : 0),
+          0,
+        );
+        const latestValue = fxRate == null ? 0 : latestValueNative * fxRate;
+        const investedValue = investedNative > 0 && fxRate != null ? investedNative * fxRate : null;
+        const purchaseDate = selectPmsInceptionDate(
+          pms.purchaseDate,
+          holdings.map((holding: any) => holding.purchaseDate),
+        );
+
+        let irrWeight = 0;
+        let irrAmount = 0;
+        for (const holding of holdings) {
+          const currentValue = typeof holding.currentValue === "number" ? holding.currentValue : 0;
+          if (typeof holding.irr === "number" && currentValue > 0) {
+            irrAmount += holding.irr * currentValue;
+            irrWeight += currentValue;
+          }
+        }
+        let irr: number | null = irrWeight > 0 ? irrAmount / irrWeight : (latest.rSI ?? null);
+
+        // Repair older manual corpus rows that were saved without XIRR.
+        if (irr == null && latest.sourceName === "Manual PMS corpus" && investedNative > 0) {
+          const entries = selectionEntriesByKey.get(pmsKey(pms)) ?? [];
+          const ordered = sortSnapshotsByStatementDate(entries.map((entry) => entry.latest));
+          const currentIndex = ordered.findIndex((snapshot) => snapshot.id === latest.id);
+          const previous = currentIndex >= 0 ? ordered[currentIndex + 1] ?? null : null;
+          const previousHoldings = previous
+            ? entries.find((entry) => entry.latest.id === previous.id)?.holdings ?? []
+            : [];
+          if (previous) {
+            const previousInvested = previousHoldings.reduce(
+              (sum: number, holding: any) =>
+                sum + (typeof holding.purchaseValue === "number" ? holding.purchaseValue : 0),
+              0,
+            );
+            const previousIrr = previousHoldings.find(
+              (holding: any) => typeof holding.irr === "number",
+            )?.irr ?? null;
+            irr = computePmsCorpusXirrPct({
+              priorInvested: previousInvested,
+              purchaseDate: holdings[0]?.purchaseDate || previousHoldings[0]?.purchaseDate || pms.purchaseDate || null,
+              topUpAmount: investedNative - previousInvested,
+              topUpDate: latest.asOfDate,
+              currentValue: latestValueNative,
+              fallbackIrrPct: previousIrr,
+            });
+          }
+        }
+
         return {
           id: pms.id,
           name: pms.name,
           manager: pms.manager || null,
           description: pms.description || null,
-          currency: pms.currency || "INR",
+          currency: "INR",
           market: pms.market || "India",
           entityId: pms.entityId || null,
           entityName: pms.entityId ? (entityMap[pms.entityId] || null) : null,
           latestValue,
-          holdingsCount,
-          asOfDate,
+          holdingsCount: holdings.length,
+          asOfDate: latest.asOfDate || null,
           irr,
           investedValue,
           gainValue: investedValue != null ? latestValue - investedValue : null,
           gainPct: investedValue ? ((latestValue - investedValue) / investedValue) * 100 : null,
           purchaseDate,
         };
-      }));
+      });
+      if (pmsRates.unavailable.length) {
+        console.warn(`[pms-list] Excluded current values with unavailable INR rates: ${pmsRates.unavailable.join(", ")}`);
+      }
       res.json(results);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -10057,9 +10125,7 @@ export async function registerRoutes(
         // Snapshot base + persisted AMFI NAV delta; unmatched holdings keep
         // statement values. Mutates matched holdings' currentValue so the
         // entity breakdown below stays consistent with the repriced total.
-        const base = isPartial
-          ? holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0)
-          : (latest.totalValue || 0);
+        const base = canonicalSnapshotBaseValue(entry);
         const { delta, eligibleHoldings, pricedLive, latestNavDate } = computeMfLiveDelta(mfOverlay, holdings, {
           mutateHoldings: true,
           portfolioCurrency: portfolio.currency,
@@ -10070,11 +10136,8 @@ export async function registerRoutes(
           priceDate = latestNavDate;
           valuationStale = isAmfiNavDateStale(latestNavDate);
         }
-      } else if (isPartial) {
-        // Entity filter kept only some holdings: total those, never the full snapshot.
-        pValue = holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0);
       } else {
-        pValue = latest.totalValue || 0;
+        pValue = canonicalSnapshotBaseValue(entry);
       }
       const currency = (portfolio.currency || "INR").toUpperCase();
       const fxRate = fxRates[currency];
@@ -19557,9 +19620,7 @@ Respond with ONLY valid JSON:
         const selectedHoldingEntry = selectedEntry;
         const selectedHoldings = selectedEntry.holdings;
         const isPartialSelection = !!selectedEntry.partial;
-        let value = isPartialSelection
-          ? selectedHoldings.reduce((sum, holding) => sum + (holding.currentValue || 0), 0)
-          : (latest.totalValue ?? 0);
+        let value = canonicalSnapshotBaseValue(selectedEntry);
         const portfolioCurrency = String(p.currency || "INR").trim().toUpperCase();
         const portfolioFxRate = familyFx.rates.get(portfolioCurrency);
         if (portfolioFxRate == null) {

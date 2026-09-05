@@ -100,6 +100,82 @@ export function selectCanonicalSnapshot<TSnapshot extends {
   return selectDashboardSnapshotForScope(portfolio, entries, entityIds, includeUnassigned);
 }
 
+/**
+ * Split one canonical current portfolio projection into owner-attributed rows.
+ * This keeps an all-owners total equal to Dashboard while preserving entity filters.
+ */
+export function selectCanonicalOwnerSlices(
+  portfolio: { entityId?: string | null },
+  entries: SnapshotEntry<any, any>[],
+): Array<{
+  entityId: string | null;
+  latest: any;
+  holdings: any[];
+  partial?: boolean;
+  authoritativeValue?: number;
+}> {
+  const groupSelection = selectCanonicalSnapshot(portfolio, entries, null, false);
+  if (!groupSelection) return [];
+  const ownerIds = new Set<string | null>(
+    groupSelection.holdings.map((holding: any) => holding.entityId || null),
+  );
+  if (ownerIds.size === 0) ownerIds.add(portfolio.entityId || null);
+
+  const slices: Array<{
+    entityId: string | null;
+    latest: any;
+    holdings: any[];
+    partial?: boolean;
+    authoritativeValue?: number;
+  }> = [];
+  for (const entityId of ownerIds) {
+    const ownerEntries = entries
+      .map((entry) => ({
+        latest: entry.latest,
+        holdings: entry.holdings.filter(
+          (holding: any) => (holding.entityId || null) === entityId,
+        ),
+      }))
+      .filter((entry) => entry.holdings.length > 0);
+    const selected = ownerEntries.length > 0
+      ? selectCanonicalSnapshot({ ...portfolio, entityId }, ownerEntries, null, false)
+      : groupSelection;
+    if (!selected) continue;
+    const sourceEntry = entries.find((entry) => entry.latest.id === selected.latest.id);
+    const partial = !!groupSelection.partial || !!selected.partial ||
+      !!sourceEntry && sourceEntry.holdings.length !== selected.holdings.length;
+    slices.push({ entityId, ...selected, partial });
+  }
+
+  // A complete shared snapshot's headline remains authoritative. Allocate any
+  // residual versus its owner-tagged holdings to the portfolio owner fallback,
+  // matching Family Summary. A cross-date merged selection is holdings-only.
+  if (!groupSelection.partial && slices.length > 1) {
+    const groupValue = groupSelection.latest.totalValue || 0;
+    const holdingsValue = slices.reduce(
+      (sum, slice) =>
+        sum + slice.holdings.reduce(
+          (ownerSum: number, holding: any) => ownerSum + (holding.currentValue || 0),
+          0,
+        ),
+      0,
+    );
+    const residual = groupValue - holdingsValue;
+    const fallbackIndex = Math.max(
+      0,
+      slices.findIndex((slice) => slice.entityId === (portfolio.entityId || null)),
+    );
+    slices.forEach((slice, index) => {
+      const ownerValue = slice.holdings.reduce(
+        (sum: number, holding: any) => sum + (holding.currentValue || 0),
+        0,
+      );
+      slice.authoritativeValue = ownerValue + (index === fallbackIndex ? residual : 0);
+    });
+  }
+  return slices;
+}
+
 export function projectCanonicalPortfolios<T extends {
   portfolio: { type?: string | null; name?: string | null; entityId?: string | null };
   latest: any;
@@ -135,6 +211,19 @@ export function materializePortfolioHoldingOwners<
     holdings: entry.holdings.map((holding) =>
       holding.entityId ? holding : { ...holding, entityId: portfolioEntityId }),
   }));
+}
+
+/** Snapshot headline unless selection/owner merging made holdings authoritative. */
+export function canonicalSnapshotBaseValue(entry: {
+  latest: { totalValue?: number | null };
+  holdings: Array<{ currentValue?: number | null }>;
+  partial?: boolean;
+  authoritativeValue?: number;
+}): number {
+  if (typeof entry.authoritativeValue === "number") return entry.authoritativeValue;
+  return entry.partial
+    ? entry.holdings.reduce((sum, holding) => sum + (holding.currentValue || 0), 0)
+    : (entry.latest.totalValue || 0);
 }
 
 export type FxLookup = (currency: string) => Promise<number | null | undefined>;

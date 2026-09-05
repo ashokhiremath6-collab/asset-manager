@@ -6,9 +6,11 @@ import {
   canonicalClassTotals,
   canonicalInrValue,
   canonicalPortfolioClass,
+  canonicalSnapshotBaseValue,
   materializePortfolioHoldingOwners,
   projectCanonicalPortfolios,
   resolveCanonicalInrRates,
+  selectCanonicalOwnerSlices,
   selectCanonicalSnapshot,
   type CanonicalSlice,
 } from "./current-value-aggregation";
@@ -211,5 +213,71 @@ test("same-name cross-owner portfolios preserve each source portfolio's owner fa
   assert.deepEqual(
     allOwners?.holdings.map((holding) => holding.entityId),
     ["ashok", "chitra"],
+  );
+});
+
+test("partial owner-merged snapshots use retained holdings instead of one headline total", () => {
+  assert.equal(canonicalSnapshotBaseValue({
+    latest: { totalValue: 62.29 },
+    holdings: [{ currentValue: 33.73 }, { currentValue: 30.63 }],
+    partial: true,
+  }), 64.36);
+  assert.equal(canonicalSnapshotBaseValue({
+    latest: { totalValue: 62.29 },
+    holdings: [{ currentValue: 64.36 }],
+    partial: false,
+  }), 62.29);
+});
+
+test("canonical owner slices preserve both current owners and their entity totals", () => {
+  const cellularId = "cellular";
+  const ashokId = "ashok";
+  const slices = selectCanonicalOwnerSlices(
+    { entityId: cellularId },
+    [
+      {
+        latest: { id: "jul", asOfDate: "2026-07-31", totalValue: 19 },
+        holdings: [{ entityId: cellularId, currentValue: 21.634286, purchaseValue: 9.926864, irr: 16.16 }],
+      },
+      {
+        latest: { id: "apr", asOfDate: "2026-04-30", totalValue: 18 },
+        holdings: [{ entityId: ashokId, currentValue: 20.642176, purchaseValue: 9.978364, irr: 15.32 }],
+      },
+      {
+        latest: {
+          id: "history",
+          asOfDate: "2026-08-31",
+          totalValue: 999,
+          evidenceKind: "HISTORY_ONLY",
+        },
+        holdings: [{ entityId: "history-owner", currentValue: 999 }],
+      },
+    ],
+  );
+  const values = new Map(
+    slices.map((slice) => [slice.entityId, canonicalSnapshotBaseValue(slice)]),
+  );
+  assert.deepEqual(new Set(values.keys()), new Set([cellularId, ashokId]));
+  assert.equal(values.get(cellularId), 21.634286);
+  assert.equal(values.get(ashokId), 20.642176);
+  assert.ok(Math.abs(
+    Array.from(values.values()).reduce((sum, value) => sum + value, 0) - 42.276462,
+  ) < 1e-9);
+});
+
+test("owner slices use holding totals when a shared snapshot headline covers several owners", () => {
+  const slices = selectCanonicalOwnerSlices(
+    { entityId: "owner-a" },
+    [{
+      latest: { id: "shared", asOfDate: "2026-07-31", totalValue: 110 },
+      holdings: [
+        { entityId: "owner-a", currentValue: 60 },
+        { entityId: "owner-b", currentValue: 40 },
+      ],
+    }],
+  );
+  assert.deepEqual(
+    slices.map((slice) => [slice.entityId, canonicalSnapshotBaseValue(slice)]).sort(),
+    [["owner-a", 70], ["owner-b", 40]],
   );
 });
