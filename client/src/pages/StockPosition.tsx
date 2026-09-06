@@ -184,8 +184,8 @@ export default function StockPosition() {
   return <div className="mx-auto max-w-[1500px] space-y-5 pb-10 animate-in fade-in duration-300">
     <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
         <div><Link href={isLrs ? "/foreign-stocks" : "/portfolio"} className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[.13em] text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> {isLrs ? "LRS" : "Direct stocks"}</Link>
-        <div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-semibold tracking-tight">{holding.companyName}</h1><Badge variant="outline" className="font-mono">{holding.ticker || "UNLISTED"}</Badge>{holding.livePriced && <Badge className="bg-emerald-800 hover:bg-emerald-800">Live price</Badge>}</div>
-        <p className="mt-1 text-sm text-muted-foreground">{holding.entityName || "Unassigned entity"} <span className="px-1.5">/</span> {holding.portfolioName || "Direct Equity"} <span className="px-1.5">/</span> ISIN {holding.isin || "not recorded"}</p></div>
+        <div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-semibold tracking-tight">{holding.companyName}</h1><Badge variant="outline" className="font-mono">{holding.ticker || (holding.livePriced ? "LISTED" : "UNLISTED")}</Badge>{holding.livePriced && <Badge className="bg-emerald-800 hover:bg-emerald-800">Live price</Badge>}</div>
+        <p className="mt-1 text-sm text-muted-foreground">{holding.entityName || "Unassigned entity"} <span className="px-1.5">/</span> {holding.portfolioName || "Direct Equity"} <span className="px-1.5">/</span> ISIN {holding.isin || holding.rawRowJson?.ISIN || "not recorded"}</p></div>
       <div className="flex items-center gap-2">
         {isLrs && (
           <Button variant="outline" size="sm" asChild>
