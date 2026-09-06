@@ -91,7 +91,8 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "CRWD", isin: "US22788C1053", names: ["Crowdstrike Holdings Inc Ordinary Shares Class A", "CrowdStrike Holdings Class A"] },
   { ticker: "AIY.SI", isin: "SG1AF5000000", names: ["IFAST Corp Ltd", "iFAST Corporation"] },
   { ticker: "IREN", isin: "AU0000185993", names: ["Iren Limited", "IREN Ltd"] },
-  { ticker: "META", isin: "US30303M1027", names: ["Meta Platforms Inc", "Meta Platforms Class A"] },
+  { ticker: "META", isin: "US30303M1027", names: ["Meta Platforms", "Meta Platforms Inc", "Meta Platforms Class A"] },
+  { ticker: "AMD", isin: "US0079031078", names: ["Advanced Micro Devices", "Advanced Micro Devices Inc"] },
   { ticker: "NVDA", isin: "US67066G1040", names: ["NVIDIA Corporation", "NVIDIA Corp"] },
   { ticker: "TSM", isin: "US8740391003", names: ["Taiwan Semiconductor Manufacturing Company Ltd", "TSMC ADR"] },
   { ticker: "QQQ", isin: "US46090E1038", names: ["Invesco QQQ Trust Series 1 ETF", "Invesco QQQ Trust"] },
@@ -164,8 +165,18 @@ export function resolveVerifiedQuoteSymbol(holding: any): string | undefined {
     if (byTicker?.ticker) return byTicker.ticker;
   }
 
-  const name = holding?.companyName || holding?.name;
+  let name = holding?.companyName || holding?.name;
   if (typeof name !== "string") return undefined;
+  const raw = holding?.rawRowJson;
+  if (
+    raw?.sourceKind === "dbs-investment-statement"
+    && String(raw.statementClassification || "").trim().toLowerCase() === "equity"
+  ) {
+    const directShareIssuer = name.match(
+      /^\s*ordinary\s+share\s*,?\s*issuer\s*:\s*(.+?)(?:\s*,\s*custodian\s*:|$)/i,
+    )?.[1]?.trim();
+    if (directShareIssuer) name = directShareIssuer;
+  }
   const normalizedName = normalizeQuoteCompanyName(name);
   const matches = new Set(
     LISTED_SECURITY_REFERENCES

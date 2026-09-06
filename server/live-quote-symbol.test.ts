@@ -110,6 +110,28 @@ test("new verified holdings resolve exactly before canonical database bootstrap"
   assert.equal(resolveVerifiedQuoteSymbol({ companyName: "Unknown Asset" }), undefined);
 });
 
+test("resolves DBS ordinary-share issuers without treating structured notes as shares", () => {
+  const equityEvidence = {
+    sourceKind: "dbs-investment-statement",
+    statementClassification: "Equity",
+  };
+  assert.equal(resolveVerifiedQuoteSymbol({
+    companyName: "Ordinary Share, Issuer: Meta Platforms Inc., Custodian: Bank of New York",
+    rawRowJson: equityEvidence,
+  }), "META");
+  assert.equal(resolveVerifiedQuoteSymbol({
+    companyName: "Ordinary Share, Issuer: Advanced Micro Devices Inc., Custodian: Bank of New York",
+    rawRowJson: equityEvidence,
+  }), "AMD");
+  assert.equal(resolveVerifiedQuoteSymbol({
+    companyName: "ELN (Fixed Coupon Note), Undrly: CRWD UQ",
+    rawRowJson: {
+      sourceKind: "dbs-investment-statement",
+      statementClassification: "Structured Products",
+    },
+  }), undefined);
+});
+
 test("resolves exact international mutual-fund share classes", () => {
   const map = buildCompanyTickerMap([]);
   assert.equal(
