@@ -88,6 +88,9 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
     ],
   },
   { ticker: "GOOGL", isin: "US02079K3059", names: ["Alphabet Inc Class A", "Alphabet Class A"] },
+  { ticker: "AMZN", isin: "US0231351067", names: ["Amazon.com Inc", "Amazon Inc"] },
+  { ticker: "AAPL", isin: "US0378331005", names: ["Apple Inc", "Apple"] },
+  { ticker: "AMAT", isin: "US0382221051", names: ["Applied Materials Inc", "Applied Materials"] },
   { ticker: "CRWD", isin: "US22788C1053", names: ["Crowdstrike Holdings Inc Ordinary Shares Class A", "CrowdStrike Holdings Class A"] },
   { ticker: "AIY.SI", isin: "SG1AF5000000", names: ["IFAST Corp Ltd", "iFAST Corporation"] },
   { ticker: "IREN", isin: "AU0000185993", names: ["Iren Limited", "IREN Ltd"] },
@@ -148,8 +151,14 @@ export function normalizeQuoteCompanyName(value: string): string {
 // reference has not yet been persisted by the explicit canonical bootstrap.
 // This deliberately excludes fuzzy matching and tenant-imported company data.
 export function resolveVerifiedQuoteSymbol(holding: any): string | undefined {
-  const isin = typeof holding?.isin === "string"
-    ? holding.isin.replace(/[^a-z0-9]/gi, "").toUpperCase()
+  const raw = holding?.rawRowJson;
+  const importedIsin = typeof holding?.isin === "string"
+    ? holding.isin
+    : typeof raw?.ISIN === "string"
+      ? raw.ISIN
+      : "";
+  const isin = importedIsin
+    ? importedIsin.replace(/[^a-z0-9]/gi, "").toUpperCase()
     : "";
   if (isin) {
     const byIsin = LISTED_SECURITY_REFERENCES.find(
@@ -168,13 +177,12 @@ export function resolveVerifiedQuoteSymbol(holding: any): string | undefined {
 
   let name = holding?.companyName || holding?.name;
   if (typeof name !== "string") return undefined;
-  const raw = holding?.rawRowJson;
   if (
     raw?.sourceKind === "dbs-investment-statement"
     && String(raw.statementClassification || "").trim().toLowerCase() === "equity"
   ) {
     const directEquityIssuer = name.match(
-      /^\s*(?:ordinary\s+share|participation\s+certificate)\s*,?\s*issuer\s*:\s*(.+?)(?:\s*,?\s*\([^)]*\)\s*;?\s*custodian\s*:|\s*,\s*custodian\s*:|$)/i,
+      /^\s*(?:ordinary\s+share|participation\s+certificate)\s*,?\s*issuer\s*:\s*(.+?)(?:\s*,?\s*\([^)]*\)\s*;?\s*custodian\s*:|\s*[,;]\s*custodian\s*:|$)/i,
     )?.[1]?.trim();
     if (directEquityIssuer) name = directEquityIssuer;
   }
@@ -301,6 +309,24 @@ export function resolveQuoteSymbol(
 export function quoteSymbolForProviderTicker(ticker: string, market?: string | null): string | undefined {
   if (!ticker || ticker.toUpperCase().includes("-UNLISTED")) return undefined;
   return toYahooTicker(ticker, market || null);
+}
+
+export function resolveApprovedQuoteSymbol(
+  holding: any,
+  approvedSecurity: { status?: string | null; providerTicker?: string | null; market?: string | null } | null,
+  market?: string | null,
+): string | undefined {
+  if (approvedSecurity) {
+    if (approvedSecurity.status !== "listed") return undefined;
+    if (approvedSecurity.providerTicker) {
+      return quoteSymbolForProviderTicker(
+        approvedSecurity.providerTicker,
+        approvedSecurity.market || market,
+      );
+    }
+  }
+  const verifiedTicker = resolveVerifiedQuoteSymbol(holding);
+  return verifiedTicker ? quoteSymbolForProviderTicker(verifiedTicker, market) : undefined;
 }
 
 export function convertQuotePrice(

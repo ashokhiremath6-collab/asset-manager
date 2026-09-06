@@ -79,7 +79,7 @@ import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
-import { convertQuotePrice, isLiveQuoteEligibleHolding, quoteSymbolForProviderTicker, resolveVerifiedQuoteSymbol } from "./live-quote-symbol";
+import { convertQuotePrice, isLiveQuoteEligibleHolding, resolveApprovedQuoteSymbol } from "./live-quote-symbol";
 import {
   loadSecurityQuoteResolver,
   resolveSecurityFromDatabase,
@@ -574,7 +574,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 8;
+const LIVE_QUOTE_RESOLVER_VERSION = 9;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -601,12 +601,7 @@ function resolveDatabaseFirstQuoteSymbol(
   market?: string | null,
 ): string | undefined {
   const security = resolveSecurityFromDatabase(holding, resolver);
-  if (security) {
-    if (security.status !== "listed" || !security.providerTicker) return undefined;
-    return quoteSymbolForProviderTicker(security.providerTicker, security.market || market);
-  }
-  const verifiedTicker = resolveVerifiedQuoteSymbol(holding);
-  return verifiedTicker ? quoteSymbolForProviderTicker(verifiedTicker, market) : undefined;
+  return resolveApprovedQuoteSymbol(holding, security, market);
 }
 
 async function loadPersistedLiveQuotes(): Promise<void> {

@@ -5,6 +5,7 @@ import {
   convertQuotePrice,
   isLiveQuoteEligibleHolding,
   normalizeQuoteCompanyName,
+  resolveApprovedQuoteSymbol,
   resolveQuoteSymbol,
   resolveVerifiedQuoteSymbol,
 } from "./live-quote-symbol";
@@ -116,22 +117,31 @@ test("resolves DBS direct-equity issuers without treating structured notes as sh
     statementClassification: "Equity",
   };
   assert.equal(resolveVerifiedQuoteSymbol({
-    companyName: "Ordinary Share, Issuer: Meta Platforms Inc., Custodian: Bank of New York",
-    rawRowJson: equityEvidence,
+    companyName: "Ordinary Share, Issuer: Meta Platforms Inc; Custodian: Bank of New York",
+    rawRowJson: { ...equityEvidence, ISIN: "US30303M1027", securityCode: "META UW" },
   }), "META");
   assert.equal(resolveVerifiedQuoteSymbol({
-    companyName: "Ordinary Share, Issuer: Advanced Micro Devices Inc., Custodian: Bank of New York",
-    rawRowJson: equityEvidence,
+    companyName: "Ordinary Share, Issuer: Advanced Micro Devices Inc; Custodian: Bank of New York",
+    rawRowJson: { ...equityEvidence, ISIN: "US0079031078", securityCode: "AMD UQ" },
   }), "AMD");
   assert.equal(resolveVerifiedQuoteSymbol({
     companyName: "Participation Certificate, Issuer: ASML Holding NV, (ASML UW); Custodian: Bank of New York",
-    rawRowJson: equityEvidence,
+    rawRowJson: { ...equityEvidence, ISIN: "USN070592100", securityCode: "ASML UW" },
   }), "ASML");
   assert.equal(resolveVerifiedQuoteSymbol({
     companyName: "Participation Certificate, Issuer: Taiwan Semiconductor Manufacturing Co Ltd, (TSM UN); Custodian: Bank of New York",
-    isin: "US8740391003",
-    rawRowJson: equityEvidence,
+    rawRowJson: { ...equityEvidence, ISIN: "US8740391003", securityCode: "TSM UN" },
   }), "TSM");
+  for (const [companyName, ISIN, expected] of [
+    ["Ordinary Share, Issuer: Apple Inc; Custodian: Bank of New York", "US0378331005", "AAPL"],
+    ["Ordinary Share, Issuer: Amazon.com Inc; Custodian: Bank of New York", "US0231351067", "AMZN"],
+    ["Ordinary Share, Issuer: Applied Materials Inc; Custodian: Bank of New York", "US0382221051", "AMAT"],
+  ]) {
+    assert.equal(resolveVerifiedQuoteSymbol({
+      companyName,
+      rawRowJson: { ...equityEvidence, ISIN },
+    }), expected);
+  }
   assert.equal(resolveVerifiedQuoteSymbol({
     companyName: "ELN (Fixed Coupon Note), Undrly: CRWD UQ",
     rawRowJson: {
@@ -139,6 +149,26 @@ test("resolves DBS direct-equity issuers without treating structured notes as sh
       statementClassification: "Structured Products",
     },
   }), undefined);
+});
+
+test("a listed security without a provider ticker may use the curated fallback", () => {
+  const holding = {
+    companyName: "Ordinary Share, Issuer: Meta Platforms Inc., Custodian: Bank of New York",
+    rawRowJson: {
+      sourceKind: "dbs-investment-statement",
+      statementClassification: "Equity",
+    },
+  };
+  assert.equal(resolveApprovedQuoteSymbol(
+    holding,
+    { status: "listed", providerTicker: null, market: "United States" },
+    "Global",
+  ), "META");
+  assert.equal(resolveApprovedQuoteSymbol(
+    holding,
+    { status: "unlisted", providerTicker: null, market: "United States" },
+    "Global",
+  ), undefined);
 });
 
 test("resolves exact international mutual-fund share classes", () => {
