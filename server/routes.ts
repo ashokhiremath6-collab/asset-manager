@@ -91,7 +91,7 @@ import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, 
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
-import { getMarketClock, shouldRunEndOfDayRefresh, startEndOfDayScheduler } from "./eod-market-refresh";
+import { getMarketClock, shouldRunQuoteRefresh, startEndOfDayScheduler } from "./eod-market-refresh";
 import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, getCasSession, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { registerResearchReportRoutes } from "./research-reports-routes";
@@ -574,7 +574,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 7;
+const LIVE_QUOTE_RESOLVER_VERSION = 8;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -583,6 +583,17 @@ let lastPersistedLiveQuoteLoadAt = 0;
 let lastMarketRefreshDate: string | null = null;
 let lastCompletedQuoteDate: string | null = null;
 let lastCompletedNavDate: string | null = null;
+let liveQuoteResolverUpgradePending = false;
+
+function applyPersistedLiveQuoteMetadata(parsed: PersistedDailyQuotes): void {
+  const persistedVersion = Number(parsed.resolverVersion || 0);
+  liveQuoteResolverUpgradePending = persistedVersion < LIVE_QUOTE_RESOLVER_VERSION;
+  lastMarketRefreshDate = persistedVersion >= LIVE_QUOTE_RESOLVER_VERSION
+    ? parsed.attemptedMarketDate || parsed.marketDate || null
+    : null;
+  lastCompletedQuoteDate = parsed.completedMarketDate || parsed.marketDate || null;
+  lastCompletedNavDate = parsed.navCompletedMarketDate || null;
+}
 
 function resolveDatabaseFirstQuoteSymbol(
   holding: any,
@@ -606,11 +617,7 @@ async function loadPersistedLiveQuotes(): Promise<void> {
       const row = await storage.getSystemCache(LIVE_QUOTE_DB_CACHE_KEY);
       if (!row) return;
       const parsed = JSON.parse(row.value) as PersistedDailyQuotes;
-      lastMarketRefreshDate = parsed.resolverVersion === LIVE_QUOTE_RESOLVER_VERSION
-        ? parsed.attemptedMarketDate || parsed.marketDate || null
-        : null;
-      lastCompletedQuoteDate = parsed.completedMarketDate || parsed.marketDate || null;
-      lastCompletedNavDate = parsed.navCompletedMarketDate || null;
+      applyPersistedLiveQuoteMetadata(parsed);
       const ts = parsed.refreshedAt ? Date.parse(parsed.refreshedAt) : row.updatedAt.getTime();
       for (const [symbol, quote] of Object.entries(parsed.quotes || {})) {
         if (quote?.price > 0) {
@@ -850,6 +857,7 @@ async function saveClosingQuoteSnapshot(
     quotes,
   };
   await storage.setSystemCache(LIVE_QUOTE_DB_CACHE_KEY, JSON.stringify(payload));
+  liveQuoteResolverUpgradePending = false;
   lastMarketRefreshDate = marketDate;
   if (quoteCompleted) lastCompletedQuoteDate = marketDate;
   if (navCompleted) lastCompletedNavDate = marketDate;
@@ -20911,7 +20919,7 @@ Respond with ONLY valid JSON:
     startEndOfDayScheduler(async () => {
       await loadPersistedLiveQuotes();
       const now = new Date();
-      if (!shouldRunEndOfDayRefresh(now, lastMarketRefreshDate)) return;
+      if (!shouldRunQuoteRefresh(now, lastMarketRefreshDate, liveQuoteResolverUpgradePending)) return;
       const lockClient = await pool.connect();
       let lockHeld = false;
       let lockClientFailure: Error | null = null;
@@ -20938,15 +20946,11 @@ Respond with ONLY valid JSON:
         if (persisted) {
           try {
             const parsed = JSON.parse(persisted.value) as PersistedDailyQuotes;
-            lastMarketRefreshDate = parsed.resolverVersion === LIVE_QUOTE_RESOLVER_VERSION
-              ? parsed.attemptedMarketDate || parsed.marketDate || null
-              : null;
-            lastCompletedQuoteDate = parsed.completedMarketDate || parsed.marketDate || null;
-            lastCompletedNavDate = parsed.navCompletedMarketDate || null;
+            applyPersistedLiveQuoteMetadata(parsed);
           } catch { /* malformed cache is replaced by this run */ }
         }
         const lockedNow = new Date();
-        if (!shouldRunEndOfDayRefresh(lockedNow, lastMarketRefreshDate)) return;
+        if (!shouldRunQuoteRefresh(lockedNow, lastMarketRefreshDate, liveQuoteResolverUpgradePending)) return;
 
         const marketDate = getMarketClock(lockedNow).dateKey;
         console.log(`[eod-market-data] Starting closing refresh for ${marketDate}`);

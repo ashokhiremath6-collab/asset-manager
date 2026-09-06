@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
-import { getMarketClock, shouldRunEndOfDayRefresh } from "./eod-market-refresh";
+import { getMarketClock, shouldRunEndOfDayRefresh, shouldRunQuoteRefresh } from "./eod-market-refresh";
 import { retainDailyQuoteProvenance } from "./daily-quote";
 
 test("end-of-day market refresh waits until 4:15 PM IST", () => {
@@ -25,6 +25,12 @@ test("end-of-day market refresh does not run on weekends", () => {
 
   assert.equal(shouldRunEndOfDayRefresh(saturdayAfterCutoff, "2026-08-21"), false);
   assert.equal(shouldRunEndOfDayRefresh(sundayAfterCutoff, "2026-08-21"), false);
+});
+
+test("a quote-resolver upgrade can refresh missing symbols on a weekend", () => {
+  const sunday = new Date("2026-09-06T06:30:00.000Z");
+  assert.equal(shouldRunQuoteRefresh(sunday, "2026-09-05", false), false);
+  assert.equal(shouldRunQuoteRefresh(sunday, null, true), true);
 });
 
 test("persisted quotes retain provider provenance", () => {

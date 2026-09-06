@@ -37,6 +37,14 @@ export function shouldRunEndOfDayRefresh(now: Date, lastRefreshDate: string | nu
   return lastRefreshDate !== clock.dateKey;
 }
 
+export function shouldRunQuoteRefresh(
+  now: Date,
+  lastRefreshDate: string | null,
+  resolverUpgradePending: boolean,
+): boolean {
+  return resolverUpgradePending || shouldRunEndOfDayRefresh(now, lastRefreshDate);
+}
+
 export function startEndOfDayScheduler(
   tick: () => Promise<void>,
   intervalMs = 60_000,
