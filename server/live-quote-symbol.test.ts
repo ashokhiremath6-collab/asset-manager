@@ -110,7 +110,7 @@ test("new verified holdings resolve exactly before canonical database bootstrap"
   assert.equal(resolveVerifiedQuoteSymbol({ companyName: "Unknown Asset" }), undefined);
 });
 
-test("resolves DBS ordinary-share issuers without treating structured notes as shares", () => {
+test("resolves DBS direct-equity issuers without treating structured notes as shares", () => {
   const equityEvidence = {
     sourceKind: "dbs-investment-statement",
     statementClassification: "Equity",
@@ -123,6 +123,15 @@ test("resolves DBS ordinary-share issuers without treating structured notes as s
     companyName: "Ordinary Share, Issuer: Advanced Micro Devices Inc., Custodian: Bank of New York",
     rawRowJson: equityEvidence,
   }), "AMD");
+  assert.equal(resolveVerifiedQuoteSymbol({
+    companyName: "Participation Certificate, Issuer: ASML Holding NV, (ASML UW); Custodian: Bank of New York",
+    rawRowJson: equityEvidence,
+  }), "ASML");
+  assert.equal(resolveVerifiedQuoteSymbol({
+    companyName: "Participation Certificate, Issuer: Taiwan Semiconductor Manufacturing Co Ltd, (TSM UN); Custodian: Bank of New York",
+    isin: "US8740391003",
+    rawRowJson: equityEvidence,
+  }), "TSM");
   assert.equal(resolveVerifiedQuoteSymbol({
     companyName: "ELN (Fixed Coupon Note), Undrly: CRWD UQ",
     rawRowJson: {

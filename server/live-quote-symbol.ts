@@ -93,6 +93,7 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "IREN", isin: "AU0000185993", names: ["Iren Limited", "IREN Ltd"] },
   { ticker: "META", isin: "US30303M1027", names: ["Meta Platforms", "Meta Platforms Inc", "Meta Platforms Class A"] },
   { ticker: "AMD", isin: "US0079031078", names: ["Advanced Micro Devices", "Advanced Micro Devices Inc"] },
+  { ticker: "ASML", isin: "NL0010273215", names: ["ASML Holding", "ASML Holding NV"] },
   { ticker: "NVDA", isin: "US67066G1040", names: ["NVIDIA Corporation", "NVIDIA Corp"] },
   { ticker: "TSM", isin: "US8740391003", names: ["Taiwan Semiconductor Manufacturing Company Ltd", "TSMC ADR"] },
   { ticker: "QQQ", isin: "US46090E1038", names: ["Invesco QQQ Trust Series 1 ETF", "Invesco QQQ Trust"] },
@@ -172,10 +173,10 @@ export function resolveVerifiedQuoteSymbol(holding: any): string | undefined {
     raw?.sourceKind === "dbs-investment-statement"
     && String(raw.statementClassification || "").trim().toLowerCase() === "equity"
   ) {
-    const directShareIssuer = name.match(
-      /^\s*ordinary\s+share\s*,?\s*issuer\s*:\s*(.+?)(?:\s*,\s*custodian\s*:|$)/i,
+    const directEquityIssuer = name.match(
+      /^\s*(?:ordinary\s+share|participation\s+certificate)\s*,?\s*issuer\s*:\s*(.+?)(?:\s*,?\s*\([^)]*\)\s*;?\s*custodian\s*:|\s*,\s*custodian\s*:|$)/i,
     )?.[1]?.trim();
-    if (directShareIssuer) name = directShareIssuer;
+    if (directEquityIssuer) name = directEquityIssuer;
   }
   const normalizedName = normalizeQuoteCompanyName(name);
   const matches = new Set(
