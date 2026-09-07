@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { trackEvent } from "@/lib/analytics";
 import { AlertTriangle, Loader2, Upload } from "lucide-react";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
@@ -156,6 +157,10 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
       return data;
     },
     onSuccess: (data) => {
+      trackEvent("contract_note_reversal_succeeded", {
+        reversed_count: Number(data.reversed) || 0,
+        entry_mode: data.entryMode === "HISTORY_ONLY" ? "history_only" : "current_holdings",
+      });
       toast({
         title: "Reversal recorded",
         description: data.entryMode === "HISTORY_ONLY"
@@ -312,6 +317,18 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       ));
       setNoteNumber(p.noteNumber || "");
       setTradeDate(p.tradeDate || "");
+      trackEvent("contract_note_parse_succeeded", {
+        extracted_count: p.trades.length,
+        needs_review: p.trades.some((trade) => !!trade.needsReview),
+        accepted_document_type: acceptedDocumentType,
+        confidence_band: p.documentConfidence == null
+          ? "unknown"
+          : p.documentConfidence >= 0.8
+            ? "high"
+            : p.documentConfidence >= 0.5
+              ? "medium"
+              : "low",
+      });
     } catch (err: any) {
       toast({ title: "Parse failed", description: err.message, variant: "destructive" });
     } finally {
@@ -397,6 +414,13 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
         setHoldingLinks({});
       }
       if (!res.ok) throw new Error(data.message || "Import failed");
+      trackEvent("contract_note_import_succeeded", {
+        imported_count: Number(data.imported) || 0,
+        duplicate_count: Number(data.duplicatesSkipped) || 0,
+        matched_existing_count: Number(data.reconciliationSummary?.MATCHED_EXISTING) || 0,
+        conflict_count: Number(data.reconciliationSummary?.CONFLICT) || 0,
+        entry_mode: data.entryMode === "HISTORY_ONLY" ? "history_only" : "current_holdings",
+      });
       toast({
         title: `${data.entryMode === "HISTORY_ONLY" ? "Recorded" : "Imported"} ${data.imported} trade${data.imported === 1 ? "" : "s"}`,
         description: [

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ManualTransactionBatchItem } from "@/lib/api";
+import { trackEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -586,6 +587,16 @@ export function ManualTradeDialog({
       return api.manualTransactions(transactions);
     },
     onSuccess: () => {
+      trackEvent("manual_trades_recorded", {
+        transaction_count: drafts.reduce(
+          (count, draft) => count + (draft.action.startsWith("SWITCH") && draft.linkExpanded ? 2 : 1),
+          0,
+        ),
+        has_buy: drafts.some((draft) => draft.action === "BUY"),
+        has_sell: drafts.some((draft) => draft.action === "SELL"),
+        has_switch: drafts.some((draft) => draft.action.startsWith("SWITCH")),
+        has_income: drafts.some((draft) => draft.action === "DIVIDEND"),
+      });
       queryClient.invalidateQueries();
       toast({
         title: drafts.length === 1 ? "Transaction recorded" : `${drafts.length} transactions recorded`,

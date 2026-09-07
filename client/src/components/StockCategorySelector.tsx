@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { trackEvent } from "@/lib/analytics";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -29,7 +30,13 @@ export function StockCategorySelector({
   });
   const assign = useMutation({
     mutationFn: (categoryId: string | null) => api.assignStockCategory(portfolioId, holding.id, categoryId),
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: (_result, categoryId) => {
+      trackEvent("subcategory_assignment_changed", {
+        assigned: categoryId !== null,
+        source: allowCreate ? "inline_selector" : "stock_dialog",
+      });
+      queryClient.invalidateQueries();
+    },
     onError: (error: any) => {
       setSelectedId(holding.stockCategory?.id || "__none__");
       toast({ title: "Could not assign category", description: error.message, variant: "destructive" });
@@ -42,6 +49,8 @@ export function StockCategorySelector({
       return category;
     },
     onSuccess: (category) => {
+      trackEvent("subcategory_created", { source: "inline_selector" });
+      trackEvent("subcategory_assignment_changed", { assigned: true, source: "inline_selector" });
       setCreating(false);
       setName("");
       setSelectedId(category.id);

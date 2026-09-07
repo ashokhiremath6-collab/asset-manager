@@ -3,6 +3,7 @@ import { useState, useRef, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
+import { trackEvent } from "@/lib/analytics";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -230,6 +231,11 @@ export default function MutualFunds() {
       setResolutionVersion(version => version + 1);
       setEntityForItem(null);
       const action = variables?.body?.action;
+      trackEvent("mf_reconciliation_resolved", {
+        resolution_action: ["LINK_EXISTING", "UPDATE_EXISTING", "ADD_NEW", "IGNORE", "ASSIGN"].includes(action)
+          ? action.toLowerCase()
+          : "other",
+      });
       toast({ title: action === "LINK_EXISTING" ? "Investment linked and updated" : action === "UPDATE_EXISTING" ? "Existing investment updated" : action === "ADD_NEW" ? "Statement investment added" : action === "IGNORE" ? "Exception ignored" : "Exception updated" });
     },
     onError: (err: any) => toast({ title: "Could not update exception", description: err.message, variant: "destructive" }),
@@ -238,6 +244,7 @@ export default function MutualFunds() {
     mutationFn: ({ runId, itemId, entityName }: { runId: string; itemId: string; entityName: string }) =>
       api.resolveMfReconciliationItem(runId, itemId, { action: "ASSIGN", entityName }),
     onSuccess: () => {
+      trackEvent("mf_reconciliation_resolved", { resolution_action: "assign_new_entity" });
       refreshReconciliations();
       setShowNewEntity(false); setNewEntityName("");
       queryClient.invalidateQueries({ queryKey: ["entities"] });

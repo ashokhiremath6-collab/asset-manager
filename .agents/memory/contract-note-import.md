@@ -86,3 +86,9 @@ Large imports must batch independent database writes and bound advisory-lock wai
 **Why:** Sequential snapshot cloning and one-ledger-insert-per-fill can make large notes look stuck, while an unbounded advisory lock can leave the client waiting indefinitely.
 
 **How to apply:** Keep holding arithmetic sequential where fills depend on prior fills, but batch snapshot clones and ledger inserts inside the same transaction. Use a transaction-local lock timeout and preserve retry-safe deduplication.
+
+Once a user corrects a parsed DBS ledger row, the corrected row's date and economics are authoritative. Do not automatically reuse the old linked cash leg unless the active row is still explicitly parser-marked as a DBS security leg.
+
+**Why:** Correction lineage can intentionally replace a recent DBS transaction with older manual history while retaining source-link metadata for audit. Reusing the stale cash leg moves the corrected investment cash flow back to the original statement date and distorts XIRR.
+
+**How to apply:** Linked-event IDs alone are insufficient for cash-leg pairing after correction. Require active DBS parser provenance plus a security-leg kind before substituting cash-leg amount/value date; otherwise use the corrected row's own amount and trade date.

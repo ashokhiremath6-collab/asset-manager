@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { trackEvent } from "@/lib/analytics";
 import { formatCurrency } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -118,9 +119,19 @@ export default function Reports() {
     const history = saveReportGenerated();
     setReportHistory(history);
     setShowReport(true);
+    trackEvent("report_generated", {
+      report_type: reportType,
+      period,
+      section_count: selectedSections.length,
+    });
   };
 
   const handlePrint = () => {
+    trackEvent("report_print_started", {
+      report_type: reportType,
+      period,
+      section_count: selectedSections.length,
+    });
     window.print();
   };
 

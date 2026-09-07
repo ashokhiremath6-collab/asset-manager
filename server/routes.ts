@@ -583,7 +583,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 11;
+const LIVE_QUOTE_RESOLVER_VERSION = 12;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -847,13 +847,16 @@ async function saveClosingQuoteSnapshot(
   marketDate: string,
   quoteCompleted: boolean,
   navCompleted: boolean,
+  preservePendingResolverUpgrade = false,
 ): Promise<void> {
   const quotes: Record<string, DailyQuote> = {};
   liveQuoteCache.forEach((quote, symbol) => {
     quotes[symbol] = retainDailyQuoteProvenance(quote);
   });
   const payload: PersistedDailyQuotes = {
-    resolverVersion: LIVE_QUOTE_RESOLVER_VERSION,
+    resolverVersion: preservePendingResolverUpgrade && liveQuoteResolverUpgradePending
+      ? LIVE_QUOTE_RESOLVER_VERSION - 1
+      : LIVE_QUOTE_RESOLVER_VERSION,
     attemptedMarketDate: marketDate,
     completedMarketDate: quoteCompleted ? marketDate : lastCompletedQuoteDate,
     navCompletedMarketDate: navCompleted ? marketDate : lastCompletedNavDate,
@@ -861,7 +864,7 @@ async function saveClosingQuoteSnapshot(
     quotes,
   };
   await storage.setSystemCache(LIVE_QUOTE_DB_CACHE_KEY, JSON.stringify(payload));
-  liveQuoteResolverUpgradePending = false;
+  if (!preservePendingResolverUpgrade) liveQuoteResolverUpgradePending = false;
   lastMarketRefreshDate = marketDate;
   if (quoteCompleted) lastCompletedQuoteDate = marketDate;
   if (navCompleted) lastCompletedNavDate = marketDate;
@@ -21279,9 +21282,10 @@ Respond with ONLY valid JSON:
 
         const marketDate = getMarketClock(lockedNow).dateKey;
         console.log(`[eod-market-data] Starting closing refresh for ${marketDate}`);
-        // Claim today's one allowed attempt before any network call. A process
-        // crash or provider outage therefore cannot create a retry storm.
-        await saveClosingQuoteSnapshot(marketDate, false, false);
+        // Claim today's one allowed attempt before any network call. During a
+        // resolver upgrade, retain the old durable version until fetching
+        // starts successfully so a process interruption can retry next boot.
+        await saveClosingQuoteSnapshot(marketDate, false, false, true);
 
         const quoteResult = await refreshClosingQuoteSnapshot().catch((err: any) => {
           console.error("[eod-market-data] Quote refresh failed:", err?.message || err);

@@ -85,9 +85,14 @@ test("normal holdings endpoints do not call external market-data providers", () 
     "Snapshot ownership must be checked before returning cached performance",
   );
   assert.ok(
-    scheduledRefresh.indexOf("saveClosingQuoteSnapshot(marketDate, false, false)")
+    scheduledRefresh.indexOf("saveClosingQuoteSnapshot(marketDate, false, false, true)")
       < scheduledRefresh.indexOf("refreshClosingQuoteSnapshot()"),
     "The durable daily attempt must be claimed before contacting providers",
+  );
+  assert.match(
+    scheduledRefresh,
+    /saveClosingQuoteSnapshot\(marketDate,\s*false,\s*false,\s*true\)/,
+    "An interrupted resolver upgrade must remain pending for the next instance",
   );
   assert.ok(
     scheduledRefresh.indexOf("saveClosingQuoteSnapshot(marketDate, quotesComplete, false)")

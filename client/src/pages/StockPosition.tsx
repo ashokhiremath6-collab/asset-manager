@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
 import { ArrowLeft, CalendarDays, Copy, Download, Plus, Save, Search, X, } from "lucide-react";
 import { api } from "@/lib/api";
+import { trackEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Calendar } from "@/components/ui/calendar";
@@ -164,6 +165,11 @@ export default function StockPosition() {
       return api.confirmStockHistory(portfolioId, snapshotId, holdingId, expectedActiveIds, transactions);
     },
     onSuccess: async () => {
+      trackEvent("transaction_history_reconstructed", {
+        transaction_count: drafts.length,
+        asset_scope: isLrs ? "lrs" : "direct_equity",
+        reconciled: true,
+      });
       setHistoryDirty(false);
       setShowErrors(false);
       await client.invalidateQueries({ queryKey: ["trade-transactions"] });

@@ -164,7 +164,9 @@ export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCas
       netQuantity += quantity;
       continue;
     }
-    const linkedCashLeg = row.linkedEventId && row.legKind === "SECURITY"
+    const linkedCashLeg = row.linkedEventId
+      && row.legKind === "SECURITY"
+      && /^dbs-/i.test(row.parserVersion || "")
       ? candidates.find(candidate =>
         candidate.legKind === "CASH" &&
         candidate.linkedEventId === row.linkedEventId &&

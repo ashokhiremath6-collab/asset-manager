@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
+import { trackEvent } from "@/lib/analytics";
 
 async function loginUser(data: { username: string; password: string }) {
   const res = await fetch("/api/login", {
@@ -93,6 +94,7 @@ export default function AuthPage() {
   const loginMutation = useMutation({
     mutationFn: loginUser,
     onSuccess: () => {
+      trackEvent("auth_login_succeeded", { auth_method: "local" });
       queryClient.invalidateQueries({ queryKey: ["/api/user"] });
     },
     onError: (error: Error) => {
@@ -103,6 +105,7 @@ export default function AuthPage() {
   const registerMutation = useMutation({
     mutationFn: registerUser,
     onSuccess: () => {
+      trackEvent("auth_registration_succeeded", { auth_method: "local" });
       queryClient.invalidateQueries({ queryKey: ["/api/user"] });
     },
     onError: (error: Error) => {

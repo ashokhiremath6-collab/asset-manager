@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { trackEvent } from "@/lib/analytics";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ export function StockCategoryManagerDialog({
   const create = useMutation({
     mutationFn: () => api.createStockCategory(portfolioId, name.trim()),
     onSuccess: (category) => {
+      trackEvent("subcategory_created", { source: "direct_stocks_toolbar" });
       setName("");
       queryClient.invalidateQueries({ queryKey: ["stock-categories", portfolioId] });
       toast({ title: `Created “${category.name}”` });

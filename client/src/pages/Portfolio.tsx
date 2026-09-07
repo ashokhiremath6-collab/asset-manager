@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { api } from "@/lib/api";
+import { trackEvent } from "@/lib/analytics";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -411,6 +412,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["gains-summary"] });
       if (uploadMode === "current") setSelectedSnapshotId(null);
+      trackEvent("snapshot_import_succeeded", {
+        import_mode: uploadMode,
+        file_type: uploadedFileType.toLowerCase(),
+        holding_count: Number(preview.totalHoldings) || 0,
+      });
       toast({
         title: uploadMode === "historical" ? "Historical snapshot saved" : "Snapshot imported successfully",
         description: uploadMode === "historical"

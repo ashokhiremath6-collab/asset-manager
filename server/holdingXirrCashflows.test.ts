@@ -207,6 +207,36 @@ test("linked DBS security and cash legs contribute units once and economic cash 
   assert.equal(flows[0].date.toISOString().slice(0, 10), "2025-01-05");
 });
 
+test("a manually corrected row does not inherit stale DBS cash-leg evidence", () => {
+  const flows = buildHoldingLedgerCashFlows({
+    holding: { ...holding, quantity: 60 },
+    portfolioId: "portfolio-1",
+    allowIdentityMatch: false,
+    transactions: [
+      {
+        id: "corrected", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "BUY", quantity: 60, amount: 600,
+        tradeDate: "2020-01-01", linkedEventId: "old-event", legKind: "SECURITY",
+        correctionOfTransactionId: "original",
+      },
+      {
+        id: "original", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "SELL", quantity: 60, amount: 900,
+        signedCashAmount: 9, tradeDate: "2026-01-01", linkedEventId: "old-event",
+        legKind: "SECURITY", parserVersion: "dbs-lrs-v1",
+      },
+      {
+        id: "cash", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "SELL", quantity: 0, amount: 900,
+        signedCashAmount: 9, tradeDate: "2026-01-02", linkedEventId: "old-event",
+        legKind: "CASH", parserVersion: "dbs-lrs-v1",
+      },
+    ],
+  });
+  assert.equal(flows?.[0].amount, -600);
+  assert.equal(flows?.[0].date.toISOString().slice(0, 10), "2020-01-01");
+});
+
 test("DBS split adjustments change quantity coverage without requiring cash", () => {
   const flows = buildHoldingLedgerCashFlows({
     holding: { ...holding, quantity: 20 },
