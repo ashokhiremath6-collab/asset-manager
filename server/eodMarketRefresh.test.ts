@@ -119,6 +119,9 @@ test("normal holdings endpoints do not call external market-data providers", () 
   assert.match(quoteCollector, /const batchSize = 10/);
   assert.match(quoteCollector, /Promise\.all\(yahooBatches\.map/);
   assert.match(quoteCollector, /withProviderTimeout\(\s*yahooFinanceRoutes\.quote/);
+  assert.match(quoteCollector, /const missingYahooSymbols = unique\.filter/);
+  assert.match(quoteCollector, /yahooFinanceRoutes\.quote\(symbol/);
+  assert.match(quoteCollector, /Yahoo individual quote failed/);
   assert.match(quoteCollector, /SCREENER_REFINEMENT_BUDGET_MS\s*=\s*25_000/);
   assert.match(quoteCollector, /forceRefresh:\s*true/);
   assert.match(quoteCollector, /withProviderTimeout\(\s*getScreenerData/);

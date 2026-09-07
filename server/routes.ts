@@ -583,7 +583,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 12;
+const LIVE_QUOTE_RESOLVER_VERSION = 13;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -707,6 +707,27 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
       if (timer) clearTimeout(timer);
     }
   };
+  const recordYahooQuotes = (quotes: any): void => {
+    const list = Array.isArray(quotes) ? quotes : [quotes];
+    for (const q of list) {
+      const price = q?.regularMarketPrice;
+      const marketTime = q?.regularMarketTime instanceof Date
+        ? q.regularMarketTime.getTime()
+        : Date.parse(q?.regularMarketTime || "");
+      const isFresh = Number.isFinite(marketTime) && Date.now() - marketTime <= 7 * 24 * 60 * 60 * 1000;
+      if (q?.symbol && price && price > 0 && isFresh) {
+        const currency = typeof q.currency === "string" ? q.currency.toUpperCase() : null;
+        prices[q.symbol] = {
+          price,
+          currency,
+          source: "yahoo",
+          observedAt: Number.isFinite(marketTime) ? new Date(marketTime).toISOString() : undefined,
+        };
+      } else if (q?.symbol && price && price > 0 && !isFresh) {
+        console.warn(`[eod-market-data] Ignoring stale quote for ${q.symbol}`);
+      }
+    }
+  };
   const batchSize = 10;
   // Capture a complete, fresh fallback first. Screener refinements below may
   // replace Indian quotes, but a slow issuer page must never block every other
@@ -722,27 +743,26 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
         12_000,
         "quote batch timeout",
       );
-      const list = Array.isArray(quotes) ? quotes : [quotes];
-      for (const q of list) {
-        const price = q?.regularMarketPrice;
-        const marketTime = q?.regularMarketTime instanceof Date
-          ? q.regularMarketTime.getTime()
-          : Date.parse(q?.regularMarketTime || "");
-        const isFresh = Number.isFinite(marketTime) && Date.now() - marketTime <= 7 * 24 * 60 * 60 * 1000;
-        if (q?.symbol && price && price > 0 && isFresh) {
-          const currency = typeof q.currency === "string" ? q.currency.toUpperCase() : null;
-          prices[q.symbol] = {
-            price,
-            currency,
-            source: "yahoo",
-            observedAt: Number.isFinite(marketTime) ? new Date(marketTime).toISOString() : undefined,
-          };
-        } else if (q?.symbol && price && price > 0 && !isFresh) {
-          console.warn(`[eod-market-data] Ignoring stale quote for ${q.symbol}`);
-        }
-      }
+      recordYahooQuotes(quotes);
     } catch (err: any) {
       console.error(`[eod-market-data] Yahoo quote batch failed (${batch.length} symbols): ${err?.message || err}`);
+    }
+  }));
+
+  // Yahoo can resolve an HTTP batch successfully while silently omitting one
+  // or two valid symbols. Retry only those gaps individually before spending
+  // the Screener refinement budget.
+  const missingYahooSymbols = unique.filter((symbol) => !prices[symbol]);
+  await Promise.all(missingYahooSymbols.map(async (symbol) => {
+    try {
+      const quote = await withProviderTimeout(
+        yahooFinanceRoutes.quote(symbol, {}, { validateResult: false }),
+        8_000,
+        "individual quote timeout",
+      );
+      recordYahooQuotes(quote);
+    } catch (err: any) {
+      console.warn(`[eod-market-data] Yahoo individual quote failed for ${symbol}: ${err?.message || err}`);
     }
   }));
 
