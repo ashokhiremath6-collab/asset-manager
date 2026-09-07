@@ -116,8 +116,12 @@ test("normal holdings endpoints do not call external market-data providers", () 
     quoteCollector.indexOf("yahooFinanceRoutes.quote") < quoteCollector.indexOf("getScreenerData"),
     "Fresh Yahoo fallbacks must be captured before bounded Screener refinement",
   );
+  assert.match(quoteCollector, /const batchSize = 10/);
+  assert.match(quoteCollector, /Promise\.all\(yahooBatches\.map/);
+  assert.match(quoteCollector, /withProviderTimeout\(\s*yahooFinanceRoutes\.quote/);
   assert.match(quoteCollector, /SCREENER_REFINEMENT_BUDGET_MS\s*=\s*25_000/);
   assert.match(quoteCollector, /forceRefresh:\s*true/);
+  assert.match(quoteCollector, /withProviderTimeout\(\s*getScreenerData/);
   assert.match(quoteCollector, /Math\.min\(4_000,\s*refinementDeadline - Date\.now\(\)\)/);
   assert.match(quoteCollector, /attempt < 2/);
   assert.match(quoteCollector, /indianSymbols\.slice\(i, i \+ 6\)/);

@@ -690,17 +690,38 @@ async function getClosingExchangeRate(from: string, to: string): Promise<number>
 export async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, DailyQuote>> {
   const prices: Record<string, DailyQuote> = {};
   const unique = Array.from(new Set(symbols));
-  const batchSize = 25;
+  const withProviderTimeout = async <T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    message: string,
+  ): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+  const batchSize = 10;
   // Capture a complete, fresh fallback first. Screener refinements below may
   // replace Indian quotes, but a slow issuer page must never block every other
   // current holding from being persisted.
+  const yahooBatches: string[][] = [];
   for (let i = 0; i < unique.length; i += batchSize) {
-    const batch = unique.slice(i, i + batchSize);
+    yahooBatches.push(unique.slice(i, i + batchSize));
+  }
+  await Promise.all(yahooBatches.map(async (batch) => {
     try {
-      const quotes: any = await Promise.race([
+      const quotes: any = await withProviderTimeout(
         yahooFinanceRoutes.quote(batch, {}, { validateResult: false }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("quote batch timeout")), 12000)),
-      ]);
+        12_000,
+        "quote batch timeout",
+      );
       const list = Array.isArray(quotes) ? quotes : [quotes];
       for (const q of list) {
         const price = q?.regularMarketPrice;
@@ -723,7 +744,7 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
     } catch (err: any) {
       console.error(`[eod-market-data] Yahoo quote batch failed (${batch.length} symbols): ${err?.message || err}`);
     }
-  }
+  }));
 
   // Screener remains authoritative for Indian securities when it responds,
   // but refinements have a global budget so partial provider outages cannot
@@ -737,10 +758,14 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
         const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
         for (let attempt = 0; attempt < 2 && Date.now() < refinementDeadline; attempt++) {
           const timeoutMs = Math.max(500, Math.min(4_000, refinementDeadline - Date.now()));
-          const screener = await getScreenerData(screenerTicker, {
-            forceRefresh: true,
+          const screener = await withProviderTimeout(
+            getScreenerData(screenerTicker, {
+              forceRefresh: true,
+              timeoutMs,
+            }),
             timeoutMs,
-          });
+            "Screener refinement timeout",
+          );
           if (screener.currentPrice && screener.currentPrice > 0) {
             prices[symbol] = {
               price: screener.currentPrice,
