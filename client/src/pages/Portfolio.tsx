@@ -920,6 +920,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     editNotice="This row came from an imported portfolio snapshot. Saving records a correction against that source row; it does not silently rewrite the imported statement. Returns, allocation, and any consolidated view will refresh."
                     editSaveLabel="Record correction"
                     rowSort={holdingsListing === "alphabetical" ? "name" : "value"}
+                    showSerialNumbers={isDirectEquity}
                     rows={displayedHoldings.map((h: any): ChevronRow => ({
                       id: h.id,
                       name: h.companyName,

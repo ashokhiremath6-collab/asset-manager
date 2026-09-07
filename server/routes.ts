@@ -178,6 +178,8 @@ import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
+import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
+import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
 import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
 import { stfTradeIdentityLockKey } from "./stf-trade";
 import {
@@ -2512,6 +2514,9 @@ export async function registerRoutes(
     try {
       const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
         const assetId = param(req, "id");
+        if (assetClass === "PRIVATE_EQUITY") {
+          await acquireManualAssetWriteLock(tx, tenantId, assetClass, assetId);
+        }
         const asset = await resolveManualLedgerAsset(tx, tenantId, assetClass, assetId);
         if (!asset) return null;
         const saved: Array<{ kind: "FLOW" | "VALUATION"; entry: any }> = [];
@@ -14022,12 +14027,15 @@ RULES:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const id = param(req, "id");
-      const fund = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
-        storage.getPrivateEquityFund(id, tx));
-      if (!fund) { res.status(404).json({ message: "Fund not found" }); return; }
-      if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
-      await withTenantDbContext(getUserId(req), tenantId, (tx) =>
-        storage.deletePrivateEquityFund(id, tx));
+      const deleted = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        return deletePrivateEquityFundSafely(tx, tenantId, id);
+      });
+      if (deleted === "not-found") return res.status(404).json({ message: "Fund not found" });
+      if (deleted === "has-history") {
+        return res.status(409).json({
+          message: "This fund has cash-flow, valuation, or correction history and cannot be deleted.",
+        });
+      }
       res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });

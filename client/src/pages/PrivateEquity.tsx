@@ -26,9 +26,9 @@ import {
   Plus, Pencil, TrendingUp,
   IndianRupee, ChevronDown, ChevronRight, CircleDollarSign,
   ArrowUpRight, Landmark, Briefcase, Upload, FileSpreadsheet,
-  Loader2, Check, Image, List, LayoutGrid
+  Loader2, Check, Image, List, LayoutGrid, Trash2
 } from "lucide-react";
-import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { ActionsMenu } from "@/components/ActionsMenu";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 
 const STRATEGIES = [
@@ -143,11 +143,20 @@ export default function PrivateEquity() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deletePrivateEquityFund(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["private-equity"] });
-      queryClient.invalidateQueries({ queryKey: ["private-equity-summary"] });
+      queryClient.invalidateQueries();
       toast({ title: "Fund deleted" });
     },
+    onError: (err: any) => toast({
+      title: "Fund could not be deleted",
+      description: err.message,
+      variant: "destructive",
+    }),
   });
+
+  const requestDelete = (fund: any) => {
+    setConfirmDeleteId(fund.id);
+    setConfirmDeleteName(fund.fundName);
+  };
 
   const importMutation = useMutation({
     mutationFn: (funds: any[]) => api.bulkCreatePrivateEquityFunds(funds),
@@ -873,6 +882,9 @@ export default function PrivateEquity() {
                   detailActions: [
                     { label: "Edit investment", onClick: () => openEdit(fund) },
                   ],
+                  menuActions: [
+                    { label: "Delete fund", onClick: () => requestDelete(fund), destructive: true },
+                  ],
                 };
               })}
               purchaseDateEndpoint={(id) => `/api/private-equity/${id}`}
@@ -999,15 +1011,26 @@ export default function PrivateEquity() {
                             </Badge>
                           </TableCell>
                           <TableCell className="text-right pr-6">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 gap-1 px-2 text-xs"
-                              onClick={() => openEdit(fund)}
-                              data-testid={`button-edit-pe-${fund.id}`}
-                            >
-                              <Pencil className="size-3" /> Edit
-                            </Button>
+                            <ActionsMenu
+                              triggerLabel={`${fund.fundName} actions`}
+                              triggerTestId={`button-actions-pe-${fund.id}`}
+                              items={[
+                                {
+                                  label: "Edit fund",
+                                  onSelect: () => openEdit(fund),
+                                  icon: <Pencil className="size-4" />,
+                                  testId: `button-edit-pe-${fund.id}`,
+                                },
+                                {
+                                  label: "Delete fund",
+                                  onSelect: () => requestDelete(fund),
+                                  icon: <Trash2 className="size-4" />,
+                                  destructive: true,
+                                  separatorBefore: true,
+                                  testId: `button-delete-pe-${fund.id}`,
+                                },
+                              ]}
+                            />
                           </TableCell>
                         </TableRow>
                       ))}
@@ -1024,7 +1047,7 @@ export default function PrivateEquity() {
         open={!!confirmDeleteId}
         onOpenChange={(open) => { if (!open) setConfirmDeleteId(null); }}
         title="Delete Fund"
-        description={`Are you sure you want to delete "${confirmDeleteName}"? This action cannot be undone.`}
+        description={`Delete "${confirmDeleteName}"? This cannot be undone. Funds with cash-flow, valuation, or correction history cannot be deleted.`}
         onConfirm={() => {
           if (confirmDeleteId) {
             deleteMutation.mutate(confirmDeleteId);

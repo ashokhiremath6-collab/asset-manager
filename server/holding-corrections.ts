@@ -28,6 +28,7 @@ import {
   holdingKey,
   investmentIdentityWriteLockKey,
 } from "./mf-reconciliation";
+import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 
 export type HoldingFamily =
   | "equity_holding"
@@ -459,6 +460,9 @@ export function registerHoldingCorrectionRoutes(app: Express) {
     const userId = (req.user as any).id as string;
     try {
       const result = await withTenantDbContext(userId, tenantId, async (tx) => {
+        if (family === "private_equity") {
+          await acquireManualAssetWriteLock(tx, tenantId, "PRIVATE_EQUITY", String(req.params.id));
+        }
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"holding-correction:" + tenantId + ":" + family + ":" + String(req.params.id)}))`);
         const source = await adapters[family].tenantRecord(tx, String(req.params.id), tenantId);
         if (!source) return null;

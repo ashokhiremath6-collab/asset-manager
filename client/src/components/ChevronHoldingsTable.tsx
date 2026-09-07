@@ -79,6 +79,8 @@ export interface ChevronRow {
   performanceEndpoint?: string;
   /** Manual-ledger record that can receive an atomic batch of dated cash flows. */
   manualCashFlowTarget?: ManualCashFlowTarget;
+  /** Display-only position in the currently filtered and sorted table. */
+  serialNumber?: number;
 }
 
 function fmtMoney(val: number, cur?: string | null) {
@@ -507,7 +509,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = false }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
@@ -547,6 +549,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   rowSort?: "value" | "name";
   /** A deliberately minimal list view for simple assets such as bank balances. */
   simpleColumns?: "nameCurrent";
+  /** Number rows in their current filtered and sorted display order. */
+  showSerialNumbers?: boolean;
 }) {
   const hide = new Set(hideColumns || []);
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
@@ -671,11 +675,20 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
       for (const [c, v] of Object.entries(g.gain)) addTo(grand.gain, c, v as number);
     }
     groups.sort((a, b) => b.currentRaw - a.currentRaw);
+    if (showSerialNumbers) {
+      let serialNumber = 1;
+      for (const group of groups) {
+        group.rows = group.rows.map((row: ChevronRow) => ({
+          ...row,
+          serialNumber: serialNumber++,
+        }));
+      }
+    }
     grand.currentRaw = sumAll(grand.current);
     // Allocation % is a ratio, valid only when everything shares one currency.
     for (const g of groups) g.allocationPct = singleCurrency && grand.currentRaw > 0 ? (g.currentRaw / grand.currentRaw) * 100 : null;
     return { groups, grand, singleCurrency };
-  }, [rows, rowSort]);
+  }, [rows, rowSort, showSerialNumbers]);
 
   const renderTotals = (m: Record<string, number>) => {
     const parts = Object.entries(m).filter(([, v]) => v !== 0 || Object.keys(m).length === 1);
@@ -782,7 +795,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         <thead className="sticky top-0 z-20 bg-card">
           <tr className="border-b border-border/60">
             {([
-              ["", null], ["XIRR %", null], [purchaseDateLabel, null],
+              [showSerialNumbers ? "S.No. / Holding" : "", null], ["XIRR %", null], [purchaseDateLabel, null],
               ["Quantity / Units", "quantity"], ["Average Cost", "avgCost"], ["Current Market Price", "marketPrice"],
               ["Purchase Value", null], ["Current Value", null], ["Un-realized Gain/Loss", null], ["Gain/Loss %", null], ["Alloc %", null],
               ...(hasRowMenu ? [["", null]] : []),
@@ -841,10 +854,19 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     onClick={h.onClick || (() => setDetailRow(h))}
                   >
                     <td className="px-1.5 py-1.5 pl-9">
-                      <div className="font-medium leading-tight max-w-[340px]">{h.name}</div>
-                      {h.subLabel && (
-                        <div className="text-[11px] text-muted-foreground lowercase mt-0.5">{h.subLabel.toLowerCase()}</div>
-                      )}
+                      <div className="flex items-start gap-2">
+                        {showSerialNumbers && (
+                          <span className="w-6 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                            {h.serialNumber}.
+                          </span>
+                        )}
+                        <div>
+                          <div className="font-medium leading-tight max-w-[340px]">{h.name}</div>
+                          {h.subLabel && (
+                            <div className="text-[11px] text-muted-foreground lowercase mt-0.5">{h.subLabel.toLowerCase()}</div>
+                          )}
+                        </div>
+                      </div>
                     </td>
                     <td className="px-1.5 py-1.5 text-right">
                       {h.irr != null ? (
