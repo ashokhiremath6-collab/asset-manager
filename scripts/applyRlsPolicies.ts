@@ -41,6 +41,43 @@ async function apply() {
     `);
     console.log("[rls] SQL helper functions: OK");
 
+    for (const table of ["stock_categories", "stock_category_assignments"]) {
+      for (const operation of ["select", "insert", "update", "delete"]) {
+        await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);
+      }
+      await client.query(`CREATE POLICY ${table}_select_policy ON ${table} FOR SELECT USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_insert_policy ON ${table} FOR INSERT WITH CHECK (
+        tenant_id = current_app_tenant_id()
+        AND EXISTS (SELECT 1 FROM portfolios p WHERE p.id = portfolio_id AND p.tenant_id = current_app_tenant_id())
+      )`);
+      await client.query(`CREATE POLICY ${table}_update_policy ON ${table} FOR UPDATE
+        USING (tenant_id = current_app_tenant_id())
+        WITH CHECK (
+          tenant_id = current_app_tenant_id()
+          AND EXISTS (SELECT 1 FROM portfolios p WHERE p.id = portfolio_id AND p.tenant_id = current_app_tenant_id())
+        )`);
+      await client.query(`CREATE POLICY ${table}_delete_policy ON ${table} FOR DELETE USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+    }
+    await client.query(`DROP POLICY stock_category_assignments_insert_policy ON stock_category_assignments`);
+    await client.query(`DROP POLICY stock_category_assignments_update_policy ON stock_category_assignments`);
+    await client.query(`CREATE POLICY stock_category_assignments_insert_policy ON stock_category_assignments FOR INSERT WITH CHECK (
+      tenant_id = current_app_tenant_id()
+      AND EXISTS (SELECT 1 FROM portfolios p WHERE p.id = portfolio_id AND p.tenant_id = current_app_tenant_id())
+      AND EXISTS (SELECT 1 FROM stock_categories c WHERE c.id = category_id
+        AND c.portfolio_id = portfolio_id AND c.tenant_id = current_app_tenant_id())
+    )`);
+    await client.query(`CREATE POLICY stock_category_assignments_update_policy ON stock_category_assignments FOR UPDATE
+      USING (tenant_id = current_app_tenant_id())
+      WITH CHECK (
+        tenant_id = current_app_tenant_id()
+        AND EXISTS (SELECT 1 FROM portfolios p WHERE p.id = portfolio_id AND p.tenant_id = current_app_tenant_id())
+        AND EXISTS (SELECT 1 FROM stock_categories c WHERE c.id = category_id
+          AND c.portfolio_id = portfolio_id AND c.tenant_id = current_app_tenant_id())
+      )`);
+    console.log("[rls] stock categories: tenant policies applied, RLS enabled and forced");
+
     await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_select_policy ON dbs_statement_documents`);
     await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_insert_policy ON dbs_statement_documents`);
     await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_update_policy ON dbs_statement_documents`);

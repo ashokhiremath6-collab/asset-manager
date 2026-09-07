@@ -248,6 +248,47 @@ export const insertEquityHoldingSchema = createInsertSchema(equityHoldings).omit
 export type EquityHolding = typeof equityHoldings.$inferSelect;
 export type InsertEquityHolding = z.infer<typeof insertEquityHoldingSchema>;
 
+// Tenant-owned labels for grouping listed-stock positions. Assignments are
+// identity based (not snapshot-row based), so they survive statement reimports.
+export const stockCategories = pgTable("stock_categories", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  normalizedName: text("normalized_name").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_stock_categories_portfolio_name").on(t.tenantId, t.portfolioId, t.normalizedName),
+  index("idx_stock_categories_tenant_portfolio").on(t.tenantId, t.portfolioId),
+]);
+
+export const stockCategoryAssignments = pgTable("stock_category_assignments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
+  categoryId: varchar("category_id").notNull().references(() => stockCategories.id, { onDelete: "cascade" }),
+  securityId: varchar("security_id").references(() => securityMaster.id, { onDelete: "cascade" }),
+  normalizedIsin: text("normalized_isin"),
+  normalizedTicker: text("normalized_ticker"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_stock_category_assignment_security").on(t.tenantId, t.portfolioId, t.securityId)
+    .where(sql`${t.securityId} is not null`),
+  uniqueIndex("uq_stock_category_assignment_isin").on(t.tenantId, t.portfolioId, t.normalizedIsin)
+    .where(sql`${t.normalizedIsin} is not null`),
+  uniqueIndex("uq_stock_category_assignment_ticker").on(t.tenantId, t.portfolioId, t.normalizedTicker)
+    .where(sql`${t.normalizedTicker} is not null`),
+  index("idx_stock_category_assignments_category").on(t.categoryId),
+  check("stock_category_assignment_identity_check",
+    sql`${t.securityId} is not null or ${t.normalizedIsin} is not null or ${t.normalizedTicker} is not null`),
+]);
+
+export const insertStockCategorySchema = createInsertSchema(stockCategories).omit({ id: true, createdAt: true, updatedAt: true });
+export type StockCategory = typeof stockCategories.$inferSelect;
+export type StockCategoryAssignment = typeof stockCategoryAssignments.$inferSelect;
+
 // ─── Companies ──────────────────────────────────────────
 // Global reference table — no tenant_id
 export const companies = pgTable("companies", {

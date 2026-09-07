@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { StockCategorySelector } from "@/components/StockCategorySelector";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -448,7 +449,7 @@ export default function ForeignStocks() {
         </div>
       </div>
       <ManualTradeDialog
-        portfolios={(foreignPortfolios as any[]).map((p: any) => ({ id: p.id, name: p.name }))}
+        portfolios={(foreignPortfolios as any[]).map((p: any) => ({ id: p.id, name: p.name, type: "FOREIGN_STOCKS" }))}
         nameLabel="Stock name"
         testIdPrefix="lrs-trade"
         presentation="inline"
@@ -813,7 +814,20 @@ export default function ForeignStocks() {
             {holdingsLoading ? (
               <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
             ) : (
-              <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. This creates an audited correction overlay for the holding." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
+              <>
+                <details className="border-b px-4 py-3">
+                  <summary className="cursor-pointer text-sm font-medium">Manage stock subcategories</summary>
+                  <div className="mt-3 grid gap-2 md:grid-cols-2">
+                    {filteredHoldings.filter((holding: any) => holding.securityId || holding.isin || holding.ticker).map((holding: any) => (
+                      <div key={holding.id} className="flex items-center justify-between gap-3 rounded-md border p-2">
+                        <span className="truncate text-sm">{holding.name}</span>
+                        <StockCategorySelector portfolioId={holding.portfolioId} holding={holding} />
+                      </div>
+                    ))}
+                  </div>
+                </details>
+                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. This creates an audited correction overlay for the holding." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
+              </>
             )}
           </CardContent>
         </Card>

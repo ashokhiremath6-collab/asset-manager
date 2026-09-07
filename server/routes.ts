@@ -29,6 +29,8 @@ import {
   insurancePolicies,
   privateEquityFunds,
   privateInvestments,
+  stockCategories,
+  stockCategoryAssignments,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -88,6 +90,12 @@ import {
 import { discoverAndPersistUnresolvedIndianSecurities } from "./security-identity-discovery";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName, familyPortfolioSliceKey } from "./familySummaryBucketing";
+import {
+  assignmentIdentity,
+  findStockAssignment,
+  isStockCategoryPortfolio,
+  normalizeCategoryName,
+} from "./stock-categories";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
@@ -3106,6 +3114,17 @@ export async function registerRoutes(
       };
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
+      const lrsCategoryAssignments = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        tx.select({
+          portfolioId: stockCategoryAssignments.portfolioId,
+          securityId: stockCategoryAssignments.securityId,
+          normalizedIsin: stockCategoryAssignments.normalizedIsin,
+          normalizedTicker: stockCategoryAssignments.normalizedTicker,
+          categoryId: stockCategories.id,
+          categoryName: stockCategories.name,
+        }).from(stockCategoryAssignments).innerJoin(
+          stockCategories, eq(stockCategories.id, stockCategoryAssignments.categoryId),
+        ).where(eq(stockCategoryAssignments.tenantId, tenantId)));
       const lrsSecurityResolver = await loadSecurityQuoteResolver();
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
@@ -3135,10 +3154,21 @@ export async function registerRoutes(
             ? Math.round(livePrice * h.quantity * 100) / 100
             : null;
           const currentValue = liveValue ?? h.currentValue ?? null;
+          const categoryAssignment = findStockAssignment(
+            h,
+            lrsCategoryAssignments.filter((assignment) => assignment.portfolioId === p.id),
+          );
           rows.push({
             id: h.id,
             name: h.companyName,
             ticker: h.ticker || null,
+            isin: h.isin || (
+              h.rawRowJson && typeof h.rawRowJson === "object"
+              && typeof (h.rawRowJson as Record<string, unknown>).ISIN === "string"
+                ? String((h.rawRowJson as Record<string, unknown>).ISIN)
+                : null
+            ),
+            securityId: h.securityId || null,
             portfolioId: p.id,
             portfolioName: p.name,
             entityId,
@@ -3163,6 +3193,9 @@ export async function registerRoutes(
                   return null;
                 })() : null),
             asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
+            stockCategory: categoryAssignment
+              ? { id: categoryAssignment.categoryId, name: categoryAssignment.categoryName }
+              : null,
           });
         }
       }
@@ -6061,6 +6094,132 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Portfolio stock subcategories ──────────────────
+  app.get("/api/portfolios/:id/stock-categories", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const portfolio = await storage.getPortfolio(param(req, "id"));
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    if (!isStockCategoryPortfolio(portfolio.type)) {
+      res.status(400).json({ message: "Stock categories are only available for Direct Equity and LRS stock portfolios" }); return;
+    }
+    const rows = await withTenantDbContext(getUserId(req), tenantId, tx =>
+      tx.select().from(stockCategories).where(and(
+        eq(stockCategories.tenantId, tenantId), eq(stockCategories.portfolioId, portfolio.id),
+      )).orderBy(stockCategories.name));
+    res.json(rows);
+  });
+
+  app.post("/api/portfolios/:id/stock-categories", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const portfolio = await storage.getPortfolio(param(req, "id"));
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    if (!isStockCategoryPortfolio(portfolio.type)) {
+      res.status(400).json({ message: "Stock categories are only available for Direct Equity and LRS stock portfolios" }); return;
+    }
+    const name = typeof req.body?.name === "string" ? req.body.name.trim().replace(/\s+/g, " ") : "";
+    if (!name) { res.status(400).json({ message: "Category name is required" }); return; }
+    try {
+      const row = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const [created] = await tx.insert(stockCategories).values({
+          tenantId, portfolioId: portfolio.id, name, normalizedName: normalizeCategoryName(name),
+        }).returning();
+        return created;
+      });
+      res.status(201).json(row);
+    } catch (error: any) {
+      if (error?.code === "23505") { res.status(409).json({ message: "A category with this name already exists" }); return; }
+      throw error;
+    }
+  });
+
+  app.patch("/api/portfolios/:portfolioId/stock-categories/:categoryId", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const portfolio = await storage.getPortfolio(param(req, "portfolioId"));
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    const name = typeof req.body?.name === "string" ? req.body.name.trim().replace(/\s+/g, " ") : "";
+    if (!name) { res.status(400).json({ message: "Category name is required" }); return; }
+    try {
+      const row = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const [updated] = await tx.update(stockCategories).set({
+          name, normalizedName: normalizeCategoryName(name), updatedAt: new Date(),
+        }).where(and(
+          eq(stockCategories.id, param(req, "categoryId")),
+          eq(stockCategories.tenantId, tenantId),
+          eq(stockCategories.portfolioId, portfolio.id),
+        )).returning();
+        return updated;
+      });
+      if (!row) { res.status(404).json({ message: "Category not found" }); return; }
+      res.json(row);
+    } catch (error: any) {
+      if (error?.code === "23505") { res.status(409).json({ message: "A category with this name already exists" }); return; }
+      throw error;
+    }
+  });
+
+  app.delete("/api/portfolios/:portfolioId/stock-categories/:categoryId", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const portfolio = await storage.getPortfolio(param(req, "portfolioId"));
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    const deleted = await withTenantDbContext(getUserId(req), tenantId, tx =>
+      tx.delete(stockCategories).where(and(
+        eq(stockCategories.id, param(req, "categoryId")),
+        eq(stockCategories.tenantId, tenantId),
+        eq(stockCategories.portfolioId, portfolio.id),
+      )).returning({ id: stockCategories.id }));
+    if (!deleted.length) { res.status(404).json({ message: "Category not found" }); return; }
+    res.json({ ok: true });
+  });
+
+  app.put("/api/portfolios/:portfolioId/stock-category-assignment", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const portfolio = await storage.getPortfolio(param(req, "portfolioId"));
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    if (!isStockCategoryPortfolio(portfolio.type)) {
+      res.status(400).json({ message: "Stock categories are only available for Direct Equity and LRS stock portfolios" }); return;
+    }
+    const holding = await storage.getHolding(String(req.body?.holdingId || ""));
+    if (!holding?.snapshotId) { res.status(404).json({ message: "Holding not found" }); return; }
+    const snapshot = await storage.getSnapshot(holding.snapshotId);
+    if (snapshot?.portfolioId !== portfolio.id) { res.status(404).json({ message: "Holding not found in this portfolio" }); return; }
+    const identity = assignmentIdentity(holding);
+    if (!identity.securityId && !identity.normalizedIsin && !identity.normalizedTicker) {
+      res.status(400).json({ message: "Holding needs an exact securityId, ISIN, or ticker before it can be categorized" }); return;
+    }
+    const categoryId = req.body?.categoryId == null ? null : String(req.body.categoryId);
+    const result = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+      await acquirePortfolioWriteLock(tx, tenantId, portfolio.id);
+      const category = categoryId ? (await tx.select().from(stockCategories).where(and(
+        eq(stockCategories.id, categoryId), eq(stockCategories.tenantId, tenantId),
+        eq(stockCategories.portfolioId, portfolio.id),
+      )))[0] : null;
+      if (categoryId && !category) return { notFound: true } as const;
+      await tx.delete(stockCategoryAssignments).where(and(
+        eq(stockCategoryAssignments.tenantId, tenantId),
+        eq(stockCategoryAssignments.portfolioId, portfolio.id),
+        sql`((${stockCategoryAssignments.securityId} is not null and ${stockCategoryAssignments.securityId} = ${identity.securityId})
+          or (${stockCategoryAssignments.normalizedIsin} is not null and ${stockCategoryAssignments.normalizedIsin} = ${identity.normalizedIsin})
+          or (${stockCategoryAssignments.normalizedTicker} is not null and ${stockCategoryAssignments.normalizedTicker} = ${identity.normalizedTicker}))`,
+      ));
+      if (!categoryId) return null;
+      const [created] = await tx.insert(stockCategoryAssignments).values({
+        tenantId, portfolioId: portfolio.id, categoryId, ...identity,
+      }).returning();
+      return { ...created, category };
+    });
+    if (result && "notFound" in result) { res.status(404).json({ message: "Category not found" }); return; }
+    res.json(result || { ok: true, category: null });
+  });
+
   // ─── Snapshots ──────────────────────────────────────
   app.get("/api/snapshots", requireAuth, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -6084,11 +6243,11 @@ export async function registerRoutes(
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     const sourceHoldings = await storage.getHoldingsBySnapshot(snapId);
-    const { holdings, ledgerTransactions } = await withTenantDbContext(
+    const { holdings, ledgerTransactions, categoryAssignments } = await withTenantDbContext(
       (req.user as any).id,
       tenantId,
       async tx => {
-        const [overlaid, ledger] = await Promise.all([
+        const [overlaid, ledger, assignments] = await Promise.all([
           overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings),
           portfolio.type === "DIRECT_EQUITY"
             ? tx.select().from(tradeTransactions).where(and(
@@ -6096,8 +6255,22 @@ export async function registerRoutes(
                 eq(tradeTransactions.portfolioId, portfolio.id),
               ))
             : Promise.resolve([]),
+          isStockCategoryPortfolio(portfolio.type)
+            ? tx.select({
+                securityId: stockCategoryAssignments.securityId,
+                normalizedIsin: stockCategoryAssignments.normalizedIsin,
+                normalizedTicker: stockCategoryAssignments.normalizedTicker,
+                categoryId: stockCategories.id,
+                categoryName: stockCategories.name,
+              }).from(stockCategoryAssignments).innerJoin(
+                stockCategories, eq(stockCategories.id, stockCategoryAssignments.categoryId),
+              ).where(and(
+                eq(stockCategoryAssignments.tenantId, tenantId),
+                eq(stockCategoryAssignments.portfolioId, portfolio.id),
+              ))
+            : Promise.resolve([]),
         ]);
-        return { holdings: overlaid, ledgerTransactions: ledger };
+        return { holdings: overlaid, ledgerTransactions: ledger, categoryAssignments: assignments };
       },
     );
     const [securityResolver, allCompanies] = await Promise.all([
@@ -6190,6 +6363,7 @@ export async function registerRoutes(
           })
         : null;
       const currentValue = liveMetrics?.currentValue ?? h.currentValue;
+      const categoryAssignment = findStockAssignment(h, categoryAssignments);
       return {
         ...h,
         irr: liveMetrics ? liveMetrics.irr : irr,
@@ -6200,6 +6374,9 @@ export async function registerRoutes(
         livePriced: !!livePrice,
         sector: match?.sector || null,
         entityName: h.entityId ? (entityMap[h.entityId] || null) : null,
+        stockCategory: categoryAssignment
+          ? { id: categoryAssignment.categoryId, name: categoryAssignment.categoryName }
+          : null,
       };
     });
     res.json(enriched);
@@ -6617,6 +6794,9 @@ export async function registerRoutes(
       const input = rows[index];
       const portfolio = portfolioById.get(requestedPortfolioIds[index])!;
       const { holdingId, name, ticker, quantity, price, entityId, currency, tradeDate } = input;
+      const categoryId = input.categoryId == null || input.categoryId === "" ? null : String(input.categoryId);
+      const newCategoryName = typeof input.newCategoryName === "string"
+        ? input.newCategoryName.trim().replace(/\s+/g, " ") : "";
       const action = normalizeFundTransactionAction(input.action);
       const allowedActions = portfolio.type === "MUTUAL_FUND"
         ? ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT", "DIVIDEND"]
@@ -6625,6 +6805,12 @@ export async function registerRoutes(
         rowError(index, portfolio.type === "MUTUAL_FUND"
           ? "action must be Subscription, Redemption, Switch In, Switch Out, or Dividend Received"
           : "action must be BUY or SELL"); return;
+      }
+      if ((categoryId || newCategoryName) && (!isStockCategoryPortfolio(portfolio.type) || action !== "BUY")) {
+        rowError(index, "stock subcategory assignment is only supported for BUY in Direct Equity or LRS stock portfolios"); return;
+      }
+      if (categoryId && newCategoryName) {
+        rowError(index, "provide either categoryId or newCategoryName, not both"); return;
       }
       const qty = Number(quantity);
       const px = price != null && price !== "" ? Number(price) : null;
@@ -6657,6 +6843,7 @@ export async function registerRoutes(
       normalized.push({ index, portfolio, action, holdingId, name, ticker,
         qty: action === "DIVIDEND" ? 0 : qty, px, dividendAmount, entityId, currency,
         notes: typeof input.notes === "string" ? input.notes.trim() || null : null,
+        categoryId, newCategoryName,
         todayIso, todayStr, pairId: pairId == null || pairId === "" ? null : String(pairId) });
     }
     const switchPairs = new Map<string, any[]>();
@@ -6705,7 +6892,7 @@ export async function registerRoutes(
     const results: Array<{ snapshotId: string; total: number; count: number }> = [];
     for (const row of normalized) {
     const { index, portfolio, action, holdingId, name, ticker, qty, px, entityId, currency,
-      todayIso, todayStr, pairId, notes, dividendAmount } = row;
+      todayIso, todayStr, pairId, notes, dividendAmount, categoryId, newCategoryName } = row;
     const ledgerAssetType = portfolio.type === "MUTUAL_FUND" ? "mutual_fund"
       : portfolio.type === "FOREIGN_STOCKS" ? "foreign_stock" : "equity";
     const ledgerCurrency = portfolio.currency || "INR";
@@ -6932,6 +7119,46 @@ export async function registerRoutes(
           }),
         }, tx);
       }
+    }
+
+    // Category assignment is part of this same transaction. It annotates the
+    // resulting identity only; it never performs another holding mutation.
+    if ((categoryId || newCategoryName) && ledgerRow?.appliedHoldingId) {
+      const categorizedHolding = (await storage.getHoldingsBySnapshot(snapshot.id, tx))
+        .find(holding => holding.id === ledgerRow!.appliedHoldingId);
+      if (!categorizedHolding) throw new RowValidationError(index, 404, "Categorized holding was not found");
+      const identity = assignmentIdentity(categorizedHolding);
+      if (!identity.securityId && !identity.normalizedIsin && !identity.normalizedTicker) {
+        throw new RowValidationError(index, 400, "Holding needs an exact securityId, ISIN, or ticker before it can be categorized");
+      }
+      let selectedCategory = categoryId
+        ? (await tx.select().from(stockCategories).where(and(
+            eq(stockCategories.id, categoryId),
+            eq(stockCategories.tenantId, tenantId),
+            eq(stockCategories.portfolioId, portfolio.id),
+          )))[0]
+        : (await tx.select().from(stockCategories).where(and(
+            eq(stockCategories.tenantId, tenantId),
+            eq(stockCategories.portfolioId, portfolio.id),
+            eq(stockCategories.normalizedName, normalizeCategoryName(newCategoryName)),
+          )))[0];
+      if (!selectedCategory && newCategoryName) {
+        [selectedCategory] = await tx.insert(stockCategories).values({
+          tenantId, portfolioId: portfolio.id, name: newCategoryName,
+          normalizedName: normalizeCategoryName(newCategoryName),
+        }).returning();
+      }
+      if (!selectedCategory) throw new RowValidationError(index, 404, "Stock category not found");
+      await tx.delete(stockCategoryAssignments).where(and(
+        eq(stockCategoryAssignments.tenantId, tenantId),
+        eq(stockCategoryAssignments.portfolioId, portfolio.id),
+        sql`((${stockCategoryAssignments.securityId} is not null and ${stockCategoryAssignments.securityId} = ${identity.securityId})
+          or (${stockCategoryAssignments.normalizedIsin} is not null and ${stockCategoryAssignments.normalizedIsin} = ${identity.normalizedIsin})
+          or (${stockCategoryAssignments.normalizedTicker} is not null and ${stockCategoryAssignments.normalizedTicker} = ${identity.normalizedTicker}))`,
+      ));
+      await tx.insert(stockCategoryAssignments).values({
+        tenantId, portfolioId: portfolio.id, categoryId: selectedCategory.id, ...identity,
+      });
     }
 
     // Recompute snapshot total from its holdings.

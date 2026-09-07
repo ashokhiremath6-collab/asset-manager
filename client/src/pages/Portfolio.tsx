@@ -21,6 +21,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatCurrencyExact, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
+import { StockCategorySelector } from "@/components/StockCategorySelector";
 import { ContractNotePanel } from "@/components/ContractNotePanel";
 import {
   snapshotDateToIso,
@@ -528,7 +529,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
           {portfolioId && !isPMS && (
             <ManualTradeDialog
-              portfolios={[{ id: portfolioId, name: (portfolioMeta as any)?.name || "Direct Equity" }]}
+              portfolios={[{ id: portfolioId, name: (portfolioMeta as any)?.name || "Direct Equity", type: (portfolioMeta as any)?.type || "DIRECT_EQUITY" }]}
               nameLabel="Stock name"
               testIdPrefix="de-trade"
             />
@@ -856,6 +857,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           <TableHead className="min-w-[160px]">Company</TableHead>
                           {showEntityColumn && <TableHead className="whitespace-nowrap">Entity</TableHead>}
                           <TableHead className="whitespace-nowrap">{isCasSnapshot ? "Theme" : "Sector"}</TableHead>
+                          {isDirectEquity && <TableHead>Subcategory</TableHead>}
                           <TableHead className="text-right w-[60px]">Qty</TableHead>
                           {isCasSnapshot ? (
                             <TableHead className="text-right">NAV/Price ({currencySymbol(portfolioCurrency)})</TableHead>
@@ -915,6 +917,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   {isCasSnapshot ? (performance?.[h.id]?.theme || h.sector || "—") : (h.sector || "—")}
                                 </span>
                               </TableCell>
+                              {isDirectEquity && (
+                                <TableCell>
+                                  {!isCash && (h.securityId || h.isin || h.ticker)
+                                    ? <StockCategorySelector portfolioId={portfolioId!} holding={h} />
+                                    : <span className="text-xs text-muted-foreground">—</span>}
+                                </TableCell>
+                              )}
                               <TableCell className="text-right font-mono text-sm">{isCash ? "—" : h.quantity?.toLocaleString()}</TableCell>
                               {isCasSnapshot ? (
                                 <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatNumberOnly(h.marketPrice, portfolioCurrency)}</TableCell>

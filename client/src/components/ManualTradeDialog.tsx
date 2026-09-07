@@ -16,7 +16,7 @@ import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 
 type DraftAction = "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT" | "DIVIDEND";
-type PortfolioOption = { id: string; name: string };
+type PortfolioOption = { id: string; name: string; type?: string };
 
 type Draft = {
   id: number;
@@ -24,6 +24,7 @@ type Draft = {
   portfolioId: string;
   holdingId: string;
   name: string;
+  ticker: string;
   entityId: string;
   quantity: string;
   price: string;
@@ -36,6 +37,9 @@ type Draft = {
   amount: string;
   notes: string;
   linkExpanded: boolean;
+  categoryId: string;
+  newCategoryName: string;
+  creatingCategory: boolean;
 };
 
 let nextDraftId = 1;
@@ -47,6 +51,7 @@ function newDraft(portfolios: PortfolioOption[]): Draft {
     portfolioId: portfolios.length === 1 ? portfolios[0].id : "",
     holdingId: "",
     name: "",
+    ticker: "",
     entityId: "",
     quantity: "",
     price: "",
@@ -59,6 +64,9 @@ function newDraft(portfolios: PortfolioOption[]): Draft {
     amount: "",
     notes: "",
     linkExpanded: false,
+    categoryId: "",
+    newCategoryName: "",
+    creatingCategory: false,
   };
 }
 
@@ -164,6 +172,12 @@ function validateDraft(draft: Draft, today: string): string[] {
   if (draft.action === "SELL" && !draft.holdingId) errors.push("Choose a holding to sell.");
   if (draft.action === "BUY" && !draft.holdingId && !draft.name.trim()) errors.push("Enter a name or choose an existing holding.");
   if (draft.action === "BUY" && !draft.holdingId && draft.price.trim() === "") errors.push("Price is required for a new holding.");
+  if (draft.action === "BUY" && (draft.categoryId || draft.newCategoryName.trim()) && !draft.holdingId && !draft.ticker.trim()) {
+    errors.push("Enter an exact ticker to categorize a new stock.");
+  }
+  if (draft.action === "BUY" && draft.creatingCategory && !draft.newCategoryName.trim()) {
+    errors.push("Enter a name for the new stock subcategory.");
+  }
   if (draft.action === "DIVIDEND" && !draft.holdingId) errors.push("Choose the fund that paid the dividend.");
   if (isSwitch) {
     if (draft.action === "SWITCH_OUT" && !draft.holdingId) errors.push("Choose the fund to switch out.");
@@ -222,6 +236,13 @@ function DraftRow({
   const holdings = usePortfolioHoldings(open, draft.portfolioId, draft.entityId, selectedEntityName);
   const linkedHoldings = usePortfolioHoldings(open, draft.linkedPortfolioId, draft.entityId, selectedEntityName);
   const selectedHolding = holdings.find((holding) => holding.id === draft.holdingId);
+  const selectedPortfolio = portfolios.find((portfolio) => portfolio.id === draft.portfolioId);
+  const supportsStockCategories = selectedPortfolio?.type === "DIRECT_EQUITY" || selectedPortfolio?.type === "FOREIGN_STOCKS";
+  const { data: stockCategories } = useQuery<any[]>({
+    queryKey: ["stock-categories", draft.portfolioId],
+    queryFn: () => api.getStockCategories(draft.portfolioId),
+    enabled: open && !!draft.portfolioId && supportsStockCategories,
+  });
   const isSwitch = draft.action === "SWITCH_IN" || draft.action === "SWITCH_OUT";
   const switchedValue = Number(draft.quantity) * Number(draft.sourceNav);
   const destinationUnits = switchedValue / Number(draft.destinationNav);
@@ -310,6 +331,35 @@ function DraftRow({
           </Select>
         </div>
       )}
+      {draft.action === "BUY" && supportsStockCategories && (
+        <div className="space-y-2">
+          <Label>Stock subcategory <span className="font-normal text-muted-foreground">(optional)</span></Label>
+          <Select value={draft.creatingCategory ? "__new__" : (draft.categoryId || "__none__")} onValueChange={(value) => update({
+            categoryId: value === "__none__" || value === "__new__" ? "" : value,
+            newCategoryName: value === "__new__" ? draft.newCategoryName : "",
+            creatingCategory: value === "__new__",
+          })}>
+            <SelectTrigger data-testid={`select-${testIdPrefix}-category${suffix}`}>
+              <SelectValue placeholder="No category" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none__">— No category —</SelectItem>
+              {(stockCategories || []).map((category) => (
+                <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>
+              ))}
+              <SelectItem value="__new__">+ Create new subcategory</SelectItem>
+            </SelectContent>
+          </Select>
+          {draft.creatingCategory && (
+            <Input
+              value={draft.newCategoryName}
+              onChange={(event) => update({ newCategoryName: event.target.value })}
+              placeholder="New subcategory name"
+              data-testid={`input-${testIdPrefix}-new-category${suffix}`}
+            />
+          )}
+        </div>
+      )}
 
       {isSwitch && !draft.linkExpanded && (
         <Button type="button" variant="outline" size="sm" className="w-full" onClick={() => update({ linkExpanded: true })}>
@@ -363,9 +413,17 @@ function DraftRow({
             />
           )}
           {draft.action === "BUY" && !draft.holdingId && (
-            <div>
-              <Label>{nameLabel}</Label>
-              <Input value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="Enter name" data-testid={`input-${testIdPrefix}-name${suffix}`} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label>{nameLabel}</Label>
+                <Input value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="Enter name" data-testid={`input-${testIdPrefix}-name${suffix}`} />
+              </div>
+              {!isMutualFund && (
+                <div>
+                  <Label>Exact ticker <span className="font-normal text-muted-foreground">(required to categorize)</span></Label>
+                  <Input value={draft.ticker} onChange={(event) => update({ ticker: event.target.value })} placeholder="e.g. RELIANCE.NS" data-testid={`input-${testIdPrefix}-ticker${suffix}`} />
+                </div>
+              )}
             </div>
           )}
         </>
@@ -486,6 +544,9 @@ export function ManualTradeDialog({
             action: draft.action,
             holdingId: draft.holdingId || undefined,
             name: draft.name.trim() || undefined,
+            ticker: draft.ticker.trim() || undefined,
+            categoryId: draft.categoryId || undefined,
+            newCategoryName: draft.newCategoryName.trim() || undefined,
             ...common,
           });
          } else if (!draft.linkExpanded) {

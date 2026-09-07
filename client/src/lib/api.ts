@@ -118,6 +118,8 @@ export type ManualTransactionInput = {
   tradeDate?: string | null;
   amount?: number | null;
   notes?: string | null;
+  categoryId?: string | null;
+  newCategoryName?: string | null;
   /** Associates the two legs of a mutual-fund switch in a batch. */
   switchPairId?: string;
 };
@@ -309,6 +311,16 @@ export const api = {
     fetchAPI(`/portfolios/${encodeURIComponent(transactions[0]?.portfolioId || "")}/manual-transaction`, {
       method: "POST",
       body: JSON.stringify({ transactions }),
+    }),
+  getStockCategories: (portfolioId: string) =>
+    fetchAPI(`/portfolios/${encodeURIComponent(portfolioId)}/stock-categories`),
+  createStockCategory: (portfolioId: string, name: string) =>
+    fetchAPI(`/portfolios/${encodeURIComponent(portfolioId)}/stock-categories`, {
+      method: "POST", body: JSON.stringify({ name }),
+    }),
+  assignStockCategory: (portfolioId: string, holdingId: string, categoryId: string | null) =>
+    fetchAPI(`/portfolios/${encodeURIComponent(portfolioId)}/stock-category-assignment`, {
+      method: "PUT", body: JSON.stringify({ holdingId, categoryId }),
     }),
   recordStockHistory: (
     portfolioId: string,
