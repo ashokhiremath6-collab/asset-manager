@@ -69,6 +69,28 @@ test("common imported Nifty stock labels resolve to live quote symbols", () => {
   }
 });
 
+test("maps only confirmed post-merger HDFC Ltd purchases to HDFC Bank", () => {
+  assert.equal(resolveVerifiedQuoteSymbol({
+    companyName: "HDFC Ltd.",
+    purchaseDate: "17-Aug-2026",
+    quantity: 275,
+  }), "HDFCBANK.NS");
+  assert.equal(resolveVerifiedQuoteSymbol({
+    companyName: "HDFC Limited",
+    purchaseDate: "2026-08-17",
+    quantity: 275,
+  }), "HDFCBANK.NS");
+  assert.equal(resolveVerifiedQuoteSymbol({
+    companyName: "HDFC Ltd.",
+    purchaseDate: "30-Jun-2023",
+    quantity: 275,
+  }), undefined);
+  assert.equal(resolveVerifiedQuoteSymbol({
+    companyName: "HDFC Ltd.",
+    quantity: 275,
+  }), undefined);
+});
+
 test("every stale listed name from the production screenshots resolves deterministically", () => {
   const companyTickers = buildCompanyTickerMap([]);
   const cases: Array<[string, string]> = [

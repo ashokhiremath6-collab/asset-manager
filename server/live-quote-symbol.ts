@@ -149,6 +149,29 @@ export function normalizeQuoteCompanyName(value: string): string {
     .trim();
 }
 
+function isConfirmedPostMergerHdfcBankAlias(holding: any, normalizedName: string): boolean {
+  if (normalizedName !== "hdfc") return false;
+  const rawDate = String(holding?.purchaseDate || "").trim();
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawDate);
+  const displayMatch = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(rawDate);
+  let comparableDate = rawDate;
+  if (!isoMatch && displayMatch) {
+    const months: Record<string, string> = {
+      jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
+      jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12",
+    };
+    const month = months[displayMatch[2].toLowerCase()];
+    if (!month) return false;
+    comparableDate = `${displayMatch[3]}-${month}-${displayMatch[1].padStart(2, "0")}`;
+  } else if (!isoMatch) {
+    return false;
+  }
+  // A row explicitly recorded as bought after HDFC Ltd. ceased trading cannot
+  // represent the former issuer. This guarded alias was confirmed by the owner
+  // for the post-merger HDFC Bank position; historical HDFC Ltd. rows stay put.
+  return comparableDate >= "2023-07-01";
+}
+
 // Exact, source-controlled fallback for deployments where a newly approved
 // reference has not yet been persisted by the explicit canonical bootstrap.
 // This deliberately excludes fuzzy matching and tenant-imported company data.
@@ -189,6 +212,7 @@ export function resolveVerifiedQuoteSymbol(holding: any): string | undefined {
     if (directEquityIssuer) name = directEquityIssuer;
   }
   const normalizedName = normalizeQuoteCompanyName(name);
+  if (isConfirmedPostMergerHdfcBankAlias(holding, normalizedName)) return "HDFCBANK.NS";
   const matches = new Set(
     LISTED_SECURITY_REFERENCES
       .filter((reference) => reference.ticker && reference.names.some(
