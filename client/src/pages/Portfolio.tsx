@@ -606,7 +606,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             </div>
           )}
           <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setCategoryHolding(null)}>Close</Button>
+            <Button variant="outline" onClick={() => setCategoryHolding(null)}>Done</Button>
             {categoryHolding && (
               <Button onClick={() => navigate(`/portfolio/stock/${encodeURIComponent(categoryHolding.portfolioId || portfolioId)}/${encodeURIComponent(categoryHolding.snapshotId || activeSnapshotId)}/${encodeURIComponent(categoryHolding.id)}`)}>
                 Open history
