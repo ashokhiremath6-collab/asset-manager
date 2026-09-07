@@ -408,10 +408,21 @@ export function registerHoldingCorrectionRoutes(app: Express) {
       const source = await adapters[family].tenantRecord(tx, String(req.params.id), tenantId);
       if (!source) return null;
       const corrections = await correctionsFor(tx, tenantId, family, source.id);
+      const [ledgerRow] = family === "equity_holding" || family === "equity_line"
+        ? await tx.select({ id: tradeTransactions.id }).from(tradeTransactions)
+            .where(and(
+              eq(tradeTransactions.tenantId, tenantId),
+              eq(tradeTransactions.appliedHoldingId, source.id),
+            ))
+            .limit(1)
+        : [];
+      const transactionDerived = !!ledgerRow;
       return {
         family,
         holdingId: source.id,
-        sourceKind: adapters[family].sourceKind(source),
+        sourceKind: transactionDerived ? "TRANSACTION_DERIVED" : adapters[family].sourceKind(source),
+        canDirectEdit: !transactionDerived,
+        correctionEndpoint: transactionDerived ? `/api/trade-transactions/${ledgerRow.id}` : undefined,
         correctionMode: adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY",
         version: corrections.length ? corrections[corrections.length - 1].version : 0,
         editableFields: adapters[family].editable,

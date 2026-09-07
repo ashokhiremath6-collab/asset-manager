@@ -356,7 +356,12 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
   }, [row, fields]);
   const [draft, setDraft] = useState<Record<string, string>>(initial);
   const [reason, setReason] = useState("");
-  const { data: correctionState } = useQuery<{ version: number }>({
+  const { data: correctionState, isLoading: correctionStateLoading } = useQuery<{
+    version: number;
+    sourceKind?: string;
+    canDirectEdit?: boolean;
+    correctionEndpoint?: string;
+  }>({
     queryKey: ["holding-correction", correctionFamily, row.id],
     queryFn: async () => (await apiRequest("GET", `/api/holding-corrections/${correctionFamily}/${row.id}`)).json(),
     enabled: !!correctionFamily,
@@ -426,6 +431,30 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
     }
     saveMut.mutate(body);
   };
+  const historyAction = row.detailActions?.find((action) =>
+    /reconstruct|investment history|transaction history/i.test(action.label));
+  if (correctionFamily && correctionState?.sourceKind === "TRANSACTION_DERIVED") {
+    return (
+      <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+        <DialogContent className="max-w-md" data-testid="dialog-edit-transaction-derived-holding">
+          <DialogHeader>
+            <DialogTitle className="pr-6 leading-snug">Update investment history</DialogTitle>
+          </DialogHeader>
+          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-3 text-sm leading-relaxed">
+            This holding is calculated from its transaction ledger. Change its purchase date, quantity, or cost by updating the investment history so the holding is not duplicated.
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
+            {historyAction && (
+              <Button size="sm" onClick={() => { onClose(); historyAction.onClick(); }} data-testid="button-open-investment-history">
+                Open investment history
+              </Button>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
+  }
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto" data-testid="dialog-edit-holding">
@@ -467,7 +496,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
         </div>
         <div className="flex justify-end gap-2 mt-2">
           <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" disabled={saveMut.isPending} onClick={save} data-testid="button-save-edit">
+          <Button size="sm" disabled={saveMut.isPending || (correctionFamily && correctionStateLoading)} onClick={save} data-testid="button-save-edit">
             {saveMut.isPending ? "Saving…" : saveLabel}
           </Button>
         </div>
