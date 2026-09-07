@@ -27,7 +27,7 @@ import {
   ArrowUpRight, ArrowDownRight, AlertTriangle, Upload, FileSpreadsheet,
   Loader2, Check, List, LayoutGrid
 } from "lucide-react";
-import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { ActionsMenu } from "@/components/ActionsMenu";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 
 const STAGES = ["Pre-Seed", "Seed", "Series A", "Series B", "Series C", "Series D+", "Pre-IPO", "Growth", "Buyout", "Other"];
@@ -98,6 +98,7 @@ export default function PrivateInvestments() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmDeleteName, setConfirmDeleteName] = useState("");
+  const [moveToPeInvestment, setMoveToPeInvestment] = useState<any | null>(null);
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [expandedEntities, setExpandedEntities] = useState<Set<string>>(new Set(["all"]));
   const [filterStatus, setFilterStatus] = useState<string>("all");
@@ -154,6 +155,18 @@ export default function PrivateInvestments() {
       queryClient.invalidateQueries({ queryKey: ["private-investments"] });
       queryClient.invalidateQueries({ queryKey: ["private-investments-summary"] });
       toast({ title: "Investment deleted" });
+    },
+  });
+
+  const moveToPeMutation = useMutation({
+    mutationFn: (id: string) => api.movePrivateInvestmentToPrivateEquity(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+      setMoveToPeInvestment(null);
+      toast({ title: "Moved to Private Equity" });
+    },
+    onError: (err: any) => {
+      toast({ title: "Could not move investment", description: err.message, variant: "destructive" });
     },
   });
 
@@ -866,7 +879,20 @@ export default function PrivateInvestments() {
                   currency: inv.currency || "INR",
                   manualCashFlowTarget: { assetClass: "PRIVATE_INVESTMENT", id: inv.id, name: inv.companyName, currency: inv.currency || "INR" },
                   entityName: inv.entityId ? entityMap[inv.entityId] || null : null,
-                  detailActions: [],
+                  menuActions: [
+                    {
+                      label: "Move to Private Equity",
+                      onClick: () => setMoveToPeInvestment(inv),
+                    },
+                    ...(inv.source === "Manual" && !inv.correction ? [{
+                      label: "Delete entry",
+                      destructive: true,
+                      onClick: () => {
+                        setConfirmDeleteId(inv.id);
+                        setConfirmDeleteName(inv.companyName);
+                      },
+                    }] : []),
+                  ],
                 };
               })}
               editEndpoint={(id) => `/api/holding-corrections/private_investment/${id}`}
@@ -999,9 +1025,27 @@ export default function PrivateInvestments() {
                               </Badge>
                             </TableCell>
                             <TableCell className="text-right pr-6">
-                              <div className="flex items-center justify-end gap-1">
-                                <span className="text-[11px] text-muted-foreground">Use source correction</span>
-                              </div>
+                              <ActionsMenu
+                                triggerLabel={`${inv.companyName} actions`}
+                                triggerTestId={`button-pi-actions-${inv.id}`}
+                                items={[
+                                  {
+                                    label: "Move to Private Equity",
+                                    onSelect: () => setMoveToPeInvestment(inv),
+                                    testId: `menuitem-pi-move-${inv.id}`,
+                                  },
+                                  ...(inv.source === "Manual" && !inv.correction ? [{
+                                    label: "Delete entry",
+                                    destructive: true,
+                                    separatorBefore: true,
+                                    onSelect: () => {
+                                      setConfirmDeleteId(inv.id);
+                                      setConfirmDeleteName(inv.companyName);
+                                    },
+                                    testId: `menuitem-pi-delete-${inv.id}`,
+                                  }] : []),
+                                ]}
+                              />
                             </TableCell>
                           </TableRow>
                         );
@@ -1022,6 +1066,15 @@ export default function PrivateInvestments() {
         description="This will permanently remove this private investment record. This action cannot be undone."
         confirmLabel="Delete Investment"
         onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
+      />
+      <ConfirmDialog
+        open={!!moveToPeInvestment}
+        onOpenChange={(open) => { if (!open) setMoveToPeInvestment(null); }}
+        title={`Move “${moveToPeInvestment?.companyName || "investment"}” to Private Equity?`}
+        description="This creates a Private Equity fund using the current corrected owner, invested amount, valuation, date, currency, and XIRR, then removes the Private Investments entry in the same transaction so it is not counted twice."
+        confirmLabel={moveToPeMutation.isPending ? "Moving…" : "Move to Private Equity"}
+        variant="default"
+        onConfirm={() => moveToPeInvestment && moveToPeMutation.mutate(moveToPeInvestment.id)}
       />
     </div>
   );

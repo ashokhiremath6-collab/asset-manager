@@ -22,7 +22,8 @@ export type CanonicalSlice = {
   sourceId?: string | null;
 };
 
-export const isCurrentPrivateInvestment = (row: any) => row.status === "Active";
+export const isCurrentPrivateInvestment = (row: any) =>
+  row.status === "Active" || row.status === "Partially Exited";
 export const isCurrentPrivateEquity = (row: any) =>
   row.status === "Active" || row.status === "Partially Realized";
 export const isCurrentRealEstate = (row: any) =>

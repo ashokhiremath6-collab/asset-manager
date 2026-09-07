@@ -31,6 +31,7 @@ import {
   privateInvestments,
   stockCategories,
   stockCategoryAssignments,
+  holdingCorrections,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -176,6 +177,7 @@ import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
+import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
 import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
 import { stfTradeIdentityLockKey } from "./stf-trade";
 import {
@@ -13253,6 +13255,7 @@ export async function registerRoutes(
       };
 
       const active = investments.filter(i => i.status === "Active");
+      const current = investments.filter(i => i.status === "Active" || i.status === "Partially Exited");
       const exited = investments.filter(i => i.status === "Exited");
       const writtenOff = investments.filter(i => i.status === "Written Off");
 
@@ -13263,7 +13266,7 @@ export async function registerRoutes(
         const fx = await getFx(inv.currency || "INR");
         totalInvested += (inv.amountInvested || 0) * fx;
       }
-      for (const inv of active) {
+      for (const inv of current) {
         const fx = await getFx(inv.currency || "INR");
         totalCurrentValue += (inv.currentValuation || 0) * fx;
       }
@@ -13417,12 +13420,106 @@ export async function registerRoutes(
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const id = param(req, "id");
-      const inv = await storage.getPrivateInvestment(id);
-      if (!inv) { res.status(404).json({ message: "Not found" }); return; }
-      if (!assertRecordBelongsToTenant(inv, tenantId, res)) return;
-      await storage.deletePrivateInvestment(id);
+      const result = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`private-investments:${tenantId}`}))`);
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`private-investment-change:${tenantId}:${id}`}))`);
+        const inv = await storage.getPrivateInvestment(id, tx);
+        if (!inv || inv.tenantId !== tenantId) return { notFound: true } as const;
+        const [cashFlowHistory, valuationHistory, correctionHistory] = await Promise.all([
+          tx.select({ id: manualAssetCashFlows.id }).from(manualAssetCashFlows).where(and(
+            eq(manualAssetCashFlows.tenantId, tenantId),
+            eq(manualAssetCashFlows.assetClass, "PRIVATE_INVESTMENT"),
+            eq(manualAssetCashFlows.assetId, id),
+          )).limit(1),
+          tx.select({ id: assetValuationObservations.id }).from(assetValuationObservations).where(and(
+            eq(assetValuationObservations.tenantId, tenantId),
+            eq(assetValuationObservations.assetClass, "PRIVATE_INVESTMENT"),
+            eq(assetValuationObservations.assetId, id),
+          )).limit(1),
+          tx.select({ id: holdingCorrections.id }).from(holdingCorrections).where(and(
+            eq(holdingCorrections.tenantId, tenantId),
+            eq(holdingCorrections.holdingFamily, "private_investment"),
+            eq(holdingCorrections.holdingId, id),
+          )).limit(1),
+        ]);
+        if (cashFlowHistory.length || valuationHistory.length || correctionHistory.length) {
+          return { hasHistory: true } as const;
+        }
+        await storage.deletePrivateInvestment(id, tx);
+        return { ok: true } as const;
+      });
+      if ("notFound" in result) return res.status(404).json({ message: "Not found" });
+      if ("hasHistory" in result) {
+        return res.status(409).json({ message: "This entry has audit or dated investment history and cannot be deleted. Reclassify it instead so that history remains traceable." });
+      }
       res.json({ ok: true });
     } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/private-investments/:id/move-to-private-equity", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const result = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`private-investments:${tenantId}`}))`);
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`private-investment-change:${tenantId}:${id}`}))`);
+        const source = await storage.getPrivateInvestment(id, tx);
+        if (!source || source.tenantId !== tenantId) return { notFound: true } as const;
+        const [effectiveSource] = await overlayHoldingRows(tx, tenantId, "private_investment", [source]);
+        const [cashFlowHistory, valuationHistory] = await Promise.all([
+          tx.select({ id: manualAssetCashFlows.id }).from(manualAssetCashFlows).where(and(
+            eq(manualAssetCashFlows.tenantId, tenantId),
+            eq(manualAssetCashFlows.assetClass, "PRIVATE_INVESTMENT"),
+            eq(manualAssetCashFlows.assetId, id),
+          )).limit(1),
+          tx.select({ id: assetValuationObservations.id }).from(assetValuationObservations).where(and(
+            eq(assetValuationObservations.tenantId, tenantId),
+            eq(assetValuationObservations.assetClass, "PRIVATE_INVESTMENT"),
+            eq(assetValuationObservations.assetId, id),
+          )).limit(1),
+        ]);
+        if (cashFlowHistory.length || valuationHistory.length) return { hasHistory: true } as const;
+        const fundData = privateInvestmentToPrivateEquityFund(effectiveSource as any, { sourceRecordId: id });
+        const normalizedDestinationName = fundData.fundName.trim().toLocaleLowerCase("en");
+        const destinationEntityKey = fundData.entityId || "unassigned";
+        await acquirePrivateEquityDestinationLock(tx, tenantId, destinationEntityKey, normalizedDestinationName);
+        const existingFunds = await overlayHoldingRows(
+          tx,
+          tenantId,
+          "private_equity",
+          await storage.getPrivateEquityFunds(undefined, tenantId, tx),
+        );
+        if (existingFunds.some(fund =>
+          (fund.entityId || null) === (fundData.entityId || null) &&
+          fund.fundName.trim().toLocaleLowerCase("en") === normalizedDestinationName
+        )) {
+          return { conflict: true } as const;
+        }
+        const metrics = computePEMetrics(fundData);
+        const fund = await storage.createPrivateEquityFund({
+          ...fundData,
+          ...metrics,
+          userId: getUserId(req),
+          tenantId,
+        }, tx);
+        await storage.deletePrivateInvestment(id, tx);
+        return { fund };
+      });
+      if ("notFound" in result) return res.status(404).json({ message: "Private investment not found" });
+      if ("conflict" in result) {
+        return res.status(409).json({ message: "A Private Equity fund with this name and owner already exists" });
+      }
+      if ("hasHistory" in result) {
+        return res.status(409).json({ message: "This investment has dated cash-flow or valuation history. Move that history before reclassifying the holding." });
+      }
+      res.json(result);
+    } catch (err: any) {
+      if (isPrivateEquityIdentityConflict(err)) {
+        return res.status(409).json({ message: "A Private Equity fund with this name and owner already exists" });
+      }
       res.status(500).json({ message: err.message });
     }
   });
@@ -13431,7 +13528,38 @@ export async function registerRoutes(
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-      const deleted = await storage.deleteAllPrivateInvestments(tenantId);
+      const result = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`private-investments:${tenantId}`}))`);
+        const investments = await tx.select({ id: privateInvestments.id }).from(privateInvestments)
+          .where(eq(privateInvestments.tenantId, tenantId));
+        const ids = investments.map(investment => investment.id);
+        if (!ids.length) return { deleted: 0 } as const;
+        const [cashFlowHistory, valuationHistory, correctionHistory] = await Promise.all([
+          tx.select({ id: manualAssetCashFlows.id }).from(manualAssetCashFlows).where(and(
+            eq(manualAssetCashFlows.tenantId, tenantId),
+            eq(manualAssetCashFlows.assetClass, "PRIVATE_INVESTMENT"),
+            inArray(manualAssetCashFlows.assetId, ids),
+          )).limit(1),
+          tx.select({ id: assetValuationObservations.id }).from(assetValuationObservations).where(and(
+            eq(assetValuationObservations.tenantId, tenantId),
+            eq(assetValuationObservations.assetClass, "PRIVATE_INVESTMENT"),
+            inArray(assetValuationObservations.assetId, ids),
+          )).limit(1),
+          tx.select({ id: holdingCorrections.id }).from(holdingCorrections).where(and(
+            eq(holdingCorrections.tenantId, tenantId),
+            eq(holdingCorrections.holdingFamily, "private_investment"),
+            inArray(holdingCorrections.holdingId, ids),
+          )).limit(1),
+        ]);
+        if (cashFlowHistory.length || valuationHistory.length || correctionHistory.length) {
+          return { hasHistory: true } as const;
+        }
+        return { deleted: await storage.deleteAllPrivateInvestments(tenantId, tx) } as const;
+      });
+      if ("hasHistory" in result) {
+        return res.status(409).json({ message: "One or more entries have audit or dated investment history and cannot be deleted in bulk." });
+      }
+      const deleted = result.deleted;
       res.json({ ok: true, deleted });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -13451,6 +13579,25 @@ export async function registerRoutes(
       metrics.tvpi = (distributed + nav) / called;
     }
     return metrics;
+  }
+
+  function normalizedPrivateEquityName(name: unknown) {
+    return String(name || "").trim().toLocaleLowerCase("en");
+  }
+
+  async function acquirePrivateEquityDestinationLock(
+    tx: any,
+    tenantId: string,
+    entityKey: string,
+    normalizedName: string,
+  ) {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`private-equity-destination:${tenantId}:${entityKey}:${normalizedName}`}))`);
+  }
+
+  function isPrivateEquityIdentityConflict(err: any) {
+    const dbError = err?.cause || err;
+    return dbError?.code === "23505"
+      && dbError?.constraint === "uq_private_equity_tenant_owner_name";
   }
 
   app.post("/api/private-equity/import", upload.array("file", 5), async (req: Request, res: Response) => {
@@ -13628,12 +13775,34 @@ RULES:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const created = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
-        const allExistingFunds = await storage.getPrivateEquityFunds(undefined, tenantId, tx);
+        const destinations = new Map<string, { entityKey: string; normalizedName: string }>();
+        for (const fund of funds) {
+          if (!fund.fundName) continue;
+          const entityKey = fund.entityId || "unassigned";
+          const normalizedName = normalizedPrivateEquityName(fund.fundName);
+          destinations.set(`${entityKey}:${normalizedName}`, { entityKey, normalizedName });
+        }
+        for (const destination of [...destinations.values()]
+          .sort((a, b) => `${a.entityKey}:${a.normalizedName}`.localeCompare(`${b.entityKey}:${b.normalizedName}`))) {
+          await acquirePrivateEquityDestinationLock(
+            tx,
+            tenantId,
+            destination.entityKey,
+            destination.normalizedName,
+          );
+        }
+        const allExistingFunds = await overlayHoldingRows(
+          tx,
+          tenantId,
+          "private_equity",
+          await storage.getPrivateEquityFunds(undefined, tenantId, tx),
+        );
         const results: any[] = [];
         for (const fund of funds) {
           if (!fund.fundName) continue;
           const existing = allExistingFunds.find(
-            (e) => e.fundName.toLowerCase() === fund.fundName.toLowerCase() && e.entityId === fund.entityId
+            (e) => normalizedPrivateEquityName(e.fundName) === normalizedPrivateEquityName(fund.fundName)
+              && (e.entityId || null) === (fund.entityId || null)
           );
           if (existing) {
             const mergeData: any = {};
@@ -13670,6 +13839,7 @@ RULES:
             };
             const metrics = computePEMetrics(data);
             const createdFund = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req), tenantId }, tx);
+            allExistingFunds.push(createdFund);
             results.push({ ...createdFund, action: "created" });
           }
         }
@@ -13678,6 +13848,9 @@ RULES:
       res.json({ imported: created.length, funds: created });
     } catch (err: any) {
       console.error("[pe-bulk-create] Error:", err);
+      if (isPrivateEquityIdentityConflict(err)) {
+        return res.status(409).json({ message: "A Private Equity fund with this name and owner already exists" });
+      }
       res.status(500).json({ message: err.message });
     }
   });
@@ -13711,6 +13884,8 @@ RULES:
         totals.totalFunds += 1;
         if (fund.status === "Active") {
           totals.activeFunds += 1;
+        }
+        if (fund.status === "Active" || fund.status === "Partially Realized") {
           totals.totalNav += fund.nav || 0;
         }
         totals.totalCommitted += fund.committedCapital || 0;
@@ -13763,10 +13938,43 @@ RULES:
       const investmentDateError = purchaseDateValidationError(data.investmentDate);
       if (investmentDateError) return res.status(400).json({ message: investmentDateError });
       const metrics = computePEMetrics(data);
-      const fund = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
-        storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req), tenantId }, tx));
-      res.json(fund);
+      if (!normalizedPrivateEquityName(data.fundName)) {
+        return res.status(400).json({ message: "Fund name is required" });
+      }
+      const result = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const entityKey = data.entityId || "unassigned";
+        const normalizedName = normalizedPrivateEquityName(data.fundName);
+        await acquirePrivateEquityDestinationLock(tx, tenantId, entityKey, normalizedName);
+        const existing = await overlayHoldingRows(
+          tx,
+          tenantId,
+          "private_equity",
+          await storage.getPrivateEquityFunds(undefined, tenantId, tx),
+        );
+        if (existing.some(fund =>
+          (fund.entityId || null) === (data.entityId || null)
+          && normalizedPrivateEquityName(fund.fundName) === normalizedName
+        )) {
+          return { conflict: true } as const;
+        }
+        return {
+          fund: await storage.createPrivateEquityFund({
+            ...data,
+            fundName: String(data.fundName).trim(),
+            ...metrics,
+            userId: getUserId(req),
+            tenantId,
+          }, tx),
+        } as const;
+      });
+      if ("conflict" in result) {
+        return res.status(409).json({ message: "A Private Equity fund with this name and owner already exists" });
+      }
+      res.json(result.fund);
     } catch (err: any) {
+      if (isPrivateEquityIdentityConflict(err)) {
+        return res.status(409).json({ message: "A Private Equity fund with this name and owner already exists" });
+      }
       res.status(500).json({ message: err.message });
     }
   });

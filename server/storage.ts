@@ -187,12 +187,12 @@ export interface IStorage {
   addMfManagerHistoryEntry(data: InsertMfManagerHistory): Promise<MfManagerHistory>;
   deleteMfManagerHistoryEntry(id: string): Promise<void>;
   getPrivateInvestments(userId?: UserIdFilter, tenantId?: string): Promise<PrivateInvestment[]>;
-  getPrivateInvestment(id: string): Promise<PrivateInvestment | undefined>;
+  getPrivateInvestment(id: string, tx?: DbClient): Promise<PrivateInvestment | undefined>;
   getPrivateInvestmentsByEntity(entityId: string): Promise<PrivateInvestment[]>;
   createPrivateInvestment(data: InsertPrivateInvestment): Promise<PrivateInvestment>;
   updatePrivateInvestment(id: string, data: Partial<InsertPrivateInvestment>): Promise<PrivateInvestment | undefined>;
-  deletePrivateInvestment(id: string): Promise<void>;
-  deleteAllPrivateInvestments(tenantId: string): Promise<number>;
+  deletePrivateInvestment(id: string, tx?: DbClient): Promise<void>;
+  deleteAllPrivateInvestments(tenantId: string, tx?: DbClient): Promise<number>;
   getPrivateEquityFunds(userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<PrivateEquityFund[]>;
   getPrivateEquityFund(id: string, tx?: DbClient): Promise<PrivateEquityFund | undefined>;
   getPrivateEquityFundsByEntity(entityId: string): Promise<PrivateEquityFund[]>;
@@ -1154,8 +1154,8 @@ export class DatabaseStorage implements IStorage {
     if (w) return db.select().from(privateInvestments).where(w).orderBy(desc(privateInvestments.createdAt));
     return db.select().from(privateInvestments).orderBy(desc(privateInvestments.createdAt));
   }
-  async getPrivateInvestment(id: string): Promise<PrivateInvestment | undefined> {
-    const [inv] = await db.select().from(privateInvestments).where(eq(privateInvestments.id, id));
+  async getPrivateInvestment(id: string, tx: DbClient = db): Promise<PrivateInvestment | undefined> {
+    const [inv] = await tx.select().from(privateInvestments).where(eq(privateInvestments.id, id));
     return inv;
   }
   async getPrivateInvestmentsByEntity(entityId: string): Promise<PrivateInvestment[]> {
@@ -1169,11 +1169,11 @@ export class DatabaseStorage implements IStorage {
     const [updated] = await db.update(privateInvestments).set({ ...data, updatedAt: new Date() }).where(eq(privateInvestments.id, id)).returning();
     return updated;
   }
-  async deletePrivateInvestment(id: string): Promise<void> {
-    await db.delete(privateInvestments).where(eq(privateInvestments.id, id));
+  async deletePrivateInvestment(id: string, tx: DbClient = db): Promise<void> {
+    await tx.delete(privateInvestments).where(eq(privateInvestments.id, id));
   }
-  async deleteAllPrivateInvestments(tenantId: string): Promise<number> {
-    const rows = await db.delete(privateInvestments).where(eq(privateInvestments.tenantId, tenantId)).returning({ id: privateInvestments.id });
+  async deleteAllPrivateInvestments(tenantId: string, tx: DbClient = db): Promise<number> {
+    const rows = await tx.delete(privateInvestments).where(eq(privateInvestments.tenantId, tenantId)).returning({ id: privateInvestments.id });
     return rows.length;
   }
   // ─── Private Equity Funds ─────────────────────────────

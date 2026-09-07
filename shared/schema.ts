@@ -645,6 +645,11 @@ export const privateEquityFunds = pgTable("private_equity_funds", {
 }, (t) => [
   index("idx_private_equity_funds_tenant_id").on(t.tenantId),
   index("idx_private_equity_funds_tenant_user").on(t.tenantId, t.userId),
+  uniqueIndex("uq_private_equity_tenant_owner_name").on(
+    sql`coalesce(${t.tenantId}, '')`,
+    sql`coalesce(${t.entityId}, '')`,
+    sql`lower(trim(${t.fundName}))`,
+  ),
 ]);
 
 export const insertPrivateEquityFundSchema = createInsertSchema(privateEquityFunds).omit({ id: true, createdAt: true, updatedAt: true });

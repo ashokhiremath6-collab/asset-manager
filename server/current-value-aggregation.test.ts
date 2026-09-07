@@ -26,6 +26,7 @@ test("dashboard classes equal consolidated family classes for one canonical curr
   const rows = buildCanonicalRowSlices({
     privateInvestments: [
       { id: "pi-active", status: "Active", currentValuation: 10, currency: "USD", entityId: "ashok" },
+      { id: "pi-partial", status: "Partially Exited", currentValuation: 7, currency: "INR", entityId: "ashok" },
       { id: "pi-inactive", status: "Inactive", currentValuation: 999, currency: "INR", entityId: "ashok" },
     ],
     privateEquity: [
@@ -118,7 +119,8 @@ test("dashboard classes equal consolidated family classes for one canonical curr
   const consolidatedFamilyTotals = canonicalClassTotals([...familySlices.values()].flat());
   assert.deepEqual(consolidatedFamilyTotals, dashboardTotals);
   assert.equal(dashboardTotals["LRS"], 2 * 83, "reconciled DBS supersedes legacy DBS");
-  assert.equal(dashboardTotals["Private Investments"], 10 * 83, "inactive PI excluded");
+  assert.equal(dashboardTotals["Private Investments"], (10 * 83) + 7,
+    "active and partially exited PI are current; inactive PI is excluded");
   assert.equal(dashboardTotals["Private Equity"], 20 * 90, "disallowed PE status excluded");
   assert.equal(dashboardTotals["Real Estate"], 50, "sold property excluded");
   assert.equal(dashboardTotals["Insurance Investments"], 30, "protection-only policy excluded");

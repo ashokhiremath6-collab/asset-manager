@@ -67,6 +67,8 @@ export interface ChevronRow {
   detailActions?: Array<{ label: string; onClick: () => void }>;
   /** Compact actions rendered directly on the holding row. */
   rowActions?: Array<{ label: string; onClick: () => void }>;
+  /** Contextual actions rendered inside the row's three-dot overflow menu. */
+  menuActions?: Array<{ label: string; onClick: () => void; destructive?: boolean }>;
   /** Identifies the record behind this row so edits can be reviewed responsibly. */
   provenance?: string | null;
   /** Aggregate and ledger-derived rows expose their correction path rather than a misleading edit action. */
@@ -551,7 +553,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const editablePurchaseDate = !!purchaseDateEndpoint;
   const deletable = !!deleteEndpoint;
   const editable = !!editEndpoint && (editFields?.length || 0) > 0;
-  const hasRowMenu = deletable || editable || rows.some((row) => (row.rowActions?.length || 0) > 0);
+  const hasRowMenu = deletable || editable || rows.some((row) =>
+    (row.rowActions?.length || 0) > 0 || (row.menuActions?.length || 0) > 0);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [detailRow, setDetailRow] = useState<ChevronRow | null>(null);
   const [deleteRow, setDeleteRow] = useState<ChevronRow | null>(null);
@@ -966,7 +969,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                               {action.label}
                             </Button>
                           ))}
-                          {(editable || deletable) && (
+                          {(editable || deletable || (h.menuActions?.length || 0) > 0) && (
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
                                 <button
@@ -980,6 +983,16 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                                 </button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
+                                {(h.menuActions || []).map((action) => (
+                                  <DropdownMenuItem
+                                    key={action.label}
+                                    className={action.destructive ? "text-red-600 focus:text-red-600" : undefined}
+                                    onClick={action.onClick}
+                                    data-testid={`menuitem-${testIdPrefix}-${action.label.toLowerCase().replace(/\s+/g, "-")}-${h.id}`}
+                                  >
+                                    {action.label}
+                                  </DropdownMenuItem>
+                                ))}
                                 {editable && !h.editDisabledReason && (
                                   <DropdownMenuItem
                                     onClick={() => setEditRow(h)}

@@ -690,6 +690,8 @@ export const api = {
     fetchAPI(`/private-investments/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deletePrivateInvestment: (id: string) =>
     fetchAPI(`/private-investments/${id}`, { method: "DELETE" }),
+  movePrivateInvestmentToPrivateEquity: (id: string) =>
+    fetchAPI(`/private-investments/${id}/move-to-private-equity`, { method: "POST" }),
 
   // Private Equity Funds
   importPrivateEquity: async (file: File) => {
