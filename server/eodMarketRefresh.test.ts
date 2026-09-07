@@ -94,6 +94,11 @@ test("normal holdings endpoints do not call external market-data providers", () 
       < scheduledRefresh.indexOf("fetchAmfiCurrentNavs({ forceRefresh: true })"),
     "Fetched closing quotes must be persisted before slower downstream refreshes",
   );
+  assert.ok(
+    scheduledRefresh.indexOf("refreshClosingQuoteSnapshot()")
+      < scheduledRefresh.indexOf("discoverAndPersistUnresolvedIndianSecurities()"),
+    "Known approved holdings must be priced before slower unresolved-name discovery",
+  );
   assert.match(scheduledRefresh, /quoteResult\.ok/);
   assert.match(scheduledRefresh, /lockClient\.on\("error", onLockClientError\)/);
   assert.match(scheduledRefresh, /releaseFailure = error instanceof Error/);

@@ -50,6 +50,25 @@ test("resolves audited production Indian holdings to exact exchange symbols", ()
   assert.equal(resolveQuoteSymbol({ companyName: "Jagruti Rehab Centre" }, companyTickers, "India"), undefined);
 });
 
+test("common imported Nifty stock labels resolve to live quote symbols", () => {
+  const expected = new Map([
+    ["Infosys Ltd", "INFY.NS"],
+    ["Cipla Ltd", "CIPLA.NS"],
+    ["Adani Enterprises Ltd.", "ADANIENT.NS"],
+    ["Nestle India Ltd.", "NESTLEIND.NS"],
+    ["Dr. Reddys Laboratories Ltd.", "DRREDDY.NS"],
+    ["SBI Life Insurance Company Ltd", "SBILIFE.NS"],
+    ["Max Healthcare Institute Ltd", "MAXHEALTH.NS"],
+    ["HDFC Life Insurance Ltd", "HDFCLIFE.NS"],
+    ["Reliance Industries Ltd.", "RELIANCE.NS"],
+    ["JSW Steel Ltd.", "JSWSTEEL.NS"],
+  ]);
+
+  for (const [companyName, symbol] of expected) {
+    assert.equal(resolveVerifiedQuoteSymbol({ companyName, quantity: 1 }), symbol, companyName);
+  }
+});
+
 test("every stale listed name from the production screenshots resolves deterministically", () => {
   const companyTickers = buildCompanyTickerMap([]);
   const cases: Array<[string, string]> = [

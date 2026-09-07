@@ -15,6 +15,7 @@ export type ListedSecurityReference = {
 // row contains it; names remain useful for older Wealth Register rows that do not.
 export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   ...NIFTY_100_REFERENCES,
+  { ticker: "HDFCLIFE.NS", isin: "INE795G01014", names: ["HDFC Life Insurance Ltd", "HDFC Life Insurance"] },
   { ticker: "BANCOINDIA.NS", isin: "INE213C01025", names: ["Banco India", "Banco Products India"] },
   { ticker: "BANSALWIRE.NS", isin: "INE0B9K01025", names: ["Bansal Wires", "Bansal Wire Industries"] },
   { ticker: "AXISBANK.NS", isin: "INE238A01034", names: ["Axis Bank"] },
@@ -141,6 +142,7 @@ export function normalizeQuoteCompanyName(value: string): string {
   return value
     .toLowerCase()
     .replace(/&/g, " and ")
+    .replace(/['’]/g, "")
     .replace(/[.,()]/g, " ")
     .replace(/\s+(ltd|limited|pvt|private)\s*$/i, "")
     .replace(/\s+/g, " ")

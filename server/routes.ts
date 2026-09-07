@@ -582,7 +582,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 9;
+const LIVE_QUOTE_RESOLVER_VERSION = 11;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -21180,13 +21180,6 @@ Respond with ONLY valid JSON:
         // crash or provider outage therefore cannot create a retry storm.
         await saveClosingQuoteSnapshot(marketDate, false, false);
 
-        const discovery = await discoverAndPersistUnresolvedIndianSecurities().catch((err: any) => {
-          console.error("[security-discovery] Automatic identity resolution failed:", err?.message || err);
-          return { attempted: 0, resolved: 0 };
-        });
-        if (discovery.attempted) {
-          console.log(`[security-discovery] resolved ${discovery.resolved}/${discovery.attempted} unresolved names`);
-        }
         const quoteResult = await refreshClosingQuoteSnapshot().catch((err: any) => {
           console.error("[eod-market-data] Quote refresh failed:", err?.message || err);
           return { ok: false as const, fetched: 0, expected: 0, equityUpdates: [] };
@@ -21206,6 +21199,17 @@ Respond with ONLY valid JSON:
             console.error(`[eod-market-data] Equity bucket update failed for ${update.id}:`, err?.message || err);
           });
         }));
+
+        // Known, approved holdings are priced and persisted before slower
+        // unresolved-name discovery. This prevents one difficult issuer search
+        // from delaying live prices for the rest of the portfolio.
+        const discovery = await discoverAndPersistUnresolvedIndianSecurities().catch((err: any) => {
+          console.error("[security-discovery] Automatic identity resolution failed:", err?.message || err);
+          return { attempted: 0, resolved: 0 };
+        });
+        if (discovery.attempted) {
+          console.log(`[security-discovery] resolved ${discovery.resolved}/${discovery.attempted} unresolved names`);
+        }
 
         let navCompleted = false;
         const navCount = await fetchAmfiCurrentNavs({ forceRefresh: true }).then((navs) => {
