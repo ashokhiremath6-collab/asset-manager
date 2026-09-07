@@ -268,21 +268,28 @@ export const stockCategoryAssignments = pgTable("stock_category_assignments", {
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
   categoryId: varchar("category_id").notNull().references(() => stockCategories.id, { onDelete: "cascade" }),
+  // Null means the legacy whole-security assignment. Quantity splits are
+  // owner-specific so the same stock can follow different strategies for
+  // different family members while surviving snapshot reimports.
+  ownerKey: text("owner_key"),
+  allocatedQuantity: real("allocated_quantity"),
   securityId: varchar("security_id").references(() => securityMaster.id, { onDelete: "cascade" }),
   normalizedIsin: text("normalized_isin"),
   normalizedTicker: text("normalized_ticker"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [
-  uniqueIndex("uq_stock_category_assignment_security").on(t.tenantId, t.portfolioId, t.securityId)
+  uniqueIndex("uq_stock_category_assignment_security").on(t.tenantId, t.portfolioId, t.categoryId, t.ownerKey, t.securityId)
     .where(sql`${t.securityId} is not null`),
-  uniqueIndex("uq_stock_category_assignment_isin").on(t.tenantId, t.portfolioId, t.normalizedIsin)
+  uniqueIndex("uq_stock_category_assignment_isin").on(t.tenantId, t.portfolioId, t.categoryId, t.ownerKey, t.normalizedIsin)
     .where(sql`${t.normalizedIsin} is not null`),
-  uniqueIndex("uq_stock_category_assignment_ticker").on(t.tenantId, t.portfolioId, t.normalizedTicker)
+  uniqueIndex("uq_stock_category_assignment_ticker").on(t.tenantId, t.portfolioId, t.categoryId, t.ownerKey, t.normalizedTicker)
     .where(sql`${t.normalizedTicker} is not null`),
   index("idx_stock_category_assignments_category").on(t.categoryId),
   check("stock_category_assignment_identity_check",
     sql`${t.securityId} is not null or ${t.normalizedIsin} is not null or ${t.normalizedTicker} is not null`),
+  check("stock_category_assignment_quantity_check",
+    sql`${t.allocatedQuantity} is null or ${t.allocatedQuantity} > 0`),
 ]);
 
 export const insertStockCategorySchema = createInsertSchema(stockCategories).omit({ id: true, createdAt: true, updatedAt: true });

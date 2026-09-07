@@ -53,6 +53,31 @@ function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number
   return (Math.pow(currentValue / purchaseValue, 1 / years) - 1) * 100;
 }
 
+function sliceHoldingForStockCategory(holding: any, categoryId: string): any | null {
+  const allocations = Array.isArray(holding.stockCategoryAllocations)
+    ? holding.stockCategoryAllocations
+    : holding.stockCategory
+      ? [{ ...holding.stockCategory, quantity: holding.quantity }]
+      : [];
+  const allocation = allocations.find((row: any) => row.id === categoryId);
+  if (!allocation) return null;
+  const totalQuantity = Number(holding.quantity) || 0;
+  const allocatedQuantity = Math.min(totalQuantity, Number(allocation.quantity) || 0);
+  if (allocatedQuantity <= 0 || totalQuantity <= 0) return null;
+  const ratio = allocatedQuantity / totalQuantity;
+  const scaled = (value: unknown) => typeof value === "number" ? value * ratio : value;
+  return {
+    ...holding,
+    quantity: allocatedQuantity,
+    totalQuantity,
+    purchaseValue: scaled(holding.purchaseValue),
+    currentValue: scaled(holding.currentValue),
+    gainValue: scaled(holding.gainValue),
+    allocationPct: scaled(holding.allocationPct),
+    stockCategory: { id: allocation.id, name: allocation.name },
+  };
+}
+
 const CAP_COLORS: Record<string, string> = {
   "Large Cap": "#6366f1",
   "Mid Cap": "#f59e0b",
@@ -459,27 +484,24 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     fileInputRef.current?.click();
   };
 
-  const filteredHoldings = (holdings || []).filter((h: any) => {
-    if (!matchesSelectedHolding(h)) return false;
-    if (stockCategoryFilter !== "all" && h.stockCategory?.id !== stockCategoryFilter) return false;
-    if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
-    if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
-    if (showNeedsReview && !h.needsReview) return false;
-    return true;
+  const filterAndSliceHoldings = (source: any[], applyOwnerScope: boolean) => source.flatMap((h: any) => {
+    if (applyOwnerScope && !matchesSelectedHolding(h)) return [];
+    const categoryHolding = stockCategoryFilter === "all"
+      ? h
+      : sliceHoldingForStockCategory(h, stockCategoryFilter);
+    if (!categoryHolding) return [];
+    if (searchQuery && !categoryHolding.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return [];
+    if (sectorFilter !== "all" && (categoryHolding.sector || "Other") !== sectorFilter) return [];
+    if (showNeedsReview && !categoryHolding.needsReview) return [];
+    return [categoryHolding];
   });
-  const consolidatedFilteredHoldings = (consolidatedHoldings || []).filter((h: any) => {
-    if (stockCategoryFilter !== "all" && h.stockCategory?.id !== stockCategoryFilter) return false;
-    if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
-    if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
-    if (showNeedsReview && !h.needsReview) return false;
-    return true;
-  });
+  const filteredHoldings = filterAndSliceHoldings(holdings || [], true);
+  const consolidatedFilteredHoldings = filterAndSliceHoldings(consolidatedHoldings || [], false);
   const displayedHoldings = isDirectEquity && !isSubPortfolio
     ? consolidatedFilteredHoldings
     : filteredHoldings;
   const directPortfolioCards = Array.from(
-    (consolidatedHoldings || [])
-      .filter((holding: any) => stockCategoryFilter === "all" || holding.stockCategory?.id === stockCategoryFilter)
+    filterAndSliceHoldings(consolidatedHoldings || [], false)
       .reduce((groups: Map<string, any>, holding: any) => {
       const label = holding.scopeLabel || holding.entityName || "Unassigned";
       const current = groups.get(label) || {
@@ -501,10 +523,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const entityChoices = (entitiesList || []) as { id: string; name: string }[];
   const showEntityColumn = (holdings?.length ?? 0) > 0 && (entityChoices.length > 0 || entityOptions.length > 0);
 
-  const totalCurrentValue = (isDirectEquity && !isSubPortfolio ? consolidatedHoldings || [] : holdings || [])
-    .filter((h: any) => !isDirectEquity || !isSubPortfolio ||
-      matchesSelectedHolding(h))
-    .filter((h: any) => stockCategoryFilter === "all" || h.stockCategory?.id === stockCategoryFilter)
+  const totalCurrentValue = filterAndSliceHoldings(
+    isDirectEquity && !isSubPortfolio ? consolidatedHoldings || [] : holdings || [],
+    !isDirectEquity || isSubPortfolio,
+  )
     .reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
   // The server classification covers the whole snapshot. When the sidebar
@@ -609,7 +631,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       <Dialog open={!!categoryHolding} onOpenChange={(open) => { if (!open) setCategoryHolding(null); }}>
         <DialogContent className="max-w-md" data-testid="dialog-assign-stock-subcategory">
           <DialogHeader>
-            <DialogTitle>Allocate stock to subcategory</DialogTitle>
+            <DialogTitle>Allocate shares across strategies</DialogTitle>
           </DialogHeader>
           {categoryHolding && portfolioId && (
             <div className="space-y-4">
@@ -620,7 +642,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 </div>
               </div>
               <div>
-                <div className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Subcategory</div>
+                <div className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Strategy quantities</div>
                 <StockCategorySelector
                   portfolioId={categoryHolding.portfolioId || portfolioId}
                   holding={categoryHolding}
@@ -779,8 +801,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     {localScopeActive ? ` — ${localEntityFilter.label}` : globalEntityFilter.isActive ? ` — ${globalEntityFilter.label}` : " total"}
                   </Badge>
                   {(() => {
-                    const liveRows = (isDirectEquity && !isSubPortfolio ? consolidatedHoldings || [] : holdings || [])
-                      .filter((holding: any) => stockCategoryFilter === "all" || holding.stockCategory?.id === stockCategoryFilter);
+                    const liveRows = displayedHoldings;
                     const live = liveRows.filter((h: any) => h.livePriced).length;
                     return live > 0 ? (
                       <Badge variant="secondary" className="text-xs" data-testid="badge-live-prices">

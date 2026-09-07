@@ -93,8 +93,11 @@ import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, 
 import {
   assignmentIdentity,
   findStockAssignment,
+  findStockAssignments,
   isStockCategoryPortfolio,
   normalizeCategoryName,
+  stockCategoryOwnerKey,
+  validateStockCategoryAllocations,
 } from "./stock-categories";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
@@ -3191,6 +3194,8 @@ export async function registerRoutes(
           normalizedTicker: stockCategoryAssignments.normalizedTicker,
           categoryId: stockCategories.id,
           categoryName: stockCategories.name,
+          ownerKey: stockCategoryAssignments.ownerKey,
+          allocatedQuantity: stockCategoryAssignments.allocatedQuantity,
         }).from(stockCategoryAssignments).innerJoin(
           stockCategories, eq(stockCategories.id, stockCategoryAssignments.categoryId),
           ).where(eq(stockCategoryAssignments.tenantId, tenantId));
@@ -6369,6 +6374,82 @@ export async function registerRoutes(
     res.json(result || { ok: true, category: null });
   });
 
+  app.put("/api/portfolios/:portfolioId/stock-category-allocations", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const portfolio = await storage.getPortfolio(param(req, "portfolioId"));
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    if (!isStockCategoryPortfolio(portfolio.type)) {
+      res.status(400).json({ message: "Stock categories are only available for Direct Equity and LRS stock portfolios" }); return;
+    }
+    const holding = await storage.getHolding(String(req.body?.holdingId || ""));
+    if (!holding?.snapshotId) { res.status(404).json({ message: "Holding not found" }); return; }
+    const snapshot = await storage.getSnapshot(holding.snapshotId);
+    if (snapshot?.portfolioId !== portfolio.id) { res.status(404).json({ message: "Holding not found in this portfolio" }); return; }
+    const identity = assignmentIdentity(holding);
+    if (!identity.securityId && !identity.normalizedIsin && !identity.normalizedTicker) {
+      const resolver = await loadSecurityQuoteResolver();
+      const approvedSymbol = resolveDatabaseFirstQuoteSymbol(holding, resolver, portfolio.market);
+      if (approvedSymbol) identity.normalizedTicker = approvedSymbol;
+    }
+    if (!identity.securityId && !identity.normalizedIsin && !identity.normalizedTicker) {
+      res.status(400).json({ message: "Holding needs an exact securityId, ISIN, or ticker before it can be allocated" }); return;
+    }
+    const allocations = Array.isArray(req.body?.allocations)
+      ? req.body.allocations.map((row: any) => ({
+          categoryId: String(row?.categoryId || ""),
+          quantity: Number(row?.quantity),
+        }))
+      : [];
+    const ownerKey = stockCategoryOwnerKey(holding);
+    const result = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+      await acquirePortfolioWriteLock(tx, tenantId, portfolio.id);
+      const [currentHolding] = await overlayHoldingRows(tx, tenantId, "equity_holding", [holding]);
+      const validationError = validateStockCategoryAllocations(Number(currentHolding?.quantity), allocations);
+      if (validationError) return { validationError } as const;
+      const categoryIds = allocations.map((row) => row.categoryId);
+      const categories = categoryIds.length
+        ? await tx.select().from(stockCategories).where(and(
+            eq(stockCategories.tenantId, tenantId),
+            eq(stockCategories.portfolioId, portfolio.id),
+            inArray(stockCategories.id, categoryIds),
+          ))
+        : [];
+      if (categories.length !== categoryIds.length) return { notFound: true } as const;
+      await tx.delete(stockCategoryAssignments).where(and(
+        eq(stockCategoryAssignments.tenantId, tenantId),
+        eq(stockCategoryAssignments.portfolioId, portfolio.id),
+        eq(stockCategoryAssignments.ownerKey, ownerKey),
+        sql`((${stockCategoryAssignments.securityId} is not null and ${stockCategoryAssignments.securityId} = ${identity.securityId})
+          or (${stockCategoryAssignments.normalizedIsin} is not null and ${stockCategoryAssignments.normalizedIsin} = ${identity.normalizedIsin})
+          or (${stockCategoryAssignments.normalizedTicker} is not null and ${stockCategoryAssignments.normalizedTicker} = ${identity.normalizedTicker}))`,
+      ));
+      if (!allocations.length) return { allocations: [] };
+      const inserted = await tx.insert(stockCategoryAssignments).values(
+        allocations.map((allocation) => ({
+          tenantId,
+          portfolioId: portfolio.id,
+          categoryId: allocation.categoryId,
+          ownerKey,
+          allocatedQuantity: allocation.quantity,
+          ...identity,
+        })),
+      ).returning();
+      const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
+      return {
+        allocations: inserted.map((row) => ({
+          categoryId: row.categoryId,
+          categoryName: categoryNames.get(row.categoryId),
+          quantity: row.allocatedQuantity,
+        })),
+      };
+    });
+    if ("validationError" in result) { res.status(400).json({ message: result.validationError }); return; }
+    if ("notFound" in result) { res.status(404).json({ message: "One or more strategies were not found" }); return; }
+    res.json(result);
+  });
+
   // ─── Snapshots ──────────────────────────────────────
   app.get("/api/snapshots", requireAuth, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -6411,6 +6492,8 @@ export async function registerRoutes(
                 normalizedTicker: stockCategoryAssignments.normalizedTicker,
                 categoryId: stockCategories.id,
                 categoryName: stockCategories.name,
+                ownerKey: stockCategoryAssignments.ownerKey,
+                allocatedQuantity: stockCategoryAssignments.allocatedQuantity,
               }).from(stockCategoryAssignments).innerJoin(
                 stockCategories, eq(stockCategories.id, stockCategoryAssignments.categoryId),
               ).where(and(
@@ -6527,10 +6610,18 @@ export async function registerRoutes(
           })
         : null;
       const currentValue = displayMetrics?.currentValue ?? h.currentValue;
-      const categoryAssignment = findStockAssignment(
+      const categoryAllocations = findStockAssignments(
         { ...h, ticker: h.ticker || sym || null },
         categoryAssignments,
       );
+      const resolvedCategoryAllocations = categoryAllocations.map((assignment) => ({
+        id: assignment.categoryId,
+        name: assignment.categoryName,
+        quantity: assignment.allocatedQuantity == null
+          ? Number(h.quantity) || 0
+          : Math.min(Number(h.quantity) || 0, Number(assignment.allocatedQuantity) || 0),
+      }));
+      const categoryAssignment = categoryAllocations.length === 1 ? categoryAllocations[0] : null;
       return {
         ...h,
         purchaseDate,
@@ -6545,6 +6636,7 @@ export async function registerRoutes(
         stockCategory: categoryAssignment
           ? { id: categoryAssignment.categoryId, name: categoryAssignment.categoryName }
           : null,
+        stockCategoryAllocations: resolvedCategoryAllocations,
       };
     });
     res.json(enriched);

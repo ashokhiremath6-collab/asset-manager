@@ -7,4 +7,8 @@ Stock subcategory assignments must be portfolio-scoped and keyed by exact securi
 
 **Why:** Statement reimports create new snapshot holding rows, and names vary between custodians. Snapshot-row or fuzzy-name assignments would disappear or attach to the wrong stock.
 
-**How to apply:** Project assignments onto current holdings at read time. New purchases may assign a subcategory in the same transaction as the single holding mutation; assigning or changing a subcategory on an existing holding must never alter its quantity.
+The same security may be split across strategies by owner-specific quantities. Strategy slices must never mutate or duplicate the authoritative holding: purchase value, current value, gain and allocation are projected proportionately, and assigned quantities may not exceed the owner's current holding quantity. An owner-specific split overrides the legacy whole-security category only for that owner.
+
+**Why:** One owner can hold shares of the same company for two strategies, while another owner may categorize that security differently. Treating category as a single security label loses this distinction or double-counts the portfolio.
+
+**How to apply:** Project assignments onto current holdings at read time. New purchases may assign a subcategory in the same transaction as the single holding mutation; assigning or changing a subcategory on an existing holding must never alter its authoritative quantity. Validate replacements atomically against the correction-overlaid current quantity.

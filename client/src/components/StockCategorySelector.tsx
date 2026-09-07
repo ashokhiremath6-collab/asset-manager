@@ -13,7 +13,13 @@ export function StockCategorySelector({
   allowCreate = true,
 }: {
   portfolioId: string;
-  holding: { id: string; stockCategory?: { id: string; name: string } | null };
+  holding: {
+    id: string;
+    quantity?: number | null;
+    totalQuantity?: number | null;
+    stockCategory?: { id: string; name: string } | null;
+    stockCategoryAllocations?: Array<{ id: string; name: string; quantity: number }>;
+  };
   allowCreate?: boolean;
 }) {
   const [creating, setCreating] = useState(false);
@@ -27,6 +33,37 @@ export function StockCategorySelector({
   const { data: categories } = useQuery<any[]>({
     queryKey: ["stock-categories", portfolioId],
     queryFn: () => api.getStockCategories(portfolioId),
+  });
+  const ownedQuantity = Number(holding.totalQuantity ?? holding.quantity) || 0;
+  const initialAllocations = () => {
+    const rows = holding.stockCategoryAllocations?.length
+      ? holding.stockCategoryAllocations
+      : holding.stockCategory
+        ? [{ ...holding.stockCategory, quantity: ownedQuantity }]
+        : [];
+    return Object.fromEntries(rows.map((row) => [row.id, String(row.quantity)]));
+  };
+  const [allocationDraft, setAllocationDraft] = useState<Record<string, string>>(initialAllocations);
+  useEffect(() => {
+    setAllocationDraft(initialAllocations());
+  }, [holding.id, holding.stockCategoryAllocations, holding.stockCategory?.id, ownedQuantity]);
+  const allocationRows = Object.entries(allocationDraft)
+    .map(([categoryId, value]) => ({ categoryId, quantity: Number(value) }))
+    .filter((row) => Number.isFinite(row.quantity) && row.quantity > 0);
+  const allocatedQuantity = allocationRows.reduce((sum, row) => sum + row.quantity, 0);
+  const allocationError = allocatedQuantity > ownedQuantity + 1e-8
+    ? `Allocated quantity exceeds owned shares by ${(allocatedQuantity - ownedQuantity).toLocaleString("en-IN", { maximumFractionDigits: 4 })}`
+    : null;
+  const saveAllocations = useMutation({
+    mutationFn: () => api.allocateStockCategories(portfolioId, holding.id, allocationRows),
+    onSuccess: () => {
+      trackEvent("subcategory_quantity_allocation_changed", { strategyCount: allocationRows.length });
+      queryClient.invalidateQueries();
+      toast({ title: "Strategy allocation saved" });
+    },
+    onError: (error: any) => {
+      toast({ title: "Could not save allocation", description: error.message, variant: "destructive" });
+    },
   });
   const assign = useMutation({
     mutationFn: (categoryId: string | null) => api.assignStockCategory(portfolioId, holding.id, categoryId),
@@ -64,6 +101,51 @@ export function StockCategorySelector({
         <Input className="h-8" value={name} autoFocus onChange={(event) => setName(event.target.value)} placeholder="Subcategory name" />
         <Button className="h-8 px-2" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>Save</Button>
         <Button className="h-8 px-2" variant="ghost" onClick={() => setCreating(false)}>×</Button>
+      </div>
+    );
+  }
+  if (!allowCreate) {
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-muted-foreground">Shares owned</span>
+          <span className="font-mono font-semibold">{ownedQuantity.toLocaleString("en-IN", { maximumFractionDigits: 4 })}</span>
+        </div>
+        <div className="space-y-2">
+          {(categories || []).map((category) => (
+            <div key={category.id} className="grid grid-cols-[1fr_140px] items-center gap-3">
+              <label htmlFor={`allocation-${holding.id}-${category.id}`} className="text-sm">{category.name}</label>
+              <Input
+                id={`allocation-${holding.id}-${category.id}`}
+                type="number"
+                min="0"
+                max={ownedQuantity}
+                step="any"
+                value={allocationDraft[category.id] || ""}
+                placeholder="0"
+                className="h-8 text-right font-mono"
+                onChange={(event) => setAllocationDraft((current) => ({
+                  ...current,
+                  [category.id]: event.target.value,
+                }))}
+                data-testid={`input-stock-category-allocation-${category.id}`}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="flex items-center justify-between border-t pt-3 text-xs">
+          <span className={allocationError ? "text-destructive" : "text-muted-foreground"}>
+            {allocationError || `Unallocated: ${Math.max(0, ownedQuantity - allocatedQuantity).toLocaleString("en-IN", { maximumFractionDigits: 4 })}`}
+          </span>
+          <Button
+            size="sm"
+            disabled={!!allocationError || saveAllocations.isPending}
+            onClick={() => saveAllocations.mutate()}
+            data-testid="button-save-stock-category-allocations"
+          >
+            {saveAllocations.isPending ? "Saving…" : "Save allocation"}
+          </Button>
+        </div>
       </div>
     );
   }
