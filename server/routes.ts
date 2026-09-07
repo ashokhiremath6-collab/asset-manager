@@ -153,6 +153,7 @@ import { isEditableStockHistoryRow, reconcileStockHistory, sameStockHistoryVersi
 import { selectPmsInceptionDate } from "./pms-inception";
 import {
   buildHoldingLedgerCashFlows,
+  deriveHoldingLedgerPurchaseDate,
   holdingCashFlowIdentityKey,
   tradeCashFlowIdentityKey,
 } from "./holding-xirr-cashflows";
@@ -3114,8 +3115,11 @@ export async function registerRoutes(
       };
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
-      const lrsCategoryAssignments = await withTenantDbContext(getUserId(req), tenantId, tx =>
-        tx.select({
+      const { lrsCategoryAssignments, lrsLedgerTransactions } = await withTenantDbContext(
+        getUserId(req),
+        tenantId,
+        async (tx) => {
+          const lrsCategoryAssignments = await tx.select({
           portfolioId: stockCategoryAssignments.portfolioId,
           securityId: stockCategoryAssignments.securityId,
           normalizedIsin: stockCategoryAssignments.normalizedIsin,
@@ -3124,7 +3128,11 @@ export async function registerRoutes(
           categoryName: stockCategories.name,
         }).from(stockCategoryAssignments).innerJoin(
           stockCategories, eq(stockCategories.id, stockCategoryAssignments.categoryId),
-        ).where(eq(stockCategoryAssignments.tenantId, tenantId)));
+          ).where(eq(stockCategoryAssignments.tenantId, tenantId));
+          const lrsLedgerTransactions = await storage.getTradeTransactions(tenantId, tx);
+          return { lrsCategoryAssignments, lrsLedgerTransactions };
+        },
+      );
       const lrsSecurityResolver = await loadSecurityQuoteResolver();
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
@@ -3141,6 +3149,29 @@ export async function registerRoutes(
         return { portfolio: p, p, latest, holdings, symByHolding, partial: current.partial };
       }))).filter(Boolean) as Array<{ portfolio: any; p: any; latest: any; holdings: any[]; symByHolding: Map<string, string> }>;
       const lrsData = applyLrsCurrentView(lrsCandidates);
+      const lrsHoldingIdentityCounts = new Map<string, number>();
+      for (const { p, holdings } of lrsData) {
+        for (const holding of holdings) {
+          const effectiveHolding = { ...holding, entityId: holding.entityId || p.entityId || null };
+          const key = `${p.id}:${holdingCashFlowIdentityKey(effectiveHolding)}`;
+          lrsHoldingIdentityCounts.set(key, (lrsHoldingIdentityCounts.get(key) || 0) + 1);
+        }
+      }
+      const lrsLedgerByHoldingId = new Map<string, any[]>();
+      const lrsLedgerByIdentity = new Map<string, any[]>();
+      for (const transaction of lrsLedgerTransactions) {
+        if (transaction.appliedHoldingId) {
+          const exactRows = lrsLedgerByHoldingId.get(transaction.appliedHoldingId) || [];
+          exactRows.push(transaction);
+          lrsLedgerByHoldingId.set(transaction.appliedHoldingId, exactRows);
+        }
+        if (transaction.portfolioId) {
+          const key = `${transaction.portfolioId}:${tradeCashFlowIdentityKey(transaction)}`;
+          const identityRows = lrsLedgerByIdentity.get(key) || [];
+          identityRows.push(transaction);
+          lrsLedgerByIdentity.set(key, identityRows);
+        }
+      }
       // Phase 2: ONE batched Yahoo call for every symbol across all portfolios.
       const lrsAllSymbols = Array.from(new Set(lrsData.flatMap((d) => Array.from(d.symByHolding.values()))));
       const quotes = lrsAllSymbols.length > 0 ? await getLiveQuotes(lrsAllSymbols) : {};
@@ -3154,8 +3185,57 @@ export async function registerRoutes(
             ? Math.round(livePrice * h.quantity * 100) / 100
             : null;
           const currentValue = liveValue ?? h.currentValue ?? null;
+          const effectiveHolding = { ...h, entityId };
+          const identityKey = `${p.id}:${holdingCashFlowIdentityKey(effectiveHolding)}`;
+          const exactLedgerRows = lrsLedgerByHoldingId.get(h.id) || [];
+          const allowIdentityMatch = lrsHoldingIdentityCounts.get(identityKey) === 1;
+          const identityLedgerRows = allowIdentityMatch
+            ? lrsLedgerByIdentity.get(identityKey) || []
+            : [];
+          const exactIds = new Set(exactLedgerRows.map((row) => row.id));
+          const holdingLedgerRows = [
+            ...exactLedgerRows,
+            ...identityLedgerRows.filter((row) => !exactIds.has(row.id)),
+          ];
+          const ledgerOptions = {
+            holding: effectiveHolding,
+            portfolioId: p.id,
+            transactions: holdingLedgerRows,
+            allowIdentityMatch,
+          };
+          const ledgerCashFlows = buildHoldingLedgerCashFlows(ledgerOptions);
+          const purchaseDate = deriveHoldingLedgerPurchaseDate(ledgerOptions) || h.purchaseDate || null;
+          const displayMetrics = livePrice && (h.quantity || 0) > 0
+            ? computeLiveHoldingMetrics({
+                quantity: h.quantity,
+                livePrice,
+                purchaseValue: h.purchaseValue,
+                purchaseDate: holdingLedgerRows.length === 0 ? purchaseDate : null,
+                terminalDate: currentIstIsoDate(),
+              })
+            : null;
+          const nativeQuotePrice = sym ? quotes[sym]?.price : undefined;
+          const ledgerMetrics = nativeQuotePrice && ledgerCashFlows
+            ? computeLiveHoldingMetrics({
+                quantity: h.quantity,
+                livePrice: nativeQuotePrice,
+                purchaseValue: null,
+                cashFlows: ledgerCashFlows,
+                terminalDate: currentIstIsoDate(),
+              })
+            : null;
+          let statedIrr = typeof h.irr === "number" ? h.irr : null;
+          if (statedIrr == null && h.rawRowJson && typeof h.rawRowJson === "object") {
+            for (const [key, value] of Object.entries(h.rawRowJson as Record<string, any>)) {
+              if (/^\s*x?irr\b/i.test(key)) {
+                const parsedIrr = parseLenientNumber(value);
+                if (parsedIrr !== null) statedIrr = parsedIrr;
+                break;
+              }
+            }
+          }
           const categoryAssignment = findStockAssignment(
-            h,
+            { ...h, ticker: h.ticker || sym || null },
             lrsCategoryAssignments.filter((assignment) => assignment.portfolioId === p.id),
           );
           rows.push({
@@ -3169,6 +3249,7 @@ export async function registerRoutes(
                 : null
             ),
             securityId: h.securityId || null,
+            snapshotId: h.snapshotId,
             portfolioId: p.id,
             portfolioName: p.name,
             entityId,
@@ -3178,21 +3259,19 @@ export async function registerRoutes(
             avgCost: h.avgCost ?? null,
             marketPrice: livePrice ?? h.marketPrice ?? null,
             purchaseValue: h.purchaseValue ?? null,
-            currentValue,
+            purchaseDate,
+            currentValue: displayMetrics?.currentValue ?? currentValue,
             livePriced: !!livePrice,
-            gainValue: (currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null),
-            gainPct: (livePrice && currentValue != null && h.purchaseValue)
-              ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
-              : (h.gainPct ?? null),
+            gainValue: displayMetrics?.gainValue ??
+              ((currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null)),
+            gainPct: displayMetrics?.gainPct ??
+              ((livePrice && currentValue != null && h.purchaseValue)
+                ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
+                : (h.gainPct ?? null)),
             accountId: h.accountId || null,
-            irr: typeof h.irr === "number" ? h.irr
-              : (h.rawRowJson ? (() => {
-                  for (const [k, v] of Object.entries(h.rawRowJson as Record<string, any>)) {
-                    if (/^\s*x?irr\b/i.test(k)) { const n = parseLenientNumber(v); if (n !== null) return n; }
-                  }
-                  return null;
-                })() : null),
+            irr: ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
             asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
+            rawRowJson: h.rawRowJson || null,
             stockCategory: categoryAssignment
               ? { id: categoryAssignment.categoryId, name: categoryAssignment.categoryName }
               : null,
@@ -6193,6 +6272,11 @@ export async function registerRoutes(
     if (snapshot?.portfolioId !== portfolio.id) { res.status(404).json({ message: "Holding not found in this portfolio" }); return; }
     const identity = assignmentIdentity(holding);
     if (!identity.securityId && !identity.normalizedIsin && !identity.normalizedTicker) {
+      const resolver = await loadSecurityQuoteResolver();
+      const approvedSymbol = resolveDatabaseFirstQuoteSymbol(holding, resolver, portfolio.market);
+      if (approvedSymbol) identity.normalizedTicker = approvedSymbol;
+    }
+    if (!identity.securityId && !identity.normalizedIsin && !identity.normalizedTicker) {
       res.status(400).json({ message: "Holding needs an exact securityId, ISIN, or ticker before it can be categorized" }); return;
     }
     const categoryId = req.body?.categoryId == null ? null : String(req.body.categoryId);
@@ -6249,7 +6333,7 @@ export async function registerRoutes(
       async tx => {
         const [overlaid, ledger, assignments] = await Promise.all([
           overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings),
-          portfolio.type === "DIRECT_EQUITY"
+          ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)
             ? tx.select().from(tradeTransactions).where(and(
                 eq(tradeTransactions.tenantId, tenantId),
                 eq(tradeTransactions.portfolioId, portfolio.id),
@@ -6341,36 +6425,55 @@ export async function registerRoutes(
         ? ledgerByIdentity.get(identityKey) || []
         : [];
       const exactIds = new Set(exactLedgerRows.map((row) => row.id));
-      const ledgerCashFlows = portfolio.type === "DIRECT_EQUITY"
-        ? buildHoldingLedgerCashFlows({
-            holding: h,
-            portfolioId: portfolio.id,
-            transactions: [
-              ...exactLedgerRows,
-              ...identityLedgerRows.filter((row) => !exactIds.has(row.id)),
-            ],
-            allowIdentityMatch,
-          })
+      const holdingLedgerRows = [
+        ...exactLedgerRows,
+        ...identityLedgerRows.filter((row) => !exactIds.has(row.id)),
+      ];
+      const supportsLedgerMetrics = ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type);
+      const ledgerOptions = {
+        holding: h,
+        portfolioId: portfolio.id,
+        transactions: holdingLedgerRows,
+        allowIdentityMatch,
+      };
+      const ledgerCashFlows = supportsLedgerMetrics
+        ? buildHoldingLedgerCashFlows(ledgerOptions)
         : null;
-      const liveMetrics = livePrice && (h.quantity || 0) > 0
+      const purchaseDate = (supportsLedgerMetrics
+        ? deriveHoldingLedgerPurchaseDate(ledgerOptions)
+        : null) || h.purchaseDate;
+      const displayMetrics = livePrice && (h.quantity || 0) > 0
         ? computeLiveHoldingMetrics({
             quantity: h.quantity,
             livePrice,
             purchaseValue: h.purchaseValue,
-            purchaseDate: h.purchaseDate,
+            purchaseDate: holdingLedgerRows.length === 0 ? purchaseDate : null,
+            terminalDate: currentIstIsoDate(),
+          })
+        : null;
+      const nativeQuotePrice = sym ? liveQuotes[sym]?.price : undefined;
+      const ledgerMetrics = nativeQuotePrice && ledgerCashFlows
+        ? computeLiveHoldingMetrics({
+            quantity: h.quantity,
+            livePrice: nativeQuotePrice,
+            purchaseValue: null,
             cashFlows: ledgerCashFlows,
             terminalDate: currentIstIsoDate(),
           })
         : null;
-      const currentValue = liveMetrics?.currentValue ?? h.currentValue;
-      const categoryAssignment = findStockAssignment(h, categoryAssignments);
+      const currentValue = displayMetrics?.currentValue ?? h.currentValue;
+      const categoryAssignment = findStockAssignment(
+        { ...h, ticker: h.ticker || sym || null },
+        categoryAssignments,
+      );
       return {
         ...h,
-        irr: liveMetrics ? liveMetrics.irr : irr,
+        purchaseDate,
+        irr: ledgerMetrics?.irr ?? displayMetrics?.irr ?? irr,
         marketPrice: livePrice ?? h.marketPrice,
         currentValue,
-        gainValue: liveMetrics ? liveMetrics.gainValue : h.gainValue,
-        gainPct: liveMetrics ? liveMetrics.gainPct : h.gainPct,
+        gainValue: displayMetrics ? displayMetrics.gainValue : h.gainValue,
+        gainPct: displayMetrics ? displayMetrics.gainPct : h.gainPct,
         livePriced: !!livePrice,
         sector: match?.sector || null,
         entityName: h.entityId ? (entityMap[h.entityId] || null) : null,

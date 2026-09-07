@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildHoldingLedgerCashFlows } from "./holding-xirr-cashflows";
+import { buildHoldingLedgerCashFlows, deriveHoldingLedgerPurchaseDate } from "./holding-xirr-cashflows";
+import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 
 const holding = {
   id: "holding-1",
@@ -22,6 +23,95 @@ test("ledger cash flows require quantity coverage through the current holding", 
     ],
   });
   assert.deepEqual(flows?.map((flow) => flow.amount), [-1000, 600]);
+});
+
+test("purchase date is the earliest active purchase even when transactions are unordered", () => {
+  const options = {
+    holding,
+    portfolioId: "portfolio-1",
+    allowIdentityMatch: true,
+    transactions: [
+      { id: "later", portfolioId: "portfolio-1", entityId: "entity-1", isin: holding.isin, action: "BUY", quantity: 20, amount: 300, tradeDate: "2024-06-01" },
+      { id: "earliest", portfolioId: "portfolio-1", entityId: "entity-1", isin: holding.isin, action: "BUY", quantity: 40, amount: 400, tradeDate: "2023-02-15" },
+    ],
+  };
+  assert.equal(deriveHoldingLedgerPurchaseDate(options), "2023-02-15");
+});
+
+test("purchase date ignores reversed purchases and uses their active correction", () => {
+  const options = {
+    holding,
+    portfolioId: "portfolio-1",
+    allowIdentityMatch: true,
+    transactions: [
+      { id: "original", portfolioId: "portfolio-1", entityId: "entity-1", isin: holding.isin, action: "BUY", quantity: 60, amount: 600, tradeDate: "2022-01-01" },
+      { id: "reversal", portfolioId: "portfolio-1", entityId: "entity-1", isin: holding.isin, action: "SELL", quantity: 60, amount: 600, tradeDate: "2022-01-01", reversalOfTransactionId: "original" },
+      { id: "replacement", portfolioId: "portfolio-1", entityId: "entity-1", isin: holding.isin, action: "BUY", quantity: 60, amount: 650, tradeDate: "2022-01-05", correctionOfTransactionId: "original" },
+    ],
+  };
+  assert.equal(deriveHoldingLedgerPurchaseDate(options), "2022-01-05");
+});
+
+test("production-shaped Meta and AMD histories produce purchase dates and native-currency XIRR", () => {
+  const cases = [
+    {
+      holding: { id: "meta", companyName: "Meta Platforms Inc", entityId: "entity-1", quantity: 296 },
+      expectedDate: "2020-08-10",
+      livePrice: 592,
+      transactions: [
+        ["BUY", 70, 19_217.1, "2020-08-10"],
+        ["BUY", 240, 29_068.8, "2021-03-31"],
+        ["BUY", 150, 44_868, "2021-05-21"],
+        ["DIVIDEND", 0, 161, "2024-03-26"],
+        ["SELL", 50, 31_802, "2025-11-04"],
+        ["SELL", 19, 11_988.24, "2025-11-05"],
+        ["SELL", 200, 126_010, "2025-11-10"],
+        ["BUY", 60, 36_844.8, "2026-05-18"],
+        ["BUY", 45, 27_633.6, "2026-06-03"],
+      ],
+    },
+    {
+      holding: { id: "amd", companyName: "Advanced Micro Devices Inc", entityId: "entity-1", quantity: 317 },
+      expectedDate: "2024-09-16",
+      livePrice: 230,
+      transactions: [
+        ["BUY", 304, 45_973.92, "2024-09-16"],
+        ["SELL", 310, 48_539.8, "2024-09-23"],
+        ["BUY", 383, 59_970.14, "2024-09-23"],
+        ["SELL", 60, 15_516.6, "2025-11-05"],
+      ],
+    },
+  ] as const;
+
+  for (const item of cases) {
+    const options = {
+      holding: item.holding,
+      portfolioId: "lrs-portfolio",
+      allowIdentityMatch: false,
+      transactions: item.transactions.map(([action, quantity, amount, tradeDate], index) => ({
+        id: `${item.holding.id}-${index}`,
+        appliedHoldingId: item.holding.id,
+        portfolioId: "lrs-portfolio",
+        entityId: "entity-1",
+        action,
+        quantity,
+        amount,
+        tradeDate,
+        entryMode: "HISTORY_ONLY",
+      })),
+    };
+    const cashFlows = buildHoldingLedgerCashFlows(options);
+    assert.ok(cashFlows, item.holding.companyName);
+    assert.equal(deriveHoldingLedgerPurchaseDate(options), item.expectedDate);
+    const metrics = computeLiveHoldingMetrics({
+      quantity: item.holding.quantity,
+      livePrice: item.livePrice,
+      purchaseValue: null,
+      cashFlows,
+      terminalDate: "2026-09-07",
+    });
+    assert.ok(metrics.irr != null && Number.isFinite(metrics.irr), item.holding.companyName);
+  }
 });
 
 test("dividend payouts are positive XIRR cash flows without changing unit coverage", () => {

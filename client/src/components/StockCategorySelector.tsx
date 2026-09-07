@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -9,14 +9,20 @@ import { useToast } from "@/hooks/use-toast";
 export function StockCategorySelector({
   portfolioId,
   holding,
+  allowCreate = true,
 }: {
   portfolioId: string;
   holding: { id: string; stockCategory?: { id: string; name: string } | null };
+  allowCreate?: boolean;
 }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
+  const [selectedId, setSelectedId] = useState(holding.stockCategory?.id || "__none__");
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  useEffect(() => {
+    setSelectedId(holding.stockCategory?.id || "__none__");
+  }, [holding.id, holding.stockCategory?.id]);
   const { data: categories } = useQuery<any[]>({
     queryKey: ["stock-categories", portfolioId],
     queryFn: () => api.getStockCategories(portfolioId),
@@ -24,16 +30,21 @@ export function StockCategorySelector({
   const assign = useMutation({
     mutationFn: (categoryId: string | null) => api.assignStockCategory(portfolioId, holding.id, categoryId),
     onSuccess: () => queryClient.invalidateQueries(),
-    onError: (error: any) => toast({ title: "Could not assign category", description: error.message, variant: "destructive" }),
+    onError: (error: any) => {
+      setSelectedId(holding.stockCategory?.id || "__none__");
+      toast({ title: "Could not assign category", description: error.message, variant: "destructive" });
+    },
   });
   const create = useMutation({
     mutationFn: async () => {
       const category = await api.createStockCategory(portfolioId, name);
-      return api.assignStockCategory(portfolioId, holding.id, category.id);
+      await api.assignStockCategory(portfolioId, holding.id, category.id);
+      return category;
     },
-    onSuccess: () => {
+    onSuccess: (category) => {
       setCreating(false);
       setName("");
+      setSelectedId(category.id);
       queryClient.invalidateQueries();
     },
     onError: (error: any) => toast({ title: "Could not create category", description: error.message, variant: "destructive" }),
@@ -49,11 +60,14 @@ export function StockCategorySelector({
   }
   return (
     <Select
-      value={holding.stockCategory?.id || "__none__"}
+      value={selectedId}
       disabled={assign.isPending}
       onValueChange={(value) => {
         if (value === "__new__") setCreating(true);
-        else assign.mutate(value === "__none__" ? null : value);
+        else {
+          setSelectedId(value);
+          assign.mutate(value === "__none__" ? null : value);
+        }
       }}
     >
       <SelectTrigger className="h-8 min-w-[145px]" data-testid={`select-stock-category-${holding.id}`}>
@@ -62,7 +76,7 @@ export function StockCategorySelector({
       <SelectContent>
         <SelectItem value="__none__">Uncategorized</SelectItem>
         {(categories || []).map((category) => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}
-        <SelectItem value="__new__">+ New subcategory</SelectItem>
+        {allowCreate && <SelectItem value="__new__">+ New subcategory</SelectItem>}
       </SelectContent>
     </Select>
   );

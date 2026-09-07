@@ -79,12 +79,17 @@ function strongSourceKey(trade: LedgerTrade): string | null {
   return null;
 }
 
-export function buildHoldingLedgerCashFlows(opts: {
+type HoldingLedgerOptions = {
   holding: HoldingIdentity;
   portfolioId: string;
   transactions: LedgerTrade[];
   allowIdentityMatch: boolean;
-}): XirrCashFlow[] | null {
+};
+
+function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
+  candidates: LedgerTrade[];
+  rows: LedgerTrade[];
+} {
   const supersededIds = new Set(
     opts.transactions.flatMap((trade) => [
       trade.reversalOfTransactionId,
@@ -123,23 +128,37 @@ export function buildHoldingLedgerCashFlows(opts: {
     seenSources.add(sourceKey);
     return true;
   });
+  return { candidates, rows };
+}
+
+function validIsoDate(value?: string | null): value is string {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  const [year, month, day] = value.split("-").map(Number);
+  return Number.isFinite(date.getTime())
+    && date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+}
+
+export function deriveHoldingLedgerPurchaseDate(opts: HoldingLedgerOptions): string | null {
+  const dates = selectHoldingLedgerRows(opts).rows
+    .filter((row) => row.action === "BUY" || row.action === "SUBSCRIPTION")
+    .map((row) => row.tradeDate)
+    .filter(validIsoDate)
+    .sort();
+  return dates[0] || null;
+}
+
+export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCashFlow[] | null {
+  const { candidates, rows } = selectHoldingLedgerRows(opts);
 
   let netQuantity = 0;
   const cashFlows: XirrCashFlow[] = [];
   for (const row of rows) {
     const quantity = Number(row.quantity);
-    if (
-      !row.tradeDate ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(row.tradeDate)
-    ) return null;
+    if (!validIsoDate(row.tradeDate)) return null;
     const tradeDate = new Date(`${row.tradeDate}T00:00:00.000Z`);
-    const [tradeYear, tradeMonth, tradeDay] = row.tradeDate.split("-").map(Number);
-    if (
-      !Number.isFinite(tradeDate.getTime()) ||
-      tradeDate.getUTCFullYear() !== tradeYear ||
-      tradeDate.getUTCMonth() !== tradeMonth - 1 ||
-      tradeDate.getUTCDate() !== tradeDay
-    ) return null;
     if (row.action === "SPLIT") {
       if (!Number.isFinite(quantity) || quantity === 0) return null;
       netQuantity += quantity;
@@ -164,14 +183,8 @@ export function buildHoldingLedgerCashFlows(opts: {
       return null;
     }
     const cashDate = linkedCashLeg?.valueDate || linkedCashLeg?.tradeDate || row.valueDate || row.tradeDate;
+    if (!validIsoDate(cashDate)) return null;
     const date = new Date(`${cashDate}T00:00:00.000Z`);
-    const [year, month, day] = cashDate.split("-").map(Number);
-    if (
-      !Number.isFinite(date.getTime()) ||
-      date.getUTCFullYear() !== year ||
-      date.getUTCMonth() !== month - 1 ||
-      date.getUTCDate() !== day
-    ) return null;
     if (row.action === "DIVIDEND" || row.action === "INTEREST") {
       cashFlows.push({ date, amount: Math.abs(rawAmount) });
       continue;

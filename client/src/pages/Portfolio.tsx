@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFoo
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users, TrendingUp } from "lucide-react";
+import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users, TrendingUp, Plus } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
@@ -22,6 +22,7 @@ import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatCurrencyExact, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { StockCategorySelector } from "@/components/StockCategorySelector";
+import { StockCategoryManagerDialog } from "@/components/StockCategoryManagerDialog";
 import { ContractNotePanel } from "@/components/ContractNotePanel";
 import {
   snapshotDateToIso,
@@ -86,6 +87,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [pendingContractNoteFile, setPendingContractNoteFile] = useState<File | null>(null);
   const [uploadMode, setUploadMode] = useState<"current" | "historical">("current");
   const [snapshotDate, setSnapshotDate] = useState("");
+  const [showCategoryManager, setShowCategoryManager] = useState(false);
+  const [categoryHolding, setCategoryHolding] = useState<any | null>(null);
 
   const { data: allPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -527,6 +530,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         </div>
         <div className="flex flex-wrap gap-2">
           <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
+          {portfolioId && isDirectEquity && (
+            <Button variant="outline" onClick={() => setShowCategoryManager(true)} data-testid="button-create-stock-subcategory">
+              <Plus className="mr-2 h-4 w-4" /> Create subcategory
+            </Button>
+          )}
           {portfolioId && !isPMS && (
             <ManualTradeDialog
               portfolios={[{ id: portfolioId, name: (portfolioMeta as any)?.name || "Direct Equity", type: (portfolioMeta as any)?.type || "DIRECT_EQUITY" }]}
@@ -560,6 +568,47 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           </Button>
         </div>
       </div>
+
+      {portfolioId && (
+        <StockCategoryManagerDialog
+          portfolioId={portfolioId}
+          open={showCategoryManager}
+          onOpenChange={setShowCategoryManager}
+        />
+      )}
+      <Dialog open={!!categoryHolding} onOpenChange={(open) => { if (!open) setCategoryHolding(null); }}>
+        <DialogContent className="max-w-md" data-testid="dialog-assign-stock-subcategory">
+          <DialogHeader>
+            <DialogTitle>Allocate stock to subcategory</DialogTitle>
+          </DialogHeader>
+          {categoryHolding && portfolioId && (
+            <div className="space-y-4">
+              <div>
+                <div className="font-medium">{categoryHolding.companyName}</div>
+                <div className="text-sm text-muted-foreground">
+                  {[categoryHolding.entityName, categoryHolding.ticker || categoryHolding.isin].filter(Boolean).join(" · ")}
+                </div>
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Subcategory</div>
+                <StockCategorySelector
+                  portfolioId={categoryHolding.portfolioId || portfolioId}
+                  holding={categoryHolding}
+                  allowCreate={false}
+                />
+              </div>
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setCategoryHolding(null)}>Close</Button>
+            {categoryHolding && (
+              <Button onClick={() => navigate(`/portfolio/stock/${encodeURIComponent(categoryHolding.portfolioId || portfolioId)}/${encodeURIComponent(categoryHolding.snapshotId || activeSnapshotId)}/${encodeURIComponent(categoryHolding.id)}`)}>
+                Open history
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {isDirectEquity && !isSubPortfolio && (
         <div className="flex items-center gap-3 flex-wrap">
@@ -818,7 +867,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                         : null,
                       onClick: (h.companyName?.toLowerCase() === "cash" || /\baif\b/i.test(h.companyName || "") || /\bwealth[- ]?bank\b/i.test(h.companyName || ""))
                         ? undefined
-                        : () => navigate(`/portfolio/stock/${encodeURIComponent(h.portfolioId || portfolioId)}/${encodeURIComponent(h.snapshotId || activeSnapshotId)}/${encodeURIComponent(h.id)}`),
+                        : isDirectEquity
+                          ? () => setCategoryHolding(h)
+                          : () => navigate(`/portfolio/stock/${encodeURIComponent(h.portfolioId || portfolioId)}/${encodeURIComponent(h.snapshotId || activeSnapshotId)}/${encodeURIComponent(h.id)}`),
                     }))}
                   />
                 </CardContent>
@@ -857,7 +908,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           <TableHead className="min-w-[160px]">Company</TableHead>
                           {showEntityColumn && <TableHead className="whitespace-nowrap">Entity</TableHead>}
                           <TableHead className="whitespace-nowrap">{isCasSnapshot ? "Theme" : "Sector"}</TableHead>
-                          {isDirectEquity && <TableHead>Subcategory</TableHead>}
                           <TableHead className="text-right w-[60px]">Qty</TableHead>
                           {isCasSnapshot ? (
                             <TableHead className="text-right">NAV/Price ({currencySymbol(portfolioCurrency)})</TableHead>
@@ -898,7 +948,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   ) : (
                                     <button
                                       className="text-left hover:text-primary hover:underline transition-colors"
-                                      onClick={() => navigate(`/research?company=${encodeURIComponent(h.companyName)}${h.ticker ? `&ticker=${encodeURIComponent(h.ticker)}` : ""}${h.companyId ? `&id=${encodeURIComponent(h.companyId)}` : ""}&from=${encodeURIComponent(currentPath)}`)}
+                                      onClick={() => isDirectEquity
+                                        ? setCategoryHolding(h)
+                                        : navigate(`/research?company=${encodeURIComponent(h.companyName)}${h.ticker ? `&ticker=${encodeURIComponent(h.ticker)}` : ""}${h.companyId ? `&id=${encodeURIComponent(h.companyId)}` : ""}&from=${encodeURIComponent(currentPath)}`)}
                                       data-testid={`link-research-${h.id}`}
                                     >
                                       {h.companyName}
@@ -917,13 +969,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   {isCasSnapshot ? (performance?.[h.id]?.theme || h.sector || "—") : (h.sector || "—")}
                                 </span>
                               </TableCell>
-                              {isDirectEquity && (
-                                <TableCell>
-                                  {!isCash && (h.securityId || h.isin || h.ticker)
-                                    ? <StockCategorySelector portfolioId={portfolioId!} holding={h} />
-                                    : <span className="text-xs text-muted-foreground">—</span>}
-                                </TableCell>
-                              )}
                               <TableCell className="text-right font-mono text-sm">{isCash ? "—" : h.quantity?.toLocaleString()}</TableCell>
                               {isCasSnapshot ? (
                                 <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatNumberOnly(h.marketPrice, portfolioCurrency)}</TableCell>
