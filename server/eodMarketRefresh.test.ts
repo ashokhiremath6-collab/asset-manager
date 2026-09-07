@@ -113,14 +113,14 @@ test("normal holdings endpoints do not call external market-data providers", () 
   assert.match(scheduledRefresh, /releaseFailure = error instanceof Error/);
   assert.match(scheduledRefresh, /lockClient\.release\(releaseFailure \|\| lockClientFailure \|\| undefined\)/);
   assert.ok(
-    quoteCollector.indexOf("getScreenerData") < quoteCollector.indexOf("yahooFinanceRoutes.quote"),
-    "Indian listed quotes must prefer Screener before Yahoo fallback",
+    quoteCollector.indexOf("yahooFinanceRoutes.quote") < quoteCollector.indexOf("getScreenerData"),
+    "Fresh Yahoo fallbacks must be captured before bounded Screener refinement",
   );
-  assert.match(quoteCollector, /const yahooBatch = batch\.filter\(/);
+  assert.match(quoteCollector, /SCREENER_REFINEMENT_BUDGET_MS\s*=\s*25_000/);
   assert.match(quoteCollector, /forceRefresh:\s*true/);
-  assert.match(quoteCollector, /timeoutMs:\s*8_000/);
+  assert.match(quoteCollector, /Math\.min\(4_000,\s*refinementDeadline - Date\.now\(\)\)/);
   assert.match(quoteCollector, /attempt < 2/);
-  assert.match(quoteCollector, /indianSymbols\.slice\(j, j \+ 3\)/);
+  assert.match(quoteCollector, /indianSymbols\.slice\(i, i \+ 6\)/);
   assert.match(quoteSnapshotRefresh, /loadCurrentPortfolioHoldingsAcrossOwners\(portfolio\)/);
   assert.doesNotMatch(quoteSnapshotRefresh, /getHoldingsBySnapshot/);
   assert.doesNotMatch(pageQuoteReader, /getScreenerData|searchScreenerSlug/);

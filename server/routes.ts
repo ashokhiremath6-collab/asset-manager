@@ -691,43 +691,14 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
   const prices: Record<string, DailyQuote> = {};
   const unique = Array.from(new Set(symbols));
   const batchSize = 25;
+  // Capture a complete, fresh fallback first. Screener refinements below may
+  // replace Indian quotes, but a slow issuer page must never block every other
+  // current holding from being persisted.
   for (let i = 0; i < unique.length; i += batchSize) {
     const batch = unique.slice(i, i + batchSize);
-    const indianSymbols = batch.filter((symbol) => /\.(?:NS|BO)$/i.test(symbol));
-    // Screener is the primary source for Indian listed securities. This avoids
-    // stale or incorrect Yahoo records for some BSE/SME securities while still
-    // keeping every page request on the persisted database snapshot.
-    for (let j = 0; j < indianSymbols.length; j += 3) {
-      await Promise.all(indianSymbols.slice(j, j + 3).map(async (symbol) => {
-        try {
-          const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
-          for (let attempt = 0; attempt < 2 && !prices[symbol]; attempt++) {
-            const screener = await getScreenerData(screenerTicker, {
-              forceRefresh: true,
-              timeoutMs: 8_000,
-            });
-            if (screener.currentPrice && screener.currentPrice > 0) {
-              prices[symbol] = {
-                price: screener.currentPrice,
-                currency: "INR",
-                source: "screener",
-                observedAt: new Date().toISOString(),
-              };
-            } else if (attempt === 0) {
-              await new Promise((resolve) => setTimeout(resolve, 500));
-            }
-          }
-        } catch (err: any) {
-          console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
-        }
-      }));
-    }
-
-    const yahooBatch = batch.filter((symbol) => !prices[symbol]);
-    if (yahooBatch.length === 0) continue;
     try {
       const quotes: any = await Promise.race([
-        yahooFinanceRoutes.quote(yahooBatch, {}, { validateResult: false }),
+        yahooFinanceRoutes.quote(batch, {}, { validateResult: false }),
         new Promise((_, reject) => setTimeout(() => reject(new Error("quote batch timeout")), 12000)),
       ]);
       const list = Array.isArray(quotes) ? quotes : [quotes];
@@ -750,8 +721,41 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
         }
       }
     } catch (err: any) {
-      console.error(`[eod-market-data] Yahoo quote batch failed (${yahooBatch.length} symbols): ${err?.message || err}`);
+      console.error(`[eod-market-data] Yahoo quote batch failed (${batch.length} symbols): ${err?.message || err}`);
     }
+  }
+
+  // Screener remains authoritative for Indian securities when it responds,
+  // but refinements have a global budget so partial provider outages cannot
+  // outlive an autoscale instance or prevent Yahoo fallbacks being saved.
+  const SCREENER_REFINEMENT_BUDGET_MS = 25_000;
+  const refinementDeadline = Date.now() + SCREENER_REFINEMENT_BUDGET_MS;
+  const indianSymbols = unique.filter((symbol) => /\.(?:NS|BO)$/i.test(symbol));
+  for (let i = 0; i < indianSymbols.length && Date.now() < refinementDeadline; i += 6) {
+    await Promise.all(indianSymbols.slice(i, i + 6).map(async (symbol) => {
+      try {
+        const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
+        for (let attempt = 0; attempt < 2 && Date.now() < refinementDeadline; attempt++) {
+          const timeoutMs = Math.max(500, Math.min(4_000, refinementDeadline - Date.now()));
+          const screener = await getScreenerData(screenerTicker, {
+            forceRefresh: true,
+            timeoutMs,
+          });
+          if (screener.currentPrice && screener.currentPrice > 0) {
+            prices[symbol] = {
+              price: screener.currentPrice,
+              currency: "INR",
+              source: "screener",
+              observedAt: new Date().toISOString(),
+            };
+            break;
+          }
+          if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+      } catch (err: any) {
+        console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
+      }
+    }));
   }
   return prices;
 }
