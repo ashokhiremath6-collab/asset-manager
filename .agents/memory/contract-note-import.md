@@ -89,6 +89,6 @@ Large imports must batch independent database writes and bound advisory-lock wai
 
 Once a user corrects a parsed DBS ledger row, the corrected row's date and economics are authoritative. Do not automatically reuse the old linked cash leg unless the active row is still explicitly parser-marked as a DBS security leg.
 
-**Why:** Correction lineage can intentionally replace a recent DBS transaction with older manual history while retaining source-link metadata for audit. Reusing the stale cash leg moves the corrected investment cash flow back to the original statement date and distorts XIRR.
+**Why:** Correction lineage can intentionally replace a recent DBS transaction with older manual history while retaining source-link metadata for audit. Reusing the stale cash leg moves the corrected investment cash flow back to the original statement date and distorts XIRR. Reporting-currency defaults on manual history can also differ from the original DBS leg currency, so a currency mismatch must not preserve an otherwise superseded cash leg.
 
-**How to apply:** Linked-event IDs alone are insufficient for cash-leg pairing after correction. Require active DBS parser provenance plus a security-leg kind before substituting cash-leg amount/value date; otherwise use the corrected row's own amount and trade date.
+**How to apply:** Linked-event IDs alone are insufficient for cash-leg pairing after correction. Require active DBS parser provenance plus a security-leg kind before substituting cash-leg amount/value date; otherwise use the corrected row's own amount and trade date. When suppressing stale linked cash rows, an active manually corrected security leg wins even if its currency label differs; retain currency separation only between genuine DBS-parsed legs.

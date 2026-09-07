@@ -786,18 +786,14 @@ async function refreshClosingQuoteSnapshot(): Promise<{
     .filter((portfolio: any) => ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type))
     .map(async (portfolio: any) => {
       // Quote availability is independent of ownership and display scope.
-      // Collect every eligible security present in the portfolio's snapshots;
-      // routes decide later which current rows each user is allowed to see.
-      const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
-      const holdingsBySnapshot = await Promise.all(
-        portfolioSnapshots.map((snapshot: any) => storage.getHoldingsBySnapshot(snapshot.id)),
-      );
-      for (const holdings of holdingsBySnapshot) {
-        for (const holding of holdings) {
-          if (!isLiveQuoteEligibleHolding(holding, portfolio.type)) continue;
-          const symbol = resolveDatabaseFirstQuoteSymbol(holding, securityResolver, portfolio.market);
-          if (symbol) symbolSet.add(symbol);
-        }
+      // Only current positions need a current quote. Crawling every historical
+      // snapshot can outlive an autoscale instance and leave the durable
+      // resolver upgrade permanently incomplete.
+      const current = await loadCurrentPortfolioHoldingsAcrossOwners(portfolio);
+      for (const holding of current?.holdings || []) {
+        if (!isLiveQuoteEligibleHolding(holding, portfolio.type)) continue;
+        const symbol = resolveDatabaseFirstQuoteSymbol(holding, securityResolver, portfolio.market);
+        if (symbol) symbolSet.add(symbol);
       }
     }));
 

@@ -76,6 +76,10 @@ test("normal holdings endpoints do not call external market-data providers", () 
     "async function fetchClosingQuotes",
     "async function refreshClosingQuoteSnapshot",
   );
+  const quoteSnapshotRefresh = between(
+    "async function refreshClosingQuoteSnapshot",
+    "async function saveClosingQuoteSnapshot",
+  );
 
   for (const block of [performanceRoute, classificationRoute, pageQuoteReader]) {
     assert.doesNotMatch(block, /yahooFinanceRoutes|resolveYahooTicker|getMultipleStockMetrics|getMultipleStockProfiles|calculateMfPerformance|fetchGrowwFundDetails/);
@@ -117,5 +121,7 @@ test("normal holdings endpoints do not call external market-data providers", () 
   assert.match(quoteCollector, /timeoutMs:\s*8_000/);
   assert.match(quoteCollector, /attempt < 2/);
   assert.match(quoteCollector, /indianSymbols\.slice\(j, j \+ 3\)/);
+  assert.match(quoteSnapshotRefresh, /loadCurrentPortfolioHoldingsAcrossOwners\(portfolio\)/);
+  assert.doesNotMatch(quoteSnapshotRefresh, /getHoldingsBySnapshot/);
   assert.doesNotMatch(pageQuoteReader, /getScreenerData|searchScreenerSlug/);
 });

@@ -217,22 +217,23 @@ test("a manually corrected row does not inherit stale DBS cash-leg evidence", ()
         id: "corrected", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
         entityId: "entity-1", action: "BUY", quantity: 60, amount: 600,
         tradeDate: "2020-01-01", linkedEventId: "old-event", legKind: "SECURITY",
-        correctionOfTransactionId: "original",
+        currency: "INR", correctionOfTransactionId: "original",
       },
       {
         id: "original", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
         entityId: "entity-1", action: "SELL", quantity: 60, amount: 900,
         signedCashAmount: 9, tradeDate: "2026-01-01", linkedEventId: "old-event",
-        legKind: "SECURITY", parserVersion: "dbs-lrs-v1",
+        legKind: "SECURITY", parserVersion: "dbs-lrs-v1", currency: "USD",
       },
       {
         id: "cash", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
         entityId: "entity-1", action: "SELL", quantity: 0, amount: 900,
         signedCashAmount: 9, tradeDate: "2026-01-02", linkedEventId: "old-event",
-        legKind: "CASH", parserVersion: "dbs-lrs-v1",
+        legKind: "CASH", parserVersion: "dbs-lrs-v1", currency: "USD",
       },
     ],
   });
+  assert.equal(flows?.length, 1);
   assert.equal(flows?.[0].amount, -600);
   assert.equal(flows?.[0].date.toISOString().slice(0, 10), "2020-01-01");
 });

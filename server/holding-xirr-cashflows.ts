@@ -117,7 +117,10 @@ function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
     if (trade.legKind === "CASH" && trade.linkedEventId &&
       candidates.some(candidate => candidate.legKind === "SECURITY" &&
         candidate.linkedEventId === trade.linkedEventId &&
-        (candidate.currency || "") === (trade.currency || ""))) {
+        (
+          (candidate.currency || "") === (trade.currency || "") ||
+          !/^dbs-/i.test(candidate.parserVersion || "")
+        ))) {
       return false;
     }
     const sourceKey = trade.linkedEventId
