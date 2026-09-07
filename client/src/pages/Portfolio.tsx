@@ -90,6 +90,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [snapshotDate, setSnapshotDate] = useState("");
   const [showCategoryManager, setShowCategoryManager] = useState(false);
   const [categoryHolding, setCategoryHolding] = useState<any | null>(null);
+  const [stockCategoryFilter, setStockCategoryFilter] = useState("all");
 
   const { data: allPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -106,6 +107,23 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const isMutualFundPortfolio = portfolioMeta?.type === "MUTUAL_FUND" || portfolioMeta?.type === "EQUITY_MF";
   const isDirectEquity = !portfolioMeta?.type || portfolioMeta.type === "DIRECT_EQUITY";
   const isSubPortfolio = !!portfolioMeta?.type && portfolioMeta.type !== "DIRECT_EQUITY";
+  const { data: stockCategories } = useQuery<any[]>({
+    queryKey: ["stock-categories", portfolioId],
+    queryFn: () => api.getStockCategories(portfolioId!),
+    enabled: !!portfolioId && isDirectEquity && !isSubPortfolio,
+  });
+  useEffect(() => {
+    setStockCategoryFilter("all");
+  }, [portfolioId]);
+  useEffect(() => {
+    if (
+      stockCategoryFilter !== "all" &&
+      stockCategories &&
+      !stockCategories.some((category: any) => category.id === stockCategoryFilter)
+    ) {
+      setStockCategoryFilter("all");
+    }
+  }, [stockCategories, stockCategoryFilter]);
   const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const [todayYear, todayMonth] = todayIso.split("-").map(Number);
   const latestFinancialYearEnd = `${todayMonth > 3 ? todayYear : todayYear - 1}-03-31`;
@@ -442,12 +460,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
   const filteredHoldings = (holdings || []).filter((h: any) => {
     if (!matchesSelectedHolding(h)) return false;
+    if (stockCategoryFilter !== "all" && h.stockCategory?.id !== stockCategoryFilter) return false;
     if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
     if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
     if (showNeedsReview && !h.needsReview) return false;
     return true;
   });
   const consolidatedFilteredHoldings = (consolidatedHoldings || []).filter((h: any) => {
+    if (stockCategoryFilter !== "all" && h.stockCategory?.id !== stockCategoryFilter) return false;
     if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
     if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
     if (showNeedsReview && !h.needsReview) return false;
@@ -457,7 +477,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     ? consolidatedFilteredHoldings
     : filteredHoldings;
   const directPortfolioCards = Array.from(
-    (consolidatedHoldings || []).reduce((groups: Map<string, any>, holding: any) => {
+    (consolidatedHoldings || [])
+      .filter((holding: any) => stockCategoryFilter === "all" || holding.stockCategory?.id === stockCategoryFilter)
+      .reduce((groups: Map<string, any>, holding: any) => {
       const label = holding.scopeLabel || holding.entityName || "Unassigned";
       const current = groups.get(label) || {
         label,
@@ -481,6 +503,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const totalCurrentValue = (isDirectEquity && !isSubPortfolio ? consolidatedHoldings || [] : holdings || [])
     .filter((h: any) => !isDirectEquity || !isSubPortfolio ||
       matchesSelectedHolding(h))
+    .filter((h: any) => stockCategoryFilter === "all" || h.stockCategory?.id === stockCategoryFilter)
     .reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
   // The server classification covers the whole snapshot. When the sidebar
@@ -638,6 +661,24 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </SelectContent>
             </Select>
           </div>
+          <Select
+            value={stockCategoryFilter}
+            onValueChange={(value) => {
+              setStockCategoryFilter(value);
+              setSectorFilter("all");
+              trackEvent("stock_subcategory_filter_changed", { filtered: value !== "all" });
+            }}
+          >
+            <SelectTrigger className="w-[220px]" data-testid="select-stock-subcategory-filter">
+              <SelectValue placeholder="All stocks" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All stocks</SelectItem>
+              {(stockCategories || []).map((category: any) => (
+                <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <div className="ml-auto flex items-center rounded-md border border-border overflow-hidden">
             <button
               className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
@@ -737,7 +778,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     {localScopeActive ? ` — ${localEntityFilter.label}` : globalEntityFilter.isActive ? ` — ${globalEntityFilter.label}` : " total"}
                   </Badge>
                   {(() => {
-                    const liveRows = isDirectEquity && !isSubPortfolio ? consolidatedHoldings || [] : holdings || [];
+                    const liveRows = (isDirectEquity && !isSubPortfolio ? consolidatedHoldings || [] : holdings || [])
+                      .filter((holding: any) => stockCategoryFilter === "all" || holding.stockCategory?.id === stockCategoryFilter);
                     const live = liveRows.filter((h: any) => h.livePriced).length;
                     return live > 0 ? (
                       <Badge variant="secondary" className="text-xs" data-testid="badge-live-prices">
