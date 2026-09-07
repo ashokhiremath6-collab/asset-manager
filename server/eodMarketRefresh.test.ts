@@ -126,8 +126,15 @@ test("normal holdings endpoints do not call external market-data providers", () 
   assert.match(quoteCollector, /forceRefresh:\s*true/);
   assert.match(quoteCollector, /withProviderTimeout\(\s*getScreenerData/);
   assert.match(quoteCollector, /Math\.min\(4_000,\s*refinementDeadline - Date\.now\(\)\)/);
-  assert.match(quoteCollector, /attempt < 2/);
-  assert.match(quoteCollector, /indianSymbols\.slice\(i, i \+ 6\)/);
+  assert.match(quoteCollector, /const missingIndianSymbols = indianSymbols\.filter/);
+  assert.match(quoteCollector, /missingIndianSymbols\.slice\(i, i \+ 6\)/);
+  assert.match(quoteCollector, /fetchScreenerQuote\(symbol,\s*1\)/);
+  assert.match(quoteCollector, /fetchScreenerQuote\(symbol,\s*2\)/);
+  assert.ok(
+    quoteCollector.indexOf("missingIndianSymbols.slice")
+      < quoteCollector.indexOf("refinementSymbols.slice"),
+    "Missing Indian quotes must be filled before optional Screener refinement",
+  );
   assert.match(quoteSnapshotRefresh, /loadCurrentPortfolioHoldingsAcrossOwners\(portfolio\)/);
   assert.doesNotMatch(quoteSnapshotRefresh, /getHoldingsBySnapshot/);
   assert.doesNotMatch(pageQuoteReader, /getScreenerData|searchScreenerSlug/);

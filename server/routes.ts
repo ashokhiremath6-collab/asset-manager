@@ -583,7 +583,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 13;
+const LIVE_QUOTE_RESOLVER_VERSION = 14;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -769,34 +769,51 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
   // Screener remains authoritative for Indian securities when it responds,
   // but refinements have a global budget so partial provider outages cannot
   // outlive an autoscale instance or prevent Yahoo fallbacks being saved.
+  // Fill Yahoo gaps first: optional refinement of already-priced securities
+  // must never consume the deadline before an unpriced current holding.
   const SCREENER_REFINEMENT_BUDGET_MS = 25_000;
   const refinementDeadline = Date.now() + SCREENER_REFINEMENT_BUDGET_MS;
   const indianSymbols = unique.filter((symbol) => /\.(?:NS|BO)$/i.test(symbol));
-  for (let i = 0; i < indianSymbols.length && Date.now() < refinementDeadline; i += 6) {
-    await Promise.all(indianSymbols.slice(i, i + 6).map(async (symbol) => {
-      try {
-        const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
-        for (let attempt = 0; attempt < 2 && Date.now() < refinementDeadline; attempt++) {
-          const timeoutMs = Math.max(500, Math.min(4_000, refinementDeadline - Date.now()));
-          const screener = await withProviderTimeout(
-            getScreenerData(screenerTicker, {
-              forceRefresh: true,
-              timeoutMs,
-            }),
+  const fetchScreenerQuote = async (symbol: string, maxAttempts: number): Promise<void> => {
+    if (Date.now() >= refinementDeadline) return;
+    try {
+      const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
+      for (let attempt = 0; attempt < maxAttempts && Date.now() < refinementDeadline; attempt++) {
+        const timeoutMs = Math.max(500, Math.min(4_000, refinementDeadline - Date.now()));
+        const screener = await withProviderTimeout(
+          getScreenerData(screenerTicker, {
+            forceRefresh: true,
             timeoutMs,
-            "Screener refinement timeout",
-          );
-          if (screener.currentPrice && screener.currentPrice > 0) {
-            prices[symbol] = {
-              price: screener.currentPrice,
-              currency: "INR",
-              source: "screener",
-              observedAt: new Date().toISOString(),
-            };
-            break;
-          }
-          if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 250));
+          }),
+          timeoutMs,
+          "Screener refinement timeout",
+        );
+        if (screener.currentPrice && screener.currentPrice > 0) {
+          prices[symbol] = {
+            price: screener.currentPrice,
+            currency: "INR",
+            source: "screener",
+            observedAt: new Date().toISOString(),
+          };
+          break;
         }
+        if (attempt + 1 < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    } catch (err: any) {
+      console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
+    }
+  };
+  const missingIndianSymbols = indianSymbols.filter((symbol) => !prices[symbol]);
+  for (let i = 0; i < missingIndianSymbols.length && Date.now() < refinementDeadline; i += 6) {
+    await Promise.all(missingIndianSymbols.slice(i, i + 6).map(
+      (symbol) => fetchScreenerQuote(symbol, 1),
+    ));
+  }
+  const refinementSymbols = indianSymbols.filter((symbol) => prices[symbol]?.source !== "screener");
+  for (let i = 0; i < refinementSymbols.length && Date.now() < refinementDeadline; i += 6) {
+    await Promise.all(refinementSymbols.slice(i, i + 6).map(async (symbol) => {
+      try {
+        await fetchScreenerQuote(symbol, 2);
       } catch (err: any) {
         console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
       }
