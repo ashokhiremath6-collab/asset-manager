@@ -7671,13 +7671,15 @@ export async function registerRoutes(
         : null;
       const includeUnassigned = req.query.includeUnassigned === "1";
       const userId = getUserId(req);
+      const { contractNoteImports } = await import("@shared/schema");
       const data = await withTenantDbContext(userId, tenantId, async (tx) => {
-        const [transactions, workspaceEntities, tenantPortfolios, promoterRows, iiflRows] = await Promise.all([
+        const [transactions, workspaceEntities, tenantPortfolios, promoterRows, iiflRows, contractNoteImportRows] = await Promise.all([
           storage.getTradeTransactions(tenantId, tx),
           storage.getEntities(undefined, tenantId, tx),
           storage.getPortfolios(undefined, tenantId, tx),
           storage.getEquityLineHoldings("PROMOTER", undefined, tenantId, tx),
           storage.getEquityLineHoldings("IIFL", undefined, tenantId, tx),
+          tx.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId)),
         ]);
         const directPortfolios = tenantPortfolios.filter((portfolio: any) => portfolio.type === "DIRECT_EQUITY");
         const portfolioEvidence = await Promise.all(directPortfolios.map(async (portfolio: any) => {
@@ -7746,6 +7748,7 @@ export async function registerRoutes(
             .filter((item) => !item.hasAuthoritativeCurrent)
             .map((item) => item.portfolioId),
           equityLineRows: [...promoterRows, ...iiflRows],
+          contractNoteImportRows,
         };
       });
       const validEntityIds = new Set(data.workspaceEntities.map((entity: any) => entity.id));
@@ -7803,7 +7806,7 @@ export async function registerRoutes(
       });
       const currentHoldings = [...snapshotHoldings, ...lineHoldings]
         .filter((holding: any) => matchesIdentitySafeEntityScope(holding, scope));
-      const ledgerRows = data.transactions
+      const rawLedgerRows = data.transactions
         .filter((row: any) => row.portfolioType === "DIRECT_EQUITY" && row.assetType === "equity")
         .filter((row: any) => matchesIdentitySafeEntityScope(row, scope));
       const quantitySnapshots = data.quantitySnapshots.map((snapshot: any) => ({
@@ -7813,7 +7816,12 @@ export async function registerRoutes(
       const {
         buildDirectEquityCompleteHistory,
         buildDirectEquitySnapshotQuantityChecks,
+        selectEffectiveDirectEquityLedgerRows,
       } = await import("./direct-equity-complete-history");
+      const ledgerRows = selectEffectiveDirectEquityLedgerRows({
+        ledgerRows: rawLedgerRows,
+        contractNoteImports: data.contractNoteImportRows,
+      });
       const snapshotQuantityChecks = buildDirectEquitySnapshotQuantityChecks({
         ledgerRows,
         snapshots: quantitySnapshots,

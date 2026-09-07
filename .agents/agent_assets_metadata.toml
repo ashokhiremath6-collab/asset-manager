@@ -35,3 +35,17 @@ mtime_ms = 1788771642648
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/dcd119df-3a5a-4b56-a5b3-ca7db33c45d4/2ab648fd-6308-49ab-9723-31bb99623e67"
 storage_version_token = "1788771652493465"
 content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "qTtSYKKVK4mnxR-tdvJQw"
+uri = "file://reports/hiremath-family-xirr-history-audit-corrected-2026-09-07.xlsx"
+type = "table"
+title = "Corrected Hiremath Family XIRR History Audit"
+description = "Validated Excel workbook with 47 remaining dated-history gaps, the 37 false warnings removed, and the projection method."
+logical_id = "15749b9c-4e8d-4442-b17a-a9cd963a8f2f"
+content_hash = "sha256:a20c659fa61da887f7050a483747defd42800cb47ca360c2209fcab844ba01e1"
+size = 22938
+mtime_ms = 1788773854903
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/15749b9c-4e8d-4442-b17a-a9cd963a8f2f/ae91ba62-39f4-4cfe-950b-cc1e351a199c"
+storage_version_token = "1788773922986675"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

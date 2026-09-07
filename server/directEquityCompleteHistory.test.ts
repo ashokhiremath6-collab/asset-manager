@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDirectEquityCompleteHistory, buildDirectEquitySnapshotQuantityChecks, classifyDirectEquityImportRows } from "./direct-equity-complete-history";
+import {
+  buildDirectEquityCompleteHistory,
+  buildDirectEquitySnapshotQuantityChecks,
+  classifyDirectEquityImportRows,
+  selectEffectiveDirectEquityLedgerRows,
+} from "./direct-equity-complete-history";
 
 const row = (id: string, action: string, date: string, quantity: number, amount: number, extra = {}) => ({ id, action, tradeDate: date, quantity, amount, entityId: "e1", isin: "INE000A", ...extra });
 const report = (ledgerRows: any[], holdings: any[] = [], snapshotQuantityChecks?: any[]) =>
@@ -13,12 +18,15 @@ const report = (ledgerRows: any[], holdings: any[] = [], snapshotQuantityChecks?
   });
 const one = (r: ReturnType<typeof report>) => r.currencies[0].securities[0];
 
-test("exact manual/import aggregate overlap uses manual economics once", () => {
-  const s = one(report([row("m", "BUY", "2024-01-01", 10, 1000), row("c", "BUY", "2024-01-01", 10, 1000, { contractNoteImportId: "n" })]));
-  assert.equal(s.flows[0].amount, -1000); assert.equal(s.reconciliation.status, "MATCHED"); assert.equal(s.reconciliation.matchedContractRows, 1);
+test("unclassified same-day manual/import rows remain additive", () => {
+  const s = one(report(
+    [row("m", "BUY", "2024-01-01", 10, 1000), row("c", "BUY", "2024-01-01", 10, 1000, { contractNoteImportId: "n" })],
+    [{ id: "h", entityId: "e1", isin: "INE000A", quantity: 20, currentValue: 2200 }],
+  ));
+  assert.equal(s.flows[0].amount, -2000); assert.equal(s.reconciliation.status, "MATCHED"); assert.equal(s.reconciliation.matchedContractRows, 0);
 });
-test("mismatch fails closed to manual history", () => {
-  const s = one(report([row("m", "BUY", "2024-01-01", 10, 1000), row("c", "BUY", "2024-01-01", 11, 1100, { contractNoteImportId: "n" })]));
+test("persisted conflict fails closed without inventing overlap from dates", () => {
+  const s = one(report([row("m", "BUY", "2024-01-01", 10, 1000), row("c", "BUY", "2024-01-01", 11, 1100, { contractNoteImportId: "n", reconciliationStatus: "CONFLICT" })]));
   assert.equal(s.flows[0].amount, -1000); assert.equal(s.reconciliation.status, "DISCREPANCY"); assert.ok(s.reconciliation.warnings.length);
 });
 test("legitimate same-day manual trades aggregate only after overlap reconciliation", () => {
@@ -103,8 +111,8 @@ test("multiple current holdings for one security produce one summed terminal flo
 test("manual/import dedupe is destination-book scoped before security aggregation", () => {
   const s = one(report([
     row("m", "BUY", "2024-01-01", 1, 100, { portfolioId: "one" }),
-    row("c1", "BUY", "2024-01-01", 1, 100, { portfolioId: "one", contractNoteImportId: "n1" }),
-    row("c2", "BUY", "2024-01-01", 1, 100, { portfolioId: "two", contractNoteImportId: "n2" }),
+    row("c1", "BUY", "2024-01-01", 1, 100, { portfolioId: "one", contractNoteImportId: "n1", reconciliationStatus: "MATCHED_EXISTING" }),
+    row("c2", "BUY", "2024-01-01", 1, 100, { portfolioId: "two", contractNoteImportId: "n2", reconciliationStatus: "RECORDED_NEW" }),
   ]));
   assert.equal(s.flows[0].amount, -200);
 });
@@ -174,10 +182,61 @@ test("year-end checkpoints reconcile trades once and isolate entity/portfolio", 
   ];
   const checks = buildDirectEquitySnapshotQuantityChecks({ snapshots, entityNames: { e1: "Ada" }, ledgerRows: [
     row("m", "BUY", "2024-02-01", 2, 200, { entryMode: "HISTORY_ONLY", portfolioId: "p" }),
-    row("i", "BUY", "2024-02-01", 2, 200, { contractNoteImportId: "n", portfolioId: "p" }),
+    row("i", "BUY", "2024-02-01", 2, 200, { contractNoteImportId: "n", portfolioId: "p", reconciliationStatus: "MATCHED_EXISTING" }),
     row("wrong-book", "BUY", "2024-02-01", 50, 1, { portfolioId: "other", entityId: "e1" }),
   ] });
   assert.equal(checks.length, 1); assert.equal(checks[0].status, "MATCHED"); assert.deepEqual(checks[0].transactionIds, ["m"]);
+});
+
+test("snapshot quantity checks add unclassified manual and imported fills on the same day", () => {
+  const checks = buildDirectEquitySnapshotQuantityChecks({
+    snapshots: [
+      { id: "opening", portfolioId: "p", asOfDate: "2023-12-31", evidenceKind: "COMPLETE", holdings: [{ id: "o", entityId: "e1", isin: "INE000A", quantity: 0 }] },
+      { id: "closing", portfolioId: "p", asOfDate: "2024-12-31", evidenceKind: "COMPLETE", holdings: [{ id: "c", entityId: "e1", isin: "INE000A", quantity: 15 }] },
+    ],
+    ledgerRows: [
+      row("manual", "BUY", "2024-01-01", 10, 1000, { portfolioId: "p" }),
+      row("imported", "BUY", "2024-01-01", 5, 500, { portfolioId: "p", contractNoteImportId: "n" }),
+    ],
+  });
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].buys, 15);
+  assert.equal(checks[0].status, "MATCHED");
+});
+
+test("latest contract-note parse version replaces older rows for the same tenant destination note and date", () => {
+  const rows = [
+    row("manual", "BUY", "2024-01-01", 1, 100),
+    row("old-a", "BUY", "2024-01-01", 2, 200, { contractNoteImportId: "old" }),
+    row("latest-a", "BUY", "2024-01-01", 3, 300, { contractNoteImportId: "latest" }),
+    row("other-destination", "BUY", "2024-01-01", 4, 400, { contractNoteImportId: "other" }),
+    row("unknown-import", "BUY", "2024-01-01", 5, 500, { contractNoteImportId: "missing" }),
+  ];
+  const effective = selectEffectiveDirectEquityLedgerRows({
+    ledgerRows: rows,
+    contractNoteImports: [
+      { id: "old", tenantId: "t1", destinationKey: "d1", noteNumber: "N1", tradeDate: "2024-01-01", createdAt: "2024-01-02T00:00:00Z" },
+      { id: "latest", tenantId: "t1", destinationKey: "d1", noteNumber: "N1", tradeDate: "2024-01-01", createdAt: "2024-01-03T00:00:00Z" },
+      { id: "other", tenantId: "t1", destinationKey: "d2", noteNumber: "N1", tradeDate: "2024-01-01", createdAt: "2024-01-04T00:00:00Z" },
+    ],
+  });
+  assert.deepEqual(effective.map((item) => item.id), ["manual", "latest-a", "other-destination", "unknown-import"]);
+});
+
+test("contract-note versions never supersede across tenants and preserve reversal imports", () => {
+  const effective = selectEffectiveDirectEquityLedgerRows({
+    ledgerRows: [
+      row("tenant-one", "BUY", "2024-01-01", 1, 100, { contractNoteImportId: "t1" }),
+      row("tenant-two", "BUY", "2024-01-01", 1, 100, { contractNoteImportId: "t2" }),
+      row("reversal", "SELL", "2024-01-02", 1, 100, { contractNoteImportId: "undo" }),
+    ],
+    contractNoteImports: [
+      { id: "t1", tenantId: "t1", destinationKey: "d", noteNumber: "N", tradeDate: "2024-01-01", createdAt: "2024-01-01T00:00:00Z" },
+      { id: "t2", tenantId: "t2", destinationKey: "d", noteNumber: "N", tradeDate: "2024-01-01", createdAt: "2024-01-02T00:00:00Z" },
+      { id: "undo", tenantId: "t1", destinationKey: "d", noteNumber: "N", tradeDate: "2024-01-01", reversalOfImportId: "t1", createdAt: "2024-01-03T00:00:00Z" },
+    ],
+  });
+  assert.deepEqual(effective.map((item) => item.id), ["tenant-one", "tenant-two", "reversal"]);
 });
 test("year-end checkpoints expose missing trades and unsupported identities", () => {
   const base = [

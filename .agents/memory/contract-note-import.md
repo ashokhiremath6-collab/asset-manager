@@ -15,11 +15,17 @@ The import mode is also server-session authority. Direct-stock contract-note rev
 
 **How to apply:** Bind `HISTORY_ONLY` at parse time, reject any other requested mode at parse and confirmation, persist it on the import and ledger rows, and allow only one append-only reversal chain per import.
 
-Imported fills reconcile to manual history within the exact entity, destination book, strong security identity, action, and date. Exact aggregate overlap is evidence-only; a disagreement also remains evidence-only and manual history wins; only an imported group with no manual counterpart adds economics.
+Imported fills reconcile to manual history at confirmation within the exact entity, destination book, strong security identity, action, and date. Read-time projections must honor the persisted result; same-day manual and imported rows with a null legacy status are additive, not an inferred duplicate or conflict.
 
-**Why:** Contract notes prove source facts but must not duplicate a manually entered economic event or override a deliberate correction. Matching across brokerage books, family entities, or names can silently suppress a legitimate trade.
+**Why:** Contract notes prove source facts but must not duplicate a manually entered economic event or override a deliberate correction. Conversely, a same-day manual balance and separate imported fills can both be genuine; inferring disagreement from the date alone dropped valid ONGC shares.
 
-**How to apply:** Persist `MATCHED_EXISTING`, `RECORDED_NEW`, `CONFLICT`, or `UNAVAILABLE` plus matched manual IDs and aggregate amounts. Reconcile before same-day cash-flow aggregation. Use ISIN, then exact exchange+symbol+series; never names or bare tickers.
+**How to apply:** Persist `MATCHED_EXISTING`, `RECORDED_NEW`, `CONFLICT`, or `UNAVAILABLE` plus matched manual IDs and aggregate amounts. At read time, exclude or fail closed only from those statuses, reversals, and corrections. Use ISIN, then exact exchange+symbol+series; never names or bare tickers.
+
+Repeated parses with the same tenant, destination key, broker note number, and trade date are replacement versions of one document. Complete-history projections use only the newest non-reversal import version.
+
+**Why:** Counting every parser attempt as additive created a large false Unassigned ledger even after a later version was confirmed to the correct owner.
+
+**How to apply:** Version-select before entity scoping, snapshot quantity checks, or XIRR aggregation. Preserve unknown imports and append-only reversal rows; never deduplicate across tenants, destinations, note numbers, or trade dates.
 
 Historical holding statements are complete quantity checkpoints, never candidates for the current snapshot. Performance must fail closed when ledger quantity cannot bridge consecutive checkpoints or the authoritative current quantity.
 

@@ -38,6 +38,16 @@ export type DirectEquityLedgerRow = {
   reconciliationStatus?: string | null;
 };
 
+export type DirectEquityContractNoteImport = {
+  id: string;
+  tenantId?: string | null;
+  noteNumber?: string | null;
+  tradeDate?: string | null;
+  destinationKey?: string | null;
+  reversalOfImportId?: string | null;
+  createdAt?: string | Date | null;
+};
+
 export type DirectEquityHoldingRow = {
   id: string;
   entityId?: string | null;
@@ -98,6 +108,55 @@ export type CompleteHistoryCurrency = {
 };
 
 export type DirectEquityCompleteHistory = { currencies: CompleteHistoryCurrency[] };
+
+function contractNoteVersionKey(row: DirectEquityContractNoteImport) {
+  const tenantId = (row.tenantId || "").trim();
+  const destinationKey = (row.destinationKey || "").trim();
+  const noteNumber = (row.noteNumber || "").trim().toUpperCase();
+  const tradeDate = dateOk(row.tradeDate) ? row.tradeDate : null;
+  if (!tenantId || !destinationKey || !noteNumber || !tradeDate) return null;
+  return `${tenantId}|${destinationKey}|${noteNumber}|${tradeDate}`;
+}
+
+function contractNoteCreatedAtMillis(value?: string | Date | null) {
+  if (!value) return 0;
+  const millis = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isFinite(millis) ? millis : 0;
+}
+
+/**
+ * A broker contract-note number is a document identity within a tenant,
+ * destination and trade date. Re-imports replace earlier parser versions; they
+ * are not additive ledgers. Unknown imports and append-only reversals remain.
+ */
+export function selectEffectiveDirectEquityLedgerRows(input: {
+  ledgerRows: DirectEquityLedgerRow[];
+  contractNoteImports: DirectEquityContractNoteImport[];
+}) {
+  const importById = new Map(input.contractNoteImports.map((row) => [row.id, row]));
+  const newestByVersionKey = new Map<string, DirectEquityContractNoteImport>();
+
+  for (const row of input.contractNoteImports) {
+    if (row.reversalOfImportId) continue;
+    const key = contractNoteVersionKey(row);
+    if (!key) continue;
+    const current = newestByVersionKey.get(key);
+    const rowCreatedAt = contractNoteCreatedAtMillis(row.createdAt);
+    const currentCreatedAt = contractNoteCreatedAtMillis(current?.createdAt);
+    if (!current || rowCreatedAt > currentCreatedAt || (rowCreatedAt === currentCreatedAt && row.id > current.id)) {
+      newestByVersionKey.set(key, row);
+    }
+  }
+
+  return input.ledgerRows.filter((row) => {
+    if (!row.contractNoteImportId) return true;
+    const importRow = importById.get(row.contractNoteImportId);
+    if (!importRow || importRow.reversalOfImportId) return true;
+    const key = contractNoteVersionKey(importRow);
+    if (!key) return true;
+    return newestByVersionKey.get(key)?.id === importRow.id;
+  });
+}
 
 export type DirectEquityIncomingImportRow = {
   rowId: string;
@@ -304,15 +363,6 @@ export function buildDirectEquitySnapshotQuantityChecks(input: {
             const source = sourceKey(row);
             if (source && seen.has(source)) selected.delete(row); else if (source) seen.add(source);
           }
-          for (const group of Array.from(new Set(candidates.map(r => `${r.action}|${r.tradeDate}|${destinationBook(r)}`)))) {
-            const manual = candidates.filter(r => !r.contractNoteImportId && `${r.action}|${r.tradeDate}|${destinationBook(r)}` === group);
-            const imported = candidates.filter(r => selected.has(r) && !!r.contractNoteImportId && `${r.action}|${r.tradeDate}|${destinationBook(r)}` === group);
-            if (!manual.length || !imported.length) continue;
-            const mq = manual.reduce((n, r) => n + Math.abs(Number(r.quantity)), 0), iq = imported.reduce((n, r) => n + Math.abs(Number(r.quantity)), 0);
-            const ma = manual.reduce((n, r) => n + (cashAmount(r) || 0), 0), ia = imported.reduce((n, r) => n + (cashAmount(r) || 0), 0);
-            if (Math.abs(mq - iq) <= Math.max(1e-6, Math.max(mq, iq) * 1e-5) && Math.abs(ma - ia) <= Math.max(5, Math.max(ma, ia) * .0025)) imported.forEach(r => selected.delete(r));
-            else { imported.forEach(r => selected.delete(r)); warnings.push(`Manual/import disagreement for ${group}; manual quantity was used.`); }
-          }
           const active = Array.from(selected);
           const unavailable = !!open?.unavailable || !!close?.unavailable || unknownTrades || active.some(r => !Number.isFinite(Number(r.quantity)) || Number(r.quantity) <= 0);
           if (unknownTrades) warnings.push("A trade in this interval has no strong security identifier.");
@@ -479,32 +529,20 @@ export function buildDirectEquityCompleteHistory(input: {
   for (const bucket of Array.from(buckets.values())) {
     const manual = bucket.rows.filter(r => !r.contractNoteImportId);
     const contract = bucket.rows.filter(r => !!r.contractNoteImportId);
-    const selected = new Set<DirectEquityLedgerRow>(contract.filter(row =>
-      row.reconciliationStatus !== "MATCHED_EXISTING" && row.reconciliationStatus !== "CONFLICT" && row.reconciliationStatus !== "UNAVAILABLE"));
-    let status: CompleteHistoryReconciliation["status"] = manual.length ? "MANUAL_ONLY" : "CONTRACT_ONLY";
+    const selected = contract.filter(row =>
+      row.reconciliationStatus !== "MATCHED_EXISTING" && row.reconciliationStatus !== "CONFLICT" && row.reconciliationStatus !== "UNAVAILABLE");
+    let status: CompleteHistoryReconciliation["status"] = manual.length && selected.length
+      ? "MATCHED"
+      : manual.length
+        ? "MANUAL_ONLY"
+        : "CONTRACT_ONLY";
     let matched = contract.filter(row => row.reconciliationStatus === "MATCHED_EXISTING").length;
     if (matched) status = "MATCHED";
     if (contract.some(row => row.reconciliationStatus === "CONFLICT")) {
       status = "DISCREPANCY";
       bucket.warnings.push("Persisted import reconciliation conflict; imported evidence was not counted.");
     }
-    // Compare same action/date aggregates after source-level dedupe.  A manual
-    // group wins on either exact overlap or disagreement (fail closed).
-    for (const groupKey of Array.from(new Set(bucket.rows.map(r => `${r.action}|${r.tradeDate}|${destinationBook(r)}`)))) {
-      const m = manual.filter(r => `${r.action}|${r.tradeDate}|${destinationBook(r)}` === groupKey);
-      const c = contract.filter(r => `${r.action}|${r.tradeDate}|${destinationBook(r)}` === groupKey && selected.has(r));
-      if (!m.length || !c.length) continue;
-      const mq = m.reduce((n, r) => n + Math.abs(Number(r.quantity)), 0);
-      const cq = c.reduce((n, r) => n + Math.abs(Number(r.quantity)), 0);
-      const ma = m.reduce((n, r) => n + cashAmount(r)!, 0);
-      const ca = c.reduce((n, r) => n + cashAmount(r)!, 0);
-      const same = Math.abs(mq - cq) <= Math.max(1e-6, Math.max(mq, cq) * 1e-5) &&
-        Math.abs(ma - ca) <= Math.max(5, Math.max(ma, ca) * 0.0025);
-      c.forEach(r => selected.delete(r));
-      if (same) { matched += c.length; status = "MATCHED"; }
-      else { status = "DISCREPANCY"; bucket.warnings.push(`Manual/import disagreement for ${groupKey}; manual history was used.`); }
-    }
-    const events = [...manual, ...Array.from(selected)].sort((a, b) => a.tradeDate!.localeCompare(b.tradeDate!) || a.id.localeCompare(b.id));
+    const events = [...manual, ...selected].sort((a, b) => a.tradeDate!.localeCompare(b.tradeDate!) || a.id.localeCompare(b.id));
     let quantity = 0, cost = 0, realized = 0, oversold = false;
     const flows: Array<{ date: string; amount: number; id: string }> = [];
     const hasSplit = events.some(row => row.action === "SPLIT");
