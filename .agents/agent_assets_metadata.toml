@@ -6,3 +6,18 @@ id = "cu-qanVIysHi4xC3GvzCY"
 uri = "file://.local/research/SIF_UNIVERSE_INDIA_MAY_2026.md"
 type = "text"
 title = "SIF Universe — India (May 21, 2026)"
+logical_id = "eb17afb3-284a-422f-bd8d-55da484d7bed"
+
+[[outputs]]
+id = "09IqkZy2vvgyOTyH999DI"
+uri = "file://reports/hiremath-family-84-unreconciled-positions-2026-09-07.csv"
+type = "table"
+title = "84 unreconciled Direct Stock positions"
+description = "Production list for the Hiremath Family scope, with owner, ledger quantity, current quantity, difference, history source, and reconciliation reason."
+logical_id = "56af6dee-b911-41d2-ad0f-e74cf0359a5e"
+content_hash = "sha256:49dbf3541bcf1eeb591167371f8eaadc2a9147c967d6f9bf26a9e06aa018ed45"
+size = 12688
+mtime_ms = 1788771390804
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/56af6dee-b911-41d2-ad0f-e74cf0359a5e/0adb802f-b156-4907-88d8-9324ee42eb7c"
+storage_version_token = "1788771393326685"
+content_type = "text/csv"
