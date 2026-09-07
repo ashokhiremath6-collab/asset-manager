@@ -84,6 +84,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [showNeedsReview, setShowNeedsReview] = useState(false);
   const [localScope, setLocalScope] = useState("all");
   const [viewMode, setViewMode] = useState<"list" | "portfolios">("list");
+  const [holdingsListing, setHoldingsListing] = useState<"alphabetical" | "industry">("alphabetical");
   const [showContractNote, setShowContractNote] = useState(false);
   const [pendingContractNoteFile, setPendingContractNoteFile] = useState<File | null>(null);
   const [uploadMode, setUploadMode] = useState<"current" | "historical">("current");
@@ -853,6 +854,15 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   </Select>
                 ) : null;
               })()}
+              <Select value={holdingsListing} onValueChange={(value: "alphabetical" | "industry") => setHoldingsListing(value)}>
+                <SelectTrigger className="w-[180px]" data-testid="select-holdings-listing">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="alphabetical">Alphabetical</SelectItem>
+                  <SelectItem value="industry">Group by industry</SelectItem>
+                </SelectContent>
+              </Select>
               {!isSubPortfolio && (
                 <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
                   <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
@@ -874,12 +884,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       : [{ key: "name", apiKey: "companyName" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }]}
                     editNotice="This row came from an imported portfolio snapshot. Saving records a correction against that source row; it does not silently rewrite the imported statement. Returns, allocation, and any consolidated view will refresh."
                     editSaveLabel="Record correction"
+                    rowSort={holdingsListing === "alphabetical" ? "name" : "value"}
                     rows={displayedHoldings.map((h: any): ChevronRow => ({
                       id: h.id,
                       name: h.companyName,
                       subLabel: [h.scopeLabel || h.entityName, h.portfolioName].filter(Boolean).join(" · ") || null,
-                      groupId: h.sector || "Other",
-                      groupLabel: h.sector || "Other",
+                      groupId: holdingsListing === "alphabetical" ? "all-holdings" : (h.sector || "Other"),
+                      groupLabel: holdingsListing === "alphabetical" ? "All Holdings" : (h.sector || "Other"),
                       irr: selectHoldingXirr(
                         !!h.livePriced,
                         h.irr,
