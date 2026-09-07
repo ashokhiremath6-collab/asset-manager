@@ -21,3 +21,17 @@ mtime_ms = 1788771390804
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/56af6dee-b911-41d2-ad0f-e74cf0359a5e/0adb802f-b156-4907-88d8-9324ee42eb7c"
 storage_version_token = "1788771393326685"
 content_type = "text/csv"
+
+[[outputs]]
+id = "3ezitv6XpVNrrNTMzhkiQ"
+uri = "file://reports/hiremath-family-84-unreconciled-positions-action-plan-2026-09-07.xlsx"
+type = "table"
+title = "84 unreconciled positions — Excel action plan"
+description = "Excel workbook with a summary by owner, all 84 positions, quantity differences, row-specific required actions, and a prioritized remediation checklist."
+logical_id = "dcd119df-3a5a-4b56-a5b3-ca7db33c45d4"
+content_hash = "sha256:bc7cd8622e57bd179c474b551990f0897bc6b8a9a4407b021eec007e0c5451e9"
+size = 25879
+mtime_ms = 1788771642648
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/dcd119df-3a5a-4b56-a5b3-ca7db33c45d4/2ab648fd-6308-49ab-9723-31bb99623e67"
+storage_version_token = "1788771652493465"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
