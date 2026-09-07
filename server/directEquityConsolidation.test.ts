@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectNewestDirectEquityHoldings } from "../client/src/lib/direct-equity-consolidation";
+import {
+  selectNewestDirectEquityHoldings,
+  suppressAmbiguousLegacyStockCategoryAllocations,
+} from "../client/src/lib/direct-equity-consolidation";
 
 test("duplicate register records keep only each owner's newest snapshot", () => {
   const selected = selectNewestDirectEquityHoldings([
@@ -73,4 +76,58 @@ test("unassigned row in another branch's mixed snapshot cannot enter primary sco
   ], (holding) => holding.entityId === "ashok" || !holding.entityId);
 
   assert.deepEqual(selected.map((holding) => holding.id), ["ashok"]);
+});
+
+test("legacy strategy tags are suppressed when the same security has multiple owners", () => {
+  const reference = [
+    {
+      id: "ashok-antelopus",
+      securityId: "antelopus",
+      entityId: "ashok",
+      entityName: "Ashok",
+      stockCategoryAllocations: [{ id: "stocks-1", name: "Stocks India 1", quantity: 3384, legacy: true }],
+    },
+    {
+      id: "varun-antelopus",
+      securityId: "antelopus",
+      entityId: "varun",
+      entityName: "Varun",
+      stockCategoryAllocations: [{ id: "stocks-1", name: "Stocks India 1", quantity: 7000, legacy: true }],
+    },
+  ];
+
+  const [varun] = suppressAmbiguousLegacyStockCategoryAllocations([reference[1]], reference);
+  assert.deepEqual(varun.stockCategoryAllocations, []);
+  assert.equal(varun.stockCategory, null);
+  assert.equal(varun.stockCategoryAllocationNeedsReview, true);
+});
+
+test("owner-specific strategy allocation suppresses another owner's legacy fallback", () => {
+  const reference = [
+    {
+      securityId: "airtel",
+      entityId: "ashok",
+      stockCategoryAllocations: [{ id: "algorithm", name: "Algorithm", quantity: 60, legacy: false }],
+    },
+    {
+      securityId: "airtel",
+      entityId: "varun",
+      stockCategoryAllocations: [{ id: "algorithm", name: "Algorithm", quantity: 100, legacy: true }],
+    },
+  ];
+
+  const cleaned = suppressAmbiguousLegacyStockCategoryAllocations(reference);
+  assert.equal(cleaned[0].stockCategoryAllocations?.length, 1);
+  assert.deepEqual(cleaned[1].stockCategoryAllocations, []);
+});
+
+test("legacy strategy tags remain visible for a security held by only one owner", () => {
+  const [holding] = suppressAmbiguousLegacyStockCategoryAllocations([{
+    securityId: "unique-security",
+    entityId: "ashok",
+    stockCategoryAllocations: [{ id: "algorithm", name: "Algorithm", quantity: 25, legacy: true }],
+  }]);
+
+  assert.equal(holding.stockCategoryAllocations?.length, 1);
+  assert.equal(holding.stockCategoryAllocationNeedsReview, undefined);
 });

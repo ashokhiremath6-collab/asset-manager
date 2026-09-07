@@ -18,7 +18,7 @@ export function StockCategorySelector({
     quantity?: number | null;
     totalQuantity?: number | null;
     stockCategory?: { id: string; name: string } | null;
-    stockCategoryAllocations?: Array<{ id: string; name: string; quantity: number }>;
+    stockCategoryAllocations?: Array<{ id: string; name: string; quantity: number; legacy?: boolean }>;
   };
   allowCreate?: boolean;
 }) {

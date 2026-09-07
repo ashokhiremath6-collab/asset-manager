@@ -33,7 +33,7 @@ import {
   stockCategoryAssignments,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
@@ -6350,6 +6350,7 @@ export async function registerRoutes(
       res.status(400).json({ message: "Holding needs an exact securityId, ISIN, or ticker before it can be categorized" }); return;
     }
     const categoryId = req.body?.categoryId == null ? null : String(req.body.categoryId);
+    const ownerKey = stockCategoryOwnerKey(holding);
     const result = await withTenantDbContext(getUserId(req), tenantId, async tx => {
       await acquirePortfolioWriteLock(tx, tenantId, portfolio.id);
       const category = categoryId ? (await tx.select().from(stockCategories).where(and(
@@ -6360,13 +6361,17 @@ export async function registerRoutes(
       await tx.delete(stockCategoryAssignments).where(and(
         eq(stockCategoryAssignments.tenantId, tenantId),
         eq(stockCategoryAssignments.portfolioId, portfolio.id),
+        or(
+          eq(stockCategoryAssignments.ownerKey, ownerKey),
+          isNull(stockCategoryAssignments.ownerKey),
+        ),
         sql`((${stockCategoryAssignments.securityId} is not null and ${stockCategoryAssignments.securityId} = ${identity.securityId})
           or (${stockCategoryAssignments.normalizedIsin} is not null and ${stockCategoryAssignments.normalizedIsin} = ${identity.normalizedIsin})
           or (${stockCategoryAssignments.normalizedTicker} is not null and ${stockCategoryAssignments.normalizedTicker} = ${identity.normalizedTicker}))`,
       ));
       if (!categoryId) return null;
       const [created] = await tx.insert(stockCategoryAssignments).values({
-        tenantId, portfolioId: portfolio.id, categoryId, ...identity,
+        tenantId, portfolioId: portfolio.id, categoryId, ownerKey, ...identity,
       }).returning();
       return { ...created, category };
     });
@@ -6420,7 +6425,10 @@ export async function registerRoutes(
       await tx.delete(stockCategoryAssignments).where(and(
         eq(stockCategoryAssignments.tenantId, tenantId),
         eq(stockCategoryAssignments.portfolioId, portfolio.id),
-        eq(stockCategoryAssignments.ownerKey, ownerKey),
+        or(
+          eq(stockCategoryAssignments.ownerKey, ownerKey),
+          isNull(stockCategoryAssignments.ownerKey),
+        ),
         sql`((${stockCategoryAssignments.securityId} is not null and ${stockCategoryAssignments.securityId} = ${identity.securityId})
           or (${stockCategoryAssignments.normalizedIsin} is not null and ${stockCategoryAssignments.normalizedIsin} = ${identity.normalizedIsin})
           or (${stockCategoryAssignments.normalizedTicker} is not null and ${stockCategoryAssignments.normalizedTicker} = ${identity.normalizedTicker}))`,
@@ -6620,6 +6628,7 @@ export async function registerRoutes(
         quantity: assignment.allocatedQuantity == null
           ? Number(h.quantity) || 0
           : Math.min(Number(h.quantity) || 0, Number(assignment.allocatedQuantity) || 0),
+        legacy: !assignment.ownerKey,
       }));
       const categoryAssignment = categoryAllocations.length === 1 ? categoryAllocations[0] : null;
       return {

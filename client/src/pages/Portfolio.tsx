@@ -31,7 +31,10 @@ import {
 } from "@shared/snapshot-date";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 import { filterSnapshotsForEntityScope } from "@/lib/snapshot-scope";
-import { selectNewestDirectEquityHoldings } from "@/lib/direct-equity-consolidation";
+import {
+  selectNewestDirectEquityHoldings,
+  suppressAmbiguousLegacyStockCategoryAllocations,
+} from "@/lib/direct-equity-consolidation";
 import { selectHoldingXirr } from "@/lib/holding-xirr-display";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
@@ -269,7 +272,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         }
       }
 
-      return selectNewestDirectEquityHoldings(candidates, (holding: any) => {
+      const matchesScope = (holding: any) => {
         const inLocalScope = !localScopeActive ||
           localEntityFilter.matchesId(holding.entityId) ||
           localEntityFilter.matchesName(holding.entityName);
@@ -280,7 +283,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           globalEntityFilter.matchesId(holding.entityId) ||
           globalEntityFilter.matchesName(holding.entityName);
         return inLocalScope && inGlobalScope;
-      });
+      };
+      const allCurrentHoldings = selectNewestDirectEquityHoldings(candidates, () => true);
+      const scopedCurrentHoldings = selectNewestDirectEquityHoldings(candidates, matchesScope);
+      return suppressAmbiguousLegacyStockCategoryAllocations(
+        scopedCurrentHoldings,
+        allCurrentHoldings,
+      );
     },
     enabled: isDirectEquity && !isSubPortfolio && !!allPortfolios && !!entitiesList && !!familyGroupData,
     staleTime: 60_000,
@@ -641,6 +650,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   {[categoryHolding.entityName, categoryHolding.ticker || categoryHolding.isin].filter(Boolean).join(" · ")}
                 </div>
               </div>
+              {categoryHolding.stockCategoryAllocationNeedsReview && (
+                <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  This stock had an older strategy tag shared across more than one owner. It has not been applied here. Enter the intended quantities below to make this owner’s allocation explicit.
+                </div>
+              )}
               <div>
                 <div className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Strategy quantities</div>
                 <StockCategorySelector
