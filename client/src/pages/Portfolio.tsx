@@ -110,7 +110,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [sectorFilter, setSectorFilter] = useState("all");
   const globalEntityFilter = useEntityFilter();
   const [showNeedsReview, setShowNeedsReview] = useState(false);
-  const [localScope, setLocalScope] = useState("all");
+  const [scopeOverride, setScopeOverride] = useState({ sidebar: globalEntityFilter.selection, value: "all" });
+  const localScope = scopeOverride.sidebar === globalEntityFilter.selection ? scopeOverride.value : "all";
+  const setLocalScope = (value: string) => setScopeOverride({ sidebar: globalEntityFilter.selection, value });
+  useEffect(() => {
+    setScopeOverride({ sidebar: globalEntityFilter.selection, value: "all" });
+    setSelectedSnapshotId(null);
+    setSectorFilter("all");
+  }, [globalEntityFilter.selection]);
   const [viewMode, setViewMode] = useState<"list" | "portfolios">("list");
   const [holdingsListing, setHoldingsListing] = useState<"alphabetical" | "industry">("alphabetical");
   const [showContractNote, setShowContractNote] = useState(false);
@@ -183,9 +190,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const defaultFamilyGroup = familyGroups.find(
     (group: any) => group.name.trim().toLowerCase() === "hiremath family" && !group.isConsolidated,
   ) || consolidatedFamilyGroup;
-  const effectiveLocalScope = localScope === "all" && defaultFamilyGroup
-    ? `group:${defaultFamilyGroup.id}`
-    : localScope;
+  const effectiveLocalScope = localScope !== "all" ? localScope
+    : globalEntityFilter.isActive ? globalEntityFilter.selection
+    : defaultFamilyGroup ? `group:${defaultFamilyGroup.id}` : "all";
   const localEntityFilter = useMemo(
     () => resolveEntitySelection(effectiveLocalScope, entitiesList || [], familyGroups, familyGroupData?.members || []),
     [effectiveLocalScope, entitiesList, familyGroups, familyGroupData],
@@ -810,7 +817,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </Select>
               {activeSnapshot && (
                 <>
-                  <Badge variant="outline" className="font-mono text-xs" data-private>
+                  <Badge variant="outline" className="font-mono text-xs" data-private data-testid="direct-stocks-snapshot-total">
                     {formatCurrencyPlain(totalCurrentValue, portfolioCurrency)}
                     {localScopeActive ? ` — ${localEntityFilter.label}` : globalEntityFilter.isActive ? ` — ${globalEntityFilter.label}` : " total"}
                   </Badge>
