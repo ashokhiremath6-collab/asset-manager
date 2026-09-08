@@ -27,7 +27,7 @@
 - [Equity-line free-text names](equity-line-name-matching.md) — equity_line_holdings.entity_name is free text; exact-match filters drop misspelled rows ("Astec Crop Care" vs "…Pvt Ltd") that summary fallback still counts.
 - [Snapshot dates & stated IRR](snapshot-dates-and-irr.md) — as_of_date is free-text ("04-Aug-2026"); never sort lexically; IRR = value-weighted holdings irr → rSI fallback; parse "260.10 *" leniently.
 - [Shared chevron table](chevron-table.md) — all section pages use ChevronHoldingsTable; per-currency totals; fixed-income purchasePrice total-vs-unit heuristic.
-- [Live quote overlay](live-quote-overlay.md) — match native currency, use verified persisted daily FX exactly once for INR reporting, and retain explicit statement/unavailable fallback.
+- [Forex scope and live quotes](live-quote-overlay.md) — forex requests mean a narrow native value × dated rate conversion; no app-wide investigations or hypothetical scenarios unless explicitly requested.
 - [Quote cache propagation](live-quote-cache-propagation.md) — autoscale instances can briefly serve an older persisted cache; Indian ISIN mappings should not depend only on company-name aliases.
 - [MF live NAV overlay](mf-live-nav-overlay.md) — mf-consolidated reprices holdings units×AMFI NAV at read time; totals = snapshot base + live delta; other MF consumers still use stored values.
 - [PMS re-import history](pms-reimport-history.md) — each statement creates a new row; group by name+entityId+currency and union snapshots (createdAt tie-break).
