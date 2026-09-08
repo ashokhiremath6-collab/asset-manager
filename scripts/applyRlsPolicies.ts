@@ -537,6 +537,46 @@ async function apply() {
     await client.query(`ALTER TABLE mf_reconciliation_documents FORCE ROW LEVEL SECURITY`);
     console.log("[rls] mf_reconciliation_documents: SELECT+INSERT policies applied, RLS enabled and forced");
 
+    // CAS statement vault uploads and filing overlays are tenant-private.
+    // Reconciliation PDF bytes continue to use their immutable source table;
+    // cas_statement_filings holds only mutable entity/date filing metadata.
+    for (const table of ["cas_statement_documents", "cas_statement_filings"]) {
+      for (const operation of ["select", "insert", "update", "delete"]) {
+        await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);
+      }
+      await client.query(`CREATE POLICY ${table}_select_policy ON ${table} FOR SELECT USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_insert_policy ON ${table} FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_update_policy ON ${table} FOR UPDATE USING (tenant_id = current_app_tenant_id()) WITH CHECK (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_delete_policy ON ${table} FOR DELETE USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+    }
+    await client.query(`
+      CREATE OR REPLACE FUNCTION enforce_cas_statement_filing_consistency()
+      RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+      BEGIN
+        IF NEW.entity_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM entities WHERE id = NEW.entity_id AND tenant_id = NEW.tenant_id
+        ) THEN
+          RAISE EXCEPTION 'CAS statement filing entity and tenant do not match' USING ERRCODE = '23514';
+        END IF;
+        IF TG_TABLE_NAME = 'cas_statement_filings' THEN
+          IF NOT EXISTS (
+            SELECT 1 FROM mf_reconciliation_runs
+            WHERE id = NEW.reconciliation_run_id AND tenant_id = NEW.tenant_id
+          ) THEN
+            RAISE EXCEPTION 'CAS statement filing run and tenant do not match' USING ERRCODE = '23514';
+          END IF;
+        END IF;
+        RETURN NEW;
+      END $$;
+    `);
+    for (const table of ["cas_statement_documents", "cas_statement_filings"]) {
+      await client.query(`DROP TRIGGER IF EXISTS ${table}_consistency ON ${table}`);
+      await client.query(`CREATE TRIGGER ${table}_consistency BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW EXECUTE FUNCTION enforce_cas_statement_filing_consistency()`);
+    }
+    console.log("[rls] CAS statement vault documents and filing overlays: tenant policies applied, RLS enabled and forced");
+
     // ── mf_reconciliation_items (SELECT + INSERT + UPDATE; no DELETE — retained records) ──
     await client.query(`DROP POLICY IF EXISTS mf_reconciliation_items_select_policy ON mf_reconciliation_items`);
     await client.query(`DROP POLICY IF EXISTS mf_reconciliation_items_insert_policy ON mf_reconciliation_items`);

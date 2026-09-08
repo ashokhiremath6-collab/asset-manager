@@ -18,6 +18,8 @@ import { useToast } from "@/hooks/use-toast";
 import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet, FileText, Download, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { CasStatementVault } from "@/components/CasStatementVault";
+import { CasImport } from "@/pages/CasImport";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { assetDateToIso, formatAssetDate, formatAssetTimestamp } from "@shared/asset-date";
 import { formatCurrency } from "@/lib/utils";
@@ -193,6 +195,7 @@ export default function MutualFunds() {
   // ── List view state (mirrors the LRS page) ─────────────────────────
   const [localScope, setLocalScope] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"list" | "cards">("list");
+  const [casImportOpen, setCasImportOpen] = useState(false);
 
   const { data: fg } = useQuery<{ groups: any[]; members: any[] }>({
     queryKey: ["/api/family-groups"],
@@ -481,7 +484,7 @@ export default function MutualFunds() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">Mutual Funds</h1>
+          <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">Mutual Funds</h1><div className="flex gap-2"><Button variant="outline" data-testid="button-open-cas-import" onClick={() => setCasImportOpen(open => !open)}>{casImportOpen ? "Close CAS import" : "CAS import"}</Button><CasStatementVault compact /></div></div>
           <p className="text-muted-foreground text-sm mt-1">Track and analyze your mutual fund investments</p>
         </div>
         <div className="flex gap-2">
@@ -635,6 +638,8 @@ export default function MutualFunds() {
           </Dialog>
         </div>
       </div>
+
+      {casImportOpen && <section className="rounded-xl border bg-muted/20" data-testid="mutual-funds-cas-import"><CasImport embedded /></section>}
 
       <ReconciliationWorkspace
         data={reconciliationData}

@@ -35,6 +35,11 @@ import {
   lrsAdvisors,
   lrsEntryMetadata,
   holdingCorrections,
+  casStatementDocuments,
+  casStatementFilings,
+  mfReconciliationDocuments,
+  mfReconciliationRuns,
+  mfReconciliationItems,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { LRS_INVESTMENT_TYPES } from "@shared/lrs-entry";
@@ -195,6 +200,13 @@ import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
 import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
 import { stfTradeIdentityLockKey } from "./stf-trade";
 import {
+  CAS_STATEMENT_MAX_BYTES,
+  casStatementDateToIso,
+  isSafePdf,
+  isStructurallyValidPdf,
+  safeCasFileName,
+} from "./cas-statement-vault";
+import {
   destinationUnits,
   normalizeFundTransactionAction,
   oppositeFundAction,
@@ -235,6 +247,19 @@ const receiveInsuranceDocument = (req: Request, res: Response, next: NextFunctio
   });
 };
 const receiveRealEstateDocument = receiveInsuranceDocument;
+const casStatementUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: CAS_STATEMENT_MAX_BYTES, files: 1 },
+});
+const receiveCasStatement = (req: Request, res: Response, next: NextFunction) => {
+  casStatementUpload.single("file")(req, res, (err: any) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
+      return res.status(413).json({ message: `CAS statement must not exceed ${CAS_STATEMENT_MAX_BYTES} bytes` });
+    }
+    return res.status(400).json({ message: err.message || "Invalid CAS statement upload" });
+  });
+};
 
 type ContractNoteParseSession = {
   tenantId: string;
@@ -4381,6 +4406,7 @@ export async function registerRoutes(
       await db.transaction(async (tx) => {
         // Cross-instance safety: serialize merges per tenant with an advisory lock.
         await tx.execute(_sql`SELECT pg_advisory_xact_lock(hashtext(${"entity-merge:" + tenantId}))`);
+        await tx.execute(_sql`SELECT set_config('app.active_tenant_id', ${tenantId}, true)`);
 
         const rows = await tx.select().from(schema.entities)
           .where(_or(_eq(schema.entities.tenantId, tenantId), _isNull(schema.entities.tenantId)));
@@ -4396,6 +4422,7 @@ export async function registerRoutes(
           schema.entityAliases, schema.portfolios, schema.equityHoldings,
           schema.privateInvestments, schema.privateEquityFunds, schema.debtFunds,
           schema.insurancePolicies, schema.realEstateProperties, schema.fixedIncomeHoldings,
+          schema.casStatementDocuments, schema.casStatementFilings,
         ] as const;
 
         for (const [, g] of Array.from(groups)) {
@@ -18649,6 +18676,270 @@ Respond with ONLY valid JSON:
   });
 
   // ─── CAS Import ────────────────────────────────────
+  // Statement vault combines direct archives with immutable MF reconciliation
+  // evidence. Reconciliation PDFs are never copied: filing is a separate
+  // tenant-private overlay keyed by the durable run.
+  app.get("/api/cas/statements", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const statements = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+      const [archives, reconciliationDocuments, reconciliationAssignments] = await Promise.all([
+        tx.select({
+          id: casStatementDocuments.id,
+          entityId: casStatementDocuments.entityId,
+          entityName: entities.name,
+          statementDate: casStatementDocuments.statementDate,
+          fileName: casStatementDocuments.fileName,
+          fileSize: casStatementDocuments.fileSize,
+          fileSha256: casStatementDocuments.fileSha256,
+          createdAt: casStatementDocuments.createdAt,
+          source: casStatementDocuments.source,
+        }).from(casStatementDocuments)
+          .leftJoin(entities, eq(entities.id, casStatementDocuments.entityId))
+          .where(eq(casStatementDocuments.tenantId, tenantId)),
+        tx.select({
+          runId: mfReconciliationRuns.id,
+          filingId: casStatementFilings.id,
+          entityId: casStatementFilings.entityId,
+          entityName: entities.name,
+          filingDate: casStatementFilings.statementDate,
+          runDate: mfReconciliationRuns.sourceAsOfDate,
+          sourceFileName: mfReconciliationRuns.sourceFileName,
+          sourceFileHash: mfReconciliationRuns.sourceFileHash,
+          fileName: mfReconciliationDocuments.fileName,
+          fileSize: mfReconciliationDocuments.fileSize,
+          fileHash: mfReconciliationDocuments.fileHash,
+          documentCreatedAt: mfReconciliationDocuments.createdAt,
+          runCreatedAt: mfReconciliationRuns.createdAt,
+        }).from(mfReconciliationRuns)
+          .leftJoin(mfReconciliationDocuments, and(
+            eq(mfReconciliationDocuments.runId, mfReconciliationRuns.id),
+            eq(mfReconciliationDocuments.tenantId, tenantId),
+          ))
+          .leftJoin(casStatementFilings, and(
+            eq(casStatementFilings.reconciliationRunId, mfReconciliationRuns.id),
+            eq(casStatementFilings.tenantId, tenantId),
+          ))
+          .leftJoin(entities, eq(entities.id, casStatementFilings.entityId))
+          .where(eq(mfReconciliationRuns.tenantId, tenantId)),
+        tx.select({
+          runId: mfReconciliationItems.runId,
+          entityId: mfReconciliationItems.assignedEntityId,
+          entityName: entities.name,
+        }).from(mfReconciliationItems)
+          .leftJoin(entities, eq(entities.id, mfReconciliationItems.assignedEntityId))
+          .where(eq(mfReconciliationItems.tenantId, tenantId)),
+      ]);
+      const assignedByRun = new Map<string, Map<string, string | null>>();
+      for (const assignment of reconciliationAssignments) {
+        if (!assignment.entityId) continue;
+        const runAssignments = assignedByRun.get(assignment.runId) || new Map<string, string | null>();
+        runAssignments.set(assignment.entityId, assignment.entityName);
+        assignedByRun.set(assignment.runId, runAssignments);
+      }
+      const reconciliationHashes = new Set(reconciliationDocuments
+        .map(row => row.fileHash || row.sourceFileHash)
+        .filter((hash): hash is string => !!hash));
+      return [
+        // If a source later became immutable reconciliation evidence, expose
+        // one virtual record (the run) rather than two copies of the statement.
+        ...archives.filter(row => !reconciliationHashes.has(row.fileSha256))
+          .map(({ fileSha256: _hash, ...row }) => ({ ...row, source: row.source, hasFile: true })),
+        ...reconciliationDocuments.map(row => {
+          const inferred = assignedByRun.get(row.runId);
+          const matchingArchive = archives.find(archive =>
+            archive.fileSha256 === (row.fileHash || row.sourceFileHash));
+          const uniqueAssignment = !row.filingId && !matchingArchive && inferred?.size === 1
+            ? Array.from(inferred.entries())[0] : null;
+          return {
+            id: `mf:${row.runId}`,
+            entityId: row.filingId ? row.entityId : matchingArchive?.entityId || uniqueAssignment?.[0] || null,
+            entityName: row.filingId ? row.entityName : matchingArchive?.entityName || uniqueAssignment?.[1] || null,
+            statementDate: row.filingId
+              ? row.filingDate
+              : matchingArchive?.statementDate || casStatementDateToIso(row.runDate),
+            fileName: row.fileName || matchingArchive?.fileName || row.sourceFileName || "Original PDF unavailable",
+            fileSize: row.fileSize || matchingArchive?.fileSize || 0,
+            createdAt: row.documentCreatedAt || row.runCreatedAt,
+            source: "MF_RECONCILIATION",
+            hasFile: !!row.fileName || !!matchingArchive,
+          };
+        }),
+      ].sort((a, b) =>
+        String(b.statementDate || "").localeCompare(String(a.statementDate || ""))
+        || Number(new Date(b.createdAt).getTime()) - Number(new Date(a.createdAt).getTime()));
+    });
+    res.json({ statements });
+  });
+
+  app.post("/api/cas/statements", receiveCasStatement, async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const file = req.file;
+      const statementDate = casStatementDateToIso(req.body?.statementDate);
+      const entityId = typeof req.body?.entityId === "string" && req.body.entityId.trim()
+        ? req.body.entityId.trim() : null;
+      if (!file) return res.status(400).json({ message: "No CAS statement PDF uploaded" });
+      if (!await isStructurallyValidPdf(file.buffer)) return res.status(400).json({ message: "CAS statement must be a complete, valid PDF within the allowed size" });
+      let legacyDecryptedHash: string | null = null;
+      try {
+        const parsedCopy = await unlockPdfIfNeeded(
+          Buffer.from(file.buffer),
+          tenantId,
+          typeof req.body?.password === "string" ? req.body.password : undefined,
+        );
+        const parsedHash = computeFileHash(parsedCopy);
+        if (parsedHash !== computeFileHash(file.buffer)) legacyDecryptedHash = parsedHash;
+      } catch {
+        // Archiving original evidence does not require a password. A failed
+        // compatibility decrypt merely means no legacy decrypted-hash linkage.
+      }
+      const created = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        if (!statementDate) throw new LedgerCorrectionError(400, "statementDate must be a valid YYYY-MM-DD date");
+        if (entityId && !await tenantEntity(entityId, tenantId, tx)) {
+          throw new LedgerCorrectionError(404, "Entity not found in the active workspace");
+        }
+        const fileSha256 = computeFileHash(file.buffer);
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`cas-source:${tenantId}:${fileSha256}`}))`);
+        const [existingArchive] = await tx.select({ id: casStatementDocuments.id })
+          .from(casStatementDocuments).where(and(
+            eq(casStatementDocuments.tenantId, tenantId),
+            eq(casStatementDocuments.fileSha256, fileSha256),
+          )).limit(1);
+        if (existingArchive) throw new LedgerCorrectionError(409, "This CAS statement is already archived in this workspace");
+        // A legacy reconciliation run can lack bytes even though it retained an
+        // exact source hash. Restore only on that cryptographic identity; never
+        // infer a source PDF from snapshots, filenames, dates, or holdings.
+        const [legacyRun] = await tx.select({
+          id: mfReconciliationRuns.id,
+          documentId: mfReconciliationDocuments.id,
+        }).from(mfReconciliationRuns)
+          .leftJoin(mfReconciliationDocuments, and(
+            eq(mfReconciliationDocuments.runId, mfReconciliationRuns.id),
+            eq(mfReconciliationDocuments.tenantId, tenantId),
+          ))
+          .where(and(
+            eq(mfReconciliationRuns.tenantId, tenantId),
+            or(
+              eq(mfReconciliationRuns.sourceFileHash, fileSha256),
+              ...(legacyDecryptedHash
+                ? [eq(mfReconciliationRuns.sourceFileHash, legacyDecryptedHash)]
+                : []),
+            ),
+          )).limit(1);
+        if (legacyRun) {
+          if (legacyRun.documentId) throw new LedgerCorrectionError(409, "This reconciliation source PDF is already archived");
+          await tx.insert(mfReconciliationDocuments).values({
+            runId: legacyRun.id, tenantId,
+            fileName: safeCasFileName(file.originalname),
+            mimeType: "application/pdf", fileSize: file.buffer.length,
+            fileHash: fileSha256, fileData: file.buffer,
+          });
+          await tx.insert(casStatementFilings).values({
+            tenantId, reconciliationRunId: legacyRun.id, entityId, statementDate,
+          }).onConflictDoUpdate({
+            target: [casStatementFilings.tenantId, casStatementFilings.reconciliationRunId],
+            set: { entityId, statementDate, updatedAt: new Date() },
+          });
+          return {
+            id: `mf:${legacyRun.id}`, entityId, statementDate,
+            fileName: safeCasFileName(file.originalname), fileSize: file.buffer.length,
+            createdAt: new Date(), source: "MF_RECONCILIATION",
+          };
+        }
+        const [document] = await tx.insert(casStatementDocuments).values({
+          tenantId, entityId, uploadedByUserId: getUserId(req), statementDate,
+          fileName: safeCasFileName(file.originalname), mimeType: "application/pdf",
+          fileSize: file.buffer.length, fileSha256,
+          fileData: file.buffer, source: "ARCHIVE_UPLOAD", importStatus: "ARCHIVED_ONLY",
+        }).onConflictDoNothing().returning({
+          id: casStatementDocuments.id, entityId: casStatementDocuments.entityId,
+          statementDate: casStatementDocuments.statementDate, fileName: casStatementDocuments.fileName,
+          fileSize: casStatementDocuments.fileSize, createdAt: casStatementDocuments.createdAt,
+          source: casStatementDocuments.source,
+        });
+        if (!document) throw new LedgerCorrectionError(409, "This CAS statement is already archived in this workspace");
+        return document;
+      });
+      res.status(201).json({ ...created, hasFile: true });
+    } catch (err: any) {
+      res.status(err?.status || 500).json({ message: err.message || "Could not archive CAS statement" });
+    }
+  });
+
+  app.patch("/api/cas/statements/:id", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const rawId = param(req, "id");
+      const statementDate = casStatementDateToIso(req.body?.statementDate);
+      const entityId = req.body?.entityId === null ? null
+        : typeof req.body?.entityId === "string" && req.body.entityId.trim() ? req.body.entityId.trim() : undefined;
+      if (!statementDate || entityId === undefined) return res.status(400).json({ message: "entityId (or null) and a valid statementDate are required" });
+      const updated = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        if (entityId && !await tenantEntity(entityId, tenantId, tx)) throw new LedgerCorrectionError(404, "Entity not found in the active workspace");
+        if (rawId.startsWith("mf:")) {
+          const runId = rawId.slice(3);
+          const [run] = await tx.select({ id: mfReconciliationRuns.id }).from(mfReconciliationRuns)
+            .where(and(eq(mfReconciliationRuns.id, runId), eq(mfReconciliationRuns.tenantId, tenantId))).limit(1);
+          if (!run) return null;
+          await tx.insert(casStatementFilings).values({ tenantId, reconciliationRunId: runId, entityId, statementDate })
+            .onConflictDoUpdate({ target: [casStatementFilings.tenantId, casStatementFilings.reconciliationRunId], set: { entityId, statementDate, updatedAt: new Date() } });
+          return { id: rawId, entityId, statementDate };
+        }
+        const [document] = await tx.update(casStatementDocuments).set({ entityId, statementDate })
+          .where(and(eq(casStatementDocuments.id, rawId), eq(casStatementDocuments.tenantId, tenantId)))
+          .returning({ id: casStatementDocuments.id, entityId: casStatementDocuments.entityId, statementDate: casStatementDocuments.statementDate });
+        return document || null;
+      });
+      if (!updated) return res.status(404).json({ message: "Statement not found" });
+      res.json(updated);
+    } catch (err: any) {
+      res.status(err?.status || 500).json({ message: err.message || "Could not file CAS statement" });
+    }
+  });
+
+  app.get("/api/cas/statements/:id/file", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const rawId = param(req, "id");
+    const document = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+      if (rawId.startsWith("mf:")) {
+        const [row] = await tx.select({
+          fileName: mfReconciliationDocuments.fileName, mimeType: mfReconciliationDocuments.mimeType,
+          fileSize: mfReconciliationDocuments.fileSize, fileData: mfReconciliationDocuments.fileData,
+          sourceFileHash: mfReconciliationRuns.sourceFileHash,
+          sourceFileName: mfReconciliationRuns.sourceFileName,
+        }).from(mfReconciliationRuns)
+          .leftJoin(mfReconciliationDocuments, and(
+            eq(mfReconciliationDocuments.runId, mfReconciliationRuns.id),
+            eq(mfReconciliationDocuments.tenantId, tenantId),
+          ))
+          .where(and(eq(mfReconciliationRuns.id, rawId.slice(3)), eq(mfReconciliationRuns.tenantId, tenantId))).limit(1);
+        if (!row) return undefined;
+        if (row.fileData) return {
+          ...row,
+          fileName: row.fileName || row.sourceFileName || "mf-cas-statement.pdf",
+        };
+        const [archive] = await tx.select().from(casStatementDocuments).where(and(
+          eq(casStatementDocuments.tenantId, tenantId),
+          eq(casStatementDocuments.fileSha256, row.sourceFileHash),
+        )).limit(1);
+        return archive;
+      }
+      const [row] = await tx.select().from(casStatementDocuments).where(and(
+        eq(casStatementDocuments.id, rawId), eq(casStatementDocuments.tenantId, tenantId),
+      )).limit(1);
+      return row;
+    });
+    if (!document) return res.status(404).json({ message: "Statement not found" });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Length", String(document.fileSize));
+    res.setHeader("Content-Disposition", `${req.query.download === "1" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(document.fileName)}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(document.fileData);
+  });
+
   app.delete("/api/cas/imports", async (req: Request, res: Response) => {
     try {
       const userId = getUserId(req);
@@ -18711,8 +19002,12 @@ Respond with ONLY valid JSON:
         res.status(400).json({ message: "No file uploaded" });
         return;
       }
-      if (!file.buffer.subarray(0, 1024).includes(Buffer.from("%PDF-"))) {
-        res.status(400).json({ message: "MF Central source must be a valid PDF file" });
+      // Retain and fingerprint the uploaded evidence before unlockPdfIfNeeded
+      // replaces req.file.buffer with a decryptable parsing copy.
+      const originalPdf = Buffer.from(file.buffer);
+      const originalPdfHash = computeFileHash(originalPdf);
+      if (!await isStructurallyValidPdf(originalPdf)) {
+        res.status(400).json({ message: "MF Central source must be a complete, valid PDF within the allowed size" });
         return;
       }
 
@@ -18744,10 +19039,11 @@ Respond with ONLY valid JSON:
           tenantId,
           userId,
           result,
-          fileHash,
+          originalPdfHash,
           file.originalname || "mf-central-cas.pdf",
           "application/pdf",
-          file.buffer,
+          originalPdf,
+          fileHash,
         );
         entityMatch = await computeEntityMatchForCas(result, tenantId);
       } catch (e: any) {
@@ -18779,7 +19075,25 @@ Respond with ONLY valid JSON:
         importInsurance,
         importFixedIncome,
         reconciliationSessionId,
+        entityId: requestedEntityId,
       } = req.body;
+      const entityId = typeof requestedEntityId === "string" && requestedEntityId.trim()
+        ? requestedEntityId.trim() : null;
+      const casImportSession = typeof reconciliationSessionId === "string"
+        ? getCasSession(reconciliationSessionId) : null;
+      if (!casImportSession) {
+        res.status(400).json({ message: "A valid CAS parse session is required before importing holdings" });
+        return;
+      }
+      if (typeof reconciliationSessionId === "string" &&
+        (!casImportSession || casImportSession.tenantId !== tenantId || casImportSession.userId !== userId)) {
+        res.status(400).json({ message: "The CAS import preview is missing, expired, or belongs to another workspace" });
+        return;
+      }
+      if (entityId && !await withTenantDbContext(userId, tenantId, tx => tenantEntity(entityId, tenantId, tx))) {
+        res.status(404).json({ message: "Entity not found in the active workspace" });
+        return;
+      }
 
       const hasDpAccounts = dpAccounts && Array.isArray(dpAccounts) && dpAccounts.length > 0;
       const hasMfImport = importMutualFunds && Array.isArray(importMutualFunds) && importMutualFunds.length > 0;
@@ -18791,14 +19105,22 @@ Respond with ONLY valid JSON:
         res.status(400).json({ message: "No accounts, mutual funds, fixed income, or insurance selected for import" });
         return;
       }
+      const requestedImportStatementDate = casStatementDateToIso(asOfDate)
+        || casStatementDateToIso(casImportSession?.result.statementDate);
+      if (typeof asOfDate === "string" && asOfDate.trim() && !casStatementDateToIso(asOfDate)) {
+        res.status(400).json({ message: "asOfDate must be a valid statement date" });
+        return;
+      }
+      if (casImportSession && !requestedImportStatementDate) {
+        res.status(400).json({ message: "The parsed CAS statement has no valid statement date and cannot be archived safely" });
+        return;
+      }
 
       const validClassifications = ["DIRECT", "PMS", "AIF", "UNKNOWN"];
       let custodyEvidenceHash: string | null = null;
       let dpAccountsForImport: any[] = [];
       if (hasDpAccounts) {
-        const session = typeof reconciliationSessionId === "string"
-          ? getCasSession(reconciliationSessionId)
-          : null;
+        const session = casImportSession;
         if (!session || session.tenantId !== tenantId || session.userId !== userId) {
           res.status(400).json({
             message: "The custody import preview is missing, expired, or belongs to another workspace",
@@ -18837,6 +19159,54 @@ Respond with ONLY valid JSON:
       }
       console.log(`[cas-import] Starting import: ${dpAccountsForImport.length} DP accounts, ${(importMutualFunds || []).length} MFs, ${(importFixedIncome || []).length} FI, ${(importInsurance || []).length} insurance, asOfDate=${asOfDate}`);
       const results: any[] = [];
+
+      // Evidence is written before mutable holdings work. A failed import thus
+      // leaves an honest ARCHIVED_ONLY source document rather than silently
+      // discarding the PDF. The success path below upgrades it to IMPORTED.
+      if (casImportSession && requestedImportStatementDate) {
+        await withTenantDbContext(userId, tenantId, async tx => {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`cas-source:${tenantId}:${casImportSession.fileHash}`}))`);
+          const [matchingRun] = await tx.select({
+            id: mfReconciliationRuns.id,
+            documentId: mfReconciliationDocuments.id,
+          }).from(mfReconciliationRuns)
+            .leftJoin(mfReconciliationDocuments, and(
+              eq(mfReconciliationDocuments.runId, mfReconciliationRuns.id),
+              eq(mfReconciliationDocuments.tenantId, tenantId),
+            ))
+            .where(and(
+              eq(mfReconciliationRuns.tenantId, tenantId),
+              or(
+                eq(mfReconciliationRuns.sourceFileHash, casImportSession.fileHash),
+                ...(casImportSession.legacyParsedFileHash
+                  ? [eq(mfReconciliationRuns.sourceFileHash, casImportSession.legacyParsedFileHash)]
+                  : []),
+              ),
+            )).limit(1);
+          const [existingArchive] = await tx.select({ id: casStatementDocuments.id })
+            .from(casStatementDocuments).where(and(
+              eq(casStatementDocuments.tenantId, tenantId),
+              eq(casStatementDocuments.fileSha256, casImportSession.fileHash),
+            )).limit(1);
+          if (matchingRun) {
+            if (!matchingRun.documentId && !existingArchive) await tx.insert(mfReconciliationDocuments).values({
+              runId: matchingRun.id, tenantId, fileName: safeCasFileName(casImportSession.fileName),
+              mimeType: "application/pdf", fileSize: casImportSession.fileData.length,
+              fileHash: casImportSession.fileHash, fileData: casImportSession.fileData,
+            }).onConflictDoNothing();
+            await tx.insert(casStatementFilings).values({
+              tenantId, reconciliationRunId: matchingRun.id, entityId, statementDate: requestedImportStatementDate,
+            }).onConflictDoNothing();
+            return;
+          }
+          await tx.insert(casStatementDocuments).values({
+            tenantId, entityId, uploadedByUserId: userId, statementDate: requestedImportStatementDate,
+            fileName: safeCasFileName(casImportSession.fileName), mimeType: "application/pdf",
+            fileSize: casImportSession.fileData.length, fileSha256: casImportSession.fileHash,
+            fileData: casImportSession.fileData, source: "CAS_IMPORT", importStatus: "ARCHIVED_ONLY",
+          }).onConflictDoNothing();
+        });
+      }
 
       for (const dp of dpAccountsForImport) {
         if (!dp.holdings || !Array.isArray(dp.holdings) || dp.holdings.length === 0) continue;
@@ -18932,7 +19302,7 @@ Respond with ONLY valid JSON:
             : emptyPriorCarry();
 
           const snapshot = await storage.createSnapshot({
-            asOfDate: asOfDate || new Date().toISOString().split("T")[0],
+            asOfDate: requestedImportStatementDate!,
             sourceName: `CAS Import - ${dp.dpName}`,
             totalValue: dp.totalValue || dp.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0),
             portfolioId: portfolio.id,
@@ -19032,7 +19402,7 @@ Respond with ONLY valid JSON:
           const mfPrevDateMap = await buildPriorPurchaseDateMap(mfPortfolio.id);
 
           const mfSnapshot = await storage.createSnapshot({
-            asOfDate: asOfDate || new Date().toISOString().split("T")[0],
+            asOfDate: requestedImportStatementDate!,
             sourceName: "CAS Import - Equity MF",
             totalValue: equityMfs.reduce((s: number, mf: any) => s + (mf.currentValue || 0), 0),
             portfolioId: mfPortfolio.id,
@@ -19240,6 +19610,21 @@ Respond with ONLY valid JSON:
 
       // Run garbled-name fix immediately after import so AI features see clean names
       import("./seed-entities").then(m => m.fixGarbledEquityHoldingNames()).catch(() => {});
+
+      // Legacy CAS imports predate durable source storage. If this import came
+      // from the current server-owned parse session, retain its exact cached
+      // PDF after all holdings work succeeds. This does not alter the legacy
+      // holding entity assignment (which remains intentionally unchanged).
+      if (casImportSession && requestedImportStatementDate) {
+        await withTenantDbContext(userId, tenantId, async tx => {
+          await tx.update(casStatementDocuments)
+            .set({ importStatus: "IMPORTED" })
+            .where(and(
+              eq(casStatementDocuments.tenantId, tenantId),
+              eq(casStatementDocuments.fileSha256, casImportSession.fileHash),
+            ));
+        });
+      }
 
       console.log(`[cas-import] Success: ${results.length} categories imported`, results.map(r => `${r.portfolioName}: ${r.holdingsCount} holdings`).join(", "));
       res.json({ imported: results, totalAccounts: results.length });

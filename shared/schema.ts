@@ -14,6 +14,7 @@ import {
   index,
   check,
   customType,
+  date,
 } from "drizzle-orm/pg-core";
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -2398,6 +2399,54 @@ export const mfReconciliationDocuments = pgTable("mf_reconciliation_documents", 
 export const insertMfReconciliationDocumentSchema = createInsertSchema(mfReconciliationDocuments).omit({ id: true, createdAt: true });
 export type MfReconciliationDocument = typeof mfReconciliationDocuments.$inferSelect;
 export type InsertMfReconciliationDocument = z.infer<typeof insertMfReconciliationDocumentSchema>;
+
+// Tenant-private MF CAS statement vault. This is intentionally independent of
+// holdings and reconciliation runs so clearing/replacing holdings never removes
+// source statements. entityId is nullable for legacy/automatic imports whose
+// owner was not explicitly selected.
+export const casStatementDocuments = pgTable("cas_statement_documents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").references(() => entities.id, { onDelete: "set null" }),
+  uploadedByUserId: varchar("uploaded_by_user_id").notNull().references(() => users.id),
+  statementDate: date("statement_date").notNull(),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileSize: integer("file_size").notNull(),
+  fileSha256: text("file_sha256").notNull(),
+  fileData: bytea("file_data").notNull(),
+  source: text("source").notNull(), // ARCHIVE_UPLOAD | CAS_IMPORT
+  importStatus: text("import_status").notNull(), // ARCHIVED_ONLY | IMPORTED
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_cas_statement_documents_tenant_hash").on(t.tenantId, t.fileSha256),
+  index("idx_cas_statement_documents_tenant_entity_date").on(t.tenantId, t.entityId, t.statementDate),
+  check("cas_statement_documents_source_check", sql`${t.source} in ('ARCHIVE_UPLOAD', 'CAS_IMPORT')`),
+  check("cas_statement_documents_status_check", sql`${t.importStatus} in ('ARCHIVED_ONLY', 'IMPORTED')`),
+]);
+
+export const insertCasStatementDocumentSchema = createInsertSchema(casStatementDocuments).omit({ id: true, createdAt: true });
+export type CasStatementDocument = typeof casStatementDocuments.$inferSelect;
+export type InsertCasStatementDocument = z.infer<typeof insertCasStatementDocumentSchema>;
+
+// Filing metadata for immutable MF reconciliation PDFs. Bytes remain solely in
+// mf_reconciliation_documents; this overlay makes historical evidence appear in
+// the statement vault without copying sensitive source PDFs.
+export const casStatementFilings = pgTable("cas_statement_filings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  reconciliationRunId: varchar("reconciliation_run_id").notNull()
+    .references(() => mfReconciliationRuns.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").references(() => entities.id, { onDelete: "set null" }),
+  statementDate: date("statement_date"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_cas_statement_filings_tenant_run").on(t.tenantId, t.reconciliationRunId),
+  index("idx_cas_statement_filings_tenant_entity_date").on(t.tenantId, t.entityId, t.statementDate),
+]);
+
+export type CasStatementFiling = typeof casStatementFilings.$inferSelect;
 
 // One item per source MF row. Folio rows are reviewer-resolvable; demat rows
 // are read-only custody verification evidence.

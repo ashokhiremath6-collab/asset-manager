@@ -20,12 +20,13 @@
 
 import type { Express, NextFunction, Request, Response } from "express";
 import crypto from "crypto";
-import { desc, eq, and, inArray, sql } from "drizzle-orm";
+import { desc, eq, and, inArray, or, sql } from "drizzle-orm";
 import {
   mfReconciliationRuns,
   mfReconciliationDocuments,
   mfReconciliationItems,
   mfReconciliationEvents,
+  casStatementDocuments,
   entities,
   portfolios,
   snapshots,
@@ -94,6 +95,9 @@ interface CasSession {
   fileName: string;
   mimeType: string;
   fileData: Buffer;
+  // Compatibility fingerprint of the decrypted parse copy for runs created
+  // before source PDFs were retained in their original uploaded form.
+  legacyParsedFileHash?: string;
   expiresAt: number;
 }
 
@@ -115,6 +119,7 @@ export function cacheCasSession(
   fileName: string,
   mimeType: string,
   fileData: Buffer,
+  legacyParsedFileHash?: string,
 ): string {
   evictExpiredCasSessions();
   for (const [id, s] of Array.from(casSessionCache.entries())) {
@@ -129,6 +134,7 @@ export function cacheCasSession(
     fileName,
     mimeType,
     fileData,
+    legacyParsedFileHash,
     expiresAt: Date.now() + CAS_SESSION_TTL_MS,
   });
   return id;
@@ -834,12 +840,18 @@ export function registerMfReconciliationRoutes(
 
       try {
         ({ run, items } = await withTenantDbContext(userId, tenantId, async (tx) => {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`cas-source:${tenantId}:${fileHash}`}))`);
           // Duplicate file check inside tx (RLS-context read)
           const [existing] = await tx.select({ id: mfReconciliationRuns.id })
             .from(mfReconciliationRuns)
             .where(and(
               eq(mfReconciliationRuns.tenantId, tenantId),
-              eq(mfReconciliationRuns.sourceFileHash, fileHash),
+              or(
+                eq(mfReconciliationRuns.sourceFileHash, fileHash),
+                ...(session.legacyParsedFileHash
+                  ? [eq(mfReconciliationRuns.sourceFileHash, session.legacyParsedFileHash)]
+                  : []),
+              ),
             ))
             .limit(1);
           if (existing) {
@@ -986,15 +998,22 @@ export function registerMfReconciliationRoutes(
             status: hasOpenException ? "PENDING" : "COMPLETE",
           } satisfies InsertMfReconciliationRun).returning();
 
-          await tx.insert(mfReconciliationDocuments).values({
-            runId: r.id,
-            tenantId,
-            fileName: session.fileName,
-            mimeType: session.mimeType,
-            fileSize: session.fileData.length,
-            fileHash,
-            fileData: session.fileData,
-          });
+          const [existingArchive] = await tx.select({ id: casStatementDocuments.id })
+            .from(casStatementDocuments).where(and(
+              eq(casStatementDocuments.tenantId, tenantId),
+              eq(casStatementDocuments.fileSha256, fileHash),
+            )).limit(1);
+          if (!existingArchive) {
+            await tx.insert(mfReconciliationDocuments).values({
+              runId: r.id,
+              tenantId,
+              fileName: session.fileName,
+              mimeType: session.mimeType,
+              fileSize: session.fileData.length,
+              fileHash,
+              fileData: session.fileData,
+            });
+          }
 
           const withRunId = itemInserts.map(it => ({ ...it, runId: r.id }));
           const its = withRunId.length > 0
@@ -1011,16 +1030,26 @@ export function registerMfReconciliationRoutes(
           let upgradedDematRows = 0;
           await withTenantDbContext(userId, tenantId, async tx => {
             await acquireReconciliationRunLock(tx, tenantId, err.existingRunId);
-            const inserted = await tx.insert(mfReconciliationDocuments).values({
-              runId: err.existingRunId,
-              tenantId,
-              fileName: session.fileName,
-              mimeType: session.mimeType,
-              fileSize: session.fileData.length,
-              fileHash,
-              fileData: session.fileData,
-            }).onConflictDoNothing().returning({ id: mfReconciliationDocuments.id });
-            sourceDocumentRestored = inserted.length > 0;
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`cas-source:${tenantId}:${fileHash}`}))`);
+            const [existingArchive] = await tx.select({ id: casStatementDocuments.id })
+              .from(casStatementDocuments).where(and(
+                eq(casStatementDocuments.tenantId, tenantId),
+                eq(casStatementDocuments.fileSha256, fileHash),
+              )).limit(1);
+            if (existingArchive) {
+              sourceDocumentRestored = true;
+            } else {
+              const inserted = await tx.insert(mfReconciliationDocuments).values({
+                runId: err.existingRunId,
+                tenantId,
+                fileName: session.fileName,
+                mimeType: session.mimeType,
+                fileSize: session.fileData.length,
+                fileHash,
+                fileData: session.fileData,
+              }).onConflictDoNothing().returning({ id: mfReconciliationDocuments.id });
+              sourceDocumentRestored = inserted.length > 0;
+            }
 
             const [existingRun] = await tx.select().from(mfReconciliationRuns).where(and(
               eq(mfReconciliationRuns.id, err.existingRunId),
@@ -1149,6 +1178,25 @@ export function registerMfReconciliationRoutes(
             inArray(mfReconciliationDocuments.runId, runs.map(r => r.id)),
             eq(mfReconciliationDocuments.tenantId, tenantId),
           ));
+          const retainedRunIds = new Set(sourceDocuments.map(document => document.runId));
+          const missingRuns = runs.filter(run => !retainedRunIds.has(run.id));
+          if (missingRuns.length) {
+            const archives = await tx.select({
+              fileHash: casStatementDocuments.fileSha256,
+              fileName: casStatementDocuments.fileName,
+              mimeType: casStatementDocuments.mimeType,
+              fileSize: casStatementDocuments.fileSize,
+              createdAt: casStatementDocuments.createdAt,
+            }).from(casStatementDocuments).where(and(
+              eq(casStatementDocuments.tenantId, tenantId),
+              inArray(casStatementDocuments.fileSha256, missingRuns.map(run => run.sourceFileHash)),
+            ));
+            const archiveByHash = new Map(archives.map(archive => [archive.fileHash, archive]));
+            for (const run of missingRuns) {
+              const archive = archiveByHash.get(run.sourceFileHash);
+              if (archive) sourceDocuments.push({ runId: run.id, ...archive });
+            }
+          }
         }
       });
 
@@ -1313,6 +1361,18 @@ export function registerMfReconciliationRoutes(
           eq(mfReconciliationDocuments.tenantId, tenantId),
         ));
         sourceDocument = document ?? null;
+        if (!sourceDocument) {
+          const [archive] = await tx.select({
+            fileName: casStatementDocuments.fileName,
+            mimeType: casStatementDocuments.mimeType,
+            fileSize: casStatementDocuments.fileSize,
+            createdAt: casStatementDocuments.createdAt,
+          }).from(casStatementDocuments).where(and(
+            eq(casStatementDocuments.tenantId, tenantId),
+            eq(casStatementDocuments.fileSha256, r.sourceFileHash),
+          )).limit(1);
+          sourceDocument = archive ? { runId, ...archive } : null;
+        }
       });
 
       if (!run) { res.status(404).json({ message: "Reconciliation run not found" }); return; }
@@ -1349,7 +1409,23 @@ export function registerMfReconciliationRoutes(
           eq(mfReconciliationDocuments.runId, runId),
           eq(mfReconciliationDocuments.tenantId, tenantId),
         ));
-        return row;
+        if (row) return row;
+        const [run] = await tx.select({ sourceFileHash: mfReconciliationRuns.sourceFileHash })
+          .from(mfReconciliationRuns).where(and(
+            eq(mfReconciliationRuns.id, runId),
+            eq(mfReconciliationRuns.tenantId, tenantId),
+          )).limit(1);
+        if (!run) return undefined;
+        const [archive] = await tx.select({
+          fileName: casStatementDocuments.fileName,
+          mimeType: casStatementDocuments.mimeType,
+          fileSize: casStatementDocuments.fileSize,
+          fileData: casStatementDocuments.fileData,
+        }).from(casStatementDocuments).where(and(
+          eq(casStatementDocuments.tenantId, tenantId),
+          eq(casStatementDocuments.fileSha256, run.sourceFileHash),
+        )).limit(1);
+        return archive;
       });
       if (!document) {
         res.status(404).json({ message: "The original PDF was not retained for this reconciliation run" });

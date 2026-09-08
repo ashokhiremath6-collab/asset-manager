@@ -69,6 +69,12 @@ The original MF Central PDF is immutable evidence and must commit atomically wit
 
 **How to apply:** Store the PDF behind forced tenant RLS with no update/delete path, return metadata in run history, and serve bytes only through an authenticated tenant-checked download using canonical PDF headers and private no-store caching.
 
+Capture original encrypted PDF bytes before unlocking, and base new source identity on those original bytes. Re-decrypting the same original is not a reliable way to reproduce a historical decrypted-file hash.
+
+**Why:** qpdf can change PDF trailer IDs during decryption, so repeated decryptions can produce different byte hashes. Historical imports sometimes hashed the transformed PDF rather than the uploaded original.
+
+**How to apply:** Parse a separate decrypted copy. Restore historical evidence only on a genuinely equal source hash; otherwise retain the new original independently and leave the historical missing-file state explicit. Never substitute filename, date, holder name, or a guessed normalized hash for proof.
+
 MF Central parser exceptions are part of source accounting, not disposable warnings: retain positive rows with uncertain AMFI identity for review, and block reconciliation only when scheme, units, or current value cannot be recovered.
 
 **Why:** Warning-only exclusions understate the statement total and can make an incomplete reconciliation appear complete; an empty ISIN can also falsely match another empty identity unless rejected before comparison.

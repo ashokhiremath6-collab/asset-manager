@@ -19,6 +19,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { ActionsMenu } from "@/components/ActionsMenu";
+import { CasStatementVault, canWrite } from "@/components/CasStatementVault";
 
 interface CasMutualFund {
   isin: string;
@@ -109,7 +110,7 @@ const fmtINR = (v: number) => {
   return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 };
 
-export default function CasImport() {
+export function CasImport({ embedded = false }: { embedded?: boolean }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [, setLocation] = useLocation();
@@ -122,8 +123,11 @@ export default function CasImport() {
   const [importedSummary, setImportedSummary] = useState<{ categories: {name: string; count: number; value: number}[]; totalAccounts: number } | null>(null);
   const [casResult, setCasResult] = useState<CasResult | null>(null);
   const [assignments, setAssignments] = useState<Record<number, string>>({});
+  const [statementEntityId, setStatementEntityId] = useState("");
   const [startingReconciliation, setStartingReconciliation] = useState(false);
   const { data: entities } = useQuery({ queryKey: ["entities"], queryFn: api.getEntities });
+  const { data: workspace } = useQuery<{ myRole?: string }>({ queryKey: ["/api/workspace/members"] });
+  const writable = canWrite(workspace?.myRole);
 
   const { data: portfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -163,6 +167,7 @@ export default function CasImport() {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("password", password);
+      if (statementEntityId) formData.append("entityId", statementEntityId);
 
       const parseResponse = await fetch("/api/cas/parse", {
         method: "POST",
@@ -189,7 +194,7 @@ export default function CasImport() {
        setParsing(false);
        setParseStep(null);
      }
-   }, [file, password, toast]);
+   }, [file, password, statementEntityId, toast]);
 
   const handleFullImport = useCallback(async () => {
     if (!casResult) return;
@@ -209,6 +214,7 @@ export default function CasImport() {
        const selectedAccounts = data.dpAccounts.map((dp, i) => ({ ...dp, ...configs[i] })).filter((dp) => dp.selected && dp.holdings.length > 0);
        const importBody = {
          reconciliationSessionId: data.reconciliationSessionId,
+         entityId: statementEntityId || undefined,
         dpAccounts: selectedAccounts.map((dp) => ({
           depository: dp.depository,
           dpName: dp.dpName,
@@ -253,6 +259,7 @@ export default function CasImport() {
       queryClient.invalidateQueries({ queryKey: ["/api/debt-funds"] });
       queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
       queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/cas/statements"] });
        await queryClient.fetchQuery({ queryKey: ["dashboard"], queryFn: () => api.getDashboard(), staleTime: 0 });
 
       const categories = (importResult.imported || []).map((imp: any) => ({
@@ -269,7 +276,7 @@ export default function CasImport() {
       setParsing(false);
       setParseStep(null);
     }
-  }, [casResult, toast, queryClient]);
+  }, [casResult, statementEntityId, toast, queryClient]);
 
   const handleStartReconciliation = useCallback(async () => {
     if (!casResult?.reconciliationSessionId) return;
@@ -284,6 +291,7 @@ export default function CasImport() {
         assignments: casResult.mutualFunds.folios.map((_: any, sourceIndex: number) => ({ sourceIndex, entityId: assignments[sourceIndex] || null })),
       });
       toast({ title: "Reconciliation started", description: "MF Central folios are now being compared to tracked holdings." });
+      queryClient.invalidateQueries({ queryKey: ["/api/cas/statements"] });
       setLocation(`/mutual-funds?run=${run.run?.id || ""}`);
     } catch (err: any) { toast({ title: "Could not start reconciliation", description: err.message, variant: "destructive" }); }
     finally { setStartingReconciliation(false); }
@@ -340,9 +348,9 @@ export default function CasImport() {
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-6" data-testid="cas-import-page">
-      <div className="flex items-start justify-between">
+      {!embedded && <div className="flex items-start justify-between">
         <div>
-           <h1 className="text-2xl font-bold" data-testid="text-page-title">MF Central / CAS Import</h1>
+           <h1 className="text-2xl font-bold" data-testid="text-page-title">MF Central / CAS Import</h1><CasStatementVault compact />
           <p className="text-sm text-muted-foreground mt-1">
              Parse a Consolidated Account Statement, review folio ownership, then reconcile against MF Central.
           </p>
@@ -361,7 +369,8 @@ export default function CasImport() {
             },
           ]}
         />
-      </div>
+      </div>}
+      {embedded && <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4"><div><h2 className="text-xl font-bold">CAS import & reconciliation</h2><p className="mt-1 text-sm text-muted-foreground">Parse a Consolidated Account Statement, review folio ownership, then reconcile against MF Central.</p></div><div className="flex gap-2"><CasStatementVault compact /><ActionsMenu triggerLabel="CAS import actions" triggerTestId="button-cas-actions" items={[{ label: "Clear all CAS imports in active workspace", onSelect: handleClearAll, destructive: true, disabled: clearing, icon: clearing ? <Loader2 className="h-4 w-4 animate-spin" /> : undefined, testId: "button-clear-cas" }]} /></div></div>}
 
       <Card>
         <CardHeader>
@@ -395,6 +404,11 @@ export default function CasImport() {
                 onChange={(e) => setPassword(e.target.value.toUpperCase())}
                 data-testid="input-cas-password"
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="cas-existing-entity">Existing entity (optional)</Label>
+              <Select value={statementEntityId || "unassigned"} onValueChange={value => setStatementEntityId(value === "unassigned" ? "" : value)}><SelectTrigger id="cas-existing-entity" data-testid="select-cas-existing-entity"><SelectValue placeholder="Use detected ownership" /></SelectTrigger><SelectContent><SelectItem value="unassigned">Use detected ownership</SelectItem>{(entities || []).map((entity: any) => <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>)}</SelectContent></Select>
+              <p className="text-xs text-muted-foreground">Used for the original statement filing; folio ownership remains reviewable below.</p>
             </div>
           </div>
           <div className="flex justify-end">
@@ -507,8 +521,8 @@ export default function CasImport() {
                </table>
              </div>
              <div className="flex flex-wrap justify-end gap-2">
-               <Button variant="outline" onClick={handleFullImport} disabled={parsing || blockingSourceExceptions.length > 0}>Import all CAS assets</Button>
-               <Button data-testid="button-start-mf-reconciliation" onClick={handleStartReconciliation} disabled={startingReconciliation || !casResult.reconciliationSessionId || blockingSourceExceptions.length > 0}>{startingReconciliation ? "Starting..." : blockingSourceExceptions.length > 0 ? "Resolve source rows first" : "Start reconciliation"}</Button>
+               <Button variant="outline" onClick={handleFullImport} disabled={!writable || parsing || blockingSourceExceptions.length > 0}>Import all CAS assets</Button>
+               <Button data-testid="button-start-mf-reconciliation" onClick={handleStartReconciliation} disabled={!writable || startingReconciliation || !casResult.reconciliationSessionId || blockingSourceExceptions.length > 0}>{startingReconciliation ? "Starting..." : blockingSourceExceptions.length > 0 ? "Resolve source rows first" : "Start reconciliation"}</Button>
              </div>
            </CardContent>
          </Card>
@@ -529,9 +543,9 @@ export default function CasImport() {
             ))}
           </div>
           <div className="flex gap-2 pt-1">
-            <Button variant="outline" size="sm" onClick={() => setLocation("/")} data-testid="button-go-dashboard">
+            <Button variant="outline" size="sm" onClick={() => embedded ? setImportedSummary(null) : setLocation("/")} data-testid="button-go-dashboard">
               <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
-              Go to Dashboard
+              {embedded ? "Back to Mutual Funds" : "Go to Dashboard"}
             </Button>
              <Button variant="outline" size="sm" onClick={() => { setImportedSummary(null); setCasResult(null); setFile(null); setPassword(""); }} data-testid="button-import-again">
               Import Another CAS
@@ -618,3 +632,5 @@ export default function CasImport() {
     </div>
   );
 }
+
+export default CasImport;

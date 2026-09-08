@@ -48,6 +48,7 @@ import FixedIncome from "@/pages/FixedIncome";
 import InsurancePolicies from "@/pages/InsurancePolicies";
 import RealEstate from "@/pages/RealEstate";
 import CasImport from "@/pages/CasImport";
+import StatementVault from "@/pages/StatementVault";
 import GroupsPage from "@/pages/GroupsPage";
 import SharingPage from "@/pages/SharingPage";
 import ForecastTool from "@/pages/ForecastTool";
@@ -86,6 +87,7 @@ function Router() {
         <Route path="/foreign-stocks/:id" component={ForeignStocksDetail} />
         <Route path="/mutual-funds" component={MutualFunds} />
         <Route path="/mutual-funds/consolidated" component={MFConsolidated} />
+        <Route path="/statement-vault" component={StatementVault} />
         <Route path="/mutual-funds/:id" component={MutualFundsDetail} />
         <Route path="/private-investments" component={PrivateInvestments} />
         <Route path="/private-equity" component={PrivateEquity} />
