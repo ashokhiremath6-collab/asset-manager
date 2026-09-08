@@ -5,6 +5,7 @@ import {
   varchar,
   integer,
   real,
+  doublePrecision,
   numeric,
   boolean,
   timestamp,
@@ -346,12 +347,15 @@ export const lrsRecordHistoryEvents = pgTable("lrs_record_history_events", {
   sourceTradeTransactionId: varchar("source_trade_transaction_id"),
   source: text("source").notNull(), // manual | imported
   version: integer("version").notNull(),
-  action: text("action").notNull(), // BUY | SELL
+  action: text("action").notNull(), // BUY | SELL | DIVIDEND
   tradeDate: text("trade_date").notNull(),
-  quantity: real("quantity").notNull(),
-  price: real("price").notNull(),
+  quantity: real("quantity"),
+  price: real("price"),
   fees: real("fees").notNull().default(0),
   amount: real("amount").notNull(),
+  grossAmount: doublePrecision("gross_amount"),
+  taxWithheld: doublePrecision("tax_withheld"),
+  netAmount: doublePrecision("net_amount"),
   currency: text("currency").notNull(),
   notes: text("notes"),
   isDeleted: boolean("is_deleted").notNull().default(false),
@@ -362,13 +366,25 @@ export const lrsRecordHistoryEvents = pgTable("lrs_record_history_events", {
   index("idx_lrs_record_history_holding").on(t.tenantId, t.holdingId),
   index("idx_lrs_record_history_source_trade").on(t.tenantId, t.sourceTradeTransactionId),
   check("lrs_record_history_source_check", sql`${t.source} in ('manual', 'imported')`),
-  check("lrs_record_history_action_check", sql`${t.action} in ('BUY', 'SELL')`),
+  check("lrs_record_history_action_check", sql`${t.action} in ('BUY', 'SELL', 'DIVIDEND')`),
   check("lrs_record_history_version_check", sql`${t.version} > 0`),
-  check("lrs_record_history_quantity_check", sql`${t.quantity} > 0`),
-  check("lrs_record_history_price_check", sql`${t.price} >= 0`),
+  check("lrs_record_history_quantity_check", sql`${t.action} = 'DIVIDEND' OR ${t.quantity} > 0`),
+  check("lrs_record_history_price_check", sql`${t.action} = 'DIVIDEND' OR ${t.price} >= 0`),
   check("lrs_record_history_fees_check", sql`${t.fees} >= 0`),
   check("lrs_record_history_sell_fees_check",
     sql`${t.action} <> 'SELL' or ${t.fees} <= ${t.quantity} * ${t.price}`),
+  check("lrs_record_history_dividend_fields_check", sql`
+    (${t.action} = 'DIVIDEND' AND ${t.quantity} IS NULL AND ${t.price} IS NULL
+      AND ${t.fees} = 0 AND ${t.grossAmount} > 0 AND ${t.taxWithheld} >= 0
+      AND ${t.taxWithheld} <= ${t.grossAmount}
+      AND abs(${t.netAmount} - (${t.grossAmount} - ${t.taxWithheld}))
+        <= 1e-6 * greatest(1.0, abs(${t.grossAmount}), abs(${t.taxWithheld}))
+      AND abs(${t.amount}::double precision - ${t.netAmount})
+        <= 1e-6 * greatest(1.0, abs(${t.netAmount})))
+    OR
+    (${t.action} <> 'DIVIDEND' AND ${t.quantity} IS NOT NULL AND ${t.price} IS NOT NULL
+      AND ${t.grossAmount} IS NULL AND ${t.taxWithheld} IS NULL AND ${t.netAmount} IS NULL)
+  `),
 ]);
 
 // ─── Companies ──────────────────────────────────────────

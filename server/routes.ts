@@ -183,7 +183,12 @@ import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
-import { registerLrsRecordHistoryRoutes } from "./lrs-record-history";
+import {
+  loadEffectiveLrsCurrentHolding,
+  loadEffectiveLrsRecordHistory,
+  registerLrsRecordHistoryRoutes,
+} from "./lrs-record-history";
+import { calculateLrsHistoryXirr } from "./lrs-xirr";
 import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
@@ -7073,6 +7078,40 @@ export async function registerRoutes(
       const portfolio = await storage.getPortfolio(snapshot.portfolioId);
       if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+
+      // An explicit LRS register is the authoritative performance ledger for
+      // that entry. Do not fall back to the source trade ledger after a manual
+      // correction or deletion, which would resurrect superseded evidence.
+      const lrsPerformance = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const [history, terminal] = await Promise.all([
+          loadEffectiveLrsRecordHistory(tx, tenantId, holding.id),
+          loadEffectiveLrsCurrentHolding(tx, tenantId, holding.id),
+        ]);
+        // Metadata marks an LRS entry even when its effective register is now
+        // empty (for example an imported row was deleted by a revision). That
+        // must remain unavailable rather than falling through and reviving the
+        // original trade ledger.
+        if (!history || !terminal) return null;
+        return { result: calculateLrsHistoryXirr({ transactions: history, terminal }), reportedXirr: terminal.irr };
+      });
+      if (lrsPerformance) {
+        const result = lrsPerformance.result;
+        const reportedXirr = typeof lrsPerformance.reportedXirr === "number" &&
+          Number.isFinite(lrsPerformance.reportedXirr) ? lrsPerformance.reportedXirr : null;
+        return res.json({
+          rateUnit: "percentage-points",
+          reportedXirr,
+          reportedAsOfDate: reportedXirr == null ? null : result.valuationDate,
+          calculatedXirr: result.value,
+          calculatedPostTaxXirr: null,
+          variancePercentagePoints: result.value != null && reportedXirr != null ? result.value - reportedXirr : null,
+          includedFlowCount: result.includedFlowCount,
+          afterValuationFlowCount: result.afterValuationFlowCount,
+          asOfDate: result.valuationDate,
+          calculationStatus: result.status === "calculated" ? "ok" : "incomplete",
+          unavailableReason: result.reason,
+        });
+      }
 
       const [snapshotHoldings, transactions] = await Promise.all([
         storage.getHoldingsBySnapshot(snapshot.id),

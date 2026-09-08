@@ -12,21 +12,33 @@ import {
 } from "@shared/schema";
 import { LRS_INVESTMENT_TYPES } from "@shared/lrs-entry";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
+import { overlayHoldingRows } from "./holding-corrections";
 
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 
-export const lrsHistoryInputSchema = z.object({
-  action: z.enum(["BUY", "SELL"]),
+const commonHistoryFields = {
   tradeDate: z.string().regex(isoDate).refine((value) => {
     const date = new Date(`${value}T00:00:00Z`);
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
   }, "Invalid trade date"),
+  currency: z.string().trim().min(3).max(12).regex(/^[A-Za-z][A-Za-z0-9._-]*$/),
+  notes: z.string().max(10_000).nullable().optional(),
+};
+
+const tradeHistoryFields = {
+  ...commonHistoryFields,
   quantity: z.number().finite().positive(),
   price: z.number().finite().nonnegative(),
   fees: z.number().finite().nonnegative().default(0),
-  currency: z.string().trim().min(3).max(12).regex(/^[A-Za-z][A-Za-z0-9._-]*$/),
-  notes: z.string().max(10_000).nullable().optional(),
-}).strict().superRefine((value, context) => {
+};
+
+const dividendHistoryFields = {
+  ...commonHistoryFields,
+  grossAmount: z.number().finite().positive(),
+  taxWithheld: z.number().finite().nonnegative().default(0),
+};
+
+const tradeHistorySchema = z.object({ action: z.enum(["BUY", "SELL"]), ...tradeHistoryFields }).strict().superRefine((value, context) => {
   if (!Number.isFinite(value.quantity * value.price + value.fees)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["quantity"], message: "Derived amount must be finite" });
   }
@@ -35,30 +47,34 @@ export const lrsHistoryInputSchema = z.object({
   }
 });
 
-const lrsHistoryRevisionSchema = z.object({
-  action: z.enum(["BUY", "SELL"]),
-  tradeDate: z.string().regex(isoDate).refine((value) => {
-    const date = new Date(`${value}T00:00:00Z`);
-    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-  }, "Invalid trade date"),
-  quantity: z.number().finite().positive(),
-  price: z.number().finite().nonnegative(),
-  fees: z.number().finite().nonnegative().default(0),
-  currency: z.string().trim().min(3).max(12).regex(/^[A-Za-z][A-Za-z0-9._-]*$/),
-  notes: z.string().max(10_000).nullable().optional(),
+const dividendHistorySchema = z.object({ action: z.literal("DIVIDEND"), ...dividendHistoryFields }).strict()
+  .refine((value) => value.taxWithheld <= value.grossAmount, {
+    path: ["taxWithheld"], message: "Tax withheld cannot exceed gross dividend",
+  });
+
+export const lrsHistoryInputSchema = z.union([tradeHistorySchema, dividendHistorySchema]);
+
+const revisionVersionFields = {
   version: z.number().int().positive().optional(),
   metadataVersion: z.number().int().positive().optional(),
-}).strict().refine((value) => value.version !== undefined || value.metadataVersion !== undefined, {
+};
+const lrsHistoryRevisionSchema = z.union([
+  z.object({ action: z.enum(["BUY", "SELL"]), ...tradeHistoryFields, ...revisionVersionFields }).strict().superRefine((value, context) => {
+    if (!Number.isFinite(value.quantity * value.price + value.fees)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["quantity"], message: "Derived amount must be finite" });
+    }
+    if (value.action === "SELL" && value.fees > value.quantity * value.price) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["fees"], message: "Fees cannot exceed sale amount" });
+    }
+  }),
+  z.object({ action: z.literal("DIVIDEND"), ...dividendHistoryFields, ...revisionVersionFields }).strict()
+    .refine((value) => value.taxWithheld <= value.grossAmount, {
+      path: ["taxWithheld"], message: "Tax withheld cannot exceed gross dividend",
+    }),
+]).refine((value) => value.version !== undefined || value.metadataVersion !== undefined, {
   message: "Version is required",
 }).refine((value) => value.version === undefined || value.metadataVersion === undefined || value.version === value.metadataVersion, {
   message: "Version fields must match",
-}).superRefine((value, context) => {
-  if (!Number.isFinite(value.quantity * value.price + value.fees)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["quantity"], message: "Derived amount must be finite" });
-  }
-  if (value.action === "SELL" && value.fees > value.quantity * value.price) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["fees"], message: "Fees cannot exceed sale amount" });
-  }
 });
 
 export function deriveLrsHistoryAmount(input: {
@@ -66,6 +82,11 @@ export function deriveLrsHistoryAmount(input: {
 }): number {
   const gross = input.quantity * input.price;
   return input.action === "BUY" ? gross + input.fees : gross - input.fees;
+}
+
+export function deriveLrsDividendAmounts(input: { grossAmount: number; taxWithheld: number }) {
+  const netAmount = Number((input.grossAmount - input.taxWithheld).toPrecision(15));
+  return { grossAmount: input.grossAmount, taxWithheld: input.taxWithheld, netAmount };
 }
 
 type Dependencies = {
@@ -79,6 +100,7 @@ type ScopedHolding = {
   holding: typeof equityHoldings.$inferSelect;
   metadata: typeof lrsEntryMetadata.$inferSelect | null;
   portfolio: typeof portfolios.$inferSelect;
+  snapshotAsOfDate: string;
 };
 
 const routeParam = (req: Request, name: string): string => {
@@ -97,6 +119,7 @@ async function loadLineage(tx: TenantDbTx, tenantId: string, targetId: string) {
     holding: equityHoldings,
     metadata: lrsEntryMetadata,
     portfolio: portfolios,
+    snapshotAsOfDate: snapshots.asOfDate,
   }).from(equityHoldings)
     .innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
     .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId))
@@ -153,12 +176,15 @@ function displayEvent(row: typeof lrsRecordHistoryEvents.$inferSelect) {
     id: row.recordId,
     version: row.version,
     metadataVersion: row.version,
-    action: row.action as "BUY" | "SELL",
+    action: row.action as "BUY" | "SELL" | "DIVIDEND",
     tradeDate: row.tradeDate,
     quantity: row.quantity,
     price: row.price,
     fees: row.fees,
-    amount: row.amount,
+    amount: row.action === "DIVIDEND" ? row.netAmount : row.amount,
+    grossAmount: row.grossAmount,
+    taxWithheld: row.taxWithheld,
+    netAmount: row.netAmount,
     currency: row.currency,
     notes: row.notes,
     source: row.source as "manual" | "imported",
@@ -180,9 +206,83 @@ function importedDisplay(row: typeof tradeTransactions.$inferSelect) {
     price,
     fees,
     amount: deriveLrsHistoryAmount({ action, quantity, price, fees }),
+    grossAmount: null,
+    taxWithheld: null,
+    netAmount: null,
     currency: (row.currency || "USD").toUpperCase(),
     notes: row.notes,
     source: "imported" as const,
+  };
+}
+
+export type EffectiveLrsRecordHistoryTransaction =
+  | ReturnType<typeof displayEvent>
+  | ReturnType<typeof importedDisplay>;
+
+/**
+ * Canonical current projection for record-only history. Consumers such as
+ * performance/XIRR must use this projection so imported evidence is overlaid
+ * exactly once by its append-only manual revisions.
+ */
+export async function loadEffectiveLrsRecordHistory(
+  tx: TenantDbTx,
+  tenantId: string,
+  holdingId: string,
+): Promise<EffectiveLrsRecordHistoryTransaction[] | null> {
+  const lineage = await loadLineage(tx, tenantId, holdingId);
+  if (!lineage) return null;
+  const [events, imported] = await Promise.all([
+    tx.select().from(lrsRecordHistoryEvents).where(and(
+      eq(lrsRecordHistoryEvents.tenantId, tenantId),
+      inArray(lrsRecordHistoryEvents.holdingId, lineage.ids),
+    )),
+    tx.select().from(tradeTransactions).where(and(
+      eq(tradeTransactions.tenantId, tenantId),
+      inArray(tradeTransactions.appliedHoldingId, lineage.ids),
+      inArray(tradeTransactions.action, ["BUY", "SELL"]),
+    )),
+  ]);
+  const latest = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
+  for (const event of events) {
+    if (!latest.has(event.recordId) || latest.get(event.recordId)!.version < event.version) {
+      latest.set(event.recordId, event);
+    }
+  }
+  const output: EffectiveLrsRecordHistoryTransaction[] = [];
+  for (const trade of imported) {
+    const override = latest.get(trade.id);
+    if (override) {
+      latest.delete(trade.id);
+      if (!override.isDeleted) output.push(displayEvent(override));
+    } else {
+      output.push(importedDisplay(trade));
+    }
+  }
+  for (const event of Array.from(latest.values())) {
+    if (!event.isDeleted) output.push(displayEvent(event));
+  }
+  return output.sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
+}
+
+/** The corrected/manual lineage head supplies the terminal LRS valuation. */
+export async function loadEffectiveLrsCurrentHolding(
+  tx: TenantDbTx, tenantId: string, holdingId: string,
+): Promise<{ quantity: number; currentValue: number | null; valuationDate: string | null; currency: string | null; irr: number | null } | null> {
+  const lineage = await loadLineage(tx, tenantId, holdingId);
+  if (!lineage?.current.metadata) return null;
+  const [holding] = await overlayHoldingRows(
+    tx, tenantId, "equity_holding", [lineage.current.holding],
+  );
+  if (!holding) return null;
+  return {
+    quantity: holding.quantity,
+    currentValue: holding.currentValue,
+    // Explicit manual valuation dates are authoritative. Imported/corrected
+    // statement rows use their own source snapshot date, matching the LRS
+    // current-view response without introducing a live quote valuation.
+    valuationDate: lineage.current.metadata.valuationDate ?? lineage.current.snapshotAsOfDate,
+    currency: holding.currency ?? lineage.current.portfolio.currency,
+    irr: holding.irr,
   };
 }
 
@@ -211,33 +311,21 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
     const tenantId = await deps.resolveTenantId(req, res); if (!tenantId) return;
     try {
       const transactions = await deps.withTenant(deps.userId(req), tenantId, async (tx) => {
-        const lineage = await loadLineage(tx, tenantId, routeParam(req, "holdingId"));
-        if (!lineage) throw Object.assign(new Error("LRS entry not found"), { status: 404 });
-        const [events, imported] = await Promise.all([
-          tx.select().from(lrsRecordHistoryEvents).where(and(
-            eq(lrsRecordHistoryEvents.tenantId, tenantId),
-            inArray(lrsRecordHistoryEvents.holdingId, lineage.ids),
-          )),
-          tx.select().from(tradeTransactions).where(and(
-            eq(tradeTransactions.tenantId, tenantId),
-            inArray(tradeTransactions.appliedHoldingId, lineage.ids),
-            inArray(tradeTransactions.action, ["BUY", "SELL"]),
-          )),
-        ]);
-        const latest = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
-        for (const event of events) {
-          if (!latest.has(event.recordId) || latest.get(event.recordId)!.version < event.version) latest.set(event.recordId, event);
-        }
-        const output: ReturnType<typeof displayEvent>[] = [];
-        for (const trade of imported) {
-          const override = latest.get(trade.id);
-          if (override) {
-            latest.delete(trade.id);
-            if (!override.isDeleted) output.push(displayEvent(override));
-          } else output.push(importedDisplay(trade));
-        }
-        for (const event of Array.from(latest.values())) if (!event.isDeleted) output.push(displayEvent(event));
-        return output.sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
+        const output = await loadEffectiveLrsRecordHistory(
+          tx, tenantId, routeParam(req, "holdingId"),
+        );
+        if (!output) throw Object.assign(new Error("LRS entry not found"), { status: 404 });
+        const { calculateLrsHistoryXirr } = await import("./lrs-xirr");
+        const terminal = await loadEffectiveLrsCurrentHolding(tx, tenantId, routeParam(req, "holdingId"));
+        return {
+          transactions: output,
+          xirr: calculateLrsHistoryXirr({
+            transactions: output,
+            terminal: terminal ?? {
+              quantity: null, currentValue: null, valuationDate: null, currency: null,
+            },
+          }),
+        };
       });
       const status = await deps.withTenant(deps.userId(req), tenantId, async (tx) => {
         const lineage = await loadLineage(tx, tenantId, routeParam(req, "holdingId"));
@@ -267,7 +355,7 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
           reason,
         };
       });
-      res.json({ transactions, ...status });
+      res.json({ ...transactions, ...status });
     } catch (error: any) {
       res.status(error?.status || 500).json({ message: error?.message || "Failed to load record-only history" });
     }
@@ -287,8 +375,14 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
         const input = parsed.data;
         const [row] = await tx.insert(lrsRecordHistoryEvents).values({
           tenantId, holdingId: lineage.target.holding.id, source: "manual", version: 1,
-          action: input.action, tradeDate: input.tradeDate, quantity: input.quantity,
-          price: input.price, fees: input.fees, amount: deriveLrsHistoryAmount(input),
+          action: input.action, tradeDate: input.tradeDate,
+          quantity: input.action === "DIVIDEND" ? null : input.quantity,
+          price: input.action === "DIVIDEND" ? null : input.price,
+          fees: input.action === "DIVIDEND" ? 0 : input.fees,
+          amount: input.action === "DIVIDEND" ? deriveLrsDividendAmounts(input).netAmount : deriveLrsHistoryAmount(input),
+          ...(input.action === "DIVIDEND" ? deriveLrsDividendAmounts(input) : {
+            grossAmount: null, taxWithheld: null, netAmount: null,
+          }),
           currency: input.currency.toUpperCase(), notes: input.notes ?? null,
           createdByUserId: deps.userId(req),
         }).returning();
@@ -343,8 +437,14 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
         const [row] = await tx.insert(lrsRecordHistoryEvents).values({
           tenantId, recordId, holdingId: lineage.target.holding.id,
           sourceTradeTransactionId, source, version: version + 1,
-          action: input.action, tradeDate: input.tradeDate, quantity: input.quantity,
-          price: input.price, fees: input.fees, amount: deriveLrsHistoryAmount(input),
+          action: input.action, tradeDate: input.tradeDate,
+          quantity: input.action === "DIVIDEND" ? null : input.quantity,
+          price: input.action === "DIVIDEND" ? null : input.price,
+          fees: input.action === "DIVIDEND" ? 0 : input.fees,
+          amount: input.action === "DIVIDEND" ? deriveLrsDividendAmounts(input).netAmount : deriveLrsHistoryAmount(input),
+          ...(input.action === "DIVIDEND" ? deriveLrsDividendAmounts(input) : {
+            grossAmount: null, taxWithheld: null, netAmount: null,
+          }),
           currency: input.currency.toUpperCase(), notes: input.notes ?? null,
           isDeleted: deleted, createdByUserId: deps.userId(req),
         }).returning();

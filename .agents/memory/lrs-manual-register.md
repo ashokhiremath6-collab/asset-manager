@@ -21,8 +21,8 @@ Manual BANK CASH in LRS does not mirror a Bank Cash account. It represents an in
 
 **How to apply:** retain the UI warning not to enter the same balance in both modules; do not infer account linkage from a display name.
 
-LRS purchase/sale history is record-only. Adding, correcting, or removing historical transactions must not change current units, invested/current values, or performance calculations. Investment-value corrections are a separate, explicit operation.
+LRS purchase, sale, and dividend history feeds calculated XIRR but must not change current units, invested/current values, or bank balances. Dividends contribute the net receipt after withholding tax on the payment date. Investment-value corrections remain a separate, explicit operation.
 
-**Why:** the user explicitly chose to leave the existing portfolio figures unchanged while recording history, and requires manually correcting misread information.
+**Why:** on 2026-09-08 the user clarified that the history must be used for XIRR, overriding the earlier exclusion from performance. Existing balance figures must still remain unchanged, and misread information must be manually correctable.
 
-**How to apply:** keep history corrections separate from the valuation-changing trade writer. Preserve original imported evidence, associate records by exact investment identity, and require investment type and a previously created advisor before entering history.
+**How to apply:** keep history corrections separate from the valuation-changing trade writer. Use effective dated revisions exactly once for XIRR, preserve original imported evidence, and flag incomplete history rather than infer cash flows from invested values. Require investment type and a previously created advisor before entry.

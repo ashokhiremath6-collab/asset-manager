@@ -60,10 +60,19 @@ async function setup(page: Page) {
       state.history = state.history.filter(h => h.id !== id);
       return route.fulfill({ status: 204 });
     }
+    const isDividend = body.action === "DIVIDEND";
     const row = {
       ...body, id: id || "history-new", version: method === "PATCH" ? body.version + 1 : 1,
       source: state.history.find(h => h.id === id)?.source || "manual",
-      amount: body.quantity * body.price + (body.action === "BUY" ? body.fees : -body.fees),
+      quantity: isDividend ? null : body.quantity,
+      price: isDividend ? null : body.price,
+      fees: isDividend ? 0 : body.fees,
+      grossAmount: isDividend ? body.grossAmount : null,
+      taxWithheld: isDividend ? body.taxWithheld : null,
+      netAmount: isDividend ? body.netAmount ?? body.grossAmount - body.taxWithheld : null,
+      amount: isDividend
+        ? body.netAmount ?? body.grossAmount - body.taxWithheld
+        : body.quantity * body.price + (body.action === "BUY" ? body.fees : -body.fees),
     };
     state.history = [...state.history.filter(h => h.id !== id), row];
     await route.fulfill(json({ transaction: row, message: "History recorded" }));
@@ -139,7 +148,7 @@ test("existing imported entries can be assigned and removed, with cancellation a
   await page.getByTestId("lrs-entry-save").click();
   await expect.poll(() => state.writes.length).toBe(1);
   expect(state.writes[0].body).toEqual({ advisorId: "advisor-b", investmentType: "MUTUAL FUNDS" });
-  await expect(page.getByRole("dialog")).toContainText("Purchase / sale history");
+  await expect(page.getByRole("dialog")).toContainText("Purchase / sale / dividend history");
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Imported fund actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Remove from current values", exact: true }).click();
@@ -189,7 +198,7 @@ test("investment setup uses fixed types and pre-created advisors before record-o
   await expect(page.getByRole("option", { name: "Unassigned", exact: true })).toHaveCount(0);
   await page.getByRole("option", { name: "Advisor Beta", exact: true }).click();
   await page.getByTestId("lrs-setup-save-import-a").locator("..").getByRole("button", { name: "Continue to history", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("Record only:");
+  await expect(page.getByRole("dialog")).toContainText("History for XIRR:");
   expect(state.writes[0].body).toEqual({ advisorId: "advisor-b", investmentType: "PARTICIPATION CERTIFICATE" });
   await page.getByTestId("lrs-history-date").fill("2026-07-02");
   await page.getByTestId("lrs-history-action").click();
@@ -203,6 +212,9 @@ test("investment setup uses fixed types and pre-created advisors before record-o
   expect(state.historyWrites[0].body).toMatchObject({
     action: "SELL", tradeDate: "2026-07-02", quantity: 2, price: 120, fees: 3, currency: "SGD",
   });
+  expect(state.history.find(history => history.action === "SELL")).toMatchObject({
+    quantity: 2, price: 120, fees: 3, grossAmount: null, taxWithheld: null, netAmount: null,
+  });
   await expect(page.getByRole("dialog").getByText("237", { exact: true })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("lrs-record-only-history.png") });
   expect(state.entries.find(e => e.id === "import-a").currentValue).toBe(500);
@@ -210,10 +222,92 @@ test("investment setup uses fixed types and pre-created advisors before record-o
   expect(forbiddenWrites).toEqual([]);
 });
 
+test("dividend history derives net cash for XIRR without changing holding balances", async ({ page }) => {
+  const state = await setup(page);
+  await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
+  await page.getByTestId("lrs-history-action").click();
+  await page.getByRole("option", { name: "Dividend", exact: true }).click();
+
+  await expect(page.getByTestId("lrs-history-quantity")).toHaveCount(0);
+  await expect(page.getByTestId("lrs-history-price")).toHaveCount(0);
+  await expect(page.getByTestId("lrs-history-fees")).toHaveCount(0);
+  await expect(page.getByTestId("lrs-history-date")).toHaveAccessibleName("Payment date");
+  await expect(page.getByTestId("lrs-history-tax-withheld")).toHaveValue("0");
+  await expect(page.getByTestId("lrs-history-net-amount")).toHaveJSProperty("readOnly", true);
+
+  await page.getByTestId("lrs-history-date").fill("2026-07-04");
+  await page.getByTestId("lrs-history-gross-amount").fill("250.5");
+  await expect(page.getByTestId("lrs-history-net-amount")).toHaveValue("250.5");
+  await page.getByTestId("lrs-history-tax-withheld").fill("-1");
+  await expect(page.getByTestId("lrs-history-save")).toBeDisabled();
+  await page.getByTestId("lrs-history-tax-withheld").fill("251");
+  await expect(page.getByText("Tax withheld cannot exceed the gross dividend.", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("lrs-history-save")).toBeDisabled();
+  await page.getByTestId("lrs-history-tax-withheld").fill("25.25");
+  await expect(page.getByTestId("lrs-history-net-amount")).toHaveValue("225.25");
+  await page.getByTestId("lrs-history-notes").fill("Quarterly distribution");
+  await page.setViewportSize({ width: 390, height: 680 });
+  await page.getByTestId("lrs-history-save").scrollIntoViewIfNeeded();
+  await expect(page.getByTestId("lrs-history-save")).toBeVisible();
+  await page.getByTestId("lrs-history-save").click();
+  await expect.poll(() => state.historyWrites.length).toBe(1);
+  expect(state.historyWrites[0]).toMatchObject({
+    method: "POST",
+    body: {
+      action: "DIVIDEND", tradeDate: "2026-07-04", currency: "USD", notes: "Quarterly distribution",
+      grossAmount: 250.5, taxWithheld: 25.25,
+    },
+  });
+  expect(Object.keys(state.historyWrites[0].body).sort()).toEqual([
+    "action", "currency", "grossAmount", "notes", "taxWithheld", "tradeDate",
+  ].sort());
+  expect(state.history[1]).toMatchObject({
+    action: "DIVIDEND", quantity: null, price: null, fees: 0,
+    grossAmount: 250.5, taxWithheld: 25.25, netAmount: 225.25, amount: 225.25,
+  });
+  await page.getByTestId("lrs-history-add").click();
+  await expect(page.getByRole("dialog")).toContainText("250.5");
+  await expect(page.getByRole("dialog")).toContainText("25.25");
+  await expect(page.getByRole("dialog")).toContainText("225.25");
+  await expect(page.getByRole("dialog")).toContainText("USD");
+  await page.screenshot({ path: test.info().outputPath("dividend-history.png") });
+
+  await page.getByRole("button", { name: "Actions for history history-new", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit record", exact: true }).click();
+  await expect(page.getByTestId("lrs-history-gross-amount")).toHaveValue("250.5");
+  await expect(page.getByTestId("lrs-history-tax-withheld")).toHaveValue("25.25");
+  await expect(page.getByTestId("lrs-history-net-amount")).toHaveValue("225.25");
+  await expect(page.getByTestId("lrs-history-notes")).toHaveValue("Quarterly distribution");
+  await page.getByTestId("lrs-history-gross-amount").fill("300");
+  await page.getByTestId("lrs-history-tax-withheld").fill("300");
+  await expect(page.getByTestId("lrs-history-net-amount")).toHaveValue("0");
+  await page.getByTestId("lrs-history-save").click();
+  await expect.poll(() => state.historyWrites.length).toBe(2);
+  expect(state.historyWrites[1]).toMatchObject({
+    method: "PATCH", id: "history-new",
+    body: { version: 1, action: "DIVIDEND", grossAmount: 300, taxWithheld: 300 },
+  });
+  expect(state.history.find(history => history.id === "history-new")).toMatchObject({ version: 2, netAmount: 0, amount: 0 });
+
+  await page.getByRole("button", { name: "Actions for history history-new", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete record", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(state.historyWrites).toHaveLength(2);
+  await page.getByRole("button", { name: "Actions for history history-new", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete record", exact: true }).click();
+  await page.getByRole("button", { name: "Delete record", exact: true }).click();
+  await expect.poll(() => state.historyWrites.length).toBe(3);
+  expect(state.historyWrites[2]).toMatchObject({ method: "DELETE", id: "history-new", body: { version: 2 } });
+  expect(state.writes).toHaveLength(0);
+  expect(state.entries.find(entry => entry.id === "manual-a")).toMatchObject({ currentValue: 1050, purchaseValue: 1000 });
+  await expect(page.getByTestId("lrs-native-totals")).toContainText("USD");
+});
+
 test("history records can be corrected and deleted without changing investment values", async ({ page }) => {
   const state = await setup(page);
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Purchase / sale history", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
   await page.getByRole("button", { name: "Actions for history imported-trade", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit record", exact: true }).click();
   await expect(page.getByTestId("lrs-history-quantity")).toHaveValue("10");
@@ -232,10 +326,37 @@ test("history records can be corrected and deleted without changing investment v
   await page.getByRole("button", { name: "Delete record", exact: true }).click();
   await expect.poll(() => state.historyWrites.length).toBe(2);
   expect(state.historyWrites[1]).toMatchObject({ method: "DELETE", id: "imported-trade", body: { version: 2 } });
-  await expect(page.getByText("No purchase or sale records yet.", { exact: true })).toBeVisible();
+  await expect(page.getByText("No purchase, sale, or dividend records yet.", { exact: true })).toBeVisible();
   expect(state.writes).toHaveLength(0);
   expect(state.entries[0].currentValue).toBe(1050);
   expect(state.entries[0].purchaseValue).toBe(1000);
+});
+
+test("the history screen refreshes the server-calculated XIRR after saving a dividend", async ({ page }) => {
+  const state = await setup(page);
+  // The calculation is tested against PostgreSQL separately; this fixture
+  // verifies that a successful history write refreshes the server result.
+  await page.route("**/api/lrs/entries/manual-a/history", async route => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const hasDividend = state.history.some(record => record.action === "DIVIDEND");
+    return route.fulfill(json({
+      transactions: state.history, currentHoldingId: "manual-a", isWritable: true,
+      xirr: { status: "calculated", value: hasDividend ? 13.37 : 8.5, reason: null, valuationDate: "2026-09-01", currency: "USD" },
+    }));
+  });
+  await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
+  await expect(page.getByTestId("lrs-history-xirr")).toContainText("8.50%");
+  await page.getByTestId("lrs-history-action").click();
+  await page.getByRole("option", { name: "Dividend", exact: true }).click();
+  await page.getByTestId("lrs-history-date").fill("2026-07-04");
+  await page.getByTestId("lrs-history-gross-amount").fill("0.30");
+  await page.getByTestId("lrs-history-tax-withheld").fill("0.10");
+  await expect(page.getByTestId("lrs-history-net-amount")).toHaveValue("0.2");
+  await page.getByTestId("lrs-history-save").click();
+  await expect(page.getByTestId("lrs-history-xirr")).toContainText("13.37%");
+  await expect(page.getByTestId("lrs-history-xirr")).toContainText("USD");
+  expect(state.entries[0].currentValue).toBe(1050);
 });
 
 test("misread imported values have an explicit audited correction editor", async ({ page }) => {
@@ -277,7 +398,7 @@ test("a history conflict requires reviewing the latest revision before retrying 
     return route.fallback();
   });
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Purchase / sale history", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
   await page.getByRole("button", { name: "Actions for history imported-trade", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit record", exact: true }).click();
   await page.getByTestId("lrs-history-quantity").fill("8");
@@ -308,7 +429,7 @@ test("adding history after a concurrent investment revision refreshes and offers
     return route.fallback();
   });
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Purchase / sale history", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
   await page.getByTestId("lrs-history-date").fill("2026-07-03");
   await page.getByTestId("lrs-history-quantity").fill("3");
   await page.getByTestId("lrs-history-price").fill("120");
@@ -318,5 +439,5 @@ test("adding history after a concurrent investment revision refreshes and offers
   await expect(page.getByTestId("lrs-history-save")).toBeDisabled();
   expect(state.historyWrites).toHaveLength(0);
   await page.getByRole("button", { name: "Reopen current investment", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Purchase / sale history — Revised manual bond", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Purchase / sale / dividend history — Revised manual bond", exact: true })).toBeVisible();
 });

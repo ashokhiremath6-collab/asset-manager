@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { calculateLrsHistoryXirr } from "./lrs-xirr";
+import type { EffectiveLrsRecordHistoryTransaction } from "./lrs-record-history";
+
+const buy = (): EffectiveLrsRecordHistoryTransaction => ({
+  id: "buy-1", version: 1, metadataVersion: 1, action: "BUY",
+  tradeDate: "2024-01-01", quantity: 10, price: 10, fees: 0, amount: 100,
+  grossAmount: null, taxWithheld: null, netAmount: null, currency: "USD", notes: null, source: "manual",
+});
+const dividend = (taxWithheld = 2): EffectiveLrsRecordHistoryTransaction => ({
+  id: "div-1", version: 1, metadataVersion: 1, action: "DIVIDEND",
+  tradeDate: "2024-07-01", quantity: null, price: null, fees: 0, amount: 10 - taxWithheld,
+  grossAmount: 10, taxWithheld, netAmount: 10 - taxWithheld, currency: "USD", notes: null, source: "manual",
+});
+const terminal = { quantity: 10, currentValue: 110, valuationDate: "2025-01-01", currency: "USD" };
+
+test("LRS XIRR includes net dividends, not gross dividends", () => {
+  const withoutDividend = calculateLrsHistoryXirr({ transactions: [buy()], terminal });
+  const afterTax = calculateLrsHistoryXirr({ transactions: [buy(), dividend(2)], terminal });
+  const grossEquivalent = calculateLrsHistoryXirr({ transactions: [buy(), dividend(0)], terminal });
+  assert.equal(withoutDividend.status, "calculated");
+  assert.equal(afterTax.status, "calculated");
+  assert.ok(afterTax.value! > withoutDividend.value!);
+  assert.ok(afterTax.value! < grossEquivalent.value!);
+});
+
+test("LRS XIRR accepts promoted float32 dividends without discarding withholding evidence", () => {
+  for (const [gross, tax, net] of [[10, 0.1, 9.9], [1000, 999.99, 0.01]]) {
+    const persisted = {
+      ...dividend(), grossAmount: Math.fround(gross), taxWithheld: Math.fround(tax),
+      netAmount: Math.fround(net), amount: Math.fround(net),
+    };
+    const result = calculateLrsHistoryXirr({ transactions: [buy(), persisted], terminal });
+    assert.equal(result.status, "calculated", result.reason || "");
+  }
+  const inconsistent = { ...dividend(), grossAmount: 10, taxWithheld: 0.1, netAmount: 7 };
+  assert.equal(calculateLrsHistoryXirr({ transactions: [buy(), inconsistent], terminal }).status, "unavailable");
+});
+
+test("LRS XIRR requires complete buy history and reconciled current units", () => {
+  const dividendOnly = calculateLrsHistoryXirr({ transactions: [dividend()], terminal });
+  assert.equal(dividendOnly.status, "unavailable");
+  assert.match(dividendOnly.reason || "", /buy history/i);
+  const unreconciled = calculateLrsHistoryXirr({
+    transactions: [buy()], terminal: { ...terminal, quantity: 9 },
+  });
+  assert.equal(unreconciled.status, "unavailable");
+  assert.match(unreconciled.reason || "", /reconcile/i);
+});
+
+test("LRS XIRR rejects missing terminal numbers instead of coercing null to zero", () => {
+  const missingValue = calculateLrsHistoryXirr({
+    transactions: [buy()], terminal: { ...terminal, currentValue: null },
+  });
+  const missingQuantity = calculateLrsHistoryXirr({
+    transactions: [buy()], terminal: { ...terminal, quantity: null },
+  });
+  assert.equal(missingValue.status, "unavailable");
+  assert.match(missingValue.reason || "", /terminal value/i);
+  assert.equal(missingQuantity.status, "unavailable");
+  assert.match(missingQuantity.reason || "", /current quantity/i);
+  const blankValue = calculateLrsHistoryXirr({
+    transactions: [buy()],
+    terminal: { ...terminal, currentValue: "" as unknown as number },
+  });
+  const undefinedQuantity = calculateLrsHistoryXirr({
+    transactions: [buy()],
+    terminal: { ...terminal, quantity: undefined as unknown as number },
+  });
+  assert.equal(blankValue.status, "unavailable");
+  assert.equal(undefinedQuantity.status, "unavailable");
+});
+
+test("LRS XIRR rejects sales before purchases but treats a same-date batch deterministically", () => {
+  const sale: EffectiveLrsRecordHistoryTransaction = {
+    ...buy(), id: "sale-1", action: "SELL", tradeDate: "2023-12-31",
+    quantity: 1, price: 11, amount: 11,
+  };
+  const tooEarly = calculateLrsHistoryXirr({
+    transactions: [sale, buy()], terminal: { ...terminal, quantity: 9 },
+  });
+  assert.equal(tooEarly.status, "unavailable");
+  assert.match(tooEarly.reason || "", /sale precedes/i);
+
+  const sameDayBuy = { ...buy(), tradeDate: "2024-01-01" };
+  const sameDaySale = { ...sale, tradeDate: "2024-01-01" };
+  const sameDay = calculateLrsHistoryXirr({
+    // Sale sorts first by id in some projections; date-only evidence cannot
+    // justify treating that arbitrary order as chronology.
+    transactions: [sameDaySale, sameDayBuy],
+    terminal: { ...terminal, quantity: 9 },
+  });
+  assert.equal(sameDay.status, "calculated");
+});
+
+test("effective edits and deletes alter LRS XIRR without mutating terminal holding", () => {
+  const holding = { ...terminal };
+  const original = calculateLrsHistoryXirr({ transactions: [buy(), dividend(2)], terminal: holding });
+  // These are the canonical effective projections after an edit and a delete;
+  // the original append-only rows are intentionally not passed to the adapter.
+  const edited = calculateLrsHistoryXirr({ transactions: [buy(), dividend(5)], terminal: holding });
+  const deleted = calculateLrsHistoryXirr({ transactions: [buy()], terminal: holding });
+  assert.notEqual(original.value, edited.value);
+  assert.notEqual(original.value, deleted.value);
+  assert.deepEqual(holding, terminal);
+});
+
+test("LRS XIRR fails closed across currencies and retains future payments outside valuation", () => {
+  const wrongCurrency = calculateLrsHistoryXirr({
+    transactions: [buy(), { ...dividend(), currency: "EUR" }], terminal,
+  });
+  assert.equal(wrongCurrency.status, "unavailable");
+  assert.match(wrongCurrency.reason || "", /different currency/i);
+  const base = calculateLrsHistoryXirr({ transactions: [buy()], terminal });
+  const future = calculateLrsHistoryXirr({
+    transactions: [buy(), { ...dividend(), tradeDate: "2025-02-01" }], terminal,
+  });
+  assert.equal(future.status, "calculated");
+  assert.equal(future.afterValuationFlowCount, 1);
+  assert.equal(future.value, base.value);
+});
+
+test("LRS XIRR tolerates double money arithmetic and float32 holding units", () => {
+  const decimalBuy: EffectiveLrsRecordHistoryTransaction = {
+    ...buy(), quantity: 0.3, price: 100, amount: 30,
+  };
+  const decimalSale: EffectiveLrsRecordHistoryTransaction = {
+    ...buy(), id: "sale-decimal", action: "SELL", tradeDate: "2024-02-01",
+    quantity: 0.1, price: 100, amount: 10,
+  };
+  const decimalDividend: EffectiveLrsRecordHistoryTransaction = {
+    ...dividend(), grossAmount: 0.3, taxWithheld: 0.1,
+    netAmount: 0.3 - 0.1, amount: 0.3 - 0.1,
+  };
+  const result = calculateLrsHistoryXirr({
+    transactions: [decimalBuy, decimalSale, decimalDividend],
+    terminal: {
+      ...terminal,
+      quantity: Math.fround(0.2),
+      currentValue: 25,
+    },
+  });
+  assert.equal(result.status, "calculated");
+});

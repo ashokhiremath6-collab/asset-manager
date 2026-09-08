@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import express from "express";
 import { eq, inArray } from "drizzle-orm";
 import {
+  bankCashBalances,
   entities,
   equityHoldings,
   familyGroupMembers,
@@ -243,6 +244,117 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   assert.equal(manualHistory.status, 201);
   assert.equal(manualHistory.body.transaction.amount, 26.25);
   assert.match(manualHistory.body.message, /history only/i);
+  const completeManualBuyHistory = await request(`/api/lrs/entries/${holdingIds[0]}/history`, {
+    method: "POST",
+    body: {
+      action: "BUY", tradeDate: "2024-04-05", quantity: 8, price: 12.5,
+      fees: 0, currency: "USD", notes: "remaining opening units",
+    },
+  });
+  assert.equal(completeManualBuyHistory.status, 201);
+  assert.deepEqual(await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingIds[0])), sourceHoldingBefore);
+  assert.deepEqual(await db.select().from(snapshots).where(eq(snapshots.id, sourceHoldingBefore[0].snapshotId)), sourceSnapshotBefore);
+
+  const dividendHistory = await request(`/api/lrs/entries/${holdingIds[0]}/history`, {
+    method: "POST",
+    body: {
+      action: "DIVIDEND", tradeDate: "2024-04-06", currency: "usd",
+      grossAmount: 0.30, taxWithheld: 0.10, notes: "record-only dividend",
+    },
+  });
+  assert.equal(dividendHistory.status, 201);
+  assert.equal(dividendHistory.body.transaction.action, "DIVIDEND");
+  assert.equal(dividendHistory.body.transaction.quantity, null);
+  assert.equal(dividendHistory.body.transaction.price, null);
+  assert.equal(dividendHistory.body.transaction.fees, 0);
+  assert.equal(dividendHistory.body.transaction.grossAmount, 0.30);
+  assert.equal(dividendHistory.body.transaction.taxWithheld, 0.10);
+  assert.equal(dividendHistory.body.transaction.netAmount, 0.20);
+  assert.equal(dividendHistory.body.transaction.amount, dividendHistory.body.transaction.netAmount);
+  const historyAfterDividendCreate = await request(`/api/lrs/entries/${holdingIds[0]}/history`);
+  const performanceAfterDividendCreate = await request(`/api/holdings/${holdingIds[0]}/performance`);
+  assert.equal(historyAfterDividendCreate.status, 200);
+  assert.equal(historyAfterDividendCreate.body.xirr.status, "calculated");
+  assert.equal(performanceAfterDividendCreate.status, 200);
+  assert.equal(performanceAfterDividendCreate.body.calculationStatus, "ok");
+  assert.equal(
+    performanceAfterDividendCreate.body.calculatedXirr,
+    historyAfterDividendCreate.body.xirr.value,
+    "history and holding performance endpoints use the same persisted effective register",
+  );
+  const tradeLedgerAfterDividend = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.tenantId, tenantA));
+  const bankBalancesAfterDividend = await db.select().from(bankCashBalances)
+    .where(eq(bankCashBalances.tenantId, tenantA));
+  assert.equal(tradeLedgerAfterDividend.length, 0, "record-only dividends do not create ledger trades");
+  assert.equal(bankBalancesAfterDividend.length, 0, "record-only dividends do not create bank balances");
+  const tamperedDividendAmount = await request(`/api/lrs/entries/${holdingIds[0]}/history`, {
+    method: "POST",
+    body: {
+      action: "DIVIDEND", tradeDate: "2024-04-06", currency: "USD",
+      grossAmount: 100, taxWithheld: 15, amount: 100,
+    },
+  });
+  assert.equal(tamperedDividendAmount.status, 400);
+  assert.deepEqual(await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingIds[0])), sourceHoldingBefore);
+  assert.deepEqual(await db.select().from(snapshots).where(eq(snapshots.id, sourceHoldingBefore[0].snapshotId)), sourceSnapshotBefore);
+
+  const fractionalDividendEdit = await request(`/api/lrs/entries/${holdingIds[0]}/history/${dividendHistory.body.transaction.id}`, {
+    method: "PATCH",
+    body: {
+      action: "DIVIDEND", tradeDate: "2024-04-07", currency: "USD",
+      grossAmount: 250.50, taxWithheld: 25.25, version: 1,
+    },
+  });
+  assert.equal(fractionalDividendEdit.status, 200);
+  assert.equal(fractionalDividendEdit.body.transaction.netAmount, 225.25);
+  assert.equal(fractionalDividendEdit.body.transaction.amount, 225.25);
+  const historyAfterDividendEdit = await request(`/api/lrs/entries/${holdingIds[0]}/history`);
+  const performanceAfterDividendEdit = await request(`/api/holdings/${holdingIds[0]}/performance`);
+  assert.equal(historyAfterDividendEdit.body.xirr.status, "calculated");
+  assert.equal(performanceAfterDividendEdit.body.calculationStatus, "ok");
+  assert.equal(performanceAfterDividendEdit.body.calculatedXirr, historyAfterDividendEdit.body.xirr.value);
+  assert.notEqual(
+    historyAfterDividendEdit.body.xirr.value,
+    historyAfterDividendCreate.body.xirr.value,
+    "editing the persisted net dividend changes endpoint XIRR",
+  );
+  const dividendToBuy = await request(`/api/lrs/entries/${holdingIds[0]}/history/${dividendHistory.body.transaction.id}`, {
+    method: "PATCH",
+    body: {
+      action: "BUY", tradeDate: "2024-04-07", quantity: 2, price: 20,
+      fees: 1, currency: "USD", version: 2,
+    },
+  });
+  assert.equal(dividendToBuy.status, 200);
+  assert.equal(dividendToBuy.body.transaction.action, "BUY");
+  assert.equal(dividendToBuy.body.transaction.grossAmount, null);
+  assert.equal(dividendToBuy.body.transaction.taxWithheld, null);
+  assert.equal(dividendToBuy.body.transaction.netAmount, null);
+  const buyToDividend = await request(`/api/lrs/entries/${holdingIds[0]}/history/${dividendHistory.body.transaction.id}`, {
+    method: "PATCH",
+    body: {
+      action: "DIVIDEND", tradeDate: "2024-04-08", currency: "USD",
+      grossAmount: 50, taxWithheld: 50, version: 3,
+    },
+  });
+  assert.equal(buyToDividend.status, 200);
+  assert.equal(buyToDividend.body.transaction.amount, 0, "a fully withheld dividend has zero net amount");
+  const deletedDividend = await request(
+    `/api/lrs/entries/${holdingIds[0]}/history/${dividendHistory.body.transaction.id}`,
+    { method: "DELETE", body: { version: 4 } },
+  );
+  assert.equal(deletedDividend.status, 204);
+  const historyAfterDividendDelete = await request(`/api/lrs/entries/${holdingIds[0]}/history`);
+  const performanceAfterDividendDelete = await request(`/api/holdings/${holdingIds[0]}/performance`);
+  assert.equal(historyAfterDividendDelete.body.xirr.status, "calculated");
+  assert.equal(performanceAfterDividendDelete.body.calculationStatus, "ok");
+  assert.equal(performanceAfterDividendDelete.body.calculatedXirr, historyAfterDividendDelete.body.xirr.value);
+  assert.notEqual(
+    historyAfterDividendDelete.body.xirr.value,
+    historyAfterDividendEdit.body.xirr.value,
+    "deleting the effective dividend revision removes it from endpoint XIRR",
+  );
   assert.deepEqual(await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingIds[0])), sourceHoldingBefore);
   assert.deepEqual(await db.select().from(snapshots).where(eq(snapshots.id, sourceHoldingBefore[0].snapshotId)), sourceSnapshotBefore);
 
@@ -270,6 +382,17 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   assert.equal(correctedImported.status, 200);
   assert.equal(correctedImported.body.transaction.source, "imported");
   assert.equal(correctedImported.body.transaction.version, 2);
+  const importedToDividend = await request(`/api/lrs/entries/${holdingIds[1]}/history/${importedTrade.id}`, {
+    method: "PATCH",
+    body: {
+      action: "DIVIDEND", tradeDate: "2024-05-08", currency: "USD",
+      grossAmount: 40, taxWithheld: 4, version: 2,
+    },
+  });
+  assert.equal(importedToDividend.status, 200);
+  assert.equal(importedToDividend.body.transaction.source, "imported");
+  assert.equal(importedToDividend.body.transaction.amount, 36);
+  assert.equal(importedToDividend.body.transaction.quantity, null);
   const retainedTrade = await db.select().from(tradeTransactions).where(eq(tradeTransactions.id, importedTrade.id));
   assert.equal(retainedTrade[0].tradeDate, "2024-05-06");
   assert.equal(retainedTrade[0].price, 20);
@@ -443,12 +566,22 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
     body: { advisorId: advisorA, investmentType: "ORDINARY SHARES" },
   });
   assert.equal(annotateImported.status, 200);
+  const importedMetadata = await db.select().from(lrsEntryMetadata)
+    .where(eq(lrsEntryMetadata.holdingId, importHolding.id));
+  assert.equal(importedMetadata.length, 1);
+  assert.equal(importedMetadata[0].valuationDate, null, "imported terminal date must fall back to its source snapshot");
   const [historyOnlyLink] = await db.insert(tradeTransactions).values({
     tenantId: tenantA, portfolioId: importPortfolio.id, portfolioType: "FOREIGN_STOCKS",
     action: "BUY", name: importHolding.companyName, quantity: 3, price: 100,
     currency: "USD", tradeDate: "2024-03-01", appliedHoldingId: importHolding.id,
     entryMode: "HISTORY_ONLY", sourceReference: TAG,
   }).returning();
+  const importedHoldingBeforeCorrection = await db.select().from(equityHoldings)
+    .where(eq(equityHoldings.id, importHolding.id));
+  const importedSnapshotBeforeCorrection = await db.select().from(snapshots)
+    .where(eq(snapshots.id, importSnapshot.id));
+  const importedTradeBeforeCorrection = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.id, historyOnlyLink.id));
   const correctionRead = await request(`/api/holding-corrections/equity_holding/${importHolding.id}`);
   assert.equal(correctionRead.status, 200);
   assert.notEqual(correctionRead.body.sourceKind, "TRANSACTION_DERIVED");
@@ -460,6 +593,35 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   holdings = await request("/api/portfolios/lrs-holdings");
   assert.equal(holdings.body.some((row: any) =>
     row.id === importHolding.id && row.currentValue === 444 && row.marketPrice === 148), true);
+  const importedProjectedHistory = await request(`/api/lrs/entries/${importHolding.id}/history`);
+  const importedProjectedPerformance = await request(`/api/holdings/${importHolding.id}/performance`);
+  assert.equal(importedProjectedHistory.status, 200);
+  assert.equal(importedProjectedHistory.body.transactions.length, 1);
+  assert.equal(importedProjectedHistory.body.transactions[0].id, historyOnlyLink.id);
+  assert.equal(importedProjectedHistory.body.transactions[0].source, "imported");
+  assert.equal(importedProjectedHistory.body.xirr.status, "calculated");
+  assert.equal(importedProjectedHistory.body.xirr.valuationDate, "2025-03-01");
+  assert.ok(Math.abs(importedProjectedHistory.body.xirr.value - 48) < 1e-8);
+  assert.equal(importedProjectedPerformance.status, 200);
+  assert.equal(importedProjectedPerformance.body.calculationStatus, "ok");
+  assert.equal(importedProjectedPerformance.body.asOfDate, "2025-03-01");
+  assert.equal(
+    importedProjectedPerformance.body.calculatedXirr,
+    importedProjectedHistory.body.xirr.value,
+    "both endpoints use corrected value 444 and snapshot-date fallback over raw holding value 333",
+  );
+  assert.deepEqual(
+    await db.select().from(equityHoldings).where(eq(equityHoldings.id, importHolding.id)),
+    importedHoldingBeforeCorrection,
+  );
+  assert.deepEqual(
+    await db.select().from(snapshots).where(eq(snapshots.id, importSnapshot.id)),
+    importedSnapshotBeforeCorrection,
+  );
+  assert.deepEqual(
+    await db.select().from(tradeTransactions).where(eq(tradeTransactions.id, historyOnlyLink.id)),
+    importedTradeBeforeCorrection,
+  );
   const [valuationApplyingLink] = await db.insert(tradeTransactions).values({
     tenantId: tenantA, portfolioId: importPortfolio.id, portfolioType: "FOREIGN_STOCKS",
     action: "BUY", name: importHolding.companyName, quantity: 1, price: 100,

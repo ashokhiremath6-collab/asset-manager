@@ -174,7 +174,7 @@ export default function ForeignStocks() {
       editDisabledReason: h.isManualEntry ? "Use “Edit investment details” to update this manual register entry." : null,
       menuActions: [
         { label: h.isManualEntry ? "Edit investment details" : "Edit metadata", onClick: () => setEntryDialog({ open: true, entry: h }) },
-        { label: "Purchase / sale history", onClick: () => setHistoryHolding(h) },
+        { label: "Purchase / sale / dividend history", onClick: () => setHistoryHolding(h) },
         { label: "Remove from current values", destructive: true, onClick: () => setConfirmHoldingId(h.id) },
       ],
       extraFields: {

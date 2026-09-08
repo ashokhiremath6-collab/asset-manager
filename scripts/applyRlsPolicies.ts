@@ -113,6 +113,40 @@ async function apply() {
 
     // Append-only record history: application users can select and insert
     // revisions, but can never update/delete prior evidence.
+    // Drizzle push does not reliably reconcile changed CHECK expressions, so
+    // make this additive/constraint refresh safe for existing installations.
+    await client.query(`
+      ALTER TABLE lrs_record_history_events
+        ADD COLUMN IF NOT EXISTS gross_amount double precision,
+        ADD COLUMN IF NOT EXISTS tax_withheld double precision,
+        ADD COLUMN IF NOT EXISTS net_amount double precision;
+      ALTER TABLE lrs_record_history_events
+        DROP CONSTRAINT IF EXISTS lrs_record_history_action_check,
+        DROP CONSTRAINT IF EXISTS lrs_record_history_quantity_check,
+        DROP CONSTRAINT IF EXISTS lrs_record_history_price_check,
+        DROP CONSTRAINT IF EXISTS lrs_record_history_dividend_fields_check;
+      ALTER TABLE lrs_record_history_events
+        ALTER COLUMN quantity DROP NOT NULL,
+        ALTER COLUMN price DROP NOT NULL,
+        ALTER COLUMN gross_amount TYPE double precision USING gross_amount::double precision,
+        ALTER COLUMN tax_withheld TYPE double precision USING tax_withheld::double precision,
+        ALTER COLUMN net_amount TYPE double precision USING net_amount::double precision;
+      ALTER TABLE lrs_record_history_events
+        ADD CONSTRAINT lrs_record_history_action_check CHECK (action IN ('BUY', 'SELL', 'DIVIDEND')),
+        ADD CONSTRAINT lrs_record_history_quantity_check CHECK (action = 'DIVIDEND' OR quantity > 0),
+        ADD CONSTRAINT lrs_record_history_price_check CHECK (action = 'DIVIDEND' OR price >= 0),
+        ADD CONSTRAINT lrs_record_history_dividend_fields_check CHECK (
+          (action = 'DIVIDEND' AND quantity IS NULL AND price IS NULL AND fees = 0
+            AND gross_amount > 0 AND tax_withheld >= 0 AND tax_withheld <= gross_amount
+            AND abs(net_amount - (gross_amount - tax_withheld))
+              <= 1e-6 * greatest(1.0, abs(gross_amount), abs(tax_withheld))
+            AND abs(amount::double precision - net_amount)
+              <= 1e-6 * greatest(1.0, abs(net_amount)))
+          OR
+          (action <> 'DIVIDEND' AND quantity IS NOT NULL AND price IS NOT NULL
+            AND gross_amount IS NULL AND tax_withheld IS NULL AND net_amount IS NULL)
+        );
+    `);
     for (const operation of ["select", "insert", "update", "delete"]) {
       await client.query(`DROP POLICY IF EXISTS lrs_record_history_events_${operation}_policy ON lrs_record_history_events`);
     }

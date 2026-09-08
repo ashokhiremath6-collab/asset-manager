@@ -24,19 +24,29 @@ export const lrsApi = {
     lrsJson<void>("DELETE", `/api/lrs/entries/${encodeURIComponent(holdingId)}/history/${encodeURIComponent(recordId)}`, { version }),
 };
 
-export type LrsHistoryPayload = {
-  action: "BUY" | "SELL";
+type LrsHistoryBase = {
   tradeDate: string;
-  quantity: number;
-  price: number;
-  fees: number;
   currency: string;
   notes?: string | null;
 };
 
-export type LrsHistoryRecord = LrsHistoryPayload & {
+export type LrsHistoryAction = "BUY" | "SELL" | "DIVIDEND";
+
+export type LrsHistoryPayload = LrsHistoryBase & (
+  | { action: "BUY" | "SELL"; quantity: number; price: number; fees: number }
+  | { action: "DIVIDEND"; grossAmount: number; taxWithheld: number }
+);
+
+export type LrsHistoryRecord = LrsHistoryBase & {
   id: string;
   version: number;
+  action: LrsHistoryAction;
+  quantity: number | null;
+  price: number | null;
+  fees: number;
+  grossAmount?: number | null;
+  taxWithheld?: number | null;
+  netAmount?: number | null;
   amount?: number | null;
   source: "manual" | "imported";
 };
@@ -46,4 +56,11 @@ export type LrsHistoryResponse = {
   currentHoldingId?: string | null;
   isWritable?: boolean;
   reason?: string | null;
+  xirr?: {
+    status: "calculated" | "unavailable";
+    value: number | null;
+    reason: string | null;
+    valuationDate: string | null;
+    currency: string;
+  };
 };

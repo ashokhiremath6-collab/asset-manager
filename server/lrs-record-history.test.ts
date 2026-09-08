@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deriveLrsHistoryAmount, lrsHistoryInputSchema } from "./lrs-record-history";
+import {
+  deriveLrsDividendAmounts,
+  deriveLrsHistoryAmount,
+  lrsHistoryInputSchema,
+} from "./lrs-record-history";
 
 test("LRS record-only history validates monetary inputs", () => {
   const valid = lrsHistoryInputSchema.safeParse({
@@ -16,6 +20,37 @@ test("LRS record-only history validates monetary inputs", () => {
     { action: "BUY", tradeDate: "2025-01-01", quantity: 0, price: 1, fees: 0, currency: "USD" },
     { action: "BUY", tradeDate: "2025-01-01", quantity: 1, price: -1, fees: 0, currency: "USD" },
     { action: "SELL", tradeDate: "2025-01-01", quantity: 1, price: 2, fees: 3, currency: "USD" },
+  ]) {
+    assert.equal(lrsHistoryInputSchema.safeParse(input).success, false);
+  }
+});
+
+test("LRS record-only history validates and derives dividends server-side", () => {
+  const valid = lrsHistoryInputSchema.safeParse({
+    action: "DIVIDEND", tradeDate: "2025-01-31", currency: "usd",
+    grossAmount: 100, taxWithheld: 15, notes: "cash distribution",
+  });
+  assert.equal(valid.success, true);
+  if (valid.success) {
+    assert.equal(valid.data.taxWithheld, 15);
+  }
+  assert.deepEqual(deriveLrsDividendAmounts({ grossAmount: 0.30, taxWithheld: 0.10 }), {
+    grossAmount: 0.30,
+    taxWithheld: 0.10,
+    netAmount: 0.20,
+  });
+  assert.equal(
+    deriveLrsDividendAmounts({ grossAmount: 250.50, taxWithheld: 25.25 }).netAmount,
+    225.25,
+  );
+
+  for (const input of [
+    { action: "DIVIDEND", tradeDate: "2025-01-31", currency: "USD", grossAmount: 0, taxWithheld: 0 },
+    { action: "DIVIDEND", tradeDate: "2025-01-31", currency: "USD", grossAmount: 10, taxWithheld: -1 },
+    { action: "DIVIDEND", tradeDate: "2025-01-31", currency: "USD", grossAmount: 10, taxWithheld: 11 },
+    { action: "DIVIDEND", tradeDate: "2025-01-31", currency: "USD", grossAmount: Infinity, taxWithheld: 0 },
+    { action: "DIVIDEND", tradeDate: "2025-01-31", currency: "USD", grossAmount: 10, taxWithheld: 0, amount: 999 },
+    { action: "DIVIDEND", tradeDate: "2025-01-31", currency: "USD", grossAmount: 10, taxWithheld: 0, quantity: 1 },
   ]) {
     assert.equal(lrsHistoryInputSchema.safeParse(input).success, false);
   }
