@@ -68,3 +68,4 @@
 - [Universal XIRR adapters](universal-xirr-adapters.md) — normalize existing asset ledgers at read time; never blend holding returns or invent missing transaction history.
 - [Stock subcategory identity](stock-subcategory-identity.md) — portfolio subcategories follow exact security identity across snapshots; DBS evidence ISIN is authoritative.
 - [Cross-class asset moves](cross-class-asset-moves.md) — reclassify holdings atomically from effective values; never double-count or silently strand dated history.
+- [LRS manual register](lrs-manual-register.md) — removals retain corrected identity claims; manual positions remain independent and their dated values authoritative.

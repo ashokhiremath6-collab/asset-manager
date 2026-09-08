@@ -78,6 +78,39 @@ async function apply() {
       )`);
     console.log("[rls] stock categories: tenant policies applied, RLS enabled and forced");
 
+    // LRS advisor names and entry metadata are tenant-owned.  Metadata also
+    // records current-view removals, so it must never be visible cross-tenant.
+    for (const table of ["lrs_advisors", "lrs_entry_metadata"]) {
+      for (const operation of ["select", "insert", "update", "delete"]) {
+        await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);
+      }
+      await client.query(`CREATE POLICY ${table}_select_policy ON ${table} FOR SELECT USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_insert_policy ON ${table} FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_update_policy ON ${table} FOR UPDATE USING (tenant_id = current_app_tenant_id()) WITH CHECK (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_delete_policy ON ${table} FOR DELETE USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+    }
+    await client.query(`DROP POLICY lrs_entry_metadata_insert_policy ON lrs_entry_metadata`);
+    await client.query(`DROP POLICY lrs_entry_metadata_update_policy ON lrs_entry_metadata`);
+    const lrsMetadataTenantCheck = `
+      tenant_id = current_app_tenant_id()
+      AND (advisor_id IS NULL OR EXISTS (
+        SELECT 1 FROM lrs_advisors a
+        WHERE a.id = advisor_id AND a.tenant_id = current_app_tenant_id() AND a.archived_at IS NULL
+      ))
+      AND EXISTS (
+        SELECT 1 FROM equity_holdings h
+        JOIN snapshots s ON s.id = h.snapshot_id
+        JOIN portfolios p ON p.id = s.portfolio_id
+        WHERE h.id = holding_id AND p.tenant_id = current_app_tenant_id() AND p.type = 'FOREIGN_STOCKS'
+      )
+    `;
+    await client.query(`CREATE POLICY lrs_entry_metadata_insert_policy ON lrs_entry_metadata FOR INSERT WITH CHECK (${lrsMetadataTenantCheck})`);
+    await client.query(`CREATE POLICY lrs_entry_metadata_update_policy ON lrs_entry_metadata FOR UPDATE
+      USING (tenant_id = current_app_tenant_id()) WITH CHECK (${lrsMetadataTenantCheck})`);
+    console.log("[rls] LRS advisors and entry metadata: tenant policies applied, RLS enabled and forced");
+
     await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_select_policy ON dbs_statement_documents`);
     await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_insert_policy ON dbs_statement_documents`);
     await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_update_policy ON dbs_statement_documents`);

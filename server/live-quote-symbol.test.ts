@@ -10,6 +10,17 @@ import {
   resolveVerifiedQuoteSymbol,
 } from "./live-quote-symbol";
 
+test("manual LRS values and removal claims never receive a live quote overlay", () => {
+  const listed = { companyName: "Apple", ticker: "AAPL", quantity: 10, currency: "USD" };
+  assert.equal(isLiveQuoteEligibleHolding(listed, "FOREIGN_STOCKS"), true);
+  assert.equal(isLiveQuoteEligibleHolding({
+    ...listed, rawRowJson: { pricingProvenance: "MANUAL" },
+  }, "FOREIGN_STOCKS"), false);
+  assert.equal(isLiveQuoteEligibleHolding({
+    ...listed, __lrsRemovalTombstone: true,
+  }, "FOREIGN_STOCKS"), false);
+});
+
 test("normalizes common imported company-name variations", () => {
   assert.equal(
     normalizeQuoteCompanyName("Cholamandalam Investment & Finance Company Ltd."),

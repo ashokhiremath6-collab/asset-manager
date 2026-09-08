@@ -16,6 +16,7 @@ import {
   bankCashBalances,
   bankCashStatementImports,
   entities,
+  portfolios,
   pmsCashFlows,
   snapshots,
   equityHoldings,
@@ -31,9 +32,12 @@ import {
   privateInvestments,
   stockCategories,
   stockCategoryAssignments,
+  lrsAdvisors,
+  lrsEntryMetadata,
   holdingCorrections,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
+import { LRS_INVESTMENT_TYPES } from "@shared/lrs-entry";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { type Server } from "http";
 import multer from "multer";
@@ -116,6 +120,7 @@ import {
   buildCanonicalRowSlices,
   applyCanonicalHoldingCorrections,
   canonicalPortfolioClass,
+  canonicalPortfolioIdentityKey,
   canonicalSnapshotBaseValue,
   dedupeCurrentPortfolioEntries,
   isCurrentInsuranceInvestment,
@@ -130,6 +135,7 @@ import {
   selectCanonicalOwnerSlices,
 } from "./current-value-aggregation";
 import { purchaseDateValidationError } from "./purchase-date-validation";
+import { isStrictIsoDate, projectLrsCurrentSnapshot } from "./lrs-entry-domain";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
 import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES } from "./real-estate-vault";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
@@ -3122,6 +3128,9 @@ export async function registerRoutes(
         !fsIds || (entityId ? fsIds.has(entityId) : fsIncludeUnassigned);
       const foreignPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name) && fsMatches(p.entityId));
+      const fsMetadata = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        tx.select().from(lrsEntryMetadata).where(eq(lrsEntryMetadata.tenantId, tenantId)));
+      const fsMetadataByHolding = new Map(fsMetadata.map((row) => [row.holdingId, row]));
       const fsSecurityResolver = await loadSecurityQuoteResolver();
       // Gather every portfolio's latest holdings first, then fetch ALL live
       // quotes in one batch — no per-portfolio Yahoo calls.
@@ -3129,19 +3138,21 @@ export async function registerRoutes(
         const current = await loadCurrentPortfolioHoldingsAcrossOwners(fp);
         return current ? { portfolio: fp, ...current } : null;
       }))).filter(Boolean) as any[];
-      const fsCurrent = applyLrsCurrentView(fsCandidates);
+      const fsCurrent = applyLrsCurrentView(fsCandidates) as any[];
       const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
       for (const current of fsCurrent) {
         const fp = current.portfolio;
-        const { latest, holdings } = current;
+        const { latest } = current;
+        const hadRemoval = current.holdings.some((holding: any) => !!fsMetadataByHolding.get(holding.id)?.deletedAt);
+        const holdings = current.holdings.filter((holding: any) => !fsMetadataByHolding.get(holding.id)?.deletedAt);
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
-          if (!isLiveQuoteEligibleHolding(h, fp.type)) continue;
+          if (fsMetadataByHolding.get(h.id)?.isManualEntry || !isLiveQuoteEligibleHolding(h, fp.type)) continue;
           const sym = resolveDatabaseFirstQuoteSymbol(h, fsSecurityResolver, fp.market);
           if (sym) symByHolding.set(h.id, sym);
         }
         const holdingTotal = holdings.reduce((sum: number, holding: any) => sum + (holding.currentValue || 0), 0);
-        fsData.push({ fp, total: current.partial ? holdingTotal : (latest.totalValue || holdingTotal), holdings, symByHolding });
+        fsData.push({ fp, total: current.partial || hadRemoval ? holdingTotal : (latest.totalValue || holdingTotal), holdings, symByHolding });
       }
       const fsAllSymbols = Array.from(new Set(fsData.flatMap((d) => Array.from(d.symByHolding.values()))));
       const fsQuotes = fsAllSymbols.length > 0 ? await getLiveQuotes(fsAllSymbols) : {};
@@ -3173,6 +3184,121 @@ export async function registerRoutes(
     }
   });
 
+  const lrsEntryBodySchema = sifZ.object({
+    name: sifZ.string().trim().min(1).max(500),
+    investmentType: sifZ.enum(LRS_INVESTMENT_TYPES),
+    advisorId: sifZ.string().uuid().nullable().optional(),
+    entityId: sifZ.string().uuid(),
+    currency: sifZ.string().trim().min(3).max(12),
+    purchaseDate: sifZ.string().refine(isStrictIsoDate, "Invalid purchase date").nullable().optional(),
+    valuationDate: sifZ.string().refine(isStrictIsoDate, "Invalid valuation date"),
+    quantity: sifZ.number().finite().nonnegative().nullable().optional(),
+    avgCost: sifZ.number().finite().nonnegative().nullable().optional(),
+    marketPrice: sifZ.number().finite().nonnegative().nullable().optional(),
+    purchaseValue: sifZ.number().finite().nonnegative(),
+    currentValue: sifZ.number().finite().nonnegative(),
+    couponRate: sifZ.number().finite().nonnegative().nullable().optional(),
+    maturityDate: sifZ.string().refine(isStrictIsoDate, "Invalid maturity date").nullable().optional(),
+    isin: sifZ.string().trim().max(100).nullable().optional(),
+    notes: sifZ.string().max(10000).nullable().optional(),
+  }).strict();
+  const lrsMetadataPatchSchema = lrsEntryBodySchema.partial().strict();
+  const normalizedLrsAdvisorName = (value: string) => value.trim().replace(/\s+/g, " ").toUpperCase();
+
+  app.get("/api/lrs/advisors", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const rows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+      tx.select({ id: lrsAdvisors.id, name: lrsAdvisors.name })
+        .from(lrsAdvisors).where(and(eq(lrsAdvisors.tenantId, tenantId), isNull(lrsAdvisors.archivedAt))).orderBy(lrsAdvisors.name),
+    );
+    res.json(rows);
+  });
+  app.post("/api/lrs/advisors", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const parsed = sifZ.object({ name: sifZ.string().trim().min(1).max(200) }).strict().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "A non-empty advisor name is required" });
+    try {
+      const name = parsed.data.name.replace(/\s+/g, " ");
+      const normalizedName = normalizedLrsAdvisorName(name);
+      const advisor = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        // Serialize create/reactivate by tenant + normalized label. The unique
+        // index remains the final guard, while this lock makes the lifecycle
+        // deterministic for concurrent requests.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`lrs-advisor-name:${tenantId}:${normalizedName}`}))`);
+        const [existing] = await tx.select().from(lrsAdvisors).where(and(
+          eq(lrsAdvisors.tenantId, tenantId),
+          eq(lrsAdvisors.normalizedName, normalizedName),
+        )).limit(1);
+        if (existing && !existing.archivedAt) {
+          throw Object.assign(new Error("Advisor name already exists"), { status: 409 });
+        }
+        if (existing) {
+          const [reactivated] = await tx.update(lrsAdvisors).set({
+            name,
+            archivedAt: null,
+            updatedAt: new Date(),
+          }).where(and(
+            eq(lrsAdvisors.id, existing.id),
+            eq(lrsAdvisors.tenantId, tenantId),
+          )).returning({ id: lrsAdvisors.id, name: lrsAdvisors.name });
+          return reactivated;
+        }
+        const [created] = await tx.insert(lrsAdvisors).values({
+          tenantId, name, normalizedName,
+        }).returning({ id: lrsAdvisors.id, name: lrsAdvisors.name });
+        return created;
+      });
+      res.status(201).json(advisor);
+    } catch (error: any) {
+      const conflict = error?.status === 409 || error?.code === "23505";
+      res.status(conflict ? 409 : 500).json({ message: conflict ? "Advisor name already exists" : "Failed to create advisor" });
+    }
+  });
+  app.patch("/api/lrs/advisors/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const parsed = sifZ.object({ name: sifZ.string().trim().min(1).max(200) }).strict().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "A non-empty advisor name is required" });
+    try {
+      const name = parsed.data.name.replace(/\s+/g, " ");
+      const [advisor] = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        tx.update(lrsAdvisors).set({ name, normalizedName: normalizedLrsAdvisorName(name), updatedAt: new Date() })
+          .where(and(eq(lrsAdvisors.id, param(req, "id")), eq(lrsAdvisors.tenantId, tenantId)))
+          .returning({ id: lrsAdvisors.id, name: lrsAdvisors.name }),
+      );
+      if (!advisor) return res.status(404).json({ message: "Advisor not found" });
+      res.json(advisor);
+    } catch (error: any) {
+      res.status(error?.code === "23505" ? 409 : 500).json({ message: error?.code === "23505" ? "Advisor name already exists" : "Failed to rename advisor" });
+    }
+  });
+  app.delete("/api/lrs/advisors/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const outcome = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`lrs-advisor:${tenantId}:${param(req, "id")}`}))`);
+      const [advisor] = await tx.select({ id: lrsAdvisors.id }).from(lrsAdvisors)
+        .where(and(eq(lrsAdvisors.id, param(req, "id")), eq(lrsAdvisors.tenantId, tenantId))).limit(1);
+      if (!advisor) return "missing";
+      const [inUse] = await tx.select({ id: lrsEntryMetadata.id }).from(lrsEntryMetadata)
+        .where(and(eq(lrsEntryMetadata.tenantId, tenantId), eq(lrsEntryMetadata.advisorId, advisor.id), isNull(lrsEntryMetadata.deletedAt))).limit(1);
+      if (inUse) return "in-use";
+      const [historicalReference] = await tx.select({ id: lrsEntryMetadata.id }).from(lrsEntryMetadata)
+        .where(and(eq(lrsEntryMetadata.tenantId, tenantId), eq(lrsEntryMetadata.advisorId, advisor.id))).limit(1);
+      if (historicalReference) {
+        await tx.update(lrsAdvisors).set({ archivedAt: new Date(), updatedAt: new Date() })
+          .where(eq(lrsAdvisors.id, advisor.id));
+        return "archived";
+      }
+      await tx.delete(lrsAdvisors).where(eq(lrsAdvisors.id, advisor.id));
+      return "deleted";
+    });
+    if (outcome === "missing") return res.status(404).json({ message: "Advisor not found" });
+    if (outcome === "in-use") return res.status(409).json({ message: "Advisor is assigned to LRS entries and cannot be deleted" });
+    res.status(204).end();
+  });
+
   // Batch: flattened holdings across all LRS portfolios (latest snapshot each),
   // powering the LRS list view. Entity/group scoping happens client-side.
   app.get("/api/portfolios/lrs-holdings", async (req: Request, res: Response) => {
@@ -3190,7 +3316,7 @@ export async function registerRoutes(
       };
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
-      const { lrsCategoryAssignments, lrsLedgerTransactions } = await withTenantDbContext(
+      const { lrsCategoryAssignments, lrsLedgerTransactions, metadata, advisors } = await withTenantDbContext(
         getUserId(req),
         tenantId,
         async (tx) => {
@@ -3207,9 +3333,15 @@ export async function registerRoutes(
           stockCategories, eq(stockCategories.id, stockCategoryAssignments.categoryId),
           ).where(eq(stockCategoryAssignments.tenantId, tenantId));
           const lrsLedgerTransactions = await storage.getTradeTransactions(tenantId, tx);
-          return { lrsCategoryAssignments, lrsLedgerTransactions };
+          const metadata = await tx.select().from(lrsEntryMetadata)
+            .where(eq(lrsEntryMetadata.tenantId, tenantId));
+          const advisors = await tx.select().from(lrsAdvisors)
+            .where(eq(lrsAdvisors.tenantId, tenantId));
+          return { lrsCategoryAssignments, lrsLedgerTransactions, metadata, advisors };
         },
       );
+      const lrsMetadataByHoldingId = new Map(metadata.map((row) => [row.holdingId, row]));
+      const lrsAdvisorNameById = new Map(advisors.map((row) => [row.id, row.name]));
       const lrsSecurityResolver = await loadSecurityQuoteResolver();
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
@@ -3219,13 +3351,21 @@ export async function registerRoutes(
         const { latest, holdings } = current;
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
+          if (lrsMetadataByHoldingId.get(h.id)?.deletedAt) continue;
           if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
           const sym = resolveDatabaseFirstQuoteSymbol(h, lrsSecurityResolver, p.market);
           if (sym) symByHolding.set(h.id, sym);
         }
         return { portfolio: p, p, latest, holdings, symByHolding, partial: current.partial };
       }))).filter(Boolean) as Array<{ portfolio: any; p: any; latest: any; holdings: any[]; symByHolding: Map<string, string> }>;
-      const lrsData = applyLrsCurrentView(lrsCandidates);
+      // DBS/current-owner claims must participate in supersession first. Only
+      // then hide tombstoned rows, otherwise legacy Wealth Register rows can
+      // become visible again after their authoritative DBS successor is removed.
+      const lrsData = (applyLrsCurrentView(lrsCandidates) as typeof lrsCandidates)
+        .map((entry) => ({
+          ...entry,
+          holdings: entry.holdings.filter((holding) => !lrsMetadataByHoldingId.get(holding.id)?.deletedAt),
+        }));
       const lrsHoldingIdentityCounts = new Map<string, number>();
       for (const { p, holdings } of lrsData) {
         for (const holding of holdings) {
@@ -3256,7 +3396,8 @@ export async function registerRoutes(
         for (const h of holdings) {
           // Prefer the holding's own entity link; fall back to the portfolio's.
           const entityId = h.entityId || p.entityId || null;
-          const sym = symByHolding.get(h.id);
+          const metadata = lrsMetadataByHoldingId.get(h.id);
+          const sym = metadata?.isManualEntry ? undefined : symByHolding.get(h.id);
           const livePrice = sym ? usableQuotePrice(quotes[sym], h.currency || p.currency) : undefined;
           const liveValue = livePrice && (h.quantity || 0) > 0
             ? Math.round(livePrice * h.quantity * 100) / 100
@@ -3349,6 +3490,14 @@ export async function registerRoutes(
             irr: ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
             asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
             rawRowJson: h.rawRowJson || null,
+            investmentType: metadata?.investmentType || null,
+            advisorId: metadata?.advisorId || null,
+            advisorName: metadata?.advisorId ? (lrsAdvisorNameById.get(metadata.advisorId) || "Unassigned") : "Unassigned",
+            isManualEntry: metadata?.isManualEntry || false,
+            couponRate: metadata?.couponRate ?? null,
+            maturityDate: metadata?.maturityDate ?? null,
+            notes: metadata?.notes ?? null,
+            valuationDate: metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
             stockCategory: categoryAssignment
               ? { id: categoryAssignment.categoryId, name: categoryAssignment.categoryName }
               : null,
@@ -3359,6 +3508,218 @@ export async function registerRoutes(
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
+  });
+
+  app.post("/api/lrs/entries", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const parsed = lrsEntryBodySchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid LRS entry", issues: parsed.error.issues });
+    const input = parsed.data;
+    if ((input.purchaseDate && input.valuationDate < input.purchaseDate) ||
+        (input.purchaseDate && input.maturityDate && input.maturityDate < input.purchaseDate)) {
+      return res.status(400).json({ message: "Valuation/maturity dates cannot precede purchase date" });
+    }
+    // BANK CASH created here remains an LRS-only foreign balance. It never
+    // creates bank_cash_accounts/balances; callers must not enter the same
+    // balance in both modules or they are intentionally recording two assets.
+    try {
+      const holding = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`lrs-manual-entry:${tenantId}:${input.entityId}`}))`);
+        const [entity] = await tx.select({ id: entities.id }).from(entities)
+          .where(and(eq(entities.id, input.entityId), eq(entities.tenantId, tenantId))).limit(1);
+        if (!entity) throw Object.assign(new Error("Owner does not belong to this tenant"), { status: 400 });
+        if (input.advisorId) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`lrs-advisor:${tenantId}:${input.advisorId}`}))`);
+          const [advisor] = await tx.select({ id: lrsAdvisors.id }).from(lrsAdvisors)
+            .where(and(eq(lrsAdvisors.id, input.advisorId), eq(lrsAdvisors.tenantId, tenantId), isNull(lrsAdvisors.archivedAt))).limit(1);
+          if (!advisor) throw Object.assign(new Error("Advisor does not belong to this tenant"), { status: 400 });
+        }
+        // One portfolio per manual position prevents a newer manual valuation
+        // from superseding another position in the snapshot owner merge.
+        const [portfolio] = await tx.insert(portfolios).values({
+          name: `LRS Manual • ${input.name}`, type: "FOREIGN_STOCKS", entityId: input.entityId,
+          userId: getUserId(req), tenantId, currency: input.currency.toUpperCase(),
+          provenance: "LRS_MANUAL_PRICING",
+        }).returning();
+        const [snapshot] = await tx.insert(snapshots).values({
+          portfolioId: portfolio.id, asOfDate: input.valuationDate, totalValue: input.currentValue,
+          sourceName: "LRS manual entry", evidenceKind: "MANUAL_LRS",
+        }).returning();
+        const [created] = await tx.insert(equityHoldings).values({
+          snapshotId: snapshot.id, entityId: input.entityId, companyName: input.name,
+          isin: input.isin || null, currency: input.currency.toUpperCase(), quantity: input.quantity ?? 0,
+          avgCost: input.avgCost ?? null, marketPrice: input.marketPrice ?? null,
+          purchaseValue: input.purchaseValue, currentValue: input.currentValue,
+          purchaseDate: input.purchaseDate ?? null, rawRowJson: { pricingProvenance: "MANUAL", valuationDate: input.valuationDate },
+        }).returning();
+        await tx.insert(lrsEntryMetadata).values({
+          tenantId, holdingId: created.id, advisorId: input.advisorId || null, investmentType: input.investmentType,
+          isManualEntry: true, valuationDate: input.valuationDate, couponRate: input.couponRate ?? null,
+          maturityDate: input.maturityDate ?? null, notes: input.notes ?? null,
+        });
+        return created;
+      });
+      classificationCacheByTenant.delete(tenantId);
+      dashboardResponseCache.invalidateTenant(tenantId);
+      res.status(201).json({ id: holding.id });
+    } catch (error: any) {
+      res.status(error?.status || 500).json({ message: error?.message || "Failed to create LRS entry" });
+    }
+  });
+
+  app.patch("/api/lrs/entries/:holdingId", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const parsed = lrsMetadataPatchSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid LRS entry", issues: parsed.error.issues });
+    const input = parsed.data;
+    if (input.purchaseDate && input.valuationDate && input.valuationDate < input.purchaseDate) {
+      return res.status(400).json({ message: "Valuation date cannot precede purchase date" });
+    }
+    try {
+      const updated = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const readCurrentRow = async () => {
+          const [found] = await tx.select({ metadata: lrsEntryMetadata, holding: equityHoldings, portfolio: portfolios })
+            .from(equityHoldings).leftJoin(lrsEntryMetadata, eq(lrsEntryMetadata.holdingId, equityHoldings.id))
+            .innerJoin(snapshots, eq(equityHoldings.snapshotId, snapshots.id))
+            .innerJoin(portfolios, eq(snapshots.portfolioId, portfolios.id))
+            .where(and(eq(equityHoldings.id, param(req, "holdingId")), eq(portfolios.tenantId, tenantId), eq(portfolios.type, "FOREIGN_STOCKS"))).limit(1);
+          return found;
+        };
+        const beforeLock = await readCurrentRow();
+        if (!beforeLock) throw Object.assign(new Error("LRS entry not found"), { status: 404 });
+        await acquirePortfolioWriteLock(tx, tenantId, beforeLock.portfolio.id);
+        // READ COMMITTED re-read under the lock closes edit/edit and
+        // edit/delete races. A competing revision has tombstoned this row.
+        const row = await readCurrentRow();
+        if (!row || row.metadata?.deletedAt) throw Object.assign(new Error("LRS entry was deleted or superseded"), { status: 409 });
+        const effectivePurchaseDate = input.purchaseDate === undefined ? row.holding.purchaseDate : input.purchaseDate;
+        const effectiveValuationDate = input.valuationDate ?? row.metadata?.valuationDate;
+        const effectiveMaturityDate = input.maturityDate === undefined ? row.metadata?.maturityDate : input.maturityDate;
+        if (effectivePurchaseDate && effectiveValuationDate && effectiveValuationDate < effectivePurchaseDate) {
+          throw Object.assign(new Error("Valuation date cannot precede purchase date"), { status: 400 });
+        }
+        if (effectivePurchaseDate && effectiveMaturityDate && effectiveMaturityDate < effectivePurchaseDate) {
+          throw Object.assign(new Error("Maturity date cannot precede purchase date"), { status: 400 });
+        }
+        if (!row.metadata?.isManualEntry) {
+          const importedFinancialFields = ["name", "entityId", "currency", "purchaseDate", "quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue", "isin"];
+          if (importedFinancialFields.some((field) => Object.prototype.hasOwnProperty.call(input, field))) {
+            throw Object.assign(new Error("Imported statement values cannot be changed here; only advisor, category and LRS annotations may be updated"), { status: 409 });
+          }
+        }
+        if (input.advisorId) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`lrs-advisor:${tenantId}:${input.advisorId}`}))`);
+          const [advisor] = await tx.select({ id: lrsAdvisors.id }).from(lrsAdvisors).where(and(
+            eq(lrsAdvisors.id, input.advisorId),
+            eq(lrsAdvisors.tenantId, tenantId),
+            isNull(lrsAdvisors.archivedAt),
+          )).limit(1);
+          if (!advisor) throw Object.assign(new Error("Advisor does not belong to this tenant"), { status: 400 });
+        }
+        if (input.entityId) {
+          const [entity] = await tx.select({ id: entities.id }).from(entities).where(and(eq(entities.id, input.entityId), eq(entities.tenantId, tenantId))).limit(1);
+          if (!entity) throw Object.assign(new Error("Owner does not belong to this tenant"), { status: 400 });
+        }
+        const metadataChanges = {
+          advisorId: input.advisorId, investmentType: input.investmentType, valuationDate: input.valuationDate,
+          couponRate: input.couponRate, maturityDate: input.maturityDate, notes: input.notes, updatedAt: new Date(),
+        };
+        const manualFinancialFields = ["name", "entityId", "currency", "purchaseDate", "valuationDate", "quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue", "isin"];
+        const versionManualEntry = !!row.metadata?.isManualEntry &&
+          manualFinancialFields.some((field) => Object.prototype.hasOwnProperty.call(input, field));
+        if (versionManualEntry) {
+          const entityId = input.entityId ?? row.holding.entityId ?? row.portfolio.entityId;
+          const valuationDate = input.valuationDate ?? row.metadata!.valuationDate;
+          if (!entityId || !valuationDate) throw Object.assign(new Error("Owner and valuation date are required"), { status: 400 });
+          const [portfolio] = await tx.insert(portfolios).values({
+            name: `LRS Manual • ${input.name ?? row.holding.companyName}`, type: "FOREIGN_STOCKS",
+            entityId, userId: getUserId(req), tenantId,
+            currency: (input.currency ?? row.holding.currency ?? row.portfolio.currency ?? "USD").toUpperCase(),
+            provenance: "LRS_MANUAL_PRICING",
+          }).returning();
+          const currentValue = input.currentValue ?? row.holding.currentValue ?? 0;
+          const [snapshot] = await tx.insert(snapshots).values({
+            portfolioId: portfolio.id, asOfDate: valuationDate, totalValue: currentValue,
+            sourceName: "LRS manual entry revision", evidenceKind: "MANUAL_LRS",
+          }).returning();
+          const [created] = await tx.insert(equityHoldings).values({
+            snapshotId: snapshot.id, entityId, companyName: input.name ?? row.holding.companyName,
+            isin: input.isin === undefined ? row.holding.isin : input.isin,
+            currency: (input.currency ?? row.holding.currency ?? "USD").toUpperCase(),
+            quantity: input.quantity === undefined ? row.holding.quantity : (input.quantity ?? 0), avgCost: input.avgCost === undefined ? row.holding.avgCost : input.avgCost,
+            marketPrice: input.marketPrice === undefined ? row.holding.marketPrice : input.marketPrice,
+            purchaseValue: input.purchaseValue ?? row.holding.purchaseValue, currentValue,
+            purchaseDate: effectivePurchaseDate,
+            rawRowJson: { pricingProvenance: "MANUAL", valuationDate, supersedesHoldingId: row.holding.id },
+          }).returning();
+          await tx.update(lrsEntryMetadata).set({
+            deletedAt: new Date(), updatedAt: new Date(),
+            deletionSnapshot: { holding: row.holding, reason: "SUPERSEDED_MANUAL_REVISION", successorHoldingId: created.id },
+          }).where(eq(lrsEntryMetadata.id, row.metadata!.id));
+          await tx.insert(lrsEntryMetadata).values({
+            tenantId, holdingId: created.id,
+            advisorId: input.advisorId === undefined ? row.metadata!.advisorId : input.advisorId,
+            investmentType: input.investmentType ?? row.metadata!.investmentType,
+            isManualEntry: true, valuationDate,
+            couponRate: input.couponRate === undefined ? row.metadata!.couponRate : input.couponRate,
+            maturityDate: input.maturityDate === undefined ? row.metadata!.maturityDate : input.maturityDate,
+            notes: input.notes === undefined ? row.metadata!.notes : input.notes,
+          });
+          return created.id;
+        }
+        if (row.metadata) {
+          await tx.update(lrsEntryMetadata).set(Object.fromEntries(Object.entries(metadataChanges).filter(([, v]) => v !== undefined)))
+            .where(eq(lrsEntryMetadata.id, row.metadata.id));
+        } else {
+          await tx.insert(lrsEntryMetadata).values({
+            tenantId, holdingId: row.holding.id, advisorId: input.advisorId || null,
+            investmentType: input.investmentType || null, isManualEntry: false,
+            valuationDate: input.valuationDate, couponRate: input.couponRate, maturityDate: input.maturityDate, notes: input.notes,
+          });
+        }
+        return row.holding.id;
+      });
+      classificationCacheByTenant.delete(tenantId);
+      dashboardResponseCache.invalidateTenant(tenantId);
+      res.json({ id: updated });
+    } catch (error: any) {
+      res.status(error?.status || 500).json({ message: error?.message || "Failed to update LRS entry" });
+    }
+  });
+
+  app.delete("/api/lrs/entries/:holdingId", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const deleted = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+      const readCurrentRow = async () => {
+        const [found] = await tx.select({ metadata: lrsEntryMetadata, holding: equityHoldings, portfolio: portfolios })
+          .from(equityHoldings).leftJoin(lrsEntryMetadata, eq(lrsEntryMetadata.holdingId, equityHoldings.id))
+          .innerJoin(snapshots, eq(equityHoldings.snapshotId, snapshots.id)).innerJoin(portfolios, eq(snapshots.portfolioId, portfolios.id))
+          .where(and(eq(equityHoldings.id, param(req, "holdingId")), eq(portfolios.tenantId, tenantId), eq(portfolios.type, "FOREIGN_STOCKS"))).limit(1);
+        return found;
+      };
+      const beforeLock = await readCurrentRow();
+      if (!beforeLock) return false;
+      await acquirePortfolioWriteLock(tx, tenantId, beforeLock.portfolio.id);
+      const row = await readCurrentRow();
+      if (!row || row.metadata?.deletedAt) return false;
+      const removal = {
+        deletedAt: new Date(), updatedAt: new Date(),
+        deletionSnapshot: { holding: row.holding, removedAt: new Date().toISOString(), reason: "USER_REMOVED_CURRENT_LRS_ENTRY" },
+      };
+      if (row.metadata) {
+        await tx.update(lrsEntryMetadata).set(removal).where(eq(lrsEntryMetadata.id, row.metadata.id));
+      } else {
+        await tx.insert(lrsEntryMetadata).values({ tenantId, holdingId: row.holding.id, isManualEntry: false, ...removal });
+      }
+      return true;
+    });
+    if (!deleted) return res.status(404).json({ message: "LRS entry not found" });
+    classificationCacheByTenant.delete(tenantId);
+    dashboardResponseCache.invalidateTenant(tenantId);
+    res.status(204).end();
   });
 
   // Batch: all PMS portfolios with entity names and latest snapshot in one call
@@ -3375,7 +3736,7 @@ export async function registerRoutes(
 
       const pmsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "PMS" && isCanonicalPortfolio(p));
-      const entriesByPortfolio = await loadDashboardSnapshotEntries(pmsPortfolios.map((p) => p.id));
+      const entriesByPortfolio = await loadDashboardSnapshotEntries(pmsPortfolios.map((p) => p.id), tenantId, getUserId(req));
       const allPmsHoldings = Array.from(entriesByPortfolio.values())
         .flatMap((entries) => entries.flatMap((entry) => entry.holdings));
       const correctedPmsHoldings = await overlayHoldingRead(
@@ -10591,15 +10952,20 @@ export async function registerRoutes(
   // ─── Dashboard Classification (aggregated) ─────────
   // Load all snapshot/holding rows needed by Dashboard in one database query.
   // Selection and ownership rules are still applied by the existing helpers.
-  async function loadDashboardSnapshotEntries(portfolioIds: string[]) {
+  async function loadDashboardSnapshotEntries(portfolioIds: string[], tenantId: string, userId: string) {
     const byPortfolio = new Map<string, { latest: any; holdings: any[] }[]>();
     if (portfolioIds.length === 0) return byPortfolio;
-    const rows = await db
-      .select({ snapshot: snapshots, holding: equityHoldings })
+    const rows = await withTenantDbContext(userId, tenantId, tx => tx
+      .select({ snapshot: snapshots, holding: equityHoldings, lrsMetadata: lrsEntryMetadata })
       .from(snapshots)
       .leftJoin(equityHoldings, eq(equityHoldings.snapshotId, snapshots.id))
-      .where(inArray(snapshots.portfolioId, portfolioIds));
+      .leftJoin(lrsEntryMetadata, and(
+        eq(lrsEntryMetadata.holdingId, equityHoldings.id),
+        eq(lrsEntryMetadata.tenantId, tenantId),
+      ))
+      .where(inArray(snapshots.portfolioId, portfolioIds)));
     const bySnapshot = new Map<string, { portfolioId: string; latest: any; holdings: any[] }>();
+    const metadataByHolding = new Map<string, any>();
     for (const row of rows) {
       const portfolioId = row.snapshot.portfolioId;
       if (!portfolioId) continue;
@@ -10609,10 +10975,19 @@ export async function registerRoutes(
         bySnapshot.set(row.snapshot.id, entry);
       }
       if (row.holding) entry.holdings.push(row.holding);
+      if (row.lrsMetadata) metadataByHolding.set(row.lrsMetadata.holdingId, row.lrsMetadata);
     }
     for (const entry of bySnapshot.values()) {
       const list = byPortfolio.get(entry.portfolioId) ?? [];
-      list.push({ latest: entry.latest, holdings: entry.holdings });
+      // Once a holding is tombstoned the statement headline is no longer the
+      // current value. Replace only the in-memory projection headline; the
+      // original snapshot and removal evidence remain unchanged in storage.
+      const projected = projectLrsCurrentSnapshot(
+        { latest: entry.latest, holdings: entry.holdings },
+        metadataByHolding,
+        true,
+      );
+      list.push(projected);
       byPortfolio.set(entry.portfolioId, list);
     }
     return byPortfolio;
@@ -10621,6 +10996,7 @@ export async function registerRoutes(
   // Helper: do the actual expensive fetch (Yahoo quoteSummary for all tickers)
   async function runClassificationFetch(
     tenantId: string,
+    userId: string,
     entityFilter: Set<string> | null = null,
     includeUnassigned = false,
     allowExternalFetch = true,
@@ -10642,7 +11018,7 @@ export async function registerRoutes(
 
     const uniqueStocks = new Map<string, { companyName: string; ticker: string | null; totalValue: number }>();
     const classEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
-    const snapshotEntriesByPortfolio = await loadDashboardSnapshotEntries(allPortfolios.map(p => p.id));
+    const snapshotEntriesByPortfolio = await loadDashboardSnapshotEntries(allPortfolios.map(p => p.id), tenantId, userId);
     for (const portfolio of allPortfolios) {
       const snapshotEntries = snapshotEntriesByPortfolio.get(portfolio.id) ?? [];
        const selected = selectCanonicalSnapshot(
@@ -10775,7 +11151,7 @@ export async function registerRoutes(
       try {
         // Entity-filtered views use stored company classifications only. They
         // must not trigger Yahoo/Screener traffic during navigation.
-        const data = await runClassificationFetch(tenantId, idSet, includeUnassigned, false);
+        const data = await runClassificationFetch(tenantId, getUserId(req), idSet, includeUnassigned, false);
         // Bounded cache: evict oldest entries beyond a small cap.
         if (classificationEntityCache.size >= 200) {
           const oldest = Array.from(classificationEntityCache.entries())
@@ -10828,6 +11204,7 @@ export async function registerRoutes(
     };
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     phase("tenant");
+    const responseCacheGeneration = dashboardResponseCache.generation;
     const [allPortfolios, allEntities] = await Promise.all([
       storage.getPortfolios(undefined, tenantId),
       storage.getEntities(undefined, tenantId),
@@ -10920,7 +11297,7 @@ export async function registerRoutes(
       themes,
       dashboardSecurityResolver,
     ] = await Promise.all([
-      loadDashboardSnapshotEntries(dashboardPortfolios.map(p => p.id)),
+      loadDashboardSnapshotEntries(dashboardPortfolios.map(p => p.id), tenantId, getUserId(req)),
       storage.getPrivateInvestments(undefined, tenantId),
       storage.getPrivateEquityFunds(undefined, tenantId),
       storage.getInsurancePolicies(undefined, tenantId),
@@ -11003,8 +11380,7 @@ export async function registerRoutes(
       // Select over every canonical duplicate set before deduplication. This
       // preserves the newest statement for PMS/MF/Alternatives too, and lets
       // partial owner merges follow the same rule as Family Summary.
-      const entityPart = portfolio.type === "MUTUAL_FUND" ? "" : (portfolio.entityId || "");
-      const key = `${portfolio.type}::${(portfolio.name || "").trim().toUpperCase()}::${entityPart}`;
+      const key = canonicalPortfolioIdentityKey(portfolio);
       if (!livePortfolioGroups.has(key)) livePortfolioGroups.set(key, []);
       livePortfolioGroups.get(key)!.push(portfolio);
     }
@@ -11012,8 +11388,7 @@ export async function registerRoutes(
     for (const portfolio of dashboardPortfolios) {
       let candidatePortfolios = [portfolio];
       if (processedLivePortfolioIds.has(portfolio.id)) continue;
-      const entityPart = portfolio.type === "MUTUAL_FUND" ? "" : (portfolio.entityId || "");
-      const key = `${portfolio.type}::${(portfolio.name || "").trim().toUpperCase()}::${entityPart}`;
+      const key = canonicalPortfolioIdentityKey(portfolio);
       candidatePortfolios = livePortfolioGroups.get(key) ?? [portfolio];
       candidatePortfolios.forEach((candidate) => processedLivePortfolioIds.add(candidate.id));
       const snapshotOwners = new Map<string, any>();
@@ -11512,7 +11887,7 @@ export async function registerRoutes(
       },
     };
     phase("aggregate");
-    dashboardResponseCache.set(responseCacheKey, responseBody);
+    dashboardResponseCache.set(responseCacheKey, responseBody, Date.now(), responseCacheGeneration);
     console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=miss total=${Date.now() - requestStartedAt}ms phases=${JSON.stringify(timings)}`);
     res.json(responseBody);
   });
@@ -21001,7 +21376,7 @@ Respond with ONLY valid JSON:
       // selection/dedup/DBS path as Dashboard; never select one portfolio at a
       // time (which made duplicate winner depend on storage iteration order).
       const familySecurityResolver = await loadSecurityQuoteResolver();
-      const familySnapshotEntries = await loadDashboardSnapshotEntries(allPortfolios.map((p) => p.id));
+      const familySnapshotEntries = await loadDashboardSnapshotEntries(allPortfolios.map((p) => p.id), tenantId, getUserId(req));
       const allFamilyHoldings = Array.from(familySnapshotEntries.values()).flatMap((entries) =>
         entries.flatMap((entry) => entry.holdings));
       const correctedFamilyHoldings = await overlayHoldingRead(req, tenantId, "equity_holding", allFamilyHoldings);
@@ -21010,8 +21385,7 @@ Respond with ONLY valid JSON:
       }
       const familyPortfolioGroups = new Map<string, any[]>();
       for (const p of allPortfolios) {
-        const entityPart = p.type === "MUTUAL_FUND" ? "" : (p.entityId || "");
-        const key = `${p.type}::${(p.name || "").trim().toUpperCase()}::${entityPart}`;
+        const key = canonicalPortfolioIdentityKey(p);
         if (!familyPortfolioGroups.has(key)) familyPortfolioGroups.set(key, []);
         familyPortfolioGroups.get(key)!.push(p);
       }
@@ -21141,8 +21515,7 @@ Respond with ONLY valid JSON:
         const anyTagged = hlds.some((h) => h.entityId);
         if (hlds.length > 0 && (anyTagged || !targetGroupId)) {
           const fallbackGid = (targetGroupId && groupData.has(targetGroupId)) ? targetGroupId : primaryGroupId;
-          const entityPartSlice = p.type === "MUTUAL_FUND" ? "" : (p.entityId || "");
-          const crossKey = `${fallbackGid}:${p.type}:${p.name.trim().toLowerCase()}:${entityPartSlice}`;
+          const crossKey = `whole:${fallbackGid}:${canonicalPortfolioIdentityKey(p)}`;
           if (seenPortfolioKey.has(crossKey)) continue;
           seenPortfolioKey.add(crossKey);
 
@@ -21720,7 +22093,9 @@ Respond with ONLY valid JSON:
         )) as string[];
         for (const tenantId of tenantIds) {
           try {
-            const data = await runClassificationFetch(tenantId);
+            const activeMember = (await storage.getTenantMembers(tenantId)).find((member: any) => member.status === "active");
+            if (!activeMember) continue;
+            const data = await runClassificationFetch(tenantId, activeMember.userId);
             classificationCacheByTenant.set(tenantId, { data, timestamp: Date.now() });
             await storage.setSystemCache(
               `${CLASSIFICATION_DB_CACHE_KEY}:${tenantId}`,

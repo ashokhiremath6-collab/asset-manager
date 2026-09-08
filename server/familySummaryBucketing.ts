@@ -80,13 +80,17 @@ export const normalizeEntityName = (s: string | null | undefined): string =>
  */
 export function familyPortfolioSliceKey(
   groupId: string,
-  portfolio: { type: string; name: string; entityId?: string | null },
+  portfolio: { id?: string | null; type: string; name: string; entityId?: string | null; provenance?: string | null },
 ): string {
   const entityPart = portfolio.type === "MUTUAL_FUND" ? "" : (portfolio.entityId || "");
+  const identityName = portfolio.type === "FOREIGN_STOCKS" &&
+    portfolio.provenance === "LRS_MANUAL_PRICING" && portfolio.id
+    ? `position:${portfolio.id}`
+    : portfolio.name.trim().toLowerCase();
   // Keep slice markers separate from the route's whole-portfolio cross-path
   // marker. A distributed shared register must not collide with its own
   // fallback-group slice.
-  return `slice:${groupId}:${portfolio.type}:${portfolio.name.trim().toLowerCase()}:${entityPart}`;
+  return `slice:${groupId}:${portfolio.type}:${identityName}:${entityPart}`;
 }
 
 export function makeFreeTextNameMatcher(

@@ -296,6 +296,44 @@ export const insertStockCategorySchema = createInsertSchema(stockCategories).omi
 export type StockCategory = typeof stockCategories.$inferSelect;
 export type StockCategoryAssignment = typeof stockCategoryAssignments.$inferSelect;
 
+// Tenant-owned advisors and LRS row metadata.  Holdings continue to live in
+// the existing FOREIGN_STOCKS snapshot model so all established FX/current-view
+// readers can consume them. A tombstone is intentionally metadata, rather than
+// a fake sale, so statement evidence is never rewritten.
+export const lrsAdvisors = pgTable("lrs_advisors", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  normalizedName: text("normalized_name").notNull(),
+  archivedAt: timestamp("archived_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_lrs_advisors_tenant_name").on(t.tenantId, t.normalizedName),
+  index("idx_lrs_advisors_tenant").on(t.tenantId),
+]);
+
+export const lrsEntryMetadata = pgTable("lrs_entry_metadata", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  holdingId: varchar("holding_id").notNull().references(() => equityHoldings.id, { onDelete: "cascade" }),
+  advisorId: varchar("advisor_id").references(() => lrsAdvisors.id),
+  investmentType: text("investment_type"),
+  isManualEntry: boolean("is_manual_entry").default(false).notNull(),
+  valuationDate: text("valuation_date"),
+  couponRate: real("coupon_rate"),
+  maturityDate: text("maturity_date"),
+  notes: text("notes"),
+  deletedAt: timestamp("deleted_at"),
+  deletionSnapshot: jsonb("deletion_snapshot"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_lrs_entry_metadata_holding").on(t.holdingId),
+  index("idx_lrs_entry_metadata_tenant").on(t.tenantId),
+  index("idx_lrs_entry_metadata_advisor").on(t.advisorId),
+]);
+
 // ─── Companies ──────────────────────────────────────────
 // Global reference table — no tenant_id
 export const companies = pgTable("companies", {

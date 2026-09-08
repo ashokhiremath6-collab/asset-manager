@@ -36,6 +36,17 @@ test("tenant invalidation never removes another tenant's response", () => {
   assert.equal(cache.get(b, 1_001), 2);
 });
 
+test("an in-flight response cannot repopulate the cache after a mutation", () => {
+  const cache = new DashboardResponseCache<number>();
+  const key = dashboardScopeKey("tenant-a", [], false);
+  const beforeWrite = cache.generation;
+  cache.invalidateTenant("tenant-a");
+  cache.set(key, 100, 1_000, beforeWrite);
+  assert.equal(cache.get(key, 1_001), undefined);
+  cache.set(key, 75, 1_002, cache.generation);
+  assert.equal(cache.get(key, 1_003), 75);
+});
+
 test("dashboard cache remains bounded and evicts the oldest scope", () => {
   const cache = new DashboardResponseCache<number>(2_000, 2);
   const first = dashboardScopeKey("tenant-a", ["one"], false);

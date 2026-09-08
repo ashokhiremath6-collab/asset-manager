@@ -13,6 +13,10 @@ type Entry<T> = { value: T; expiresAt: number };
 
 export class DashboardResponseCache<T> {
   private readonly entries = new Map<string, Entry<T>>();
+  private revision = 0;
+
+  /** Capture before reading data; do not cache a response spanning a mutation. */
+  get generation(): number { return this.revision; }
 
   constructor(
     readonly ttlMs = DASHBOARD_RESPONSE_CACHE_TTL_MS,
@@ -29,7 +33,8 @@ export class DashboardResponseCache<T> {
     return entry.value;
   }
 
-  set(key: string, value: T, now = Date.now()): void {
+  set(key: string, value: T, now = Date.now(), generation = this.revision): void {
+    if (generation !== this.revision) return;
     if (this.entries.size >= this.maxEntries && !this.entries.has(key)) {
       const oldest = this.entries.keys().next().value;
       if (oldest) this.entries.delete(oldest);
@@ -39,6 +44,7 @@ export class DashboardResponseCache<T> {
   }
 
   invalidateTenant(tenantId: string): void {
+    this.revision++;
     const prefix = `${tenantId}::`;
     this.entries.forEach((_entry, key) => {
       if (key.startsWith(prefix)) this.entries.delete(key);

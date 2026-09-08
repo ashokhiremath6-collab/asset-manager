@@ -1,0 +1,584 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { createServer, type Server } from "node:http";
+import express from "express";
+import { eq, inArray } from "drizzle-orm";
+import {
+  entities,
+  equityHoldings,
+  familyGroupMembers,
+  familyGroups,
+  lrsAdvisors,
+  lrsEntryMetadata,
+  portfolios,
+  snapshots,
+  tenantMembers,
+  tenants,
+  users,
+} from "@shared/schema";
+import { LRS_INVESTMENT_TYPES } from "@shared/lrs-entry";
+import { db } from "./db";
+import { registerRoutes } from "./routes";
+
+const TAG = `lrs-api-${process.pid}-${Date.now()}`;
+let userA = "";
+let userB = "";
+let tenantA = "";
+let tenantB = "";
+let ownerA = "";
+let ownerB = "";
+let familyGroupA = "";
+let server: Server | undefined;
+let baseUrl = "";
+
+async function request(
+  path: string,
+  options: { user?: "a" | "b"; method?: string; body?: unknown } = {},
+): Promise<{ status: number; body: any }> {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method: options.method || "GET",
+    headers: {
+      "x-test-user": options.user || "a",
+      ...(options.body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
+}
+
+function entryBody(
+  investmentType: typeof LRS_INVESTMENT_TYPES[number],
+  entityId: string,
+  name: string,
+  currentValue: number,
+  advisorId: string | null = null,
+) {
+  return {
+    name,
+    investmentType,
+    advisorId,
+    entityId,
+    currency: "USD",
+    purchaseDate: "2024-01-02",
+    valuationDate: "2025-01-02",
+    quantity: 10,
+    avgCost: 50,
+    marketPrice: currentValue / 10,
+    purchaseValue: 500,
+    currentValue,
+    couponRate: investmentType.startsWith("ELN") ? 4.25 : null,
+    maturityDate: investmentType.startsWith("ELN") ? "2027-01-02" : null,
+    isin: null,
+    notes: `${TAG} fixture`,
+  };
+}
+
+before(async () => {
+  const [a, b] = await db.insert(users).values([
+    { username: `${TAG}-a`, password: "test-only" },
+    { username: `${TAG}-b`, password: "test-only" },
+  ]).returning();
+  userA = a.id;
+  userB = b.id;
+  const [ta, tb] = await db.insert(tenants).values([
+    { name: `${TAG}-a`, slug: `${TAG}-a` },
+    { name: `${TAG}-b`, slug: `${TAG}-b` },
+  ]).returning();
+  tenantA = ta.id;
+  tenantB = tb.id;
+  await db.insert(tenantMembers).values([
+    { tenantId: tenantA, userId: userA, role: "owner", status: "active" },
+    { tenantId: tenantB, userId: userB, role: "owner", status: "active" },
+  ]);
+  const [ea, eb] = await db.insert(entities).values([
+    { name: `${TAG}-owner-a`, userId: userA, tenantId: tenantA },
+    { name: `${TAG}-owner-b`, userId: userB, tenantId: tenantB },
+  ]).returning();
+  ownerA = ea.id;
+  ownerB = eb.id;
+  const [group] = await db.insert(familyGroups).values({
+    tenantId: tenantA,
+    name: `${TAG}-family`,
+  }).returning();
+  familyGroupA = group.id;
+  await db.insert(familyGroupMembers).values({
+    tenantId: tenantA,
+    groupId: familyGroupA,
+    entityName: ea.name,
+  });
+
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    const fixture = req.header("x-test-user") === "b"
+      ? { id: userB, username: `${TAG}-b`, password: "test-only" }
+      : { id: userA, username: `${TAG}-a`, password: "test-only" };
+    req.user = fixture;
+    req.isAuthenticated = () => true;
+    (req as any).session = {};
+    next();
+  });
+  server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>((resolve, reject) => {
+    server!.once("error", reject);
+    server!.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  baseUrl = `http://127.0.0.1:${address.port}`;
+});
+
+after(async () => {
+  if (server?.listening) {
+    await new Promise<void>((resolve, reject) =>
+      server!.close((error) => error ? reject(error) : resolve()));
+  }
+  for (const tenantId of [tenantA, tenantB].filter(Boolean)) {
+    const ownedPortfolios = await db.select({ id: portfolios.id }).from(portfolios)
+      .where(eq(portfolios.tenantId, tenantId));
+    const portfolioIds = ownedPortfolios.map((row) => row.id);
+    const ownedSnapshots = portfolioIds.length
+      ? await db.select({ id: snapshots.id }).from(snapshots)
+          .where(inArray(snapshots.portfolioId, portfolioIds))
+      : [];
+    const snapshotIds = ownedSnapshots.map((row) => row.id);
+    await db.delete(lrsEntryMetadata).where(eq(lrsEntryMetadata.tenantId, tenantId));
+    await db.delete(lrsAdvisors).where(eq(lrsAdvisors.tenantId, tenantId));
+    if (snapshotIds.length) {
+      await db.delete(equityHoldings).where(inArray(equityHoldings.snapshotId, snapshotIds));
+      await db.delete(snapshots).where(inArray(snapshots.id, snapshotIds));
+    }
+    if (portfolioIds.length) await db.delete(portfolios).where(inArray(portfolios.id, portfolioIds));
+    await db.delete(familyGroupMembers).where(eq(familyGroupMembers.tenantId, tenantId));
+    await db.delete(familyGroups).where(eq(familyGroups.tenantId, tenantId));
+    await db.delete(entities).where(eq(entities.tenantId, tenantId));
+    await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, tenantId));
+    await db.delete(tenants).where(eq(tenants.id, tenantId));
+  }
+  for (const userId of [userA, userB].filter(Boolean)) {
+    await db.delete(users).where(eq(users.id, userId));
+  }
+});
+
+test("LRS advisor and entry APIs preserve history and enforce tenant ownership", async () => {
+  const createdAdvisor = await request("/api/lrs/advisors", {
+    method: "POST",
+    body: { name: "  Fixture   Advisor  " },
+  });
+  assert.equal(createdAdvisor.status, 201);
+  const advisorA = createdAdvisor.body.id as string;
+  assert.equal(createdAdvisor.body.name, "Fixture Advisor");
+
+  const renamed = await request(`/api/lrs/advisors/${advisorA}`, {
+    method: "PATCH",
+    body: { name: "Renamed Fixture Advisor" },
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.body.name, "Renamed Fixture Advisor");
+  const advisorList = await request("/api/lrs/advisors");
+  assert.equal(advisorList.status, 200);
+  assert.deepEqual(advisorList.body, [{ id: advisorA, name: "Renamed Fixture Advisor" }]);
+
+  const advisorBResult = await request("/api/lrs/advisors", {
+    user: "b",
+    method: "POST",
+    body: { name: "Other Tenant Advisor" },
+  });
+  assert.equal(advisorBResult.status, 201);
+  const advisorB = advisorBResult.body.id as string;
+
+  const foreignAdvisor = await request("/api/lrs/entries", {
+    method: "POST",
+    body: entryBody("BANK CASH", ownerA, `${TAG}-bad-advisor`, 1, advisorB),
+  });
+  assert.equal(foreignAdvisor.status, 400);
+  assert.match(foreignAdvisor.body.message, /advisor does not belong/i);
+  const foreignOwner = await request("/api/lrs/entries", {
+    method: "POST",
+    body: entryBody("BANK CASH", ownerB, `${TAG}-bad-owner`, 1),
+  });
+  assert.equal(foreignOwner.status, 400);
+  assert.match(foreignOwner.body.message, /owner does not belong/i);
+
+  const holdingIds: string[] = [];
+  for (const [index, investmentType] of LRS_INVESTMENT_TYPES.entries()) {
+    const created = await request("/api/lrs/entries", {
+      method: "POST",
+      body: entryBody(
+        investmentType,
+        ownerA,
+        `${TAG}-${investmentType}`,
+        1001 + index,
+        index === 0 ? advisorA : null,
+      ),
+    });
+    assert.equal(created.status, 201, `create ${investmentType}`);
+    assert.ok(created.body.id);
+    holdingIds.push(created.body.id);
+  }
+  const tenantBEntry = await request("/api/lrs/entries", {
+    user: "b",
+    method: "POST",
+    body: entryBody("BANK CASH", ownerB, `${TAG}-tenant-b-secret`, 987654, advisorB),
+  });
+  assert.equal(tenantBEntry.status, 201);
+
+  let holdings = await request("/api/portfolios/lrs-holdings");
+  assert.equal(holdings.status, 200);
+  const fixtureRows = holdings.body.filter((row: any) => row.name.startsWith(TAG));
+  assert.equal(fixtureRows.length, LRS_INVESTMENT_TYPES.length);
+  assert.deepEqual(
+    new Set(fixtureRows.map((row: any) => row.investmentType)),
+    new Set(LRS_INVESTMENT_TYPES),
+  );
+  assert.equal(fixtureRows.some((row: any) => row.name.includes("tenant-b-secret")), false);
+  assert.equal(
+    fixtureRows.reduce((total: number, row: any) => total + row.currentValue, 0),
+    LRS_INVESTMENT_TYPES.reduce((total, _type, index) => total + 1001 + index, 0),
+  );
+
+  const inUseDelete = await request(`/api/lrs/advisors/${advisorA}`, { method: "DELETE" });
+  assert.equal(inUseDelete.status, 409);
+
+  const successor = await request(`/api/lrs/entries/${holdingIds[0]}`, {
+    method: "PATCH",
+    body: { currentValue: 1777, valuationDate: "2025-02-03" },
+  });
+  assert.equal(successor.status, 200);
+  assert.notEqual(successor.body.id, holdingIds[0]);
+  const successorId = successor.body.id as string;
+
+  holdings = await request("/api/portfolios/lrs-holdings");
+  const revisedRows = holdings.body.filter((row: any) => row.name.startsWith(TAG));
+  assert.equal(revisedRows.some((row: any) => row.id === holdingIds[0]), false);
+  assert.equal(revisedRows.some((row: any) => row.id === successorId && row.currentValue === 1777), true);
+  const originalMetadata = await db.select().from(lrsEntryMetadata)
+    .where(eq(lrsEntryMetadata.holdingId, holdingIds[0]));
+  assert.equal(originalMetadata.length, 1);
+  assert.ok(originalMetadata[0].deletedAt);
+  assert.equal((originalMetadata[0].deletionSnapshot as any).successorHoldingId, successorId);
+  assert.equal(
+    revisedRows.reduce((total: number, row: any) => total + row.currentValue, 0),
+    LRS_INVESTMENT_TYPES.reduce((total, _type, index) => total + 1001 + index, 0) - 1001 + 1777,
+  );
+
+  const crossTenantPatch = await request(`/api/lrs/entries/${tenantBEntry.body.id}`, {
+    method: "PATCH",
+    body: { notes: "malicious cross-tenant update" },
+  });
+  assert.equal(crossTenantPatch.status, 404);
+  const crossTenantDelete = await request(`/api/lrs/entries/${tenantBEntry.body.id}`, { method: "DELETE" });
+  assert.equal(crossTenantDelete.status, 404);
+  const crossTenantAdvisorRename = await request(`/api/lrs/advisors/${advisorB}`, {
+    method: "PATCH",
+    body: { name: "Stolen advisor" },
+  });
+  assert.equal(crossTenantAdvisorRename.status, 404);
+
+  const removed = await request(`/api/lrs/entries/${successorId}`, { method: "DELETE" });
+  assert.equal(removed.status, 204);
+  holdings = await request("/api/portfolios/lrs-holdings");
+  assert.equal(holdings.body.some((row: any) => row.id === successorId), false);
+  assert.equal(
+    holdings.body
+      .filter((row: any) => row.name.startsWith(TAG))
+      .reduce((total: number, row: any) => total + row.currentValue, 0),
+    LRS_INVESTMENT_TYPES.reduce((total, _type, index) => total + 1001 + index, 0) - 1001,
+  );
+  const retainedHolding = await db.select({ id: equityHoldings.id }).from(equityHoldings)
+    .where(eq(equityHoldings.id, successorId));
+  const retainedHistory = await db.select().from(lrsEntryMetadata)
+    .where(inArray(lrsEntryMetadata.holdingId, [holdingIds[0], successorId]));
+  assert.equal(retainedHolding.length, 1);
+  assert.equal(retainedHistory.length, 2);
+  assert.equal(retainedHistory.every((row) => row.deletedAt !== null), true);
+
+  const archived = await request(`/api/lrs/advisors/${advisorA}`, { method: "DELETE" });
+  assert.equal(archived.status, 204);
+  const listAfterArchive = await request("/api/lrs/advisors");
+  assert.equal(listAfterArchive.body.some((row: any) => row.id === advisorA), false);
+  const retainedAdvisor = await db.select().from(lrsAdvisors).where(eq(lrsAdvisors.id, advisorA));
+  assert.equal(retainedAdvisor.length, 1);
+  assert.ok(retainedAdvisor[0].archivedAt);
+  const reactivated = await request("/api/lrs/advisors", {
+    method: "POST",
+    body: { name: "  Renamed   Fixture Advisor " },
+  });
+  assert.equal(reactivated.status, 201);
+  assert.equal(reactivated.body.id, advisorA, "same normalized name reactivates historical advisor identity");
+  const listAfterReactivation = await request("/api/lrs/advisors");
+  assert.equal(listAfterReactivation.body.some((row: any) => row.id === advisorA), true);
+  const reactivatedAdvisor = await db.select().from(lrsAdvisors).where(eq(lrsAdvisors.id, advisorA));
+  assert.equal(reactivatedAdvisor.length, 1, "reactivation must not create an invisible duplicate");
+  assert.equal(reactivatedAdvisor[0].archivedAt, null);
+
+  const [importPortfolio] = await db.insert(portfolios).values({
+    tenantId: tenantA,
+    userId: userA,
+    entityId: ownerA,
+    name: `${TAG}-imported`,
+    type: "FOREIGN_STOCKS",
+    currency: "USD",
+  }).returning();
+  const [importSnapshot] = await db.insert(snapshots).values({
+    portfolioId: importPortfolio.id,
+    asOfDate: "2025-03-01",
+    totalValue: 333,
+    sourceName: `${TAG}-statement`,
+  }).returning();
+  const [importHolding] = await db.insert(equityHoldings).values({
+    snapshotId: importSnapshot.id,
+    entityId: ownerA,
+    companyName: `${TAG}-imported-history`,
+    currency: "USD",
+    quantity: 3,
+    purchaseValue: 300,
+    currentValue: 333,
+    purchaseDate: "2024-03-01",
+  }).returning();
+  holdings = await request("/api/portfolios/lrs-holdings");
+  assert.equal(holdings.body.some((row: any) => row.id === importHolding.id && row.currentValue === 333), true);
+  const fixtureTotalWithImported = holdings.body
+    .filter((row: any) => row.name.startsWith(TAG))
+    .reduce((total: number, row: any) => total + row.currentValue, 0);
+  const importedEdit = await request(`/api/lrs/entries/${importHolding.id}`, {
+    method: "PATCH",
+    body: { currentValue: 999 },
+  });
+  assert.equal(importedEdit.status, 409);
+  const importedDelete = await request(`/api/lrs/entries/${importHolding.id}`, { method: "DELETE" });
+  assert.equal(importedDelete.status, 204);
+  holdings = await request("/api/portfolios/lrs-holdings");
+  assert.equal(holdings.body.some((row: any) => row.id === importHolding.id), false);
+  assert.equal(
+    holdings.body
+      .filter((row: any) => row.name.startsWith(TAG))
+      .reduce((total: number, row: any) => total + row.currentValue, 0),
+    fixtureTotalWithImported - 333,
+  );
+  const importedEvidence = await db.select().from(equityHoldings)
+    .where(eq(equityHoldings.id, importHolding.id));
+  const importedTombstone = await db.select().from(lrsEntryMetadata)
+    .where(eq(lrsEntryMetadata.holdingId, importHolding.id));
+  assert.equal(importedEvidence.length, 1);
+  assert.equal(importedEvidence[0].currentValue, 333);
+  assert.equal(importedTombstone.length, 1);
+  assert.ok(importedTombstone[0].deletedAt);
+  assert.equal((importedTombstone[0].deletionSnapshot as any).holding.currentValue, 333);
+
+  // A correction is a lineage successor, not a chronologically newer
+  // statement. A deliberately backdated revision must therefore remain active.
+  const backdatedCreated = await request("/api/lrs/entries", {
+    method: "POST",
+    body: entryBody("ALTERNATIVE FUNDS", ownerA, `${TAG}-backdated-lineage`, 2000),
+  });
+  assert.equal(backdatedCreated.status, 201);
+  const backdatedRevision = await request(`/api/lrs/entries/${backdatedCreated.body.id}`, {
+    method: "PATCH",
+    body: { valuationDate: "2024-06-01", currentValue: 2100, purchaseDate: null, quantity: null },
+  });
+  assert.equal(backdatedRevision.status, 200);
+  assert.notEqual(backdatedRevision.body.id, backdatedCreated.body.id);
+  holdings = await request("/api/portfolios/lrs-holdings");
+  const activeBackdated = holdings.body.filter((row: any) => row.name === `${TAG}-backdated-lineage`);
+  assert.equal(activeBackdated.length, 1);
+  assert.equal(activeBackdated[0].id, backdatedRevision.body.id);
+  assert.equal(activeBackdated[0].valuationDate, "2024-06-01");
+  assert.equal(activeBackdated[0].currentValue, 2100);
+  assert.equal(activeBackdated[0].purchaseDate, null, "explicitly clearing the date must not retain its predecessor");
+  assert.equal(activeBackdated[0].quantity, 0, "clearing optional units must not carry forward previous units");
+  let foreignSummary = await request("/api/portfolios/foreign-summary");
+  assert.equal(foreignSummary.status, 200);
+  assert.equal(
+    foreignSummary.body.totalValue,
+    holdings.body.reduce((total: number, row: any) => total + row.currentValue, 0),
+  );
+
+  // Same owner and same display name are two independently created positions,
+  // not duplicate snapshots of one portfolio.
+  const duplicateName = `${TAG}-same-name-position`;
+  const duplicateCreates = await Promise.all([
+    request("/api/lrs/entries", {
+      method: "POST",
+      body: entryBody("CASH INVESTMENTS", ownerA, duplicateName, 121),
+    }),
+    request("/api/lrs/entries", {
+      method: "POST",
+      body: entryBody("CASH INVESTMENTS", ownerA, duplicateName, 122),
+    }),
+  ]);
+  assert.deepEqual(duplicateCreates.map((result) => result.status), [201, 201]);
+  holdings = await request("/api/portfolios/lrs-holdings");
+  const duplicateRows = holdings.body.filter((row: any) => row.name === duplicateName);
+  assert.equal(duplicateRows.length, 2);
+  assert.equal(duplicateRows.reduce((total: number, row: any) => total + row.currentValue, 0), 243);
+  foreignSummary = await request("/api/portfolios/foreign-summary");
+  assert.equal(
+    foreignSummary.body.totalValue,
+    holdings.body.reduce((total: number, row: any) => total + row.currentValue, 0),
+  );
+
+  // Two financial revisions of the same predecessor serialize. Exactly one
+  // successor is committed and the stale writer receives a conflict.
+  const editRaceName = `${TAG}-concurrent-edit`;
+  const editRaceCreated = await request("/api/lrs/entries", {
+    method: "POST",
+    body: entryBody("ORDINARY SHARES", ownerA, editRaceName, 300),
+  });
+  assert.equal(editRaceCreated.status, 201);
+  const editRace = await Promise.all([
+    request(`/api/lrs/entries/${editRaceCreated.body.id}`, {
+      method: "PATCH",
+      body: { currentValue: 401 },
+    }),
+    request(`/api/lrs/entries/${editRaceCreated.body.id}`, {
+      method: "PATCH",
+      body: { currentValue: 402 },
+    }),
+  ]);
+  assert.deepEqual(editRace.map((result) => result.status).sort((a, b) => a - b), [200, 409]);
+  holdings = await request("/api/portfolios/lrs-holdings");
+  const editRaceRows = holdings.body.filter((row: any) => row.name === editRaceName);
+  assert.equal(editRaceRows.length, 1);
+  assert.equal([401, 402].includes(editRaceRows[0].currentValue), true);
+  assert.equal(
+    editRace.filter((result) => result.status === 200)[0].body.id,
+    editRaceRows[0].id,
+  );
+
+  // A revision and stale predecessor removal also serialize. The loser must
+  // fail, and a successful stale delete must never leave a hidden successor.
+  const editDeleteName = `${TAG}-edit-delete-race`;
+  const editDeleteCreated = await request("/api/lrs/entries", {
+    method: "POST",
+    body: entryBody("BONDS & DEBENTURES", ownerA, editDeleteName, 500),
+  });
+  assert.equal(editDeleteCreated.status, 201);
+  const patchPromise = request(`/api/lrs/entries/${editDeleteCreated.body.id}`, {
+    method: "PATCH",
+    body: { currentValue: 601 },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  const deletePromise = request(`/api/lrs/entries/${editDeleteCreated.body.id}`, {
+    method: "DELETE",
+  });
+  const [racePatch, raceDelete] = await Promise.all([patchPromise, deletePromise]);
+  assert.equal(
+    (racePatch.status === 200 && raceDelete.status === 404)
+      || (racePatch.status === 409 && raceDelete.status === 204),
+    true,
+    `unexpected PATCH/DELETE statuses ${racePatch.status}/${raceDelete.status}`,
+  );
+  holdings = await request("/api/portfolios/lrs-holdings");
+  const editDeleteRows = holdings.body.filter((row: any) => row.name === editDeleteName);
+  if (raceDelete.status === 204) {
+    assert.equal(editDeleteRows.length, 0);
+  } else {
+    assert.equal(editDeleteRows.length, 1);
+    assert.equal(editDeleteRows[0].id, racePatch.body.id);
+    assert.equal(editDeleteRows[0].currentValue, 601);
+  }
+
+  // The authoritative DBS row suppresses matching older Wealth Register
+  // evidence. Tombstoning DBS must not resurrect that superseded evidence.
+  const custodyName = `${TAG}-custody-fund`;
+  const [wealthPortfolio, dbsPortfolio] = await db.insert(portfolios).values([
+    {
+      tenantId: tenantA,
+      userId: userA,
+      entityId: ownerA,
+      name: "LRS – Equity Mutual Funds",
+      type: "FOREIGN_STOCKS",
+      currency: "USD",
+    },
+    {
+      tenantId: tenantA,
+      userId: userA,
+      entityId: ownerA,
+      name: "LRS – DBS Mutual Fund",
+      type: "FOREIGN_STOCKS",
+      currency: "USD",
+    },
+  ]).returning();
+  const [wealthSnapshot, dbsSnapshot] = await db.insert(snapshots).values([
+    {
+      portfolioId: wealthPortfolio.id,
+      asOfDate: "2025-01-31",
+      totalValue: 710,
+      sourceName: "Wealth Register Report",
+    },
+    {
+      portfolioId: dbsPortfolio.id,
+      asOfDate: "2025-02-28",
+      totalValue: 810,
+      sourceName: "DBS Investment Statement:test-fixture",
+      evidenceKind: "DBS_RECONCILED",
+    },
+  ]).returning();
+  const [wealthHolding, dbsHolding] = await db.insert(equityHoldings).values([
+    {
+      snapshotId: wealthSnapshot.id,
+      entityId: ownerA,
+      companyName: custodyName,
+      accountId: "S-TEST-LRS-0",
+      currency: "USD",
+      quantity: 7,
+      purchaseValue: 700,
+      currentValue: 710,
+      purchaseDate: "2024-01-01",
+    },
+    {
+      snapshotId: dbsSnapshot.id,
+      entityId: ownerA,
+      companyName: custodyName,
+      accountId: "S-TEST-LRS-0",
+      currency: "USD",
+      quantity: 8,
+      purchaseValue: 800,
+      currentValue: 810,
+      purchaseDate: "2024-01-01",
+    },
+  ]).returning();
+  holdings = await request("/api/portfolios/lrs-holdings");
+  assert.equal(holdings.body.some((row: any) => row.id === wealthHolding.id), false);
+  assert.equal(holdings.body.some((row: any) => row.id === dbsHolding.id), true);
+  const totalBeforeDbsRemoval = holdings.body.reduce(
+    (total: number, row: any) => total + row.currentValue,
+    0,
+  );
+  const dbsRemoval = await request(`/api/lrs/entries/${dbsHolding.id}`, { method: "DELETE" });
+  assert.equal(dbsRemoval.status, 204);
+  holdings = await request("/api/portfolios/lrs-holdings");
+  assert.equal(holdings.body.some((row: any) => row.id === wealthHolding.id), false);
+  assert.equal(holdings.body.some((row: any) => row.id === dbsHolding.id), false);
+  assert.equal(
+    holdings.body.reduce((total: number, row: any) => total + row.currentValue, 0),
+    totalBeforeDbsRemoval - 810,
+  );
+  foreignSummary = await request("/api/portfolios/foreign-summary");
+  assert.equal(foreignSummary.status, 200);
+  assert.equal(foreignSummary.body.totalValue, totalBeforeDbsRemoval - 810);
+
+  // Dashboard and Family Summary use the same current projection. Compare
+  // their foreign portfolio totals rather than relying on a particular FX rate.
+  const dashboard = await request(`/api/dashboard?entityId=${ownerA}`);
+  assert.equal(dashboard.status, 200);
+  const dashboardForeign = dashboard.body.portfolioBreakdown
+    .filter((row: any) => row.type === "FOREIGN_STOCKS");
+  assert.equal(
+    dashboardForeign.reduce((total: number, row: any) => total + row.value, 0),
+    foreignSummary.body.totalValue,
+  );
+  const family = await request("/api/family-groups/summary");
+  assert.equal(family.status, 200);
+  const fixtureFamily = family.body.groups.find((group: any) => group.id === familyGroupA);
+  assert.ok(fixtureFamily);
+  const familyForeign = fixtureFamily.portfolios
+    .filter((row: any) => row.type === "FOREIGN_STOCKS");
+  assert.equal(
+    familyForeign.reduce((total: number, row: any) => total + row.currentValue, 0),
+    dashboardForeign.reduce((total: number, row: any) => total + row.valueInr, 0),
+  );
+});

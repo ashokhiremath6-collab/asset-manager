@@ -52,6 +52,15 @@ export function canonicalPortfolioClass(portfolio: any): CanonicalAssetClass {
   }
 }
 
+export function canonicalPortfolioIdentityKey(portfolio: any): string {
+  const entityPart = portfolio.type === "MUTUAL_FUND" ? "" : (portfolio.entityId || "");
+  const identityName = portfolio.type === "FOREIGN_STOCKS" &&
+    portfolio.provenance === "LRS_MANUAL_PRICING"
+    ? `POSITION:${portfolio.id}`
+    : String(portfolio.name || "").trim().toUpperCase();
+  return `${portfolio.type}::${identityName}::${entityPart}`;
+}
+
 function snapshotDateMs(value: unknown): number {
   const parsed = Date.parse(String(value || "").replace(/-/g, " "));
   return Number.isFinite(parsed) ? parsed : 0;
@@ -64,8 +73,10 @@ export function dedupeCurrentPortfolioEntries<T extends { portfolio: any; latest
   const byKey = new Map<string, T>();
   for (const entry of entries) {
     const portfolio = entry.portfolio;
-    const entityPart = portfolio.type === "MUTUAL_FUND" ? "" : (portfolio.entityId || "");
-    const key = `${portfolio.type}::${String(portfolio.name || "").trim().toUpperCase()}::${entityPart}`;
+    // Every manually-created LRS position is independent, even when owners use
+    // the same display name. Revisions tombstone their predecessor, so retaining
+    // its zero-value portfolio also prevents a backdated revision losing to it.
+    const key = canonicalPortfolioIdentityKey(portfolio);
     const previous = byKey.get(key);
     if (!previous) {
       byKey.set(key, entry);
@@ -206,7 +217,14 @@ export function applyCanonicalHoldingCorrections<T extends {
     .map((holding) => [holding.id!, holding]));
   return entries.map((entry) => ({
     ...entry,
-    holdings: entry.holdings.map((holding) => byId.get(holding.id || "") ?? holding),
+    holdings: entry.holdings.map((holding: any) => {
+      const effective = byId.get(holding.id || "") ?? holding;
+      // A removal must still claim the *effective* owner/account/instrument.
+      // Dropping identity corrections lets an older snapshot reclaim that owner.
+      return holding.__lrsRemovalTombstone
+        ? { ...holding, ...effective, __lrsRemovalTombstone: true, quantity: 0, currentValue: 0 }
+        : effective;
+    }),
   }));
 }
 

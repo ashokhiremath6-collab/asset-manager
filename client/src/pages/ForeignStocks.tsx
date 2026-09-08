@@ -24,12 +24,16 @@ import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { formatAssetDate } from "@shared/asset-date";
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { DbsStatementVault } from "@/components/DbsStatementVault";
+import { LrsEntryDialog } from "@/components/LrsEntryDialog";
+import { ActionsMenu } from "@/components/ActionsMenu";
+import { lrsApi, LRS_INVESTMENT_TYPES } from "@/lib/lrs-api";
 
 export default function ForeignStocks() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmHoldingId, setConfirmHoldingId] = useState<string | null>(null);
   const [showWealthImport, setShowWealthImport] = useState(false);
   const [wealthStep, setWealthStep] = useState<"upload" | "preview" | "done">("upload");
   const [wealthParsed, setWealthParsed] = useState<any>(null);
@@ -86,6 +90,12 @@ export default function ForeignStocks() {
   // "all" | "group:<id>" | "entity:<id>". Defaults to viewing the whole.
   const [localScope, setLocalScope] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"list" | "cards">("list");
+  const [entryDialog, setEntryDialog] = useState<{ open: boolean; entry?: any }>({ open: false });
+  const [advisorDialog, setAdvisorDialog] = useState(false);
+  const [advisorDraft, setAdvisorDraft] = useState("");
+  const [advisorToDelete, setAdvisorToDelete] = useState<any>(null);
+  const [advisorFilter, setAdvisorFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
 
   const { data: fg } = useQuery<{ groups: any[]; members: any[] }>({
     queryKey: ["/api/family-groups"],
@@ -107,32 +117,47 @@ export default function ForeignStocks() {
     },
     staleTime: 60000,
   });
+  const { data: lrsAdvisors = [], isLoading: advisorsLoading, isError: advisorsError } = useQuery({ queryKey: ["lrs-advisors"], queryFn: lrsApi.advisors });
+  const advisorMutation = useMutation({
+    mutationFn: (payload: { action: "add" | "rename" | "delete"; id?: string; name?: string }) =>
+      payload.action === "add" ? lrsApi.addAdvisor(payload.name!) : payload.action === "rename" ? lrsApi.renameAdvisor(payload.id!, payload.name!) : lrsApi.deleteAdvisor(payload.id!),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["lrs-advisors"] }); queryClient.invalidateQueries({ queryKey: ["lrs-holdings"] }); queryClient.invalidateQueries({ queryKey: ["family"] }); queryClient.invalidateQueries({ queryKey: ["family-groups"] }); setAdvisorDraft(""); setAdvisorToDelete(null); toast({ title: "Advisor list updated" }); },
+    onError: (e: any) => toast({ title: "Could not update advisor", description: e.message, variant: "destructive" }),
+  });
 
   const localFilter = useMemo(
     () => resolveEntitySelection(localScope, entities || [], fgGroups, fg?.members || []),
     [localScope, entities, fgGroups, fg],
   );
 
-  const filteredHoldings = useMemo(() => {
+  const scopedHoldings = useMemo(() => {
     return (lrsHoldings || []).filter((h: any) =>
       // Master sidebar filter still applies, then the page-local scope on top.
       (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
       (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
   }, [lrsHoldings, globalEntityFilter, localFilter]);
+  const filteredHoldings = useMemo(() => scopedHoldings.filter((h: any) =>
+    (advisorFilter === "all" || (advisorFilter === "unassigned" ? !h.advisorId : h.advisorId === advisorFilter)) &&
+    (typeFilter === "all" || h.investmentType === typeFilter)), [scopedHoldings, advisorFilter, typeFilter]);
+  const nativeTotals = useMemo(() => filteredHoldings.reduce((out: Record<string, number>, h: any) => {
+    const currency = h.currency || "INR";
+    out[currency] = (out[currency] || 0) + Number(h.currentValue || 0);
+    return out;
+  }, {}), [filteredHoldings]);
 
   // Chevron view: map filtered holdings to the shared ChevronHoldingsTable rows.
   const chevronRows = useMemo<ChevronRow[]>(() => {
     return (filteredHoldings || []).map((h: any) => ({
       id: h.id,
-      name: h.name,
+      name: h.name || h.companyName,
       subLabel: h.entityName ?? null,
       groupId: h.portfolioId,
-      groupLabel: String(h.portfolioName || "").replace(/^LRS\s*[–-]\s*/, ""),
+      groupLabel: h.investmentType || String(h.portfolioName || "").replace(/^LRS\s*[–-]\s*/, ""),
       irr: h.irr ?? null,
       quantity: h.quantity ?? null,
       avgCost: h.avgCost ?? null,
       marketPrice: h.marketPrice ?? null,
-      priceDate: h.livePriced ? "Live" : (h.asOfDate ?? null),
+      priceDate: h.isManualEntry ? (h.valuationDate ?? h.asOfDate ?? null) : (h.livePriced ? "Live" : (h.asOfDate ?? null)),
       purchaseDate: h.purchaseDate ?? null,
       purchaseValue: h.purchaseValue ?? null,
       currentValue: h.currentValue ?? null,
@@ -141,10 +166,24 @@ export default function ForeignStocks() {
       performanceEndpoint: `/api/holdings/${h.id}/performance`,
       currency: h.currency ?? null,
       entityName: h.entityName ?? null,
-      isin: h.rawRowJson?.ISIN ?? h.ticker ?? null,
+      isin: h.isin ?? h.rawRowJson?.ISIN ?? null,
       folio: h.accountId ?? null,
       folioEditable: true,
-      extraFields: h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : undefined,
+      provenance: h.isManualEntry ? "Manual register entry" : "Imported statement",
+      editDisabledReason: h.isManualEntry ? "Use “Edit investment details” to update this manual register entry." : null,
+      menuActions: [
+        { label: h.isManualEntry ? "Edit investment details" : "Assign advisor / type", onClick: () => setEntryDialog({ open: true, entry: h }) },
+        { label: "Remove from current values", destructive: true, onClick: () => setConfirmHoldingId(h.id) },
+      ],
+      extraFields: {
+        ...(h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : {}),
+        Advisor: h.advisorName || "Unassigned",
+        "Investment type": h.investmentType || "Unassigned",
+        "Valuation date": h.valuationDate || h.asOfDate || null,
+        "Coupon rate": h.couponRate ?? null,
+        "Maturity date": h.maturityDate ?? null,
+        Notes: h.notes ?? null,
+      },
       detailActions: [
         ...(h.snapshotId ? [{ label: "Reconstruct history", onClick: () => { window.location.href = `/portfolio/stock/${h.portfolioId}/${h.snapshotId}/${h.id}`; } }] : []),
         { label: "Open portfolio", onClick: () => { window.location.href = `/foreign-stocks/${h.portfolioId}`; } },
@@ -172,6 +211,8 @@ export default function ForeignStocks() {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["family"] });
+      queryClient.invalidateQueries({ queryKey: ["family-groups"] });
       setShowCreate(false);
       setNewPortfolio({ name: "", manager: "", description: "", market: "US", currency: "USD", entityId: "" });
       toast({ title: "LRS portfolio created" });
@@ -187,6 +228,15 @@ export default function ForeignStocks() {
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       toast({ title: "LRS portfolio deleted" });
     },
+  });
+  const deleteHoldingMutation = useMutation({
+    mutationFn: (id: string) => lrsApi.deleteEntry(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+      setConfirmHoldingId(null);
+      toast({ title: "Entry removed from current values" });
+    },
+    onError: (e: any) => toast({ title: "Could not remove entry", description: e.message, variant: "destructive" }),
   });
 
   async function handleWealthUpload(file: File, aiReviewFallback = false) {
@@ -343,19 +393,25 @@ export default function ForeignStocks() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight" data-testid="text-foreign-stocks-title">LRS</h1>
           <p className="text-muted-foreground text-sm mt-1">Track and analyze your international investments</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <DbsStatementVault />
-          <Button variant="outline" data-testid="button-import-lrs" onClick={() => { resetWealthDialog(); setShowWealthImport(true); }}>
+           <Button variant="outline" data-testid="button-import-lrs" onClick={() => { resetWealthDialog(); setShowWealthImport(true); }}>
             <Upload className="size-4 mr-2" /> Import LRS
           </Button>
-          <Dialog open={showCreate} onOpenChange={setShowCreate}>
+           <Button onClick={() => setEntryDialog({ open: true })} data-testid="button-add-lrs-entry">
+             <Plus className="size-4 mr-2" /> Record investment
+           </Button>
+           <Button variant="ghost" onClick={() => setAdvisorDialog(true)} data-testid="button-manage-lrs-advisors">
+             Advisors
+           </Button>
+           <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
-            <Button data-testid="button-add-foreign">
+            <Button variant="outline" size="sm" data-testid="button-add-foreign">
               <Plus className="size-4 mr-2" /> Add Portfolio
             </Button>
           </DialogTrigger>
@@ -454,6 +510,17 @@ export default function ForeignStocks() {
         testIdPrefix="lrs-trade"
         presentation="inline"
       />
+      <LrsEntryDialog open={entryDialog.open} entry={entryDialog.entry} entities={entities || []} onOpenChange={(open) => setEntryDialog({ open })} />
+      <Dialog open={advisorDialog} onOpenChange={setAdvisorDialog}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Manage advisors</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">Keep the person or institution responsible for each investment visible in the register.</p>
+          <div className="flex gap-2"><Input value={advisorDraft} onChange={e => setAdvisorDraft(e.target.value)} placeholder="New advisor name" /><Button disabled={!advisorDraft.trim() || advisorMutation.isPending} onClick={() => advisorMutation.mutate({ action: "add", name: advisorDraft.trim() })}>Add</Button></div>
+          <div className="divide-y rounded-md border">
+            {advisorsLoading ? <p className="p-3 text-sm text-muted-foreground">Loading advisors...</p> : advisorsError ? <p className="p-3 text-sm text-destructive">Advisors could not be loaded. Retry the page before making changes.</p> : lrsAdvisors.length === 0 ? <p className="p-3 text-sm text-muted-foreground">No advisors yet. Unassigned remains available.</p> : lrsAdvisors.map((advisor: any) => <div key={advisor.id} className="flex items-center gap-2 p-2"><Input aria-label={`Rename ${advisor.name}`} defaultValue={advisor.name} disabled={advisorMutation.isPending} className="h-8" onBlur={e => { const name = e.target.value.trim(); if (name && name !== advisor.name) advisorMutation.mutate({ action: "rename", id: advisor.id, name }); }} /><ActionsMenu triggerLabel={`Actions for ${advisor.name}`} items={[{ label: "Delete advisor", destructive: true, disabled: advisorMutation.isPending, onSelect: () => setAdvisorToDelete(advisor) }]} /></div>)}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Wealth Register Import Dialog */}
       <Dialog open={showWealthImport} onOpenChange={(open) => { if (!open) { resetWealthDialog(); } setShowWealthImport(open); }}>
@@ -742,6 +809,16 @@ export default function ForeignStocks() {
           </Card>
         </div>
       )}
+      {Object.keys(nativeTotals).length > 0 && (
+        <div className="flex flex-wrap gap-2" data-testid="lrs-native-totals">
+          {Object.entries(nativeTotals).map(([currency, value]) => (
+            <div key={currency} className="rounded-md border bg-card px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Current value · {currency}</p>
+              <p className="font-mono text-sm font-semibold" data-private>{Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Scope filter + view toggle */}
       {foreignPortfolios.length > 0 && (
@@ -767,6 +844,11 @@ export default function ForeignStocks() {
               </SelectContent>
             </Select>
           </div>
+          <div className="flex items-center gap-2">
+            <Select value={advisorFilter} onValueChange={setAdvisorFilter}><SelectTrigger className="w-[180px]" data-testid="select-lrs-advisor"><SelectValue placeholder="All advisors" /></SelectTrigger><SelectContent><SelectItem value="all">All advisors</SelectItem><SelectItem value="unassigned">Unassigned</SelectItem>{lrsAdvisors.map((a: any) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select>
+            <Select value={typeFilter} onValueChange={setTypeFilter}><SelectTrigger className="w-[220px]" data-testid="select-lrs-investment-type"><SelectValue placeholder="All investment types" /></SelectTrigger><SelectContent><SelectItem value="all">All investment types</SelectItem>{LRS_INVESTMENT_TYPES.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent></Select>
+          </div>
+          {advisorsError && <p className="w-full text-xs text-destructive">Advisor filter is unavailable until advisors can be loaded. Unassigned entries remain visible in All advisors.</p>}
           <div className="ml-auto flex items-center rounded-md border border-border overflow-hidden">
             <button
               className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
@@ -797,14 +879,14 @@ export default function ForeignStocks() {
               Add your international equity holdings to track them alongside your Indian portfolio.
               You can import holdings from Excel just like your other portfolios.
             </p>
-            <Button data-testid="button-add-foreign-empty" onClick={() => setShowCreate(true)}>
-              <Plus className="size-4 mr-2" /> Add Your First Foreign Portfolio
+            <Button data-testid="button-add-lrs-entry-empty" onClick={() => setEntryDialog({ open: true })}>
+              <Plus className="size-4 mr-2" /> Record your first investment
             </Button>
           </CardContent>
         </Card>
       ) : viewMode === "cards" ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {foreignPortfolios.map((p: any) => (
+          {foreignPortfolios.filter((p: any) => filteredHoldings.some((h: any) => h.portfolioId === p.id)).map((p: any) => (
             <ForeignCard key={p.id} portfolio={p} onDelete={() => setConfirmDeleteId(p.id)} />
           ))}
         </div>
@@ -840,6 +922,22 @@ export default function ForeignStocks() {
         description="This will permanently remove this portfolio and all its snapshots and holdings. This action cannot be undone."
         confirmLabel="Delete Portfolio"
         onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
+      />
+      <ConfirmDialog
+        open={!!confirmHoldingId}
+        onOpenChange={(open) => { if (!open) setConfirmHoldingId(null); }}
+        title="Remove this entry from current values?"
+        description="This removes the holding from the current LRS view. It is not a sale and does not delete the preserved statement or transaction history."
+        confirmLabel="Remove entry"
+        onConfirm={() => confirmHoldingId && deleteHoldingMutation.mutate(confirmHoldingId)}
+      />
+      <ConfirmDialog
+        open={!!advisorToDelete}
+        onOpenChange={(open) => { if (!open) setAdvisorToDelete(null); }}
+        title={`Delete ${advisorToDelete?.name || "this advisor"}?`}
+        description="An advisor in use cannot be deleted. Reassign its entries first."
+        confirmLabel="Delete advisor"
+        onConfirm={() => advisorToDelete && advisorMutation.mutate({ action: "delete", id: advisorToDelete.id })}
       />
     </div>
   );

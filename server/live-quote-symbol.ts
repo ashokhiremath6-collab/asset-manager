@@ -254,6 +254,11 @@ function nameSimilarity(left: string, right: string): number {
 }
 
 export function isLiveQuoteEligibleHolding(holding: any, portfolioType?: string | null): boolean {
+  // A manually dated valuation is authoritative even if the instrument can
+  // resolve to a listed symbol. This guard is shared by all wealth views.
+  if (holding?.__lrsRemovalTombstone ||
+      holding?.rawRowJson?.pricingProvenance === "MANUAL" ||
+      holding?.provenance === "LRS_MANUAL_PRICING") return false;
   if (isDbsNonEquityStatementHolding(holding)) return false;
   if ((holding?.quantity || 0) <= 0) return false;
   if (holding?.securityStatus && holding.securityStatus !== "listed") return false;
