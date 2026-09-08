@@ -4,7 +4,6 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { StockCategorySelector } from "@/components/StockCategorySelector";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,21 +11,21 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Globe, ArrowRight, TrendingUp, Upload, FileSpreadsheet, CheckCircle, Users, LayoutGrid, List } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { formatAssetDate } from "@shared/asset-date";
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { DbsStatementVault } from "@/components/DbsStatementVault";
 import { LrsEntryDialog } from "@/components/LrsEntryDialog";
+import { LrsRecordHistoryDialog } from "@/components/LrsRecordHistoryDialog";
 import { ActionsMenu } from "@/components/ActionsMenu";
-import { lrsApi, LRS_INVESTMENT_TYPES } from "@/lib/lrs-api";
+import { lrsApi, LRS_INVESTMENT_TYPES, LRS_TYPE_GROUPS } from "@/lib/lrs-api";
 
 export default function ForeignStocks() {
   const { toast } = useToast();
@@ -96,6 +95,8 @@ export default function ForeignStocks() {
   const [advisorToDelete, setAdvisorToDelete] = useState<any>(null);
   const [advisorFilter, setAdvisorFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [historyHolding, setHistoryHolding] = useState<any>(null);
+  const [setupDrafts, setSetupDrafts] = useState<Record<string, { advisorId: string; investmentType: string }>>({});
 
   const { data: fg } = useQuery<{ groups: any[]; members: any[] }>({
     queryKey: ["/api/family-groups"],
@@ -172,7 +173,8 @@ export default function ForeignStocks() {
       provenance: h.isManualEntry ? "Manual register entry" : "Imported statement",
       editDisabledReason: h.isManualEntry ? "Use “Edit investment details” to update this manual register entry." : null,
       menuActions: [
-        { label: h.isManualEntry ? "Edit investment details" : "Assign advisor / type", onClick: () => setEntryDialog({ open: true, entry: h }) },
+        { label: h.isManualEntry ? "Edit investment details" : "Edit metadata", onClick: () => setEntryDialog({ open: true, entry: h }) },
+        { label: "Purchase / sale history", onClick: () => setHistoryHolding(h) },
         { label: "Remove from current values", destructive: true, onClick: () => setConfirmHoldingId(h.id) },
       ],
       extraFields: {
@@ -237,6 +239,11 @@ export default function ForeignStocks() {
       toast({ title: "Entry removed from current values" });
     },
     onError: (e: any) => toast({ title: "Could not remove entry", description: e.message, variant: "destructive" }),
+  });
+  const assignmentMutation = useMutation({
+    mutationFn: ({ id, assignment }: { id: string; assignment: { advisorId: string; investmentType: string }; continueToHistory?: any }) => lrsApi.saveEntry(id, assignment),
+    onSuccess: (_saved, variables) => { queryClient.invalidateQueries({ queryKey: ["lrs-holdings"] }); toast({ title: "Investment assignment saved" }); if (variables.continueToHistory) setHistoryHolding({ ...variables.continueToHistory, ...variables.assignment }); },
+    onError: (e: any) => toast({ title: "Could not save assignment", description: e.message, variant: "destructive" }),
   });
 
   async function handleWealthUpload(file: File, aiReviewFallback = false) {
@@ -403,11 +410,11 @@ export default function ForeignStocks() {
            <Button variant="outline" data-testid="button-import-lrs" onClick={() => { resetWealthDialog(); setShowWealthImport(true); }}>
             <Upload className="size-4 mr-2" /> Import LRS
           </Button>
-           <Button onClick={() => setEntryDialog({ open: true })} data-testid="button-add-lrs-entry">
-             <Plus className="size-4 mr-2" /> Record investment
-           </Button>
            <Button variant="ghost" onClick={() => setAdvisorDialog(true)} data-testid="button-manage-lrs-advisors">
-             Advisors
+              1. Advisors
+            </Button>
+           <Button onClick={() => setEntryDialog({ open: true })} data-testid="button-add-lrs-entry">
+              <Plus className="size-4 mr-2" /> 2. Add investment
            </Button>
            <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
@@ -504,13 +511,13 @@ export default function ForeignStocks() {
         </Dialog>
         </div>
       </div>
-      <ManualTradeDialog
-        portfolios={(foreignPortfolios as any[]).map((p: any) => ({ id: p.id, name: p.name, type: "FOREIGN_STOCKS" }))}
-        nameLabel="Stock name"
-        testIdPrefix="lrs-trade"
-        presentation="inline"
-      />
-      <LrsEntryDialog open={entryDialog.open} entry={entryDialog.entry} entities={entities || []} onOpenChange={(open) => setEntryDialog({ open })} />
+      <LrsEntryDialog open={entryDialog.open} entry={entryDialog.entry} entities={entities || []} onOpenManageAdvisors={() => setAdvisorDialog(true)} onSaved={async (id) => {
+        const response = await fetch("/api/portfolios/lrs-holdings", { credentials: "include" });
+        const current = response.ok ? await response.json() : lrsHoldings || [];
+        const holding = current.find((item: any) => item.id === id) || (entryDialog.entry?.id === id ? entryDialog.entry : null);
+        if (holding) setHistoryHolding(holding);
+      }} onOpenChange={(open) => setEntryDialog(open ? entryDialog : { open: false })} />
+      <LrsRecordHistoryDialog open={!!historyHolding} holding={historyHolding} onOpenChange={(open) => !open && setHistoryHolding(null)} onReopenCurrent={(holding) => setHistoryHolding(holding)} onOpenSetup={() => { setHistoryHolding(null); setEntryDialog({ open: true, entry: historyHolding }); }} />
       <Dialog open={advisorDialog} onOpenChange={setAdvisorDialog}>
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>Manage advisors</DialogTitle></DialogHeader>
@@ -898,17 +905,22 @@ export default function ForeignStocks() {
             ) : (
               <>
                 <details className="border-b px-4 py-3">
-                  <summary className="cursor-pointer text-sm font-medium">Manage stock subcategories</summary>
-                  <div className="mt-3 grid gap-2 md:grid-cols-2">
-                    {filteredHoldings.filter((holding: any) => holding.securityId || holding.isin || holding.ticker).map((holding: any) => (
-                      <div key={holding.id} className="flex items-center justify-between gap-3 rounded-md border p-2">
-                        <span className="truncate text-sm">{holding.name}</span>
-                        <StockCategorySelector portfolioId={holding.portfolioId} holding={holding} />
-                      </div>
-                    ))}
+                  <summary className="cursor-pointer text-sm font-medium">Investment setup</summary>
+                  <p className="mt-2 text-xs text-muted-foreground">Assign only an existing advisor and a predefined investment type. To correct imported holding values, use the row chevron’s audited correction editor below.</p>
+                  <div className="mt-3 grid gap-3">
+                    {filteredHoldings.map((holding: any) => {
+                      const assignment = setupDrafts[holding.id] || { advisorId: holding.advisorId || "", investmentType: holding.investmentType || "" };
+                      const setAssignment = (patch: Partial<typeof assignment>) => setSetupDrafts(current => ({ ...current, [holding.id]: { ...assignment, ...patch } }));
+                      return <div key={holding.id} className="grid items-end gap-2 rounded-md border p-3 md:grid-cols-[minmax(150px,1fr)_220px_220px_auto]">
+                        <span className="truncate text-sm font-medium">{holding.name || holding.companyName}</span>
+                        <div><Label htmlFor={`lrs-setup-type-${holding.id}`} className="text-xs">Investment type</Label><Select value={assignment.investmentType} onValueChange={investmentType => setAssignment({ investmentType })}><SelectTrigger id={`lrs-setup-type-${holding.id}`} data-testid={`lrs-setup-type-${holding.id}`}><SelectValue placeholder="Select type" /></SelectTrigger><SelectContent><SelectGroup><SelectLabel>Equity</SelectLabel>{LRS_TYPE_GROUPS.EQUITY.map(type => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectGroup><SelectGroup><SelectLabel>Fixed income</SelectLabel>{LRS_TYPE_GROUPS["FIXED INCOME"].map(type => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectGroup><SelectGroup><SelectLabel>Alternative funds</SelectLabel>{LRS_TYPE_GROUPS.ALTERNATIVE.map(type => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectGroup><SelectItem value="CASH INVESTMENTS">CASH INVESTMENTS</SelectItem><SelectItem value="BANK CASH">BANK CASH</SelectItem></SelectContent></Select></div>
+                        <div><Label htmlFor={`lrs-setup-advisor-${holding.id}`} className="text-xs">Advisor</Label><Select value={assignment.advisorId} onValueChange={advisorId => setAssignment({ advisorId })}><SelectTrigger id={`lrs-setup-advisor-${holding.id}`} data-testid={`lrs-setup-advisor-${holding.id}`}><SelectValue placeholder="Select advisor" /></SelectTrigger><SelectContent>{lrsAdvisors.map((advisor: any) => <SelectItem key={advisor.id} value={advisor.id}>{advisor.name}</SelectItem>)}</SelectContent></Select></div>
+                        <div className="flex gap-2"><Button data-testid={`lrs-setup-save-${holding.id}`} disabled={!assignment.advisorId || !assignment.investmentType || assignmentMutation.isPending} onClick={() => assignmentMutation.mutate({ id: holding.id, assignment })}>Save assignment</Button><Button variant="outline" disabled={!assignment.advisorId || !assignment.investmentType || assignmentMutation.isPending} onClick={() => assignmentMutation.mutate({ id: holding.id, assignment, continueToHistory: holding })}>Continue to history</Button></div>
+                      </div>;
+                    })}
                   </div>
                 </details>
-                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. This creates an audited correction overlay for the holding." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
+                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="Correct imported investment details here. This creates an audited correction overlay; use “Edit metadata” only for advisor and type." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }, { key: "isin", apiKey: "isin" }, { key: "folio", apiKey: "accountId", label: "Account ID" }]} />
               </>
             )}
           </CardContent>

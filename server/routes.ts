@@ -183,6 +183,7 @@ import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
+import { registerLrsRecordHistoryRoutes } from "./lrs-record-history";
 import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
@@ -2321,6 +2322,13 @@ export async function registerRoutes(
     return (req.user as any)?.id || "";
   }
 
+  registerLrsRecordHistoryRoutes(app, {
+    resolveTenantId: resolveActiveTenantId,
+    checkRole: checkTenantRole,
+    userId: getUserId,
+    withTenant: withTenantDbContext,
+  });
+
   const MANUAL_LEDGER_ASSET_CLASSES = new Set([
     "DEBT_FUND",
     "FIXED_INCOME",
@@ -3138,13 +3146,24 @@ export async function registerRoutes(
         const current = await loadCurrentPortfolioHoldingsAcrossOwners(fp);
         return current ? { portfolio: fp, ...current } : null;
       }))).filter(Boolean) as any[];
-      const fsCurrent = applyLrsCurrentView(fsCandidates) as any[];
+      const correctedFsHoldings = await overlayHoldingRead(
+        req,
+        tenantId,
+        "equity_holding",
+        fsCandidates.flatMap((candidate) => candidate.holdings),
+      );
+      const correctedFsById = new Map(correctedFsHoldings.map((holding) => [holding.id, holding]));
+      const fsCurrent = applyLrsCurrentView(fsCandidates.map((candidate) => ({
+        ...candidate,
+        holdings: candidate.holdings.map((holding: any) => correctedFsById.get(holding.id) || holding),
+      }))) as any[];
       const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
       for (const current of fsCurrent) {
         const fp = current.portfolio;
         const { latest } = current;
         const hadRemoval = current.holdings.some((holding: any) => !!fsMetadataByHolding.get(holding.id)?.deletedAt);
         const holdings = current.holdings.filter((holding: any) => !fsMetadataByHolding.get(holding.id)?.deletedAt);
+        const hadCorrection = holdings.some((holding: any) => !!holding.correction);
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
           if (fsMetadataByHolding.get(h.id)?.isManualEntry || !isLiveQuoteEligibleHolding(h, fp.type)) continue;
@@ -3152,7 +3171,7 @@ export async function registerRoutes(
           if (sym) symByHolding.set(h.id, sym);
         }
         const holdingTotal = holdings.reduce((sum: number, holding: any) => sum + (holding.currentValue || 0), 0);
-        fsData.push({ fp, total: current.partial || hadRemoval ? holdingTotal : (latest.totalValue || holdingTotal), holdings, symByHolding });
+        fsData.push({ fp, total: current.partial || hadRemoval || hadCorrection ? holdingTotal : (latest.totalValue || holdingTotal), holdings, symByHolding });
       }
       const fsAllSymbols = Array.from(new Set(fsData.flatMap((d) => Array.from(d.symByHolding.values()))));
       const fsQuotes = fsAllSymbols.length > 0 ? await getLiveQuotes(fsAllSymbols) : {};
@@ -3345,19 +3364,30 @@ export async function registerRoutes(
       const lrsSecurityResolver = await loadSecurityQuoteResolver();
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
-      const lrsCandidates = (await Promise.all(lrsPortfolios.map(async (p: any) => {
+      const rawLrsCandidates = (await Promise.all(lrsPortfolios.map(async (p: any) => {
         const current = await loadCurrentPortfolioHoldingsAcrossOwners(p);
         if (!current) return null;
         const { latest, holdings } = current;
+        return { portfolio: p, p, latest, holdings, partial: current.partial };
+      }))).filter(Boolean) as Array<{ portfolio: any; p: any; latest: any; holdings: any[]; partial: boolean }>;
+      const correctedLrsHoldings = await overlayHoldingRead(
+        req,
+        tenantId,
+        "equity_holding",
+        rawLrsCandidates.flatMap((candidate) => candidate.holdings),
+      );
+      const correctedLrsById = new Map(correctedLrsHoldings.map((holding) => [holding.id, holding]));
+      const lrsCandidates = rawLrsCandidates.map((candidate) => {
+        const holdings = candidate.holdings.map((holding) => correctedLrsById.get(holding.id) || holding);
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
           if (lrsMetadataByHoldingId.get(h.id)?.deletedAt) continue;
-          if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
-          const sym = resolveDatabaseFirstQuoteSymbol(h, lrsSecurityResolver, p.market);
+          if (!isLiveQuoteEligibleHolding(h, candidate.p.type)) continue;
+          const sym = resolveDatabaseFirstQuoteSymbol(h, lrsSecurityResolver, candidate.p.market);
           if (sym) symByHolding.set(h.id, sym);
         }
-        return { portfolio: p, p, latest, holdings, symByHolding, partial: current.partial };
-      }))).filter(Boolean) as Array<{ portfolio: any; p: any; latest: any; holdings: any[]; symByHolding: Map<string, string> }>;
+        return { ...candidate, holdings, symByHolding };
+      });
       // DBS/current-owner claims must participate in supersession first. Only
       // then hide tombstoned rows, otherwise legacy Wealth Register rows can
       // become visible again after their authoritative DBS successor is removed.

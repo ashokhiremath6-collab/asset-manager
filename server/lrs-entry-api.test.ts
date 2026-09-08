@@ -10,10 +10,12 @@ import {
   familyGroups,
   lrsAdvisors,
   lrsEntryMetadata,
+  lrsRecordHistoryEvents,
   portfolios,
   snapshots,
   tenantMembers,
   tenants,
+  tradeTransactions,
   users,
 } from "@shared/schema";
 import { LRS_INVESTMENT_TYPES } from "@shared/lrs-entry";
@@ -144,6 +146,8 @@ after(async () => {
           .where(inArray(snapshots.portfolioId, portfolioIds))
       : [];
     const snapshotIds = ownedSnapshots.map((row) => row.id);
+    await db.delete(lrsRecordHistoryEvents).where(eq(lrsRecordHistoryEvents.tenantId, tenantId));
+    await db.delete(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
     await db.delete(lrsEntryMetadata).where(eq(lrsEntryMetadata.tenantId, tenantId));
     await db.delete(lrsAdvisors).where(eq(lrsAdvisors.tenantId, tenantId));
     if (snapshotIds.length) {
@@ -225,6 +229,61 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   });
   assert.equal(tenantBEntry.status, 201);
 
+  const sourceHoldingBefore = await db.select().from(equityHoldings)
+    .where(eq(equityHoldings.id, holdingIds[0]));
+  const sourceSnapshotBefore = await db.select().from(snapshots)
+    .where(eq(snapshots.id, sourceHoldingBefore[0].snapshotId));
+  const manualHistory = await request(`/api/lrs/entries/${holdingIds[0]}/history`, {
+    method: "POST",
+    body: {
+      action: "BUY", tradeDate: "2024-04-05", quantity: 2, price: 12.5,
+      fees: 1.25, currency: "usd", notes: "record only",
+    },
+  });
+  assert.equal(manualHistory.status, 201);
+  assert.equal(manualHistory.body.transaction.amount, 26.25);
+  assert.match(manualHistory.body.message, /history only/i);
+  assert.deepEqual(await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingIds[0])), sourceHoldingBefore);
+  assert.deepEqual(await db.select().from(snapshots).where(eq(snapshots.id, sourceHoldingBefore[0].snapshotId)), sourceSnapshotBefore);
+
+  const setupImportedHistory = await request(`/api/lrs/entries/${holdingIds[1]}`, {
+    method: "PATCH",
+    body: { advisorId: advisorA },
+  });
+  assert.equal(setupImportedHistory.status, 200);
+  const [importedTrade] = await db.insert(tradeTransactions).values({
+    tenantId: tenantA, portfolioType: "FOREIGN_STOCKS", action: "SELL",
+    name: `${TAG}-exact-linked-trade`, quantity: 3, price: 20, charges: 2,
+    currency: "USD", tradeDate: "2024-05-06", appliedHoldingId: holdingIds[1],
+    entryMode: "HISTORY_ONLY", sourceReference: TAG,
+  }).returning();
+  const importedHistory = await request(`/api/lrs/entries/${holdingIds[1]}/history`);
+  assert.equal(importedHistory.status, 200);
+  assert.equal(importedHistory.body.transactions.find((row: any) => row.id === importedTrade.id).amount, 58);
+  const correctedImported = await request(`/api/lrs/entries/${holdingIds[1]}/history/${importedTrade.id}`, {
+    method: "PATCH",
+    body: {
+      action: "SELL", tradeDate: "2024-05-07", quantity: 3, price: 21,
+      fees: 2, currency: "USD", notes: "display correction", version: 1,
+    },
+  });
+  assert.equal(correctedImported.status, 200);
+  assert.equal(correctedImported.body.transaction.source, "imported");
+  assert.equal(correctedImported.body.transaction.version, 2);
+  const retainedTrade = await db.select().from(tradeTransactions).where(eq(tradeTransactions.id, importedTrade.id));
+  assert.equal(retainedTrade[0].tradeDate, "2024-05-06");
+  assert.equal(retainedTrade[0].price, 20);
+  const staleImported = await request(`/api/lrs/entries/${holdingIds[1]}/history/${importedTrade.id}`, {
+    method: "PATCH",
+    body: {
+      action: "SELL", tradeDate: "2024-05-08", quantity: 3, price: 22,
+      fees: 2, currency: "USD", version: 1,
+    },
+  });
+  assert.equal(staleImported.status, 409);
+  const isolatedHistory = await request(`/api/lrs/entries/${holdingIds[0]}/history`, { user: "b" });
+  assert.equal(isolatedHistory.status, 404);
+
   let holdings = await request("/api/portfolios/lrs-holdings");
   assert.equal(holdings.status, 200);
   const fixtureRows = holdings.body.filter((row: any) => row.name.startsWith(TAG));
@@ -249,6 +308,31 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   assert.equal(successor.status, 200);
   assert.notEqual(successor.body.id, holdingIds[0]);
   const successorId = successor.body.id as string;
+  const successorHistory = await request(`/api/lrs/entries/${successorId}/history`);
+  assert.equal(successorHistory.status, 200);
+  const predecessorHistory = await request(`/api/lrs/entries/${holdingIds[0]}/history`);
+  assert.equal(predecessorHistory.status, 200);
+  assert.equal(predecessorHistory.body.currentHoldingId, successorId);
+  assert.equal(predecessorHistory.body.isWritable, false);
+  assert.match(predecessorHistory.body.reason, /predecessor revision/i);
+  assert.equal(successorHistory.body.transactions.some((row: any) => row.id === manualHistory.body.transaction.id), true);
+  const deletableHistory = await request(`/api/lrs/entries/${successorId}/history`, {
+    method: "POST",
+    body: {
+      action: "SELL", tradeDate: "2024-06-01", quantity: 1, price: 15,
+      fees: 0.5, currency: "USD",
+    },
+  });
+  assert.equal(deletableHistory.status, 201);
+  const deletedHistory = await request(
+    `/api/lrs/entries/${successorId}/history/${deletableHistory.body.transaction.id}`,
+    { method: "DELETE", body: { version: 1 } },
+  );
+  assert.equal(deletedHistory.status, 204);
+  const afterHistoryDelete = await request(`/api/lrs/entries/${successorId}/history`);
+  assert.equal(afterHistoryDelete.body.transactions.some(
+    (row: any) => row.id === deletableHistory.body.transaction.id,
+  ), false);
 
   holdings = await request("/api/portfolios/lrs-holdings");
   const revisedRows = holdings.body.filter((row: any) => row.name.startsWith(TAG));
@@ -294,7 +378,23 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   assert.equal(retainedHolding.length, 1);
   assert.equal(retainedHistory.length, 2);
   assert.equal(retainedHistory.every((row) => row.deletedAt !== null), true);
+  const removedHistory = await request(`/api/lrs/entries/${successorId}/history`);
+  assert.equal(removedHistory.status, 200);
+  assert.equal(removedHistory.body.transactions.some((row: any) => row.id === manualHistory.body.transaction.id), true);
+  const removedHistoryWrite = await request(`/api/lrs/entries/${successorId}/history`, {
+    method: "POST",
+    body: {
+      action: "BUY", tradeDate: "2025-01-01", quantity: 1, price: 1,
+      fees: 0, currency: "USD",
+    },
+  });
+  assert.equal(removedHistoryWrite.status, 409);
 
+  const releaseHistoryAdvisor = await request(`/api/lrs/entries/${holdingIds[1]}`, {
+    method: "PATCH",
+    body: { advisorId: null },
+  });
+  assert.equal(releaseHistoryAdvisor.status, 200);
   const archived = await request(`/api/lrs/advisors/${advisorA}`, { method: "DELETE" });
   assert.equal(archived.status, 204);
   const listAfterArchive = await request("/api/lrs/advisors");
@@ -338,8 +438,42 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
     currentValue: 333,
     purchaseDate: "2024-03-01",
   }).returning();
+  const annotateImported = await request(`/api/lrs/entries/${importHolding.id}`, {
+    method: "PATCH",
+    body: { advisorId: advisorA, investmentType: "ORDINARY SHARES" },
+  });
+  assert.equal(annotateImported.status, 200);
+  const [historyOnlyLink] = await db.insert(tradeTransactions).values({
+    tenantId: tenantA, portfolioId: importPortfolio.id, portfolioType: "FOREIGN_STOCKS",
+    action: "BUY", name: importHolding.companyName, quantity: 3, price: 100,
+    currency: "USD", tradeDate: "2024-03-01", appliedHoldingId: importHolding.id,
+    entryMode: "HISTORY_ONLY", sourceReference: TAG,
+  }).returning();
+  const correctionRead = await request(`/api/holding-corrections/equity_holding/${importHolding.id}`);
+  assert.equal(correctionRead.status, 200);
+  assert.notEqual(correctionRead.body.sourceKind, "TRANSACTION_DERIVED");
+  const correctedValuation = await request(`/api/holding-corrections/equity_holding/${importHolding.id}`, {
+    method: "POST",
+    body: { expectedVersion: 0, reason: "Correct statement OCR value", changes: { currentValue: 444, marketPrice: 148 } },
+  });
+  assert.equal(correctedValuation.status, 201);
   holdings = await request("/api/portfolios/lrs-holdings");
-  assert.equal(holdings.body.some((row: any) => row.id === importHolding.id && row.currentValue === 333), true);
+  assert.equal(holdings.body.some((row: any) =>
+    row.id === importHolding.id && row.currentValue === 444 && row.marketPrice === 148), true);
+  const [valuationApplyingLink] = await db.insert(tradeTransactions).values({
+    tenantId: tenantA, portfolioId: importPortfolio.id, portfolioType: "FOREIGN_STOCKS",
+    action: "BUY", name: importHolding.companyName, quantity: 1, price: 100,
+    currency: "USD", tradeDate: "2024-04-01", appliedHoldingId: importHolding.id,
+    entryMode: "APPLIED", sourceReference: TAG,
+  }).returning();
+  assert.ok(historyOnlyLink.id && valuationApplyingLink.id);
+  const applyingRead = await request(`/api/holding-corrections/equity_holding/${importHolding.id}`);
+  assert.equal(applyingRead.body.sourceKind, "TRANSACTION_DERIVED");
+  const blockedValuation = await request(`/api/holding-corrections/equity_holding/${importHolding.id}`, {
+    method: "POST",
+    body: { expectedVersion: 1, reason: "Must not overwrite ledger position", changes: { currentValue: 555 } },
+  });
+  assert.equal(blockedValuation.status, 409);
   const fixtureTotalWithImported = holdings.body
     .filter((row: any) => row.name.startsWith(TAG))
     .reduce((total: number, row: any) => total + row.currentValue, 0);
@@ -356,7 +490,7 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
     holdings.body
       .filter((row: any) => row.name.startsWith(TAG))
       .reduce((total: number, row: any) => total + row.currentValue, 0),
-    fixtureTotalWithImported - 333,
+    fixtureTotalWithImported - 444,
   );
   const importedEvidence = await db.select().from(equityHoldings)
     .where(eq(equityHoldings.id, importHolding.id));
@@ -367,6 +501,26 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   assert.equal(importedTombstone.length, 1);
   assert.ok(importedTombstone[0].deletedAt);
   assert.equal((importedTombstone[0].deletionSnapshot as any).holding.currentValue, 333);
+
+  const [summaryHolding] = await db.insert(equityHoldings).values({
+    snapshotId: importSnapshot.id,
+    entityId: ownerA,
+    companyName: `${TAG}-aggregate-summary`,
+    currency: "USD",
+    quantity: 0,
+    purchaseValue: 0,
+    currentValue: 0,
+    rawRowJson: { summaryOnly: true, sourceSection: "LRS" },
+  }).returning();
+  const summaryHistoryWrite = await request(`/api/lrs/entries/${summaryHolding.id}/history`, {
+    method: "POST",
+    body: {
+      action: "BUY", tradeDate: "2025-01-01", quantity: 1, price: 1,
+      fees: 0, currency: "USD",
+    },
+  });
+  assert.equal(summaryHistoryWrite.status, 409);
+  assert.match(summaryHistoryWrite.body.message, /aggregate LRS summary/i);
 
   // A correction is a lineage successor, not a chronologically newer
   // statement. A deliberately backdated revision must therefore remain active.

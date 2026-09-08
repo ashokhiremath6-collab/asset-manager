@@ -19,6 +19,9 @@ test("manual LRS values and removal claims never receive a live quote overlay", 
   assert.equal(isLiveQuoteEligibleHolding({
     ...listed, __lrsRemovalTombstone: true,
   }, "FOREIGN_STOCKS"), false);
+  assert.equal(isLiveQuoteEligibleHolding({
+    ...listed, correction: { correctedFields: ["currentValue", "marketPrice"] },
+  }, "FOREIGN_STOCKS"), false);
 });
 
 test("normalizes common imported company-name variations", () => {

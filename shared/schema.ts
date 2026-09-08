@@ -334,6 +334,43 @@ export const lrsEntryMetadata = pgTable("lrs_entry_metadata", {
   index("idx_lrs_entry_metadata_advisor").on(t.advisorId),
 ]);
 
+// Record-only LRS purchase/sale history. Every change is a new revision:
+// source holdings and trade_transactions are never updated by this feature.
+// recordId is also allowed to be an imported trade transaction id so an
+// audited display correction can overlay that evidence without rewriting it.
+export const lrsRecordHistoryEvents = pgTable("lrs_record_history_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  recordId: varchar("record_id").notNull().default(sql`gen_random_uuid()`),
+  holdingId: varchar("holding_id").notNull(),
+  sourceTradeTransactionId: varchar("source_trade_transaction_id"),
+  source: text("source").notNull(), // manual | imported
+  version: integer("version").notNull(),
+  action: text("action").notNull(), // BUY | SELL
+  tradeDate: text("trade_date").notNull(),
+  quantity: real("quantity").notNull(),
+  price: real("price").notNull(),
+  fees: real("fees").notNull().default(0),
+  amount: real("amount").notNull(),
+  currency: text("currency").notNull(),
+  notes: text("notes"),
+  isDeleted: boolean("is_deleted").notNull().default(false),
+  createdByUserId: varchar("created_by_user_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_lrs_record_history_revision").on(t.tenantId, t.recordId, t.version),
+  index("idx_lrs_record_history_holding").on(t.tenantId, t.holdingId),
+  index("idx_lrs_record_history_source_trade").on(t.tenantId, t.sourceTradeTransactionId),
+  check("lrs_record_history_source_check", sql`${t.source} in ('manual', 'imported')`),
+  check("lrs_record_history_action_check", sql`${t.action} in ('BUY', 'SELL')`),
+  check("lrs_record_history_version_check", sql`${t.version} > 0`),
+  check("lrs_record_history_quantity_check", sql`${t.quantity} > 0`),
+  check("lrs_record_history_price_check", sql`${t.price} >= 0`),
+  check("lrs_record_history_fees_check", sql`${t.fees} >= 0`),
+  check("lrs_record_history_sell_fees_check",
+    sql`${t.action} <> 'SELL' or ${t.fees} <= ${t.quantity} * ${t.price}`),
+]);
+
 // ─── Companies ──────────────────────────────────────────
 // Global reference table — no tenant_id
 export const companies = pgTable("companies", {

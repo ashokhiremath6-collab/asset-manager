@@ -21,7 +21,16 @@ const imported = {
 };
 
 async function setup(page: Page) {
-  const state = { entries: [manual, imported] as any[], advisors: [...advisors], writes: [] as { method: string; id?: string; body: any }[] };
+  const state = {
+    entries: [manual, imported] as any[], advisors: [...advisors],
+    writes: [] as { method: string; id?: string; body: any }[],
+    history: [{
+      id: "imported-trade", version: 1, action: "BUY", tradeDate: "2026-01-01",
+      quantity: 10, price: 100, fees: 2, amount: 1002, currency: "USD", notes: "Imported source",
+      source: "imported",
+    }] as any[],
+    historyWrites: [] as { method: string; id?: string; body: any }[],
+  };
   await page.route("**/api/**", route => route.fulfill(json([])));
   await page.route("**/api/entities", route => route.fulfill(json([{ id: "owner-a", name: "Owner Alpha" }])));
   await page.route("**/api/family-groups", route => route.fulfill(json({ groups: [], members: [] })));
@@ -38,6 +47,27 @@ async function setup(page: Page) {
       await route.fulfill(json(advisor));
     } else await route.fulfill(json(state.advisors));
   });
+  await page.route(/\/api\/lrs\/entries\/[^/?]+\/history(?:\/[^/?]+)?$/, async route => {
+    const method = route.request().method();
+    const id = decodeURIComponent(route.request().url().split("/history/")[1] || "");
+    if (method === "GET") {
+      const holdingId = route.request().url().split("/entries/")[1].split("/history")[0];
+      return route.fulfill(json({ transactions: state.history, currentHoldingId: holdingId, isWritable: true }));
+    }
+    const body = route.request().postDataJSON();
+    state.historyWrites.push({ method, id, body });
+    if (method === "DELETE") {
+      state.history = state.history.filter(h => h.id !== id);
+      return route.fulfill({ status: 204 });
+    }
+    const row = {
+      ...body, id: id || "history-new", version: method === "PATCH" ? body.version + 1 : 1,
+      source: state.history.find(h => h.id === id)?.source || "manual",
+      amount: body.quantity * body.price + (body.action === "BUY" ? body.fees : -body.fees),
+    };
+    state.history = [...state.history.filter(h => h.id !== id), row];
+    await route.fulfill(json({ transaction: row, message: "History recorded" }));
+  });
   await page.route(/\/api\/lrs\/entries(?:\/[^/?]+)?$/, async route => {
     const method = route.request().method();
     const id = route.request().url().split("/entries/")[1];
@@ -45,15 +75,23 @@ async function setup(page: Page) {
     if (method === "DELETE") {
       state.entries = state.entries.filter(e => e.id !== id);
       await route.fulfill({ status: 204 });
-    } else await route.fulfill(json({ id: id || "new-entry" }));
+    } else {
+      if (id) state.entries = state.entries.map(e => e.id === id ? { ...e, ...route.request().postDataJSON() } : e);
+      await route.fulfill(json({ id: id || "new-entry" }));
+    }
   });
   await page.goto("/lrs-entry-test.html");
   await expect(page.getByRole("button", { name: "Manual bond actions", exact: true })).toBeVisible();
   return state;
 }
 
-test("all requested investment types, inline advisor creation and a manual bank balance save", async ({ page }) => {
+test("create advisors first, then choose an advisor and fixed investment type", async ({ page }) => {
   const state = await setup(page);
+  await page.getByTestId("button-manage-lrs-advisors").click();
+  await page.getByPlaceholder("New advisor name").fill("New custom advisor");
+  await page.getByRole("dialog").getByRole("button", { name: "Add", exact: true }).click();
+  await expect.poll(() => state.advisors.length).toBe(3);
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
   await page.getByTestId("button-add-lrs-entry").click();
   await page.getByTestId("lrs-entry-type").click();
   for (const type of types) await expect(page.getByRole("option", { name: type, exact: true })).toHaveCount(1);
@@ -62,8 +100,9 @@ test("all requested investment types, inline advisor creation and a manual bank 
   await page.getByTestId("lrs-entry-valuation-date").fill("08-09-26");
   await page.getByTestId("lrs-entry-purchase-value").fill("0");
   await page.getByTestId("lrs-entry-current-value").fill("1200");
-  await page.getByLabel("New advisor name").fill("New custom advisor");
-  await page.getByRole("button", { name: "Add advisor", exact: true }).click();
+  await expect(page.getByRole("dialog").getByLabel("New advisor name")).toHaveCount(0);
+  await page.getByTestId("lrs-entry-advisor").click();
+  await page.getByRole("option", { name: "New custom advisor", exact: true }).click();
   await expect(page.getByTestId("lrs-entry-advisor")).toHaveText("New custom advisor");
   await page.getByTestId("lrs-entry-save").click();
   await expect.poll(() => state.writes.length).toBe(1);
@@ -93,13 +132,15 @@ test("manual edit sends only allowed fields and keeps blank optional numbers nul
 test("existing imported entries can be assigned and removed, with cancellation and history guidance", async ({ page }) => {
   const state = await setup(page);
   await page.getByRole("button", { name: "Imported fund actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Assign advisor / type", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit metadata", exact: true }).click();
   await expect(page.getByTestId("lrs-entry-current-value")).toBeDisabled();
   await page.getByTestId("lrs-entry-advisor").click();
   await page.getByRole("option", { name: "Advisor Beta", exact: true }).click();
   await page.getByTestId("lrs-entry-save").click();
   await expect.poll(() => state.writes.length).toBe(1);
   expect(state.writes[0].body).toEqual({ advisorId: "advisor-b", investmentType: "MUTUAL FUNDS" });
+  await expect(page.getByRole("dialog")).toContainText("Purchase / sale history");
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Imported fund actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Remove from current values", exact: true }).click();
   await expect(page.getByText(/not a sale and does not delete/)).toBeVisible();
@@ -129,4 +170,153 @@ test("advisor filters preserve currency-specific totals and dialog works in a sm
   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("investment setup uses fixed types and pre-created advisors before record-only history", async ({ page }) => {
+  const state = await setup(page);
+  const forbiddenWrites: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "GET" && /manual-transaction|stock-categor/.test(request.url())) forbiddenWrites.push(request.url());
+  });
+  await expect(page.getByText("Manage stock subcategories", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Record Buy / Sell", exact: true })).toHaveCount(0);
+  await page.getByText("Investment setup", { exact: true }).click();
+  await page.getByTestId("lrs-setup-type-import-a").click();
+  await expect(page.getByRole("option", { name: "Uncategorized", exact: true })).toHaveCount(0);
+  for (const type of types) await expect(page.getByRole("option", { name: type, exact: true })).toHaveCount(1);
+  await page.getByRole("option", { name: "PARTICIPATION CERTIFICATE", exact: true }).click();
+  await page.getByTestId("lrs-setup-advisor-import-a").click();
+  await expect(page.getByRole("option", { name: "Unassigned", exact: true })).toHaveCount(0);
+  await page.getByRole("option", { name: "Advisor Beta", exact: true }).click();
+  await page.getByTestId("lrs-setup-save-import-a").locator("..").getByRole("button", { name: "Continue to history", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Record only:");
+  expect(state.writes[0].body).toEqual({ advisorId: "advisor-b", investmentType: "PARTICIPATION CERTIFICATE" });
+  await page.getByTestId("lrs-history-date").fill("2026-07-02");
+  await page.getByTestId("lrs-history-action").click();
+  await page.getByRole("option", { name: "Sale", exact: true }).click();
+  await page.getByTestId("lrs-history-quantity").fill("2");
+  await page.getByTestId("lrs-history-price").fill("120");
+  await page.getByTestId("lrs-history-fees").fill("3");
+  await page.getByTestId("lrs-history-notes").fill("Historical sale, not a current adjustment");
+  await page.getByTestId("lrs-history-save").click();
+  await expect.poll(() => state.historyWrites.length).toBe(1);
+  expect(state.historyWrites[0].body).toMatchObject({
+    action: "SELL", tradeDate: "2026-07-02", quantity: 2, price: 120, fees: 3, currency: "SGD",
+  });
+  await expect(page.getByRole("dialog").getByText("237", { exact: true })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("lrs-record-only-history.png") });
+  expect(state.entries.find(e => e.id === "import-a").currentValue).toBe(500);
+  expect(state.entries.find(e => e.id === "import-a").purchaseValue).toBe(1000);
+  expect(forbiddenWrites).toEqual([]);
+});
+
+test("history records can be corrected and deleted without changing investment values", async ({ page }) => {
+  const state = await setup(page);
+  await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale history", exact: true }).click();
+  await page.getByRole("button", { name: "Actions for history imported-trade", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit record", exact: true }).click();
+  await expect(page.getByTestId("lrs-history-quantity")).toHaveValue("10");
+  await page.getByTestId("lrs-history-quantity").fill("8");
+  await page.getByTestId("lrs-history-price").fill("110");
+  await page.getByTestId("lrs-history-save").click();
+  await expect.poll(() => state.historyWrites.length).toBe(1);
+  expect(state.historyWrites[0]).toMatchObject({ method: "PATCH", id: "imported-trade", body: { version: 1, quantity: 8, price: 110 } });
+  await expect(page.getByRole("dialog").getByText("882", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Actions for history imported-trade", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete record", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(state.historyWrites).toHaveLength(1);
+  await page.getByRole("button", { name: "Actions for history imported-trade", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete record", exact: true }).click();
+  await page.getByRole("button", { name: "Delete record", exact: true }).click();
+  await expect.poll(() => state.historyWrites.length).toBe(2);
+  expect(state.historyWrites[1]).toMatchObject({ method: "DELETE", id: "imported-trade", body: { version: 2 } });
+  await expect(page.getByText("No purchase or sale records yet.", { exact: true })).toBeVisible();
+  expect(state.writes).toHaveLength(0);
+  expect(state.entries[0].currentValue).toBe(1050);
+  expect(state.entries[0].purchaseValue).toBe(1000);
+});
+
+test("misread imported values have an explicit audited correction editor", async ({ page }) => {
+  await setup(page);
+  let correction: any;
+  await page.route("**/api/holding-corrections/equity_holding/import-a", async route => {
+    if (route.request().method() === "POST") {
+      correction = route.request().postDataJSON();
+      await route.fulfill(json({ version: 1 }));
+    } else {
+      await route.fulfill(json({
+        version: 0, sourceKind: "IMPORTED", editableFields: ["companyName", "quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue"],
+        effectiveValues: imported, history: [],
+      }));
+    }
+  });
+  await page.getByRole("button", { name: "Imported fund actions", exact: true }).click();
+  await page.getByTestId("menuitem-lrs-edit-import-a").click();
+  await expect(page.getByTestId("input-edit-avgCost")).toBeEnabled();
+  await expect(page.getByTestId("input-edit-marketPrice")).toBeEnabled();
+  await page.getByTestId("input-edit-currentValue").fill("525");
+  await page.getByTestId("input-edit-avgCost").fill("98.5");
+  await page.getByTestId("input-correction-reason").fill("Statement values read incorrectly");
+  await page.getByTestId("button-save-edit").click();
+  await expect.poll(() => correction).toMatchObject({
+    changes: { currentValue: 525, avgCost: 98.5 }, reason: "Statement values read incorrectly",
+  });
+});
+
+test("a history conflict requires reviewing the latest revision before retrying the retained draft", async ({ page }) => {
+  const state = await setup(page);
+  let conflicted = false;
+  await page.route("**/api/lrs/entries/manual-a/history/imported-trade", async route => {
+    if (route.request().method() === "PATCH" && !conflicted) {
+      conflicted = true;
+      state.history = state.history.map(h => ({ ...h, version: 2, price: 101 }));
+      return route.fulfill({ status: 409, ...json({ message: "Record changed elsewhere" }) });
+    }
+    return route.fallback();
+  });
+  await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale history", exact: true }).click();
+  await page.getByRole("button", { name: "Actions for history imported-trade", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Edit record", exact: true }).click();
+  await page.getByTestId("lrs-history-quantity").fill("8");
+  await page.getByTestId("lrs-history-save").click();
+  await expect(page.getByRole("button", { name: "Review latest revision", exact: true })).toBeVisible();
+  await expect(page.getByTestId("lrs-history-save")).toBeDisabled();
+  await expect(page.getByTestId("lrs-history-quantity")).toHaveValue("8");
+  await page.getByRole("button", { name: "Review latest revision", exact: true }).click();
+  await page.getByTestId("lrs-history-save").click();
+  await expect.poll(() => state.historyWrites.length).toBe(1);
+  expect(state.historyWrites[0].body).toMatchObject({ version: 2, quantity: 8, price: 100 });
+  expect(state.entries[0].currentValue).toBe(1050);
+});
+
+test("adding history after a concurrent investment revision refreshes and offers the exact successor", async ({ page }) => {
+  const state = await setup(page);
+  let superseded = false;
+  await page.route("**/api/lrs/entries/manual-a/history", async route => {
+    if (route.request().method() === "POST") {
+      superseded = true;
+      state.entries = state.entries.map(e => e.id === "manual-a" ? { ...e, id: "manual-successor", name: "Revised manual bond" } : e);
+      return route.fulfill({ status: 409, ...json({ message: "Investment has a newer revision" }) });
+    }
+    if (superseded) return route.fulfill(json({
+      transactions: state.history, currentHoldingId: "manual-successor", isWritable: false,
+      reason: "Reopen the current investment before recording history.",
+    }));
+    return route.fallback();
+  });
+  await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale history", exact: true }).click();
+  await page.getByTestId("lrs-history-date").fill("2026-07-03");
+  await page.getByTestId("lrs-history-quantity").fill("3");
+  await page.getByTestId("lrs-history-price").fill("120");
+  await page.getByTestId("lrs-history-save").click();
+  await expect(page.getByRole("button", { name: "Reopen current investment", exact: true })).toBeVisible();
+  await expect(page.getByTestId("lrs-history-quantity")).toHaveValue("3");
+  await expect(page.getByTestId("lrs-history-save")).toBeDisabled();
+  expect(state.historyWrites).toHaveLength(0);
+  await page.getByRole("button", { name: "Reopen current investment", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Purchase / sale history — Revised manual bond", exact: true })).toBeVisible();
 });

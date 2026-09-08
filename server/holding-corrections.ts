@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   debtFunds,
@@ -248,6 +248,10 @@ export async function overlayHoldingRows(
         version: latest.version,
         mode: latest.correctionMode,
         correctedAt: latest.createdAt,
+        correctedFields: Array.from(new Set(corrections.flatMap((correction: { afterValues: unknown }) =>
+          correction.afterValues && typeof correction.afterValues === "object"
+            ? Object.keys(correction.afterValues as Record<string, unknown>)
+            : []))),
         sourceValues,
       },
     };
@@ -374,6 +378,10 @@ export async function overlayHoldingRowSets(
         version: latest.version,
         mode: latest.correctionMode,
         correctedAt: latest.createdAt,
+        correctedFields: Array.from(new Set(corrections.flatMap((correction: { afterValues: unknown }) =>
+          correction.afterValues && typeof correction.afterValues === "object"
+            ? Object.keys(correction.afterValues as Record<string, unknown>)
+            : []))),
         sourceValues,
       },
     };
@@ -414,6 +422,7 @@ export function registerHoldingCorrectionRoutes(app: Express) {
             .where(and(
               eq(tradeTransactions.tenantId, tenantId),
               eq(tradeTransactions.appliedHoldingId, source.id),
+              ne(tradeTransactions.entryMode, "HISTORY_ONLY"),
             ))
             .limit(1)
         : [];
@@ -471,6 +480,7 @@ export function registerHoldingCorrectionRoutes(app: Express) {
             .where(and(
               eq(tradeTransactions.tenantId, tenantId),
               eq(tradeTransactions.appliedHoldingId, source.id),
+              ne(tradeTransactions.entryMode, "HISTORY_ONLY"),
             ))
             .limit(1);
           if (ledgerRow) {

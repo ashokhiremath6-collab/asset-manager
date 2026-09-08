@@ -111,6 +111,38 @@ async function apply() {
       USING (tenant_id = current_app_tenant_id()) WITH CHECK (${lrsMetadataTenantCheck})`);
     console.log("[rls] LRS advisors and entry metadata: tenant policies applied, RLS enabled and forced");
 
+    // Append-only record history: application users can select and insert
+    // revisions, but can never update/delete prior evidence.
+    for (const operation of ["select", "insert", "update", "delete"]) {
+      await client.query(`DROP POLICY IF EXISTS lrs_record_history_events_${operation}_policy ON lrs_record_history_events`);
+    }
+    await client.query(`CREATE POLICY lrs_record_history_events_select_policy ON lrs_record_history_events
+      FOR SELECT USING (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY lrs_record_history_events_insert_policy ON lrs_record_history_events
+      FOR INSERT WITH CHECK (
+        tenant_id = current_app_tenant_id()
+        AND created_by_user_id = current_app_user_id()
+        AND EXISTS (
+          SELECT 1 FROM equity_holdings h
+          JOIN snapshots s ON s.id = h.snapshot_id
+          JOIN portfolios p ON p.id = s.portfolio_id
+          WHERE h.id = holding_id AND p.tenant_id = current_app_tenant_id()
+            AND p.type = 'FOREIGN_STOCKS'
+        )
+        AND (
+          (source = 'manual' AND source_trade_transaction_id IS NULL)
+          OR
+          (source = 'imported' AND EXISTS (
+            SELECT 1 FROM trade_transactions t
+            WHERE t.id = source_trade_transaction_id
+              AND t.tenant_id = current_app_tenant_id()
+          ))
+        )
+      )`);
+    await client.query(`ALTER TABLE lrs_record_history_events ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE lrs_record_history_events FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] LRS record-only history: append-only tenant policies applied, RLS enabled and forced");
+
     await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_select_policy ON dbs_statement_documents`);
     await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_insert_policy ON dbs_statement_documents`);
     await client.query(`DROP POLICY IF EXISTS dbs_statement_documents_update_policy ON dbs_statement_documents`);

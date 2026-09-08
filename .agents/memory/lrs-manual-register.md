@@ -20,3 +20,9 @@ Manual BANK CASH in LRS does not mirror a Bank Cash account. It represents an in
 **Why:** automatic mirroring without account identity could double-count a balance already recorded in Bank Cash.
 
 **How to apply:** retain the UI warning not to enter the same balance in both modules; do not infer account linkage from a display name.
+
+LRS purchase/sale history is record-only. Adding, correcting, or removing historical transactions must not change current units, invested/current values, or performance calculations. Investment-value corrections are a separate, explicit operation.
+
+**Why:** the user explicitly chose to leave the existing portfolio figures unchanged while recording history, and requires manually correcting misread information.
+
+**How to apply:** keep history corrections separate from the valuation-changing trade writer. Preserve original imported evidence, associate records by exact investment identity, and require investment type and a previously created advisor before entering history.

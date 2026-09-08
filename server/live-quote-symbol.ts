@@ -259,6 +259,12 @@ export function isLiveQuoteEligibleHolding(holding: any, portfolioType?: string 
   if (holding?.__lrsRemovalTombstone ||
       holding?.rawRowJson?.pricingProvenance === "MANUAL" ||
       holding?.provenance === "LRS_MANUAL_PRICING") return false;
+  // A reviewed valuation correction is authoritative display evidence. Do not
+  // immediately replace its corrected price/value with a network quote in a
+  // different wealth view.
+  const correctedFields = holding?.correction?.correctedFields;
+  if (Array.isArray(correctedFields) &&
+      (correctedFields.includes("currentValue") || correctedFields.includes("marketPrice"))) return false;
   if (isDbsNonEquityStatementHolding(holding)) return false;
   if ((holding?.quantity || 0) <= 0) return false;
   if (holding?.securityStatus && holding.securityStatus !== "listed") return false;
