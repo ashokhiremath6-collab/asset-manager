@@ -2,6 +2,7 @@ import { Fragment, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, MoreVertical, Pencil, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { saveHoldingDate } from "@/lib/save-holding-date";
 import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, purchaseDateToIso, todayIsoInIst } from "@/lib/purchaseDate";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
@@ -587,7 +588,11 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
 
   const saveDateMut = useMutation({
     mutationFn: async ({ id, purchaseDate }: { id: string; purchaseDate: string | null }) => {
-      await apiRequest(purchaseDateMethod, purchaseDateEndpoint!(id), { purchaseDate });
+      await saveHoldingDate(apiRequest, {
+        id, purchaseDate, correctionFamily,
+        method: purchaseDateMethod,
+        endpoint: purchaseDateEndpoint!(id),
+      });
       return id;
     },
     onSuccess: (id) => {
