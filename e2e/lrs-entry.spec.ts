@@ -221,33 +221,29 @@ test("header records purchases and sales against a selected holding without chan
   await page.getByRole("option", { name: "Manual bond — Owner Alpha — USD", exact: true }).click();
   await page.getByTestId("lrs-transaction-continue").click();
 
-  await expect(page.getByRole("heading", { name: "Record new transaction — Manual bond", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Purchase / sale / dividend history — Manual bond", exact: true })).toBeVisible();
   await expect(page.getByRole("dialog")).toContainText("does not change current units, investment values, or bank balances");
-  await expect(page.getByRole("dialog").getByRole("table")).toHaveCount(0);
-  await expect(page.getByRole("option", { name: "Dividend", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("dialog").getByRole("table")).toBeVisible();
   await page.getByTestId("lrs-history-date").fill("2026-07-01");
   await page.getByTestId("lrs-history-quantity").fill("4");
   await page.getByTestId("lrs-history-price").fill("101.5");
   await page.getByTestId("lrs-history-fees").fill("2");
   await page.getByTestId("lrs-history-notes").fill("Additional purchase");
-  await page.getByRole("button", { name: "Record transaction", exact: true }).click();
+  await page.getByTestId("lrs-history-save").click();
   await expect.poll(() => state.historyWrites.length).toBe(1);
   expect(state.historyWrites[0]).toMatchObject({
     method: "POST",
     body: { action: "BUY", tradeDate: "2026-07-01", quantity: 4, price: 101.5, fees: 2, currency: "USD", notes: "Additional purchase" },
   });
 
-  await page.getByTestId("button-add-lrs-entry").click();
-  await page.getByTestId("lrs-transaction-holding").click();
-  await page.getByRole("option", { name: "Manual bond — Owner Alpha — USD", exact: true }).click();
-  await page.getByTestId("lrs-transaction-continue").click();
+  await page.getByTestId("lrs-history-add").click();
   await page.getByTestId("lrs-history-action").click();
   await page.getByRole("option", { name: "Sale", exact: true }).click();
   await page.getByTestId("lrs-history-date").fill("2026-07-02");
   await page.getByTestId("lrs-history-quantity").fill("1.5");
   await page.getByTestId("lrs-history-price").fill("120");
   await page.getByTestId("lrs-history-fees").fill("3");
-  await page.getByRole("button", { name: "Record transaction", exact: true }).click();
+  await page.getByTestId("lrs-history-save").click();
   await expect.poll(() => state.historyWrites.length).toBe(2);
   expect(state.historyWrites[1]).toMatchObject({
     method: "POST",

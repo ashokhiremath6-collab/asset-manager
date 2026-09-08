@@ -89,14 +89,13 @@ export default function ForeignStocks() {
   // "all" | "group:<id>" | "entity:<id>". Defaults to viewing the whole.
   const [localScope, setLocalScope] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"list" | "cards">("list");
-  const [entryDialog, setEntryDialog] = useState<{ open: boolean; entry?: any; afterSave?: "transaction" }>({ open: false });
+  const [entryDialog, setEntryDialog] = useState<{ open: boolean; entry?: any }>({ open: false });
   const [advisorDialog, setAdvisorDialog] = useState(false);
   const [advisorDraft, setAdvisorDraft] = useState("");
   const [advisorToDelete, setAdvisorToDelete] = useState<any>(null);
   const [advisorFilter, setAdvisorFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [historyHolding, setHistoryHolding] = useState<any>(null);
-  const [historyTransactionEntry, setHistoryTransactionEntry] = useState(false);
   const [transactionPickerOpen, setTransactionPickerOpen] = useState(false);
   const [transactionHoldingId, setTransactionHoldingId] = useState("");
   const [setupDrafts, setSetupDrafts] = useState<Record<string, { advisorId: string; investmentType: string }>>({});
@@ -538,13 +537,12 @@ export default function ForeignStocks() {
           <DialogFooter className="gap-2 sm:justify-between">
             <Button variant="outline" data-testid="lrs-transaction-new-investment" onClick={() => {
               setTransactionPickerOpen(false);
-              setEntryDialog({ open: true, afterSave: "transaction" });
+              setEntryDialog({ open: true });
             }}>Set up new investment</Button>
             <Button data-testid="lrs-transaction-continue" disabled={!transactionHoldingId} onClick={() => {
               const holding = scopedHoldings.find((item: any) => item.id === transactionHoldingId);
               if (!holding) return;
               setTransactionPickerOpen(false);
-              setHistoryTransactionEntry(true);
               setHistoryHolding(holding);
             }}>Continue</Button>
           </DialogFooter>
@@ -555,11 +553,10 @@ export default function ForeignStocks() {
         const current = response.ok ? await response.json() : lrsHoldings || [];
         const holding = current.find((item: any) => item.id === id) || (entryDialog.entry?.id === id ? entryDialog.entry : null);
         if (holding) {
-          setHistoryTransactionEntry(entryDialog.afterSave === "transaction");
           setHistoryHolding(holding);
         }
       }} onOpenChange={(open) => setEntryDialog(open ? entryDialog : { open: false })} />
-      <LrsRecordHistoryDialog open={!!historyHolding} holding={historyHolding} transactionEntryMode={historyTransactionEntry} onOpenChange={(open) => { if (!open) { setHistoryHolding(null); setHistoryTransactionEntry(false); } }} onReopenCurrent={(holding) => setHistoryHolding(holding)} onOpenSetup={() => { const entry = historyHolding; setHistoryHolding(null); setEntryDialog({ open: true, entry, afterSave: historyTransactionEntry ? "transaction" : undefined }); }} />
+      <LrsRecordHistoryDialog open={!!historyHolding} holding={historyHolding} onOpenChange={(open) => { if (!open) setHistoryHolding(null); }} onReopenCurrent={(holding) => setHistoryHolding(holding)} onOpenSetup={() => { const entry = historyHolding; setHistoryHolding(null); setEntryDialog({ open: true, entry }); }} />
       <Dialog open={advisorDialog} onOpenChange={setAdvisorDialog}>
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>Manage advisors</DialogTitle></DialogHeader>
