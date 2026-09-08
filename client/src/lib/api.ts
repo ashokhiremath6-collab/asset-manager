@@ -82,6 +82,26 @@ export type BankStatementConfirmInput = {
   latestBalance: string;
 };
 
+export type DatedFxRate = {
+  status: "available" | "unavailable";
+  currency: string;
+  rateToInr: number | null;
+  requestedDate: string;
+  date: string | null;
+  source: string;
+  message?: string;
+};
+
+export type ForeignPortfolioSummary = {
+  totalValueInr: number | null;
+  knownValueInr?: number;
+  valuationComplete?: boolean;
+  warnings?: string[];
+  portfolioCount?: number;
+  totalStocks?: number;
+  currencies?: string[];
+};
+
 export type ResearchReport = {
   id: string;
   companyId: string;
@@ -223,7 +243,7 @@ export const api = {
   },
   confirmAlternativesWealthRegister: (data: { items: any[]; reportDate: string | null }) =>
     fetchAPI("/alternatives/confirm-wealth-register", { method: "POST", body: JSON.stringify(data) }),
-  getForeignSummary: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
+  getForeignSummary: (entityIds?: string[] | null, includeUnassigned?: boolean): Promise<ForeignPortfolioSummary> =>
     fetchAPI(`/portfolios/foreign-summary${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),
   getMfConsolidated: () => fetchAPI("/portfolios/mf-consolidated"),
   startMfReconciliation: (data: { sessionId: string; assignments: { sourceIndex: number; entityId: string | null }[] }) =>
@@ -335,10 +355,11 @@ export const api = {
     snapshotId: string,
     holdingId: string,
     transactions: Array<Pick<ManualTransactionInput, "action" | "quantity" | "price" | "tradeDate" | "notes">>,
+    inputCurrency: string,
   ) =>
     fetchAPI(
       `/portfolios/${encodeURIComponent(portfolioId)}/snapshots/${encodeURIComponent(snapshotId)}/holdings/${encodeURIComponent(holdingId)}/history-transactions`,
-      { method: "POST", body: JSON.stringify({ transactions }) },
+      { method: "POST", body: JSON.stringify({ transactions, inputCurrency }) },
     ),
   confirmStockHistory: (
     portfolioId: string,
@@ -346,14 +367,26 @@ export const api = {
     holdingId: string,
     expectedActiveTransactionIds: string[],
     transactions: Array<Pick<ManualTransactionInput, "action" | "quantity" | "price" | "amount" | "tradeDate" | "notes"> & { sourceId?: string }>,
+    inputCurrency: string,
+    confirmCurrencyChange?: boolean,
   ) =>
     fetchAPI(
       `/portfolios/${encodeURIComponent(portfolioId)}/snapshots/${encodeURIComponent(snapshotId)}/holdings/${encodeURIComponent(holdingId)}/history-reconstruction/confirm`,
       {
         method: "POST",
-        body: JSON.stringify({ expectedActiveTransactionIds, transactions }),
+        body: JSON.stringify({
+          expectedActiveTransactionIds,
+          transactions,
+          inputCurrency,
+          ...(confirmCurrencyChange ? { confirmCurrencyChange: true } : {}),
+        }),
       },
     ),
+  getDatedFxRate: (currency: string, date?: string): Promise<DatedFxRate> => {
+    const query = new URLSearchParams({ currency });
+    if (date) query.set("date", date);
+    return fetchAPI(`/fx-rates/dated?${query.toString()}`);
+  },
   updateEntityDob: (id: string, dateOfBirth: string) =>
     fetchAPI(`/entities/${id}/dob`, { method: "PATCH", body: JSON.stringify({ dateOfBirth }) }),
   getEntityAliases: () => fetchAPI("/entity-aliases"),

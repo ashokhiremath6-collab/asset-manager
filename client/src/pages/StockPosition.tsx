@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
 import { ArrowLeft, CalendarDays, Copy, Download, Plus, Save, Search, X, } from "lucide-react";
 import { api } from "@/lib/api";
 import { trackEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Badge } from "@/components/ui/badge";
@@ -18,17 +19,51 @@ import {
 } from "@/lib/stock-position";
 import { activeTradeRows } from "@/lib/trade-lineage";
 import { isEditableStockHistoryRow, reconcileStockHistory } from "@shared/stock-history-reconciliation";
+import { normalizeInvestmentCurrency, resolveInvestmentCurrency } from "@shared/investment-currency";
+import type { DatedFxRate } from "@/lib/api";
 
 type Holding = any;
 type Trade = any;
 type DraftAction = "BUY" | "SELL" | "SUBSCRIPTION" | "REDEMPTION" | "DIVIDEND" | "INTEREST" | "FEE" | "SPLIT";
-type Draft = { id: number; sourceId?: string; action: DraftAction; tradeDate: string; quantity: string; price: string; amount: string; withholdingTax: string; notes: string };
+type Draft = { id: number; sourceId?: string; currency: string; action: DraftAction; tradeDate: string; quantity: string; price: string; amount: string; withholdingTax: string; notes: string };
 let draftId = 1;
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const money = (value: unknown, currency = "INR") => new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", { style: "currency", currency, maximumFractionDigits: 2 }).format(Number(value || 0));
 const num = (value: unknown) => Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 4 });
 
-function newDraft(): Draft { return { id: draftId++, action: "BUY", tradeDate: today(), quantity: "", price: "", amount: "", withholdingTax: "", notes: "" }; }
+function newDraft(currency = ""): Draft { return { id: draftId++, currency, action: "BUY", tradeDate: today(), quantity: "", price: "", amount: "", withholdingTax: "", notes: "" }; }
+
+const fxKey = (currency: string, date: string) => `${currency}:${date}`;
+const validFxDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !!assetDateToIso(value) && value <= today();
+
+function nativeAmount(draft: Draft): number | null {
+  if (draft.action === "SPLIT") return null;
+  if (["DIVIDEND", "INTEREST", "FEE"].includes(draft.action)) {
+    const gross = Number(draft.amount);
+    if (!(gross > 0)) return null;
+    return gross - (["DIVIDEND", "INTEREST"].includes(draft.action) ? Number(draft.withholdingTax || 0) : 0);
+  }
+  const quantity = Number(draft.quantity);
+  const price = Number(draft.price);
+  return quantity > 0 && price > 0 ? quantity * price : null;
+}
+
+function FxEquivalent({ amount, currency, result }: {
+  amount: number | null;
+  currency: string;
+  result?: { data?: DatedFxRate; isLoading: boolean; isError: boolean };
+}) {
+  if (amount == null) return <span>—</span>;
+  if (currency === "INR") return <span>{money(amount, "INR")}</span>;
+  if (!result) return <span className="text-muted-foreground">Choose a valid date</span>;
+  if (result.isLoading) return <span className="text-muted-foreground">FX loading…</span>;
+  if (result.isError) return <span className="text-destructive">FX lookup failed</span>;
+  const fx = result.data;
+  if (!fx || fx.status !== "available" || !(Number(fx.rateToInr) > 0)) {
+    return <span className="text-destructive">INR unavailable{fx?.message ? ` · ${fx.message}` : ""}</span>;
+  }
+  return <span>{money(amount * Number(fx.rateToInr), "INR")} <span className="block text-[10px] text-muted-foreground">@ {Number(fx.rateToInr).toLocaleString("en-IN", { maximumFractionDigits: 6 })} · {fx.date ? formatAssetDate(fx.date) : "date unavailable"} · {fx.source}</span></span>;
+}
 
 function parseDraftDate(value: string): Date | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -97,6 +132,7 @@ export default function StockPosition() {
   const [showErrors, setShowErrors] = useState(false);
   const [expectedActiveIds, setExpectedActiveIds] = useState<string[]>([]);
   const [historyDirty, setHistoryDirty] = useState(false);
+  const [currencyChangeReviewed, setCurrencyChangeReviewed] = useState(false);
   const holdingsQuery = useQuery<Holding[]>({
     queryKey: ["stock-position-holdings", snapshotId],
     queryFn: () => api.getSnapshotHoldings(snapshotId),
@@ -106,6 +142,8 @@ export default function StockPosition() {
   const portfoliosQuery = useQuery<any[]>({ queryKey: ["/api/portfolios"], queryFn: api.getPortfolios });
   const portfolio = portfoliosQuery.data?.find(item => item.id === portfolioId);
   const isLrs = portfolio?.type === "FOREIGN_STOCKS";
+  const investmentCurrency = resolveInvestmentCurrency(holding, portfolio);
+  const investmentCurrencyLabel = investmentCurrency || "currency unavailable";
   const tradesQuery = useQuery<Trade[]>({ queryKey: ["trade-transactions"], queryFn: api.getTradeTransactions });
   const trades = useMemo(() => !holding ? [] : (tradesQuery.data || [])
     .filter((trade) => stockTradeMatchesPosition(trade, { holdingId, portfolioId, holding }))
@@ -126,6 +164,7 @@ export default function StockPosition() {
       .map(trade => ({
         id: draftId++,
         sourceId: trade.id,
+        currency: normalizeInvestmentCurrency(trade.currency) || "",
         action: trade.action as DraftAction,
         tradeDate: trade.tradeDate?.slice(0, 10) || "",
         quantity: String(trade.quantity ?? ""),
@@ -136,9 +175,47 @@ export default function StockPosition() {
         withholdingTax: trade.withholdingTax == null ? "" : String(trade.withholdingTax),
         notes: trade.notes || "",
       }));
-    setDrafts(rows.length ? rows : [newDraft()]);
+    setDrafts(rows.length ? rows : [newDraft(investmentCurrency || "")]);
     setExpectedActiveIds(activeHistoryTrades.map(trade => trade.id));
-  }, [activeHistoryVersion, tradesQuery.isSuccess, historyDirty]);
+    setCurrencyChangeReviewed(false);
+  }, [activeHistoryVersion, tradesQuery.isSuccess, historyDirty, investmentCurrency]);
+  const hasLegacyCurrencyRows = !!investmentCurrency && drafts.some(draft =>
+    draft.currency !== investmentCurrency
+  );
+  const draftInputCurrency = (draft: Draft) =>
+    currencyChangeReviewed && investmentCurrency && draft.currency !== investmentCurrency
+      ? investmentCurrency
+      : draft.currency;
+  const fxRequests = useMemo(() => {
+    const requests = new Map<string, { currency: string; date: string }>();
+    for (const draft of drafts) {
+      const currency = normalizeInvestmentCurrency(draftInputCurrency(draft));
+      if (currency && currency !== "INR" && validFxDate(draft.tradeDate)) {
+        requests.set(fxKey(currency, draft.tradeDate), { currency, date: draft.tradeDate });
+      }
+    }
+    for (const trade of trades) {
+      const currency = normalizeInvestmentCurrency(trade.currency);
+      const date = String(trade.tradeDate || "").slice(0, 10);
+      if (currency && currency !== "INR" && validFxDate(date)) {
+        requests.set(fxKey(currency, date), { currency, date });
+      }
+    }
+    const holdingCurrency = normalizeInvestmentCurrency(holding?.currency);
+    if (holdingCurrency && holdingCurrency !== "INR" && holdingCurrency === investmentCurrency) {
+      requests.set(fxKey(holdingCurrency, today()), { currency: holdingCurrency, date: today() });
+    }
+    return Array.from(requests.values());
+  }, [drafts, trades, holding?.currency, investmentCurrency, currencyChangeReviewed]);
+  const fxQueries = useQueries({
+    queries: fxRequests.map(request => ({
+      queryKey: ["dated-fx-rate", request.currency, request.date],
+      queryFn: () => api.getDatedFxRate(request.currency, request.date),
+      staleTime: 60 * 60 * 1000,
+      retry: false,
+    })),
+  });
+  const fxByKey = new Map(fxRequests.map((request, index) => [fxKey(request.currency, request.date), fxQueries[index]]));
   const errors = drafts.map((draft) => {
     const rowErrors = validateStockTradeDraft(draft, today());
     if (isLrs && (draft.action === "DIVIDEND" || draft.action === "INTEREST")) {
@@ -151,6 +228,7 @@ export default function StockPosition() {
   const confirmHistory = useMutation({
     mutationFn: () => {
       if (!holding || !portfolioId) throw new Error("This position is missing its portfolio identity.");
+      if (!investmentCurrency) throw new Error("The investment currency is missing or invalid. Confirmation is disabled until it is corrected.");
       const transactions = drafts.map((draft) => ({
         sourceId: draft.sourceId,
         action: draft.action,
@@ -162,7 +240,18 @@ export default function StockPosition() {
         taxJurisdiction: isLrs && Number(draft.withholdingTax || 0) > 0 ? "Singapore" : undefined,
         tradeDate: assetDateToIso(draft.tradeDate), notes: draft.notes.trim() || undefined,
       }));
-      return api.confirmStockHistory(portfolioId, snapshotId, holdingId, expectedActiveIds, transactions);
+      if (hasLegacyCurrencyRows && !currencyChangeReviewed) {
+        throw new Error(`Review every legacy amount before changing the input currency to ${investmentCurrency}.`);
+      }
+      return api.confirmStockHistory(
+        portfolioId,
+        snapshotId,
+        holdingId,
+        expectedActiveIds,
+        transactions,
+        investmentCurrency,
+        hasLegacyCurrencyRows && currencyChangeReviewed ? true : undefined,
+      );
     },
     onSuccess: async () => {
       trackEvent("transaction_history_reconstructed", {
@@ -174,7 +263,7 @@ export default function StockPosition() {
       setShowErrors(false);
       await client.invalidateQueries({ queryKey: ["trade-transactions"] });
       await client.invalidateQueries({ queryKey: ["stock-position-holdings", snapshotId] });
-      toast({ title: "Full history confirmed", description: `${drafts.length} reconciled transaction${drafts.length === 1 ? " was" : "s were"} recorded. Since-inception XIRR has been refreshed.` });
+       toast({ title: "Full history confirmed", description: `${drafts.length} reconciled transaction${drafts.length === 1 ? " was" : "s were"} recorded. The current holding quantity was unchanged.` });
     },
     onError: (error: Error) => toast({ title: "History was not confirmed", description: error.message, variant: "destructive" }),
   });
@@ -187,6 +276,23 @@ export default function StockPosition() {
   const ledgerUnits = historyReconciliation.netQuantity;
   const unitDifference = historyReconciliation.difference;
   const historyTallies = historyReconciliation.reconciled;
+  const holdingCurrency = normalizeInvestmentCurrency(holding.currency);
+  const projectedInvestmentCurrency = normalizeInvestmentCurrency(holding.investmentCurrency) || investmentCurrency;
+  const hasNumber = (value: unknown) => value !== null && value !== undefined && Number.isFinite(Number(value));
+  const hasProjectedInrValue = hasNumber(holding.currentValueInr);
+  const hasNativeProjection = !!projectedInvestmentCurrency
+    && projectedInvestmentCurrency !== "INR"
+    && (hasNumber(holding.nativeMarketPrice) || hasNumber(holding.nativeCurrentValue));
+  const currentFx = holdingCurrency && holdingCurrency !== "INR" && holdingCurrency === investmentCurrency
+    ? fxByKey.get(fxKey(holdingCurrency, today()))
+    : undefined;
+  const holdingMoney = (value: unknown) => holdingCurrency ? money(value, holdingCurrency) : "Currency unavailable";
+  const positionValue = hasProjectedInrValue
+    ? money(holding.currentValueInr, "INR")
+    : holdingCurrency ? money(holding.currentValue, holdingCurrency) : "Currency unavailable";
+  const displayedMarketPrice = hasNativeProjection && hasNumber(holding.nativeMarketPrice)
+    ? money(holding.nativeMarketPrice, projectedInvestmentCurrency!)
+    : holdingMoney(holding.marketPrice);
   return <div className="mx-auto max-w-[1500px] space-y-5 pb-10 animate-in fade-in duration-300">
     <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
         <div><Link href={isLrs ? "/foreign-stocks" : "/portfolio"} className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[.13em] text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> {isLrs ? "LRS" : "Direct stocks"}</Link>
@@ -205,26 +311,33 @@ export default function StockPosition() {
             <Search className="mr-1.5 size-3.5" /> Open research
           </Link>
         </Button>
-        <div className="rounded-md border border-border bg-muted/40 px-4 py-2 text-right"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-muted-foreground">Position value</p><p className="font-mono text-lg font-semibold" data-private>{money(holding.currentValue, holding.currency)}</p></div>
+        <div className="rounded-md border border-border bg-muted/40 px-4 py-2 text-right"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-muted-foreground">Position value</p><p className="font-mono text-lg font-semibold" data-private>{positionValue}</p>{hasNativeProjection && hasNumber(holding.nativeCurrentValue) && <p className="mt-1 font-mono text-[11px]" data-private data-testid="stock-position-native-current">{money(holding.nativeCurrentValue, projectedInvestmentCurrency!)}</p>}{!hasProjectedInrValue && holdingCurrency && holdingCurrency !== "INR" && holdingCurrency === investmentCurrency && <p className="mt-1 font-mono text-[11px]" data-testid="stock-position-current-inr"><FxEquivalent amount={Number(holding.currentValue)} currency={holdingCurrency} result={currentFx} /></p>}</div>
       </div>
     </div>
     <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-6">
-      {[["Units", num(holding.quantity)], ["Average cost", money(holding.avgCost, holding.currency)], ["Market price", money(holding.marketPrice, holding.currency)], ["Invested value", money(holding.purchaseValue, holding.currency)], ["Unrealized gain", `${gain >= 0 ? "+" : ""}${money(gain, holding.currency)} · ${Number(holding.gainPct || 0).toFixed(2)}%`], ["Since-inception XIRR", holding.irr == null ? "—" : `${Number(holding.irr).toFixed(2)}%`]].map(([label, value], index) => <div key={label} className="bg-card px-4 py-3"><p className="text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{label}</p><p data-private data-testid={label === "Since-inception XIRR" ? "text-stock-position-xirr" : undefined} className={`mt-1 font-mono text-sm font-medium ${index === 4 ? gain >= 0 ? "text-emerald-700" : "text-destructive" : index === 5 && holding.irr != null ? Number(holding.irr) >= 0 ? "text-emerald-700" : "text-destructive" : ""}`}>{value}</p></div>)}
+      {[["Units", num(holding.quantity)], ["Average cost", holdingMoney(holding.avgCost)], ["Market price", displayedMarketPrice], ["Invested value", holdingMoney(holding.purchaseValue)], ["Unrealized gain", `${gain >= 0 ? "+" : ""}${holdingMoney(gain)} · ${Number(holding.gainPct || 0).toFixed(2)}%`], ["Since-inception XIRR", holding.irr == null ? "—" : `${Number(holding.irr).toFixed(2)}%`]].map(([label, value], index) => <div key={label} className="bg-card px-4 py-3"><p className="text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{label}</p><p data-private data-testid={label === "Since-inception XIRR" ? "text-stock-position-xirr" : undefined} className={`mt-1 font-mono text-sm font-medium ${index === 4 ? gain >= 0 ? "text-emerald-700" : "text-destructive" : index === 5 && holding.irr != null ? Number(holding.irr) >= 0 ? "text-emerald-700" : "text-destructive" : ""}`}>{value}</p></div>)}
     </section>
+    {hasNativeProjection && <section className="rounded-lg border border-sky-700/25 bg-sky-50/60 px-4 py-3 text-sm" data-testid="stock-live-fx-provenance"><p className="font-semibold">Live pricing in {projectedInvestmentCurrency}</p><p className="mt-1 font-mono text-xs" data-private>{hasNumber(holding.nativeMarketPrice) ? `Native price ${money(holding.nativeMarketPrice, projectedInvestmentCurrency!)}` : "Native price unavailable"}{hasNumber(holding.nativeCurrentValue) ? ` · Native value ${money(holding.nativeCurrentValue, projectedInvestmentCurrency!)}` : ""}</p><p className="mt-1 text-xs text-muted-foreground">{hasNumber(holding.fxRateToInr) ? `FX ${Number(holding.fxRateToInr).toLocaleString("en-IN", { maximumFractionDigits: 6 })}` : "FX unavailable"}{holding.fxRateDate ? ` · ${formatAssetDate(holding.fxRateDate)}` : ""}{holding.fxRateSource ? ` · ${holding.fxRateSource}` : ""}</p></section>}
+    {holding.livePricingUnavailableReason && <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive" data-testid="stock-live-pricing-unavailable">{holding.livePricingUnavailableReason}</div>}
     <section className="rounded-lg border border-border bg-card shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete {isLrs ? "investment" : "share"} history</h2><p className="text-xs text-muted-foreground">Edit the full active history here. Nothing is recorded until the transactions reconcile and you confirm.</p></div><Button variant="outline" size="sm" onClick={() => { setDrafts((rows) => [...rows, newDraft()]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button></div>
-      <div className="overflow-x-auto"><div className="min-w-[1160px] p-4"><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] gap-3 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground"><span>Action</span><span>Date</span><span>Quantity</span><span>Price / gross payout</span><span>Tax withheld</span><span>Net value</span><span>Memo</span><span /></div>
-      {drafts.map((draft, index) => <div key={draft.id} className={`mb-2 rounded-md border p-2 ${showErrors && errors[index].length ? "border-destructive/60 bg-destructive/5" : "border-border bg-background"}`}><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete {isLrs ? "investment" : "share"} history</h2><p className="text-xs text-muted-foreground">Enter new prices and cash amounts in {investmentCurrencyLabel}. Nothing is recorded until the transactions reconcile and you confirm.</p></div><Button variant="outline" size="sm" disabled={!investmentCurrency} onClick={() => { setDrafts((rows) => [...rows, newDraft(investmentCurrency || "")]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button></div>
+      {!investmentCurrency && <div className="border-b border-destructive/30 bg-destructive/5 px-5 py-3 text-sm text-destructive" data-testid="stock-missing-currency">Investment currency is missing or invalid. Correct the holding or portfolio currency before entering or confirming history.</div>}
+      <div className="overflow-x-auto"><div className="min-w-[1160px] p-4"><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] gap-3 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground"><span>Action</span><span>Date</span><span>Quantity</span><span>Price / gross payout (native)</span><span>Tax withheld (native)</span><span>Native net / INR report</span><span>Memo</span><span /></div>
+      {drafts.map((draft, index) => {
+        const inputCurrency = draftInputCurrency(draft);
+        return <div key={draft.id} className={`mb-2 rounded-md border p-2 ${showErrors && errors[index].length ? "border-destructive/60 bg-destructive/5" : "border-border bg-background"}`}><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] items-center gap-3">
         <div className="flex flex-wrap rounded border p-0.5">{((isLrs ? ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE", "SPLIT"] : ["BUY", "SELL", "DIVIDEND"]) as DraftAction[]).map(action => <button key={action} onClick={() => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row, action} : row)); setHistoryDirty(true); }} className={`flex-1 rounded px-1.5 py-1 text-[9px] font-semibold ${draft.action === action ? action === "BUY" || action === "SUBSCRIPTION" ? "bg-emerald-800 text-white" : action === "SELL" || action === "REDEMPTION" || action === "FEE" ? "bg-destructive text-white" : "bg-sky-700 text-white" : "text-muted-foreground"}`}>{action}</button>)}</div>
         <TransactionDatePicker value={draft.tradeDate} testId={`date-picker-stock-transaction-${index}`} onChange={(tradeDate) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,tradeDate} : row)); setHistoryDirty(true); }} />
         {["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">No unit change</div> : <Input type="number" value={draft.quantity} onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,quantity:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />}
-        {draft.action === "SPLIT" ? <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">Zero cash</div> : <Input type="number" value={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? draft.amount : draft.price} placeholder={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? "Cash amount" : "Price per unit"} onChange={(event) => { const field = ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? "amount" : "price"; setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,[field]:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />}
-        {isLrs && ["DIVIDEND", "INTEREST"].includes(draft.action) ? <Input type="number" min="0" value={draft.withholdingTax} placeholder="Singapore tax" onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,withholdingTax:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" data-testid={`input-stock-withholding-${index}`} /> : <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">—</div>}
-        <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-right font-mono text-xs" data-private>{["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? Number(draft.amount) > 0 ? money(Number(draft.amount) - (isLrs && ["DIVIDEND", "INTEREST"].includes(draft.action) ? Number(draft.withholdingTax || 0) : 0), holding.currency) : "—" : draft.action === "SPLIT" ? "—" : Number(draft.quantity) > 0 && Number(draft.price) > 0 ? money(Number(draft.quantity) * Number(draft.price), holding.currency) : "—"}</div>
+        {draft.action === "SPLIT" ? <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">Zero cash</div> : <div><Input type="number" value={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? draft.amount : draft.price} placeholder={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? `Gross payout (${inputCurrency || "currency unavailable"})` : `Price per unit (${inputCurrency || "currency unavailable"})`} aria-label={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? `Gross payout in ${inputCurrency || "currency unavailable"}` : `Price per unit in ${inputCurrency || "currency unavailable"}`} onChange={(event) => { const field = ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? "amount" : "price"; setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,[field]:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" /><p className="mt-0.5 text-[10px] font-semibold text-muted-foreground">{inputCurrency || "Currency unavailable"}</p></div>}
+        {isLrs && ["DIVIDEND", "INTEREST"].includes(draft.action) ? <div><Input type="number" min="0" value={draft.withholdingTax} placeholder={`Singapore tax (${inputCurrency || "currency unavailable"})`} aria-label={`Singapore tax withheld in ${inputCurrency || "currency unavailable"}`} onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,withholdingTax:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" data-testid={`input-stock-withholding-${index}`} /><p className="mt-0.5 text-[10px] font-semibold text-muted-foreground">{inputCurrency || "Currency unavailable"}</p></div> : <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">—</div>}
+        <div className="min-h-9 rounded-md border bg-muted/30 px-3 py-1.5 text-right font-mono text-xs" data-private data-testid={`stock-draft-equivalent-${index}`}>{!inputCurrency ? <span className="text-destructive">Currency unavailable</span> : <><span className="block">{nativeAmount(draft) == null ? "—" : money(nativeAmount(draft), inputCurrency)}</span>{inputCurrency !== "INR" && <span className="block text-[11px]"><FxEquivalent amount={nativeAmount(draft)} currency={inputCurrency} result={validFxDate(draft.tradeDate) ? fxByKey.get(fxKey(inputCurrency, draft.tradeDate)) : undefined} /></span>}</>}</div>
         <Input value={draft.notes} placeholder="Broker note or rationale" onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,notes:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 text-xs" />
         <div className="flex gap-1"><Button variant="ghost" size="icon" title="Duplicate row" onClick={() => { setDrafts(rows => { const i=rows.indexOf(draft); return [...rows.slice(0,i+1), {...draft,id:draftId++,sourceId:undefined}, ...rows.slice(i+1)]; }); setHistoryDirty(true); }}><Copy className="size-3.5" /></Button><Button variant="ghost" size="icon" disabled={drafts.length === 1} title="Remove row" onClick={() => { setDrafts(rows => rows.filter(row => row.id !== draft.id)); setHistoryDirty(true); }}><X className="size-3.5" /></Button></div>
-      </div>{showErrors && errors[index].map(error => <p key={error} className="mt-1 pl-[113px] text-xs text-destructive">{error}</p>)}</div>)}</div></div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3"><div className="text-xs"><p className={historyTallies ? "font-medium text-emerald-700" : "font-medium text-destructive"}>Net history: {num(ledgerUnits)} units · Current position: {num(holdingUnits)} units · {historyTallies ? "Reconciled" : `Difference: ${num(Math.abs(unitDifference))}`}</p><p className="mt-0.5 text-muted-foreground">Confirmation is atomic and preserves the previous entries in the audit trail.</p></div><Button disabled={confirmHistory.isPending || !historyDirty || !historyTallies || errors.some(row => row.length)} onClick={() => {setShowErrors(true); if (historyTallies && !errors.some(row => row.length)) confirmHistory.mutate();}}><Save className="mr-2 size-4" />{confirmHistory.isPending ? "Confirming…" : `Confirm full history`}</Button></div>
+      </div>{showErrors && errors[index].map(error => <p key={error} className="mt-1 pl-[113px] text-xs text-destructive">{error}</p>)}</div>;
+      })}</div></div>
+      {hasLegacyCurrencyRows && <div className="border-t border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" data-testid="stock-currency-review-warning"><p className="font-semibold">Currency review required</p><p className="mt-0.5 text-xs">One or more draft rows use a stored or unknown currency different from this investment's {investmentCurrency} input currency. They have not been relabelled or converted automatically. Edit any differing amounts to their correct {investmentCurrency} native values before confirming.</p><label className="mt-2 flex items-start gap-2 font-medium"><Checkbox checked={currencyChangeReviewed} onCheckedChange={checked => setCurrencyChangeReviewed(checked === true)} data-testid="stock-currency-review-checkbox" /><span>I reviewed every submitted price and amount in {investmentCurrency}, including rows previously stored in another currency.</span></label></div>}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3"><div className="text-xs"><p className={historyTallies ? "font-medium text-emerald-700" : "font-medium text-destructive"}>Net history: {num(ledgerUnits)} units · Current position: {num(holdingUnits)} units · {historyTallies ? "Reconciled" : `Difference: ${num(Math.abs(unitDifference))}`}</p><p className="mt-0.5 text-muted-foreground">Prices and cash amounts are submitted in {investmentCurrencyLabel}. Confirmation is atomic and preserves the previous entries in the audit trail.</p></div><Button disabled={confirmHistory.isPending || !investmentCurrency || !historyDirty || !historyTallies || errors.some(row => row.length) || (hasLegacyCurrencyRows && !currencyChangeReviewed)} onClick={() => {setShowErrors(true); if (investmentCurrency && historyTallies && !errors.some(row => row.length) && (!hasLegacyCurrencyRows || currencyChangeReviewed)) confirmHistory.mutate();}}><Save className="mr-2 size-4" />{confirmHistory.isPending ? "Confirming…" : `Confirm full history`}</Button></div>
     </section>
      <section className="rounded-lg border border-border bg-card"><div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3"><div><h2 className="font-semibold">Transaction audit trail</h2><p className="text-xs text-muted-foreground">Confirmed reconstructions append a new active version; all previous evidence remains visible.</p></div><div className="flex items-center gap-2"><Badge variant="outline">{trades.length} entries</Badge></div></div>
       {tradesQuery.isLoading ? (
@@ -238,21 +351,30 @@ export default function StockPosition() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-sm">
             <thead className="bg-muted/30 text-left text-[10px] uppercase tracking-[.12em] text-muted-foreground">
-              <tr><th className="px-5 py-3">Date</th><th className="py-3">Action</th><th className="py-3 text-right">Quantity</th><th className="py-3 text-right">Price</th><th className="py-3 text-right">Gross</th><th className="py-3 text-right">Tax withheld</th><th className="py-3 text-right">Net amount</th><th className="py-3 text-right">Realized gain</th><th className="py-3">Audit status</th><th className="px-5 py-3" /></tr>
+               <tr><th className="px-5 py-3">Date</th><th className="py-3">Action</th><th className="py-3 text-right">Quantity</th><th className="py-3 text-right">Price (native)</th><th className="py-3 text-right">Gross (native)</th><th className="py-3 text-right">Tax (native)</th><th className="py-3 text-right">Net (native)</th><th className="py-3 text-right">Net (INR)</th><th className="py-3">FX applied</th><th className="py-3 text-right">Realized gain</th><th className="py-3">Audit status</th><th className="px-5 py-3" /></tr>
             </thead>
             <tbody>{trades.map(trade => {
               const isReversal = !!trade.reversalOfTransactionId;
               const isReplacement = !!trade.correctionOfTransactionId;
               const hasBeenReversed = trades.some((candidate) => candidate.reversalOfTransactionId === trade.id);
+               const tradeCurrency = normalizeInvestmentCurrency(trade.currency);
+               const tradeDate = String(trade.tradeDate || "").slice(0, 10);
+               const tradeNet = Number(trade.amount ?? Number(trade.quantity) * Number(trade.price));
+               const tradeFx = !tradeCurrency || tradeCurrency === "INR" ? undefined : fxByKey.get(fxKey(tradeCurrency, tradeDate));
+               const availableFx = tradeFx?.data?.status === "available" && Number(tradeFx.data.rateToInr) > 0
+                 ? tradeFx.data
+                 : undefined;
               return <tr key={trade.id} className="border-t border-border/70 hover:bg-muted/25">
                 <td className="px-5 py-3 font-mono text-xs">{formatAssetDate(trade.tradeDate)}</td>
                  <td><Badge variant="outline" className={trade.action === "BUY" ? "border-emerald-700/40 text-emerald-800" : trade.action === "DIVIDEND" ? "border-sky-700/40 text-sky-700" : "border-destructive/40 text-destructive"}>{trade.action}</Badge></td>
                  <td className="text-right font-mono text-xs" data-private>{trade.action === "DIVIDEND" ? "—" : num(trade.quantity)}</td>
-                 <td className="text-right font-mono text-xs" data-private>{trade.action === "DIVIDEND" ? "—" : money(trade.price, trade.currency)}</td>
-                 <td className="text-right font-mono text-xs" data-private>{money(trade.grossAmount ?? trade.amount ?? Number(trade.quantity) * Number(trade.price), trade.currency)}</td>
-                 <td className="text-right font-mono text-xs" data-private>{Number(trade.withholdingTax || 0) > 0 ? money(trade.withholdingTax, trade.currency) : "—"}</td>
-                 <td className="text-right font-mono text-xs" data-private>{money(trade.amount ?? Number(trade.quantity) * Number(trade.price), trade.currency)}</td>
-                <td className={`text-right font-mono text-xs ${Number(trade.realizedGain) >= 0 ? "text-emerald-700" : "text-destructive"}`} data-private>{trade.realizedGain == null ? "—" : money(trade.realizedGain, trade.currency)}</td>
+                  <td className="text-right font-mono text-xs" data-private>{trade.action === "DIVIDEND" ? "—" : tradeCurrency ? money(trade.price, tradeCurrency) : "Currency unavailable"}</td>
+                  <td className="text-right font-mono text-xs" data-private>{tradeCurrency ? money(trade.grossAmount ?? trade.amount ?? Number(trade.quantity) * Number(trade.price), tradeCurrency) : "Currency unavailable"}</td>
+                  <td className="text-right font-mono text-xs" data-private>{Number(trade.withholdingTax || 0) > 0 ? tradeCurrency ? money(trade.withholdingTax, tradeCurrency) : "Currency unavailable" : "—"}</td>
+                  <td className="text-right font-mono text-xs" data-private>{tradeCurrency ? money(tradeNet, tradeCurrency) : "Currency unavailable"}</td>
+                  <td className="text-right font-mono text-xs" data-private data-testid={`stock-audit-inr-${trade.id}`}>{!tradeCurrency ? "INR unavailable" : tradeCurrency === "INR" ? money(tradeNet, "INR") : availableFx ? money(tradeNet * Number(availableFx.rateToInr), "INR") : tradeFx?.isLoading ? "FX loading…" : tradeFx?.isError ? "FX lookup failed" : "INR unavailable"}</td>
+                  <td className="pl-3 text-xs" data-testid={`stock-audit-fx-${trade.id}`}>{!tradeCurrency ? "Currency unavailable" : tradeCurrency === "INR" ? "INR · 1" : availableFx ? `${Number(availableFx.rateToInr).toLocaleString("en-IN", { maximumFractionDigits: 6 })} · ${availableFx.date ? formatAssetDate(availableFx.date) : "date unavailable"} · ${availableFx.source}` : tradeFx?.isLoading ? "Loading…" : tradeFx?.isError ? "Lookup failed" : tradeFx?.data?.message || "Unavailable"}</td>
+                 <td className={`text-right font-mono text-xs ${Number(trade.realizedGain) >= 0 ? "text-emerald-700" : "text-destructive"}`} data-private>{trade.realizedGain == null ? "—" : tradeCurrency ? money(trade.realizedGain, tradeCurrency) : "Currency unavailable"}</td>
                 <td>{isReversal ? <Badge variant="secondary">Reversal</Badge> : hasBeenReversed ? <Badge variant="secondary">Superseded</Badge> : isReplacement ? <Badge variant="secondary">Replacement</Badge> : trade.entryMode === "HISTORY_ONLY" ? <Badge className="bg-slate-700 hover:bg-slate-700">History only</Badge> : <Badge variant="outline">Balance applied</Badge>}</td>
                  <td className="px-5" />
               </tr>;

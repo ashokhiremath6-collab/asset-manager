@@ -162,6 +162,10 @@ import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
 import { buildPeriodPerformanceReport, computePeriodCoverage } from "./period-performance";
 import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dashboard-bridge";
 import { currentIstIsoDate } from "@shared/ist-date";
+import { normalizeInvestmentCurrency, resolveInvestmentCurrency } from "@shared/investment-currency";
+import { getDatedFxRate } from "./dated-fx";
+import { aggregateHoldingInrProjection, valueLiveHolding } from "./live-holding-valuation";
+import { resolvePersistedFxQuote } from "./persisted-fx";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { historyOnlyCorrectionErrors } from "./trade-history";
 import { isEditableStockHistoryRow, reconcileStockHistory, sameStockHistoryVersion } from "@shared/stock-history-reconciliation";
@@ -715,20 +719,26 @@ async function loadCurrentPortfolioHoldingsAcrossOwners(portfolio: any): Promise
   return selectDashboardSnapshotForScope(portfolio, entries, null, false);
 }
 
-async function getClosingExchangeRate(from: string, to: string): Promise<number> {
+async function getPersistedClosingFxRate(from: string, to = "INR"): Promise<Awaited<ReturnType<typeof getDatedFxRate>>> {
   const source = from.toUpperCase();
   const target = to.toUpperCase();
-  if (source === target) return 1;
+  const requestedDate = currentIstIsoDate();
+  if (source === target) return resolvePersistedFxQuote("INR", requestedDate, null);
   const symbol = `${source}${target}=X`;
   const quote = (await getLiveQuotes([symbol]))[symbol];
-  if (quote?.price && quote.price > 0) return quote.price;
-  const fallback: Record<string, number> = {
-    USDINR: 83.5,
-    SGDINR: 62.5,
-    EURINR: 91,
-    GBPINR: 106,
-  };
-  return fallback[`${source}${target}`] || 1;
+  if (target !== "INR") {
+    return {
+      status: "unavailable", currency: source, rateToInr: null,
+      requestedDate, date: null, source: `Persisted EOD ${symbol} close`,
+      message: `Only persisted INR quote pairs are supported`,
+    };
+  }
+  return resolvePersistedFxQuote(source, requestedDate, quote);
+}
+
+async function getClosingExchangeRate(from: string, to: string): Promise<number | null> {
+  const result = await getPersistedClosingFxRate(from, to);
+  return result.status === "available" ? result.rateToInr : null;
 }
 
 export async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, DailyQuote>> {
@@ -2352,6 +2362,27 @@ export async function registerRoutes(
     return (req.user as any)?.id || "";
   }
 
+  app.get("/api/fx-rates/dated", requireAuth, async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const requestedDate = typeof req.query.date === "string" && req.query.date
+      ? req.query.date
+      : currentIstIsoDate();
+    if (!isValidIso(requestedDate)) {
+      res.status(400).json({ message: "date must be in YYYY-MM-DD format" });
+      return;
+    }
+    const currency = normalizeInvestmentCurrency(req.query.currency);
+    if (!currency) {
+      res.status(400).json({ message: "currency must be a valid ISO 4217 currency code" });
+      return;
+    }
+    // Current portfolio pricing is always the persisted coherent EOD snapshot.
+    // Only an explicit historical request may contact the dated provider.
+    res.json(requestedDate === currentIstIsoDate()
+      ? await getPersistedClosingFxRate(currency)
+      : await getDatedFxRate(currency, requestedDate));
+  });
+
   registerLrsRecordHistoryRoutes(app, {
     resolveTenantId: resolveActiveTenantId,
     checkRole: checkTenantRole,
@@ -3205,29 +3236,68 @@ export async function registerRoutes(
       }
       const fsAllSymbols = Array.from(new Set(fsData.flatMap((d) => Array.from(d.symByHolding.values()))));
       const fsQuotes = fsAllSymbols.length > 0 ? await getLiveQuotes(fsAllSymbols) : {};
+      const fsCurrencies = new Set<string>();
+      for (const { fp, holdings } of fsData) {
+        const headerCurrency = normalizeInvestmentCurrency(fp.currency || "INR");
+        if (headerCurrency && headerCurrency !== "INR") fsCurrencies.add(headerCurrency);
+        for (const holding of holdings) {
+          const currency = resolveInvestmentCurrency(holding, fp);
+          if (currency && currency !== "INR") fsCurrencies.add(currency);
+        }
+      }
+      const fsFx = new Map<string, Awaited<ReturnType<typeof getDatedFxRate>>>();
+      await Promise.all(Array.from(fsCurrencies).map(async (currency) => {
+        fsFx.set(currency, await getPersistedClosingFxRate(currency));
+      }));
       let totalValue = 0;
-      let totalValueInr = 0;
+      let knownValueInr = 0;
+      let valuationComplete = true;
       let totalStocks = 0;
       let portfolioCount = 0;
       const currencies = new Set<string>();
+      const warnings: string[] = [];
       for (const { fp, total, holdings, symByHolding } of fsData) {
-        let val = total;
+        let val = 0;
+        const valuedHoldings: any[] = [];
         for (const h of holdings as any[]) {
           const sym = symByHolding.get(h.id);
-          const livePrice = sym ? usableQuotePrice(fsQuotes[sym], fp.currency) : undefined;
-          if (livePrice && (h.quantity || 0) > 0 && h.currentValue != null) {
-            val += livePrice * h.quantity - h.currentValue;
+          const investmentCurrency = resolveInvestmentCurrency(h, fp);
+          const valued = valueLiveHolding(
+            h, fp, sym ? fsQuotes[sym] : undefined,
+            investmentCurrency ? fsFx.get(investmentCurrency) : undefined,
+          );
+          valuedHoldings.push(valued);
+          val += Number(valued.currentValue ?? h.currentValue ?? 0);
+          if (valued.currentValueInr == null) {
+            warnings.push(`${h.companyName}: ${valued.livePricingUnavailableReason || "INR valuation unavailable"}`);
           }
         }
+        if (holdings.length === 0) val = total;
         totalValue += val;
-        const cur = (fp.currency || "USD").toUpperCase();
-        currencies.add(cur);
-        const fxRate = cur === "INR" ? 1 : await getClosingExchangeRate(cur, "INR");
-        totalValueInr += val * fxRate;
+        const headerCurrency = String(fp.currency || "USD").toUpperCase();
+        const projection = aggregateHoldingInrProjection({
+          holdings: valuedHoldings,
+          snapshotValue: total,
+          snapshotCurrency: headerCurrency,
+          snapshotFxRate: headerCurrency === "INR" ? 1 : fsFx.get(headerCurrency)?.rateToInr,
+        });
+        knownValueInr += projection.knownValueInr;
+        if (!projection.valuationComplete) valuationComplete = false;
+        for (const h of holdings) {
+          const currency = resolveInvestmentCurrency(h, fp);
+          if (currency) currencies.add(currency);
+        }
         totalStocks += holdings.length;
         portfolioCount++;
       }
-      res.json({ totalValue, totalValueInr, totalStocks, portfolioCount, currencies: Array.from(currencies) });
+      res.json({
+        totalValue,
+        totalValueInr: valuationComplete ? knownValueInr : null,
+        knownValueInr,
+        valuationComplete,
+        totalStocks, portfolioCount,
+        currencies: Array.from(currencies), warnings: Array.from(new Set(warnings)),
+      });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -3452,17 +3522,33 @@ export async function registerRoutes(
       // Phase 2: ONE batched Yahoo call for every symbol across all portfolios.
       const lrsAllSymbols = Array.from(new Set(lrsData.flatMap((d) => Array.from(d.symByHolding.values()))));
       const quotes = lrsAllSymbols.length > 0 ? await getLiveQuotes(lrsAllSymbols) : {};
+      const lrsCurrencies = new Set<string>();
+      for (const { p, holdings } of lrsData) {
+        for (const holding of holdings) {
+          const currency = resolveInvestmentCurrency(holding, p);
+          if (currency && currency !== "INR") lrsCurrencies.add(currency);
+        }
+      }
+      const lrsFx = new Map<string, Awaited<ReturnType<typeof getDatedFxRate>>>();
+      await Promise.all(Array.from(lrsCurrencies).map(async (currency) => {
+        lrsFx.set(currency, await getPersistedClosingFxRate(currency));
+      }));
       for (const { p, latest, holdings, symByHolding } of lrsData) {
         for (const h of holdings) {
           // Prefer the holding's own entity link; fall back to the portfolio's.
           const entityId = h.entityId || p.entityId || null;
           const metadata = lrsMetadataByHoldingId.get(h.id);
           const sym = metadata?.isManualEntry ? undefined : symByHolding.get(h.id);
-          const livePrice = sym ? usableQuotePrice(quotes[sym], h.currency || p.currency) : undefined;
-          const liveValue = livePrice && (h.quantity || 0) > 0
-            ? Math.round(livePrice * h.quantity * 100) / 100
-            : null;
-          const currentValue = liveValue ?? h.currentValue ?? null;
+          const investmentCurrency = resolveInvestmentCurrency(h, p);
+          const quote = sym ? quotes[sym] : undefined;
+          const liveValuation = valueLiveHolding(
+            h, p, quote,
+            investmentCurrency ? lrsFx.get(investmentCurrency) : undefined,
+          );
+          const livePrice = !liveValuation.livePricingUnavailableReason
+            ? Number(liveValuation.marketPrice)
+            : undefined;
+          const currentValue = liveValuation.currentValue ?? h.currentValue ?? null;
           const effectiveHolding = { ...h, entityId };
           const identityKey = `${p.id}:${holdingCashFlowIdentityKey(effectiveHolding)}`;
           const exactLedgerRows = lrsLedgerByHoldingId.get(h.id) || [];
@@ -3492,7 +3578,7 @@ export async function registerRoutes(
                 terminalDate: currentIstIsoDate(),
               })
             : null;
-          const nativeQuotePrice = sym ? quotes[sym]?.price : undefined;
+          const nativeQuotePrice = quote?.currency === investmentCurrency ? quote.price : undefined;
           const ledgerMetrics = nativeQuotePrice && ledgerCashFlows
             ? computeLiveHoldingMetrics({
                 quantity: h.quantity,
@@ -3517,6 +3603,8 @@ export async function registerRoutes(
             lrsCategoryAssignments.filter((assignment) => assignment.portfolioId === p.id),
           );
           rows.push({
+            ...h,
+            ...liveValuation,
             id: h.id,
             name: h.companyName,
             ticker: h.ticker || null,
@@ -3535,11 +3623,11 @@ export async function registerRoutes(
             currency: h.currency || p.currency || "USD",
             quantity: h.quantity ?? null,
             avgCost: h.avgCost ?? null,
-            marketPrice: livePrice ?? h.marketPrice ?? null,
+            marketPrice: liveValuation.marketPrice ?? h.marketPrice ?? null,
             purchaseValue: h.purchaseValue ?? null,
             purchaseDate,
-            currentValue: displayMetrics?.currentValue ?? currentValue,
-            livePriced: !!livePrice,
+            currentValue,
+            livePriced: !!quote && !liveValuation.livePricingUnavailableReason,
             gainValue: displayMetrics?.gainValue ??
               ((currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null)),
             gainPct: displayMetrics?.gainPct ??
@@ -5126,7 +5214,14 @@ export async function registerRoutes(
           currencies.add(String(row.currency || "INR").toUpperCase());
         }
         for (const currency of Array.from(currencies)) {
-          dbsFxRates[currency] = currency === "INR" ? 1 : await getClosingExchangeRate(currency, "INR");
+          const rate = currency === "INR" ? 1 : await getClosingExchangeRate(currency, "INR");
+          if (rate == null) {
+            res.status(503).json({
+              message: `Verified persisted ${currency}/INR daily rate is unavailable; DBS import was not saved`,
+            });
+            return;
+          }
+          dbsFxRates[currency] = rate;
         }
       }
 
@@ -5157,7 +5252,8 @@ export async function registerRoutes(
 
         const convertedHoldings = isDbsStatement ? group.holdings.map((holding: any) => {
           const nativeCurrency = String(holding.currency || group.currency || "INR").toUpperCase();
-          const fxRate = dbsFxRates[nativeCurrency] || 1;
+          const fxRate = dbsFxRates[nativeCurrency];
+          if (fxRate == null) throw new Error(`Missing verified ${nativeCurrency}/INR rate`);
           return convertDbsHoldingToInr(holding, group.classification, fxRate);
         }) : group.holdings;
         const totalValue = convertedHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
@@ -5349,7 +5445,7 @@ export async function registerRoutes(
               assetType: "foreign_stock",
               quantity: row.quantity || 0,
               price: row.price,
-              amount: Math.abs(row.signedCashAmount || 0) * Number(group.fxRates?.[row.currency] || 1),
+              amount: Math.abs(row.signedCashAmount || 0) * Number(group.fxRates?.[row.currency || "INR"]),
               currency: row.currency,
               tradeDate: row.transactionDate,
               valueDate: row.valueDate,
@@ -5366,7 +5462,7 @@ export async function registerRoutes(
                 rawText: row.rawText,
                 warnings: row.warnings,
                 canonicalRowId: row.canonicalRowId,
-                fxRateToInr: Number(group.fxRates?.[row.currency] || 1),
+                fxRateToInr: Number(group.fxRates?.[row.currency || "INR"]),
                 reportingCurrency: "INR",
               } as any,
               entryMode: "HISTORY_ONLY",
@@ -6961,6 +7057,14 @@ export async function registerRoutes(
       const symbols = Array.from(new Set(holdingSymbol.values()));
       if (symbols.length > 0) liveQuotes = await getLiveQuotes(symbols);
     }
+    const liveInvestmentCurrencies = new Set(
+      (holdings as any[]).map((holding) => resolveInvestmentCurrency(holding, portfolio))
+        .filter((currency): currency is string => !!currency && currency !== "INR"),
+    );
+    const liveFxByCurrency = new Map<string, Awaited<ReturnType<typeof getDatedFxRate>>>();
+    await Promise.all(Array.from(liveInvestmentCurrencies).map(async (currency) => {
+      liveFxByCurrency.set(currency, await getPersistedClosingFxRate(currency));
+    }));
     const allEntities = portfolio?.tenantId ? await storage.getEntities(undefined, portfolio.tenantId) : [];
     const entityMap: Record<string, string> = {};
     for (const e of allEntities) entityMap[e.id] = e.name;
@@ -7003,7 +7107,23 @@ export async function registerRoutes(
       }
       // Overlay live price when available; fall back to stored values.
       const sym = holdingSymbol.get(h.id);
-      const livePrice = sym ? usableQuotePrice(liveQuotes[sym], portfolio?.currency) : undefined;
+      const quote = sym ? liveQuotes[sym] : undefined;
+      const investmentCurrency = resolveInvestmentCurrency(h, portfolio);
+      const liveValuation = valueLiveHolding(
+        h,
+        portfolio,
+        quote,
+        investmentCurrency === "INR"
+          ? {
+              status: "available", currency: "INR", rateToInr: 1,
+              requestedDate: currentIstIsoDate(), date: currentIstIsoDate(),
+              source: "Indian rupee (identity rate)",
+            }
+          : investmentCurrency ? liveFxByCurrency.get(investmentCurrency) : undefined,
+      );
+      const livePrice = !liveValuation.livePricingUnavailableReason
+        ? Number(liveValuation.marketPrice)
+        : undefined;
       const identityKey = holdingCashFlowIdentityKey(h);
       const exactLedgerRows = ledgerByHoldingId.get(h.id) || [];
       const allowIdentityMatch = holdingIdentityCounts.get(identityKey) === 1;
@@ -7037,7 +7157,7 @@ export async function registerRoutes(
             terminalDate: currentIstIsoDate(),
           })
         : null;
-      const nativeQuotePrice = sym ? liveQuotes[sym]?.price : undefined;
+      const nativeQuotePrice = quote?.currency === investmentCurrency ? quote.price : undefined;
       const ledgerMetrics = nativeQuotePrice && ledgerCashFlows
         ? computeLiveHoldingMetrics({
             quantity: h.quantity,
@@ -7047,7 +7167,7 @@ export async function registerRoutes(
             terminalDate: currentIstIsoDate(),
           })
         : null;
-      const currentValue = displayMetrics?.currentValue ?? h.currentValue;
+      const currentValue = liveValuation.currentValue ?? h.currentValue ?? null;
       const categoryAllocations = findStockAssignments(
         { ...h, ticker: h.ticker || sym || null },
         categoryAssignments,
@@ -7063,13 +7183,14 @@ export async function registerRoutes(
       const categoryAssignment = categoryAllocations.length === 1 ? categoryAllocations[0] : null;
       return {
         ...h,
+        ...liveValuation,
         purchaseDate,
         irr: ledgerMetrics?.irr ?? displayMetrics?.irr ?? irr,
-        marketPrice: livePrice ?? h.marketPrice,
+        marketPrice: liveValuation.marketPrice ?? h.marketPrice,
         currentValue,
         gainValue: displayMetrics ? displayMetrics.gainValue : h.gainValue,
         gainPct: displayMetrics ? displayMetrics.gainPct : h.gainPct,
-        livePriced: !!livePrice,
+        livePriced: !!quote && !liveValuation.livePricingUnavailableReason,
         sector: match?.sector || null,
         entityName: h.entityId ? (entityMap[h.entityId] || null) : null,
         stockCategory: categoryAssignment
@@ -7928,6 +8049,11 @@ export async function registerRoutes(
     const portfolioId = param(req, "portfolioId");
     const snapshotId = param(req, "snapshotId");
     const holdingId = param(req, "holdingId");
+    const inputCurrency = normalizeInvestmentCurrency(req.body?.inputCurrency);
+    if (!inputCurrency) {
+      res.status(400).json({ message: "inputCurrency must be a valid ISO 4217 currency code" });
+      return;
+    }
     const rows = Array.isArray(req.body?.transactions) ? req.body.transactions : [];
     if (rows.length === 0) {
       res.status(400).json({ message: "At least one transaction is required" });
@@ -7984,6 +8110,7 @@ export async function registerRoutes(
 
     try {
       const created = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"holding-correction:" + tenantId + ":equity_holding:" + holdingId}))`);
         const portfolio = await storage.getPortfolioForTenant(portfolioId, tenantId, tx);
         if (!portfolio) throw new LedgerCorrectionError(404, "Portfolio not found");
         if (portfolio.type !== "DIRECT_EQUITY") {
@@ -7994,9 +8121,17 @@ export async function registerRoutes(
           throw new LedgerCorrectionError(409, "Snapshot does not belong to the selected portfolio");
         }
         const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
-        const holding = holdings.find(candidate => candidate.id === holdingId);
-        if (!holding) {
+        const sourceHolding = holdings.find(candidate => candidate.id === holdingId);
+        if (!sourceHolding) {
           throw new LedgerCorrectionError(409, "Holding does not belong to the selected snapshot");
+        }
+        const [holding] = await overlayHoldingRows(tx, tenantId, "equity_holding", [sourceHolding]);
+        const resolvedCurrency = resolveInvestmentCurrency(holding, portfolio);
+        if (!resolvedCurrency) {
+          throw new LedgerCorrectionError(409, "The holding has no valid native investment currency");
+        }
+        if (inputCurrency !== resolvedCurrency) {
+          throw new LedgerCorrectionError(409, `Input currency ${inputCurrency} does not match the holding's current native currency ${resolvedCurrency}`);
         }
         const entityId = holding.entityId || portfolio.entityId || null;
         const tenantEntities = await storage.getEntities(undefined, tenantId, tx);
@@ -8021,7 +8156,7 @@ export async function registerRoutes(
             quantity: row.quantity,
             price: row.price,
             amount: row.amount,
-            currency: holding.currency || portfolio.currency || "INR",
+            currency: resolvedCurrency,
             tradeDate: row.tradeDate,
             notes: row.notes,
             entryMode: "HISTORY_ONLY",
@@ -8048,6 +8183,12 @@ export async function registerRoutes(
     const portfolioId = param(req, "portfolioId");
     const snapshotId = param(req, "snapshotId");
     const holdingId = param(req, "holdingId");
+    const inputCurrency = normalizeInvestmentCurrency(req.body?.inputCurrency);
+    if (!inputCurrency) {
+      res.status(400).json({ message: "inputCurrency must be a valid ISO 4217 currency code" });
+      return;
+    }
+    const confirmCurrencyChange = req.body?.confirmCurrencyChange === true;
     const rows = Array.isArray(req.body?.transactions) ? req.body.transactions : [];
     const expectedIds = Array.isArray(req.body?.expectedActiveTransactionIds)
       ? req.body.expectedActiveTransactionIds.filter((id: unknown): id is string => typeof id === "string")
@@ -8136,6 +8277,9 @@ export async function registerRoutes(
     try {
       const confirmed = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"stock-history-confirm:" + tenantId + ":" + holdingId}))`);
+        // Serialize with source corrections so the effective position cannot
+        // change between the reconciliation check and the audit-only write.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"holding-correction:" + tenantId + ":equity_holding:" + holdingId}))`);
         const portfolio = await storage.getPortfolioForTenant(portfolioId, tenantId, tx);
         if (!portfolio) throw new LedgerCorrectionError(404, "Portfolio not found");
         if (portfolio.type !== "DIRECT_EQUITY" && portfolio.type !== "FOREIGN_STOCKS") {
@@ -8144,8 +8288,19 @@ export async function registerRoutes(
         const snapshot = await storage.getSnapshot(snapshotId);
         if (!snapshot || snapshot.portfolioId !== portfolio.id) throw new LedgerCorrectionError(409, "Snapshot does not belong to the selected portfolio");
         const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
-        const holding = holdings.find(candidate => candidate.id === holdingId);
-        if (!holding) throw new LedgerCorrectionError(409, "Holding does not belong to the selected snapshot");
+        const sourceHolding = holdings.find(candidate => candidate.id === holdingId);
+        if (!sourceHolding) throw new LedgerCorrectionError(409, "Holding does not belong to the selected snapshot");
+        // Use the same tenant correction overlay as GET /api/snapshots/:id/holdings.
+        // The immutable statement row may differ from the current position
+        // shown to the reviewer; confirmation must validate that effective row.
+        const [holding] = await overlayHoldingRows(tx, tenantId, "equity_holding", [sourceHolding]);
+        const resolvedCurrency = resolveInvestmentCurrency(holding, portfolio);
+        if (!resolvedCurrency) {
+          throw new LedgerCorrectionError(409, "The holding has no valid native investment currency");
+        }
+        if (inputCurrency !== resolvedCurrency) {
+          throw new LedgerCorrectionError(409, `Input currency ${inputCurrency} does not match the holding's current native currency ${resolvedCurrency}`);
+        }
 
         const normalizeIdentity = (value: unknown) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
         const matchesPosition = (trade: any) => {
@@ -8173,6 +8328,17 @@ export async function registerRoutes(
         if (Array.from(submittedSourceIds).some(id => !actualIds.includes(id))) {
           throw new LedgerCorrectionError(409, "A submitted source transaction is no longer active. Reload and review the history.");
         }
+        const activeById = new Map(active.map((trade: any) => [trade.id, trade]));
+        const differentSourceCurrencies = Array.from(submittedSourceIds).filter((id) => {
+          const sourceCurrency = normalizeInvestmentCurrency(activeById.get(id)?.currency);
+          return sourceCurrency !== resolvedCurrency;
+        });
+        if (differentSourceCurrencies.length > 0 && !confirmCurrencyChange) {
+          throw new LedgerCorrectionError(
+            409,
+            `Existing reviewed rows use a different currency. Explicitly confirm changing them to ${resolvedCurrency}.`,
+          );
+        }
 
         const currentQuantity = Number(holding.quantity || 0);
         const reconciliation = reconcileStockHistory(normalized, currentQuantity);
@@ -8186,7 +8352,6 @@ export async function registerRoutes(
         const entityId = holding.entityId || portfolio.entityId || null;
         const tenantEntities = await storage.getEntities(undefined, tenantId, tx);
         const entityName = entityId ? tenantEntities.find(entity => entity.id === entityId)?.name || null : null;
-        const activeById = new Map(active.map((trade: any) => [trade.id, trade]));
         const created = [];
         for (const row of normalized.sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))) {
           const source: any = row.sourceId ? activeById.get(row.sourceId) : null;
@@ -8195,7 +8360,7 @@ export async function registerRoutes(
             entityId, entityName, action: row.action, name: holding.companyName,
             ticker: holding.ticker || null, isin: holding.isin || null, exchange: holding.exchange || null,
              series: holding.series || null, assetType: portfolio.type === "FOREIGN_STOCKS" ? "foreign_stock" : "equity", quantity: row.quantity, price: row.price,
-            amount: row.amount, currency: holding.currency || portfolio.currency || "INR",
+            amount: row.amount, currency: resolvedCurrency,
             grossAmount: row.grossAmount,
             withholdingTax: portfolio.type === "FOREIGN_STOCKS" ? row.withholdingTax : null,
             taxJurisdiction: portfolio.type === "FOREIGN_STOCKS" ? row.taxJurisdiction : null,
@@ -11358,7 +11523,9 @@ export async function registerRoutes(
       snapshotDate: string | null;
       currency: string;
       market: string;
-      fxRate: number;
+      fxRate: number | null;
+      valuationComplete?: boolean;
+      knownValueInr?: number;
       valuationSource?: PortfolioValuationSource;
       priceDate?: string | null;
       valuationStale?: boolean;
@@ -11568,6 +11735,24 @@ export async function registerRoutes(
       }
     }
     const liveQuoteMap = liveSymbols.length > 0 ? await getLiveQuotes(liveSymbols) : {};
+    const liveNativeCurrencies = new Set<string>();
+    for (const { portfolio, holdings } of portfolioEntries) {
+      for (const holding of holdings) {
+        const currency = resolveInvestmentCurrency(holding, portfolio);
+        if (currency && currency !== "INR") liveNativeCurrencies.add(currency);
+      }
+    }
+    const liveFxResults = new Map<string, Awaited<ReturnType<typeof getDatedFxRate>>>();
+    await Promise.all(Array.from(liveNativeCurrencies).map(async (currency) => {
+      liveFxResults.set(currency, await getPersistedClosingFxRate(currency));
+    }));
+    const livePricingWarnings: string[] = [];
+    const dashboardValuationWarnings = [
+      ...dashboardExcludedBankCashCurrencies.map(currency => `Bank cash: ${currency}/INR rate is unavailable`),
+      ...canonicalRows.excludedCurrencies.map(currency => `${currency}/INR rate is unavailable for some assets`),
+    ];
+    let dashboardValuationComplete = dashboardValuationWarnings.length === 0;
+    const dashboardResidualByEntity = new Map<string, number>();
 
     // Live AMFI NAV overlay for mutual fund portfolios — same repricing as
     // /api/portfolios/mf-consolidated so Dashboard MF totals stay in sync.
@@ -11586,6 +11771,7 @@ export async function registerRoutes(
       const { portfolio, latest, holdings } = entry;
       const isPartial = !!(entry as any).partial;
       let pValue: number;
+      let liveInrProjection: ReturnType<typeof aggregateHoldingInrProjection> | null = null;
       let valuationSource: PortfolioValuationSource | undefined;
       let priceDate: string | null = null;
       let valuationStale = false;
@@ -11598,17 +11784,47 @@ export async function registerRoutes(
         for (const h of holdings) {
           if ((h.quantity || 0) > 0) eligibleHoldings++;
           const sym = holdingQuoteSymbol(h, portfolio);
-          const livePrice = sym ? usableQuotePrice(liveQuoteMap[sym], portfolio.currency) : undefined;
-          const liveValue = livePrice ? livePrice * h.quantity : null;
-          if (liveValue) {
-            h.currentValue = Math.round(liveValue * 100) / 100;
+          const quote = sym ? liveQuoteMap[sym] : undefined;
+          const investmentCurrency = resolveInvestmentCurrency(h, portfolio);
+          const valued = valueLiveHolding(
+            h, portfolio, quote,
+            investmentCurrency ? liveFxResults.get(investmentCurrency) : undefined,
+          );
+          const liveValue = !valued.livePricingUnavailableReason
+            ? Number(valued.currentValue)
+            : null;
+          Object.assign(h, valued);
+          if (liveValue != null) {
             pricedHoldings++;
             const cached = sym ? liveQuoteCache.get(sym) : undefined;
             if (cached) cachedDates.push(new Date(cached.ts).toISOString());
           }
-          pValue += liveValue ?? (h.currentValue || 0);
+          if (valued.livePricingUnavailableReason) {
+            livePricingWarnings.push(`${h.companyName}: ${valued.livePricingUnavailableReason}`);
+          }
+          pValue += Number(h.currentValue || 0);
         }
         valuationSource = classifyValuationSource(pricedHoldings, eligibleHoldings);
+        const headerCurrency = String(portfolio.currency || "INR").toUpperCase();
+        liveInrProjection = aggregateHoldingInrProjection({
+          holdings,
+          snapshotValue: canonicalSnapshotBaseValue(entry),
+          snapshotCurrency: headerCurrency,
+          snapshotFxRate: fxRates[headerCurrency] ?? null,
+          partial: isPartial,
+        });
+        if (!liveInrProjection.valuationComplete) {
+          livePricingWarnings.push(`${portfolio.name}: INR valuation is incomplete`);
+          dashboardValuationComplete = false;
+          dashboardValuationWarnings.push(`${portfolio.name}: INR valuation is incomplete because a value or verified exchange rate is unavailable`);
+        }
+        if (liveInrProjection.residualValueInr) {
+          const residualOwner = portfolio.entityId || "Unassigned";
+          dashboardResidualByEntity.set(
+            residualOwner,
+            (dashboardResidualByEntity.get(residualOwner) || 0) + liveInrProjection.residualValueInr,
+          );
+        }
         if (valuationSource && valuationSource !== "statement") {
           priceDate = lastCompletedQuoteDate || latestValuationDate(cachedDates);
           valuationStale = isValuationDateStale(priceDate);
@@ -11633,8 +11849,12 @@ export async function registerRoutes(
       }
       const currency = (portfolio.currency || "INR").toUpperCase();
       const fxRate = fxRates[currency];
-      if (!fxRate) continue;
-      const valueInr = pValue * fxRate;
+      if (!liveInrProjection && !fxRate) {
+        dashboardValuationComplete = false;
+        dashboardValuationWarnings.push(`${portfolio.name}: ${currency}/INR rate is unavailable`);
+        continue;
+      }
+      const valueInr = liveInrProjection?.knownValueInr ?? pValue * fxRate!;
       grandTotal += valueInr;
 
       const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
@@ -11646,7 +11866,7 @@ export async function registerRoutes(
         const catLabel = (portfolio.category || "").trim() || "Uncategorized";
         let agg = altBreakdownByCategory.get(catLabel);
         if (!agg) {
-          agg = { name: `Alternatives — ${catLabel}`, type: "ALTERNATIVES", value: 0, valueInr: 0, snapshotDate: latest.asOfDate || null, currency: portfolio.currency || "INR", market: portfolio.market || "India", fxRate };
+          agg = { name: `Alternatives — ${catLabel}`, type: "ALTERNATIVES", value: 0, valueInr: 0, snapshotDate: latest.asOfDate || null, currency: portfolio.currency || "INR", market: portfolio.market || "India", fxRate: fxRate ?? 0 };
           altBreakdownByCategory.set(catLabel, agg);
         }
         agg.value += pValue;
@@ -11661,7 +11881,9 @@ export async function registerRoutes(
           snapshotDate: latest.asOfDate || null,
           currency: portfolio.currency || "INR",
           market: portfolio.market || "India",
-          fxRate,
+          fxRate: fxRate ?? null,
+          valuationComplete: liveInrProjection?.valuationComplete ?? true,
+          knownValueInr: valueInr,
           valuationSource,
           priceDate,
           valuationStale,
@@ -11671,7 +11893,14 @@ export async function registerRoutes(
       const typeLabel = canonicalPortfolioClass(portfolio);
       typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + valueInr;
 
-      allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate })));
+      if (!liveInrProjection && fxRate != null) {
+        for (const holding of holdings) {
+          if (holding.currentValueInr == null && holding.currentValue != null) {
+            holding.currentValueInr = Number(holding.currentValue) * fxRate;
+          }
+        }
+      }
+      allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate: fxRate ?? null })));
     }
 
     for (const agg of Array.from(altBreakdownByCategory.values())) {
@@ -11681,8 +11910,12 @@ export async function registerRoutes(
     let entityBreakdown: Record<string, number> = {};
     for (const h of allHoldings) {
       const entityName = (h.entityId && entityMap[h.entityId]) || "Unassigned";
-      entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + ((h.currentValue || 0) * (h.fxRate || 1));
+      entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + Number(h.currentValueInr ?? 0);
     }
+    dashboardResidualByEntity.forEach((residual, entityId) => {
+      const entityName = entityId === "Unassigned" ? "Unassigned" : entityMap[entityId] || "Unassigned";
+      entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + residual;
+    });
 
     // Include private investments in aggregation (FX-normalized to INR)
     const activePi = piInvestments.filter(i =>
@@ -11959,6 +12192,9 @@ export async function registerRoutes(
         ? (allHoldings.length > 0 || grandTotal > 0)
         : (allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0 || fixedIncomeItems.length > 0),
       totalValue: grandTotal,
+      knownValueInr: grandTotal,
+      valuationComplete: dashboardValuationComplete,
+      valuationWarnings: Array.from(new Set(dashboardValuationWarnings)),
       holdingsCount: allHoldings.length,
       portfolioBreakdown,
       typeBreakdown,
@@ -11972,6 +12208,7 @@ export async function registerRoutes(
       portfolioCount: entityFilter ? portfolioEntries.length : dashboardPortfolios.length,
       privateInvestmentsCount: piInvestments.length,
       fxRates,
+      livePricingWarnings: Array.from(new Set(livePricingWarnings)),
       priceFreshness: {
         eligiblePortfolios: marketPricedRows.length,
         cachedPortfolios: marketPricedRows.filter((p) => p.valuationSource === "cached").length,
@@ -13723,11 +13960,11 @@ export async function registerRoutes(
       const allEntities = await storage.getEntities(undefined, tenantId);
       const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
-      const fxCache: Record<string, number> = { INR: 1 };
+      const fxCache: Record<string, number | null> = { INR: 1 };
       const getFx = async (cur: string) => {
         const c = (cur || "INR").toUpperCase();
-        if (!fxCache[c]) fxCache[c] = await getClosingExchangeRate(c, "INR");
-        return fxCache[c] || 1;
+        if (!(c in fxCache)) fxCache[c] = await getClosingExchangeRate(c, "INR");
+        return fxCache[c];
       };
 
       const active = investments.filter(i => i.status === "Active");
@@ -13738,17 +13975,21 @@ export async function registerRoutes(
       let totalInvested = 0;
       let totalCurrentValue = 0;
       let totalExitProceeds = 0;
+      const unavailableCurrencies = new Set<string>();
       for (const inv of investments) {
         const fx = await getFx(inv.currency || "INR");
-        totalInvested += (inv.amountInvested || 0) * fx;
+        if (fx == null) unavailableCurrencies.add(String(inv.currency || "INR").toUpperCase());
+        else totalInvested += (inv.amountInvested || 0) * fx;
       }
       for (const inv of current) {
         const fx = await getFx(inv.currency || "INR");
-        totalCurrentValue += (inv.currentValuation || 0) * fx;
+        if (fx == null) unavailableCurrencies.add(String(inv.currency || "INR").toUpperCase());
+        else totalCurrentValue += (inv.currentValuation || 0) * fx;
       }
       for (const inv of exited) {
         const fx = await getFx(inv.currency || "INR");
-        totalExitProceeds += (inv.exitAmount || 0) * fx;
+        if (fx == null) unavailableCurrencies.add(String(inv.currency || "INR").toUpperCase());
+        else totalExitProceeds += (inv.exitAmount || 0) * fx;
       }
       const overallMoic = totalInvested > 0 ? (totalCurrentValue + totalExitProceeds) / totalInvested : 0;
 
@@ -13769,6 +14010,7 @@ export async function registerRoutes(
         totalExitProceeds,
         overallMoic,
         entityGroups,
+        unavailableCurrencies: Array.from(unavailableCurrencies).sort(),
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -16551,12 +16793,15 @@ RULES:
     try {
       const currencies = ((req.query.currencies as string) || "").split(",").filter(Boolean);
       const rates: Record<string, number> = { INR: 1 };
+      const unavailable: string[] = [];
       for (const cur of currencies) {
         if (cur !== "INR" && !rates[cur]) {
-          rates[cur] = await getClosingExchangeRate(cur, "INR");
+          const rate = await getClosingExchangeRate(cur, "INR");
+          if (rate == null) unavailable.push(cur);
+          else rates[cur] = rate;
         }
       }
-      res.json(rates);
+      res.json({ ...rates, unavailable });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -21726,6 +21971,11 @@ Respond with ONLY valid JSON:
       if (familyCanonicalRows.excludedCurrencies.length) {
         console.warn(`[family-summary] Excluded current-value rows with unavailable INR rates: ${familyCanonicalRows.excludedCurrencies.join(", ")}`);
       }
+      const familyValuationWarnings = [
+        ...excludedBankCashCurrencies.map(currency => `Bank cash: ${currency}/INR rate is unavailable`),
+        ...familyCanonicalRows.excludedCurrencies.map(currency => `${currency}/INR rate is unavailable for some assets`),
+      ];
+      let familyValuationComplete = familyValuationWarnings.length === 0;
 
       // entityId → entity name lookup
       const entityNameMap = new Map<string, string>();
@@ -21880,6 +22130,17 @@ Respond with ONLY valid JSON:
       const familyQuoteMap = familyLiveSymbolSet.size > 0
         ? await getLiveQuotes(Array.from(familyLiveSymbolSet))
         : {};
+      const familyNativeCurrencies = new Set<string>();
+      for (const selected of canonicalFamilySelections) {
+        for (const holding of selected.holdings) {
+          const currency = resolveInvestmentCurrency(holding, selected.portfolio);
+          if (currency && currency !== "INR") familyNativeCurrencies.add(currency);
+        }
+      }
+      const familyLiveFx = new Map<string, Awaited<ReturnType<typeof getDatedFxRate>>>();
+      await Promise.all(Array.from(familyNativeCurrencies).map(async (currency) => {
+        familyLiveFx.set(currency, await getPersistedClosingFxRate(currency));
+      }));
 
       for (const selectedEntry of canonicalFamilySelections) {
         const { portfolio: p, latest } = selectedEntry;
@@ -21889,8 +22150,11 @@ Respond with ONLY valid JSON:
         let value = canonicalSnapshotBaseValue(selectedEntry);
         const portfolioCurrency = String(p.currency || "INR").trim().toUpperCase();
         const portfolioFxRate = familyFx.rates.get(portfolioCurrency);
-        if (portfolioFxRate == null) {
+        if (portfolioFxRate == null
+            && (!LIVE_HOLDING_TYPES.has(p.type) || selectedHoldings.length === 0)) {
           console.warn(`[family-summary] Excluded portfolio ${p.id} with unavailable ${portfolioCurrency}/INR rate`);
+          familyValuationComplete = false;
+          familyValuationWarnings.push(`${p.name}: ${portfolioCurrency}/INR rate is unavailable`);
           continue;
         }
         let valuationSource: PortfolioValuationSource | undefined;
@@ -21926,6 +22190,7 @@ Respond with ONLY valid JSON:
           if (entityName) targetGroupId = memberMap.get(entityName) ?? null;
         }
         const hlds = selectedHoldingEntry?.holdings ?? [];
+        let holdingsAlreadyInr = false;
         if (LIVE_HOLDING_TYPES.has(p.type)) {
           // ── Apply persisted quote overlay (same logic as Dashboard) ──
           // Unresolvable or currency-mismatched holdings keep statement values.
@@ -21934,16 +22199,34 @@ Respond with ONLY valid JSON:
             let pricedHoldings = 0;
             const cachedDates: string[] = [];
             for (const h of hlds) {
-              if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
-              eligibleHoldings++;
-              const sym = resolveDatabaseFirstQuoteSymbol(h, familySecurityResolver, p.market);
-              const livePrice = sym ? usableQuotePrice(familyQuoteMap[sym], p.currency) : undefined;
-              if (livePrice && livePrice > 0) {
-                h.currentValue = Math.round(livePrice * h.quantity * 100) / 100;
+              const eligible = isLiveQuoteEligibleHolding(h, p.type);
+              if (eligible) eligibleHoldings++;
+              const sym = eligible
+                ? resolveDatabaseFirstQuoteSymbol(h, familySecurityResolver, p.market)
+                : undefined;
+              const quote = sym ? familyQuoteMap[sym] : undefined;
+              const investmentCurrency = resolveInvestmentCurrency(h, p);
+              const valued = valueLiveHolding(
+                h, p, quote,
+                investmentCurrency ? familyLiveFx.get(investmentCurrency) : undefined,
+              );
+              Object.assign(h, valued);
+              if (valued.livePricingUnavailableReason) {
+                console.warn(`[family-summary] ${h.companyName}: ${valued.livePricingUnavailableReason}`);
+              }
+              if (!valued.livePricingUnavailableReason) {
                 pricedHoldings++;
                 const cached = sym ? liveQuoteCache.get(sym) : undefined;
                 if (cached) cachedDates.push(new Date(cached.ts).toISOString());
               }
+              (h as any)._familyCurrentValueInr = valued.currentValueInr;
+              const storedCurrency = String(h.currency || portfolioCurrency).toUpperCase();
+              const basisRate = storedCurrency === "INR"
+                ? 1
+                : familyLiveFx.get(storedCurrency)?.rateToInr ?? portfolioFxRate;
+              (h as any)._familyPurchaseValueInr = basisRate == null
+                ? 0
+                : (h.purchaseValue ?? 0) * basisRate;
             }
             valuationSource = classifyValuationSource(pricedHoldings, eligibleHoldings);
             if (valuationSource && valuationSource !== "statement") {
@@ -21952,16 +22235,30 @@ Respond with ONLY valid JSON:
             }
             // Update value to the live-priced holdings sum so the residual
             // calculation below reflects the repriced portfolio total.
-            const liveSum = hlds.reduce((s, h) => s + (h.currentValue ?? 0), 0);
-            if (liveSum > 0) value = liveSum;
+            const projection = aggregateHoldingInrProjection({
+              holdings: hlds,
+              snapshotValue: canonicalSnapshotBaseValue(selectedEntry),
+              snapshotCurrency: portfolioCurrency,
+              snapshotFxRate: portfolioFxRate ?? null,
+              partial: isPartialSelection,
+            });
+            value = projection.knownValueInr;
+            if (!projection.valuationComplete) {
+              console.warn(`[family-summary] Portfolio ${p.id} INR valuation is incomplete; using known subtotal`);
+              familyValuationComplete = false;
+              familyValuationWarnings.push(`${p.name}: INR valuation is incomplete because a value or verified exchange rate is unavailable`);
+            }
+            holdingsAlreadyInr = true;
           }
         }
         // Family buckets are always INR. Convert the authoritative total and
         // every owner slice once, after native-currency NAV/quote repricing.
-        value *= portfolioFxRate;
-        for (const h of hlds) {
-          h.currentValue = (h.currentValue ?? 0) * portfolioFxRate;
-          h.purchaseValue = (h.purchaseValue ?? 0) * portfolioFxRate;
+        if (!holdingsAlreadyInr) {
+          value *= portfolioFxRate!;
+          for (const h of hlds) {
+            (h as any)._familyCurrentValueInr = (h.currentValue ?? 0) * portfolioFxRate!;
+            (h as any)._familyPurchaseValueInr = (h.purchaseValue ?? 0) * portfolioFxRate!;
+          }
         }
         // Any snapshot-backed portfolio can contain holdings owned by several
         // family members. Allocate those rows by owner; only the residual uses
@@ -21981,11 +22278,11 @@ Respond with ONLY valid JSON:
             if (!gId) continue;
             if (!byGroup.has(gId)) byGroup.set(gId, { value: 0, cost: 0, holdings: [] });
             const bucket = byGroup.get(gId)!;
-            bucket.value += h.currentValue ?? 0;
-            bucket.cost += h.purchaseValue ?? 0;
+            bucket.value += (h as any)._familyCurrentValueInr ?? 0;
+            bucket.cost += (h as any)._familyPurchaseValueInr ?? 0;
             bucket.holdings.push(h);
           }
-          const holdingsSum = hlds.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+          const holdingsSum = hlds.reduce((s, h) => s + ((h as any)._familyCurrentValueInr ?? 0), 0);
           const residual = value - holdingsSum;
           if (Math.abs(residual) > 1 && fallbackGid && groupData.has(fallbackGid)) {
             if (!byGroup.has(fallbackGid)) byGroup.set(fallbackGid, { value: 0, cost: 0, holdings: [] });
@@ -22009,7 +22306,7 @@ Respond with ONLY valid JSON:
             else gd.assets.push({ type: assetType, label, value: chunk.value });
 
             let portfolioIrr: number | null = weightedIrr(
-              chunk.holdings.map((h) => ({ irr: h.irr, value: h.currentValue })),
+              chunk.holdings.map((h: any) => ({ irr: h.irr, value: h._familyCurrentValueInr })),
             );
             if (portfolioIrr == null && chunk.cost > 0 && chunk.value > 0) {
               const ret = ((chunk.value - chunk.cost) / chunk.cost) * 100;
@@ -22372,6 +22669,9 @@ Respond with ONLY valid JSON:
       ].filter((portfolio) => portfolio.valuationSource);
       res.json({
         groups: result,
+        knownValueInr: consolidatedTotal + unassignedPortfolios.reduce((sum, portfolio) => sum + portfolio.currentValue, 0),
+        valuationComplete: familyValuationComplete,
+        valuationWarnings: Array.from(new Set(familyValuationWarnings)),
         consolidated: consolidated ? { ...consolidated, totalInvested: consolidatedInvested, totalCurrent: consolidatedTotal, gain: consolidatedTotal - consolidatedInvested, gainPct: consolidatedInvested > 0 ? ((consolidatedTotal - consolidatedInvested) / consolidatedInvested) * 100 : 0, assets: consolidatedAssets, portfolios: [] } : null,
         unassigned: unassignedPortfolios,
         priceFreshness: {

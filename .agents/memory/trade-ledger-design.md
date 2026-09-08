@@ -15,3 +15,15 @@ description: Decisions for the trade_transactions buy/sell ledger and realised g
 - An older applied Direct Equity row cannot be inverted against the present holding in isolation. Rebase only that owner+security+snapshot scope: unwind current heads newest-first, revise evidence append-only, then replay chronologically and recalculate downstream sale basis.
 - **Why:** later sells may have consumed units and basis from an older buy; a one-row inverse can fail on negative units or silently corrupt cost basis.
 - **How to apply:** keep the rebase under the tenant transaction and portfolio lock; reject an overselling revised sequence atomically rather than changing balances or evidence partially.
+
+History confirmation must reconcile against the effective, tenant-corrected position, not the immutable statement's original quantity. Serialize the check with holding corrections.
+
+**Why:** A corrected quantity can be displayed as reconciled while a raw-row confirmation rejects the identical history.
+
+**How to apply:** Use the same correction-overlay policy for the displayed position and transactional validation, preserving both original evidence and current corrections.
+
+Manual stock-history prices and cash amounts are entered and retained in the investment's native currency. An imported holding's INR reporting wrapper is not proof that its investment currency is INR.
+
+**Why:** DBS statements can retain native currency and amounts alongside INR-converted holding fields. Treating entered USD prices as INR corrupts reporting; converting already-INR holdings again also misvalues them.
+
+**How to apply:** Resolve investment currency from retained native evidence, derive INR transaction reporting using an actual on-or-before transaction-date rate, and show unavailable coverage rather than invented rates. Existing differently labelled ledger rows require explicit review before reinterpreting their amounts; preserve old audit evidence.

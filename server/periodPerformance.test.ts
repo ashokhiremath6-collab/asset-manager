@@ -926,3 +926,169 @@ test("untagged trade while two entities hold the same ISIN forces both positions
     assert.equal(total.complete, false);
   }
 });
+
+test("exactly linked foreign-currency history flow cannot be mixed with INR boundaries", async () => {
+  const withId = (id: string, value: number, quantity: number) =>
+    ({ ...holding({
+      companyName: "DBS Overseas Stock", isin: "US0000000001", ticker: "DBS",
+      quantity, currentValue: value, currency: "INR", rawRowJson: { nativeCurrency: "USD" },
+    }), id } as GainsHolding);
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [equityPortfolio],
+    snapshots: [
+      { id: "s1", portfolioId: "p1", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "p1", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => id === "s1"
+      ? [withId("holding-dbs", 80000, 10)]
+      : [withId("holding-dbs", 160000, 20)],
+    tradeTransactions: [{
+      id: "dbs-buy", portfolioId: "p1", entityId: "e1", action: "BUY",
+      name: "DBS Overseas Stock",
+      assetType: "equity", amount: 1000, currency: "USD", tradeDate: "2026-03-01",
+      entryMode: "HISTORY_ONLY", appliedHoldingId: "holding-dbs",
+    }],
+  }));
+
+  assert.equal(report.investments.length, 2);
+  assert.deepEqual(report.investments.map((row) => row.currency).sort(), ["INR", "USD"]);
+  for (const row of report.investments) {
+    assert.equal(row.status, "unavailable");
+    assert.equal(row.gain, null);
+    assert.equal(row.irrPct, null);
+    assert.ok(row.reasons.some((reason) =>
+      reason.includes("currency") && reason.includes("no dated FX normalization")));
+  }
+  assert.equal(report.totals.find((row) => row.currency === "INR")?.complete, false);
+  assert.equal(report.totals.find((row) => row.currency === "USD")?.complete, false);
+});
+
+test("currency guard is exact and scoped, while normalized INR flows remain unchanged", async () => {
+  const otherPortfolio: GainsPortfolio = {
+    id: "p2", name: "Other account", type: "DIRECT_EQUITY", currency: "INR", entityId: "e2",
+  };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [equityPortfolio, otherPortfolio],
+    snapshots: [
+      { id: "p1s1", portfolioId: "p1", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "p1s2", portfolioId: "p1", asOfDate: END, createdAt: new Date("2026-07-01") },
+      { id: "p2s1", portfolioId: "p2", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "p2s2", portfolioId: "p2", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => id.endsWith("s1")
+      ? [holding({ companyName: "Same Security", isin: "US0000000002", quantity: 10, currentValue: 80000 })]
+      : [holding({ companyName: "Same Security", isin: "US0000000002", quantity: 20, currentValue: 170000 })],
+    tradeTransactions: [
+      {
+        portfolioId: "p1", entityId: "e1", action: "BUY", name: "Same Security",
+        isin: "US0000000002", assetType: "equity", amount: 80000, currency: "INR",
+        tradeDate: "2026-03-01",
+      },
+      {
+        portfolioId: "p2", entityId: "e1", action: "BUY", name: "Same Security",
+        isin: "US0000000002", assetType: "equity", amount: 1000, currency: "USD",
+        tradeDate: "2026-03-01",
+      },
+    ],
+  }));
+
+  const p1 = report.investments.find((row) => row.accountId === "p1")!;
+  assert.equal(p1.status, "ok");
+  assert.equal(p1.invested, 80000);
+  assert.equal(p1.gain, 10000);
+  const p2Boundary = report.investments.find((row) =>
+    row.accountId === "p2" && row.entityId === "e2" && row.currency === "INR")!;
+  assert.equal(p2Boundary.status, "ok");
+  assert.ok(!p2Boundary.reasons.some((reason) => reason.includes("currency")),
+    "a different transaction entity must not poison the account owner's boundary row");
+});
+
+test("currency guard ignores name-only matches, out-of-period flows, and reversed pairs", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [equityPortfolio],
+    snapshots: [
+      { id: "s1", portfolioId: "p1", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "p1", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => [holding({
+      companyName: "Shared Name", quantity: 10,
+      currentValue: id === "s1" ? 80000 : 90000,
+    })],
+    tradeTransactions: [
+      {
+        portfolioId: "p1", entityId: "e1", action: "BUY", name: "Shared Name",
+        assetType: "equity", amount: 1000, currency: "USD", tradeDate: "2026-03-01",
+      },
+      {
+        portfolioId: "p1", entityId: "e1", action: "BUY", name: "Shared Name",
+        ticker: "OUT", assetType: "equity", amount: 1000, currency: "USD", tradeDate: "2025-12-01",
+      },
+      {
+        id: "reversed", portfolioId: "p1", entityId: "e1", action: "BUY", name: "Shared Name",
+        ticker: "REV", assetType: "equity", amount: 1000, currency: "USD", tradeDate: "2026-04-01",
+      },
+      {
+        portfolioId: "p1", entityId: "e1", action: "SELL", name: "Shared Name",
+        ticker: "REV", assetType: "equity", amount: -1000, currency: "USD", tradeDate: "2026-04-01",
+        reversalOfTransactionId: "reversed",
+      },
+    ],
+  }));
+
+  const boundary = report.investments.find((row) => row.currency === "INR")!;
+  assert.equal(boundary.status, "ok");
+  assert.equal(boundary.gain, 10000);
+  assert.equal(boundary.irrPct == null, false);
+});
+
+test("currency guard covers every non-zero monetary action consumed by the flow engine", async () => {
+  for (const action of ["SUBSCRIPTION", "REDEMPTION", "INTEREST", "FEE"]) {
+    const report = await buildPeriodPerformanceReport(baseOptions({
+      portfolios: [equityPortfolio],
+      snapshots: [
+        { id: "s1", portfolioId: "p1", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+        { id: "s2", portfolioId: "p1", asOfDate: END, createdAt: new Date("2026-07-01") },
+      ],
+      getHoldings: async (id) => [holding({
+        companyName: "DBS Monetary Action", isin: "US0000000003", quantity: id === "s1" ? 10 : 20,
+        currentValue: id === "s1" ? 80000 : 160000, currency: "INR",
+      })],
+      tradeTransactions: [{
+        portfolioId: "p1", entityId: "e1", action, name: "DBS Monetary Action",
+        isin: "US0000000003", assetType: "equity", amount: 1000, currency: "USD",
+        tradeDate: "2026-03-01",
+      }],
+    }));
+
+    const inr = report.investments.find((row) => row.currency === "INR")!;
+    const usd = report.investments.find((row) => row.currency === "USD")!;
+    assert.equal(inr.status, "unavailable", `${action} must block the INR boundary row`);
+    assert.equal(usd.status, "unavailable", `${action} must block the USD flow row`);
+    assert.equal(inr.gain, null);
+    assert.equal(inr.irrPct, null);
+    assert.equal(report.totals.find((row) => row.currency === "INR")?.complete, false);
+  }
+});
+
+test("zero-cash splits do not trigger the currency guard", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [equityPortfolio],
+    snapshots: [
+      { id: "s1", portfolioId: "p1", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "p1", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => [holding({
+      companyName: "Split Stock", isin: "US0000000004", quantity: id === "s1" ? 10 : 20,
+      currentValue: id === "s1" ? 80000 : 90000, currency: "INR",
+    })],
+    tradeTransactions: [{
+      portfolioId: "p1", entityId: "e1", action: "SPLIT", name: "Split Stock",
+      isin: "US0000000004", assetType: "equity", amount: 0, currency: "USD",
+      tradeDate: "2026-03-01",
+    }],
+  }));
+
+  const row = report.investments.find((investment) => investment.currency === "INR")!;
+  assert.equal(row.status, "ok");
+  assert.equal(row.gain, 10000);
+});

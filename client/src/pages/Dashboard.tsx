@@ -209,6 +209,7 @@ export default function Dashboard() {
     priceDate: p.priceDate,
     valuationStale: p.valuationStale,
   }));
+  const valuationIncomplete = data.valuationComplete === false;
   const bridgeAssetClasses: BridgeClass[] = bridgeQuery.data
     ? [
         ...(bridgeQuery.data.assetClasses || []),
@@ -267,6 +268,13 @@ export default function Dashboard() {
       </div>
 
       <PriceFreshnessNotice freshness={data.priceFreshness} />
+      {valuationIncomplete && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-800 dark:text-amber-300" data-testid="dashboard-valuation-incomplete">
+          <p className="font-semibold">Complete INR valuation unavailable</p>
+          <p className="mt-0.5 text-xs">Dashboard amounts and allocation grids show the known INR subtotal only.</p>
+          {(data.valuationWarnings || []).length > 0 && <ul className="mt-2 space-y-1 text-xs">{data.valuationWarnings.map((warning: string, index: number) => <li key={`${warning}-${index}`}>• {warning}</li>)}</ul>}
+        </div>
+      )}
 
       <Dialog open={showReconciliation} onOpenChange={setShowReconciliation}>
         <DialogContent className="max-h-[92vh] w-[calc(100vw-1rem)] max-w-7xl overflow-y-auto p-0 sm:w-[calc(100vw-2rem)]">
@@ -393,7 +401,7 @@ export default function Dashboard() {
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card data-testid="card-total-value" className="border-primary/20 bg-primary/5 cursor-pointer hover:bg-primary/10 transition-colors" onClick={() => setShowBreakup(true)}>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Investments</CardTitle>
+             <CardTitle className="text-sm font-medium">{valuationIncomplete ? "Known INR subtotal" : "Total Investments"}</CardTitle>
             <Briefcase className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
@@ -406,11 +414,11 @@ export default function Dashboard() {
         <Dialog open={showBreakup} onOpenChange={setShowBreakup}>
           <DialogContent className="max-w-lg">
             <DialogHeader>
-              <DialogTitle data-testid="text-breakup-title">Total Investments Breakup</DialogTitle>
+               <DialogTitle data-testid="text-breakup-title">{valuationIncomplete ? "Known INR subtotal breakup" : "Total Investments Breakup"}</DialogTitle>
             </DialogHeader>
             <div className="space-y-4">
               <div className="flex items-center justify-between py-2 border-b">
-                <span className="text-sm font-medium">Grand Total</span>
+                 <span className="text-sm font-medium">{valuationIncomplete ? "Known INR subtotal" : "Grand Total"}</span>
                 <AmountWithTooltip value={data.totalValue} className="text-lg font-bold font-mono" testId="text-breakup-grand-total" />
               </div>
               <div className="space-y-2">

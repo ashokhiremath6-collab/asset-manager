@@ -17,3 +17,9 @@ description: Availability and cash-flow rules for the two-date money-weighted IR
 - Boundary collection must key by entity+identity, never identity alone: the same ISIN held by two entities in one joint account is two positions — identity-keyed maps sum both owners' values under whichever entity tag came first (completion review caught exactly this).
 - An untagged trade on an identity that multiple entities hold in the same account cannot be attributed without guessing (one owner would show a value jump with no flow, the other a flow with no value change) — force every variant unavailable instead of picking one.
 - ISIN→Yahoo pricing: search is not identifier-authoritative (hits don't echo the ISIN), so Indian (IN-prefixed) ISINs accept only .NS/.BO hits; chart meta currency must match exactly and mixed-case minor units (GBp, ZAc) are rejected outright — a case-insensitive compare turns pence into pounds (100x). Cache successful lookups only; never cache fetch errors as "no price".
+
+Currency-separated rows alone do not make period returns safe. A monetary event linked to the same account, owner and security but denominated differently from the boundary position must invalidate both affected states unless dated currency normalization is actually performed.
+
+**Why:** Separating a native USD purchase from INR boundary values can leave the INR row showing the purchase-funded increase as profit, even while the separate USD row is unavailable.
+
+**How to apply:** Cover every consumed monetary action, not only BUY/SELL; use exact scoped identity, preserve cancellation of reversals, and make the affected aggregate incomplete rather than silently omitting the contribution.

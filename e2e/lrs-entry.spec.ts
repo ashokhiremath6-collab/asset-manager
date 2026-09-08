@@ -20,7 +20,7 @@ const imported = {
   advisorId: null, advisorName: "Unassigned", investmentType: "MUTUAL FUNDS", currency: "SGD", currentValue: 500,
 };
 
-async function setup(page: Page) {
+async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
   const state = {
     entries: [manual, imported] as any[], advisors: [...advisors],
     writes: [] as { method: string; id?: string; body: any }[],
@@ -38,7 +38,7 @@ async function setup(page: Page) {
     { id: "portfolio-a", type: "FOREIGN_STOCKS", name: "LRS Manual bond", currency: "USD", entityId: "owner-a" },
     { id: "portfolio-b", type: "FOREIGN_STOCKS", name: "LRS Imported fund", currency: "SGD", entityId: "owner-a" },
   ])));
-  await page.route("**/api/portfolios/foreign-summary*", route => route.fulfill(json({ totalValueInr: 0 })));
+  await page.route("**/api/portfolios/foreign-summary*", route => route.fulfill(json(foreignSummary)));
   await page.route("**/api/portfolios/lrs-holdings", route => route.fulfill(json(state.entries)));
   await page.route("**/api/lrs/advisors", async route => {
     if (route.request().method() === "POST") {
@@ -93,6 +93,26 @@ async function setup(page: Page) {
   await expect(page.getByRole("button", { name: "Manual bond actions", exact: true })).toBeVisible();
   return state;
 }
+
+test("shows partial INR coverage without presenting a fake complete total", async ({ page }) => {
+  await setup(page, {
+    valuationComplete: false,
+    knownValueInr: 85000,
+    totalValueInr: null,
+    warnings: ["Meta Platforms is missing a USD/INR close for 08-09-26."],
+    portfolioCount: 2,
+    totalStocks: 2,
+    currencies: ["USD", "SGD"],
+  });
+  await expect(page.getByTestId("foreign-summary-incomplete")).toContainText("Complete INR total unavailable");
+  await expect(page.getByTestId("text-foreign-known-value")).toContainText("₹85,000");
+  await expect(page.getByTestId("foreign-summary-incomplete")).toContainText("Meta Platforms is missing a USD/INR close");
+  await expect(page.getByTestId("text-foreign-total-value")).toHaveCount(0);
+  await expect(page.getByTestId("foreign-summary-incomplete")).not.toContainText("₹0");
+  await expect(page.getByTestId("lrs-native-totals")).toContainText("USD");
+  await expect(page.getByRole("button", { name: "Manual bond actions", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Imported fund actions", exact: true })).toBeVisible();
+});
 
 test("create advisors first, then choose an advisor and fixed investment type", async ({ page }) => {
   const state = await setup(page);

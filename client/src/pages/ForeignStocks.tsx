@@ -206,6 +206,13 @@ export default function ForeignStocks() {
     if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
     return `₹${val.toLocaleString("en-IN")}`;
   };
+  const hasValuationCoverage = typeof foreignSummary?.valuationComplete === "boolean";
+  const valuationIncomplete = hasValuationCoverage && foreignSummary?.valuationComplete === false;
+  const showForeignSummary = !!foreignSummary && (
+    hasValuationCoverage
+      ? foreignSummary.valuationComplete || valuationIncomplete
+      : Number(foreignSummary.totalValueInr) > 0
+  );
 
   const createMutation = useMutation({
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "FOREIGN_STOCKS" }),
@@ -791,19 +798,28 @@ export default function ForeignStocks() {
         </DialogContent>
       </Dialog>
 
-      {foreignSummary && foreignSummary.totalValueInr > 0 && (
+      {showForeignSummary && foreignSummary && (
         <div className="grid grid-cols-3 gap-4" data-testid="foreign-summary-banner">
           <Card>
             <CardContent className="pt-5 pb-4">
-              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Value (INR)</p>
-              <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-value" data-private><AmountWithTooltip value={foreignSummary.totalValueInr} display={fmtCr(foreignSummary.totalValueInr)} /></p>
-              <p className="text-xs text-muted-foreground mt-1">Across {foreignSummary.portfolioCount} portfolios</p>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">{valuationIncomplete ? "INR valuation coverage" : "Total Value (INR)"}</p>
+              {valuationIncomplete ? (
+                <div data-testid="foreign-summary-incomplete">
+                  <p className="text-lg font-bold tracking-tight text-amber-800">Complete INR total unavailable</p>
+                  <p className="mt-1 text-xs text-muted-foreground">Known INR subtotal</p>
+                  <p className="font-mono text-base font-semibold" data-testid="text-foreign-known-value" data-private>{foreignSummary.knownValueInr == null ? "Known subtotal unavailable" : fmtCr(foreignSummary.knownValueInr)}</p>
+                  {(foreignSummary.warnings || []).length > 0 && <ul className="mt-2 space-y-1 text-xs text-amber-900">{foreignSummary.warnings!.map((warning, index) => <li key={`${warning}-${index}`}>• {warning}</li>)}</ul>}
+                </div>
+              ) : (
+                <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-value" data-private><AmountWithTooltip value={Number(foreignSummary.totalValueInr)} display={fmtCr(Number(foreignSummary.totalValueInr))} /></p>
+              )}
+              <p className="text-xs text-muted-foreground mt-1">Across {foreignSummary.portfolioCount || 0} portfolios</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="pt-5 pb-4">
               <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Stocks</p>
-              <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-stocks">{foreignSummary.totalStocks}</p>
+              <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-stocks">{foreignSummary.totalStocks || 0}</p>
               <p className="text-xs text-muted-foreground mt-1">Holdings across all portfolios</p>
             </CardContent>
           </Card>

@@ -62,6 +62,9 @@ interface FamilySummaryData {
   unassigned?: UnassignedRow[];
   priceFreshness?: PriceFreshness;
   bankCashCurrencyWarning?: string | null;
+  valuationComplete?: boolean;
+  knownValueInr?: number;
+  valuationWarnings?: string[];
 }
 
 interface FamilyGroupMember { id: string; groupId: string; entityName: string }
@@ -288,7 +291,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
 
 // ── Branch card used in consolidated tab ──────────────────────────────────────
 
-function BranchCard({ group, totalFamily, privacyMode }: { group: GroupSummary; totalFamily: number; privacyMode: boolean }) {
+function BranchCard({ group, totalFamily, privacyMode, valuationIncomplete = false }: { group: GroupSummary; totalFamily: number; privacyMode: boolean; valuationIncomplete?: boolean }) {
   const pct = totalFamily > 0 ? (group.totalCurrent / totalFamily) * 100 : 0;
   return (
     <div className="rounded-xl border border-border bg-card p-5 space-y-4">
@@ -302,7 +305,7 @@ function BranchCard({ group, totalFamily, privacyMode }: { group: GroupSummary; 
 
       <div>
         <PrivateSpan className="text-2xl font-bold font-mono block" privacyMode={privacyMode}><AmountWithTooltip value={group.totalCurrent} /></PrivateSpan>
-        <p className="text-xs text-muted-foreground mt-0.5">{group.portfolios.length} portfolio{group.portfolios.length !== 1 ? "s" : ""} / assets</p>
+        <p className="text-xs text-muted-foreground mt-0.5">{valuationIncomplete ? "Known INR subtotal · " : ""}{group.portfolios.length} portfolio{group.portfolios.length !== 1 ? "s" : ""} / assets</p>
       </div>
 
       {/* Mini asset bar */}
@@ -334,12 +337,12 @@ function BranchCard({ group, totalFamily, privacyMode }: { group: GroupSummary; 
 
 // ── Consolidated tab ──────────────────────────────────────────────────────────
 
-function ConsolidatedTabContent({ consolidated, groups, privacyMode }: { consolidated: GroupSummary; groups: GroupSummary[]; privacyMode: boolean }) {
+function ConsolidatedTabContent({ consolidated, groups, privacyMode, valuationIncomplete = false }: { consolidated: GroupSummary; groups: GroupSummary[]; privacyMode: boolean; valuationIncomplete?: boolean }) {
   return (
     <div className="space-y-6">
       {/* Grand total header */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <StatCard label="Total Family Wealth" value={consolidated.totalCurrent} privacyMode={privacyMode} />
+        <StatCard label={valuationIncomplete ? "Known INR subtotal" : "Total Family Wealth"} value={consolidated.totalCurrent} privacyMode={privacyMode} />
         <div className="bg-muted/30 rounded-lg p-4">
           <p className="text-xs text-muted-foreground mb-2">Family Wealth Composition</p>
           <AssetBar assets={consolidated.assets} total={consolidated.totalCurrent} />
@@ -360,7 +363,7 @@ function ConsolidatedTabContent({ consolidated, groups, privacyMode }: { consoli
         <h3 className="text-sm font-semibold mb-3">Family Branch Breakdown</h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {groups.map((g) => (
-            <BranchCard key={g.id} group={g} totalFamily={consolidated.totalCurrent} privacyMode={privacyMode} />
+            <BranchCard key={g.id} group={g} totalFamily={consolidated.totalCurrent} privacyMode={privacyMode} valuationIncomplete={valuationIncomplete} />
           ))}
         </div>
       </div>
@@ -375,7 +378,7 @@ function ConsolidatedTabContent({ consolidated, groups, privacyMode }: { consoli
             <thead className="sticky top-0 z-20 bg-card">
               <tr className="border-b border-border bg-muted/30">
                 <th className="text-left px-5 py-2.5 font-medium text-muted-foreground">Branch</th>
-                <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Current Value</th>
+                 <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">{valuationIncomplete ? "Known INR subtotal" : "Current Value"}</th>
                 <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Portfolios</th>
                 <th className="text-right px-5 py-2.5 font-medium text-muted-foreground">% of Family</th>
               </tr>
@@ -402,7 +405,7 @@ function ConsolidatedTabContent({ consolidated, groups, privacyMode }: { consoli
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-border bg-muted/20 font-semibold">
-                <td className="px-5 py-2.5 flex items-center gap-1.5"><Crown className="size-3 text-amber-500" />Total</td>
+                 <td className="px-5 py-2.5 flex items-center gap-1.5"><Crown className="size-3 text-amber-500" />{valuationIncomplete ? "Known subtotal" : "Total"}</td>
                 <td className="text-right px-4 py-2.5">
                   <PrivateSpan className="font-mono" privacyMode={privacyMode}><AmountWithTooltip value={consolidated.totalCurrent} /></PrivateSpan>
                 </td>
@@ -427,12 +430,12 @@ function ConsolidatedTabContent({ consolidated, groups, privacyMode }: { consoli
 
 // ── Individual group tab ──────────────────────────────────────────────────────
 
-function GroupTabContent({ group, privacyMode }: { group: GroupSummary; privacyMode: boolean }) {
+function GroupTabContent({ group, privacyMode, valuationIncomplete = false }: { group: GroupSummary; privacyMode: boolean; valuationIncomplete?: boolean }) {
   return (
     <div className="space-y-6">
       {/* Current value (cost basis not available from snapshots) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <StatCard label="Current Value" value={group.totalCurrent} privacyMode={privacyMode} />
+        <StatCard label={valuationIncomplete ? "Known INR subtotal" : "Current Value"} value={group.totalCurrent} privacyMode={privacyMode} />
         <div className="bg-muted/30 rounded-lg p-4">
           <p className="text-xs text-muted-foreground mb-2">Asset Mix</p>
           {group.assets.length > 0 ? (
@@ -638,6 +641,7 @@ export default function FamilySummary() {
   const consolidated = data?.consolidated;
   const unassigned = data?.unassigned ?? [];
   const hasData = groups.length > 0 || consolidated;
+  const valuationIncomplete = data?.valuationComplete === false;
 
   // Tab list: Consolidated first, then individual groups sorted by displayOrder
   const tabs = [
@@ -661,6 +665,13 @@ export default function FamilySummary() {
 
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
         <PriceFreshnessNotice freshness={data?.priceFreshness} />
+        {valuationIncomplete && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-700 dark:text-amber-300" data-testid="family-valuation-incomplete">
+            <p className="font-semibold">Complete INR valuation unavailable</p>
+            <p className="mt-0.5 text-xs">Family totals and group breakdowns show known INR subtotals only{data?.knownValueInr == null ? "." : <>: <span className="font-mono font-semibold" data-private><AmountWithTooltip value={data.knownValueInr} /></span>.</>}</p>
+            {(data?.valuationWarnings || []).length > 0 && <ul className="mt-2 space-y-1 text-xs">{data!.valuationWarnings!.map((warning, index) => <li key={`${warning}-${index}`}>• {warning}</li>)}</ul>}
+          </div>
+        )}
         {data?.bankCashCurrencyWarning && (
           <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -737,13 +748,13 @@ export default function FamilySummary() {
 
             {consolidated && (
               <TabsContent value="consolidated" className="mt-0">
-                <ConsolidatedTabContent consolidated={consolidated} groups={groups} privacyMode={privacyMode} />
+                <ConsolidatedTabContent consolidated={consolidated} groups={groups} privacyMode={privacyMode} valuationIncomplete={valuationIncomplete} />
               </TabsContent>
             )}
 
             {groups.map((g) => (
               <TabsContent key={g.id} value={g.id} className="mt-0">
-                <GroupTabContent group={g} privacyMode={privacyMode} />
+                <GroupTabContent group={g} privacyMode={privacyMode} valuationIncomplete={valuationIncomplete} />
               </TabsContent>
             ))}
           </Tabs>

@@ -57,6 +57,9 @@ export interface PeriodTradeTxn {
   currency?: string | null;
   tradeDate: string;
   switchLinkState?: "NOT_APPLICABLE" | "UNLINKED" | "LINKED" | null;
+  entryMode?: "APPLIED" | "HISTORY_ONLY" | null;
+  /** Exact holding lineage, when the ledger row was linked to a position. */
+  appliedHoldingId?: string | null;
   /** Non-null on appended undo rows (inverse action, negated amount). */
   reversalOfTransactionId?: string | null;
 }
@@ -172,6 +175,7 @@ type BoundaryResult =
       values: Map<string, BoundaryHoldingValue>;
       names: Map<string, string>;
       currencies: Map<string, string>;
+      holdingIds: Map<string, Set<string>>;
       /** Entity+identity keys present in the statement that could not be valued. */
       failed: Map<string, string>;
     }
@@ -329,6 +333,7 @@ export async function buildPeriodPerformanceReport(
     const values = new Map<string, BoundaryHoldingValue>();
     const names = new Map<string, string>();
     const currencies = new Map<string, string>();
+    const holdingIds = new Map<string, Set<string>>();
     const failed = new Map<string, string>();
     for (const holding of holdings) {
       const identity = identityOf(holding);
@@ -336,6 +341,12 @@ export async function buildPeriodPerformanceReport(
       const bkey = boundaryKeyOf(holdingEntityId, identity);
       names.set(bkey, holding.companyName);
       currencies.set(bkey, currencyOf(portfolio, holding));
+      const holdingId = (holding as GainsHolding & { id?: string | null }).id;
+      if (holdingId) {
+        const ids = holdingIds.get(bkey) ?? new Set<string>();
+        ids.add(holdingId);
+        holdingIds.set(bkey, ids);
+      }
       const traded = tradedAfter.get(identity);
       if (traded && (traded.entityIds.has(null) || traded.entityIds.has(holdingEntityId))) {
         failed.set(bkey, `${holding.companyName}: traded after the ${snapshotDate} statement; value at ${boundary} is unknown`);
@@ -386,7 +397,7 @@ export async function buildPeriodPerformanceReport(
       }
     }
     for (const bkey of Array.from(failed.keys())) values.delete(bkey);
-    return { status: "ok", values, names, currencies, failed };
+    return { status: "ok", values, names, currencies, holdingIds, failed };
   };
 
   // Collect boundary values per identity per entity per account per asset
@@ -406,6 +417,7 @@ export async function buildPeriodPerformanceReport(
     startKnown: boolean; // start boundary had a usable statement for its portfolios
     endKnown: boolean;
     reasons: Set<string>;
+    holdingIds: Set<string>;
     /** Set by the entity re-tag guard; forces the row unavailable. */
     forcedUnavailable?: string;
   }
@@ -434,6 +446,7 @@ export async function buildPeriodPerformanceReport(
         start: null, end: null,
         startKnown: true, endKnown: true,
         reasons: new Set(),
+        holdingIds: new Set(),
       };
       identityStates.set(key, state);
     }
@@ -477,6 +490,7 @@ export async function buildPeriodPerformanceReport(
           portfolio.id,
           portfolio.name,
         );
+        for (const holdingId of Array.from(result.holdingIds.get(bkey) || [])) state.holdingIds.add(holdingId);
         if (which === "start") {
           state.start = {
             value: (state.start?.value || 0) + boundaryValue.value,
@@ -559,6 +573,7 @@ export async function buildPeriodPerformanceReport(
   for (const state of Array.from(identityStates.values())) indexState(state);
 
   const flowsByStateKey = new Map<string, PeriodCashFlow[]>();
+  const flowStateByTxn = new Map<PeriodTradeTxn, IdentityState>();
   for (const txn of scopedTxns) {
     const assetClass = TRADE_ASSET_CLASS[(txn.assetType || "").toLowerCase()] || null;
     if (!assetClass) continue;
@@ -626,6 +641,52 @@ export async function buildPeriodPerformanceReport(
     const stateKey = stateKeyOf(state.assetClass, state.currency, state.entityId, state.accountId, state.identity);
     if (!flowsByStateKey.has(stateKey)) flowsByStateKey.set(stateKey, []);
     flowsByStateKey.get(stateKey)!.push({ date: iso, amount });
+    flowStateByTxn.set(txn, state);
+  }
+
+  // Currency-integrity guard. A dated ledger flow cannot be combined directly
+  // with boundary values in another currency. Only exact, account-and-owner
+  // scoped security identity is considered here; name-only rows are
+  // deliberately excluded so two legitimate positions sharing a display name
+  // are not conflated. Reversed ledger pairs remain neutral under the existing
+  // flow semantics and therefore do not trigger this guard.
+  const reversedTxnIds = new Set(scopedTxns
+    .map((txn) => txn.reversalOfTransactionId)
+    .filter((id): id is string => !!id));
+  for (const txn of scopedTxns) {
+    const assetClass = TRADE_ASSET_CLASS[(txn.assetType || "").toLowerCase()] || null;
+    const iso = isoTradeDate(txn.tradeDate);
+    if (!assetClass || !iso || iso < startDate || iso > endDate) continue;
+    if (txn.amount == null || !Number.isFinite(txn.amount)) continue;
+    if (txn.reversalOfTransactionId || (!!txn.id && reversedTxnIds.has(txn.id))) continue;
+    const isSwitch = txn.action === "SWITCH_IN" || txn.action === "SWITCH_OUT";
+    if (isSwitch && txn.switchLinkState !== "LINKED") continue;
+    // The flow engine consumes every finite, non-zero monetary ledger row,
+    // including fund-style SUBSCRIPTION/REDEMPTION and income/fee labels.
+    // SPLIT is a quantity-only event and must not create a currency conflict.
+    if (txn.action === "SPLIT" || txn.amount === 0) continue;
+    const accountId = txn.portfolioId ?? null;
+    if (!accountId) continue;
+    const portfolioEntityId = portfolios.find((portfolio) => portfolio.id === accountId)?.entityId ?? null;
+    const txnEntityId = txn.entityId ?? portfolioEntityId;
+    const txnCurrency = (txn.currency || "INR").toUpperCase();
+    const txnIdentity = identityOf(txn);
+    const hasSecurityIdentity = txnIdentity.startsWith("isin:") || txnIdentity.startsWith("ticker:");
+    const matched = Array.from(identityStates.values()).filter((state) => {
+      if (state.assetClass !== assetClass || state.accountId !== accountId || state.entityId !== txnEntityId) return false;
+      if (txn.appliedHoldingId && state.holdingIds.has(txn.appliedHoldingId)) return true;
+      return hasSecurityIdentity && state.identity === txnIdentity;
+    });
+    const boundaryStates = matched.filter((state) =>
+      state.currency !== txnCurrency && (state.start != null || state.end != null));
+    if (boundaryStates.length === 0) continue;
+    const affected = new Set<IdentityState>(boundaryStates);
+    const flowState = flowStateByTxn.get(txn);
+    if (flowState) affected.add(flowState);
+    for (const state of affected) {
+      state.forcedUnavailable =
+        `${state.name}: ${txnCurrency} ledger cash flow does not match ${boundaryStates[0].currency} boundary valuation currency; no dated FX normalization is available`;
+    }
   }
 
   // Entity re-tag guard: when the same identity in the same account shows a
