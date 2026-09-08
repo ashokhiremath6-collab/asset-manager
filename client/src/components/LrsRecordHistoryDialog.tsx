@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { ActionsMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { lrsApi, type LrsHistoryRecord, type LrsHistoryAction, type LrsHistoryPayload } from "@/lib/lrs-api";
 import { useToast } from "@/hooks/use-toast";
+import { resolveInvestmentCurrency } from "@shared/investment-currency";
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void; holding?: any; onOpenSetup: () => void; onReopenCurrent: (holding: any) => void; transactionEntryMode?: boolean };
 type HistoryDraft = {
@@ -20,6 +21,9 @@ const empty: HistoryDraft = { action: "BUY", tradeDate: "", quantity: "", price:
 
 export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetup, onReopenCurrent, transactionEntryMode = false }: Props) {
   const qc = useQueryClient(); const { toast } = useToast();
+  const nativeCurrency = resolveInvestmentCurrency(holding) || "";
+  const saving = useRef(false);
+  const saveRequest = useRef<{ signature: string; id: string } | null>(null);
   const [draft, setDraft] = useState<HistoryDraft>(empty); const [editing, setEditing] = useState<LrsHistoryRecord | null>(null);
   const [removing, setRemoving] = useState<LrsHistoryRecord | null>(null);
   const [conflict, setConflict] = useState<{ kind: "edit" | "delete"; recordId: string } | null>(null);
@@ -28,19 +32,23 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
   const summaryOnly = !!holding?.rawRowJson?.summaryOnly;
   const hasCurrentSuccessor = !!query.data?.currentHoldingId && query.data.currentHoldingId !== holding?.id;
   const ready = query.isSuccess && !!holding?.advisorId && !!holding?.investmentType && !summaryOnly && query.data?.isWritable !== false;
-  useEffect(() => { if (open) { setDraft({ ...empty, currency: holding?.currency || "USD" }); setEditing(null); setConflict(null); } }, [open, holding?.id]);
+  useEffect(() => { if (open) { setDraft({ ...empty, currency: nativeCurrency }); setEditing(null); setConflict(null); saveRequest.current = null; } }, [open, holding?.id, nativeCurrency]);
   const mutation = useMutation({
     mutationFn: () => {
       const common = { tradeDate: draft.tradeDate, currency: draft.currency.trim(), notes: draft.notes.trim() || null };
       const payload: LrsHistoryPayload = draft.action === "DIVIDEND"
         ? { ...common, action: "DIVIDEND", grossAmount: Number(draft.grossAmount), taxWithheld: Number(draft.taxWithheld || 0) }
         : { ...common, action: draft.action, quantity: Number(draft.quantity), price: Number(draft.price), fees: Number(draft.fees || 0) };
-      return editing ? lrsApi.updateHistory(holding.id, editing.id, { ...payload, version: editing.version }) : lrsApi.addHistory(holding.id, payload);
+      if (editing) return lrsApi.updateHistory(holding.id, editing.id, { ...payload, version: editing.version });
+      const signature = JSON.stringify([holding.id, payload]);
+      if (saveRequest.current?.signature !== signature) saveRequest.current = { signature, id: crypto.randomUUID() };
+      return lrsApi.addHistory(holding.id, payload, saveRequest.current.id);
     },
     onSuccess: () => {
       invalidateHistory();
       setEditing(null);
-      setDraft({ ...empty, currency: holding?.currency || "USD" });
+      setDraft({ ...empty, currency: nativeCurrency });
+      saveRequest.current = null;
       toast({ title: transactionEntryMode ? "Transaction recorded" : "History recorded", description: "XIRR will use the updated history. Current units and values were not changed." });
       if (transactionEntryMode) onOpenChange(false);
     },
@@ -60,6 +68,7 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
         variant: "destructive",
       });
     },
+    onSettled: () => { saving.current = false; },
   });
   const remove = useMutation({
     mutationFn: (record: LrsHistoryRecord) => lrsApi.deleteHistory(holding.id, record.id, record.version),
@@ -140,7 +149,7 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
       </>}
       <div className="sm:col-span-3"><Field id="lrs-history-notes" label="Notes"><Textarea data-testid="lrs-history-notes" id="lrs-history-notes" value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} disabled={!ready} /></Field></div>
     </div>
-    <DialogFooter>{!transactionEntryMode && <Button data-testid="lrs-history-add" variant="outline" disabled={!ready} onClick={() => { setEditing(null); setDraft({ ...empty, currency: holding?.currency || "USD" }); }}>Add new</Button>}<Button data-testid="lrs-history-save" disabled={!valid || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? "Saving…" : editing ? "Save correction" : transactionEntryMode ? "Record transaction" : "Record history"}</Button></DialogFooter>
+    <DialogFooter>{!transactionEntryMode && <Button data-testid="lrs-history-add" variant="outline" disabled={!ready || mutation.isPending} onClick={() => { setEditing(null); setDraft({ ...empty, currency: nativeCurrency }); saveRequest.current = null; }}>Add new</Button>}<Button data-testid="lrs-history-save" disabled={!valid || mutation.isPending} onClick={() => { if (!valid || saving.current) return; saving.current = true; mutation.mutate(); }}>{mutation.isPending ? "Saving…" : editing ? "Save correction" : transactionEntryMode ? "Record transaction" : "Record history"}</Button></DialogFooter>
   </DialogContent></Dialog><ConfirmDialog open={!!removing} onOpenChange={o => !o && setRemoving(null)} title="Delete history record?" description="This removes the record from active history and recalculates XIRR. Current units, investment values, and bank balances remain unchanged." confirmLabel="Delete record" onConfirm={() => removing && remove.mutate(removing)} /></>;
 }
 function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) { return <div><Label htmlFor={id} className="mb-1 block">{label}</Label>{children}</div>; }

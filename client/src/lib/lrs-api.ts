@@ -16,8 +16,8 @@ export const lrsApi = {
     lrsJson(id ? "PATCH" : "POST", id ? `/api/lrs/entries/${id}` : "/api/lrs/entries", body),
   deleteEntry: (id: string) => lrsJson("DELETE", `/api/lrs/entries/${id}`),
   history: (holdingId: string) => lrsJson<LrsHistoryResponse>("GET", `/api/lrs/entries/${encodeURIComponent(holdingId)}/history`),
-  addHistory: async (holdingId: string, body: LrsHistoryPayload) =>
-    (await lrsJson<{ transaction: LrsHistoryRecord; message?: string }>("POST", `/api/lrs/entries/${encodeURIComponent(holdingId)}/history`, body)).transaction,
+  addHistory: async (holdingId: string, body: LrsHistoryPayload, requestId?: string) =>
+    (await lrsJson<{ transaction: LrsHistoryRecord; message?: string }>("POST", `/api/lrs/entries/${encodeURIComponent(holdingId)}/history`, { ...body, ...(requestId ? { requestId } : {}) })).transaction,
   updateHistory: (holdingId: string, recordId: string, body: LrsHistoryPayload & { version: number }) =>
     lrsJson<{ transaction: LrsHistoryRecord; message?: string }>("PATCH", `/api/lrs/entries/${encodeURIComponent(holdingId)}/history/${encodeURIComponent(recordId)}`, body).then(result => result.transaction),
   deleteHistory: (holdingId: string, recordId: string, version: number) =>

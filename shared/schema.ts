@@ -369,7 +369,8 @@ export const lrsRecordHistoryEvents = pgTable("lrs_record_history_events", {
   check("lrs_record_history_source_check", sql`${t.source} in ('manual', 'imported')`),
   check("lrs_record_history_action_check", sql`${t.action} in ('BUY', 'SELL', 'DIVIDEND')`),
   check("lrs_record_history_version_check", sql`${t.version} > 0`),
-  check("lrs_record_history_quantity_check", sql`${t.action} = 'DIVIDEND' OR ${t.quantity} > 0`),
+  // Deletion markers preserve imported evidence, including legacy zero units.
+  check("lrs_record_history_quantity_check", sql`${t.isDeleted} OR ${t.action} = 'DIVIDEND' OR ${t.quantity} > 0`),
   check("lrs_record_history_price_check", sql`${t.action} = 'DIVIDEND' OR ${t.price} >= 0`),
   check("lrs_record_history_fees_check", sql`${t.fees} >= 0`),
   check("lrs_record_history_sell_fees_check",

@@ -26,3 +26,11 @@ LRS purchase, sale, and dividend history feeds calculated XIRR but must not chan
 **Why:** on 2026-09-08 the user clarified that the history must be used for XIRR, overriding the earlier exclusion from performance. Existing balance figures must still remain unchanged, and misread information must be manually correctable.
 
 **How to apply:** keep history corrections separate from the valuation-changing trade writer. Use effective dated revisions exactly once for XIRR, preserve original imported evidence, and flag incomplete history rather than infer cash flows from invested values. Require investment type and a previously created advisor before entry.
+
+One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
+
+**Why:** the user reported one entry appearing three times. Request replay protection must distinguish transport retries from separate intended trades.
+
+Deletion markers must retain legacy evidence without being validated as new, active trades.
+
+**Why:** an imported zero-unit row was visible but could not be removed because active-trade quantity validation also rejected its deletion marker. Never invent a positive quantity just to satisfy that validation.

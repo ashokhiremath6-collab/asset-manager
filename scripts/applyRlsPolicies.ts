@@ -133,7 +133,7 @@ async function apply() {
         ALTER COLUMN net_amount TYPE double precision USING net_amount::double precision;
       ALTER TABLE lrs_record_history_events
         ADD CONSTRAINT lrs_record_history_action_check CHECK (action IN ('BUY', 'SELL', 'DIVIDEND')),
-        ADD CONSTRAINT lrs_record_history_quantity_check CHECK (action = 'DIVIDEND' OR quantity > 0),
+        ADD CONSTRAINT lrs_record_history_quantity_check CHECK (is_deleted OR action = 'DIVIDEND' OR quantity > 0),
         ADD CONSTRAINT lrs_record_history_price_check CHECK (action = 'DIVIDEND' OR price >= 0),
         ADD CONSTRAINT lrs_record_history_dividend_fields_check CHECK (
           (action = 'DIVIDEND' AND quantity IS NULL AND price IS NULL AND fees = 0

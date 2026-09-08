@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { createServer, type Server } from "node:http";
 import express from "express";
@@ -897,4 +898,45 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
     familyForeign.reduce((total: number, row: any) => total + row.currentValue, 0),
     dashboardForeign.reduce((total: number, row: any) => total + row.valueInr, 0),
   );
+});
+
+test("one LRS save is replay-safe and a zero-unit imported record can be deleted", async () => {
+  const advisor = await request("/api/lrs/advisors", { method: "POST", body: { name: `${TAG}-replay-advisor` } });
+  const created = await request("/api/lrs/entries", {
+    method: "POST",
+    body: entryBody("ORDINARY SHARES", ownerA, `${TAG}-replay-position`, 1000, advisor.body.id),
+  });
+  assert.equal(created.status, 201);
+  const id = created.body.id;
+  const [holdingBefore] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, id));
+  const [snapshot] = await db.select().from(snapshots).where(eq(snapshots.id, holdingBefore.snapshotId));
+  const body = { requestId: randomUUID(), action: "BUY", tradeDate: "2024-01-02",
+    quantity: 1.25, price: 116.6, fees: 0.01, currency: "USD" };
+  const saves = await Promise.all(Array.from({ length: 3 }, () => request(
+    `/api/lrs/entries/${id}/history`, { method: "POST", body },
+  )));
+  assert.deepEqual(saves.map(save => save.status), [201, 201, 201]);
+  assert.equal(new Set(saves.map(save => save.body.transaction.id)).size, 1);
+  const history = await request(`/api/lrs/entries/${id}/history`);
+  assert.equal(history.body.transactions.length, 1);
+  const changedRetry = await request(`/api/lrs/entries/${id}/history`, {
+    method: "POST", body: { ...body, quantity: 2 },
+  });
+  assert.equal(changedRetry.status, 409);
+  const [zeroTrade] = await db.insert(tradeTransactions).values({
+    tenantId: tenantA, portfolioId: snapshot.portfolioId, portfolioType: "FOREIGN_STOCKS",
+    action: "SELL", name: holdingBefore.companyName, quantity: 0, price: 0, fees: 0,
+    currency: "USD", tradeDate: "2024-02-01", appliedHoldingId: id,
+    entryMode: "HISTORY_ONLY", sourceReference: TAG,
+  }).returning();
+  const deleted = await request(`/api/lrs/entries/${id}/history/${zeroTrade.id}`, {
+    method: "DELETE", body: { version: 1 },
+  });
+  assert.equal(deleted.status, 204, JSON.stringify(deleted.body));
+  const afterDelete = await request(`/api/lrs/entries/${id}/history`);
+  assert.equal(afterDelete.body.transactions.some((row: any) => row.id === zeroTrade.id), false);
+  const [retained] = await db.select().from(tradeTransactions).where(eq(tradeTransactions.id, zeroTrade.id));
+  assert.equal(retained.quantity, 0);
+  const [holdingAfter] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, id));
+  assert.deepEqual(holdingAfter, holdingBefore);
 });

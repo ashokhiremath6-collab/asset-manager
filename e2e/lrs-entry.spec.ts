@@ -376,6 +376,37 @@ test("dividend history derives net cash for XIRR without changing holding balanc
   await expect(page.getByTestId("lrs-native-totals")).toContainText("USD");
 });
 
+test("LRS history prevents repeated clicks and reuses the same save ID on retry", async ({ page }) => {
+  const state = await setup(page);
+  state.entries[0] = { ...state.entries[0], currency: "INR", rawRowJson: { ...state.entries[0].rawRowJson, nativeCurrency: "USD" } } as any;
+  await page.reload();
+  const requestIds: string[] = [];
+  await page.route("**/api/lrs/entries/manual-a/history", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    requestIds.push(route.request().postDataJSON().requestId);
+    if (requestIds.length === 1) return route.fulfill({ status: 503, ...json({ message: "Temporary save response failure" }) });
+    return route.fallback();
+  });
+  await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
+  await expect(page.getByTestId("lrs-history-currency")).toHaveValue("USD");
+  await page.getByTestId("lrs-history-date").fill("2026-07-01");
+  await page.getByTestId("lrs-history-quantity").fill("4");
+  await page.getByTestId("lrs-history-price").fill("100");
+  await page.getByTestId("lrs-history-save").evaluate((button: HTMLButtonElement) => {
+    button.click(); button.click(); button.click();
+  });
+  await expect(page.getByText("Temporary save response failure", { exact: false }).first()).toBeVisible();
+  expect(requestIds).toHaveLength(1);
+  await page.getByTestId("lrs-history-save").click();
+  await expect.poll(() => state.historyWrites.length).toBe(1);
+  expect(requestIds).toHaveLength(2);
+  expect(requestIds[0]).toMatch(/^[a-f0-9-]{36}$/);
+  expect(requestIds[1]).toBe(requestIds[0]);
+  expect(state.historyWrites[0].body.currency).toBe("USD");
+  expect(state.writes).toHaveLength(0);
+});
+
 test("history records can be corrected and deleted without changing investment values", async ({ page }) => {
   const state = await setup(page);
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();

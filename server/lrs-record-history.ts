@@ -364,7 +364,11 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
   app.post("/api/lrs/entries/:holdingId/history", async (req, res) => {
     const tenantId = await deps.resolveTenantId(req, res); if (!tenantId) return;
     if (!await deps.checkRole(req, res, tenantId, "analyst")) return;
-    const parsed = lrsHistoryInputSchema.safeParse(req.body);
+    const { requestId, ...body } = req.body ?? {};
+    if (requestId !== undefined && !z.string().uuid().safeParse(requestId).success) {
+      return res.status(400).json({ message: "Invalid history request ID" });
+    }
+    const parsed = lrsHistoryInputSchema.safeParse(body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid record-only history transaction", issues: parsed.error.issues });
     try {
       const created = await deps.withTenant(deps.userId(req), tenantId, async (tx) => {
@@ -373,7 +377,7 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`lrs-record-history:${tenantId}:${lineage.ids.sort()[0]}`}))`);
         await assertWritableSetup(tx, lineage);
         const input = parsed.data;
-        const [row] = await tx.insert(lrsRecordHistoryEvents).values({
+        const values = {
           tenantId, holdingId: lineage.target.holding.id, source: "manual", version: 1,
           action: input.action, tradeDate: input.tradeDate,
           quantity: input.action === "DIVIDEND" ? null : input.quantity,
@@ -385,12 +389,39 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
           }),
           currency: input.currency.toUpperCase(), notes: input.notes ?? null,
           createdByUserId: deps.userId(req),
+        };
+        // Repeated delivery of one save must not append another cash flow.
+        // Existing per-holding lock serializes simultaneous requests.
+        if (requestId) {
+          const [existing] = await tx.select().from(lrsRecordHistoryEvents).where(and(
+            eq(lrsRecordHistoryEvents.tenantId, tenantId),
+            eq(lrsRecordHistoryEvents.recordId, requestId),
+          )).orderBy(sql`${lrsRecordHistoryEvents.version} desc`).limit(1);
+          if (existing) {
+            const realFields = new Set(["quantity", "price", "fees", "amount"]);
+            const same = ["holdingId", "action", "tradeDate", "quantity", "price", "fees", "amount",
+              "grossAmount", "taxWithheld", "netAmount", "currency", "notes"].every(key => {
+                const value = (values as any)[key];
+                const stored = (existing as any)[key];
+                // PostgreSQL may return a REAL as its shortest decimal text.
+                return value != null && stored != null && realFields.has(key)
+                  ? Math.fround(stored) === Math.fround(value)
+                  : stored === value;
+              });
+            if (!same || existing.version !== 1 || existing.isDeleted || existing.source !== "manual") {
+              throw Object.assign(new Error("This save was already used for a different or revised record"), { status: 409 });
+            }
+            return existing;
+          }
+        }
+        const [row] = await tx.insert(lrsRecordHistoryEvents).values({
+          ...values, recordId: requestId,
         }).returning();
         return row;
       });
       res.status(201).json({ transaction: displayEvent(created), message: "Recorded for history only; holding units and values were not changed" });
     } catch (error: any) {
-      res.status(error?.status || 500).json({ message: error?.message || "Failed to add record-only history" });
+      res.status(error?.status || (error?.code === "23505" ? 409 : 500)).json({ message: error?.message || "Failed to add record-only history" });
     }
   });
 
