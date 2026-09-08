@@ -14,7 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Globe, ArrowRight, TrendingUp, Upload, FileSpreadsheet, CheckCircle, Users, LayoutGrid, List } from "lucide-react";
+import { Plus, Globe, ArrowRight, ArrowLeftRight, TrendingUp, Upload, FileSpreadsheet, CheckCircle, Users, LayoutGrid, List } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
@@ -89,13 +89,16 @@ export default function ForeignStocks() {
   // "all" | "group:<id>" | "entity:<id>". Defaults to viewing the whole.
   const [localScope, setLocalScope] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"list" | "cards">("list");
-  const [entryDialog, setEntryDialog] = useState<{ open: boolean; entry?: any }>({ open: false });
+  const [entryDialog, setEntryDialog] = useState<{ open: boolean; entry?: any; afterSave?: "transaction" }>({ open: false });
   const [advisorDialog, setAdvisorDialog] = useState(false);
   const [advisorDraft, setAdvisorDraft] = useState("");
   const [advisorToDelete, setAdvisorToDelete] = useState<any>(null);
   const [advisorFilter, setAdvisorFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [historyHolding, setHistoryHolding] = useState<any>(null);
+  const [historyTransactionEntry, setHistoryTransactionEntry] = useState(false);
+  const [transactionPickerOpen, setTransactionPickerOpen] = useState(false);
+  const [transactionHoldingId, setTransactionHoldingId] = useState("");
   const [setupDrafts, setSetupDrafts] = useState<Record<string, { advisorId: string; investmentType: string }>>({});
 
   const { data: fg } = useQuery<{ groups: any[]; members: any[] }>({
@@ -420,8 +423,11 @@ export default function ForeignStocks() {
            <Button variant="ghost" onClick={() => setAdvisorDialog(true)} data-testid="button-manage-lrs-advisors">
               1. Advisors
             </Button>
-           <Button onClick={() => setEntryDialog({ open: true })} data-testid="button-add-lrs-entry">
-              <Plus className="size-4 mr-2" /> 2. Add investment
+            <Button onClick={() => {
+              setTransactionHoldingId("");
+              setTransactionPickerOpen(true);
+            }} data-testid="button-add-lrs-entry">
+               <ArrowLeftRight className="size-4 mr-2" /> Record new transaction
            </Button>
            <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
@@ -518,13 +524,42 @@ export default function ForeignStocks() {
         </Dialog>
         </div>
       </div>
+      <Dialog open={transactionPickerOpen} onOpenChange={setTransactionPickerOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader><DialogTitle>Record new transaction</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">Choose the investment for this purchase or sale. This records history for XIRR only and does not change current units, investment values, or bank balances.</p>
+          {scopedHoldings.length > 0 ? <div className="space-y-2">
+            <Label htmlFor="lrs-transaction-holding">Investment</Label>
+            <Select value={transactionHoldingId} onValueChange={setTransactionHoldingId}>
+              <SelectTrigger id="lrs-transaction-holding" data-testid="lrs-transaction-holding"><SelectValue placeholder="Select an investment" /></SelectTrigger>
+              <SelectContent>{scopedHoldings.map((holding: any) => <SelectItem key={holding.id} value={holding.id}>{holding.name || holding.companyName} — {holding.entityName || "Unknown owner"} — {holding.currency || "INR"}</SelectItem>)}</SelectContent>
+            </Select>
+          </div> : <p className="rounded-md border bg-muted/40 p-3 text-sm">No investment is set up yet. Set one up before recording its first purchase.</p>}
+          <DialogFooter className="gap-2 sm:justify-between">
+            <Button variant="outline" data-testid="lrs-transaction-new-investment" onClick={() => {
+              setTransactionPickerOpen(false);
+              setEntryDialog({ open: true, afterSave: "transaction" });
+            }}>Set up new investment</Button>
+            <Button data-testid="lrs-transaction-continue" disabled={!transactionHoldingId} onClick={() => {
+              const holding = scopedHoldings.find((item: any) => item.id === transactionHoldingId);
+              if (!holding) return;
+              setTransactionPickerOpen(false);
+              setHistoryTransactionEntry(true);
+              setHistoryHolding(holding);
+            }}>Continue</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <LrsEntryDialog open={entryDialog.open} entry={entryDialog.entry} entities={entities || []} onOpenManageAdvisors={() => setAdvisorDialog(true)} onSaved={async (id) => {
         const response = await fetch("/api/portfolios/lrs-holdings", { credentials: "include" });
         const current = response.ok ? await response.json() : lrsHoldings || [];
         const holding = current.find((item: any) => item.id === id) || (entryDialog.entry?.id === id ? entryDialog.entry : null);
-        if (holding) setHistoryHolding(holding);
+        if (holding) {
+          setHistoryTransactionEntry(entryDialog.afterSave === "transaction");
+          setHistoryHolding(holding);
+        }
       }} onOpenChange={(open) => setEntryDialog(open ? entryDialog : { open: false })} />
-      <LrsRecordHistoryDialog open={!!historyHolding} holding={historyHolding} onOpenChange={(open) => !open && setHistoryHolding(null)} onReopenCurrent={(holding) => setHistoryHolding(holding)} onOpenSetup={() => { setHistoryHolding(null); setEntryDialog({ open: true, entry: historyHolding }); }} />
+      <LrsRecordHistoryDialog open={!!historyHolding} holding={historyHolding} transactionEntryMode={historyTransactionEntry} onOpenChange={(open) => { if (!open) { setHistoryHolding(null); setHistoryTransactionEntry(false); } }} onReopenCurrent={(holding) => setHistoryHolding(holding)} onOpenSetup={() => { const entry = historyHolding; setHistoryHolding(null); setEntryDialog({ open: true, entry, afterSave: historyTransactionEntry ? "transaction" : undefined }); }} />
       <Dialog open={advisorDialog} onOpenChange={setAdvisorDialog}>
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>Manage advisors</DialogTitle></DialogHeader>

@@ -85,7 +85,14 @@ async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
       state.entries = state.entries.filter(e => e.id !== id);
       await route.fulfill({ status: 204 });
     } else {
-      if (id) state.entries = state.entries.map(e => e.id === id ? { ...e, ...route.request().postDataJSON() } : e);
+      const body = route.request().postDataJSON();
+      if (id) state.entries = state.entries.map(e => e.id === id ? { ...e, ...body } : e);
+      else state.entries.push({
+        ...body, id: "new-entry", companyName: body.name, isManualEntry: true,
+        entityName: body.entityId === "owner-a" ? "Owner Alpha" : null,
+        advisorName: state.advisors.find(advisor => advisor.id === body.advisorId)?.name,
+        rawRowJson: { Source: "Manual" },
+      });
       await route.fulfill(json({ id: id || "new-entry" }));
     }
   });
@@ -122,6 +129,7 @@ test("create advisors first, then choose an advisor and fixed investment type", 
   await expect.poll(() => state.advisors.length).toBe(3);
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
   await page.getByTestId("button-add-lrs-entry").click();
+  await page.getByTestId("lrs-transaction-new-investment").click();
   await page.getByTestId("lrs-entry-type").click();
   for (const type of types) await expect(page.getByRole("option", { name: type, exact: true })).toHaveCount(1);
   await page.getByRole("option", { name: "BANK CASH", exact: true }).click();
@@ -194,11 +202,59 @@ test("advisor filters preserve currency-specific totals and dialog works in a sm
   await expect(page.getByTestId("lrs-native-totals")).not.toContainText("USD");
   await page.setViewportSize({ width: 390, height: 680 });
   await page.getByTestId("button-add-lrs-entry").click();
+  await page.getByTestId("lrs-transaction-new-investment").click();
   await page.getByTestId("lrs-entry-save").scrollIntoViewIfNeeded();
   await expect(page.getByTestId("lrs-entry-save")).toBeVisible();
   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("header records purchases and sales against a selected holding without changing balances", async ({ page }) => {
+  const state = await setup(page);
+  const opening = { currentValue: manual.currentValue, purchaseValue: manual.purchaseValue };
+
+  await page.getByTestId("button-add-lrs-entry").click();
+  await expect(page.getByRole("heading", { name: "Record new transaction", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog")).toContainText("history for XIRR only");
+  await page.getByTestId("lrs-transaction-holding").click();
+  await page.getByRole("option", { name: "Manual bond — Owner Alpha — USD", exact: true }).click();
+  await page.getByTestId("lrs-transaction-continue").click();
+
+  await expect(page.getByRole("heading", { name: "Record new transaction — Manual bond", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog")).toContainText("does not change current units, investment values, or bank balances");
+  await expect(page.getByRole("dialog").getByRole("table")).toHaveCount(0);
+  await expect(page.getByRole("option", { name: "Dividend", exact: true })).toHaveCount(0);
+  await page.getByTestId("lrs-history-date").fill("2026-07-01");
+  await page.getByTestId("lrs-history-quantity").fill("4");
+  await page.getByTestId("lrs-history-price").fill("101.5");
+  await page.getByTestId("lrs-history-fees").fill("2");
+  await page.getByTestId("lrs-history-notes").fill("Additional purchase");
+  await page.getByRole("button", { name: "Record transaction", exact: true }).click();
+  await expect.poll(() => state.historyWrites.length).toBe(1);
+  expect(state.historyWrites[0]).toMatchObject({
+    method: "POST",
+    body: { action: "BUY", tradeDate: "2026-07-01", quantity: 4, price: 101.5, fees: 2, currency: "USD", notes: "Additional purchase" },
+  });
+
+  await page.getByTestId("button-add-lrs-entry").click();
+  await page.getByTestId("lrs-transaction-holding").click();
+  await page.getByRole("option", { name: "Manual bond — Owner Alpha — USD", exact: true }).click();
+  await page.getByTestId("lrs-transaction-continue").click();
+  await page.getByTestId("lrs-history-action").click();
+  await page.getByRole("option", { name: "Sale", exact: true }).click();
+  await page.getByTestId("lrs-history-date").fill("2026-07-02");
+  await page.getByTestId("lrs-history-quantity").fill("1.5");
+  await page.getByTestId("lrs-history-price").fill("120");
+  await page.getByTestId("lrs-history-fees").fill("3");
+  await page.getByRole("button", { name: "Record transaction", exact: true }).click();
+  await expect.poll(() => state.historyWrites.length).toBe(2);
+  expect(state.historyWrites[1]).toMatchObject({
+    method: "POST",
+    body: { action: "SELL", tradeDate: "2026-07-02", quantity: 1.5, price: 120, fees: 3, currency: "USD" },
+  });
+  expect(state.entries.find(entry => entry.id === "manual-a")).toMatchObject(opening);
+  expect(state.writes).toHaveLength(0);
 });
 
 test("investment setup uses fixed types and pre-created advisors before record-only history", async ({ page }) => {
