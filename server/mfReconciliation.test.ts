@@ -50,6 +50,7 @@ import {
 import {
   assertItemDestinationFromLookup,
   buildReconciliationTally,
+  buildReconciliationBlockers,
   cacheCasSession,
   computeFileHash,
   getCasSession,
@@ -266,6 +267,45 @@ test("run allocation tallies every confirmed source row into equity or debt once
   assert.equal(tally.equityValue, 6000);
   assert.equal(tally.debtValue, 4000);
   assert.equal(tally.readyToConfirm, true);
+});
+
+test("run blocker projection is run-specific and exposes non-actionable blockers honestly", () => {
+  const lookup: AmfiReconciliationLookup = {
+    status: "EXACT_ISIN", source: "AMFI", recommended: {
+      schemeCode: "1", schemeName: "Equity", navName: "Equity", isin: "INF000A01001",
+      isinVariant: "GROWTH", category: "Equity Scheme", destination: "MUTUAL_FUND",
+      confidence: "EXACT", reasons: ["exact_isin"],
+    }, candidates: [], requiresConfirmation: false, message: "Exact",
+  };
+  const missingFolio: any = {
+    id: "run-a-row", runId: "run-a", sourceIndex: 0, sourceSchemeName: "HSBC",
+    sourceIsin: "INF000A01001", sourceFolio: null, sourceKind: "SOA",
+    assignedEntityId: "entity-1", matchStatus: "MATCHED", resolution: "PENDING", sourceRawJson: {},
+  };
+  const ignored: any = { ...missingFolio, id: "run-b-row", runId: "run-b", sourceFolio: "F-2", resolution: "IGNORED" };
+  const blockers: any[] = buildReconciliationBlockers(
+    [missingFolio, ignored],
+    new Map([[missingFolio.id, lookup], [ignored.id, lookup]]),
+  );
+  assert.deepEqual(blockers.map(blocker => blocker.runId), ["run-a", "run-b"]);
+  assert.ok(blockers[0].requiredInputs.includes("folio"));
+  assert.equal(blockers[0].actionable, true);
+  assert.ok(blockers[1].requiredInputs.includes("ignored"));
+  assert.equal(blockers[1].actionable, false);
+  assert.equal(
+    (buildReconciliationTally([missingFolio], new Map([[missingFolio.id, lookup]])) as any).readyToConfirm,
+    false,
+  );
+  const readyOtherRun = {
+    ...missingFolio,
+    id: "run-c-row",
+    runId: "run-c",
+    sourceFolio: "F-3",
+  };
+  assert.equal(
+    (buildReconciliationTally([readyOtherRun], new Map([[readyOtherRun.id, lookup]])) as any).readyToConfirm,
+    true,
+  );
 });
 
 test("all reconciliation mutations share one run lock and final writes reload AMFI evidence", () => {

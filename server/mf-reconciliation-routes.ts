@@ -648,6 +648,41 @@ export function buildReconciliationTally(
   return tally;
 }
 
+/**
+ * Compact, tenant-scoped explanation of why a run-wide apply remains locked.
+ * Keep this derived from the same inputs as the tally so the UI cannot claim a
+ * row is ready while the write preflight rejects the run.
+ */
+export function buildReconciliationBlockers(
+  items: MfReconciliationItem[],
+  lookups: Map<string, AmfiReconciliationLookup>,
+): Array<Record<string, unknown>> {
+  return items.flatMap(item => {
+    const lookup = lookups.get(item.id);
+    const requiredInputs = lookup
+      ? requiredReconciliationInputs(item, lookup)
+      : ["public_match_confirmation"];
+    const reasons = [...requiredInputs];
+    if (lookup?.status === "UNAVAILABLE") reasons.push("amfi_catalog_unavailable");
+    if (item.resolution === "IGNORED") reasons.push("ignored");
+    if (!reasons.length) return [];
+    return [{
+      id: item.id,
+      runId: item.runId,
+      sourceIndex: item.sourceIndex,
+      sourceSchemeName: item.sourceSchemeName,
+      sourceFolio: item.sourceFolio,
+      sourceIsin: item.sourceIsin,
+      assignedEntityId: item.assignedEntityId,
+      matchStatus: item.matchStatus,
+      resolution: item.resolution,
+      sourceKind: item.sourceKind,
+      requiredInputs: Array.from(new Set(reasons)),
+      actionable: item.resolution !== "IGNORED" && item.sourceKind !== "DEMAT" && lookup?.status !== "UNAVAILABLE",
+    }];
+  });
+}
+
 async function loadAmfiLookupsForItems(
   items: MfReconciliationItem[],
 ): Promise<Map<string, AmfiReconciliationLookup>> {
@@ -1245,6 +1280,7 @@ export function registerMfReconciliationRoutes(
             total, matched, different, missing, conflict, duplicate, srcDuplicate, unmatched,
             applied, ignored, pending, openExceptions, entityCount: entityIds.size,
             tally: buildReconciliationTally(runItems, publicLookups),
+            blockers: buildReconciliationBlockers(runItems, publicLookups),
           },
         };
       });

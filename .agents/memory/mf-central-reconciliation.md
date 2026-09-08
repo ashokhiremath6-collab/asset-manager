@@ -63,6 +63,12 @@ Before any holding write, the complete source statement must partition exactly o
 
 **How to apply:** Keep the run-level allocation gate and target-destination check inside the same locked transaction as the holding mutation. Per-position portfolio and identity locks still protect the actual current-state update.
 
+Source-preparation actions must remain available before the run-wide apply gate passes. An exact AMFI match or a matched holding does not prove that all source prerequisites are complete.
+
+**Why:** Gating identification/folio/destination saves behind the final run check creates a circular workflow: users cannot finish the very checks needed to enable Link & update.
+
+**How to apply:** Separate saving source details from holding writes, show the specific blocking rows, and refresh authoritative checks after preparation. Unsaved source edits must block every holding-write action, not only Link & update.
+
 The original MF Central PDF is immutable evidence and must commit atomically with its reconciliation run and source rows. Historical runs that predate retention may be repaired only by re-uploading the identical hashed source into the existing run.
 
 **Why:** Parsed rows, filenames, and hashes prove what was extracted but cannot reproduce or independently audit the source document.
