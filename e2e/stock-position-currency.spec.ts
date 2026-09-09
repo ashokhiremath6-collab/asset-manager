@@ -125,6 +125,19 @@ test("requires explicit review when an active legacy row has another currency", 
   expect(state.confirmation().transactions[0].sourceId).toBeUndefined();
 });
 
+test("reviewing reconciled legacy currency rows enables confirmation without another edit", async ({ page }) => {
+  const state = await setup(page, { tradeCurrency: "INR" });
+  await expect(page.getByText("Net history: 331 units · Current position: 331 units · Reconciled")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm full history" })).toBeDisabled();
+  await page.getByTestId("stock-currency-review-checkbox").click();
+  await expect(page.getByRole("button", { name: "Confirm full history" })).toBeEnabled();
+  await page.getByRole("button", { name: "Confirm full history" }).click();
+  await expect.poll(state.confirmation).toMatchObject({
+    inputCurrency: "USD",
+    confirmCurrencyChange: true,
+  });
+});
+
 test("keeps direct INR positions unchanged and performs no FX lookup", async ({ page }) => {
   const state = await setup(page, {
     investmentCurrency: "INR",
