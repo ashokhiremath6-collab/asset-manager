@@ -114,6 +114,30 @@ test("imported ledger aggregation omits terminal value for a fully exited positi
   assert.ok(Math.abs(result.value! - 20) < 0.01);
 });
 
+test("a fully exited ledger ignores an obsolete nonzero terminal quantity", async () => {
+  const result = await calculateLrsAggregateXirr([{
+    ...active,
+    transactions: [],
+    ledgerCashFlows: [
+      { date: "2023-01-01", amount: -100, currency: "USD" },
+      { date: "2024-01-01", amount: 125, currency: "USD" },
+    ],
+    ledgerProjectedQuantity: 0,
+    ledgerPurchasedQuantity: 5,
+    ledgerSoldQuantity: 5,
+    terminal: {
+      quantity: 610, valuationQuantity: 610, currentValue: 999,
+      valuationDate: "2025-01-01", currency: "USD",
+    },
+  }], async (currency, date) => ({
+    status: "available", currency, requestedDate: date, date,
+    rateToInr: 1, source: "fixture",
+  }));
+  assert.equal(result.status, "calculated");
+  assert.equal(result.includedFlowCount, 2);
+  assert.ok(Math.abs(result.value! - 25) < 0.01);
+});
+
 test("projected zero quantity does not request terminal-date FX", async () => {
   const sold = {
     ...active,

@@ -91,36 +91,43 @@ export async function calculateLrsAggregateXirr(
       }
       nativeFlows.push(...lineage.ledgerCashFlows);
       const projectedQuantity = Number(lineage.ledgerProjectedQuantity);
+      const purchasedQuantity = Number(lineage.ledgerPurchasedQuantity);
+      const soldQuantity = Number(lineage.ledgerSoldQuantity);
+      if (!Number.isFinite(projectedQuantity) || projectedQuantity < 0 ||
+          !Number.isFinite(purchasedQuantity) || !Number.isFinite(soldQuantity)) {
+        return unavailable(`The effective ledger quantity is invalid for LRS lineage ${lineage.holdingId}.`);
+      }
+      const fullExit = projectedQuantity <= 1e-9 &&
+        purchasedQuantity > 1e-9 &&
+        soldQuantity > 1e-9 &&
+        lineage.ledgerCashFlows.some(flow => flow.amount < 0) &&
+        lineage.ledgerCashFlows.some(flow => flow.amount > 0);
+      if (projectedQuantity <= 1e-9) {
+        if (!fullExit) {
+          return unavailable(`The exited ledger history is incomplete for LRS lineage ${lineage.holdingId}.`);
+        }
+        continue;
+      }
       const representedQuantityRaw = lineage.terminal.valuationQuantity ?? lineage.terminal.quantity;
       if (representedQuantityRaw == null) {
         return unavailable(`The terminal quantity observation is incomplete for LRS lineage ${lineage.holdingId}.`);
       }
       const representedQuantity = Number(representedQuantityRaw);
-      const purchasedQuantity = Number(lineage.ledgerPurchasedQuantity);
-      const soldQuantity = Number(lineage.ledgerSoldQuantity);
-      if (!Number.isFinite(projectedQuantity) || projectedQuantity < 0) {
-        return unavailable(`The effective ledger quantity is invalid for LRS lineage ${lineage.holdingId}.`);
-      }
-      if (projectedQuantity > 1e-9 && (
+      if (
         lineage.terminal.currentValue == null ||
         !isoDate(lineage.terminal.valuationDate) ||
         !String(lineage.terminal.currency || "").trim()
-      )) {
+      ) {
         return unavailable(`The active terminal valuation is incomplete for LRS lineage ${lineage.holdingId}.`);
       }
-      if (!Number.isFinite(representedQuantity) || representedQuantity < 0
-        || !Number.isFinite(purchasedQuantity) || !Number.isFinite(soldQuantity)) {
+      if (!Number.isFinite(representedQuantity) || representedQuantity <= 0) {
         return unavailable(`The terminal quantity observation is incomplete for LRS lineage ${lineage.holdingId}.`);
       }
       const quantityTolerance = Math.max(1e-6, representedQuantity * 1e-5);
-      const fullExit = projectedQuantity <= 1e-9;
-      if ((!fullExit && Math.abs(projectedQuantity - representedQuantity) > quantityTolerance)
-        || (fullExit && representedQuantity > quantityTolerance
-          && (purchasedQuantity + quantityTolerance < representedQuantity
-            || soldQuantity + quantityTolerance < representedQuantity))) {
+      if (Math.abs(projectedQuantity - representedQuantity) > quantityTolerance) {
         return unavailable(`Ledger quantity does not reconcile to terminal valuation quantity for LRS lineage ${lineage.holdingId}.`);
       }
-      if (projectedQuantity > 1e-9) {
+      {
         const valuationQuantity = representedQuantity;
         const sourceValueRaw = lineage.terminal.currentValue;
         if (sourceValueRaw == null) {
