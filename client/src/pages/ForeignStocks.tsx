@@ -247,26 +247,33 @@ export default function ForeignStocks() {
     });
   }, [filteredHoldings, calculatedStockXirr]);
 
-  const fsIdsKey = (globalEntityFilter.entityIds ? [...globalEntityFilter.entityIds].sort().join(",") : "") + (globalEntityFilter.includeUnassigned ? ":u1" : "");
-  const { data: foreignSummary } = useQuery({
-    queryKey: ["foreign-summary", fsIdsKey],
-    queryFn: () => api.getForeignSummary(globalEntityFilter.entityIds, globalEntityFilter.includeUnassigned),
-    staleTime: 60000,
-    enabled: foreignPortfolios.length > 0,
-  });
+  const visibleSummary = useMemo(() => {
+    let totalValueInr = 0;
+    let missingInrValuations = 0;
+    for (const row of chevronRows) {
+      const inrValue = Number(row.currentValueInr);
+      if (row.currentValueInr != null && Number.isFinite(inrValue)) {
+        totalValueInr += inrValue;
+      } else if (Number(row.currentValue || 0) !== 0) {
+        missingInrValuations += 1;
+      }
+    }
+    return {
+      totalValueInr,
+      missingInrValuations,
+      totalStocks: filteredHoldings.length,
+      portfolioCount: new Set(filteredHoldings.map((holding: any) => holding.portfolioId).filter(Boolean)).size,
+      currencies: [...new Set(chevronRows.map(row => String(row.currency || "").toUpperCase()).filter(Boolean))].sort(),
+    };
+  }, [chevronRows, filteredHoldings]);
 
   const fmtCr = (val: number) => {
     if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
     if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
     return `₹${val.toLocaleString("en-IN")}`;
   };
-  const hasValuationCoverage = typeof foreignSummary?.valuationComplete === "boolean";
-  const valuationIncomplete = hasValuationCoverage && foreignSummary?.valuationComplete === false;
-  const showForeignSummary = !!foreignSummary && (
-    hasValuationCoverage
-      ? foreignSummary.valuationComplete || valuationIncomplete
-      : Number(foreignSummary.totalValueInr) > 0
-  );
+  const valuationIncomplete = visibleSummary.missingInrValuations > 0;
+  const showForeignSummary = !holdingsLoading && filteredHoldings.length > 0;
 
   const createMutation = useMutation({
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "FOREIGN_STOCKS" }),
@@ -882,7 +889,7 @@ export default function ForeignStocks() {
         </DialogContent>
       </Dialog>
 
-      {showForeignSummary && foreignSummary && (
+      {showForeignSummary && (
         <div className="grid grid-cols-3 gap-4" data-testid="foreign-summary-banner">
           <Card>
             <CardContent className="pt-5 pb-4">
@@ -891,26 +898,26 @@ export default function ForeignStocks() {
                 <div data-testid="foreign-summary-incomplete">
                   <p className="text-lg font-bold tracking-tight text-amber-800">Complete INR total unavailable</p>
                   <p className="mt-1 text-xs text-muted-foreground">Known INR subtotal</p>
-                  <p className="font-mono text-base font-semibold" data-testid="text-foreign-known-value" data-private>{foreignSummary.knownValueInr == null ? "Known subtotal unavailable" : fmtCr(foreignSummary.knownValueInr)}</p>
-                  {(foreignSummary.warnings || []).length > 0 && <ul className="mt-2 space-y-1 text-xs text-amber-900">{foreignSummary.warnings!.map((warning, index) => <li key={`${warning}-${index}`}>• {warning}</li>)}</ul>}
+                   <p className="font-mono text-base font-semibold" data-testid="text-foreign-known-value" data-private>{fmtCr(visibleSummary.totalValueInr)}</p>
+                   <p className="mt-2 text-xs text-amber-900">{visibleSummary.missingInrValuations} holding{visibleSummary.missingInrValuations === 1 ? "" : "s"} missing an INR valuation</p>
                 </div>
               ) : (
-                <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-value" data-private><AmountWithTooltip value={Number(foreignSummary.totalValueInr)} display={fmtCr(Number(foreignSummary.totalValueInr))} /></p>
+                 <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-value" data-private><AmountWithTooltip value={visibleSummary.totalValueInr} display={fmtCr(visibleSummary.totalValueInr)} /></p>
               )}
-              <p className="text-xs text-muted-foreground mt-1">Across {foreignSummary.portfolioCount || 0} portfolios</p>
+               <p className="text-xs text-muted-foreground mt-1">Across {visibleSummary.portfolioCount} portfolios</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="pt-5 pb-4">
               <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Stocks</p>
-              <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-stocks">{foreignSummary.totalStocks || 0}</p>
+               <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-stocks">{visibleSummary.totalStocks}</p>
               <p className="text-xs text-muted-foreground mt-1">Holdings across all portfolios</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="pt-5 pb-4">
               <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Currencies</p>
-              <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-currencies">{foreignSummary.currencies?.join(", ") || "—"}</p>
+               <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-currencies">{visibleSummary.currencies.join(", ") || "—"}</p>
               <p className="text-xs text-muted-foreground mt-1">Active currencies</p>
             </CardContent>
           </Card>

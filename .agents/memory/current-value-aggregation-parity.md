@@ -7,4 +7,4 @@ Every current-value surface must apply the same ordered policy: tenant correctio
 
 **Why:** Independent endpoint logic previously allowed one surface to keep stale or superseded rows, ignore corrections, double-convert currency, collapse categories, or place a correct grand total under the wrong family member.
 
-**How to apply:** Route new asset classes and valuation changes through the canonical aggregation policy rather than adding route-local totals. Keep live quote/NAV eligibility separate from ownership allocation: any snapshot-backed holding may carry an owner even when it is not live-priced.
+**How to apply:** Route new asset classes and valuation changes through the canonical aggregation policy rather than adding route-local totals. Keep live quote/NAV eligibility separate from ownership allocation: any snapshot-backed holding may carry an owner even when it is not live-priced. Page headline totals must sum the same corrected, filtered holding rows as their category table; never mix a snapshot-header summary with row-level category arithmetic.
