@@ -21,6 +21,22 @@ const lineages: AggregateLineage[] = [{
     valuationDate: "2025-01-01", currency: "USD",
   },
 }, {
+  holdingId: "unassigned",
+  entityId: "owner-a",
+  advisorId: null,
+  investmentType: null,
+  isActive: true,
+  transactions: [{
+    id: "unassigned-buy", version: 1, metadataVersion: 1, action: "BUY",
+    tradeDate: "2024-01-01", quantity: 1, price: 50, fees: 0, amount: 50,
+    grossAmount: null, taxWithheld: null, netAmount: null, currency: "USD",
+    notes: null, source: "manual",
+  }],
+  terminal: {
+    quantity: 1, valuationQuantity: 1, currentValue: 60,
+    valuationDate: "2025-01-01", currency: "USD",
+  },
+}, {
   holdingId: "eln",
   entityId: "owner-a",
   advisorId: null,
@@ -64,6 +80,12 @@ test("aggregate LRS route returns INR headline/category XIRR and honors scope", 
     assert.ok(body.headline.value > 19 && body.headline.value < 21);
     assert.equal(body.categories["ORDINARY SHARES"].status, "calculated");
     assert.equal(body.categories.ELN, undefined);
+
+    const unfilteredResponse = await fetch(
+      `http://127.0.0.1:${address.port}/api/lrs/aggregate-xirr`,
+    );
+    const unfiltered: any = await unfilteredResponse.json();
+    assert.equal(unfiltered.categories.Unassigned.status, "calculated");
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close(error => error ? reject(error) : resolve()));

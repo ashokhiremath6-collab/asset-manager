@@ -340,15 +340,30 @@ export async function loadEffectiveLrsCurrentHolding(
     : {};
   const currency = resolveInvestmentCurrency(holding, lineage.current.portfolio);
   const storedCurrency = String(holding.currency || lineage.current.portfolio.currency || "").trim().toUpperCase();
-  const nativeCurrentValue = Number(raw.nativeCurrentValue);
-  const valuationQuantity = resolveLrsValuationQuantity({
-    nativeCurrentValue: raw.nativeCurrentValue,
-    nativeMarketPrice: raw.nativeMarketPrice,
-    effectiveQuantity: holding.quantity,
-  });
-  const currentValue = Number.isFinite(nativeCurrentValue)
+  const correctedFields = new Set<string>(
+    Array.isArray(holding.correction?.correctedFields)
+      ? holding.correction.correctedFields
+      : [],
+  );
+  const hasCorrectedCurrentValue = correctedFields.has("currentValue");
+  const nativeCurrentValue = raw.nativeCurrentValue == null || raw.nativeCurrentValue === ""
+    ? Number.NaN
+    : Number(raw.nativeCurrentValue);
+  const storedNativeCurrentValue = storedCurrency === currency &&
+    holding.currentValue != null &&
+    Number.isFinite(Number(holding.currentValue));
+  const valuationQuantity = hasCorrectedCurrentValue
+    ? Number(holding.quantity)
+    : resolveLrsValuationQuantity({
+        nativeCurrentValue: raw.nativeCurrentValue,
+        nativeMarketPrice: raw.nativeMarketPrice,
+        effectiveQuantity: holding.quantity,
+      });
+  const currentValue = hasCorrectedCurrentValue && storedNativeCurrentValue
+    ? Number(holding.currentValue)
+    : Number.isFinite(nativeCurrentValue)
     ? nativeCurrentValue
-    : storedCurrency === currency ? holding.currentValue : null;
+    : storedNativeCurrentValue ? Number(holding.currentValue) : null;
   return {
     holdingId: lineage.current.holding.id,
     entityId: lineage.current.holding.entityId ?? lineage.current.portfolio.entityId ?? null,
@@ -361,12 +376,98 @@ export async function loadEffectiveLrsCurrentHolding(
     // Explicit manual valuation dates are authoritative. Imported/corrected
     // statement rows use their own source snapshot date, matching the LRS
     // current-view response without introducing a live quote valuation.
-    valuationDate: lineage.current.metadata?.valuationDate ?? lineage.current.snapshotAsOfDate,
+    // Native imported value and source snapshot date form one observation.
+    // A correction to a holding already stored in its native currency corrects
+    // that same source-snapshot observation, so it retains the snapshot date.
+    valuationDate: lineage.current.metadata?.isManualEntry
+      ? lineage.current.metadata.valuationDate
+      : (Number.isFinite(nativeCurrentValue) || storedNativeCurrentValue
+          ? lineage.current.snapshotAsOfDate
+          : null),
     currency,
     irr: holding.irr,
     investmentType: lineage.current.metadata?.investmentType
-      ?? (typeof raw.investmentType === "string" ? raw.investmentType : "FOREIGN_STOCKS"),
+      ?? (typeof raw.investmentType === "string" ? raw.investmentType : null),
   };
+}
+
+export function mergeLrsRecordRevisionsIntoLedger(
+  currentRows: Array<typeof tradeTransactions.$inferSelect>,
+  events: Array<typeof lrsRecordHistoryEvents.$inferSelect>,
+  holdingId: string,
+  portfolioId: string,
+): Array<typeof tradeTransactions.$inferSelect> {
+  const latest = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
+  for (const event of events) {
+    const prior = latest.get(event.recordId);
+    if (!prior || prior.version < event.version) latest.set(event.recordId, event);
+  }
+  const revisionTargets = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
+  for (const event of Array.from(latest.values())) {
+    if (event.sourceTradeTransactionId) revisionTargets.set(event.sourceTradeTransactionId, event);
+  }
+  const revisedLinkedEvents = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
+  for (const row of currentRows) {
+    const event = revisionTargets.get(row.id);
+    if (event && row.linkedEventId) revisedLinkedEvents.set(row.linkedEventId, event);
+  }
+  const filteredRows = currentRows.filter((row) => {
+    const event = revisionTargets.get(row.id);
+    const linkedSecurityRevision = row.legKind === "CASH" && row.linkedEventId
+      ? revisedLinkedEvents.get(row.linkedEventId)
+      : null;
+    const controllingRevision = event ?? linkedSecurityRevision;
+    if (!controllingRevision) return true;
+    const revisedAmount = Math.abs(Number(controllingRevision.amount));
+    const oldAmount = Math.abs(Number(row.signedCashAmount ?? row.amount));
+    const economicsChanged = !Number.isFinite(revisedAmount) || !Number.isFinite(oldAmount)
+      || Math.abs(revisedAmount - oldAmount) > Math.max(0.01, revisedAmount * 1e-6);
+    if (!economicsChanged && !controllingRevision.isDeleted) return true;
+    // A cash leg carrying the old economics is no longer evidence for the
+    // revised security event. Remove it rather than allowing stale cash to
+    // override the revised amount; a matching companion remains authoritative
+    // and retains its own settlement date.
+    if (row.legKind === "CASH" && (
+      (row.linkedEventId != null && revisedLinkedEvents.has(row.linkedEventId)) ||
+      (row.appliedHoldingId === controllingRevision.holdingId &&
+        row.action === controllingRevision.action &&
+        Number(row.quantity) === 0)
+    )) return false;
+    return true;
+  });
+  const revised = filteredRows.flatMap((row) => {
+    const event = Array.from(latest.values()).find(candidate =>
+      (candidate.sourceTradeTransactionId || candidate.recordId) === row.id);
+    if (!event) return [row];
+    latest.delete(event.recordId);
+    if (event.isDeleted) return [];
+    return [{
+      ...row,
+      action: event.action,
+      tradeDate: event.tradeDate,
+      quantity: event.quantity ?? 0,
+      price: event.price,
+      charges: event.fees,
+      amount: event.amount,
+      grossAmount: event.grossAmount,
+      currency: event.currency,
+      signedCashAmount: null,
+      linkedEventId: row.linkedEventId,
+      // Keep stale settlement metadata on a corrected security record; the
+      // projection deliberately uses its revised tradeDate unless a distinct
+      // cash companion supplies its own settlement observation.
+      valueDate: row.valueDate,
+    }];
+  });
+  for (const event of Array.from(latest.values())) {
+    if (!event.isDeleted && !event.sourceTradeTransactionId) revised.push({
+      id: event.recordId, action: event.action, tradeDate: event.tradeDate,
+      quantity: event.quantity ?? 0, price: event.price, charges: event.fees,
+      amount: event.amount, currency: event.currency, valueDate: event.tradeDate,
+      appliedHoldingId: holdingId, portfolioId, entryMode: "APPLIED",
+    } as typeof revised[number]);
+  }
+  return revised;
 }
 
 /**
@@ -379,6 +480,8 @@ export async function loadEffectiveLrsLedgerCashFlows(
 ): Promise<{
   cashFlows: Array<{ date: string; amount: number; currency: string }>;
   projectedQuantity: number;
+  purchasedQuantity: number;
+  soldQuantity: number;
 } | null> {
   const lineage = await loadLineage(tx, tenantId, holdingId);
   if (!lineage) return null;
@@ -393,40 +496,16 @@ export async function loadEffectiveLrsLedgerCashFlows(
     eq(lrsRecordHistoryEvents.tenantId, tenantId),
     inArray(lrsRecordHistoryEvents.holdingId, lineage.ids),
   ));
-  const latest = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
-  for (const event of events) {
-    const prior = latest.get(event.recordId);
-    if (!prior || prior.version < event.version) latest.set(event.recordId, event);
-  }
-  const revised = currentRows.flatMap((row) => {
-    const event = latest.get(row.id);
-    if (!event) return [row];
-    latest.delete(row.id);
-    if (event.isDeleted) return [];
-    return [{
-      ...row,
-      action: event.action,
-      tradeDate: event.tradeDate,
-      quantity: event.quantity ?? 0,
-      price: event.price,
-      charges: event.fees,
-      amount: event.amount,
-      grossAmount: event.grossAmount,
-      currency: event.currency,
-      valueDate: row.valueDate,
-    }];
-  });
-  // A manual record can exist before an imported row. It is still part of
-  // the canonical ledger projection, rather than suppressing unrelated rows.
-  for (const event of Array.from(latest.values())) {
-    if (!event.isDeleted) revised.push({
-      id: event.recordId, action: event.action, tradeDate: event.tradeDate,
-      quantity: event.quantity ?? 0, price: event.price, charges: event.fees,
-      amount: event.amount, currency: event.currency, valueDate: event.tradeDate,
-      appliedHoldingId: lineage.current.holding.id, portfolioId: lineage.current.portfolio.id,
-      entryMode: "APPLIED",
-    } as typeof revised[number]);
-  }
+  const revised = mergeLrsRecordRevisionsIntoLedger(
+    currentRows, events, lineage.current.holding.id, lineage.current.portfolio.id,
+  ).map(row => ({
+    ...row,
+    // The lineage head is the canonical projection identity. This is an
+    // exact predecessor mapping (not broad security-name matching), so
+    // predecessor transactions and their companions remain in the ledger.
+    appliedHoldingId: lineage.current.holding.id,
+    portfolioId: lineage.current.portfolio.id,
+  }));
   const investmentCurrency = resolveInvestmentCurrency(terminal, lineage.current.portfolio);
   const projection = projectHoldingLedger({
     holding: {
@@ -439,9 +518,11 @@ export async function loadEffectiveLrsLedgerCashFlows(
     transactions: revised,
     allowIdentityMatch: false,
   });
-  if (!projection) return { cashFlows: [], projectedQuantity: 0 };
+  if (!projection) return { cashFlows: [], projectedQuantity: 0, purchasedQuantity: 0, soldQuantity: 0 };
   return {
     projectedQuantity: projection.netQuantity,
+    purchasedQuantity: projection.purchasedQuantity,
+    soldQuantity: projection.soldQuantity,
     cashFlows: projection.cashFlows.map((flow) => ({
       date: flow.date.toISOString().slice(0, 10),
       amount: flow.amount,

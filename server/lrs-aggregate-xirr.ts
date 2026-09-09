@@ -42,6 +42,9 @@ export type AggregateLineage = {
   };
   ledgerCashFlows?: Array<{ date: string; amount: number; currency: string }>;
   ledgerProjectedQuantity?: number;
+  ledgerPurchasedQuantity?: number;
+  ledgerSoldQuantity?: number;
+  coverageError?: string;
 };
 
 const isoDate = (value: string | null | undefined): value is string => {
@@ -76,6 +79,8 @@ export async function calculateLrsAggregateXirr(
     includedFlowCount: flowCount, includedLineageCount: included.length, excludedElnLineageCount,
   });
   if (included.length === 0) return unavailable("No non-ELN LRS lineages are in this scope.");
+  const reconstructionFailure = included.find(lineage => lineage.coverageError);
+  if (reconstructionFailure) return unavailable(reconstructionFailure.coverageError!);
 
   const nativeFlows: Array<{ date: string; amount: number; currency: string }> = [];
   const valuationDates: string[] = [];
@@ -86,12 +91,42 @@ export async function calculateLrsAggregateXirr(
       }
       nativeFlows.push(...lineage.ledgerCashFlows);
       const projectedQuantity = Number(lineage.ledgerProjectedQuantity);
+      const representedQuantityRaw = lineage.terminal.valuationQuantity ?? lineage.terminal.quantity;
+      if (representedQuantityRaw == null) {
+        return unavailable(`The terminal quantity observation is incomplete for LRS lineage ${lineage.holdingId}.`);
+      }
+      const representedQuantity = Number(representedQuantityRaw);
+      const purchasedQuantity = Number(lineage.ledgerPurchasedQuantity);
+      const soldQuantity = Number(lineage.ledgerSoldQuantity);
       if (!Number.isFinite(projectedQuantity) || projectedQuantity < 0) {
         return unavailable(`The effective ledger quantity is invalid for LRS lineage ${lineage.holdingId}.`);
       }
+      if (projectedQuantity > 1e-9 && (
+        lineage.terminal.currentValue == null ||
+        !isoDate(lineage.terminal.valuationDate) ||
+        !String(lineage.terminal.currency || "").trim()
+      )) {
+        return unavailable(`The active terminal valuation is incomplete for LRS lineage ${lineage.holdingId}.`);
+      }
+      if (!Number.isFinite(representedQuantity) || representedQuantity < 0
+        || !Number.isFinite(purchasedQuantity) || !Number.isFinite(soldQuantity)) {
+        return unavailable(`The terminal quantity observation is incomplete for LRS lineage ${lineage.holdingId}.`);
+      }
+      const quantityTolerance = Math.max(1e-6, representedQuantity * 1e-5);
+      const fullExit = projectedQuantity <= 1e-9;
+      if ((!fullExit && Math.abs(projectedQuantity - representedQuantity) > quantityTolerance)
+        || (fullExit && representedQuantity > quantityTolerance
+          && (purchasedQuantity + quantityTolerance < representedQuantity
+            || soldQuantity + quantityTolerance < representedQuantity))) {
+        return unavailable(`Ledger quantity does not reconcile to terminal valuation quantity for LRS lineage ${lineage.holdingId}.`);
+      }
       if (projectedQuantity > 1e-9) {
-        const valuationQuantity = Number(lineage.terminal.valuationQuantity ?? lineage.terminal.quantity);
-        const sourceValue = Number(lineage.terminal.currentValue);
+        const valuationQuantity = representedQuantity;
+        const sourceValueRaw = lineage.terminal.currentValue;
+        if (sourceValueRaw == null) {
+          return unavailable(`The active terminal valuation is incomplete for LRS lineage ${lineage.holdingId}.`);
+        }
+        const sourceValue = Number(sourceValueRaw);
         const terminalDate = lineage.terminal.valuationDate;
         const currency = String(lineage.terminal.currency || "").trim().toUpperCase();
         if (
@@ -232,9 +267,19 @@ export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependenc
                   eq(portfolios.tenantId, tenantId),
                 )),
               tx.select({ holdingId: tradeTransactions.appliedHoldingId }).from(tradeTransactions)
+                .innerJoin(equityHoldings, eq(equityHoldings.id, tradeTransactions.appliedHoldingId))
+                .innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
+                .innerJoin(portfolios, and(
+                  eq(portfolios.id, snapshots.portfolioId),
+                  eq(portfolios.type, "FOREIGN_STOCKS"),
+                  eq(portfolios.tenantId, tenantId),
+                ))
                 .where(and(
                   eq(tradeTransactions.tenantId, tenantId),
-                  eq(tradeTransactions.assetType, "foreign_stock"),
+                  inArray(tradeTransactions.action, [
+                    "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION",
+                    "DIVIDEND", "INTEREST", "FEE", "SPLIT",
+                  ]),
                 )),
             ]);
             const holdingIds = new Set<string>([
@@ -259,7 +304,6 @@ export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependenc
               return { transactions, terminal, ledger };
             }));
             const coverageErrors = loaded.filter((item): item is { coverageError: string } => "coverageError" in item);
-            if (coverageErrors.length) throw new Error(coverageErrors[0].coverageError);
             const successful = loaded.filter((item): item is Exclude<typeof item, { coverageError: string }> =>
               !("coverageError" in item));
             const unique = new Map<string, AggregateLineage>();
@@ -279,11 +323,26 @@ export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependenc
                 terminal: item.terminal,
                 ledgerCashFlows: item.ledger?.cashFlows,
                 ledgerProjectedQuantity: item.ledger?.projectedQuantity,
+                ledgerPurchasedQuantity: item.ledger?.purchasedQuantity,
+                ledgerSoldQuantity: item.ledger?.soldQuantity,
+              });
+            }
+            for (const error of coverageErrors) {
+              unique.set(`coverage:${error.coverageError}`, {
+                holdingId: error.coverageError.match(/lineage ([^.]+)/)?.[1] || "unknown",
+                entityId: null, advisorId: null, investmentType: null, isActive: false,
+                transactions: [],
+                terminal: { quantity: 0, currentValue: null, valuationDate: null, currency: null },
+                coverageError: error.coverageError,
               });
             }
             return Array.from(unique.values());
           });
       const lineages = allLineages.filter(item => {
+        // Unknown ownership/category is itself incomplete coverage. Never let
+        // a query scope silently hide a discovered lineage we could not
+        // reconstruct well enough to classify.
+        if (item.coverageError) return true;
         if (entityFilterApplied && (
           item.entityId ? !entityIds.has(item.entityId) : !includeUnassigned
         )) return false;

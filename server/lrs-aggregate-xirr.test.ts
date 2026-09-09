@@ -73,6 +73,8 @@ test("imported ledger aggregation includes one terminal value for an open positi
     transactions: [],
     ledgerCashFlows: [{ date: "2024-01-01", amount: -100, currency: "USD" }],
     ledgerProjectedQuantity: 10,
+    ledgerPurchasedQuantity: 10,
+    ledgerSoldQuantity: 0,
   }], async (currency, date) => {
     requested.push(`${currency}:${date}`);
     return {
@@ -96,6 +98,8 @@ test("imported ledger aggregation omits terminal value for a fully exited positi
       { date: "2024-01-01", amount: 120, currency: "USD" },
     ],
     ledgerProjectedQuantity: 0,
+    ledgerPurchasedQuantity: 10,
+    ledgerSoldQuantity: 10,
     terminal: { ...active.terminal, currentValue: 999, valuationDate: "2025-01-01" },
   }], async (currency, date) => {
     requested.push(`${currency}:${date}`);
@@ -156,4 +160,31 @@ test("aggregate LRS XIRR fails closed when one lineage history is incomplete", a
   assert.equal(result.status, "unavailable");
   assert.match(result.reason || "", /incomplete history coverage.*reconcile/i);
   assert.equal(fxCalls, 0);
+});
+
+test("a discovered but unreconstructable lineage fails coverage explicitly", async () => {
+  const result = await calculateLrsAggregateXirr([{
+    ...active,
+    holdingId: "metadata-less-import",
+    coverageError: "Unable to reconstruct in-scope LRS lineage metadata-less-import.",
+  }], async (currency, date) => ({
+    status: "available", currency, requestedDate: date, date, rateToInr: 80, source: "fixture",
+  }));
+  assert.equal(result.status, "unavailable");
+  assert.match(result.reason || "", /metadata-less-import/);
+});
+
+test("missing terminal value is unavailable rather than coerced to zero", async () => {
+  const result = await calculateLrsAggregateXirr([{
+    ...active,
+    terminal: { ...active.terminal, currentValue: null },
+    ledgerCashFlows: [{ date: "2024-01-01", amount: -100, currency: "USD" }],
+    ledgerProjectedQuantity: 1,
+    ledgerPurchasedQuantity: 1,
+    ledgerSoldQuantity: 0,
+  }], async (currency, date) => ({
+    status: "available", currency, requestedDate: date, date, rateToInr: 80, source: "fixture",
+  }));
+  assert.equal(result.status, "unavailable");
+  assert.match(result.reason || "", /terminal valuation is incomplete/i);
 });

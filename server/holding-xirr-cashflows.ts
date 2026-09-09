@@ -248,6 +248,8 @@ export function deriveHoldingLedgerPurchaseDate(opts: HoldingLedgerOptions): str
 
 export type HoldingLedgerProjection = {
   netQuantity: number;
+  purchasedQuantity: number;
+  soldQuantity: number;
   cashFlows: XirrCashFlow[];
 };
 
@@ -255,6 +257,8 @@ export function projectHoldingLedger(opts: HoldingLedgerOptions): HoldingLedgerP
   const { candidates, rows } = selectHoldingLedgerRows(opts);
 
   let netQuantity = 0;
+  let purchasedQuantity = 0;
+  let soldQuantity = 0;
   const cashFlows: XirrCashFlow[] = [];
   for (const row of rows) {
     const quantity = Number(row.quantity);
@@ -263,6 +267,7 @@ export function projectHoldingLedger(opts: HoldingLedgerOptions): HoldingLedgerP
     if (row.action === "SPLIT") {
       if (!Number.isFinite(quantity) || quantity === 0) return null;
       netQuantity += quantity;
+      purchasedQuantity += quantity;
       continue;
     }
     const linkedCashLeg = row.linkedEventId
@@ -316,6 +321,8 @@ export function projectHoldingLedger(opts: HoldingLedgerOptions): HoldingLedgerP
     if (!Number.isFinite(quantity) || quantity <= 0) return null;
     const isBuy = row.action === "BUY" || row.action === "SUBSCRIPTION";
     netQuantity += isBuy ? quantity : -quantity;
+    if (isBuy) purchasedQuantity += quantity;
+    else soldQuantity += quantity;
     cashFlows.push({
       date, amount: isBuy ? -Math.abs(rawAmount) : Math.abs(rawAmount),
       currency: String(cashEvidence.currency || row.currency || "").toUpperCase(),
@@ -323,12 +330,14 @@ export function projectHoldingLedger(opts: HoldingLedgerOptions): HoldingLedgerP
   }
 
   if (cashFlows.length === 0 || !cashFlows.some((flow) => flow.amount < 0)) return null;
-  const currentQuantity = Number(opts.holding.quantity || 0);
-  const tolerance = Math.max(1e-6, Math.abs(currentQuantity) * 1e-5);
-  if (Math.abs(netQuantity - currentQuantity) > tolerance) return null;
-  return { netQuantity, cashFlows };
+  return { netQuantity, purchasedQuantity, soldQuantity, cashFlows };
 }
 
 export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCashFlow[] | null {
-  return projectHoldingLedger(opts)?.cashFlows ?? null;
+  const projection = projectHoldingLedger(opts);
+  if (!projection) return null;
+  const currentQuantity = Number(opts.holding.quantity || 0);
+  const tolerance = Math.max(1e-6, Math.abs(currentQuantity) * 1e-5);
+  if (Math.abs(projection.netQuantity - currentQuantity) > tolerance) return null;
+  return projection.cashFlows;
 }
