@@ -11,7 +11,9 @@ const manual = {
   portfolioId: "portfolio-a", portfolioName: "LRS Manual bond", snapshotId: "snapshot-a",
   entityId: "owner-a", entityName: "Owner Alpha", advisorId: "advisor-a", advisorName: "Advisor Alpha",
   investmentType: "BONDS & DEBENTURES", currency: "USD", purchaseValue: 1000, currentValue: 1050,
-  purchaseDate: "2026-01-01", valuationDate: "2026-09-01", quantity: null, avgCost: null, marketPrice: null,
+  nativePurchaseValue: 1000, purchaseValueInr: 85000, nativeCurrentValue: 1050,
+  nativeGainValue: 50, gainValueInr: 4250, irr: 7.25,
+  purchaseDate: "2026-01-01", valuationDate: "2026-09-01", quantity: 10, avgCost: 100, nativeAvgCost: 100, avgCostInr: 8500, marketPrice: 105, nativeMarketPrice: 105,
   isin: null, notes: null, couponRate: 5, maturityDate: "2027-01-01", rawRowJson: { Source: "Manual" },
   investmentCurrency: "USD", fxRateToInr: 85, currentValueInr: 89250,
 };
@@ -114,6 +116,9 @@ test("LRS list shows native and INR monetary columns without replacing native va
   await expect(page.getByTestId("text-lrs-value-manual-a")).toContainText("$1.1K");
   await expect(page.getByTestId("text-lrs-value-inr-manual-a")).toContainText("₹89,250");
   await expect(page.getByTestId("text-lrs-purchase-inr-manual-a")).toContainText("₹85,000");
+  await expect(page.getByTestId("text-lrs-gain-native-manual-a")).toContainText("$50");
+  await expect(page.getByTestId("text-lrs-gain-inr-manual-a")).toContainText("₹4,250");
+  await expect(page.getByTestId("row-lrs-holding-manual-a")).toContainText("7.25%");
   await expect(page.getByTestId("text-lrs-list-total-inr")).toContainText("₹1.22 L");
 });
 

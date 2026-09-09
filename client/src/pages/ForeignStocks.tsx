@@ -158,13 +158,13 @@ export default function ForeignStocks() {
       const validRate = Number.isFinite(rateToInr) && rateToInr > 0;
       const nativeCurrentValue = h.nativeCurrentValue ?? (storedValuesAreNative ? h.currentValue : null);
       const nativeMarketPrice = h.nativeMarketPrice ?? (storedValuesAreNative ? h.marketPrice : null);
-      const nativePurchaseValue = storedValuesAreNative ? h.purchaseValue ?? null : null;
-      const nativeAvgCost = storedValuesAreNative ? h.avgCost ?? null : null;
-      const purchaseValueInr = validRate && nativePurchaseValue != null ? Number(nativePurchaseValue) * rateToInr : null;
+      const nativePurchaseValue = h.nativePurchaseValue ?? (storedValuesAreNative ? h.purchaseValue ?? null : null);
+      const nativeAvgCost = h.nativeAvgCost ?? (storedValuesAreNative ? h.avgCost ?? null : null);
+      const purchaseValueInr = h.purchaseValueInr ?? (validRate && nativePurchaseValue != null ? Number(nativePurchaseValue) * rateToInr : null);
       const currentValueInr = h.currentValueInr ?? (validRate && nativeCurrentValue != null ? Number(nativeCurrentValue) * rateToInr : null);
-      const nativeGainValue = nativeCurrentValue != null && nativePurchaseValue != null
+      const nativeGainValue = h.nativeGainValue ?? (nativeCurrentValue != null && nativePurchaseValue != null
         ? Number(nativeCurrentValue) - Number(nativePurchaseValue)
-        : h.gainValue ?? null;
+        : null);
       return ({
       id: h.id,
       name: h.name || h.companyName,
@@ -174,7 +174,7 @@ export default function ForeignStocks() {
       irr: h.irr ?? null,
       quantity: h.quantity ?? null,
       avgCost: nativeAvgCost,
-      avgCostInr: validRate && nativeAvgCost != null ? Number(nativeAvgCost) * rateToInr : null,
+      avgCostInr: h.avgCostInr ?? (validRate && nativeAvgCost != null ? Number(nativeAvgCost) * rateToInr : null),
       marketPrice: nativeMarketPrice,
       marketPriceInr: validRate && nativeMarketPrice != null ? Number(nativeMarketPrice) * rateToInr : null,
       priceDate: h.isManualEntry ? (h.valuationDate ?? h.asOfDate ?? null) : (h.livePriced ? "Live" : (h.asOfDate ?? null)),
@@ -184,7 +184,7 @@ export default function ForeignStocks() {
       currentValue: nativeCurrentValue,
       currentValueInr,
       gainValue: nativeGainValue,
-      gainValueInr: currentValueInr != null && purchaseValueInr != null ? currentValueInr - purchaseValueInr : null,
+      gainValueInr: h.gainValueInr ?? (currentValueInr != null && purchaseValueInr != null ? currentValueInr - purchaseValueInr : null),
       gainPct: h.gainPct ?? null,
       performanceEndpoint: `/api/holdings/${h.id}/performance`,
       currency,

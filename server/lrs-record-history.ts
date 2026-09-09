@@ -11,6 +11,7 @@ import {
   tradeTransactions,
 } from "@shared/schema";
 import { LRS_INVESTMENT_TYPES } from "@shared/lrs-entry";
+import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 
@@ -219,6 +220,37 @@ export type EffectiveLrsRecordHistoryTransaction =
   | ReturnType<typeof displayEvent>
   | ReturnType<typeof importedDisplay>;
 
+export function applyEffectiveLrsHistoryToTerminal<T extends {
+  quantity: number | null;
+  currentValue: number | null;
+  valuationDate: string | null;
+}>(transactions: EffectiveLrsRecordHistoryTransaction[], terminal: T): T {
+  if (!terminal.valuationDate || !/^\d{4}-\d{2}-\d{2}$/.test(terminal.valuationDate)) return terminal;
+  let purchased = 0;
+  let sold = 0;
+  let hasPurchase = false;
+  for (const transaction of transactions) {
+    if (transaction.action === "DIVIDEND" || transaction.tradeDate > terminal.valuationDate) continue;
+    const quantity = Number(transaction.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) return terminal;
+    if (transaction.action === "BUY") {
+      purchased += quantity;
+      hasPurchase = true;
+    } else {
+      sold += quantity;
+    }
+  }
+  const originalQuantity = Number(terminal.quantity || 0);
+  const tolerance = Math.max(1e-6, Math.abs(originalQuantity) * 1e-5);
+  const remaining = purchased - sold;
+  if (!hasPurchase || purchased + tolerance < originalQuantity || remaining < -tolerance) return terminal;
+  const quantity = Math.abs(remaining) <= tolerance ? 0 : remaining;
+  const currentValue = terminal.currentValue != null && originalQuantity > 0
+    ? terminal.currentValue * (quantity / originalQuantity)
+    : terminal.currentValue;
+  return { ...terminal, quantity, currentValue };
+}
+
 /**
  * Canonical current projection for record-only history. Consumers such as
  * performance/XIRR must use this projection so imported evidence is overlaid
@@ -274,14 +306,23 @@ export async function loadEffectiveLrsCurrentHolding(
     tx, tenantId, "equity_holding", [lineage.current.holding],
   );
   if (!holding) return null;
+  const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
+    ? holding.rawRowJson as Record<string, unknown>
+    : {};
+  const currency = resolveInvestmentCurrency(holding, lineage.current.portfolio);
+  const storedCurrency = String(holding.currency || lineage.current.portfolio.currency || "").trim().toUpperCase();
+  const nativeCurrentValue = Number(raw.nativeCurrentValue);
+  const currentValue = Number.isFinite(nativeCurrentValue)
+    ? nativeCurrentValue
+    : storedCurrency === currency ? holding.currentValue : null;
   return {
     quantity: holding.quantity,
-    currentValue: holding.currentValue,
+    currentValue,
     // Explicit manual valuation dates are authoritative. Imported/corrected
     // statement rows use their own source snapshot date, matching the LRS
     // current-view response without introducing a live quote valuation.
     valuationDate: lineage.current.metadata.valuationDate ?? lineage.current.snapshotAsOfDate,
-    currency: holding.currency ?? lineage.current.portfolio.currency,
+    currency,
     irr: holding.irr,
   };
 }
@@ -317,11 +358,14 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
         if (!output) throw Object.assign(new Error("LRS entry not found"), { status: 404 });
         const { calculateLrsHistoryXirr } = await import("./lrs-xirr");
         const terminal = await loadEffectiveLrsCurrentHolding(tx, tenantId, routeParam(req, "holdingId"));
+        const terminalWithHistory = terminal
+          ? applyEffectiveLrsHistoryToTerminal(output, terminal)
+          : terminal;
         return {
           transactions: output,
           xirr: calculateLrsHistoryXirr({
             transactions: output,
-            terminal: terminal ?? {
+            terminal: terminalWithHistory ?? {
               quantity: null, currentValue: null, valuationDate: null, currency: null,
             },
           }),

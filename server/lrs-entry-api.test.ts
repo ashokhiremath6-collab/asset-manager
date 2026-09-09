@@ -373,6 +373,9 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
     7,
     "complete LRS history projects purchases less sales into displayed units",
   );
+  assert.equal(projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).nativeAvgCost, 12.625);
+  assert.equal(projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).nativePurchaseValue, 88.375);
+  assert.equal(typeof projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).irr, "number");
   const correctedSaleHistory = await request(
     `/api/lrs/entries/${holdingIds[0]}/history/${saleHistory.body.transaction.id}`,
     {

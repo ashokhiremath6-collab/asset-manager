@@ -194,6 +194,7 @@ import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import {
+  applyEffectiveLrsHistoryToTerminal,
   loadEffectiveLrsCurrentHolding,
   loadEffectiveLrsRecordHistory,
   registerLrsRecordHistoryRoutes,
@@ -3485,8 +3486,16 @@ export async function registerRoutes(
         const prior = latestLrsHistoryEventByRecordId.get(event.recordId);
         if (!prior || prior.version < event.version) latestLrsHistoryEventByRecordId.set(event.recordId, event);
       }
-      const lrsQuantityHistoryByHoldingId = new Map<string, Array<{ action: string; quantity: number | null }>>();
-      const addLrsQuantityHistory = (holdingId: string, row: { action: string; quantity: number | null }) => {
+      const lrsQuantityHistoryByHoldingId = new Map<string, Array<{
+        action: string; quantity: number | null; price: number | null; fees: number | null;
+        tradeDate: string; currency: string; amount: number | null;
+        grossAmount: number | null; taxWithheld: number | null; netAmount: number | null;
+      }>>();
+      const addLrsQuantityHistory = (holdingId: string, row: {
+        action: string; quantity: number | null; price: number | null; fees: number | null;
+        tradeDate: string; currency: string; amount: number | null;
+        grossAmount: number | null; taxWithheld: number | null; netAmount: number | null;
+      }) => {
         const currentId = currentLrsHoldingId(holdingId);
         const existing = lrsQuantityHistoryByHoldingId.get(currentId) || [];
         existing.push(row);
@@ -3502,33 +3511,65 @@ export async function registerRoutes(
             addLrsQuantityHistory(revision.holdingId || transaction.appliedHoldingId, {
               action: revision.action,
               quantity: revision.quantity,
+              price: revision.price,
+              fees: revision.fees,
+              tradeDate: revision.tradeDate,
+              currency: revision.currency,
+              amount: revision.amount,
+              grossAmount: revision.grossAmount,
+              taxWithheld: revision.taxWithheld,
+              netAmount: revision.netAmount,
             });
           }
         } else {
           addLrsQuantityHistory(transaction.appliedHoldingId, {
             action: transaction.action!,
             quantity: transaction.quantity,
+            price: transaction.price,
+            fees: transaction.charges,
+            tradeDate: transaction.tradeDate,
+            currency: transaction.currency || "USD",
+            amount: transaction.amount,
+            grossAmount: null,
+            taxWithheld: null,
+            netAmount: null,
           });
         }
       }
       for (const event of latestLrsHistoryEventByRecordId.values()) {
-        if (overlaidLrsHistoryRecordIds.has(event.recordId) || event.isDeleted ||
-            !["BUY", "SELL"].includes(event.action)) continue;
+        if (overlaidLrsHistoryRecordIds.has(event.recordId) || event.isDeleted) continue;
         addLrsQuantityHistory(event.holdingId, {
           action: event.action,
           quantity: event.quantity,
+          price: event.price,
+          fees: event.fees,
+          tradeDate: event.tradeDate,
+          currency: event.currency,
+          amount: event.amount,
+          grossAmount: event.grossAmount,
+          taxWithheld: event.taxWithheld,
+          netAmount: event.netAmount,
         });
       }
-      const projectedLrsQuantity = (holdingId: string, currentQuantity: unknown): number | null => {
+      const projectedLrsPosition = (holdingId: string, currentQuantity: unknown): {
+        quantity: number; nativeAvgCost: number; nativePurchaseValue: number;
+      } | null => {
         const rows = lrsQuantityHistoryByHoldingId.get(currentLrsHoldingId(holdingId)) || [];
         let purchased = 0;
         let sold = 0;
+        let purchaseCost = 0;
         let hasPurchase = false;
         for (const row of rows) {
+          if (!["BUY", "SELL"].includes(row.action)) continue;
           const quantity = Number(row.quantity);
-          if (!Number.isFinite(quantity) || quantity <= 0) return null;
+          const price = Number(row.price);
+          const fees = Number(row.fees || 0);
+          if (!Number.isFinite(quantity) || quantity <= 0 ||
+              !Number.isFinite(price) || price < 0 ||
+              !Number.isFinite(fees) || fees < 0) return null;
           if (row.action === "BUY") {
             purchased += quantity;
+            purchaseCost += quantity * price + fees;
             hasPurchase = true;
           } else if (row.action === "SELL") {
             sold += quantity;
@@ -3540,7 +3581,13 @@ export async function registerRoutes(
         // Only replace a statement quantity when purchase history covers that
         // statement balance. A partial ledger must not manufacture a balance.
         if (!hasPurchase || purchased + tolerance < importedQuantity || remaining < -tolerance) return null;
-        return Math.abs(remaining) <= tolerance ? 0 : remaining;
+        const quantity = Math.abs(remaining) <= tolerance ? 0 : remaining;
+        const nativeAvgCost = purchaseCost / purchased;
+        return {
+          quantity,
+          nativeAvgCost,
+          nativePurchaseValue: nativeAvgCost * quantity,
+        };
       };
       const lrsSecurityResolver = await loadSecurityQuoteResolver();
       const rows: any[] = [];
@@ -3632,8 +3679,8 @@ export async function registerRoutes(
             ...exactLedgerRows,
             ...identityLedgerRows.filter((row) => !exactIds.has(row.id)),
           ];
-          const historyQuantity = projectedLrsQuantity(h.id, h.quantity);
-          const displayHolding = historyQuantity == null ? h : { ...h, quantity: historyQuantity };
+          const historyProjection = projectedLrsPosition(h.id, h.quantity);
+          const displayHolding = historyProjection == null ? h : { ...h, quantity: historyProjection.quantity };
           const investmentCurrency = resolveInvestmentCurrency(displayHolding, p);
           const quote = sym ? quotes[sym] : undefined;
           const liveValuation = valueLiveHolding(
@@ -3644,6 +3691,46 @@ export async function registerRoutes(
             ? Number(liveValuation.marketPrice)
             : undefined;
           const currentValue = liveValuation.currentValue ?? displayHolding.currentValue ?? null;
+          const raw = h.rawRowJson && typeof h.rawRowJson === "object"
+            ? h.rawRowJson as Record<string, unknown>
+            : {};
+          const finite = (value: unknown): number | null => {
+            const parsed = value == null || value === "" ? NaN : Number(value);
+            return Number.isFinite(parsed) ? parsed : null;
+          };
+          const storedCurrency = String(h.currency || p.currency || "").trim().toUpperCase();
+          const storedValuesAreNative = storedCurrency === investmentCurrency;
+          const nativeAvgCost = historyProjection?.nativeAvgCost
+            ?? finite(raw.nativeAvgCost)
+            ?? (storedValuesAreNative ? finite(h.avgCost) : null);
+          const nativePurchaseValue = historyProjection?.nativePurchaseValue
+            ?? finite(raw.nativePurchaseValue)
+            ?? (storedValuesAreNative ? finite(h.purchaseValue) : null);
+          const rateToInr = finite(liveValuation.fxRateToInr);
+          const nativeCurrentValue = finite(liveValuation.nativeCurrentValue)
+            ?? finite(raw.nativeCurrentValue)
+            ?? (storedValuesAreNative ? finite(h.currentValue) : null);
+          const nativeMarketPrice = finite(liveValuation.nativeMarketPrice)
+            ?? finite(raw.nativeMarketPrice)
+            ?? (storedValuesAreNative ? finite(h.marketPrice) : null);
+          const avgCostInr = nativeAvgCost != null && rateToInr != null ? nativeAvgCost * rateToInr : null;
+          const purchaseValueInr = nativePurchaseValue != null && rateToInr != null ? nativePurchaseValue * rateToInr : null;
+          const currentValueInr = finite(liveValuation.currentValueInr);
+          const nativeGainValue = nativeCurrentValue != null && nativePurchaseValue != null
+            ? nativeCurrentValue - nativePurchaseValue
+            : null;
+          const gainValueInr = currentValueInr != null && purchaseValueInr != null
+            ? currentValueInr - purchaseValueInr
+            : null;
+          const lrsXirr = calculateLrsHistoryXirr({
+            transactions: (lrsQuantityHistoryByHoldingId.get(currentLrsHoldingId(h.id)) || []) as any,
+            terminal: {
+              quantity: displayHolding.quantity ?? null,
+              currentValue: nativeCurrentValue,
+              valuationDate: metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
+              currency: investmentCurrency,
+            },
+          });
           const ledgerOptions = {
             holding: { ...effectiveHolding, quantity: displayHolding.quantity },
             portfolioId: p.id,
@@ -3706,19 +3793,30 @@ export async function registerRoutes(
             currency: h.currency || p.currency || "USD",
             quantity: displayHolding.quantity ?? null,
             avgCost: h.avgCost ?? null,
+            nativeAvgCost,
+            avgCostInr,
             marketPrice: liveValuation.marketPrice ?? h.marketPrice ?? null,
+            nativeMarketPrice,
+            nativePurchaseValue,
+            purchaseValueInr,
             purchaseValue: h.purchaseValue ?? null,
             purchaseDate,
             currentValue,
+            nativeCurrentValue,
+            currentValueInr,
             livePriced: !!quote && !liveValuation.livePricingUnavailableReason,
             gainValue: displayMetrics?.gainValue ??
               ((currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null)),
+            nativeGainValue,
+            gainValueInr,
             gainPct: displayMetrics?.gainPct ??
               ((livePrice && currentValue != null && h.purchaseValue)
                 ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
                 : (h.gainPct ?? null)),
             accountId: h.accountId || null,
-            irr: ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
+            irr: lrsXirr.status === "calculated"
+              ? lrsXirr.value
+              : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
             asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
             rawRowJson: h.rawRowJson || null,
             investmentType: metadata?.investmentType || null,
@@ -7325,7 +7423,11 @@ export async function registerRoutes(
         // must remain unavailable rather than falling through and reviving the
         // original trade ledger.
         if (!history || !terminal) return null;
-        return { result: calculateLrsHistoryXirr({ transactions: history, terminal }), reportedXirr: terminal.irr };
+        const terminalWithHistory = applyEffectiveLrsHistoryToTerminal(history, terminal);
+        return {
+          result: calculateLrsHistoryXirr({ transactions: history, terminal: terminalWithHistory }),
+          reportedXirr: terminal.irr,
+        };
       });
       if (lrsPerformance) {
         const result = lrsPerformance.result;

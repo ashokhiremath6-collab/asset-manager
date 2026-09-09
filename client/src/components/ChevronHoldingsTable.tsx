@@ -1007,12 +1007,12 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       )}
                     </td>
                     {showInrColumns && <td className="px-1.5 py-1.5 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-inr-${h.id}`}>{h.currentValueInr != null ? fmtMoney(h.currentValueInr, "INR") : "—"}</td>}
-                    <td className={`px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValue ?? 0)}`} data-private>
+                    <td className={`px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValue ?? 0)}`} data-private data-testid={showInrColumns ? `text-${testIdPrefix}-gain-native-${h.id}` : undefined}>
                       {h.gainValue != null ? (
                         <AmountWithTooltip value={h.gainValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.gainValue, h.currency)} />
                       ) : "—"}
                     </td>
-                    {showInrColumns && <td className={`px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValueInr ?? 0)}`} data-private>{h.gainValueInr != null ? fmtMoney(h.gainValueInr, "INR") : "—"}</td>}
+                    {showInrColumns && <td className={`px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValueInr ?? 0)}`} data-private data-testid={`text-${testIdPrefix}-gain-inr-${h.id}`}>{h.gainValueInr != null ? fmtMoney(h.gainValueInr, "INR") : "—"}</td>}
                     <td className="px-1.5 py-1.5 text-right">
                       {h.gainPct != null ? (
                         <span className={`font-mono text-xs tabular-nums ${posNeg(h.gainPct)}`}>{h.gainPct.toFixed(2)}%</span>
