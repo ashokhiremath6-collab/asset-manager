@@ -291,7 +291,13 @@ export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCas
     ) {
       return null;
     }
-    const cashDate = cashEvidence.valueDate || cashEvidence.tradeDate || row.valueDate || row.tradeDate;
+    // A correction can change an imported security event into a different
+    // economic action while retaining the old row's settlement metadata.
+    // The corrected security trade date is authoritative. Only a separate
+    // cash companion contributes its settlement/value date.
+    const cashDate = cashEvidence === row
+      ? row.tradeDate || row.valueDate
+      : cashEvidence.valueDate || cashEvidence.tradeDate || row.tradeDate || row.valueDate;
     if (!validIsoDate(cashDate)) return null;
     const date = new Date(`${cashDate}T00:00:00.000Z`);
     if (row.action === "DIVIDEND" || row.action === "INTEREST") {

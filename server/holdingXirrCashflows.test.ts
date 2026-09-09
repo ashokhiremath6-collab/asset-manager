@@ -238,6 +238,7 @@ test("unlinked zero-unit DBS cash evidence supplies proceeds without changing un
         id: "subscription", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
         entityId: "entity-1", action: "SUBSCRIPTION", quantity: 205,
         amount: 24_114.15, currency: "USD", tradeDate: "2023-02-22",
+        valueDate: "2026-08-06", legKind: "SECURITY", linkedEventId: "event-1",
       },
       {
         id: "first-sale", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
@@ -264,6 +265,7 @@ test("unlinked zero-unit DBS cash evidence supplies proceeds without changing un
   });
 
   assert.deepEqual(flows?.map((flow) => flow.amount), [-24_114.15, 54_723, 88_015.96]);
+  assert.equal(flows?.[0].date.toISOString().slice(0, 10), "2023-02-22");
   const metrics = computeLiveHoldingMetrics({
     quantity: 10,
     livePrice: 231,

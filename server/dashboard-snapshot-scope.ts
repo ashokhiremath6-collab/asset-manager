@@ -55,6 +55,14 @@ export function suppressSupersededDbsHoldings<
   const authoritativeNames = new Map<string, Set<string>>();
   const normalizeAccountId = (value: unknown) =>
     String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const matchesOneAuthoritativeMaskedAccount = (maskedAccount: string, authoritative: Set<string>) => {
+    if (!/X{2,}/.test(maskedAccount)) return false;
+    const pattern = new RegExp(`^${maskedAccount
+      .split(/(X{2,})/)
+      .map((part) => /^X{2,}$/.test(part) ? `[A-Z0-9]{${part.length}}` : part)
+      .join("")}$`);
+    return Array.from(authoritative).filter((account) => pattern.test(account)).length === 1;
+  };
   const normalizeName = (value: unknown) =>
     String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   const addScopedValue = (target: Map<string, Set<string>>, entityId: string, value: string) => {
@@ -88,7 +96,11 @@ export function suppressSupersededDbsHoldings<
       if (entry.latest.sourceName !== "Wealth Register Report") return true;
 
       const accountId = normalizeAccountId(holding.accountId);
-      const sameDbsAccount = !!accountId && authoritativeAccountIds.get(entityId)?.has(accountId);
+      const authoritativeAccounts = authoritativeAccountIds.get(entityId) || new Set<string>();
+      const sameDbsAccount = !!accountId && (
+        authoritativeAccounts.has(accountId)
+        || matchesOneAuthoritativeMaskedAccount(accountId, authoritativeAccounts)
+      );
       if (sameDbsAccount) return false;
 
       const holdingName = normalizeName(holding.companyName);

@@ -75,6 +75,10 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** repeated publishes retained the same environment-derived version identifier, while CrowdStrike's valid reconciled flows still failed only in the primary production solver.
 **How to apply:** diagnose from source/current flow counts and the live reason code; when the primary solver returns null, run the dated-amount bisection fallback before withholding XIRR.
 
+**Rule:** a corrected security transaction's trade date controls XIRR; never let settlement metadata inherited from the replaced import override it. A separate cash companion may use its own value date.
+**Why:** CrowdStrike's corrected 2023 subscription retained the replaced DBS sale's 2026 value date, putting the investment after a sale and making every XIRR solver reject the timeline.
+**How to apply:** for the security row itself use tradeDate first; use valueDate first only when cash evidence comes from a distinct linked or matched cash row.
+
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 
 **Why:** the user reported one entry appearing three times. Request replay protection must distinguish transport retries from separate intended trades.

@@ -339,6 +339,32 @@ test("matching accounts in non-Wealth-Register portfolios are not broadly suppre
   assert.equal(selected[0].latest.id, "manual");
 });
 
+test("a uniquely matching masked Wealth Register account is superseded by DBS", () => {
+  const selected = suppressSupersededDbsHoldings([
+    {
+      portfolio: { name: "LRS – Equity Mutual Funds", entityId: null },
+      latest: { id: "legacy", sourceName: "Wealth Register Report", evidenceKind: null },
+      holdings: [{
+        entityId: "ashok",
+        accountId: "S-xx8744-0",
+        companyName: "Polar Capital Artificial Intelligence Fund",
+      }],
+    },
+    {
+      portfolio: { name: "LRS – DBS Mutual Fund", entityId: "ashok" },
+      latest: { id: "august", sourceName: "DBS Investment Statement:new", evidenceKind: "DBS_RECONCILED" },
+      holdings: [{
+        entityId: "ashok",
+        accountId: "S-618744-0",
+        companyName: "Polar Capital Artificial Intelligence ARINFRU ID(USD) Fund - RX - USD - Acc",
+      }],
+    },
+  ]);
+
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].latest.id, "august");
+});
+
 test("dashboard applies the same DBS supersession projection as the LRS summary", () => {
   const selected = applyLrsCurrentView([
     {
