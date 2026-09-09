@@ -202,7 +202,7 @@ import {
   registerLrsRecordHistoryRoutes,
 } from "./lrs-record-history";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
-import { normalizeDateToIso } from "./xirr";
+import { calculateXIRR, normalizeDateToIso } from "./xirr";
 import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
@@ -3780,13 +3780,22 @@ export async function registerRoutes(
               })
             : null;
           const nativeQuotePrice = quote?.currency === investmentCurrency ? quote.price : undefined;
-          const ledgerMetrics = nativeQuotePrice && ledgerCashFlows
+          const ledgerTerminalDate = quote && !liveValuation.livePricingUnavailableReason
+            ? currentIstIsoDate()
+            : normalizeDateToIso(
+                metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
+              );
+          const ledgerTerminalPrice = nativeQuotePrice
+            ?? (nativeCurrentValue != null && Number(displayHolding.quantity) > 0
+              ? nativeCurrentValue / Number(displayHolding.quantity)
+              : undefined);
+          const ledgerMetrics = ledgerTerminalPrice && ledgerTerminalDate && ledgerCashFlows
             ? computeLiveHoldingMetrics({
                 quantity: displayHolding.quantity,
-                livePrice: nativeQuotePrice,
+                livePrice: ledgerTerminalPrice,
                 purchaseValue: null,
                 cashFlows: ledgerCashFlows,
-                terminalDate: currentIstIsoDate(),
+                terminalDate: ledgerTerminalDate,
               })
             : null;
           let statedIrr = typeof h.irr === "number" ? h.irr : null;
@@ -7506,7 +7515,6 @@ export async function registerRoutes(
                 amount: terminal.currentValue,
               },
             ];
-            const { calculateXIRR } = await import("./xirr");
             const rate = calculateXIRR(flowsWithTerminal);
             value = rate == null || !Number.isFinite(rate) ? null : rate * 100;
             includedFlowCount = flowsWithTerminal.length;

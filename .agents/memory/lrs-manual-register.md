@@ -63,6 +63,10 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** the user explicitly requires their edited version to win; replaying superseded imports, corrections, and settlement cash creates conflicting quantities and suppresses valid XIRR.
 **How to apply:** resolve current correction lineage once for every list and performance read, prefer native-currency unit evidence, and attach settlement evidence without changing the edited event's units. Return structured diagnostics when XIRR is withheld.
 
+**Rule:** LRS list XIRR must support a dated native statement terminal without requiring a live quote; the performance route must use the statically bundled shared solver.
+**Why:** participation certificates do not trigger the ordinary-share performance fetch, and a deployed dynamic solver path returned null for otherwise valid CrowdStrike flows.
+**How to apply:** calculate ledger XIRR in the list from native current value ÷ units at the statement date when no quote exists; keep the same solver import across list and performance paths.
+
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 
 **Why:** the user reported one entry appearing three times. Request replay protection must distinguish transport retries from separate intended trades.

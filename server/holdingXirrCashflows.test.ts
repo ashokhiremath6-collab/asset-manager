@@ -235,8 +235,18 @@ test("unlinked zero-unit DBS cash evidence supplies proceeds without changing un
     transactions: [
       {
         id: "subscription", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
-        entityId: "entity-1", action: "SUBSCRIPTION", quantity: 420,
+        entityId: "entity-1", action: "SUBSCRIPTION", quantity: 205,
         amount: 24_114.15, currency: "USD", tradeDate: "2023-02-22",
+      },
+      {
+        id: "first-sale", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "SELL", quantity: 100,
+        amount: 54_723, currency: "USD", tradeDate: "2025-11-10",
+      },
+      {
+        id: "split", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "SPLIT", quantity: 315,
+        amount: 0, currency: "USD", tradeDate: "2026-07-02",
       },
       {
         id: "security-sale", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
@@ -252,7 +262,16 @@ test("unlinked zero-unit DBS cash evidence supplies proceeds without changing un
     ],
   });
 
-  assert.deepEqual(flows?.map((flow) => flow.amount), [-24_114.15, 88_015.96]);
+  assert.deepEqual(flows?.map((flow) => flow.amount), [-24_114.15, 54_723, 88_015.96]);
+  const metrics = computeLiveHoldingMetrics({
+    quantity: 10,
+    livePrice: 231,
+    purchaseValue: null,
+    cashFlows: flows!,
+    terminalDate: "2026-08-31",
+  });
+  assert.ok(metrics?.irr != null);
+  assert.ok(Math.abs(metrics.irr - 77.0732975641111) < 1e-8);
 });
 
 test("native-currency purchase wins over a duplicate mislabeled branch and corrected distributions dedupe", () => {
