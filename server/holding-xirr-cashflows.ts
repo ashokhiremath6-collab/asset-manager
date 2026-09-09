@@ -246,7 +246,12 @@ export function deriveHoldingLedgerPurchaseDate(opts: HoldingLedgerOptions): str
   return dates[0] || null;
 }
 
-export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCashFlow[] | null {
+export type HoldingLedgerProjection = {
+  netQuantity: number;
+  cashFlows: XirrCashFlow[];
+};
+
+export function projectHoldingLedger(opts: HoldingLedgerOptions): HoldingLedgerProjection | null {
   const { candidates, rows } = selectHoldingLedgerRows(opts);
 
   let netQuantity = 0;
@@ -301,22 +306,29 @@ export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCas
     if (!validIsoDate(cashDate)) return null;
     const date = new Date(`${cashDate}T00:00:00.000Z`);
     if (row.action === "DIVIDEND" || row.action === "INTEREST") {
-      cashFlows.push({ date, amount: Math.abs(rawAmount) });
+      cashFlows.push({ date, amount: Math.abs(rawAmount), currency: String(cashEvidence.currency || row.currency || "").toUpperCase() });
       continue;
     }
     if (row.action === "FEE") {
-      cashFlows.push({ date, amount: -Math.abs(rawAmount) });
+      cashFlows.push({ date, amount: -Math.abs(rawAmount), currency: String(cashEvidence.currency || row.currency || "").toUpperCase() });
       continue;
     }
     if (!Number.isFinite(quantity) || quantity <= 0) return null;
     const isBuy = row.action === "BUY" || row.action === "SUBSCRIPTION";
     netQuantity += isBuy ? quantity : -quantity;
-    cashFlows.push({ date, amount: isBuy ? -Math.abs(rawAmount) : Math.abs(rawAmount) });
+    cashFlows.push({
+      date, amount: isBuy ? -Math.abs(rawAmount) : Math.abs(rawAmount),
+      currency: String(cashEvidence.currency || row.currency || "").toUpperCase(),
+    });
   }
 
   if (cashFlows.length === 0 || !cashFlows.some((flow) => flow.amount < 0)) return null;
   const currentQuantity = Number(opts.holding.quantity || 0);
   const tolerance = Math.max(1e-6, Math.abs(currentQuantity) * 1e-5);
   if (Math.abs(netQuantity - currentQuantity) > tolerance) return null;
-  return cashFlows;
+  return { netQuantity, cashFlows };
+}
+
+export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCashFlow[] | null {
+  return projectHoldingLedger(opts)?.cashFlows ?? null;
 }

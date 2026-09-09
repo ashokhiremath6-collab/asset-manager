@@ -3,7 +3,7 @@
  * bracketed fallback. Shared between the server report builders and the
  * client, so drill-down aggregates match the server exactly.
  */
-export type XirrCashFlow = { date: Date; amount: number };
+export type XirrCashFlow = { date: Date; amount: number; currency?: string };
 
 function daysBetween(d1: Date, d2: Date): number {
   return (d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24);

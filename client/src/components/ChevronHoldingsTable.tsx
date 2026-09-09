@@ -515,7 +515,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = false, showInrColumns = false }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = false, showInrColumns = false, groupXirr }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
@@ -559,6 +559,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   showSerialNumbers?: boolean;
   /** Show separate INR display columns beside native monetary columns. */
   showInrColumns?: boolean;
+  /** Authoritative cash-flow aggregates keyed by groupId; avoids averaging holding XIRRs. */
+  groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null }>;
 }) {
   const hide = new Set(hideColumns || []);
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
@@ -684,7 +686,13 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           : showInrColumns
             ? (b.currentValueInr || 0) - (a.currentValueInr || 0)
             : (b.currentValue || 0) - (a.currentValue || 0));
-      g.irr = g.irrW > 0 ? g.irrA / g.irrW : null;
+      const aggregateXirr = groupXirr?.[g.id];
+      g.irr = groupXirr !== undefined
+        ? (aggregateXirr?.status === "calculated" ? aggregateXirr.value : null)
+        : g.irrW > 0 ? g.irrA / g.irrW : null;
+      g.irrUnavailableReason = aggregateXirr?.status === "unavailable"
+        ? aggregateXirr.reason
+        : groupXirr !== undefined ? "Aggregate XIRR is loading or unavailable." : null;
       const inv = sumAll(g.invested);
       g.gainPct = showInrColumns && g.investedInr > 0
         ? (g.gainInr / g.investedInr) * 100
@@ -716,7 +724,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
       ? (g.currentInr / grand.currentInr) * 100
       : singleCurrency && grand.currentRaw > 0 ? (g.currentRaw / grand.currentRaw) * 100 : null;
     return { groups, grand, singleCurrency };
-  }, [rows, rowSort, showSerialNumbers]);
+  }, [rows, rowSort, showSerialNumbers, showInrColumns, groupXirr]);
 
   const renderTotals = (m: Record<string, number>) => {
     const parts = Object.entries(m).filter(([, v]) => v !== 0 || Object.keys(m).length === 1);
@@ -873,7 +881,10 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       <span className="text-xs font-normal text-muted-foreground ml-1">({g.rows.length})</span>
                     </span>
                   </td>
-                  <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums">
+                  <td
+                    className="px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums"
+                    title={g.irrUnavailableReason || undefined}
+                  >
                     {g.irr != null ? `${g.irr.toFixed(2)}%` : "—"}
                   </td>
                   {Array.from({ length: 1 + midColsVisible + inrMidColsVisible }, (_, i) => <td key={i} />)}

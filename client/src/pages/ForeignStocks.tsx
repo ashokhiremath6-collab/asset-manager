@@ -133,6 +133,45 @@ export default function ForeignStocks() {
     () => resolveEntitySelection(localScope, entities || [], fgGroups, fg?.members || []),
     [localScope, entities, fgGroups, fg],
   );
+  const aggregateEntityIds = useMemo(() => (entities || [])
+    .filter((entity: any) =>
+      (globalEntityFilter.matchesId(entity.id) || globalEntityFilter.matchesName(entity.name)) &&
+      (localFilter.matchesId(entity.id) || localFilter.matchesName(entity.name)))
+    .map((entity: any) => entity.id)
+    .sort(), [entities, globalEntityFilter, localFilter]);
+  const aggregateQueryString = useMemo(() => {
+    const params = new URLSearchParams();
+    const entityScopeApplied = globalEntityFilter.entityIds !== null || localFilter.entityIds !== null;
+    if (entityScopeApplied) {
+      // Presence means "apply entity scope"; an empty value deliberately
+      // selects none rather than accidentally broadening to the whole family.
+      params.set("entityIds", aggregateEntityIds.join(","));
+      const includesUnassigned =
+        (globalEntityFilter.entityIds === null || globalEntityFilter.includeUnassigned) &&
+        (localFilter.entityIds === null || localFilter.includeUnassigned);
+      if (includesUnassigned) params.set("includeUnassigned", "true");
+    }
+    if (advisorFilter !== "all") params.set("advisorId", advisorFilter);
+    if (typeFilter !== "all") params.set("investmentType", typeFilter);
+    return params.toString();
+  }, [aggregateEntityIds, advisorFilter, typeFilter, globalEntityFilter, localFilter]);
+  const { data: aggregateXirr, isLoading: aggregateXirrLoading } = useQuery<{
+    rateUnit: "percentage-points";
+    currency: "INR";
+    headline: { status: "calculated" | "unavailable"; value: number | null; reason: string | null };
+    categories: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null }>;
+  }>({
+    queryKey: ["lrs-aggregate-xirr", aggregateQueryString],
+    queryFn: async () => {
+      const response = await fetch(`/api/lrs/aggregate-xirr${aggregateQueryString ? `?${aggregateQueryString}` : ""}`, {
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Failed to load aggregate LRS XIRR");
+      return response.json();
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
 
   const scopedHoldings = useMemo(() => {
     return (lrsHoldings || [])
@@ -200,8 +239,8 @@ export default function ForeignStocks() {
       id: h.id,
       name: h.name || h.companyName,
       subLabel: h.entityName ?? null,
-      groupId: `lrs-type:${h.investmentType || h.portfolioId}`,
-      groupLabel: h.investmentType || String(h.portfolioName || "").replace(/^LRS\s*[–-]\s*/, ""),
+      groupId: `lrs-type:${h.investmentType || "Unassigned"}`,
+      groupLabel: h.investmentType || "Unassigned",
       irr: h.irr ?? calculatedStockXirr.get(h.id) ?? null,
       quantity: h.quantity ?? null,
       avgCost: nativeAvgCost,
@@ -246,6 +285,12 @@ export default function ForeignStocks() {
       });
     });
   }, [filteredHoldings, calculatedStockXirr]);
+  const categoryAggregateXirr = useMemo(() => Object.fromEntries(
+    Object.entries(aggregateXirr?.categories || {}).map(([category, result]) => [
+      `lrs-type:${category}`,
+      result,
+    ]),
+  ), [aggregateXirr]);
 
   const visibleSummary = useMemo(() => {
     let totalValueInr = 0;
@@ -273,7 +318,9 @@ export default function ForeignStocks() {
     return `₹${val.toLocaleString("en-IN")}`;
   };
   const valuationIncomplete = visibleSummary.missingInrValuations > 0;
-  const showForeignSummary = !holdingsLoading && filteredHoldings.length > 0;
+  // Realised, fully exited lineages still contribute to aggregate XIRR even
+  // when no current holding row remains visible.
+  const showForeignSummary = !holdingsLoading && foreignPortfolios.length > 0;
 
   const createMutation = useMutation({
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "FOREIGN_STOCKS" }),
@@ -890,7 +937,7 @@ export default function ForeignStocks() {
       </Dialog>
 
       {showForeignSummary && (
-        <div className="grid grid-cols-3 gap-4" data-testid="foreign-summary-banner">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" data-testid="foreign-summary-banner">
           <Card>
             <CardContent className="pt-5 pb-4">
               <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">{valuationIncomplete ? "INR valuation coverage" : "Total Value (INR)"}</p>
@@ -905,6 +952,24 @@ export default function ForeignStocks() {
                  <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-value" data-private><AmountWithTooltip value={visibleSummary.totalValueInr} display={fmtCr(visibleSummary.totalValueInr)} /></p>
               )}
                <p className="text-xs text-muted-foreground mt-1">Across {visibleSummary.portfolioCount} portfolios</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-5 pb-4">
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Aggregate XIRR (INR)</p>
+              {aggregateXirrLoading ? (
+                <p className="text-lg font-semibold text-muted-foreground">Loading…</p>
+              ) : aggregateXirr?.headline.status === "calculated" && aggregateXirr.headline.value != null ? (
+                <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-aggregate-xirr">
+                  {aggregateXirr.headline.value.toFixed(2)}%
+                </p>
+              ) : (
+                <div data-testid="foreign-aggregate-xirr-incomplete">
+                  <p className="text-lg font-bold tracking-tight text-amber-800">Unavailable</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{aggregateXirr?.headline.reason || "Complete dated history and FX coverage are required."}</p>
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground mt-1">Money-weighted from INR cash flows</p>
             </CardContent>
           </Card>
           <Card>
@@ -1027,7 +1092,7 @@ export default function ForeignStocks() {
                     })}
                   </div>
                 </details>
-                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" showInrColumns editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="Correct imported investment details here. This creates an audited correction overlay; use “Edit metadata” only for advisor and type." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }, { key: "isin", apiKey: "isin" }, { key: "folio", apiKey: "accountId", label: "Account ID" }]} />
+                <ChevronHoldingsTable rows={chevronRows} groupXirr={categoryAggregateXirr} testIdPrefix="lrs" showInrColumns editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="Correct imported investment details here. This creates an audited correction overlay; use “Edit metadata” only for advisor and type." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }, { key: "isin", apiKey: "isin" }, { key: "folio", apiKey: "accountId", label: "Account ID" }]} />
               </>
             )}
           </CardContent>

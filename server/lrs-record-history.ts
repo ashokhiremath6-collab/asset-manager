@@ -14,6 +14,7 @@ import { isRecognizedLrsInvestmentType } from "@shared/lrs-entry";
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
+import { projectHoldingLedger, selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -322,12 +323,14 @@ export async function loadEffectiveLrsRecordHistory(
 export async function loadEffectiveLrsCurrentHolding(
   tx: TenantDbTx, tenantId: string, holdingId: string,
 ): Promise<{
+  holdingId: string; entityId: string | null; instrumentName: string;
+  isActive: boolean; advisorId: string | null;
   quantity: number; valuationQuantity: number; currentValue: number | null;
   valuationDate: string | null; currency: string | null; irr: number | null;
   investmentType: string | null;
 } | null> {
   const lineage = await loadLineage(tx, tenantId, holdingId);
-  if (!lineage?.current.metadata) return null;
+  if (!lineage) return null;
   const [holding] = await overlayHoldingRows(
     tx, tenantId, "equity_holding", [lineage.current.holding],
   );
@@ -347,16 +350,103 @@ export async function loadEffectiveLrsCurrentHolding(
     ? nativeCurrentValue
     : storedCurrency === currency ? holding.currentValue : null;
   return {
+    holdingId: lineage.current.holding.id,
+    entityId: lineage.current.holding.entityId ?? lineage.current.portfolio.entityId ?? null,
+    instrumentName: holding.companyName,
+    isActive: !lineage.current.metadata?.deletedAt,
+    advisorId: lineage.current.metadata?.advisorId ?? null,
     quantity: holding.quantity,
     valuationQuantity,
     currentValue,
     // Explicit manual valuation dates are authoritative. Imported/corrected
     // statement rows use their own source snapshot date, matching the LRS
     // current-view response without introducing a live quote valuation.
-    valuationDate: lineage.current.metadata.valuationDate ?? lineage.current.snapshotAsOfDate,
+    valuationDate: lineage.current.metadata?.valuationDate ?? lineage.current.snapshotAsOfDate,
     currency,
     irr: holding.irr,
-    investmentType: lineage.current.metadata.investmentType,
+    investmentType: lineage.current.metadata?.investmentType
+      ?? (typeof raw.investmentType === "string" ? raw.investmentType : "FOREIGN_STOCKS"),
+  };
+}
+
+/**
+ * Canonical imported-ledger projection used by aggregate performance. Unlike
+ * record history, this intentionally retains subscriptions, redemptions,
+ * distributions, fees, splits, and linked cash evidence.
+ */
+export async function loadEffectiveLrsLedgerCashFlows(
+  tx: TenantDbTx, tenantId: string, holdingId: string,
+): Promise<{
+  cashFlows: Array<{ date: string; amount: number; currency: string }>;
+  projectedQuantity: number;
+} | null> {
+  const lineage = await loadLineage(tx, tenantId, holdingId);
+  if (!lineage) return null;
+  const [terminal] = await overlayHoldingRows(tx, tenantId, "equity_holding", [lineage.current.holding]);
+  if (!terminal) return null;
+  const rows = await tx.select().from(tradeTransactions).where(and(
+    eq(tradeTransactions.tenantId, tenantId),
+    inArray(tradeTransactions.appliedHoldingId, lineage.ids),
+  ));
+  const currentRows = selectCurrentLedgerVersions(rows);
+  const events = await tx.select().from(lrsRecordHistoryEvents).where(and(
+    eq(lrsRecordHistoryEvents.tenantId, tenantId),
+    inArray(lrsRecordHistoryEvents.holdingId, lineage.ids),
+  ));
+  const latest = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
+  for (const event of events) {
+    const prior = latest.get(event.recordId);
+    if (!prior || prior.version < event.version) latest.set(event.recordId, event);
+  }
+  const revised = currentRows.flatMap((row) => {
+    const event = latest.get(row.id);
+    if (!event) return [row];
+    latest.delete(row.id);
+    if (event.isDeleted) return [];
+    return [{
+      ...row,
+      action: event.action,
+      tradeDate: event.tradeDate,
+      quantity: event.quantity ?? 0,
+      price: event.price,
+      charges: event.fees,
+      amount: event.amount,
+      grossAmount: event.grossAmount,
+      currency: event.currency,
+      valueDate: row.valueDate,
+    }];
+  });
+  // A manual record can exist before an imported row. It is still part of
+  // the canonical ledger projection, rather than suppressing unrelated rows.
+  for (const event of Array.from(latest.values())) {
+    if (!event.isDeleted) revised.push({
+      id: event.recordId, action: event.action, tradeDate: event.tradeDate,
+      quantity: event.quantity ?? 0, price: event.price, charges: event.fees,
+      amount: event.amount, currency: event.currency, valueDate: event.tradeDate,
+      appliedHoldingId: lineage.current.holding.id, portfolioId: lineage.current.portfolio.id,
+      entryMode: "APPLIED",
+    } as typeof revised[number]);
+  }
+  const investmentCurrency = resolveInvestmentCurrency(terminal, lineage.current.portfolio);
+  const projection = projectHoldingLedger({
+    holding: {
+      ...terminal,
+      id: lineage.current.holding.id,
+      quantity: terminal.quantity,
+      currency: investmentCurrency,
+    },
+    portfolioId: lineage.current.portfolio.id,
+    transactions: revised,
+    allowIdentityMatch: false,
+  });
+  if (!projection) return { cashFlows: [], projectedQuantity: 0 };
+  return {
+    projectedQuantity: projection.netQuantity,
+    cashFlows: projection.cashFlows.map((flow) => ({
+      date: flow.date.toISOString().slice(0, 10),
+      amount: flow.amount,
+      currency: String(flow.currency || investmentCurrency || "").toUpperCase(),
+    })),
   };
 }
 
