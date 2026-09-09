@@ -200,6 +200,7 @@ import {
   registerLrsRecordHistoryRoutes,
 } from "./lrs-record-history";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
+import { normalizeDateToIso } from "./xirr";
 import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
@@ -3727,7 +3728,14 @@ export async function registerRoutes(
             terminal: {
               quantity: displayHolding.quantity ?? null,
               currentValue: nativeCurrentValue,
-              valuationDate: metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
+              // A verified live quote is today's terminal valuation. Imported
+              // snapshot dates may be display-formatted and are normalized
+              // before entering the strict XIRR calculator.
+              valuationDate: quote && !liveValuation.livePricingUnavailableReason
+                ? currentIstIsoDate()
+                : normalizeDateToIso(
+                    metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
+                  ),
               currency: investmentCurrency,
             },
           });

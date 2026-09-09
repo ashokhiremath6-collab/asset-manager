@@ -31,6 +31,10 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** INR-wrapped imports were displayed as native gains, producing impossible gains while INR gains and XIRR were blank.
 **How to apply:** convert the native basis once with the verified FX rate, subtract like currencies, and use native terminal value/currency for XIRR. Never label stored INR basis as native.
 
+**Rule:** live-priced LRS XIRR uses the live valuation day as its terminal date; statement-only XIRR must normalize the statement date to ISO first.
+**Why:** display-formatted snapshot dates caused otherwise complete stock histories to show no XIRR after live repricing.
+**How to apply:** keep the strict XIRR date contract; choose the valuation source's date before calculation rather than passing presentation dates through.
+
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 
 **Why:** the user reported one entry appearing three times. Request replay protection must distinguish transport retries from separate intended trades.
