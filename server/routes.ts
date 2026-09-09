@@ -7457,6 +7457,9 @@ export async function registerRoutes(
   });
 
   app.get("/api/holdings/:id/performance", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "private, no-store, no-cache, must-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const sourceHolding = await storage.getHolding(param(req, "id"));
@@ -7534,8 +7537,11 @@ export async function registerRoutes(
                 amount: terminal.currentValue,
               },
             ];
-            const rate = calculateXIRR(flowsWithTerminal)
-              ?? calculateBracketedXIRR(flowsWithTerminal);
+            const primaryRate = calculateXIRR(flowsWithTerminal);
+            const bracketedRate = primaryRate == null
+              ? calculateBracketedXIRR(flowsWithTerminal)
+              : null;
+            const rate = primaryRate ?? bracketedRate;
             value = rate == null || !Number.isFinite(rate) ? null : rate * 100;
             includedFlowCount = flowsWithTerminal.length;
           }
@@ -7550,6 +7556,17 @@ export async function registerRoutes(
             terminalValue: terminal.currentValue,
             terminalDate: terminal.valuationDate,
             currency: terminal.currency,
+            cashFlows: ledgerCashFlows?.map((flow) => ({
+              date: flow.date.toISOString().slice(0, 10),
+              amount: flow.amount,
+            })) || [],
+            solver: value == null
+              ? {
+                  version: "primary-plus-bracketed-v2",
+                  primaryResult: primaryRate ?? null,
+                  bracketedResult: bracketedRate ?? null,
+                }
+              : undefined,
             status: value == null ? "incomplete" : "ok",
             reasonCode: !ledgerCashFlows
               ? "ledger_reconciliation_failed"
