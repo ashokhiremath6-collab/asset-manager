@@ -3,8 +3,7 @@
  * FOREIGN_STOCKS asset class.  Keep these labels stable: they are persisted.
  */
 export const LRS_INVESTMENT_TYPES = [
-  "ELN (FIXED COUPON RATE)",
-  "ELN (OTHER)",
+  "ELN",
   "ORDINARY SHARES",
   "MUTUAL FUNDS",
   "PARTICIPATION CERTIFICATE",
@@ -16,8 +15,27 @@ export const LRS_INVESTMENT_TYPES = [
 
 export type LrsInvestmentType = typeof LRS_INVESTMENT_TYPES[number];
 
+const LEGACY_LRS_ELN_TYPES = ["ELN (FIXED COUPON RATE)", "ELN (OTHER)"] as const;
+
+export function isRecognizedLrsInvestmentType(value: string | null | undefined): boolean {
+  return (LRS_INVESTMENT_TYPES as readonly string[]).includes(String(value || ""))
+    || (LEGACY_LRS_ELN_TYPES as readonly string[]).includes(String(value || ""));
+}
+
+export function toLrsDisplayInvestmentType(
+  investmentType: string | null | undefined,
+  instrumentName: string | null | undefined,
+): string | null {
+  const name = String(instrumentName || "").trim();
+  if (/^(ordinary shares?|common stock|exchange traded fund|american depositary receipt|depositary receipt)\b/i.test(name)) {
+    return "ORDINARY SHARES";
+  }
+  if (String(investmentType || "").startsWith("ELN")) return "ELN";
+  return investmentType || null;
+}
+
 export const LRS_TYPE_GROUPS = {
-  EQUITY: LRS_INVESTMENT_TYPES.slice(0, 5),
+  EQUITY: LRS_INVESTMENT_TYPES.slice(0, 4),
   "FIXED INCOME": ["BONDS & DEBENTURES"],
   ALTERNATIVE: ["ALTERNATIVE FUNDS"],
   CASH: ["CASH INVESTMENTS", "BANK CASH"],

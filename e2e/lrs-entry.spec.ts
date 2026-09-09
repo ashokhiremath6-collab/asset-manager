@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
 const advisors = [{ id: "advisor-a", name: "Advisor Alpha" }, { id: "advisor-b", name: "Advisor Beta" }];
 const types = [
-  "ELN (FIXED COUPON RATE)", "ELN (OTHER)", "ORDINARY SHARES", "MUTUAL FUNDS",
+  "ELN", "ORDINARY SHARES", "MUTUAL FUNDS",
   "PARTICIPATION CERTIFICATE", "BONDS & DEBENTURES", "ALTERNATIVE FUNDS", "CASH INVESTMENTS", "BANK CASH",
 ];
 const manual = {
@@ -133,6 +133,36 @@ test("LRS stock rows load calculated XIRR when the list value is missing", async
     : entry);
   await page.reload();
   await expect(page.getByTestId("row-lrs-holding-manual-a")).toContainText("9.46%");
+});
+
+test("misclassified shares move out of alternative funds and legacy ELNs merge", async ({ page }) => {
+  const state = await setup(page);
+  state.entries = [
+    {
+      ...manual,
+      id: "misclassified-share",
+      name: "Ordinary Share, Issuer: Alphabet Inc; Custodian: Bank of New York",
+      investmentType: "ALTERNATIVE FUNDS",
+    },
+    {
+      ...manual,
+      id: "misclassified-etf",
+      name: "Exchange Traded Fund, Issuer: Invesco QQQ Trust Series 1",
+      investmentType: "ALTERNATIVE FUNDS",
+    },
+    { ...manual, id: "legacy-eln-fixed", name: "Structured note A", investmentType: "ELN (FIXED COUPON RATE)" },
+    { ...manual, id: "legacy-eln-other", name: "Structured note B", investmentType: "ELN (OTHER)" },
+  ];
+  await page.reload();
+
+  await expect(page.getByTestId("row-lrs-holding-misclassified-share")).toBeVisible();
+  await expect(page.getByTestId("row-lrs-holding-misclassified-etf")).toBeVisible();
+  const visiblePageText = await page.locator("body").innerText();
+  expect(visiblePageText).toContain("ORDINARY SHARES");
+  expect(visiblePageText).toContain("ELN");
+  expect(visiblePageText).not.toContain("ALTERNATIVE FUNDS");
+  expect(visiblePageText).not.toContain("ELN (FIXED COUPON RATE)");
+  expect(visiblePageText).not.toContain("ELN (OTHER)");
 });
 
 test("shows partial INR coverage without presenting a fake complete total", async ({ page }) => {

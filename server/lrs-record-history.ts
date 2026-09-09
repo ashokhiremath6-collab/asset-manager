@@ -10,7 +10,7 @@ import {
   snapshots,
   tradeTransactions,
 } from "@shared/schema";
-import { LRS_INVESTMENT_TYPES } from "@shared/lrs-entry";
+import { isRecognizedLrsInvestmentType } from "@shared/lrs-entry";
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
@@ -367,7 +367,7 @@ async function assertWritableSetup(tx: TenantDbTx, lineage: NonNullable<Awaited<
     throw Object.assign(new Error("Deleted or superseded LRS entries are read-only; history remains record-only"), { status: 409 });
   }
   if (!current.metadata?.advisorId || !current.metadata.investmentType ||
-      !(LRS_INVESTMENT_TYPES as readonly string[]).includes(current.metadata.investmentType)) {
+      !isRecognizedLrsInvestmentType(current.metadata.investmentType)) {
     throw Object.assign(new Error("Assign an advisor and documented investment type before changing record-only history"), { status: 409 });
   }
   const [advisor] = await tx.select({ id: lrsAdvisors.id }).from(lrsAdvisors).where(and(
@@ -425,7 +425,7 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
         else if ((lineage.target.holding.rawRowJson as any)?.summaryOnly === true) {
           reason = "Aggregate LRS summary rows cannot have instrument purchase/sale history";
         } else if (!lineage.target.metadata?.advisorId || !lineage.target.metadata?.investmentType ||
-          !(LRS_INVESTMENT_TYPES as readonly string[]).includes(lineage.target.metadata.investmentType)) {
+          !isRecognizedLrsInvestmentType(lineage.target.metadata.investmentType)) {
           reason = "Assign an advisor and documented investment type before changing record-only history";
         } else {
           const [advisor] = await tx.select({ id: lrsAdvisors.id }).from(lrsAdvisors).where(and(

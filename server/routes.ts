@@ -43,7 +43,7 @@ import {
   mfReconciliationItems,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
-import { LRS_INVESTMENT_TYPES } from "@shared/lrs-entry";
+import { LRS_INVESTMENT_TYPES, toLrsDisplayInvestmentType } from "@shared/lrs-entry";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { type Server } from "http";
 import multer from "multer";
@@ -3680,7 +3680,8 @@ export async function registerRoutes(
             ...exactLedgerRows,
             ...identityLedgerRows.filter((row) => !exactIds.has(row.id)),
           ];
-          const isEln = String(metadata?.investmentType || "").startsWith("ELN");
+          const investmentType = toLrsDisplayInvestmentType(metadata?.investmentType, h.companyName);
+          const isEln = investmentType === "ELN";
           const historyProjection = isEln ? null : projectedLrsPosition(h.id, h.quantity);
           const displayHolding = isEln
             ? { ...h, quantity: 1 }
@@ -3830,7 +3831,7 @@ export async function registerRoutes(
               : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
             asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
             rawRowJson: h.rawRowJson || null,
-            investmentType: metadata?.investmentType || null,
+            investmentType,
             advisorId: metadata?.advisorId || null,
             advisorName: metadata?.advisorId ? (lrsAdvisorNameById.get(metadata.advisorId) || "Unassigned") : "Unassigned",
             isManualEntry: metadata?.isManualEntry || false,

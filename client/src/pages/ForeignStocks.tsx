@@ -26,6 +26,7 @@ import { LrsEntryDialog } from "@/components/LrsEntryDialog";
 import { LrsRecordHistoryDialog } from "@/components/LrsRecordHistoryDialog";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { lrsApi, LRS_INVESTMENT_TYPES, LRS_TYPE_GROUPS } from "@/lib/lrs-api";
+import { toLrsDisplayInvestmentType } from "@shared/lrs-entry";
 
 export default function ForeignStocks() {
   const { toast } = useToast();
@@ -134,10 +135,15 @@ export default function ForeignStocks() {
   );
 
   const scopedHoldings = useMemo(() => {
-    return (lrsHoldings || []).filter((h: any) =>
-      // Master sidebar filter still applies, then the page-local scope on top.
-      (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
-      (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
+    return (lrsHoldings || [])
+      .map((h: any) => ({
+        ...h,
+        investmentType: toLrsDisplayInvestmentType(h.investmentType, h.name || h.companyName),
+      }))
+      .filter((h: any) =>
+        // Master sidebar filter still applies, then the page-local scope on top.
+        (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
+        (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
   }, [lrsHoldings, globalEntityFilter, localFilter]);
   const filteredHoldings = useMemo(() => scopedHoldings.filter((h: any) =>
     (advisorFilter === "all" || (advisorFilter === "unassigned" ? !h.advisorId : h.advisorId === advisorFilter)) &&
@@ -194,7 +200,7 @@ export default function ForeignStocks() {
       id: h.id,
       name: h.name || h.companyName,
       subLabel: h.entityName ?? null,
-      groupId: h.portfolioId,
+      groupId: `lrs-type:${h.investmentType || h.portfolioId}`,
       groupLabel: h.investmentType || String(h.portfolioName || "").replace(/^LRS\s*[–-]\s*/, ""),
       irr: h.irr ?? calculatedStockXirr.get(h.id) ?? null,
       quantity: h.quantity ?? null,

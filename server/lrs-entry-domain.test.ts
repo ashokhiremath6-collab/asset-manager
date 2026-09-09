@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { LRS_INVESTMENT_TYPES } from "../shared/lrs-entry";
+import {
+  isRecognizedLrsInvestmentType,
+  LRS_INVESTMENT_TYPES,
+  toLrsDisplayInvestmentType,
+} from "../shared/lrs-entry";
 import {
   advisorRemovalAction,
   isStrictIsoDate,
@@ -14,12 +18,23 @@ import {
 } from "./current-value-aggregation";
 import { familyPortfolioSliceKey } from "./familySummaryBucketing";
 
-test("LRS investment type contract has the exact nine leaf labels", () => {
+test("LRS investment type contract merges ELNs and normalizes stock descriptions", () => {
   assert.deepEqual(LRS_INVESTMENT_TYPES, [
-    "ELN (FIXED COUPON RATE)", "ELN (OTHER)", "ORDINARY SHARES",
+    "ELN", "ORDINARY SHARES",
     "MUTUAL FUNDS", "PARTICIPATION CERTIFICATE", "BONDS & DEBENTURES",
     "ALTERNATIVE FUNDS", "CASH INVESTMENTS", "BANK CASH",
   ]);
+  assert.equal(toLrsDisplayInvestmentType(
+    "ALTERNATIVE FUNDS",
+    "Ordinary Share, Issuer: Alphabet Inc; Custodian: Bank of New York",
+  ), "ORDINARY SHARES");
+  assert.equal(toLrsDisplayInvestmentType(
+    "ALTERNATIVE FUNDS",
+    "Exchange Traded Fund, Issuer: Invesco QQQ Trust Series 1",
+  ), "ORDINARY SHARES");
+  assert.equal(toLrsDisplayInvestmentType("ELN (OTHER)", "Structured note"), "ELN");
+  assert.equal(toLrsDisplayInvestmentType("ELN (FIXED COUPON RATE)", "Structured note"), "ELN");
+  assert.equal(isRecognizedLrsInvestmentType("ELN (OTHER)"), true);
 });
 
 test("current projection removes a tombstone and replaces stale headline value", () => {

@@ -43,6 +43,10 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** face/notional values can look like quantities and create meaningless unit scaling or return calculations.
 **How to apply:** display quantity as 1, suppress XIRR in list/history/performance, and never apply stock unit reconciliation to ELN categories.
 
+**Rule:** explicit stock/ETF instrument descriptions override stale LRS category metadata; legacy ELN subtypes collapse to ELN.
+**Why:** source portfolios can contain mixed instruments, so grouping by source portfolio strands correctly classified rows under the wrong heading.
+**How to apply:** normalize display type from the instrument descriptor, then use that display type as both the filter value and visual group identity.
+
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 
 **Why:** the user reported one entry appearing three times. Request replay protection must distinguish transport retries from separate intended trades.
