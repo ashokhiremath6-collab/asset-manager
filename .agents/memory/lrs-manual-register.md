@@ -61,7 +61,7 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 
 **Rule:** treat the LRS data-entry register as the table of contents for economic events; the current user-edited version is authoritative and older versions are audit-only.
 **Why:** the user explicitly requires their edited version to win; replaying superseded imports, corrections, and settlement cash creates conflicting quantities and suppresses valid XIRR.
-**How to apply:** resolve current correction lineage once for every read, prefer native-currency unit evidence, and attach settlement evidence without changing the edited event's units.
+**How to apply:** resolve current correction lineage once for every list and performance read, prefer native-currency unit evidence, and attach settlement evidence without changing the edited event's units. Return structured diagnostics when XIRR is withheld.
 
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 

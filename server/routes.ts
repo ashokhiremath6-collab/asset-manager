@@ -7468,10 +7468,97 @@ export async function registerRoutes(
             reportedXirr: null,
           };
         }
+        const hasRecordHistoryRevision = history.some((row) => row.isRecordHistoryRevision);
+        if (!hasRecordHistoryRevision) {
+          const ledgerSourceRows = await tx.select().from(tradeTransactions).where(and(
+            eq(tradeTransactions.tenantId, tenantId),
+            eq(tradeTransactions.appliedHoldingId, holding.id),
+          ));
+          const currentVersions = selectCurrentLedgerVersions(ledgerSourceRows);
+          const eligibleRows = currentVersions.filter((row) => {
+            const effectiveDate = row.valueDate || row.tradeDate;
+            return row.currency?.toUpperCase() === terminal.currency?.toUpperCase()
+              && (!terminal.valuationDate || effectiveDate <= terminal.valuationDate);
+          });
+          const ledgerCashFlows = buildHoldingLedgerCashFlows({
+            holding: {
+              ...holding,
+              quantity: terminal.quantity,
+              currency: terminal.currency,
+            },
+            portfolioId: portfolio.id,
+            transactions: eligibleRows,
+            allowIdentityMatch: false,
+          });
+          let value: number | null = null;
+          let includedFlowCount = 0;
+          if (
+            ledgerCashFlows
+            && terminal.valuationDate
+            && terminal.currentValue != null
+            && Number.isFinite(terminal.currentValue)
+            && terminal.currentValue > 0
+          ) {
+            const flowsWithTerminal = [
+              ...ledgerCashFlows,
+              {
+                date: new Date(`${terminal.valuationDate}T00:00:00.000Z`),
+                amount: terminal.currentValue,
+              },
+            ];
+            const { calculateXIRR } = await import("./xirr");
+            const rate = calculateXIRR(flowsWithTerminal);
+            value = rate == null || !Number.isFinite(rate) ? null : rate * 100;
+            includedFlowCount = flowsWithTerminal.length;
+          }
+          const diagnostic = {
+            holdingId: holding.id,
+            source: "current-user-edited-ledger",
+            storedVersionCount: ledgerSourceRows.length,
+            currentVersionCount: currentVersions.length,
+            eligibleNativeVersionCount: eligibleRows.length,
+            cashFlowCount: ledgerCashFlows?.length || 0,
+            terminalQuantity: terminal.quantity,
+            terminalValue: terminal.currentValue,
+            terminalDate: terminal.valuationDate,
+            currency: terminal.currency,
+            status: value == null ? "incomplete" : "ok",
+            reasonCode: !ledgerCashFlows
+              ? "ledger_reconciliation_failed"
+              : !terminal.valuationDate
+                ? "terminal_date_missing"
+                : terminal.currentValue == null || terminal.currentValue <= 0
+                  ? "terminal_value_missing"
+                  : value == null
+                    ? "xirr_solver_failed"
+                    : null,
+          };
+          console.info(`[lrs-xirr-diagnostic] ${JSON.stringify(diagnostic)}`);
+          return {
+            result: {
+              status: value == null ? "unavailable" as const : "calculated" as const,
+              value,
+              reason: value == null
+                ? `XIRR unavailable (${diagnostic.reasonCode}).`
+                : null,
+              valuationDate: terminal.valuationDate,
+              currency: terminal.currency || "",
+              includedFlowCount,
+              afterValuationFlowCount: currentVersions.length - eligibleRows.length,
+            },
+            reportedXirr: terminal.irr,
+            diagnostic,
+          };
+        }
         const terminalWithHistory = applyEffectiveLrsHistoryToTerminal(history, terminal);
         return {
           result: calculateLrsHistoryXirr({ transactions: history, terminal: terminalWithHistory }),
           reportedXirr: terminal.irr,
+          diagnostic: {
+            holdingId: holding.id,
+            source: "record-history-revision",
+            currentVersionCount: history.length,
+          },
         };
       });
       if (lrsPerformance) {
@@ -7490,6 +7577,7 @@ export async function registerRoutes(
           asOfDate: result.valuationDate,
           calculationStatus: result.status === "calculated" ? "ok" : "incomplete",
           unavailableReason: result.reason,
+          diagnostic: lrsPerformance.diagnostic,
         });
       }
 

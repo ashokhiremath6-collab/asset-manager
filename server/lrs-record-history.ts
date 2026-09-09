@@ -189,6 +189,7 @@ function displayEvent(row: typeof lrsRecordHistoryEvents.$inferSelect) {
     currency: row.currency,
     notes: row.notes,
     source: row.source as "manual" | "imported",
+    isRecordHistoryRevision: true as const,
   };
 }
 
@@ -213,6 +214,7 @@ function importedDisplay(row: typeof tradeTransactions.$inferSelect) {
     currency: (row.currency || "USD").toUpperCase(),
     notes: row.notes,
     source: "imported" as const,
+    isRecordHistoryRevision: false as const,
   };
 }
 

@@ -65,8 +65,8 @@ function matchesHolding(
   allowIdentityMatch: boolean,
 ): boolean {
   if (trade.portfolioId !== portfolioId) return false;
-  if ((holding.entityId || null) !== (trade.entityId || null)) return false;
   if (trade.appliedHoldingId === holding.id) return true;
+  if ((holding.entityId || null) !== (trade.entityId || null)) return false;
   if (!allowIdentityMatch) return false;
   if (holding.isin && trade.isin) return normalize(holding.isin) === normalize(trade.isin);
   if (holding.ticker && trade.ticker) return normalize(holding.ticker) === normalize(trade.ticker);
@@ -273,11 +273,18 @@ export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCas
           matchesUnlinkedCashCompanion(row, candidate))
       : null;
     const cashEvidence = linkedCashLeg || unlinkedCashLeg || row;
-    const rawAmount = cashEvidence.signedCashAmount != null
-      ? Math.abs(Number(cashEvidence.signedCashAmount))
-      : cashEvidence.amount != null
-      ? Number(cashEvidence.amount)
-      : quantity * Number(row.price);
+    const signedAmount = cashEvidence.signedCashAmount == null
+      ? null
+      : Math.abs(Number(cashEvidence.signedCashAmount));
+    const recordedAmount = cashEvidence.amount == null
+      ? null
+      : Math.abs(Number(cashEvidence.amount));
+    const derivedAmount = quantity * Number(row.price);
+    const rawAmount = signedAmount != null && signedAmount > 0
+      ? signedAmount
+      : recordedAmount != null && recordedAmount > 0
+        ? recordedAmount
+        : derivedAmount;
     if (
       !Number.isFinite(rawAmount) ||
       rawAmount <= 0
