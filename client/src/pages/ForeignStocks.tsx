@@ -150,7 +150,22 @@ export default function ForeignStocks() {
 
   // Chevron view: map filtered holdings to the shared ChevronHoldingsTable rows.
   const chevronRows = useMemo<ChevronRow[]>(() => {
-    return (filteredHoldings || []).map((h: any) => ({
+    return (filteredHoldings || []).map((h: any) => {
+      const currency = h.investmentCurrency || h.currency || "INR";
+      const storedCurrency = String(h.currency || "").trim().toUpperCase();
+      const storedValuesAreNative = storedCurrency === String(currency).trim().toUpperCase();
+      const rateToInr = Number(h.fxRateToInr);
+      const validRate = Number.isFinite(rateToInr) && rateToInr > 0;
+      const nativeCurrentValue = h.nativeCurrentValue ?? (storedValuesAreNative ? h.currentValue : null);
+      const nativeMarketPrice = h.nativeMarketPrice ?? (storedValuesAreNative ? h.marketPrice : null);
+      const nativePurchaseValue = storedValuesAreNative ? h.purchaseValue ?? null : null;
+      const nativeAvgCost = storedValuesAreNative ? h.avgCost ?? null : null;
+      const purchaseValueInr = validRate && nativePurchaseValue != null ? Number(nativePurchaseValue) * rateToInr : null;
+      const currentValueInr = h.currentValueInr ?? (validRate && nativeCurrentValue != null ? Number(nativeCurrentValue) * rateToInr : null);
+      const nativeGainValue = nativeCurrentValue != null && nativePurchaseValue != null
+        ? Number(nativeCurrentValue) - Number(nativePurchaseValue)
+        : h.gainValue ?? null;
+      return ({
       id: h.id,
       name: h.name || h.companyName,
       subLabel: h.entityName ?? null,
@@ -158,16 +173,21 @@ export default function ForeignStocks() {
       groupLabel: h.investmentType || String(h.portfolioName || "").replace(/^LRS\s*[–-]\s*/, ""),
       irr: h.irr ?? null,
       quantity: h.quantity ?? null,
-      avgCost: h.avgCost ?? null,
-      marketPrice: h.marketPrice ?? null,
+      avgCost: nativeAvgCost,
+      avgCostInr: validRate && nativeAvgCost != null ? Number(nativeAvgCost) * rateToInr : null,
+      marketPrice: nativeMarketPrice,
+      marketPriceInr: validRate && nativeMarketPrice != null ? Number(nativeMarketPrice) * rateToInr : null,
       priceDate: h.isManualEntry ? (h.valuationDate ?? h.asOfDate ?? null) : (h.livePriced ? "Live" : (h.asOfDate ?? null)),
       purchaseDate: h.purchaseDate ?? null,
-      purchaseValue: h.purchaseValue ?? null,
-      currentValue: h.currentValue ?? null,
-      gainValue: h.gainValue ?? null,
+      purchaseValue: nativePurchaseValue,
+      purchaseValueInr,
+      currentValue: nativeCurrentValue,
+      currentValueInr,
+      gainValue: nativeGainValue,
+      gainValueInr: currentValueInr != null && purchaseValueInr != null ? currentValueInr - purchaseValueInr : null,
       gainPct: h.gainPct ?? null,
       performanceEndpoint: `/api/holdings/${h.id}/performance`,
-      currency: h.currency ?? null,
+      currency,
       entityName: h.entityName ?? null,
       isin: h.isin ?? h.rawRowJson?.ISIN ?? null,
       folio: h.accountId ?? null,
@@ -192,7 +212,8 @@ export default function ForeignStocks() {
         ...(h.snapshotId ? [{ label: "Reconstruct history", onClick: () => { window.location.href = `/portfolio/stock/${h.portfolioId}/${h.snapshotId}/${h.id}`; } }] : []),
         { label: "Open portfolio", onClick: () => { window.location.href = `/foreign-stocks/${h.portfolioId}`; } },
       ],
-    }));
+      });
+    });
   }, [filteredHoldings]);
 
   const fsIdsKey = (globalEntityFilter.entityIds ? [...globalEntityFilter.entityIds].sort().join(",") : "") + (globalEntityFilter.includeUnassigned ? ":u1" : "");
@@ -968,7 +989,7 @@ export default function ForeignStocks() {
                     })}
                   </div>
                 </details>
-                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="Correct imported investment details here. This creates an audited correction overlay; use “Edit metadata” only for advisor and type." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }, { key: "isin", apiKey: "isin" }, { key: "folio", apiKey: "accountId", label: "Account ID" }]} />
+                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" showInrColumns editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="Correct imported investment details here. This creates an audited correction overlay; use “Edit metadata” only for advisor and type." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }, { key: "isin", apiKey: "isin" }, { key: "folio", apiKey: "accountId", label: "Account ID" }]} />
               </>
             )}
           </CardContent>

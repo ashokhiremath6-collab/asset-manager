@@ -20,3 +20,6 @@ description: Strict forex work scope, simple native-to-INR conversion, and daily
 
 **Rule:** Keep FX arithmetic limited to native value × the relevant dated rate. Portfolio currency is a display concern, not a second conversion path; round the INR result, not the native input first.
 **Why:** Combining source selection, reporting wrappers and conversion creates unnecessary branches and repeat-conversion risks. Intermediate native rounding also changes INR results for fractional prices or units.
+
+**Rule:** LRS data entry stores monetary values in the investment's native currency. INR amounts are separate calculated display fields and must never overwrite or relabel the native inputs.
+**How to apply:** On LRS screens, show paired Native and INR columns for monetary values. INR columns use the existing verified FX projection; show unavailable rather than treating an INR-wrapped legacy amount as native.

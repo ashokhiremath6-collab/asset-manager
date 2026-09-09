@@ -13,11 +13,13 @@ const manual = {
   investmentType: "BONDS & DEBENTURES", currency: "USD", purchaseValue: 1000, currentValue: 1050,
   purchaseDate: "2026-01-01", valuationDate: "2026-09-01", quantity: null, avgCost: null, marketPrice: null,
   isin: null, notes: null, couponRate: 5, maturityDate: "2027-01-01", rawRowJson: { Source: "Manual" },
+  investmentCurrency: "USD", fxRateToInr: 85, currentValueInr: 89250,
 };
 const imported = {
   ...manual, id: "import-a", name: "Imported fund", companyName: "Imported fund", isManualEntry: false,
   portfolioId: "portfolio-b", portfolioName: "LRS Imported fund", snapshotId: "snapshot-b",
   advisorId: null, advisorName: "Unassigned", investmentType: "MUTUAL FUNDS", currency: "SGD", currentValue: 500,
+  investmentCurrency: "SGD", fxRateToInr: 65, currentValueInr: 32500,
 };
 
 async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
@@ -100,6 +102,20 @@ async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
   await expect(page.getByRole("button", { name: "Manual bond actions", exact: true })).toBeVisible();
   return state;
 }
+
+test("LRS list shows native and INR monetary columns without replacing native values", async ({ page }) => {
+  await setup(page);
+  await expect(page.getByRole("columnheader", { name: "Average Cost (Native)" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Average Cost (INR)" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Purchase Value (Native)" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Purchase Value (INR)" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Current Value (Native)" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Current Value (INR)" })).toBeVisible();
+  await expect(page.getByTestId("text-lrs-value-manual-a")).toContainText("$1.1K");
+  await expect(page.getByTestId("text-lrs-value-inr-manual-a")).toContainText("₹89,250");
+  await expect(page.getByTestId("text-lrs-purchase-inr-manual-a")).toContainText("₹85,000");
+  await expect(page.getByTestId("text-lrs-list-total-inr")).toContainText("₹1.22 L");
+});
 
 test("shows partial INR coverage without presenting a fake complete total", async ({ page }) => {
   await setup(page, {

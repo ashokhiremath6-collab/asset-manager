@@ -42,14 +42,19 @@ export interface ChevronRow {
   purchaseDate?: string | null;
   quantity?: number | null;
   avgCost?: number | null;
+  avgCostInr?: number | null;
   marketPrice?: number | null;
+  marketPriceInr?: number | null;
   /** Shown in small text under the market price (e.g. valuation date). */
   priceDate?: string | null;
   /** Optional source marker for a valuation, such as a live NAV or statement fallback. */
   valuationSource?: "live" | "statement";
   purchaseValue?: number | null;
+  purchaseValueInr?: number | null;
   currentValue?: number | null;
+  currentValueInr?: number | null;
   gainValue?: number | null;
+  gainValueInr?: number | null;
   gainPct?: number | null;
   currency?: string | null;
   /** Overrides the default row click (which opens the detail dialog). */
@@ -510,7 +515,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = false }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = false, showInrColumns = false }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
@@ -552,9 +557,14 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   simpleColumns?: "nameCurrent";
   /** Number rows in their current filtered and sorted display order. */
   showSerialNumbers?: boolean;
+  /** Show separate INR display columns beside native monetary columns. */
+  showInrColumns?: boolean;
 }) {
   const hide = new Set(hideColumns || []);
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
+  const inrMidColsVisible = showInrColumns
+    ? (["avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length
+    : 0;
   const editablePurchaseDate = !!purchaseDateEndpoint;
   const deletable = !!deleteEndpoint;
   const editable = !!editEndpoint && (editFields?.length || 0) > 0;
@@ -647,7 +657,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     for (const h of rows) {
       let g = byGroup.get(h.groupId);
       if (!g) {
-        g = { id: h.groupId, label: h.groupLabel || "Unassigned", rows: [] as ChevronRow[], invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, irrW: 0, irrA: 0 };
+        g = { id: h.groupId, label: h.groupLabel || "Unassigned", rows: [] as ChevronRow[], invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, investedInr: 0, currentInr: 0, gainInr: 0, irrW: 0, irrA: 0 };
         byGroup.set(h.groupId, g);
       }
       g.rows.push(h);
@@ -655,6 +665,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
       addTo(g.invested, cur, h.purchaseValue || 0);
       addTo(g.current, cur, h.currentValue || 0);
       addTo(g.gain, cur, h.gainValue ?? ((h.currentValue || 0) - (h.purchaseValue || 0)));
+      g.investedInr += Number(h.purchaseValueInr || 0);
+      g.currentInr += Number(h.currentValueInr || 0);
+      g.gainInr += Number(h.gainValueInr || 0);
       if (typeof h.irr === "number" && (h.currentValue || 0) > 0) {
         g.irrA += h.irr * (h.currentValue as number); g.irrW += h.currentValue as number;
       }
@@ -663,23 +676,31 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     const singleCurrency = currencies.size <= 1 ? (currencies.values().next().value || "INR") : null;
     const sumAll = (m: Record<string, number>) => Object.values(m).reduce((s, v) => s + v, 0);
     const groups = Array.from(byGroup.values());
-    const grand = { invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, currentRaw: 0 };
+    const grand = { invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, investedInr: 0, currentInr: 0, gainInr: 0, currentRaw: 0 };
     for (const g of groups) {
       g.rows.sort((a: ChevronRow, b: ChevronRow) =>
         rowSort === "name"
           ? (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" })
-          : (b.currentValue || 0) - (a.currentValue || 0));
+          : showInrColumns
+            ? (b.currentValueInr || 0) - (a.currentValueInr || 0)
+            : (b.currentValue || 0) - (a.currentValue || 0));
       g.irr = g.irrW > 0 ? g.irrA / g.irrW : null;
       const inv = sumAll(g.invested);
-      // Gain % only meaningful within a single currency.
-      g.gainPct = singleCurrency && inv > 0 ? (sumAll(g.gain) / inv) * 100 : null;
+      g.gainPct = showInrColumns && g.investedInr > 0
+        ? (g.gainInr / g.investedInr) * 100
+        : singleCurrency && inv > 0 ? (sumAll(g.gain) / inv) * 100 : null;
       g.currentRaw = sumAll(g.current);
       g.investedRaw = inv;
       for (const [c, v] of Object.entries(g.invested)) addTo(grand.invested, c, v as number);
       for (const [c, v] of Object.entries(g.current)) addTo(grand.current, c, v as number);
       for (const [c, v] of Object.entries(g.gain)) addTo(grand.gain, c, v as number);
+      grand.investedInr += g.investedInr;
+      grand.currentInr += g.currentInr;
+      grand.gainInr += g.gainInr;
     }
-    groups.sort((a, b) => b.currentRaw - a.currentRaw);
+    groups.sort((a, b) => showInrColumns
+      ? b.currentInr - a.currentInr
+      : b.currentRaw - a.currentRaw);
     if (showSerialNumbers) {
       let serialNumber = 1;
       for (const group of groups) {
@@ -691,7 +712,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     }
     grand.currentRaw = sumAll(grand.current);
     // Allocation % is a ratio, valid only when everything shares one currency.
-    for (const g of groups) g.allocationPct = singleCurrency && grand.currentRaw > 0 ? (g.currentRaw / grand.currentRaw) * 100 : null;
+    for (const g of groups) g.allocationPct = showInrColumns && grand.currentInr > 0
+      ? (g.currentInr / grand.currentInr) * 100
+      : singleCurrency && grand.currentRaw > 0 ? (g.currentRaw / grand.currentRaw) * 100 : null;
     return { groups, grand, singleCurrency };
   }, [rows, rowSort, showSerialNumbers]);
 
@@ -795,14 +818,24 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   }
 
   return (
-    <div className="overflow-x-auto md:overflow-x-visible">
-      <table className="w-full text-sm">
+    <div className={showInrColumns ? "overflow-x-auto" : "overflow-x-auto md:overflow-x-visible"}>
+      <table className={`w-full text-sm ${showInrColumns ? "min-w-[1680px]" : ""}`}>
         <thead className="sticky top-0 z-20 bg-card">
           <tr className="border-b border-border/60">
             {([
               [showSerialNumbers ? "S.No. / Holding" : "", null], ["XIRR %", null], [purchaseDateLabel, null],
-              ["Quantity / Units", "quantity"], ["Average Cost", "avgCost"], ["Current Market Price", "marketPrice"],
-              ["Purchase Value", null], ["Current Value", null], ["Un-realized Gain/Loss", null], ["Gain/Loss %", null], ["Alloc %", null],
+              ["Quantity / Units", "quantity"],
+              [showInrColumns ? "Average Cost (Native)" : "Average Cost", "avgCost"],
+              ...(showInrColumns && !hide.has("avgCost") ? [["Average Cost (INR)", null]] : []),
+              [showInrColumns ? "Current Market Price (Native)" : "Current Market Price", "marketPrice"],
+              ...(showInrColumns && !hide.has("marketPrice") ? [["Current Market Price (INR)", null]] : []),
+              [showInrColumns ? "Purchase Value (Native)" : "Purchase Value", null],
+              ...(showInrColumns ? [["Purchase Value (INR)", null]] : []),
+              [showInrColumns ? "Current Value (Native)" : "Current Value", null],
+              ...(showInrColumns ? [["Current Value (INR)", null]] : []),
+              [showInrColumns ? "Un-realized Gain/Loss (Native)" : "Un-realized Gain/Loss", null],
+              ...(showInrColumns ? [["Un-realized Gain/Loss (INR)", null]] : []),
+              ["Gain/Loss %", null], ["Alloc %", null],
               ...(hasRowMenu ? [["", null]] : []),
             ] as Array<[string, string | null]>)
               .filter(([, key]) => !key || !hide.has(key as any))
@@ -833,16 +866,19 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums">
                     {g.irr != null ? `${g.irr.toFixed(2)}%` : "—"}
                   </td>
-                  {Array.from({ length: 1 + midColsVisible }, (_, i) => <td key={i} />)}
+                  {Array.from({ length: 1 + midColsVisible + inrMidColsVisible }, (_, i) => <td key={i} />)}
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
                     {g.investedRaw > 0 ? renderTotals(g.invested) : "—"}
                   </td>
+                  {showInrColumns && <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>{fmtMoney(g.investedInr, "INR")}</td>}
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
                     {renderTotals(g.current)}
                   </td>
+                  {showInrColumns && <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>{fmtMoney(g.currentInr, "INR")}</td>}
                   <td className={`px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap ${posNeg(sumAllOf(g.gain))}`} data-private>
                     {g.investedRaw > 0 ? renderTotals(g.gain) : "—"}
                   </td>
+                  {showInrColumns && <td className={`px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap ${posNeg(g.gainInr)}`} data-private>{fmtMoney(g.gainInr, "INR")}</td>}
                   <td className={`px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums ${posNeg(g.gainPct ?? 0)}`}>
                     {g.gainPct != null ? `${g.gainPct.toFixed(2)}%` : "—"}
                   </td>
@@ -939,6 +975,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       {h.avgCost != null ? h.avgCost.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
                     </td>
                     )}
+                    {showInrColumns && !hide.has("avgCost") && <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums whitespace-nowrap" data-private>{h.avgCostInr != null ? fmtMoney(h.avgCostInr, "INR") : "—"}</td>}
                     {!hide.has("marketPrice") && (
                     <td className="px-1.5 py-1.5 text-right whitespace-nowrap">
                       <div className="font-mono text-xs tabular-nums text-foreground" data-private>
@@ -947,11 +984,13 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       {h.priceDate && <div className="text-[10px] text-foreground">({formatAssetDate(h.priceDate)})</div>}
                     </td>
                     )}
+                    {showInrColumns && !hide.has("marketPrice") && <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums whitespace-nowrap" data-private>{h.marketPriceInr != null ? fmtMoney(h.marketPriceInr, "INR") : "—"}</td>}
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap text-foreground" data-private>
                       {h.purchaseValue != null ? (
                         <AmountWithTooltip value={h.purchaseValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.purchaseValue, h.currency)} />
                       ) : "—"}
                     </td>
+                    {showInrColumns && <td className="px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-purchase-inr-${h.id}`}>{h.purchaseValueInr != null ? fmtMoney(h.purchaseValueInr, "INR") : "—"}</td>}
                     <td className="px-1.5 py-1.5 text-right whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-${h.id}`}>
                       <div className="font-mono text-xs font-semibold">
                         {h.currentValue != null ? (
@@ -967,18 +1006,22 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         </div>
                       )}
                     </td>
+                    {showInrColumns && <td className="px-1.5 py-1.5 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-inr-${h.id}`}>{h.currentValueInr != null ? fmtMoney(h.currentValueInr, "INR") : "—"}</td>}
                     <td className={`px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValue ?? 0)}`} data-private>
                       {h.gainValue != null ? (
                         <AmountWithTooltip value={h.gainValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.gainValue, h.currency)} />
                       ) : "—"}
                     </td>
+                    {showInrColumns && <td className={`px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValueInr ?? 0)}`} data-private>{h.gainValueInr != null ? fmtMoney(h.gainValueInr, "INR") : "—"}</td>}
                     <td className="px-1.5 py-1.5 text-right">
                       {h.gainPct != null ? (
                         <span className={`font-mono text-xs tabular-nums ${posNeg(h.gainPct)}`}>{h.gainPct.toFixed(2)}%</span>
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground">
-                      {singleCurrency && grand.currentRaw > 0 && h.currentValue != null ? `${((h.currentValue / grand.currentRaw) * 100).toFixed(2)}%` : "—"}
+                      {showInrColumns && grand.currentInr > 0 && h.currentValueInr != null
+                        ? `${((h.currentValueInr / grand.currentInr) * 100).toFixed(2)}%`
+                        : singleCurrency && grand.currentRaw > 0 && h.currentValue != null ? `${((h.currentValue / grand.currentRaw) * 100).toFixed(2)}%` : "—"}
                     </td>
                     {hasRowMenu && (
                       <td className="px-1 py-1.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
@@ -1052,18 +1095,23 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         <tfoot>
           <tr className="border-t-2 border-border/60 bg-muted/40">
             <td className="px-1.5 py-2 font-bold text-xs uppercase tracking-wider">Total</td>
-            {Array.from({ length: 2 + midColsVisible }, (_, i) => <td key={i} />)}
+            {Array.from({ length: 2 + midColsVisible + inrMidColsVisible }, (_, i) => <td key={i} />)}
             <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private>
               {sumAllOf(grand.invested) > 0 ? renderTotals(grand.invested) : "—"}
             </td>
+            {showInrColumns && <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private>{fmtMoney(grand.investedInr, "INR")}</td>}
             <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-list-total`}>
               {renderTotals(grand.current)}
             </td>
+            {showInrColumns && <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-list-total-inr`}>{fmtMoney(grand.currentInr, "INR")}</td>}
             <td className={`px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap ${posNeg(sumAllOf(grand.gain))}`} data-private>
               {sumAllOf(grand.invested) > 0 ? renderTotals(grand.gain) : "—"}
             </td>
+            {showInrColumns && <td className={`px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap ${posNeg(grand.gainInr)}`} data-private>{fmtMoney(grand.gainInr, "INR")}</td>}
             <td className={`px-1.5 py-2 text-right font-mono text-xs font-bold tabular-nums ${posNeg(grand.currentRaw - sumAllOf(grand.invested))}`}>
-              {singleCurrency && sumAllOf(grand.invested) > 0 ? `${(((grand.currentRaw - sumAllOf(grand.invested)) / sumAllOf(grand.invested)) * 100).toFixed(2)}%` : "—"}
+              {showInrColumns && grand.investedInr > 0
+                ? `${((grand.gainInr / grand.investedInr) * 100).toFixed(2)}%`
+                : singleCurrency && sumAllOf(grand.invested) > 0 ? `${(((grand.currentRaw - sumAllOf(grand.invested)) / sumAllOf(grand.invested)) * 100).toFixed(2)}%` : "—"}
             </td>
             <td />
             {hasRowMenu && <td />}
