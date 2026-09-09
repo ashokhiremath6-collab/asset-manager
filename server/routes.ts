@@ -12204,7 +12204,11 @@ export async function registerRoutes(
           snapshotValue: canonicalSnapshotBaseValue(entry),
           snapshotCurrency: headerCurrency,
           snapshotFxRate: fxRates[headerCurrency] ?? null,
-          partial: isPartial,
+          // LRS is an instrument register: its headline and Dashboard total
+          // must both equal the corrected current rows. Snapshot headers can
+          // retain superseded/imported values and must not be added as a
+          // residual after those rows have been revalued.
+          partial: isPartial || portfolio.type === "FOREIGN_STOCKS",
         });
         if (!liveInrProjection.valuationComplete) {
           livePricingWarnings.push(`${portfolio.name}: INR valuation is incomplete`);

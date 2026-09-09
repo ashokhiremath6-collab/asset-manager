@@ -11,6 +11,8 @@ description: Cross-asset rules for calculated-versus-reported performance withou
 
 If complete dated history or a trustworthy terminal valuation is missing, show “Calculated XIRR unavailable—complete history required.” Do not infer missing flows from purchase value. Any malformed active authoritative flow invalidates the calculation; never skip it and claim complete coverage. Keep currencies isolated, and retain flows after the terminal date in the ledger while excluding them until a newer valuation exists.
 
+For aggregate LRS XIRR, convert each native-currency realised flow to INR using FX on that flow's authoritative date, and convert each open position's terminal value using FX on its valuation date. Exited positions contribute history without a terminal. Exclude ELNs until their accounting policy is defined. Calculate one combined XIRR; never average holding returns.
+
 **Manual-ledger exception:** Asset classes with no authoritative transaction source may share one manual-only ledger and manual terminal valuations. Corrections and reversals stay append-only; zero is valid only as a terminal valuation.
 
 **Why:** Mixing imported or statement evidence into a user-staged ledger obscures provenance, while mutable edits break auditability and can silently rewrite historical XIRR.
