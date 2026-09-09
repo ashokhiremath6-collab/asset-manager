@@ -235,6 +235,45 @@ test("unlinked zero-unit DBS cash evidence supplies proceeds without changing un
   assert.deepEqual(flows?.map((flow) => flow.amount), [-24_114.15, 88_015.96]);
 });
 
+test("native-currency purchase wins over a duplicate mislabeled branch and corrected distributions dedupe", () => {
+  const flows = buildHoldingLedgerCashFlows({
+    holding: {
+      id: "holding-1", companyName: "ASML Holding NV",
+      entityId: "entity-1", quantity: 60, currency: "USD",
+    },
+    portfolioId: "portfolio-1",
+    allowIdentityMatch: false,
+    transactions: [
+      {
+        id: "inr-branch", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "BUY", quantity: 60, price: 815.6215,
+        amount: 48_937.29, currency: "INR", tradeDate: "2024-09-25",
+        correctionOfTransactionId: "old-inr",
+      },
+      {
+        id: "usd-branch", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "BUY", quantity: 60, price: 815.62,
+        amount: 48_937.2, currency: "USD", tradeDate: "2024-09-25",
+        correctionOfTransactionId: "old-usd",
+      },
+      {
+        id: "dividend-a", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "DIVIDEND", quantity: 0,
+        amount: 161.59, currency: "USD", tradeDate: "2026-05-05",
+        correctionOfTransactionId: "old-dividend-a",
+      },
+      {
+        id: "dividend-b", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "DIVIDEND", quantity: 0,
+        amount: 161.59, currency: "USD", tradeDate: "2026-05-05",
+        correctionOfTransactionId: "old-dividend-b",
+      },
+    ],
+  });
+
+  assert.deepEqual(flows?.map((flow) => flow.amount), [-48_937.2, 161.59]);
+});
+
 test("a manually corrected row does not inherit stale DBS cash-leg evidence", () => {
   const flows = buildHoldingLedgerCashFlows({
     holding: { ...holding, quantity: 60 },

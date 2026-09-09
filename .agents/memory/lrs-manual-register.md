@@ -55,6 +55,10 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** otherwise valid split-and-sale histories fail quantity reconciliation even though the zero-unit row is only the cash side of the same event.
 **How to apply:** require an exact applied-holding match and a positive-unit companion; use signed native cash once and exclude the zero-unit row from quantity math.
 
+**Rule:** parallel corrected ledger branches for one LRS event must prefer the holding's native currency; identical corrected distribution branches count once.
+**Why:** legacy revisions can leave both mislabeled-INR and corrected-native purchases active, doubling units, plus duplicate dividend correction branches.
+**How to apply:** only dedupe exact-holding/date/action/unit events when a native-currency counterpart exists; collapse distributions only when corrected fields match exactly.
+
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 
 **Why:** the user reported one entry appearing three times. Request replay protection must distinguish transport retries from separate intended trades.

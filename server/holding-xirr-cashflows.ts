@@ -7,6 +7,7 @@ type HoldingIdentity = {
   isin?: string | null;
   entityId?: string | null;
   quantity?: number | null;
+  currency?: string | null;
 };
 
 type LedgerTrade = {
@@ -111,6 +112,26 @@ function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
 
   const seenSources = new Set<string>();
   const rows = candidates.filter((trade) => {
+    const preferredCurrency = String(opts.holding.currency || "").toUpperCase();
+    const isUnitTrade = ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION"].includes(trade.action || "")
+      && Number(trade.quantity) > 0;
+    if (
+      preferredCurrency
+      && isUnitTrade
+      && String(trade.currency || "").toUpperCase() !== preferredCurrency
+      && !!trade.appliedHoldingId
+      && candidates.some(candidate =>
+        candidate !== trade
+        && candidate.appliedHoldingId === trade.appliedHoldingId
+        && candidate.action === trade.action
+        && candidate.tradeDate === trade.tradeDate
+        && Number(candidate.quantity) === Number(trade.quantity)
+        && Math.abs(Number(candidate.price) - Number(trade.price)) <= 0.01
+        && String(candidate.currency || "").toUpperCase() === preferredCurrency)
+    ) {
+      return false;
+    }
+
     // Some DBS imports retain a separate zero-unit cash evidence row beside
     // the matching security trade without a linkedEventId. It contributes
     // cash evidence to that trade, but must never enter unit reconciliation.
@@ -143,9 +164,20 @@ function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
     const sourceKey = trade.linkedEventId
       ? `linked:${normalize(trade.sourceFileHash)}:${trade.linkedEventId}:${trade.currency || ""}`
       : strongSourceKey(trade);
-    if (!sourceKey) return true;
-    if (seenSources.has(sourceKey)) return false;
-    seenSources.add(sourceKey);
+    const correctedDistributionKey = !sourceKey
+      && !!trade.appliedHoldingId
+      && !!trade.correctionOfTransactionId
+      && ["DIVIDEND", "INTEREST", "FEE"].includes(trade.action || "")
+      ? [
+          "corrected-distribution", trade.appliedHoldingId, trade.action,
+          trade.tradeDate, trade.currency, Number(trade.amount),
+          Number(trade.signedCashAmount),
+        ].join(":")
+      : null;
+    const deduplicationKey = sourceKey || correctedDistributionKey;
+    if (!deduplicationKey) return true;
+    if (seenSources.has(deduplicationKey)) return false;
+    seenSources.add(deduplicationKey);
     return true;
   });
   return { candidates, rows };

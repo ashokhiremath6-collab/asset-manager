@@ -3744,7 +3744,11 @@ export async function registerRoutes(
             },
           });
           const ledgerOptions = {
-            holding: { ...effectiveHolding, quantity: displayHolding.quantity },
+            holding: {
+              ...effectiveHolding,
+              quantity: displayHolding.quantity,
+              currency: investmentCurrency,
+            },
             portfolioId: p.id,
             transactions: holdingLedgerRows,
             allowIdentityMatch,
