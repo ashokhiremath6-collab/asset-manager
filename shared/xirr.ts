@@ -137,3 +137,42 @@ export function calculateXIRR(cashFlows: XirrCashFlow[], guess: number = 0.1, ma
 
   return null;
 }
+
+/**
+ * Deterministic fallback for conventional investment cash flows. Unlike the
+ * primary solver, this deliberately avoids Date instanceof checks so values
+ * crossing a bundled module/runtime boundary remain usable.
+ */
+export function calculateBracketedXIRR(cashFlows: XirrCashFlow[]): number | null {
+  if (cashFlows.length < 2) return null;
+  const normalized = cashFlows
+    .map((flow) => ({ date: new Date(flow.date), amount: Number(flow.amount) }))
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
+  if (normalized.some((flow) => !Number.isFinite(flow.date.getTime()) || !Number.isFinite(flow.amount))) return null;
+  if (!normalized.some((flow) => flow.amount < 0) || !normalized.some((flow) => flow.amount > 0)) return null;
+  if (normalized[0].date.getTime() === normalized[normalized.length - 1].date.getTime()) return null;
+
+  let low = -0.999999999;
+  let high = 1;
+  let lowNpv = xnpv(low, normalized);
+  let highNpv = xnpv(high, normalized);
+  while (Number.isFinite(highNpv) && Math.sign(lowNpv) === Math.sign(highNpv) && high < 1e9) {
+    high = high * 2 + 1;
+    highNpv = xnpv(high, normalized);
+  }
+  if (!Number.isFinite(lowNpv) || !Number.isFinite(highNpv) || Math.sign(lowNpv) === Math.sign(highNpv)) return null;
+
+  for (let i = 0; i < 300; i++) {
+    const midpoint = (low + high) / 2;
+    const midpointNpv = xnpv(midpoint, normalized);
+    if (!Number.isFinite(midpointNpv)) return null;
+    if (Math.abs(midpointNpv) < 1e-8 || high - low < 1e-12) return midpoint;
+    if (Math.sign(lowNpv) === Math.sign(midpointNpv)) {
+      low = midpoint;
+      lowNpv = midpointNpv;
+    } else {
+      high = midpoint;
+    }
+  }
+  return (low + high) / 2;
+}

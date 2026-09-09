@@ -6,6 +6,7 @@ import {
   selectCurrentLedgerVersions,
 } from "./holding-xirr-cashflows";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
+import { calculateBracketedXIRR } from "@shared/xirr";
 
 const holding = {
   id: "holding-1",
@@ -272,6 +273,12 @@ test("unlinked zero-unit DBS cash evidence supplies proceeds without changing un
   });
   assert.ok(metrics?.irr != null);
   assert.ok(Math.abs(metrics.irr - 77.0732975641111) < 1e-8);
+  const fallbackRate = calculateBracketedXIRR([
+    ...flows!,
+    { date: new Date("2026-08-31T00:00:00.000Z"), amount: 2_310 },
+  ]);
+  assert.ok(fallbackRate != null);
+  assert.ok(Math.abs(fallbackRate * 100 - 77.0732975641111) < 1e-8);
 });
 
 test("native-currency purchase wins over a duplicate mislabeled branch and corrected distributions dedupe", () => {

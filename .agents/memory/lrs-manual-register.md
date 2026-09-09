@@ -71,6 +71,10 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** projecting only quantity left sold Exim bonds at zero units while retaining the entire imported statement value.
 **How to apply:** scale statement monetary fields by effective units ÷ statement units before valuation and aggregation; test both partial and full sales.
 
+**Rule:** do not infer whether an LRS fix is deployed from `/api/version`; verify the live endpoint behavior. Keep an independent bracketed XIRR fallback for valid conventional cash flows.
+**Why:** repeated publishes retained the same environment-derived version identifier, while CrowdStrike's valid reconciled flows still failed only in the primary production solver.
+**How to apply:** diagnose from source/current flow counts and the live reason code; when the primary solver returns null, run the dated-amount bisection fallback before withholding XIRR.
+
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 
 **Why:** the user reported one entry appearing three times. Request replay protection must distinguish transport retries from separate intended trades.

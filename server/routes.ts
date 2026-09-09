@@ -203,6 +203,7 @@ import {
 } from "./lrs-record-history";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
 import { calculateXIRR, normalizeDateToIso } from "./xirr";
+import { calculateBracketedXIRR } from "@shared/xirr";
 import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
@@ -7533,7 +7534,8 @@ export async function registerRoutes(
                 amount: terminal.currentValue,
               },
             ];
-            const rate = calculateXIRR(flowsWithTerminal);
+            const rate = calculateXIRR(flowsWithTerminal)
+              ?? calculateBracketedXIRR(flowsWithTerminal);
             value = rate == null || !Number.isFinite(rate) ? null : rate * 100;
             includedFlowCount = flowsWithTerminal.length;
           }
