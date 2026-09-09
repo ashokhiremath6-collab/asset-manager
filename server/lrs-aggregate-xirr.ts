@@ -108,11 +108,13 @@ export async function calculateLrsAggregateXirr(
         }
         continue;
       }
-      const representedQuantityRaw = lineage.terminal.valuationQuantity ?? lineage.terminal.quantity;
-      if (representedQuantityRaw == null) {
+      const effectiveQuantityRaw = lineage.terminal.quantity;
+      const valuationQuantityRaw = lineage.terminal.valuationQuantity ?? effectiveQuantityRaw;
+      if (effectiveQuantityRaw == null || valuationQuantityRaw == null) {
         return unavailable(`The terminal quantity observation is incomplete for LRS lineage ${lineage.holdingId}.`);
       }
-      const representedQuantity = Number(representedQuantityRaw);
+      const effectiveQuantity = Number(effectiveQuantityRaw);
+      const valuationQuantity = Number(valuationQuantityRaw);
       if (
         lineage.terminal.currentValue == null ||
         !isoDate(lineage.terminal.valuationDate) ||
@@ -120,15 +122,15 @@ export async function calculateLrsAggregateXirr(
       ) {
         return unavailable(`The active terminal valuation is incomplete for LRS lineage ${lineage.holdingId}.`);
       }
-      if (!Number.isFinite(representedQuantity) || representedQuantity <= 0) {
+      if (!Number.isFinite(effectiveQuantity) || effectiveQuantity <= 0 ||
+          !Number.isFinite(valuationQuantity) || valuationQuantity <= 0) {
         return unavailable(`The terminal quantity observation is incomplete for LRS lineage ${lineage.holdingId}.`);
       }
-      const quantityTolerance = Math.max(1e-6, representedQuantity * 1e-5);
-      if (Math.abs(projectedQuantity - representedQuantity) > quantityTolerance) {
+      const quantityTolerance = Math.max(1e-6, effectiveQuantity * 1e-5);
+      if (Math.abs(projectedQuantity - effectiveQuantity) > quantityTolerance) {
         return unavailable(`Ledger quantity does not reconcile to terminal valuation quantity for LRS lineage ${lineage.holdingId}.`);
       }
       {
-        const valuationQuantity = representedQuantity;
         const sourceValueRaw = lineage.terminal.currentValue;
         if (sourceValueRaw == null) {
           return unavailable(`The active terminal valuation is incomplete for LRS lineage ${lineage.holdingId}.`);

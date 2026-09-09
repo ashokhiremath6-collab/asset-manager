@@ -88,6 +88,29 @@ test("imported ledger aggregation includes one terminal value for an open positi
   assert.ok(result.value! > 19 && result.value! < 21);
 });
 
+test("corrected current quantity reconciles to the ledger while scaling an older valuation basis", async () => {
+  const result = await calculateLrsAggregateXirr([{
+    ...active,
+    transactions: [],
+    ledgerCashFlows: [{ date: "2024-01-01", amount: -2960, currency: "USD" }],
+    ledgerProjectedQuantity: 331,
+    ledgerPurchasedQuantity: 331,
+    ledgerSoldQuantity: 0,
+    terminal: {
+      ...active.terminal,
+      quantity: 331,
+      valuationQuantity: 296,
+      currentValue: 2960,
+    },
+  }], async (currency, date) => ({
+    status: "available", currency, requestedDate: date, date,
+    rateToInr: 1, source: "fixture",
+  }));
+  assert.equal(result.status, "calculated");
+  assert.equal(result.includedFlowCount, 2);
+  assert.ok(result.value! > 11.7 && result.value! < 12);
+});
+
 test("imported ledger aggregation omits terminal value for a fully exited position", async () => {
   const requested: string[] = [];
   const result = await calculateLrsAggregateXirr([{
