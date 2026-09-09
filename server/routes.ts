@@ -175,6 +175,7 @@ import {
   buildHoldingLedgerCashFlows,
   deriveHoldingLedgerPurchaseDate,
   holdingCashFlowIdentityKey,
+  preferNativeCurrencyUnitRows,
   tradeCashFlowIdentityKey,
 } from "./holding-xirr-cashflows";
 import {
@@ -3552,10 +3553,17 @@ export async function registerRoutes(
           netAmount: event.netAmount,
         });
       }
-      const projectedLrsPosition = (holdingId: string, currentQuantity: unknown): {
+      const projectedLrsPosition = (
+        holdingId: string,
+        currentQuantity: unknown,
+        preferredCurrency?: string | null,
+      ): {
         quantity: number; nativeAvgCost: number; nativePurchaseValue: number;
       } | null => {
-        const rows = lrsQuantityHistoryByHoldingId.get(currentLrsHoldingId(holdingId)) || [];
+        const rows = preferNativeCurrencyUnitRows(
+          lrsQuantityHistoryByHoldingId.get(currentLrsHoldingId(holdingId)) || [],
+          preferredCurrency,
+        );
         let purchased = 0;
         let sold = 0;
         let purchaseCost = 0;
@@ -3682,11 +3690,13 @@ export async function registerRoutes(
           ];
           const investmentType = toLrsDisplayInvestmentType(metadata?.investmentType, h.companyName);
           const isEln = investmentType === "ELN";
-          const historyProjection = isEln ? null : projectedLrsPosition(h.id, h.quantity);
+          const investmentCurrency = resolveInvestmentCurrency(h, p);
+          const historyProjection = isEln
+            ? null
+            : projectedLrsPosition(h.id, h.quantity, investmentCurrency);
           const displayHolding = isEln
             ? { ...h, quantity: 1 }
             : historyProjection == null ? h : { ...h, quantity: historyProjection.quantity };
-          const investmentCurrency = resolveInvestmentCurrency(displayHolding, p);
           const quote = sym ? quotes[sym] : undefined;
           const liveValuation = valueLiveHolding(
             displayHolding, p, quote,

@@ -227,7 +227,7 @@ test("unlinked zero-unit DBS cash evidence supplies proceeds without changing un
         id: "cash-evidence", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
         entityId: "entity-1", action: "SELL", quantity: 0,
         amount: 8_357_995.5, signedCashAmount: 88_015.96,
-        currency: "USD", tradeDate: "2026-08-05",
+        currency: "USD", tradeDate: "2026-08-06",
       },
     ],
   });

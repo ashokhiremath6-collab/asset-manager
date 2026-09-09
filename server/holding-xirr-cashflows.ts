@@ -37,6 +37,10 @@ type LedgerTrade = {
   correctionOfTransactionId?: string | null;
 };
 
+type CurrencyUnitRow = Pick<LedgerTrade,
+  "action" | "quantity" | "price" | "currency" | "tradeDate" | "appliedHoldingId"
+>;
+
 const normalize = (value?: string | null) =>
   (value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -80,6 +84,60 @@ function strongSourceKey(trade: LedgerTrade): string | null {
   return null;
 }
 
+export function preferNativeCurrencyUnitRows<T extends CurrencyUnitRow>(
+  rows: T[],
+  preferredCurrency?: string | null,
+): T[] {
+  const preferred = String(preferredCurrency || "").toUpperCase();
+  if (!preferred) return rows;
+  return rows.filter((trade) => {
+    const isUnitTrade = ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION"].includes(trade.action || "")
+      && Number(trade.quantity) > 0;
+    if (!isUnitTrade || String(trade.currency || "").toUpperCase() === preferred) return true;
+    return !rows.some(candidate =>
+      candidate !== trade
+      && candidate.appliedHoldingId === trade.appliedHoldingId
+      && candidate.action === trade.action
+      && candidate.tradeDate === trade.tradeDate
+      && Number(candidate.quantity) === Number(trade.quantity)
+      && Math.abs(Number(candidate.price) - Number(trade.price)) <= 0.01
+      && String(candidate.currency || "").toUpperCase() === preferred);
+  });
+}
+
+function dayDistance(left?: string | null, right?: string | null): number {
+  if (!validIsoDate(left) || !validIsoDate(right)) return Number.POSITIVE_INFINITY;
+  return Math.abs(
+    new Date(`${left}T00:00:00.000Z`).getTime()
+      - new Date(`${right}T00:00:00.000Z`).getTime(),
+  ) / 86_400_000;
+}
+
+function matchesUnlinkedCashCompanion(security: LedgerTrade, cash: LedgerTrade): boolean {
+  if (
+    cash === security
+    || !security.appliedHoldingId
+    || cash.appliedHoldingId !== security.appliedHoldingId
+    || cash.action !== security.action
+    || (cash.currency || "") !== (security.currency || "")
+    || Number(security.quantity) <= 0
+    || Number(cash.quantity) !== 0
+    || cash.signedCashAmount == null
+    || !Number.isFinite(Number(cash.signedCashAmount))
+    || Number(cash.signedCashAmount) === 0
+    || dayDistance(security.tradeDate, cash.tradeDate) > 1
+  ) {
+    return false;
+  }
+  const gross = security.amount != null
+    ? Math.abs(Number(security.amount))
+    : Math.abs(Number(security.quantity) * Number(security.price));
+  const net = Math.abs(Number(cash.signedCashAmount));
+  return Number.isFinite(gross)
+    && gross > 0
+    && Math.abs(gross - net) <= Math.max(1, gross * 0.02);
+}
+
 type HoldingLedgerOptions = {
   holding: HoldingIdentity;
   portfolioId: string;
@@ -110,28 +168,12 @@ function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
       return a.entryMode === "APPLIED" ? -1 : 1;
     });
 
+  const currencyNormalizedCandidates = preferNativeCurrencyUnitRows(
+    candidates,
+    opts.holding.currency,
+  );
   const seenSources = new Set<string>();
-  const rows = candidates.filter((trade) => {
-    const preferredCurrency = String(opts.holding.currency || "").toUpperCase();
-    const isUnitTrade = ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION"].includes(trade.action || "")
-      && Number(trade.quantity) > 0;
-    if (
-      preferredCurrency
-      && isUnitTrade
-      && String(trade.currency || "").toUpperCase() !== preferredCurrency
-      && !!trade.appliedHoldingId
-      && candidates.some(candidate =>
-        candidate !== trade
-        && candidate.appliedHoldingId === trade.appliedHoldingId
-        && candidate.action === trade.action
-        && candidate.tradeDate === trade.tradeDate
-        && Number(candidate.quantity) === Number(trade.quantity)
-        && Math.abs(Number(candidate.price) - Number(trade.price)) <= 0.01
-        && String(candidate.currency || "").toUpperCase() === preferredCurrency)
-    ) {
-      return false;
-    }
-
+  const rows = currencyNormalizedCandidates.filter((trade) => {
     // Some DBS imports retain a separate zero-unit cash evidence row beside
     // the matching security trade without a linkedEventId. It contributes
     // cash evidence to that trade, but must never enter unit reconciliation.
@@ -140,13 +182,8 @@ function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
       && Number.isFinite(Number(trade.signedCashAmount))
       && Number(trade.signedCashAmount) !== 0
       && !!trade.appliedHoldingId
-      && candidates.some(candidate =>
-        candidate !== trade
-        && candidate.appliedHoldingId === trade.appliedHoldingId
-        && candidate.action === trade.action
-        && candidate.tradeDate === trade.tradeDate
-        && (candidate.currency || "") === (trade.currency || "")
-        && Number(candidate.quantity) > 0);
+      && currencyNormalizedCandidates.some(candidate =>
+        matchesUnlinkedCashCompanion(candidate, trade));
     if (isUnlinkedCashCompanion) return false;
 
     // DBS can print one economic event in both security and cash tables. The
@@ -226,15 +263,7 @@ export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCas
       : null;
     const unlinkedCashLeg = !linkedCashLeg && row.appliedHoldingId && Number(row.quantity) > 0
       ? candidates.find(candidate =>
-          candidate !== row
-          && candidate.appliedHoldingId === row.appliedHoldingId
-          && candidate.action === row.action
-          && candidate.tradeDate === row.tradeDate
-          && (candidate.currency || "") === (row.currency || "")
-          && Number(candidate.quantity) === 0
-          && candidate.signedCashAmount != null
-          && Number.isFinite(Number(candidate.signedCashAmount))
-          && Number(candidate.signedCashAmount) !== 0)
+          matchesUnlinkedCashCompanion(row, candidate))
       : null;
     const cashEvidence = linkedCashLeg || unlinkedCashLeg || row;
     const rawAmount = cashEvidence.signedCashAmount != null
