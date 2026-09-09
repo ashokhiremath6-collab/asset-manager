@@ -145,19 +145,26 @@ type HoldingLedgerOptions = {
   allowIdentityMatch: boolean;
 };
 
-function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
-  candidates: LedgerTrade[];
-  rows: LedgerTrade[];
-} {
+export function selectCurrentLedgerVersions<T extends Pick<
+  LedgerTrade,
+  "id" | "reversalOfTransactionId" | "correctionOfTransactionId"
+>>(transactions: T[]): T[] {
   const supersededIds = new Set(
-    opts.transactions.flatMap((trade) => [
+    transactions.flatMap((trade) => [
       trade.reversalOfTransactionId,
       trade.correctionOfTransactionId,
     ]).filter((id): id is string => !!id),
   );
-  const activeTransactions = opts.transactions.filter((trade) =>
-    !trade.reversalOfTransactionId &&
-    (!trade.id || !supersededIds.has(trade.id)));
+  return transactions.filter((trade) =>
+    !trade.reversalOfTransactionId
+    && (!trade.id || !supersededIds.has(trade.id)));
+}
+
+function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
+  candidates: LedgerTrade[];
+  rows: LedgerTrade[];
+} {
+  const activeTransactions = selectCurrentLedgerVersions(opts.transactions);
   const candidates = activeTransactions
     .filter((trade) => [
       "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE", "SPLIT",

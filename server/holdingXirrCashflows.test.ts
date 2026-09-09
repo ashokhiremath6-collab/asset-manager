@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildHoldingLedgerCashFlows, deriveHoldingLedgerPurchaseDate } from "./holding-xirr-cashflows";
+import {
+  buildHoldingLedgerCashFlows,
+  deriveHoldingLedgerPurchaseDate,
+  selectCurrentLedgerVersions,
+} from "./holding-xirr-cashflows";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 
 const holding = {
@@ -177,6 +181,22 @@ test("correction lineage uses only the active replacement cash flow", () => {
     ],
   });
   assert.deepEqual(flows?.map((flow) => flow.amount), [-900]);
+});
+
+test("the user-edited correction is the only current ledger version", () => {
+  const rows = selectCurrentLedgerVersions([
+    {
+      id: "original", reversalOfTransactionId: null,
+      correctionOfTransactionId: null, amount: 100,
+    },
+    {
+      id: "edited", reversalOfTransactionId: null,
+      correctionOfTransactionId: "original", amount: 125,
+    },
+  ]);
+
+  assert.deepEqual(rows.map((row) => row.id), ["edited"]);
+  assert.equal(rows[0].amount, 125);
 });
 
 test("linked DBS security and cash legs contribute units once and economic cash once", () => {

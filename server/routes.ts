@@ -176,6 +176,7 @@ import {
   deriveHoldingLedgerPurchaseDate,
   holdingCashFlowIdentityKey,
   preferNativeCurrencyUnitRows,
+  selectCurrentLedgerVersions,
   tradeCashFlowIdentityKey,
 } from "./holding-xirr-cashflows";
 import {
@@ -3467,6 +3468,10 @@ export async function registerRoutes(
       );
       const lrsMetadataByHoldingId = new Map(metadata.map((row) => [row.holdingId, row]));
       const lrsAdvisorNameById = new Map(advisors.map((row) => [row.id, row.name]));
+      // User edits are append-only corrections. Resolve the current version
+      // once, then use that same authoritative list for quantity, basis, and
+      // XIRR. Superseded rows remain stored for audit history only.
+      const currentLrsLedgerTransactions = selectCurrentLedgerVersions(lrsLedgerTransactions);
       const lrsSuccessorByHoldingId = new Map<string, string>();
       for (const row of metadata) {
         const successor = row.deletionSnapshot && typeof row.deletionSnapshot === "object"
@@ -3504,7 +3509,7 @@ export async function registerRoutes(
         lrsQuantityHistoryByHoldingId.set(currentId, existing);
       };
       const overlaidLrsHistoryRecordIds = new Set<string>();
-      for (const transaction of lrsLedgerTransactions) {
+      for (const transaction of currentLrsLedgerTransactions) {
         if (!transaction.appliedHoldingId || !["BUY", "SELL"].includes(transaction.action || "")) continue;
         const revision = latestLrsHistoryEventByRecordId.get(transaction.id);
         if (revision) {
@@ -3643,7 +3648,7 @@ export async function registerRoutes(
       }
       const lrsLedgerByHoldingId = new Map<string, any[]>();
       const lrsLedgerByIdentity = new Map<string, any[]>();
-      for (const transaction of lrsLedgerTransactions) {
+      for (const transaction of currentLrsLedgerTransactions) {
         if (transaction.appliedHoldingId) {
           const exactRows = lrsLedgerByHoldingId.get(transaction.appliedHoldingId) || [];
           exactRows.push(transaction);

@@ -59,9 +59,9 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** legacy revisions can leave both mislabeled-INR and corrected-native purchases active, doubling units, plus duplicate dividend correction branches.
 **How to apply:** only dedupe exact-holding/date/action/unit events when a native-currency counterpart exists; collapse distributions only when corrected fields match exactly.
 
-**Rule:** treat the LRS data-entry register as the table of contents for economic events; statement and cash rows are evidence attached to those events, not parallel positions.
-**Why:** independently replaying imported holdings, correction branches, and settlement cash creates conflicting quantities and suppresses valid XIRR.
-**How to apply:** resolve current correction lineage first, prefer native-currency unit evidence, and let tightly matched settlement rows supply net cash without changing units.
+**Rule:** treat the LRS data-entry register as the table of contents for economic events; the current user-edited version is authoritative and older versions are audit-only.
+**Why:** the user explicitly requires their edited version to win; replaying superseded imports, corrections, and settlement cash creates conflicting quantities and suppresses valid XIRR.
+**How to apply:** resolve current correction lineage once for every read, prefer native-currency unit evidence, and attach settlement evidence without changing the edited event's units.
 
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 
