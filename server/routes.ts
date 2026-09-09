@@ -34,6 +34,7 @@ import {
   stockCategoryAssignments,
   lrsAdvisors,
   lrsEntryMetadata,
+  lrsRecordHistoryEvents,
   holdingCorrections,
   casStatementDocuments,
   casStatementFilings,
@@ -3435,7 +3436,7 @@ export async function registerRoutes(
       };
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
-      const { lrsCategoryAssignments, lrsLedgerTransactions, metadata, advisors } = await withTenantDbContext(
+      const { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors } = await withTenantDbContext(
         getUserId(req),
         tenantId,
         async (tx) => {
@@ -3452,15 +3453,95 @@ export async function registerRoutes(
           stockCategories, eq(stockCategories.id, stockCategoryAssignments.categoryId),
           ).where(eq(stockCategoryAssignments.tenantId, tenantId));
           const lrsLedgerTransactions = await storage.getTradeTransactions(tenantId, tx);
+          const lrsHistoryEvents = await tx.select().from(lrsRecordHistoryEvents)
+            .where(eq(lrsRecordHistoryEvents.tenantId, tenantId));
           const metadata = await tx.select().from(lrsEntryMetadata)
             .where(eq(lrsEntryMetadata.tenantId, tenantId));
           const advisors = await tx.select().from(lrsAdvisors)
             .where(eq(lrsAdvisors.tenantId, tenantId));
-          return { lrsCategoryAssignments, lrsLedgerTransactions, metadata, advisors };
+          return { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors };
         },
       );
       const lrsMetadataByHoldingId = new Map(metadata.map((row) => [row.holdingId, row]));
       const lrsAdvisorNameById = new Map(advisors.map((row) => [row.id, row.name]));
+      const lrsSuccessorByHoldingId = new Map<string, string>();
+      for (const row of metadata) {
+        const successor = row.deletionSnapshot && typeof row.deletionSnapshot === "object"
+          ? (row.deletionSnapshot as Record<string, unknown>).successorHoldingId
+          : null;
+        if (typeof successor === "string" && successor) lrsSuccessorByHoldingId.set(row.holdingId, successor);
+      }
+      const currentLrsHoldingId = (holdingId: string) => {
+        let current = holdingId;
+        const visited = new Set<string>();
+        while (!visited.has(current) && lrsSuccessorByHoldingId.has(current)) {
+          visited.add(current);
+          current = lrsSuccessorByHoldingId.get(current)!;
+        }
+        return current;
+      };
+      const latestLrsHistoryEventByRecordId = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
+      for (const event of lrsHistoryEvents) {
+        const prior = latestLrsHistoryEventByRecordId.get(event.recordId);
+        if (!prior || prior.version < event.version) latestLrsHistoryEventByRecordId.set(event.recordId, event);
+      }
+      const lrsQuantityHistoryByHoldingId = new Map<string, Array<{ action: string; quantity: number | null }>>();
+      const addLrsQuantityHistory = (holdingId: string, row: { action: string; quantity: number | null }) => {
+        const currentId = currentLrsHoldingId(holdingId);
+        const existing = lrsQuantityHistoryByHoldingId.get(currentId) || [];
+        existing.push(row);
+        lrsQuantityHistoryByHoldingId.set(currentId, existing);
+      };
+      const overlaidLrsHistoryRecordIds = new Set<string>();
+      for (const transaction of lrsLedgerTransactions) {
+        if (!transaction.appliedHoldingId || !["BUY", "SELL"].includes(transaction.action || "")) continue;
+        const revision = latestLrsHistoryEventByRecordId.get(transaction.id);
+        if (revision) {
+          overlaidLrsHistoryRecordIds.add(transaction.id);
+          if (!revision.isDeleted && ["BUY", "SELL"].includes(revision.action)) {
+            addLrsQuantityHistory(revision.holdingId || transaction.appliedHoldingId, {
+              action: revision.action,
+              quantity: revision.quantity,
+            });
+          }
+        } else {
+          addLrsQuantityHistory(transaction.appliedHoldingId, {
+            action: transaction.action!,
+            quantity: transaction.quantity,
+          });
+        }
+      }
+      for (const event of latestLrsHistoryEventByRecordId.values()) {
+        if (overlaidLrsHistoryRecordIds.has(event.recordId) || event.isDeleted ||
+            !["BUY", "SELL"].includes(event.action)) continue;
+        addLrsQuantityHistory(event.holdingId, {
+          action: event.action,
+          quantity: event.quantity,
+        });
+      }
+      const projectedLrsQuantity = (holdingId: string, currentQuantity: unknown): number | null => {
+        const rows = lrsQuantityHistoryByHoldingId.get(currentLrsHoldingId(holdingId)) || [];
+        let purchased = 0;
+        let sold = 0;
+        let hasPurchase = false;
+        for (const row of rows) {
+          const quantity = Number(row.quantity);
+          if (!Number.isFinite(quantity) || quantity <= 0) return null;
+          if (row.action === "BUY") {
+            purchased += quantity;
+            hasPurchase = true;
+          } else if (row.action === "SELL") {
+            sold += quantity;
+          }
+        }
+        const importedQuantity = Number(currentQuantity || 0);
+        const tolerance = Math.max(1e-6, Math.abs(importedQuantity) * 1e-5);
+        const remaining = purchased - sold;
+        // Only replace a statement quantity when purchase history covers that
+        // statement balance. A partial ledger must not manufacture a balance.
+        if (!hasPurchase || purchased + tolerance < importedQuantity || remaining < -tolerance) return null;
+        return Math.abs(remaining) <= tolerance ? 0 : remaining;
+      };
       const lrsSecurityResolver = await loadSecurityQuoteResolver();
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
@@ -3539,16 +3620,6 @@ export async function registerRoutes(
           const entityId = h.entityId || p.entityId || null;
           const metadata = lrsMetadataByHoldingId.get(h.id);
           const sym = metadata?.isManualEntry ? undefined : symByHolding.get(h.id);
-          const investmentCurrency = resolveInvestmentCurrency(h, p);
-          const quote = sym ? quotes[sym] : undefined;
-          const liveValuation = valueLiveHolding(
-            h, p, quote,
-            investmentCurrency ? lrsFx.get(investmentCurrency) : undefined,
-          );
-          const livePrice = !liveValuation.livePricingUnavailableReason
-            ? Number(liveValuation.marketPrice)
-            : undefined;
-          const currentValue = liveValuation.currentValue ?? h.currentValue ?? null;
           const effectiveHolding = { ...h, entityId };
           const identityKey = `${p.id}:${holdingCashFlowIdentityKey(effectiveHolding)}`;
           const exactLedgerRows = lrsLedgerByHoldingId.get(h.id) || [];
@@ -3561,17 +3632,29 @@ export async function registerRoutes(
             ...exactLedgerRows,
             ...identityLedgerRows.filter((row) => !exactIds.has(row.id)),
           ];
+          const historyQuantity = projectedLrsQuantity(h.id, h.quantity);
+          const displayHolding = historyQuantity == null ? h : { ...h, quantity: historyQuantity };
+          const investmentCurrency = resolveInvestmentCurrency(displayHolding, p);
+          const quote = sym ? quotes[sym] : undefined;
+          const liveValuation = valueLiveHolding(
+            displayHolding, p, quote,
+            investmentCurrency ? lrsFx.get(investmentCurrency) : undefined,
+          );
+          const livePrice = !liveValuation.livePricingUnavailableReason
+            ? Number(liveValuation.marketPrice)
+            : undefined;
+          const currentValue = liveValuation.currentValue ?? displayHolding.currentValue ?? null;
           const ledgerOptions = {
-            holding: effectiveHolding,
+            holding: { ...effectiveHolding, quantity: displayHolding.quantity },
             portfolioId: p.id,
             transactions: holdingLedgerRows,
             allowIdentityMatch,
           };
           const ledgerCashFlows = buildHoldingLedgerCashFlows(ledgerOptions);
           const purchaseDate = deriveHoldingLedgerPurchaseDate(ledgerOptions) || h.purchaseDate || null;
-          const displayMetrics = livePrice && (h.quantity || 0) > 0
+          const displayMetrics = livePrice && (displayHolding.quantity || 0) > 0
             ? computeLiveHoldingMetrics({
-                quantity: h.quantity,
+                quantity: displayHolding.quantity,
                 livePrice,
                 purchaseValue: h.purchaseValue,
                 purchaseDate: holdingLedgerRows.length === 0 ? purchaseDate : null,
@@ -3581,7 +3664,7 @@ export async function registerRoutes(
           const nativeQuotePrice = quote?.currency === investmentCurrency ? quote.price : undefined;
           const ledgerMetrics = nativeQuotePrice && ledgerCashFlows
             ? computeLiveHoldingMetrics({
-                quantity: h.quantity,
+                quantity: displayHolding.quantity,
                 livePrice: nativeQuotePrice,
                 purchaseValue: null,
                 cashFlows: ledgerCashFlows,
@@ -3603,7 +3686,7 @@ export async function registerRoutes(
             lrsCategoryAssignments.filter((assignment) => assignment.portfolioId === p.id),
           );
           rows.push({
-            ...h,
+            ...displayHolding,
             ...liveValuation,
             id: h.id,
             name: h.companyName,
@@ -3621,7 +3704,7 @@ export async function registerRoutes(
             entityId,
             entityName: entityId ? (entityMap[entityId] || p.entityName || null) : (p.entityName || null),
             currency: h.currency || p.currency || "USD",
-            quantity: h.quantity ?? null,
+            quantity: displayHolding.quantity ?? null,
             avgCost: h.avgCost ?? null,
             marketPrice: liveValuation.marketPrice ?? h.marketPrice ?? null,
             purchaseValue: h.purchaseValue ?? null,

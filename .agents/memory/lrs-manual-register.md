@@ -21,11 +21,11 @@ Manual BANK CASH in LRS does not mirror a Bank Cash account. It represents an in
 
 **How to apply:** retain the UI warning not to enter the same balance in both modules; do not infer account linkage from a display name.
 
-LRS purchase, sale, and dividend history feeds calculated XIRR but must not change current units, invested/current values, or bank balances. Dividends contribute the net receipt after withholding tax on the payment date. Investment-value corrections remain a separate, explicit operation.
+LRS purchase and sale history feeds calculated XIRR and controls displayed remaining units when purchases cover the imported position; dividends contribute the net receipt after withholding tax. Bank balances remain unchanged.
 
-**Why:** on 2026-09-08 the user clarified that the history must be used for XIRR, overriding the earlier exclusion from performance. Existing balance figures must still remain unchanged, and misread information must be manually correctable.
+**Why:** on 2026-09-09 the user reported that Apple still showed 300 units after a recorded sale of 150. A complete effective history must display purchases minus sales, including the latest append-only corrections.
 
-**How to apply:** keep history corrections separate from the valuation-changing trade writer. Use effective dated revisions exactly once for XIRR, preserve original imported evidence, and flag incomplete history rather than infer cash flows from invested values. Require investment type and a previously created advisor before entry.
+**How to apply:** project units only from complete effective history; partial history must not manufacture a balance. Preserve imported holdings and evidence, apply revisions/deletions exactly once, refresh live valuation from projected units, and never alter bank balances.
 
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 

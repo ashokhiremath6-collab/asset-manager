@@ -359,6 +359,54 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   assert.deepEqual(await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingIds[0])), sourceHoldingBefore);
   assert.deepEqual(await db.select().from(snapshots).where(eq(snapshots.id, sourceHoldingBefore[0].snapshotId)), sourceSnapshotBefore);
 
+  const saleHistory = await request(`/api/lrs/entries/${holdingIds[0]}/history`, {
+    method: "POST",
+    body: {
+      action: "SELL", tradeDate: "2024-06-01", quantity: 3, price: 20,
+      fees: 0, currency: "USD", notes: "reduce displayed units",
+    },
+  });
+  assert.equal(saleHistory.status, 201);
+  let projectedHoldings = await request("/api/portfolios/lrs-holdings");
+  assert.equal(
+    projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).quantity,
+    7,
+    "complete LRS history projects purchases less sales into displayed units",
+  );
+  const correctedSaleHistory = await request(
+    `/api/lrs/entries/${holdingIds[0]}/history/${saleHistory.body.transaction.id}`,
+    {
+      method: "PATCH",
+      body: {
+        action: "SELL", tradeDate: "2024-06-01", quantity: 4, price: 20,
+        fees: 0, currency: "USD", notes: "corrected displayed units", version: 1,
+      },
+    },
+  );
+  assert.equal(correctedSaleHistory.status, 200);
+  projectedHoldings = await request("/api/portfolios/lrs-holdings");
+  assert.equal(
+    projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).quantity,
+    6,
+    "the latest append-only correction controls displayed units",
+  );
+  const removedSaleHistory = await request(
+    `/api/lrs/entries/${holdingIds[0]}/history/${saleHistory.body.transaction.id}`,
+    { method: "DELETE", body: { version: 2 } },
+  );
+  assert.equal(removedSaleHistory.status, 204);
+  projectedHoldings = await request("/api/portfolios/lrs-holdings");
+  assert.equal(
+    projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).quantity,
+    10,
+    "deleting the active sale correction restores displayed units from effective history",
+  );
+  assert.deepEqual(
+    await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingIds[0])),
+    sourceHoldingBefore,
+    "the imported holding remains immutable",
+  );
+
   const setupImportedHistory = await request(`/api/lrs/entries/${holdingIds[1]}`, {
     method: "PATCH",
     body: { advisorId: advisorA },

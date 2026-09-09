@@ -49,7 +49,7 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
       setEditing(null);
       setDraft({ ...empty, currency: nativeCurrency });
       saveRequest.current = null;
-      toast({ title: transactionEntryMode ? "Transaction recorded" : "History recorded", description: "XIRR will use the updated history. Current units and values were not changed." });
+      toast({ title: transactionEntryMode ? "Transaction recorded" : "History recorded", description: "XIRR and remaining units will refresh when the purchase and sale history is complete." });
       if (transactionEntryMode) onOpenChange(false);
     },
     onError: (e: any) => {
@@ -72,11 +72,12 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
   });
   const remove = useMutation({
     mutationFn: (record: LrsHistoryRecord) => lrsApi.deleteHistory(holding.id, record.id, record.version),
-    onSuccess: () => { invalidateHistory(); setRemoving(null); toast({ title: "History record deleted", description: "XIRR will use the updated history. Current units and values were not changed." }); },
+    onSuccess: () => { invalidateHistory(); setRemoving(null); toast({ title: "History record deleted", description: "XIRR and remaining units were refreshed from the effective history." }); },
     onError: (e: any, record) => { if (String(e.message).startsWith("409:")) { setConflict({ kind: "delete", recordId: record.id }); qc.invalidateQueries({ queryKey: ["lrs-history", holding.id] }); } toast({ title: String(e.message).startsWith("409:") ? "This record has a newer revision" : "Could not delete record", description: String(e.message).startsWith("409:") ? "Review the latest revision before choosing delete again." : e.message, variant: "destructive" }); },
   });
   function invalidateHistory() {
     qc.invalidateQueries({ queryKey: ["lrs-history"] });
+    qc.invalidateQueries({ queryKey: ["lrs-holdings"] });
     // History-derived performance is read-time data, never a holding balance write.
     qc.invalidateQueries({ predicate: query => query.queryKey.some(key => typeof key === "string" && /xirr|performance/i.test(key)) });
   }
@@ -111,7 +112,7 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
   };
   return <><Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-4xl">
     <DialogHeader><DialogTitle>{transactionEntryMode ? "Record new transaction" : "Purchase / sale / dividend history"} — {holding?.name || holding?.companyName}</DialogTitle></DialogHeader>
-    <p className="text-sm text-muted-foreground"><strong>{transactionEntryMode ? "Record only:" : "History for XIRR:"}</strong> {transactionEntryMode ? "this purchase or sale is a dated cash flow for calculated XIRR." : "purchases, sales, and net dividends are dated cash flows for calculated XIRR."} Recording it does not change current units, investment values, or bank balances.</p>
+    <p className="text-sm text-muted-foreground"><strong>{transactionEntryMode ? "Record transaction:" : "Transaction history:"}</strong> Purchases and sales update calculated XIRR and, when the history is complete, the remaining units shown in LRS. Investment values still use the current valuation, and bank balances are unchanged.</p>
     {!transactionEntryMode && query.isSuccess && <div className="rounded-md border bg-muted/40 p-3 text-sm" data-testid="lrs-history-xirr">
       <strong>Calculated XIRR: </strong>
       {query.data.xirr?.status === "calculated" && query.data.xirr.value != null
@@ -150,6 +151,6 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
       <div className="sm:col-span-3"><Field id="lrs-history-notes" label="Notes"><Textarea data-testid="lrs-history-notes" id="lrs-history-notes" value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} disabled={!ready} /></Field></div>
     </div>
     <DialogFooter>{!transactionEntryMode && <Button data-testid="lrs-history-add" variant="outline" disabled={!ready || mutation.isPending} onClick={() => { setEditing(null); setDraft({ ...empty, currency: nativeCurrency }); saveRequest.current = null; }}>Add new</Button>}<Button data-testid="lrs-history-save" disabled={!valid || mutation.isPending} onClick={() => { if (!valid || saving.current) return; saving.current = true; mutation.mutate(); }}>{mutation.isPending ? "Saving…" : editing ? "Save correction" : transactionEntryMode ? "Record transaction" : "Record history"}</Button></DialogFooter>
-  </DialogContent></Dialog><ConfirmDialog open={!!removing} onOpenChange={o => !o && setRemoving(null)} title="Delete history record?" description="This removes the record from active history and recalculates XIRR. Current units, investment values, and bank balances remain unchanged." confirmLabel="Delete record" onConfirm={() => removing && remove.mutate(removing)} /></>;
+  </DialogContent></Dialog><ConfirmDialog open={!!removing} onOpenChange={o => !o && setRemoving(null)} title="Delete history record?" description="This removes the record from active history and recalculates XIRR and remaining units. Investment values continue to use the current valuation, and bank balances remain unchanged." confirmLabel="Delete record" onConfirm={() => removing && remove.mutate(removing)} /></>;
 }
 function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) { return <div><Label htmlFor={id} className="mb-1 block">{label}</Label>{children}</div>; }
