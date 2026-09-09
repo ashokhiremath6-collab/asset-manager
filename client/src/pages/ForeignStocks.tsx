@@ -1,6 +1,6 @@
 import { useEntityFilter, resolveEntitySelection } from "@/contexts/EntityFilterContext";
 import { useState, useRef, useMemo } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
@@ -142,6 +142,31 @@ export default function ForeignStocks() {
   const filteredHoldings = useMemo(() => scopedHoldings.filter((h: any) =>
     (advisorFilter === "all" || (advisorFilter === "unassigned" ? !h.advisorId : h.advisorId === advisorFilter)) &&
     (typeFilter === "all" || h.investmentType === typeFilter)), [scopedHoldings, advisorFilter, typeFilter]);
+  const stocksMissingXirr = useMemo(() => filteredHoldings.filter((h: any) =>
+    h.investmentType === "ORDINARY SHARES" && h.irr == null && Number(h.quantity) > 0
+  ), [filteredHoldings]);
+  const stockXirrQueries = useQueries({
+    queries: stocksMissingXirr.map((holding: any) => ({
+      queryKey: ["asset-performance", `/api/holdings/${holding.id}/performance`],
+      queryFn: async () => {
+        const response = await fetch(`/api/holdings/${holding.id}/performance`, { credentials: "include" });
+        if (!response.ok) throw new Error("Failed to load stock XIRR");
+        return response.json();
+      },
+      staleTime: 60_000,
+      retry: false,
+    })),
+  });
+  const calculatedStockXirr = useMemo(() => {
+    const values = new Map<string, number>();
+    stockXirrQueries.forEach((query, index) => {
+      const result = query.data as any;
+      if (result?.calculationStatus === "ok" && Number.isFinite(result.calculatedXirr)) {
+        values.set(stocksMissingXirr[index].id, Number(result.calculatedXirr));
+      }
+    });
+    return values;
+  }, [stockXirrQueries, stocksMissingXirr]);
   const nativeTotals = useMemo(() => filteredHoldings.reduce((out: Record<string, number>, h: any) => {
     const currency = h.currency || "INR";
     out[currency] = (out[currency] || 0) + Number(h.currentValue || 0);
@@ -171,7 +196,7 @@ export default function ForeignStocks() {
       subLabel: h.entityName ?? null,
       groupId: h.portfolioId,
       groupLabel: h.investmentType || String(h.portfolioName || "").replace(/^LRS\s*[–-]\s*/, ""),
-      irr: h.irr ?? null,
+      irr: h.irr ?? calculatedStockXirr.get(h.id) ?? null,
       quantity: h.quantity ?? null,
       avgCost: nativeAvgCost,
       avgCostInr: h.avgCostInr ?? (validRate && nativeAvgCost != null ? Number(nativeAvgCost) * rateToInr : null),
@@ -214,7 +239,7 @@ export default function ForeignStocks() {
       ],
       });
     });
-  }, [filteredHoldings]);
+  }, [filteredHoldings, calculatedStockXirr]);
 
   const fsIdsKey = (globalEntityFilter.entityIds ? [...globalEntityFilter.entityIds].sort().join(",") : "") + (globalEntityFilter.includeUnassigned ? ":u1" : "");
   const { data: foreignSummary } = useQuery({

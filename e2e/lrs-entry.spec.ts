@@ -107,8 +107,8 @@ async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
 
 test("LRS list shows native and INR monetary columns without replacing native values", async ({ page }) => {
   await setup(page);
-  await expect(page.getByRole("columnheader", { name: "Average Cost (Native)" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Average Cost (INR)" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Avg Cost (Native)" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Avg Cost (INR)" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Purchase Value (Native)" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Purchase Value (INR)" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Current Value (Native)" })).toBeVisible();
@@ -120,6 +120,19 @@ test("LRS list shows native and INR monetary columns without replacing native va
   await expect(page.getByTestId("text-lrs-gain-inr-manual-a")).toContainText("₹4,250");
   await expect(page.getByTestId("row-lrs-holding-manual-a")).toContainText("7.25%");
   await expect(page.getByTestId("text-lrs-list-total-inr")).toContainText("₹1.22 L");
+});
+
+test("LRS stock rows load calculated XIRR when the list value is missing", async ({ page }) => {
+  const state = await setup(page);
+  await page.route("**/api/holdings/manual-a/performance", route => route.fulfill(json({
+    calculationStatus: "ok",
+    calculatedXirr: 9.462740253569807,
+  })));
+  state.entries = state.entries.map(entry => entry.id === "manual-a"
+    ? { ...entry, investmentType: "ORDINARY SHARES", irr: null }
+    : entry);
+  await page.reload();
+  await expect(page.getByTestId("row-lrs-holding-manual-a")).toContainText("9.46%");
 });
 
 test("shows partial INR coverage without presenting a fake complete total", async ({ page }) => {

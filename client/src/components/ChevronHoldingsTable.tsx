@@ -819,7 +819,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
 
   return (
     <div className={showInrColumns ? "overflow-x-auto" : "overflow-x-auto md:overflow-x-visible"}>
-      <table className={`w-full text-sm ${showInrColumns ? "min-w-[1480px]" : ""}`}>
+      <table className={`w-full text-sm ${showInrColumns ? "table-fixed min-w-[1200px]" : ""}`}>
         <thead className="sticky top-0 z-20 bg-card">
           <tr className="border-b border-border/60">
             {([
@@ -840,9 +840,12 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
             ] as Array<[string, string | null]>)
               .filter(([, key]) => !key || !hide.has(key as any))
               .map(([label], i) => (
-              <th key={i} className={`px-1.5 py-1 text-[10px] font-semibold uppercase tracking-normal text-muted-foreground leading-[1.05] ${i === 0 ? "min-w-[180px] text-left" : "text-right"}`}>
-                <span className={`${i === 0 ? "" : "ml-auto block max-w-[76px] whitespace-normal break-words"}`}>
-                  {label}
+              <th key={i} className={`px-1 py-1 text-[9px] font-semibold uppercase tracking-normal text-muted-foreground leading-none ${i === 0 ? "w-[200px] text-left" : "text-right"}`}>
+                <span className={`${i === 0 ? "" : "ml-auto block max-w-[58px] whitespace-normal break-words"}`}>
+                  {label
+                    .replace("Average Cost", "Avg Cost")
+                    .replace("Current Market Price", "Market Price")
+                    .replace("Un-realized Gain/Loss", "Unrealized G/L")}
                 </span>
               </th>
             ))}
