@@ -416,9 +416,7 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   assert.equal(fullSaleHistory.status, 200);
   projectedHoldings = await request("/api/portfolios/lrs-holdings");
   const fullySoldHolding = projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]);
-  assert.equal(fullySoldHolding.quantity, 0);
-  assert.equal(fullySoldHolding.currentValue, 0, "a fully sold holding cannot retain statement value");
-  assert.equal(fullySoldHolding.purchaseValue, 0, "a fully sold holding cannot retain remaining basis");
+  assert.equal(fullySoldHolding, undefined, "a fully sold holding must not remain in the current register");
   const removedSaleHistory = await request(
     `/api/lrs/entries/${holdingIds[0]}/history/${saleHistory.body.transaction.id}`,
     { method: "DELETE", body: { version: 3 } },

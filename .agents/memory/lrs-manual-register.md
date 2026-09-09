@@ -67,9 +67,9 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** participation certificates do not trigger the ordinary-share performance fetch, and a deployed dynamic solver path returned null for otherwise valid CrowdStrike flows.
 **How to apply:** calculate ledger XIRR in the list from native current value ÷ units at the statement date when no quote exists; keep the same solver import across list and performance paths.
 
-**Rule:** LRS sale projections must scale terminal value, remaining basis, and gain with effective units; a fully sold position has zero units and zero current value.
+**Rule:** LRS sale projections must scale terminal value, remaining basis, and gain with effective units; a fully sold position disappears from the current register while retaining its history.
 **Why:** projecting only quantity left sold Exim bonds at zero units while retaining the entire imported statement value.
-**How to apply:** scale statement monetary fields by effective units ÷ statement units before valuation and aggregation; test both partial and full sales.
+**How to apply:** scale statement monetary fields by effective units ÷ statement units before valuation and aggregation; omit reconciled zero-unit holdings from the current register, but retain their append-only history.
 
 **Rule:** do not infer whether an LRS fix is deployed from `/api/version`; verify the live endpoint behavior. Keep an independent bracketed XIRR fallback for valid conventional cash flows.
 **Why:** repeated publishes retained the same environment-derived version identifier, while CrowdStrike's valid reconciled flows still failed only in the primary production solver.

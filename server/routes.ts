@@ -3719,6 +3719,10 @@ export async function registerRoutes(
             : historyProjection == null
               ? h
               : { ...projectedHolding, quantity: historyProjection.quantity };
+          // A reconciled full sale closes the current position. Keep the
+          // append-only transaction history, but do not render a zero holding
+          // in the current LRS register.
+          if (!isEln && historyProjection?.quantity === 0) continue;
           const quote = sym ? quotes[sym] : undefined;
           const liveValuation = valueLiveHolding(
             displayHolding, p, quote,
@@ -7523,6 +7527,8 @@ export async function registerRoutes(
           });
           let value: number | null = null;
           let includedFlowCount = 0;
+          let primaryRate: number | null = null;
+          let bracketedRate: number | null = null;
           if (
             ledgerCashFlows
             && terminal.valuationDate
@@ -7537,8 +7543,8 @@ export async function registerRoutes(
                 amount: terminal.currentValue,
               },
             ];
-            const primaryRate = calculateXIRR(flowsWithTerminal);
-            const bracketedRate = primaryRate == null
+            primaryRate = calculateXIRR(flowsWithTerminal);
+            bracketedRate = primaryRate == null
               ? calculateBracketedXIRR(flowsWithTerminal)
               : null;
             const rate = primaryRate ?? bracketedRate;
