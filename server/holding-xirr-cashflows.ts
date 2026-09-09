@@ -111,6 +111,23 @@ function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
 
   const seenSources = new Set<string>();
   const rows = candidates.filter((trade) => {
+    // Some DBS imports retain a separate zero-unit cash evidence row beside
+    // the matching security trade without a linkedEventId. It contributes
+    // cash evidence to that trade, but must never enter unit reconciliation.
+    const isUnlinkedCashCompanion = Number(trade.quantity) === 0
+      && trade.signedCashAmount != null
+      && Number.isFinite(Number(trade.signedCashAmount))
+      && Number(trade.signedCashAmount) !== 0
+      && !!trade.appliedHoldingId
+      && candidates.some(candidate =>
+        candidate !== trade
+        && candidate.appliedHoldingId === trade.appliedHoldingId
+        && candidate.action === trade.action
+        && candidate.tradeDate === trade.tradeDate
+        && (candidate.currency || "") === (trade.currency || "")
+        && Number(candidate.quantity) > 0);
+    if (isUnlinkedCashCompanion) return false;
+
     // DBS can print one economic event in both security and cash tables. The
     // linked event is authoritative; currency remains in the key so FX legs
     // in different currencies are never collapsed together.
@@ -175,7 +192,19 @@ export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCas
         candidate.linkedEventId === row.linkedEventId &&
         (candidate.currency || "") === (row.currency || ""))
       : null;
-    const cashEvidence = linkedCashLeg || row;
+    const unlinkedCashLeg = !linkedCashLeg && row.appliedHoldingId && Number(row.quantity) > 0
+      ? candidates.find(candidate =>
+          candidate !== row
+          && candidate.appliedHoldingId === row.appliedHoldingId
+          && candidate.action === row.action
+          && candidate.tradeDate === row.tradeDate
+          && (candidate.currency || "") === (row.currency || "")
+          && Number(candidate.quantity) === 0
+          && candidate.signedCashAmount != null
+          && Number.isFinite(Number(candidate.signedCashAmount))
+          && Number(candidate.signedCashAmount) !== 0)
+      : null;
+    const cashEvidence = linkedCashLeg || unlinkedCashLeg || row;
     const rawAmount = cashEvidence.signedCashAmount != null
       ? Math.abs(Number(cashEvidence.signedCashAmount))
       : cashEvidence.amount != null
@@ -187,7 +216,7 @@ export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCas
     ) {
       return null;
     }
-    const cashDate = linkedCashLeg?.valueDate || linkedCashLeg?.tradeDate || row.valueDate || row.tradeDate;
+    const cashDate = cashEvidence.valueDate || cashEvidence.tradeDate || row.valueDate || row.tradeDate;
     if (!validIsoDate(cashDate)) return null;
     const date = new Date(`${cashDate}T00:00:00.000Z`);
     if (row.action === "DIVIDEND" || row.action === "INTEREST") {

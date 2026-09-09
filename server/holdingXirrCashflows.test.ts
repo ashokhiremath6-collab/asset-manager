@@ -207,6 +207,34 @@ test("linked DBS security and cash legs contribute units once and economic cash 
   assert.equal(flows[0].date.toISOString().slice(0, 10), "2025-01-05");
 });
 
+test("unlinked zero-unit DBS cash evidence supplies proceeds without changing units", () => {
+  const flows = buildHoldingLedgerCashFlows({
+    holding: { id: "holding-1", companyName: "CrowdStrike Holding INC", entityId: "entity-1", quantity: 10 },
+    portfolioId: "portfolio-1",
+    allowIdentityMatch: false,
+    transactions: [
+      {
+        id: "subscription", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "SUBSCRIPTION", quantity: 420,
+        amount: 24_114.15, currency: "USD", tradeDate: "2023-02-22",
+      },
+      {
+        id: "security-sale", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "SELL", quantity: 410,
+        amount: 88_150, currency: "USD", tradeDate: "2026-08-05",
+      },
+      {
+        id: "cash-evidence", appliedHoldingId: "holding-1", portfolioId: "portfolio-1",
+        entityId: "entity-1", action: "SELL", quantity: 0,
+        amount: 8_357_995.5, signedCashAmount: 88_015.96,
+        currency: "USD", tradeDate: "2026-08-05",
+      },
+    ],
+  });
+
+  assert.deepEqual(flows?.map((flow) => flow.amount), [-24_114.15, 88_015.96]);
+});
+
 test("a manually corrected row does not inherit stale DBS cash-leg evidence", () => {
   const flows = buildHoldingLedgerCashFlows({
     holding: { ...holding, quantity: 60 },

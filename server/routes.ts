@@ -3755,7 +3755,7 @@ export async function registerRoutes(
             ? computeLiveHoldingMetrics({
                 quantity: displayHolding.quantity,
                 livePrice,
-                purchaseValue: h.purchaseValue,
+                purchaseValue: nativePurchaseValue,
                 purchaseDate: holdingLedgerRows.length === 0 ? purchaseDate : null,
                 terminalDate: currentIstIsoDate(),
               })

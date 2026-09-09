@@ -47,6 +47,14 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** source portfolios can contain mixed instruments, so grouping by source portfolio strands correctly classified rows under the wrong heading.
 **How to apply:** normalize display type from the instrument descriptor, then use that display type as both the filter value and visual group identity.
 
+**Rule:** single-purchase LRS return inputs must be like-currency: native live price uses retained native acquisition value.
+**Why:** custodian imports may store headline purchase value in INR while retaining native basis separately; mixing them makes valid dated XIRR unavailable or nonsensical.
+**How to apply:** pair native quantity×price/current value with native purchase value; use INR values only in an all-INR cash-flow calculation.
+
+**Rule:** an unlinked zero-unit DBS cash row may supply cash evidence to a same-holding/date/action/currency security trade, but never units.
+**Why:** otherwise valid split-and-sale histories fail quantity reconciliation even though the zero-unit row is only the cash side of the same event.
+**How to apply:** require an exact applied-holding match and a positive-unit companion; use signed native cash once and exclude the zero-unit row from quantity math.
+
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 
 **Why:** the user reported one entry appearing three times. Request replay protection must distinguish transport retries from separate intended trades.
