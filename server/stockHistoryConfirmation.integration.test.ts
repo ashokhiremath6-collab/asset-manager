@@ -207,6 +207,11 @@ test("confirmation reconciles against the effective corrected stock position wit
   assert.equal(confirmed331.body.transactions[0].ticker, "META");
   assert.equal(confirmed331.body.transactions[0].currency, "USD");
   assert.equal(confirmed331.body.transactions[0].entryMode, "HISTORY_ONLY");
+  const performanceAfterConfirmation = await api(`/api/holdings/${holdingId}/performance`);
+  assert.equal(performanceAfterConfirmation.status, 200);
+  assert.equal(performanceAfterConfirmation.body.calculationStatus, "ok");
+  assert.equal(typeof performanceAfterConfirmation.body.calculatedXirr, "number",
+    "confirmed history must calculate XIRR against the effective corrected holding");
 
   const ledgerBeforeRawAttempt = await db.select().from(tradeTransactions)
     .where(eq(tradeTransactions.tenantId, tenantA));

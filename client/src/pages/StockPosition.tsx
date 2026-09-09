@@ -139,6 +139,11 @@ export default function StockPosition() {
     enabled: !!snapshotId,
   });
   const holding = holdingsQuery.data?.find((item) => item.id === holdingId);
+  const performanceQuery = useQuery<any>({
+    queryKey: ["holding-performance", holdingId],
+    queryFn: () => api.getHoldingPerformance(holdingId),
+    enabled: !!holdingId,
+  });
   const portfoliosQuery = useQuery<any[]>({ queryKey: ["/api/portfolios"], queryFn: api.getPortfolios });
   const portfolio = portfoliosQuery.data?.find(item => item.id === portfolioId);
   const isLrs = portfolio?.type === "FOREIGN_STOCKS";
@@ -263,6 +268,7 @@ export default function StockPosition() {
       setShowErrors(false);
       await client.invalidateQueries({ queryKey: ["trade-transactions"] });
       await client.invalidateQueries({ queryKey: ["stock-position-holdings", snapshotId] });
+      await client.invalidateQueries({ queryKey: ["holding-performance", holdingId] });
        toast({ title: "Full history confirmed", description: `${drafts.length} reconciled transaction${drafts.length === 1 ? " was" : "s were"} recorded. The current holding quantity was unchanged.` });
     },
     onError: (error: Error) => toast({ title: "History was not confirmed", description: error.message, variant: "destructive" }),
@@ -315,7 +321,10 @@ export default function StockPosition() {
       </div>
     </div>
     <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-6">
-      {[["Units", num(holding.quantity)], ["Average cost", holdingMoney(holding.avgCost)], ["Market price", displayedMarketPrice], ["Invested value", holdingMoney(holding.purchaseValue)], ["Unrealized gain", `${gain >= 0 ? "+" : ""}${holdingMoney(gain)} · ${Number(holding.gainPct || 0).toFixed(2)}%`], ["Since-inception XIRR", holding.irr == null ? "—" : `${Number(holding.irr).toFixed(2)}%`]].map(([label, value], index) => <div key={label} className="bg-card px-4 py-3"><p className="text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{label}</p><p data-private data-testid={label === "Since-inception XIRR" ? "text-stock-position-xirr" : undefined} className={`mt-1 font-mono text-sm font-medium ${index === 4 ? gain >= 0 ? "text-emerald-700" : "text-destructive" : index === 5 && holding.irr != null ? Number(holding.irr) >= 0 ? "text-emerald-700" : "text-destructive" : ""}`}>{value}</p></div>)}
+      {(() => {
+        const xirr = performanceQuery.data?.calculatedXirr ?? holding.irr;
+        return [["Units", num(holding.quantity)], ["Average cost", holdingMoney(holding.avgCost)], ["Market price", displayedMarketPrice], ["Invested value", holdingMoney(holding.purchaseValue)], ["Unrealized gain", `${gain >= 0 ? "+" : ""}${holdingMoney(gain)} · ${Number(holding.gainPct || 0).toFixed(2)}%`], ["Since-inception XIRR", xirr == null ? "—" : `${Number(xirr).toFixed(2)}%`]].map(([label, value], index) => <div key={label} className="bg-card px-4 py-3"><p className="text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">{label}</p><p data-private data-testid={label === "Since-inception XIRR" ? "text-stock-position-xirr" : undefined} className={`mt-1 font-mono text-sm font-medium ${index === 4 ? gain >= 0 ? "text-emerald-700" : "text-destructive" : index === 5 && xirr != null ? Number(xirr) >= 0 ? "text-emerald-700" : "text-destructive" : ""}`}>{value}</p></div>);
+      })()}
     </section>
     {hasNativeProjection && <section className="rounded-lg border border-sky-700/25 bg-sky-50/60 px-4 py-3 text-sm" data-testid="stock-live-fx-provenance"><p className="font-semibold">Live pricing in {projectedInvestmentCurrency}</p><p className="mt-1 font-mono text-xs" data-private>{hasNumber(holding.nativeMarketPrice) ? `Native price ${money(holding.nativeMarketPrice, projectedInvestmentCurrency!)}` : "Native price unavailable"}{hasNumber(holding.nativeCurrentValue) ? ` · Native value ${money(holding.nativeCurrentValue, projectedInvestmentCurrency!)}` : ""}</p><p className="mt-1 text-xs text-muted-foreground">{hasNumber(holding.fxRateToInr) ? `FX ${Number(holding.fxRateToInr).toLocaleString("en-IN", { maximumFractionDigits: 6 })}` : "FX unavailable"}{holding.fxRateDate ? ` · ${formatAssetDate(holding.fxRateDate)}` : ""}{holding.fxRateSource ? ` · ${holding.fxRateSource}` : ""}</p></section>}
     {holding.livePricingUnavailableReason && <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive" data-testid="stock-live-pricing-unavailable">{holding.livePricingUnavailableReason}</div>}

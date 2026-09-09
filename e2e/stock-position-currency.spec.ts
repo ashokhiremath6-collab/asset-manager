@@ -16,6 +16,7 @@ async function setup(page: Page, options: FixtureOptions = {}) {
   const tradeCurrency = options.tradeCurrency ?? investmentCurrency;
   const requests: string[] = [];
   let confirmation: any;
+  let calculatedXirr: number | null = null;
 
   await page.route("**/api/portfolios", route => route.fulfill(json([
     { id: "portfolio-meta", type: "FOREIGN_STOCKS", name: "Overseas", currency: holdingCurrency },
@@ -45,6 +46,11 @@ async function setup(page: Page, options: FixtureOptions = {}) {
     currency: tradeCurrency,
     entryMode: "HISTORY_ONLY",
   }])));
+  await page.route("**/api/holdings/holding-meta/performance", route => route.fulfill(json({
+    rateUnit: "percentage-points",
+    calculatedXirr,
+    calculationStatus: calculatedXirr == null ? "incomplete" : "ok",
+  })));
   await page.route("**/api/fx-rates/dated?*", route => {
     const url = new URL(route.request().url());
     requests.push(url.search);
@@ -60,6 +66,7 @@ async function setup(page: Page, options: FixtureOptions = {}) {
   });
   await page.route("**/api/portfolios/portfolio-meta/snapshots/snapshot-meta/holdings/holding-meta/history-reconstruction/confirm", route => {
     confirmation = route.request().postDataJSON();
+    calculatedXirr = 14.25;
     return route.fulfill(json({}));
   });
   await page.goto("/stock-position-test.html");
@@ -136,6 +143,7 @@ test("reviewing reconciled legacy currency rows enables confirmation without ano
     inputCurrency: "USD",
     confirmCurrencyChange: true,
   });
+  await expect(page.getByTestId("text-stock-position-xirr")).toHaveText("14.25%");
 });
 
 test("keeps direct INR positions unchanged and performs no FX lookup", async ({ page }) => {

@@ -7219,13 +7219,15 @@ export async function registerRoutes(
   app.get("/api/holdings/:id/performance", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-      const holding = await storage.getHolding(param(req, "id"));
-      if (!holding) return res.status(404).json({ message: "Holding not found" });
-      const snapshot = await storage.getSnapshot(holding.snapshotId);
+      const sourceHolding = await storage.getHolding(param(req, "id"));
+      if (!sourceHolding) return res.status(404).json({ message: "Holding not found" });
+      const snapshot = await storage.getSnapshot(sourceHolding.snapshotId);
       if (!snapshot) return res.status(404).json({ message: "Snapshot not found" });
       const portfolio = await storage.getPortfolio(snapshot.portfolioId);
       if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      const [holding] = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        overlayHoldingRows(tx, tenantId, "equity_holding", [sourceHolding]));
 
       // An explicit LRS register is the authoritative performance ledger for
       // that entry. Do not fall back to the source trade ledger after a manual
@@ -7272,7 +7274,22 @@ export async function registerRoutes(
         .length === 1;
       const { snapshotDateToIso } = await import("@shared/snapshot-date");
       const terminalIso = snapshotDateToIso(snapshot.asOfDate);
-      const currency = String(holding.currency || portfolio.currency || "INR").toUpperCase();
+      const currency = resolveInvestmentCurrency(holding, portfolio);
+      if (!currency) {
+        return res.json({
+          rateUnit: "percentage-points",
+          reportedXirr: null,
+          reportedAsOfDate: null,
+          calculatedXirr: null,
+          calculatedPostTaxXirr: null,
+          variancePercentagePoints: null,
+          includedFlowCount: 0,
+          afterValuationFlowCount: 0,
+          asOfDate: terminalIso,
+          calculationStatus: "incomplete",
+          unavailableReason: "The holding has no valid native investment currency.",
+        });
+      }
       const identityTransactions = transactions.filter((transaction: any) => {
         if (transaction.portfolioId !== portfolio.id) return false;
         if ((transaction.entityId || null) !== (holding.entityId || null)) return false;
