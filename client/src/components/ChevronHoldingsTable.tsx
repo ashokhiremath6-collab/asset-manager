@@ -821,7 +821,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     <div className={showInrColumns
       ? "max-h-[calc(100vh-12rem)] overflow-auto"
       : "overflow-x-auto md:overflow-x-visible"}>
-      <table className={`w-full text-sm ${showInrColumns ? "table-fixed min-w-[1200px]" : ""}`}>
+      <table className={`w-full text-sm ${showInrColumns ? "table-fixed min-w-[1800px]" : ""}`}>
         <thead className="bg-card">
           <tr className="border-b border-border/60">
             {([
@@ -842,8 +842,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
             ] as Array<[string, string | null]>)
               .filter(([, key]) => !key || !hide.has(key as any))
               .map(([label], i) => (
-              <th key={i} className={`sticky top-0 z-20 bg-card px-1 py-1 text-[9px] font-semibold uppercase tracking-normal text-muted-foreground leading-none ${i === 0 ? "w-[200px] text-left" : "text-right"}`}>
-                <span className={`${i === 0 ? "" : "ml-auto block max-w-[58px] whitespace-normal break-words"}`}>
+              <th key={i} className={`sticky top-0 z-20 bg-card px-1 py-1 text-[9px] font-semibold uppercase tracking-normal text-muted-foreground leading-none ${i === 0 ? "w-[220px] text-left" : "w-[96px] text-right"}`}>
+                <span className={`${i === 0 ? "" : "ml-auto block max-w-[88px] whitespace-normal break-words"}`}>
                   {label
                     .replace("Average Cost", "Avg Cost")
                     .replace("Current Market Price", "Market Price")
