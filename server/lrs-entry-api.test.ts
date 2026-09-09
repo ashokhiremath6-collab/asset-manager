@@ -379,6 +379,9 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   );
   assert.equal(projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).nativeAvgCost, 12.625);
   assert.equal(projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).nativePurchaseValue, 88.375);
+  assert.ok(Math.abs(
+    projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).currentValue - 700.7,
+  ) < 1e-9);
   assert.equal(typeof projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).irr, "number");
   const correctedSaleHistory = await request(
     `/api/lrs/entries/${holdingIds[0]}/history/${saleHistory.body.transaction.id}`,
@@ -397,9 +400,28 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
     6,
     "the latest append-only correction controls displayed units",
   );
+  assert.ok(Math.abs(
+    projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]).currentValue - 600.6,
+  ) < 1e-9);
+  const fullSaleHistory = await request(
+    `/api/lrs/entries/${holdingIds[0]}/history/${saleHistory.body.transaction.id}`,
+    {
+      method: "PATCH",
+      body: {
+        action: "SELL", tradeDate: "2024-06-01", quantity: 10, price: 20,
+        fees: 0, currency: "USD", notes: "fully sold position", version: 2,
+      },
+    },
+  );
+  assert.equal(fullSaleHistory.status, 200);
+  projectedHoldings = await request("/api/portfolios/lrs-holdings");
+  const fullySoldHolding = projectedHoldings.body.find((holding: any) => holding.id === holdingIds[0]);
+  assert.equal(fullySoldHolding.quantity, 0);
+  assert.equal(fullySoldHolding.currentValue, 0, "a fully sold holding cannot retain statement value");
+  assert.equal(fullySoldHolding.purchaseValue, 0, "a fully sold holding cannot retain remaining basis");
   const removedSaleHistory = await request(
     `/api/lrs/entries/${holdingIds[0]}/history/${saleHistory.body.transaction.id}`,
-    { method: "DELETE", body: { version: 2 } },
+    { method: "DELETE", body: { version: 3 } },
   );
   assert.equal(removedSaleHistory.status, 204);
   projectedHoldings = await request("/api/portfolios/lrs-holdings");

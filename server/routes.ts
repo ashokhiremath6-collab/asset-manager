@@ -3699,9 +3699,25 @@ export async function registerRoutes(
           const historyProjection = isEln
             ? null
             : projectedLrsPosition(h.id, h.quantity, investmentCurrency);
+          const sourceQuantity = Number(h.quantity);
+          const projectedValueScale = historyProjection != null
+            && Number.isFinite(sourceQuantity)
+            && sourceQuantity > 0
+            ? historyProjection.quantity / sourceQuantity
+            : null;
+          const projectedHolding = projectedValueScale == null
+            ? h
+            : {
+                ...h,
+                currentValue: h.currentValue == null ? null : Number(h.currentValue) * projectedValueScale,
+                purchaseValue: h.purchaseValue == null ? null : Number(h.purchaseValue) * projectedValueScale,
+                gainValue: h.gainValue == null ? null : Number(h.gainValue) * projectedValueScale,
+              };
           const displayHolding = isEln
             ? { ...h, quantity: 1 }
-            : historyProjection == null ? h : { ...h, quantity: historyProjection.quantity };
+            : historyProjection == null
+              ? h
+              : { ...projectedHolding, quantity: historyProjection.quantity };
           const quote = sym ? quotes[sym] : undefined;
           const liveValuation = valueLiveHolding(
             displayHolding, p, quote,
@@ -3839,20 +3855,22 @@ export async function registerRoutes(
             nativeMarketPrice,
             nativePurchaseValue,
             purchaseValueInr,
-            purchaseValue: h.purchaseValue ?? null,
+            purchaseValue: displayHolding.purchaseValue ?? null,
             purchaseDate,
             currentValue,
             nativeCurrentValue,
             currentValueInr,
             livePriced: !!quote && !liveValuation.livePricingUnavailableReason,
             gainValue: displayMetrics?.gainValue ??
-              ((currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null)),
+              ((currentValue != null && displayHolding.purchaseValue != null)
+                ? currentValue - displayHolding.purchaseValue
+                : (displayHolding.gainValue ?? null)),
             nativeGainValue,
             gainValueInr,
             gainPct: displayMetrics?.gainPct ??
-              ((livePrice && currentValue != null && h.purchaseValue)
-                ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
-                : (h.gainPct ?? null)),
+              ((livePrice && currentValue != null && displayHolding.purchaseValue)
+                ? ((currentValue - displayHolding.purchaseValue) / displayHolding.purchaseValue) * 100
+                : (displayHolding.gainPct ?? null)),
             accountId: h.accountId || null,
             irr: isEln ? null : lrsXirr?.status === "calculated"
               ? lrsXirr.value

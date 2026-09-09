@@ -67,6 +67,10 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** participation certificates do not trigger the ordinary-share performance fetch, and a deployed dynamic solver path returned null for otherwise valid CrowdStrike flows.
 **How to apply:** calculate ledger XIRR in the list from native current value ÷ units at the statement date when no quote exists; keep the same solver import across list and performance paths.
 
+**Rule:** LRS sale projections must scale terminal value, remaining basis, and gain with effective units; a fully sold position has zero units and zero current value.
+**Why:** projecting only quantity left sold Exim bonds at zero units while retaining the entire imported statement value.
+**How to apply:** scale statement monetary fields by effective units ÷ statement units before valuation and aggregation; test both partial and full sales.
+
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 
 **Why:** the user reported one entry appearing three times. Request replay protection must distinguish transport retries from separate intended trades.
