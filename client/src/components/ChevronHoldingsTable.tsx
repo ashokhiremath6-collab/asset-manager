@@ -721,16 +721,19 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const renderTotals = (m: Record<string, number>) => {
     const parts = Object.entries(m).filter(([, v]) => v !== 0 || Object.keys(m).length === 1);
     if (parts.length === 0) return "—";
-    return parts.map(([currency, value], index) => (
-      <Fragment key={currency}>
-        {index > 0 && " + "}
+    return (
+      <span className="inline-flex flex-col items-end gap-0.5 align-middle leading-tight">
+        {parts.map(([currency, value]) => (
+          <span key={currency} className="block">
         <AmountWithTooltip
           value={value}
           currency={currency.toUpperCase()}
           display={fmtMoney(value, currency)}
         />
-      </Fragment>
-    ));
+          </span>
+        ))}
+      </span>
+    );
   };
   const sumAllOf = (m: Record<string, number>) => Object.values(m).reduce((s, v) => s + v, 0);
 
