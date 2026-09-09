@@ -3680,8 +3680,11 @@ export async function registerRoutes(
             ...exactLedgerRows,
             ...identityLedgerRows.filter((row) => !exactIds.has(row.id)),
           ];
-          const historyProjection = projectedLrsPosition(h.id, h.quantity);
-          const displayHolding = historyProjection == null ? h : { ...h, quantity: historyProjection.quantity };
+          const isEln = String(metadata?.investmentType || "").startsWith("ELN");
+          const historyProjection = isEln ? null : projectedLrsPosition(h.id, h.quantity);
+          const displayHolding = isEln
+            ? { ...h, quantity: 1 }
+            : historyProjection == null ? h : { ...h, quantity: historyProjection.quantity };
           const investmentCurrency = resolveInvestmentCurrency(displayHolding, p);
           const quote = sym ? quotes[sym] : undefined;
           const liveValuation = valueLiveHolding(
@@ -3723,7 +3726,7 @@ export async function registerRoutes(
           const gainValueInr = currentValueInr != null && purchaseValueInr != null
             ? currentValueInr - purchaseValueInr
             : null;
-          const lrsXirr = calculateLrsHistoryXirr({
+          const lrsXirr = isEln ? null : calculateLrsHistoryXirr({
             transactions: (lrsQuantityHistoryByHoldingId.get(currentLrsHoldingId(h.id)) || []) as any,
             terminal: {
               quantity: displayHolding.quantity ?? null,
@@ -3822,7 +3825,7 @@ export async function registerRoutes(
                 ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
                 : (h.gainPct ?? null)),
             accountId: h.accountId || null,
-            irr: lrsXirr.status === "calculated"
+            irr: isEln ? null : lrsXirr?.status === "calculated"
               ? lrsXirr.value
               : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
             asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
@@ -7431,6 +7434,20 @@ export async function registerRoutes(
         // must remain unavailable rather than falling through and reviving the
         // original trade ledger.
         if (!history || !terminal) return null;
+        if (terminal.investmentType?.startsWith("ELN")) {
+          return {
+            result: {
+              status: "unavailable" as const,
+              value: null,
+              reason: "XIRR is not applicable to an ELN instrument.",
+              valuationDate: terminal.valuationDate,
+              currency: terminal.currency || "",
+              includedFlowCount: 0,
+              afterValuationFlowCount: 0,
+            },
+            reportedXirr: null,
+          };
+        }
         const terminalWithHistory = applyEffectiveLrsHistoryToTerminal(history, terminal);
         return {
           result: calculateLrsHistoryXirr({ transactions: history, terminal: terminalWithHistory }),

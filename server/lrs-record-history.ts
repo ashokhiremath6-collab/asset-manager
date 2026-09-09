@@ -220,6 +220,21 @@ export type EffectiveLrsRecordHistoryTransaction =
   | ReturnType<typeof displayEvent>
   | ReturnType<typeof importedDisplay>;
 
+export function resolveLrsValuationQuantity(input: {
+  nativeCurrentValue: unknown;
+  nativeMarketPrice: unknown;
+  effectiveQuantity: number;
+}): number {
+  const value = Number(input.nativeCurrentValue);
+  const price = Number(input.nativeMarketPrice);
+  const inferred = value > 0 && Number.isFinite(value) && price > 0 && Number.isFinite(price)
+    ? value / price
+    : null;
+  return inferred != null && Number.isFinite(inferred) && inferred >= 0
+    ? inferred
+    : input.effectiveQuantity;
+}
+
 export function applyEffectiveLrsHistoryToTerminal<T extends {
   quantity: number | null;
   currentValue: number | null;
@@ -307,6 +322,7 @@ export async function loadEffectiveLrsCurrentHolding(
 ): Promise<{
   quantity: number; valuationQuantity: number; currentValue: number | null;
   valuationDate: string | null; currency: string | null; irr: number | null;
+  investmentType: string | null;
 } | null> {
   const lineage = await loadLineage(tx, tenantId, holdingId);
   if (!lineage?.current.metadata) return null;
@@ -320,12 +336,17 @@ export async function loadEffectiveLrsCurrentHolding(
   const currency = resolveInvestmentCurrency(holding, lineage.current.portfolio);
   const storedCurrency = String(holding.currency || lineage.current.portfolio.currency || "").trim().toUpperCase();
   const nativeCurrentValue = Number(raw.nativeCurrentValue);
+  const valuationQuantity = resolveLrsValuationQuantity({
+    nativeCurrentValue: raw.nativeCurrentValue,
+    nativeMarketPrice: raw.nativeMarketPrice,
+    effectiveQuantity: holding.quantity,
+  });
   const currentValue = Number.isFinite(nativeCurrentValue)
     ? nativeCurrentValue
     : storedCurrency === currency ? holding.currentValue : null;
   return {
     quantity: holding.quantity,
-    valuationQuantity: lineage.current.holding.quantity,
+    valuationQuantity,
     currentValue,
     // Explicit manual valuation dates are authoritative. Imported/corrected
     // statement rows use their own source snapshot date, matching the LRS
@@ -333,6 +354,7 @@ export async function loadEffectiveLrsCurrentHolding(
     valuationDate: lineage.current.metadata.valuationDate ?? lineage.current.snapshotAsOfDate,
     currency,
     irr: holding.irr,
+    investmentType: lineage.current.metadata.investmentType,
   };
 }
 
@@ -370,14 +392,25 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
         const terminalWithHistory = terminal
           ? applyEffectiveLrsHistoryToTerminal(output, terminal)
           : terminal;
+        const xirr = terminalWithHistory?.investmentType?.startsWith("ELN")
+          ? {
+              status: "unavailable" as const,
+              value: null,
+              reason: "XIRR is not applicable to an ELN instrument.",
+              valuationDate: terminalWithHistory.valuationDate,
+              currency: terminalWithHistory.currency || "",
+              includedFlowCount: 0,
+              afterValuationFlowCount: 0,
+            }
+          : calculateLrsHistoryXirr({
+              transactions: output,
+              terminal: terminalWithHistory ?? {
+                quantity: null, currentValue: null, valuationDate: null, currency: null,
+              },
+            });
         return {
           transactions: output,
-          xirr: calculateLrsHistoryXirr({
-            transactions: output,
-            terminal: terminalWithHistory ?? {
-              quantity: null, currentValue: null, valuationDate: null, currency: null,
-            },
-          }),
+          xirr,
         };
       });
       const status = await deps.withTenant(deps.userId(req), tenantId, async (tx) => {

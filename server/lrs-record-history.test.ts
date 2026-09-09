@@ -5,9 +5,21 @@ import {
   deriveLrsDividendAmounts,
   deriveLrsHistoryAmount,
   lrsHistoryInputSchema,
+  resolveLrsValuationQuantity,
 } from "./lrs-record-history";
 
 test("LRS terminal projection scales from the quantity represented by its valuation", () => {
+  assert.equal(resolveLrsValuationQuantity({
+    nativeCurrentValue: 47_527.5,
+    nativeMarketPrice: 316.85,
+    effectiveQuantity: 300,
+  }), 150);
+  assert.equal(resolveLrsValuationQuantity({
+    nativeCurrentValue: 105_850,
+    nativeMarketPrice: null,
+    effectiveQuantity: 1,
+  }), 1);
+
   const transactions = [
     { action: "BUY", tradeDate: "2020-09-11", quantity: 300 },
     { action: "SELL", tradeDate: "2026-08-06", quantity: 150 },

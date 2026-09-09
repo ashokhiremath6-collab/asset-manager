@@ -37,7 +37,11 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 
 **Rule:** when transaction history changes displayed units, scale a retained terminal value from the quantity that value actually represents—not from a later correction overlay.
 **Why:** an old quantity overlay caused an already post-sale Apple valuation to be halved a second time, materially understating XIRR.
-**How to apply:** carry source valuation quantity alongside terminal value; history supplies remaining units, while valuation quantity supplies the scaling denominator.
+**How to apply:** infer valuation quantity from retained native value ÷ valid native unit price. Without per-unit evidence (for example face-value ELNs), keep the effective quantity and do not auto-scale.
+
+**Rule:** LRS ELNs are one structured instrument, not share-count positions, and XIRR is not applicable.
+**Why:** face/notional values can look like quantities and create meaningless unit scaling or return calculations.
+**How to apply:** display quantity as 1, suppress XIRR in list/history/performance, and never apply stock unit reconciliation to ELN categories.
 
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 

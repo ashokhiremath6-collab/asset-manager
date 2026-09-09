@@ -209,7 +209,11 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   assert.match(foreignOwner.body.message, /owner does not belong/i);
 
   const holdingIds: string[] = [];
-  for (const [index, investmentType] of LRS_INVESTMENT_TYPES.entries()) {
+  const fixtureInvestmentTypes = [
+    "ORDINARY SHARES",
+    ...LRS_INVESTMENT_TYPES.filter((type) => type !== "ORDINARY SHARES"),
+  ] as typeof LRS_INVESTMENT_TYPES;
+  for (const [index, investmentType] of fixtureInvestmentTypes.entries()) {
     const created = await request("/api/lrs/entries", {
       method: "POST",
       body: entryBody(
@@ -467,6 +471,14 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
     new Set(fixtureRows.map((row: any) => row.investmentType)),
     new Set(LRS_INVESTMENT_TYPES),
   );
+  for (const eln of fixtureRows.filter((row: any) => row.investmentType.startsWith("ELN"))) {
+    assert.equal(eln.quantity, 1, "an ELN is displayed as one instrument, not a share count");
+    assert.equal(eln.irr, null, "XIRR is not applicable to an ELN instrument");
+  }
+  const elnHoldingId = holdingIds[fixtureInvestmentTypes.findIndex((type) => type.startsWith("ELN"))];
+  const elnPerformance = await request(`/api/holdings/${elnHoldingId}/performance`);
+  assert.equal(elnPerformance.body.calculationStatus, "incomplete");
+  assert.match(elnPerformance.body.unavailableReason, /not applicable.*ELN/i);
   assert.equal(fixtureRows.some((row: any) => row.name.includes("tenant-b-secret")), false);
   assert.equal(
     fixtureRows.reduce((total: number, row: any) => total + row.currentValue, 0),
