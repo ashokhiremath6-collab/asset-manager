@@ -224,6 +224,7 @@ export function applyEffectiveLrsHistoryToTerminal<T extends {
   quantity: number | null;
   currentValue: number | null;
   valuationDate: string | null;
+  valuationQuantity?: number | null;
 }>(transactions: EffectiveLrsRecordHistoryTransaction[], terminal: T): T {
   if (!terminal.valuationDate || !/^\d{4}-\d{2}-\d{2}$/.test(terminal.valuationDate)) return terminal;
   let purchased = 0;
@@ -241,12 +242,16 @@ export function applyEffectiveLrsHistoryToTerminal<T extends {
     }
   }
   const originalQuantity = Number(terminal.quantity || 0);
+  const valuationQuantity = Number(terminal.valuationQuantity ?? originalQuantity);
   const tolerance = Math.max(1e-6, Math.abs(originalQuantity) * 1e-5);
   const remaining = purchased - sold;
   if (!hasPurchase || purchased + tolerance < originalQuantity || remaining < -tolerance) return terminal;
   const quantity = Math.abs(remaining) <= tolerance ? 0 : remaining;
-  const currentValue = terminal.currentValue != null && originalQuantity > 0
-    ? terminal.currentValue * (quantity / originalQuantity)
+  // Scale only from the quantity represented by the terminal valuation.
+  // A correction overlay can carry an older quantity while retained native
+  // valuation evidence already reflects the post-sale source quantity.
+  const currentValue = terminal.currentValue != null && valuationQuantity > 0
+    ? terminal.currentValue * (quantity / valuationQuantity)
     : terminal.currentValue;
   return { ...terminal, quantity, currentValue };
 }
@@ -299,7 +304,10 @@ export async function loadEffectiveLrsRecordHistory(
 /** The corrected/manual lineage head supplies the terminal LRS valuation. */
 export async function loadEffectiveLrsCurrentHolding(
   tx: TenantDbTx, tenantId: string, holdingId: string,
-): Promise<{ quantity: number; currentValue: number | null; valuationDate: string | null; currency: string | null; irr: number | null } | null> {
+): Promise<{
+  quantity: number; valuationQuantity: number; currentValue: number | null;
+  valuationDate: string | null; currency: string | null; irr: number | null;
+} | null> {
   const lineage = await loadLineage(tx, tenantId, holdingId);
   if (!lineage?.current.metadata) return null;
   const [holding] = await overlayHoldingRows(
@@ -317,6 +325,7 @@ export async function loadEffectiveLrsCurrentHolding(
     : storedCurrency === currency ? holding.currentValue : null;
   return {
     quantity: holding.quantity,
+    valuationQuantity: lineage.current.holding.quantity,
     currentValue,
     // Explicit manual valuation dates are authoritative. Imported/corrected
     // statement rows use their own source snapshot date, matching the LRS

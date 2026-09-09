@@ -1,10 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  applyEffectiveLrsHistoryToTerminal,
   deriveLrsDividendAmounts,
   deriveLrsHistoryAmount,
   lrsHistoryInputSchema,
 } from "./lrs-record-history";
+
+test("LRS terminal projection scales from the quantity represented by its valuation", () => {
+  const transactions = [
+    { action: "BUY", tradeDate: "2020-09-11", quantity: 300 },
+    { action: "SELL", tradeDate: "2026-08-06", quantity: 150 },
+  ] as any;
+  const alreadyPostSale = applyEffectiveLrsHistoryToTerminal(transactions, {
+    quantity: 300,
+    valuationQuantity: 150,
+    currentValue: 47_527.5,
+    valuationDate: "2026-08-31",
+  });
+  assert.equal(alreadyPostSale.quantity, 150);
+  assert.equal(alreadyPostSale.currentValue, 47_527.5);
+
+  const preSaleValuation = applyEffectiveLrsHistoryToTerminal(transactions, {
+    quantity: 300,
+    valuationQuantity: 300,
+    currentValue: 95_055,
+    valuationDate: "2026-08-31",
+  });
+  assert.equal(preSaleValuation.quantity, 150);
+  assert.equal(preSaleValuation.currentValue, 47_527.5);
+});
 
 test("LRS record-only history validates monetary inputs", () => {
   const valid = lrsHistoryInputSchema.safeParse({

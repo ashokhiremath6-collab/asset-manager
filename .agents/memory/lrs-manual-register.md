@@ -35,6 +35,10 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** display-formatted snapshot dates caused otherwise complete stock histories to show no XIRR after live repricing.
 **How to apply:** keep the strict XIRR date contract; choose the valuation source's date before calculation rather than passing presentation dates through.
 
+**Rule:** when transaction history changes displayed units, scale a retained terminal value from the quantity that value actually represents—not from a later correction overlay.
+**Why:** an old quantity overlay caused an already post-sale Apple valuation to be halved a second time, materially understating XIRR.
+**How to apply:** carry source valuation quantity alongside terminal value; history supplies remaining units, while valuation quantity supplies the scaling denominator.
+
 One save intent must produce one cash-flow record, even when clicked repeatedly or retried after a lost response. Do not deduplicate by date, price or amount: separate genuine transactions can be identical.
 
 **Why:** the user reported one entry appearing three times. Request replay protection must distinguish transport retries from separate intended trades.
