@@ -315,6 +315,7 @@ export default function MutualFunds() {
     return (filteredHoldings || []).map((h: any) => ({
       id: h.id,
       name: h.companyName,
+      nameCaption: h.isin ? `ISIN: ${h.isin}` : null,
       subLabel: h.portfolioName || null,
       groupId: h.entityName && h.entityName !== "Unknown" ? h.entityName : "Unassigned",
       groupLabel: h.entityName && h.entityName !== "Unknown" ? h.entityName : "Unassigned",
@@ -333,6 +334,7 @@ export default function MutualFunds() {
       currency: h.currency ?? null,
       entityName: h.entityName && h.entityName !== "Unknown" ? h.entityName : null,
       isin: h.isin ?? null,
+      isinEditable: true,
       folio: h.accountId ?? null,
       extraFields: h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : undefined,
       detailActions: h.portfolioId ? [{ label: "Open portfolio", onClick: () => { window.location.href = `/mutual-funds/${h.portfolioId}`; } }] : undefined,

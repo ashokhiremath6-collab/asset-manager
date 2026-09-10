@@ -63,6 +63,8 @@ export interface ChevronRow {
   onClick?: () => void;
   /** ISIN / scheme code shown in the detail dialog when known. */
   isin?: string | null;
+  /** Offer a focused ISIN editor using this table's existing correction endpoint. */
+  isinEditable?: boolean;
   /** Entity that owns this holding — used to narrow trade-history matching. */
   entityName?: string | null;
   /** Extra label→value pairs shown in the detail dialog (e.g. raw imported columns). */
@@ -432,6 +434,10 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
           toast({ title: "ISIN cannot be cleared", description: "An existing ISIN is authoritative and must remain present.", variant: "destructive" });
           return;
         }
+        if (!/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(raw.toUpperCase())) {
+          toast({ title: "Enter a valid ISIN", description: "Use the 12-character ISIN from your statement: two letters, nine letters or digits, and a final digit.", variant: "destructive" });
+          return;
+        }
         body[f.apiKey] = raw.toUpperCase() || null;
       } else {
         body[f.apiKey] = raw || null;
@@ -472,7 +478,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto" data-testid="dialog-edit-holding">
         <DialogHeader>
-          <DialogTitle className="pr-6 leading-snug">Correct “{row.name}”</DialogTitle>
+          <DialogTitle className="pr-6 leading-snug">{fields.length === 1 && fields[0].key === "isin" ? `${row.isin ? "Edit" : "Add"} ISIN for` : "Correct"} “{row.name}”</DialogTitle>
         </DialogHeader>
         <div className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
           <span className="font-medium text-foreground">Audit note.</span> {notice || "Only changed values are submitted. This correction is retained with the source record and may update valuations, returns, and allocation totals."}
@@ -482,10 +488,11 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
             const def = EDIT_FIELD_DEFAULTS[f.key];
             return (
               <div key={f.key}>
-                <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{f.label || def.label}</div>
+                <label htmlFor={`holding-edit-${f.key}`} className="block text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{f.label || def.label}</label>
                 <Input
+                  id={`holding-edit-${f.key}`}
                   value={draft[f.key] ?? ""}
-                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: f.key === "isin" ? e.target.value.toUpperCase() : e.target.value }))}
                   inputMode={def.numeric ? "decimal" : "text"}
                   className="h-8 text-sm font-mono"
                   data-testid={`input-edit-${f.key}`}
@@ -494,7 +501,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
                 />
                 {f.key === "isin" && (
                   <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                    ISIN plus folio is authoritative; fund name plus folio is only a user-confirmed linking aid.
+                    Enter the exact 12-character ISIN from your CAS, demat statement, or fund-house record. This identifies the fund/ETF and its specific plan or option; it is not the folio number.
                   </p>
                 )}
               </div>
@@ -579,6 +586,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const [detailRow, setDetailRow] = useState<ChevronRow | null>(null);
   const [deleteRow, setDeleteRow] = useState<ChevronRow | null>(null);
   const [editRow, setEditRow] = useState<ChevronRow | null>(null);
+  const [isinEditRow, setIsinEditRow] = useState<ChevronRow | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dateInput, setDateInput] = useState("");
   const originalDateRef = useRef<string>("");
@@ -1100,6 +1108,14 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                                     <Pencil className="size-3.5 mr-2" /> Edit entry
                                   </DropdownMenuItem>
                                 )}
+                                {editable && h.isinEditable && !h.editDisabledReason && editFields?.some((field) => field.key === "isin") && (
+                                  <DropdownMenuItem
+                                    onClick={() => setIsinEditRow(h)}
+                                    data-testid={`menuitem-${testIdPrefix}-isin-${h.id}`}
+                                  >
+                                    <Pencil className="size-3.5 mr-2" /> {h.isin ? "Edit ISIN" : "Add ISIN"}
+                                  </DropdownMenuItem>
+                                )}
                                 {deletable && (
                                   <DropdownMenuItem
                                     className="text-red-600 focus:text-red-600"
@@ -1166,6 +1182,19 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           saveLabel={editSaveLabel}
           correctionFamily={correctionFamily}
           onClose={() => setEditRow(null)}
+        />
+      )}
+      {isinEditRow && editable && (
+        <EditRowDialog
+          key={`isin-${isinEditRow.id}`}
+          row={isinEditRow}
+          fields={editFields!.filter((field) => field.key === "isin")}
+          endpoint={editEndpoint!}
+          method={editMethod}
+          notice={editNotice}
+          saveLabel="Save ISIN"
+          correctionFamily={correctionFamily}
+          onClose={() => setIsinEditRow(null)}
         />
       )}
       <ConfirmDialog
