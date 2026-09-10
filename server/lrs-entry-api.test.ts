@@ -492,13 +492,13 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
     new Set(LRS_INVESTMENT_TYPES),
   );
   for (const eln of fixtureRows.filter((row: any) => row.investmentType.startsWith("ELN"))) {
-    assert.equal(eln.quantity, 1, "an ELN is displayed as one instrument, not a share count");
-    assert.equal(eln.irr, null, "XIRR is not applicable to an ELN instrument");
+    assert.equal(eln.quantity, 10, "ELN valuation and history use the recorded units, not a fabricated unit count");
+    assert.equal(eln.irr, null, "ELNs need dated history before a return is calculated");
   }
   const elnHoldingId = holdingIds[fixtureInvestmentTypes.findIndex((type) => type.startsWith("ELN"))];
   const elnPerformance = await request(`/api/holdings/${elnHoldingId}/performance`);
   assert.equal(elnPerformance.body.calculationStatus, "incomplete");
-  assert.match(elnPerformance.body.unavailableReason, /not applicable.*ELN/i);
+  assert.doesNotMatch(elnPerformance.body.unavailableReason, /not applicable.*ELN/i);
   assert.equal(fixtureRows.some((row: any) => row.name.includes("tenant-b-secret")), false);
   assert.equal(
     fixtureRows.reduce((total: number, row: any) => total + row.currentValue, 0),
@@ -1212,6 +1212,66 @@ test("asset-class XIRRs use current corrected values, preserve records, and isol
   assert.deepEqual(otherTenant.body.categories, {});
   const [unchanged] = await db.select().from(tradeTransactions).where(eq(tradeTransactions.id, trade.id));
   assert.deepEqual(unchanged, trade);
+});
+
+test("bond and ELN coupon CRUD recalculates XIRR, preserves balances and enforces tenant boundaries", async () => {
+  const advisor = await request("/api/lrs/advisors", { method: "POST", body: { name: `${TAG}-coupon-advisor` } });
+  for (const type of ["BONDS & DEBENTURES", "ELN"] as const) {
+    const created = await request("/api/lrs/entries", { method: "POST", body: {
+      ...entryBody(type, ownerA, `${TAG}-coupon-${type}`, 1000, advisor.body.id),
+      currency: "INR", purchaseDate: "2023-01-02", valuationDate: "2024-01-02", couponRate: 99,
+    } });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = created.body.id;
+    const path = `/api/lrs/entries/${id}/history`;
+    const [original] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, id));
+    const banksBefore = await db.select().from(bankCashBalances).where(eq(bankCashBalances.tenantId, tenantA));
+    const purchase = await request(path, { method: "POST", body: {
+      action: "BUY", tradeDate: "2023-01-02", currency: "INR", quantity: 10, price: 90, fees: 0,
+    } });
+    assert.equal(purchase.status, 201);
+    const coupon = { action: "INTEREST", tradeDate: "2024-01-02", currency: "INR", grossAmount: 100, taxWithheld: 20, requestId: randomUUID() };
+    const paid = await request(path, { method: "POST", body: coupon });
+    assert.equal(paid.status, 201, JSON.stringify(paid.body));
+    assert.equal(paid.body.transaction.netAmount, 80);
+    assert.equal(paid.body.transaction.quantity, null);
+    const replay = await request(path, { method: "POST", body: coupon });
+    assert.equal(replay.body.transaction.id, paid.body.transaction.id);
+    const recordPath = `${path}/${paid.body.transaction.id}`;
+    const history = await request(path);
+    assert.equal(history.body.transactions.length, 2);
+    assert.equal(history.body.xirr.status, "calculated", JSON.stringify(history.body.xirr));
+    assert.ok(Math.abs(history.body.xirr.value - 20) < 0.0001);
+    const current = await request("/api/portfolios/lrs-holdings");
+    const row = current.body.find((h: any) => h.id === id);
+    assert.equal(row.quantity, 10);
+    assert.ok(Math.abs(row.irr - 20) < 0.0001, "holding return includes net coupon and market value");
+    const performance = await request(`/api/holdings/${id}/performance`);
+    assert.equal(performance.body.calculationStatus, "ok", JSON.stringify(performance.body));
+    assert.ok(Math.abs(performance.body.calculatedXirr - 20) < 0.0001);
+    const subtotal = await request(`/api/lrs/category-xirr?advisorId=${advisor.body.id}`);
+    assert.equal(subtotal.body.categories[type].status, "calculated", JSON.stringify(subtotal.body));
+    assert.ok(Math.abs(subtotal.body.categories[type].value - 20) < 0.0001);
+    assert.equal(subtotal.body.categories[type].notApplicable, false);
+    assert.equal((await request(path, { user: "b" })).status, 404);
+    assert.equal((await request(path, { user: "b", method: "POST", body: coupon })).status, 404);
+    assert.equal((await request(recordPath, { user: "b", method: "PATCH", body: { ...coupon, requestId: undefined, version: 1 } })).status, 404);
+    const { requestId, ...editable } = coupon;
+    const edited = await request(recordPath, { method: "PATCH", body: { ...editable, version: 1, grossAmount: 200 } });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.body.transaction.netAmount, 180);
+    assert.ok(Math.abs((await request(path)).body.xirr.value - (1180 / 900 - 1) * 100) < 0.0001);
+    assert.equal((await request(recordPath, { method: "PATCH", body: { ...editable, version: 1 } })).status, 409);
+    assert.equal((await request(recordPath, { user: "b", method: "DELETE", body: { version: 2 } })).status, 404);
+    assert.equal((await request(path, { method: "POST", body: { ...editable, grossAmount: 10, taxWithheld: 11 } })).status, 400);
+    assert.equal((await request(path, { method: "POST", body: { ...editable, tradeDate: "2024-02-02" } })).status, 201);
+    assert.equal((await request(path)).body.xirr.afterValuationFlowCount, 1);
+    assert.equal((await request(recordPath, { method: "DELETE", body: { version: 2 } })).status, 204);
+    const after = (await request(path)).body;
+    assert.ok(Math.abs(after.xirr.value - (1000 / 900 - 1) * 100) < 0.0001, "coupon rate alone never creates income");
+    assert.deepEqual((await db.select().from(equityHoldings).where(eq(equityHoldings.id, id)))[0], original);
+    assert.deepEqual(await db.select().from(bankCashBalances).where(eq(bankCashBalances.tenantId, tenantA)), banksBefore);
+  }
 });
 
 test("reversed imported security sale does not leave its linked cash companion in LRS XIRR", async () => {

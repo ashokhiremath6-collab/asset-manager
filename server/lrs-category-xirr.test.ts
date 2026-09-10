@@ -79,7 +79,7 @@ test("current asset-class XIRR combines cash flows, not holding percentages, and
   });
 });
 
-test("investment classes calculate independently; cash and ELN are explicitly not applicable", async () => {
+test("investment classes including ELN calculate independently; cash remains not applicable", async () => {
   const classes = ["ORDINARY SHARES", "MUTUAL FUNDS", "ALTERNATIVE FUNDS", "BONDS & DEBENTURES", "PARTICIPATION CERTIFICATE"];
   await fixture([
     ...classes.map((category, i) => holding(`asset-${i}`, category)),
@@ -91,9 +91,9 @@ test("investment classes calculate independently; cash and ELN are explicitly no
     assert.equal(result.categories["CASH INVESTMENTS"].notApplicable, true);
     assert.equal(result.categories["CASH INVESTMENTS"].value, null);
     assert.match(result.categories["CASH INVESTMENTS"].reason, /cash balances/);
-    assert.equal(result.categories.ELN.notApplicable, true);
-    assert.equal(result.categories.ELN.value, null);
-    assert.ok(!selected.includes("eln"));
+    assert.equal(result.categories.ELN.notApplicable, false);
+    assert.equal(result.categories.ELN.status, "calculated");
+    assert.ok(selected.includes("eln"));
     assert.ok(!selected.includes("missing"), "cash does not load a transaction ledger");
   });
 });

@@ -108,7 +108,7 @@ const isoDate = (value: string | null | undefined): value is string => {
 };
 
 function transactionAmount(transaction: EffectiveLrsRecordHistoryTransaction): number | null {
-  if (transaction.action === "DIVIDEND") {
+  if (transaction.action === "DIVIDEND" || transaction.action === "INTEREST") {
     return typeof transaction.netAmount === "number" && Number.isFinite(transaction.netAmount)
       ? transaction.netAmount
       : null;
@@ -131,7 +131,7 @@ function finiteOrNull(value: unknown): number | null {
  * merge identities, or repair money. In particular, suspicious BUY rows stay
  * BUY rows and are surfaced for review.
  */
-function diagnoseAggregateLineages(lineages: AggregateLineage[]): LrsAggregateLineageDiagnostic[] {
+function diagnoseAggregateLineages(lineages: AggregateLineage[], includeEln = false): LrsAggregateLineageDiagnostic[] {
   return lineages.map((lineage) => {
     const ledger = lineage.ledgerDiagnostic;
     const selectedRows = ledger?.selectedRows?.map((row) => ({
@@ -202,7 +202,7 @@ function diagnoseAggregateLineages(lineages: AggregateLineage[]): LrsAggregateLi
       diagnostic.stage = stage;
       diagnostic.reason = reason;
     };
-    if (lineage.investmentType?.startsWith("ELN")) {
+    if (!includeEln && lineage.investmentType?.startsWith("ELN")) {
       diagnostic.status = "excluded";
       diagnostic.stage = "eligibility";
       diagnostic.reason = "ELN lineages are explicitly excluded from aggregate XIRR.";
@@ -288,17 +288,18 @@ function diagnoseAggregateLineages(lineages: AggregateLineage[]): LrsAggregateLi
 export async function calculateLrsAggregateXirr(
   lineages: AggregateLineage[],
   resolveFx: (currency: string, date: string) => Promise<DatedFxResult>,
+  options: { includeEln?: boolean } = {},
 ): Promise<LrsAggregateXirrResult> {
-  const lineageDiagnostics = diagnoseAggregateLineages(lineages);
+  const lineageDiagnostics = diagnoseAggregateLineages(lineages, options.includeEln);
   const excludedElnLineageCount = lineages.filter((lineage) =>
-    lineage.investmentType?.startsWith("ELN")).length;
-  const included = lineages.filter((lineage) => !lineage.investmentType?.startsWith("ELN"));
+    !options.includeEln && lineage.investmentType?.startsWith("ELN")).length;
+  const included = lineages.filter((lineage) => options.includeEln || !lineage.investmentType?.startsWith("ELN"));
   const unavailable = (reason: string, flowCount = 0): LrsAggregateXirrResult => ({
     status: "unavailable", value: null, reason, currency: "INR", valuationDate: null,
     includedFlowCount: flowCount, includedLineageCount: included.length, excludedElnLineageCount,
     lineageDiagnostics,
   });
-  if (included.length === 0) return unavailable("No non-ELN LRS lineages are in this scope.");
+  if (included.length === 0) return unavailable(options.includeEln ? "No LRS lineages are in this scope." : "No non-ELN LRS lineages are in this scope.");
 
   const nativeFlows: Array<{ date: string; amount: number; currency: string; holdingId: string }> = [];
   const valuationDates: string[] = [];

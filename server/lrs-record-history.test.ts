@@ -11,6 +11,15 @@ import {
 import { projectHoldingLedger } from "./holding-xirr-cashflows";
 import { LRS_RECORD_HISTORY_ACTIONS, isLrsSplitAction } from "@shared/lrs-record-history";
 
+test("coupon input derives net income and rejects unsupported or inconsistent money fields", () => {
+  const coupon = { action: "INTEREST", tradeDate: "2025-01-31", currency: "USD", grossAmount: 100, taxWithheld: 20 };
+  assert.equal(lrsHistoryInputSchema.safeParse(coupon).success, true);
+  for (const extra of [
+    { taxWithheld: 101 }, { taxWithheld: -1 }, { grossAmount: -1 },
+    { grossAmount: Infinity }, { netAmount: 1000 }, { quantity: 1 }, { price: 5 },
+  ]) assert.equal(lrsHistoryInputSchema.safeParse({ ...coupon, ...extra }).success, false);
+});
+
 test("LRS terminal projection scales from the quantity represented by its valuation", () => {
   assert.equal(resolveLrsValuationQuantity({
     nativeCurrentValue: 47_527.5,
@@ -97,7 +106,7 @@ test("LRS record-only history validates and derives dividends server-side", () =
 });
 
 test("LRS record-only split requires an explicit nonzero signed unit adjustment", () => {
-  assert.deepEqual(LRS_RECORD_HISTORY_ACTIONS, ["BUY", "SELL", "DIVIDEND", "SPLIT"]);
+  assert.deepEqual(LRS_RECORD_HISTORY_ACTIONS, ["BUY", "SELL", "DIVIDEND", "INTEREST", "SPLIT"]);
   assert.equal(isLrsSplitAction("SPLIT"), true);
   assert.equal(isLrsSplitAction("BUY"), false);
   assert.equal(lrsHistoryInputSchema.safeParse({

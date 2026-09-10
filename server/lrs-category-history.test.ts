@@ -84,3 +84,37 @@ test("wrong-currency-only history gives an actionable blocker rather than relabe
 test("request-local evidence cannot be used by another tenant", async () => {
   await assert.rejects(loadEffectiveLrsRecordHistory(tx, "other-tenant", "holding", evidence([])), /tenant mismatch/);
 });
+
+test("manual coupons retain deduplicated imported income and ELN subtotals use dated FX without changing headline eligibility", async () => {
+  const snapshot = evidence([
+    { id: "buy", action: "BUY", quantity: 15, price: 10, amount: 150 },
+    { id: "coupon", action: "INTEREST", quantity: 0, amount: 5, linkedEventId: "coupon-event", legKind: "SECURITY", tradeDate: "2024-06-01" },
+    { id: "coupon-cash", action: "INTEREST", quantity: 0, amount: 5, linkedEventId: "coupon-event", legKind: "CASH", tradeDate: "2024-06-01" },
+    { id: "void-coupon", action: "INTEREST", quantity: 0, amount: 999, tradeDate: "2024-06-01" },
+    { id: "void-reversal", action: "INTEREST", quantity: 0, amount: -999, reversalOfTransactionId: "void-coupon", tradeDate: "2024-06-01" },
+  ], [{ recordId: "manual-coupon", action: "INTEREST", quantity: null, price: null, fees: 0, grossAmount: 5, taxWithheld: 1, netAmount: 4, amount: 4 }]);
+  const before = JSON.stringify(snapshot);
+  const transactions = await loadEffectiveLrsRecordHistory(tx, "tenant", "holding", snapshot);
+  assert.equal(transactions!.length, 3);
+  assert.equal(transactions!.find(row => row.id === "coupon")?.grossAmount, null, "unknown imported withholding is not invented");
+  const lineage = {
+    holdingId: "holding", entityId: null, advisorId: null, investmentType: "ELN",
+    isActive: true, transactions: transactions!,
+    terminal: { quantity: 15, currentValue: 165, valuationDate: "2025-01-01", currency: "USD" },
+  };
+  const fx = async (currency: string, date: string) => ({
+    status: "available" as const, currency, requestedDate: date, date,
+    rateToInr: date === "2024-01-01" ? 80 : date === "2024-06-01" ? 85 : 90, source: "fixture",
+  });
+  const subtotal = await calculateLrsAggregateXirr([lineage], fx, { includeEln: true });
+  assert.equal(subtotal.status, "calculated", subtotal.reason || "");
+  assert.equal(subtotal.includedFlowCount, 4);
+  const r = subtotal.value! / 100;
+  const days = (date: string) => (Date.parse(date) - Date.parse("2024-01-01")) / 86_400_000;
+  const npv = -150 * 80 + 9 * 85 / (1 + r) ** (days("2024-06-01") / 365)
+    + 165 * 90 / (1 + r) ** (days("2025-01-01") / 365);
+  assert.ok(Math.abs(npv) < 0.01);
+  const headlineDefault = await calculateLrsAggregateXirr([lineage], fx);
+  assert.equal(headlineDefault.excludedElnLineageCount, 1, "headline policy remains deferred and unchanged");
+  assert.equal(JSON.stringify(snapshot), before);
+});

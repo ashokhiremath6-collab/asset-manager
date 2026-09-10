@@ -3,6 +3,31 @@ import test from "node:test";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
 import type { EffectiveLrsRecordHistoryTransaction } from "./lrs-record-history";
 
+test("bond and ELN XIRR combines net coupons with market gains, losses and redemption", () => {
+  const purchase = { ...buy(), tradeDate: "2023-01-01", price: 100, amount: 1000 };
+  const coupon: EffectiveLrsRecordHistoryTransaction = {
+    ...dividend(), action: "INTEREST", tradeDate: "2024-01-01",
+    grossAmount: 100, taxWithheld: 20, netAmount: 80, amount: 80,
+  };
+  const valueAt = (value: number) => ({ quantity: 10, currentValue: value, valuationDate: "2024-01-01", currency: "USD" });
+  for (const [value, expected] of [[1050, 13], [900, -2], [1000, 8]]) {
+    const result = calculateLrsHistoryXirr({ transactions: [purchase, coupon], terminal: valueAt(value) });
+    assert.equal(result.status, "calculated");
+    assert.ok(Math.abs(result.value! - expected) < 0.0001);
+  }
+  const redeemed = calculateLrsHistoryXirr({
+    transactions: [purchase, coupon, { ...purchase, action: "SELL", tradeDate: "2024-01-01" }],
+    terminal: { ...valueAt(0), quantity: 0 },
+  });
+  assert.ok(Math.abs(redeemed.value! - 8) < 0.0001, "redemption is cash, never an additional terminal position");
+  const future = calculateLrsHistoryXirr({
+    transactions: [purchase, { ...coupon, tradeDate: "2024-01-02" }], terminal: valueAt(1050),
+  });
+  assert.ok(Math.abs(future.value! - 5) < 0.0001);
+  assert.equal(future.afterValuationFlowCount, 1);
+  assert.equal(coupon.quantity, null, "a coupon does not acquire or sell units");
+});
+
 const buy = (): EffectiveLrsRecordHistoryTransaction => ({
   id: "buy-1", version: 1, metadataVersion: 1, action: "BUY",
   tradeDate: "2024-01-01", quantity: 10, price: 10, fees: 0, amount: 100,

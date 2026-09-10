@@ -685,7 +685,7 @@ export default function ForeignStocks() {
       <Dialog open={transactionPickerOpen} onOpenChange={setTransactionPickerOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader><DialogTitle>Record new transaction</DialogTitle></DialogHeader>
-          <p className="text-sm text-muted-foreground">Choose the investment for this purchase or sale. Complete purchase and sale history updates calculated XIRR and the remaining units shown in LRS. Bank balances remain unchanged.</p>
+          <p className="text-sm text-muted-foreground">Choose the investment for a purchase, sale/redemption or bond/ELN coupon payment. Dated history updates calculated XIRR. Coupons do not change units or bank balances.</p>
           {scopedHoldings.length > 0 ? <div className="space-y-2">
             <Label htmlFor="lrs-transaction-holding">Investment</Label>
             <Select value={transactionHoldingId} onValueChange={setTransactionHoldingId}>

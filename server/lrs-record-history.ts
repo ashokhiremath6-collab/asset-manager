@@ -11,12 +11,14 @@ import {
   tradeTransactions,
 } from "@shared/schema";
 import { isRecognizedLrsInvestmentType } from "@shared/lrs-entry";
-import type { LrsRecordHistoryAction } from "@shared/lrs-record-history";
+import { isLrsIncomeAction, type LrsRecordHistoryAction } from "@shared/lrs-record-history";
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
+import { normalizeDateToIso } from "./xirr";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import {
   projectHoldingLedger,
+  selectHoldingLedgerRows,
   selectCurrentLedgerVersions,
   type HoldingLedgerDiagnostic,
 } from "./holding-xirr-cashflows";
@@ -61,9 +63,9 @@ const tradeHistorySchema = z.object({ action: z.enum(["BUY", "SELL"]), ...tradeH
   }
 });
 
-const dividendHistorySchema = z.object({ action: z.literal("DIVIDEND"), ...dividendHistoryFields }).strict()
+const dividendHistorySchema = z.object({ action: z.enum(["DIVIDEND", "INTEREST"]), ...dividendHistoryFields }).strict()
   .refine((value) => value.taxWithheld <= value.grossAmount, {
-    path: ["taxWithheld"], message: "Tax withheld cannot exceed gross dividend",
+    path: ["taxWithheld"], message: "Tax withheld cannot exceed gross income",
   });
 
 const splitHistorySchema = z.object({ action: z.literal("SPLIT"), ...splitHistoryFields }).strict();
@@ -83,9 +85,9 @@ const lrsHistoryRevisionSchema = z.union([
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["fees"], message: "Fees cannot exceed sale amount" });
     }
   }),
-  z.object({ action: z.literal("DIVIDEND"), ...dividendHistoryFields, ...revisionVersionFields }).strict()
+  z.object({ action: z.enum(["DIVIDEND", "INTEREST"]), ...dividendHistoryFields, ...revisionVersionFields }).strict()
     .refine((value) => value.taxWithheld <= value.grossAmount, {
-      path: ["taxWithheld"], message: "Tax withheld cannot exceed gross dividend",
+      path: ["taxWithheld"], message: "Tax withheld cannot exceed gross income",
     }),
   z.object({ action: z.literal("SPLIT"), ...splitHistoryFields, ...revisionVersionFields }).strict(),
 ]).refine((value) => value.version !== undefined || value.metadataVersion !== undefined, {
@@ -107,7 +109,7 @@ export function deriveLrsDividendAmounts(input: { grossAmount: number; taxWithhe
 }
 
 function deriveHistoryStorageValues(input: z.infer<typeof lrsHistoryInputSchema>) {
-  if (input.action === "DIVIDEND") {
+  if (input.action === "DIVIDEND" || input.action === "INTEREST") {
     const dividend = deriveLrsDividendAmounts(input);
     return {
       quantity: null, price: null, fees: 0, amount: dividend.netAmount,
@@ -120,6 +122,7 @@ function deriveHistoryStorageValues(input: z.infer<typeof lrsHistoryInputSchema>
       grossAmount: null, taxWithheld: null, netAmount: null,
     };
   }
+  if (!("fees" in input)) throw new Error("Unsupported LRS history action");
   return {
     quantity: input.quantity, price: input.price, fees: input.fees,
     amount: deriveLrsHistoryAmount(input),
@@ -252,7 +255,7 @@ function displayEvent(row: typeof lrsRecordHistoryEvents.$inferSelect) {
     quantity: row.quantity,
     price: row.price,
     fees: row.fees,
-    amount: row.action === "DIVIDEND" ? row.netAmount : row.amount,
+    amount: isLrsIncomeAction(row.action) ? row.netAmount : row.amount,
     grossAmount: row.grossAmount,
     taxWithheld: row.taxWithheld,
     netAmount: row.netAmount,
@@ -263,24 +266,28 @@ function displayEvent(row: typeof lrsRecordHistoryEvents.$inferSelect) {
   };
 }
 
-function importedDisplay(row: typeof tradeTransactions.$inferSelect) {
-  const action = row.action as "BUY" | "SELL";
-  const quantity = Number(row.quantity);
-  const price = Number(row.price ?? 0);
-  const fees = Number(row.charges ?? 0);
+export function importedDisplay(row: typeof tradeTransactions.$inferSelect) {
+  const action = row.action as "BUY" | "SELL" | "DIVIDEND" | "INTEREST";
+  const income = isLrsIncomeAction(action);
+  const quantity = income ? null : Number(row.quantity);
+  const price = income ? null : Number(row.price ?? 0);
+  const fees = income ? 0 : Number(row.charges ?? 0);
+  const amount = income ? Math.abs(Number(row.signedCashAmount ?? row.amount))
+    : deriveLrsHistoryAmount({ action: action as "BUY" | "SELL", quantity: quantity!, price: price!, fees });
   return {
     id: row.id,
     version: 1,
     metadataVersion: 1,
     action,
-    tradeDate: row.tradeDate,
+    tradeDate: income ? row.valueDate || row.tradeDate : row.tradeDate,
     quantity,
     price,
     fees,
-    amount: deriveLrsHistoryAmount({ action, quantity, price, fees }),
+    amount,
     grossAmount: null,
     taxWithheld: null,
-    netAmount: null,
+    // Imported cash evidence establishes the receipt, not its gross/tax split.
+    netAmount: income ? amount : null,
     currency: (row.currency || "USD").toUpperCase(),
     notes: row.notes,
     source: "imported" as const,
@@ -318,7 +325,7 @@ export function applyEffectiveLrsHistoryToTerminal<T extends {
   let sold = 0;
   let hasPurchase = false;
   for (const transaction of transactions) {
-    if (transaction.action === "DIVIDEND" || transaction.tradeDate > terminal.valuationDate) continue;
+    if (isLrsIncomeAction(transaction.action) || transaction.tradeDate > terminal.valuationDate) continue;
     const quantity = Number(transaction.quantity);
     if (!Number.isFinite(quantity) ||
         (transaction.action === "SPLIT" ? quantity === 0 : quantity <= 0)) return terminal;
@@ -362,7 +369,7 @@ export async function loadEffectiveLrsRecordHistory(
   const [events, imported] = snapshot ? [
     snapshot.events.filter(row => lineage.ids.includes(row.holdingId)),
     snapshot.trades.filter(row => row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId)
-      && ["BUY", "SELL"].includes(row.action || "")),
+      && ["BUY", "SELL", "DIVIDEND", "INTEREST"].includes(row.action || "")),
   ] : await Promise.all([
     tx.select().from(lrsRecordHistoryEvents).where(and(
       eq(lrsRecordHistoryEvents.tenantId, tenantId),
@@ -371,7 +378,7 @@ export async function loadEffectiveLrsRecordHistory(
     tx.select().from(tradeTransactions).where(and(
       eq(tradeTransactions.tenantId, tenantId),
       inArray(tradeTransactions.appliedHoldingId, lineage.ids),
-      inArray(tradeTransactions.action, ["BUY", "SELL"]),
+      inArray(tradeTransactions.action, ["BUY", "SELL", "DIVIDEND", "INTEREST"]),
     )),
   ]);
   const latest = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
@@ -381,7 +388,18 @@ export async function loadEffectiveLrsRecordHistory(
     }
   }
   const output: EffectiveLrsRecordHistoryTransaction[] = [];
+  // Reuse ledger versioning and linked cash/security deduplication for imported
+  // income. Adding a manual coupon must not discard or duplicate earlier receipts.
+  const incomeIds = new Set(lineage.ids.flatMap(id =>
+    selectHoldingLedgerRows({
+      holding: { ...lineage.current.holding, id, currency: resolveInvestmentCurrency(lineage.current.holding, lineage.current.portfolio) },
+      portfolioId: lineage.current.portfolio.id,
+      transactions: imported,
+      allowIdentityMatch: false,
+    }).rows.filter(row => isLrsIncomeAction(row.action)).map(row => row.id),
+  ));
   for (const trade of imported) {
+    if (isLrsIncomeAction(trade.action) && !incomeIds.has(trade.id)) continue;
     const override = latest.get(trade.id);
     if (override) {
       latest.delete(trade.id);
@@ -457,9 +475,9 @@ export async function loadEffectiveLrsCurrentHolding(
     // A correction to a holding already stored in its native currency corrects
     // that same source-snapshot observation, so it retains the snapshot date.
     valuationDate: lineage.current.metadata?.isManualEntry
-      ? lineage.current.metadata.valuationDate
+      ? normalizeDateToIso(lineage.current.metadata.valuationDate)
       : (Number.isFinite(nativeCurrentValue) || storedNativeCurrentValue
-          ? lineage.current.snapshotAsOfDate
+          ? normalizeDateToIso(lineage.current.snapshotAsOfDate)
           : null),
     currency,
     irr: holding.irr,
@@ -705,17 +723,7 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
         const terminalWithHistory = terminal
           ? applyEffectiveLrsHistoryToTerminal(output, terminal)
           : terminal;
-        const xirr = terminalWithHistory?.investmentType?.startsWith("ELN")
-          ? {
-              status: "unavailable" as const,
-              value: null,
-              reason: "XIRR is not applicable to an ELN instrument.",
-              valuationDate: terminalWithHistory.valuationDate,
-              currency: terminalWithHistory.currency || "",
-              includedFlowCount: 0,
-              afterValuationFlowCount: 0,
-            }
-          : calculateLrsHistoryXirr({
+        const xirr = calculateLrsHistoryXirr({
               transactions: output,
               terminal: terminalWithHistory ?? {
                 quantity: null, currentValue: null, valuationDate: null, currency: null,
@@ -852,7 +860,7 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
         } else {
           const [trade] = await tx.select().from(tradeTransactions).where(and(
             eq(tradeTransactions.id, recordId), eq(tradeTransactions.tenantId, tenantId),
-            inArray(tradeTransactions.appliedHoldingId, lineage.ids), inArray(tradeTransactions.action, ["BUY", "SELL"]),
+            inArray(tradeTransactions.appliedHoldingId, lineage.ids), inArray(tradeTransactions.action, ["BUY", "SELL", "DIVIDEND", "INTEREST"]),
           )).limit(1);
           if (!trade) throw Object.assign(new Error("History record not found"), { status: 404 });
           source = "imported"; sourceTradeTransactionId = trade.id; current = importedDisplay(trade);
@@ -863,7 +871,10 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
           tenantId, recordId, holdingId: lineage.target.holding.id,
           sourceTradeTransactionId, source, version: version + 1,
           action: input.action, tradeDate: input.tradeDate,
-          ...deriveHistoryStorageValues(input),
+          ...(deleted ? {
+            quantity: current.quantity, price: current.price, fees: current.fees, amount: current.amount,
+            grossAmount: current.grossAmount, taxWithheld: current.taxWithheld, netAmount: current.netAmount,
+          } : deriveHistoryStorageValues(input)),
           currency: input.currency.toUpperCase(), notes: input.notes ?? null,
           isDeleted: deleted, createdByUserId: deps.userId(req),
         }).returning();

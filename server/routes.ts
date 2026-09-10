@@ -178,6 +178,7 @@ import {
   holdingCashFlowIdentityKey,
   preferNativeCurrencyUnitRows,
   selectCurrentLedgerVersions,
+  selectHoldingLedgerRows,
   tradeCashFlowIdentityKey,
 } from "./holding-xirr-cashflows";
 import {
@@ -204,6 +205,7 @@ import {
   applyEffectiveLrsHistoryToTerminal,
   loadEffectiveLrsCurrentHolding,
   loadEffectiveLrsRecordHistory,
+  importedDisplay,
   registerLrsRecordHistoryRoutes,
 } from "./lrs-record-history";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
@@ -3524,11 +3526,13 @@ export async function registerRoutes(
         if (!prior || prior.version < event.version) latestLrsHistoryEventByRecordId.set(event.recordId, event);
       }
       const lrsQuantityHistoryByHoldingId = new Map<string, Array<{
+        source?: string; isRecordHistoryRevision?: boolean;
         action: string; quantity: number | null; price: number | null; fees: number | null;
         tradeDate: string; currency: string; amount: number | null;
         grossAmount: number | null; taxWithheld: number | null; netAmount: number | null;
       }>>();
       const addLrsQuantityHistory = (holdingId: string, row: {
+        source?: string; isRecordHistoryRevision?: boolean;
         action: string; quantity: number | null; price: number | null; fees: number | null;
         tradeDate: string; currency: string; amount: number | null;
         grossAmount: number | null; taxWithheld: number | null; netAmount: number | null;
@@ -3539,13 +3543,24 @@ export async function registerRoutes(
         lrsQuantityHistoryByHoldingId.set(currentId, existing);
       };
       const overlaidLrsHistoryRecordIds = new Set<string>();
+      const incomeHoldingIds = Array.from(new Set(currentLrsLedgerTransactions
+        .filter(row => row.appliedHoldingId && ["DIVIDEND", "INTEREST"].includes(row.action || ""))
+        .map(row => row.appliedHoldingId!)));
+      const selectedLrsIncomeIds = new Set(incomeHoldingIds.flatMap(id => selectHoldingLedgerRows({
+        holding: { id },
+        portfolioId: currentLrsLedgerTransactions.find(row => row.appliedHoldingId === id)?.portfolioId || "",
+        transactions: currentLrsLedgerTransactions,
+        allowIdentityMatch: false,
+      }).rows.filter(row => ["DIVIDEND", "INTEREST"].includes(row.action || "")).map(row => row.id)));
       for (const transaction of currentLrsLedgerTransactions) {
-        if (!transaction.appliedHoldingId || !["BUY", "SELL"].includes(transaction.action || "")) continue;
+        if (!transaction.appliedHoldingId || !["BUY", "SELL", "DIVIDEND", "INTEREST"].includes(transaction.action || "")) continue;
+        if (["DIVIDEND", "INTEREST"].includes(transaction.action || "") && !selectedLrsIncomeIds.has(transaction.id)) continue;
         const revision = latestLrsHistoryEventByRecordId.get(transaction.id);
         if (revision) {
           overlaidLrsHistoryRecordIds.add(transaction.id);
-          if (!revision.isDeleted && ["BUY", "SELL"].includes(revision.action)) {
+          if (!revision.isDeleted) {
             addLrsQuantityHistory(revision.holdingId || transaction.appliedHoldingId, {
+              source: revision.source, isRecordHistoryRevision: true,
               action: revision.action,
               quantity: revision.quantity,
               price: revision.price,
@@ -3559,23 +3574,13 @@ export async function registerRoutes(
             });
           }
         } else {
-          addLrsQuantityHistory(transaction.appliedHoldingId, {
-            action: transaction.action!,
-            quantity: transaction.quantity,
-            price: transaction.price,
-            fees: transaction.charges,
-            tradeDate: transaction.tradeDate,
-            currency: transaction.currency || "USD",
-            amount: transaction.amount,
-            grossAmount: null,
-            taxWithheld: null,
-            netAmount: null,
-          });
+          addLrsQuantityHistory(transaction.appliedHoldingId, importedDisplay(transaction));
         }
       }
       for (const event of latestLrsHistoryEventByRecordId.values()) {
         if (overlaidLrsHistoryRecordIds.has(event.recordId) || event.isDeleted) continue;
         addLrsQuantityHistory(event.holdingId, {
+          source: event.source, isRecordHistoryRevision: true,
           action: event.action,
           quantity: event.quantity,
           price: event.price,
@@ -3724,11 +3729,8 @@ export async function registerRoutes(
             ...identityLedgerRows.filter((row) => !exactIds.has(row.id)),
           ];
           const investmentType = toLrsDisplayInvestmentType(metadata?.investmentType, h.companyName);
-          const isEln = investmentType === "ELN";
           const investmentCurrency = resolveInvestmentCurrency(h, p);
-          const historyProjection = isEln
-            ? null
-            : projectedLrsPosition(h.id, h.quantity, investmentCurrency);
+          const historyProjection = projectedLrsPosition(h.id, h.quantity, investmentCurrency);
           const sourceQuantity = Number(h.quantity);
           const projectedValueScale = historyProjection != null
             && Number.isFinite(sourceQuantity)
@@ -3743,15 +3745,13 @@ export async function registerRoutes(
                 purchaseValue: h.purchaseValue == null ? null : Number(h.purchaseValue) * projectedValueScale,
                 gainValue: h.gainValue == null ? null : Number(h.gainValue) * projectedValueScale,
               };
-          const displayHolding = isEln
-            ? { ...h, quantity: 1 }
-            : historyProjection == null
+          const displayHolding = historyProjection == null
               ? h
               : { ...projectedHolding, quantity: historyProjection.quantity };
           // A reconciled full sale closes the current position. Keep the
           // append-only transaction history, but do not render a zero holding
           // in the current LRS register.
-          if (!isEln && historyProjection?.quantity === 0) continue;
+          if (historyProjection?.quantity === 0) continue;
           const quote = sym ? quotes[sym] : undefined;
           const liveValuation = valueLiveHolding(
             displayHolding, p, quote,
@@ -3792,7 +3792,7 @@ export async function registerRoutes(
           const gainValueInr = currentValueInr != null && purchaseValueInr != null
             ? currentValueInr - purchaseValueInr
             : null;
-          const lrsXirr = isEln ? null : calculateLrsHistoryXirr({
+          const lrsXirr = calculateLrsHistoryXirr({
             transactions: (lrsQuantityHistoryByHoldingId.get(currentLrsHoldingId(h.id)) || []) as any,
             terminal: {
               quantity: displayHolding.quantity ?? null,
@@ -3919,7 +3919,7 @@ export async function registerRoutes(
                 ? ((currentValue - displayHolding.purchaseValue) / displayHolding.purchaseValue) * 100
                 : (displayHolding.gainPct ?? null)),
             accountId: h.accountId || null,
-            irr: isEln ? null : lrsXirr?.status === "calculated"
+            irr: lrsXirr?.status === "calculated"
               ? lrsXirr.value
               : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
             asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
@@ -7601,20 +7601,6 @@ export async function registerRoutes(
         // must remain unavailable rather than falling through and reviving the
         // original trade ledger.
         if (!history || !terminal) return null;
-        if (terminal.investmentType?.startsWith("ELN")) {
-          return {
-            result: {
-              status: "unavailable" as const,
-              value: null,
-              reason: "XIRR is not applicable to an ELN instrument.",
-              valuationDate: terminal.valuationDate,
-              currency: terminal.currency || "",
-              includedFlowCount: 0,
-              afterValuationFlowCount: 0,
-            },
-            reportedXirr: null,
-          };
-        }
         const hasRecordHistoryRevision = history.some((row) => row.isRecordHistoryRevision);
         if (!hasRecordHistoryRevision) {
           const ledgerSourceRows = await tx.select().from(tradeTransactions).where(and(

@@ -348,7 +348,7 @@ export const lrsRecordHistoryEvents = pgTable("lrs_record_history_events", {
   sourceTradeTransactionId: varchar("source_trade_transaction_id"),
   source: text("source").notNull(), // manual | imported
   version: integer("version").notNull(),
-  action: text("action").notNull(), // BUY | SELL | DIVIDEND | SPLIT
+  action: text("action").notNull(), // BUY | SELL | DIVIDEND | INTEREST (coupon) | SPLIT
   tradeDate: text("trade_date").notNull(),
   quantity: real("quantity"),
   price: real("price"),
@@ -367,16 +367,16 @@ export const lrsRecordHistoryEvents = pgTable("lrs_record_history_events", {
   index("idx_lrs_record_history_holding").on(t.tenantId, t.holdingId),
   index("idx_lrs_record_history_source_trade").on(t.tenantId, t.sourceTradeTransactionId),
   check("lrs_record_history_source_check", sql`${t.source} in ('manual', 'imported')`),
-  check("lrs_record_history_action_check", sql`${t.action} in ('BUY', 'SELL', 'DIVIDEND', 'SPLIT')`),
+  check("lrs_record_history_action_check", sql`${t.action} in ('BUY', 'SELL', 'DIVIDEND', 'INTEREST', 'SPLIT')`),
   check("lrs_record_history_version_check", sql`${t.version} > 0`),
   // Deletion markers preserve imported evidence, including legacy zero units.
-  check("lrs_record_history_quantity_check", sql`${t.isDeleted} OR ${t.action} = 'DIVIDEND' OR (${t.action} = 'SPLIT' AND ${t.quantity} <> 0) OR ${t.quantity} > 0`),
-  check("lrs_record_history_price_check", sql`${t.action} in ('DIVIDEND', 'SPLIT') OR ${t.price} >= 0`),
+  check("lrs_record_history_quantity_check", sql`${t.isDeleted} OR ${t.action} IN ('DIVIDEND', 'INTEREST') OR (${t.action} = 'SPLIT' AND ${t.quantity} <> 0) OR ${t.quantity} > 0`),
+  check("lrs_record_history_price_check", sql`${t.action} in ('DIVIDEND', 'INTEREST', 'SPLIT') OR ${t.price} >= 0`),
   check("lrs_record_history_fees_check", sql`${t.fees} >= 0`),
   check("lrs_record_history_sell_fees_check",
     sql`${t.action} <> 'SELL' or ${t.fees} <= ${t.quantity} * ${t.price}`),
   check("lrs_record_history_dividend_fields_check", sql`
-    (${t.action} = 'DIVIDEND' AND ${t.quantity} IS NULL AND ${t.price} IS NULL
+    (${t.action} IN ('DIVIDEND', 'INTEREST') AND ${t.quantity} IS NULL AND ${t.price} IS NULL
       AND ${t.fees} = 0 AND ${t.grossAmount} > 0 AND ${t.taxWithheld} >= 0
       AND ${t.taxWithheld} <= ${t.grossAmount}
       AND abs(${t.netAmount} - (${t.grossAmount} - ${t.taxWithheld}))
@@ -387,7 +387,7 @@ export const lrsRecordHistoryEvents = pgTable("lrs_record_history_events", {
       AND ${t.price} IS NULL AND ${t.fees} = 0 AND ${t.amount} = 0
       AND ${t.grossAmount} IS NULL AND ${t.taxWithheld} IS NULL AND ${t.netAmount} IS NULL)
     OR
-    (${t.action} NOT IN ('DIVIDEND', 'SPLIT') AND ${t.quantity} IS NOT NULL AND ${t.price} IS NOT NULL
+    (${t.action} NOT IN ('DIVIDEND', 'INTEREST', 'SPLIT') AND ${t.quantity} IS NOT NULL AND ${t.price} IS NOT NULL
       AND ${t.grossAmount} IS NULL AND ${t.taxWithheld} IS NULL AND ${t.netAmount} IS NULL)
   `),
 ]);

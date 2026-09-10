@@ -232,7 +232,7 @@ export function selectCurrentLedgerVersions<T extends Pick<
   });
 }
 
-function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
+export function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
   candidates: LedgerTrade[];
   rows: LedgerTrade[];
 } {

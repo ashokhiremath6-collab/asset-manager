@@ -1,4 +1,5 @@
 import { calculateXIRR } from "@shared/xirr";
+import { isLrsIncomeAction } from "@shared/lrs-record-history";
 import type { EffectiveLrsRecordHistoryTransaction } from "./lrs-record-history";
 
 export type LrsXirrResult = {
@@ -85,19 +86,27 @@ export function calculateLrsHistoryXirr(input: {
       continue;
     }
     let amount: number;
-    if (transaction.action === "DIVIDEND") {
-      if (!finiteNumber(transaction.grossAmount) ||
+    if (isLrsIncomeAction(transaction.action)) {
+      if (transaction.source === "imported" && !transaction.isRecordHistoryRevision
+          && transaction.grossAmount == null && transaction.taxWithheld == null
+          && finiteNumber(transaction.netAmount) && transaction.netAmount >= 0
+          && finiteNumber(transaction.amount) && transaction.amount === transaction.netAmount) {
+        // Imported settlement establishes net cash, not an invented tax split.
+        amount = transaction.netAmount;
+      } else {
+        if (!finiteNumber(transaction.grossAmount) ||
           !finiteNumber(transaction.taxWithheld) ||
           !finiteNumber(transaction.netAmount)) {
-        return unavailable("A dividend history transaction has invalid gross, tax, or net amounts.");
+          return unavailable("An income history transaction has invalid gross, tax, or net amounts.");
+        }
+        const gross = transaction.grossAmount;
+        const tax = transaction.taxWithheld;
+        const net = transaction.netAmount;
+        if (gross <= 0 || tax < 0 || tax > gross || net < 0 || !moneyEqual(net, gross, tax)) {
+          return unavailable("An income history transaction has invalid gross, tax, or net amounts.");
+        }
+        amount = net; // Income is received after withholding; never use gross for investor XIRR.
       }
-      const gross = transaction.grossAmount;
-      const tax = transaction.taxWithheld;
-      const net = transaction.netAmount;
-      if (gross <= 0 || tax < 0 || tax > gross || net < 0 || !moneyEqual(net, gross, tax)) {
-        return unavailable("A dividend history transaction has invalid gross, tax, or net amounts.");
-      }
-      amount = net; // Income is received after withholding; never use gross for investor XIRR.
     } else if (transaction.action === "SPLIT") {
       if (!finiteNumber(transaction.quantity) || transaction.quantity === 0) {
         return unavailable("A split history transaction has an invalid signed unit adjustment.");

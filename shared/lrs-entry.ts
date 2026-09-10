@@ -23,6 +23,9 @@ export const LRS_CASH_XIRR_REASON = "XIRR is not applicable to cash balances hel
 
 const LEGACY_LRS_ELN_TYPES = ["ELN (FIXED COUPON RATE)", "ELN (OTHER)"] as const;
 
+export const isLrsCouponInstrument = (type: string | null | undefined): boolean =>
+  type === "BONDS & DEBENTURES" || !!type?.startsWith("ELN");
+
 export function isRecognizedLrsInvestmentType(value: string | null | undefined): boolean {
   return (LRS_INVESTMENT_TYPES as readonly string[]).includes(String(value || ""))
     || (LEGACY_LRS_ELN_TYPES as readonly string[]).includes(String(value || ""));

@@ -76,7 +76,7 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
             ? await loadEffectiveLrsRecordHistory(tx, tenantId, row.id, evidence)
             : [];
           const revisedHistory = history?.some(item => item.isRecordHistoryRevision) ? history : null;
-          const ledger = row.investmentType?.startsWith("ELN") || revisedHistory ? null
+          const ledger = revisedHistory ? null
             : await (deps.loadLedger || loadEffectiveLrsLedgerCashFlows)(
               tx, tenantId, row.id, value => { diagnostic = value; }, valuationDate || undefined,
               { nativeOnly: true, snapshot: evidence },
@@ -116,7 +116,7 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
       const valuedLineages = await Promise.all(lineages.map(async lineage => {
         const inrValue = currentById.get(lineage.holdingId)?.currentValueInr;
         const { currency, valuationDate } = lineage.terminal;
-        if (lineage.terminal.currentValue != null || lineage.investmentType?.startsWith("ELN")
+        if (lineage.terminal.currentValue != null
           || typeof inrValue !== "number" || !Number.isFinite(inrValue) || inrValue < 0
           || !currency || !valuationDate) return lineage;
         const rate = await fx(currency, valuationDate);
@@ -135,7 +135,7 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
       const categories = Object.fromEntries(await Promise.all(
         Array.from(new Set(valuedLineages.map(row => row.investmentType || "Unassigned"))).map(async category => {
           const result = await calculateLrsAggregateXirr(
-            valuedLineages.filter(row => (row.investmentType || "Unassigned") === category), fx,
+            valuedLineages.filter(row => (row.investmentType || "Unassigned") === category), fx, { includeEln: true },
           );
           // Separate lines remain inspectable even when the HTTP response log
           // is truncated; no complete transaction histories are logged here.
@@ -148,7 +148,7 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
             status: result.status, value: result.value, reason: result.reason,
             currency: result.currency, valuationDate: result.valuationDate,
             holdingCount: result.includedLineageCount,
-            notApplicable: category.startsWith("ELN"),
+            notApplicable: false,
           }];
         }),
       ));

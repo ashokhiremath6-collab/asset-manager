@@ -40,7 +40,7 @@ export function LrsEntryDialog({ open, onOpenChange, entry, entities, onOpenMana
       const maturityDate = draft.maturityDate ? assetDateToIso(draft.maturityDate) : null;
       if (!imported && (!valuationDate || (draft.purchaseDate && !purchaseDate) || (draft.maturityDate && !maturityDate))) throw new Error("Enter dates as DD-MM-YY or YYYY-MM-DD.");
       const body = imported
-        ? { advisorId: draft.advisorId || null, investmentType: draft.investmentType }
+        ? { advisorId: draft.advisorId || null, investmentType: draft.investmentType, ...(debt ? { couponRate: num(draft.couponRate) } : {}) }
         : {
           name: draft.name.trim(), investmentType: draft.investmentType, advisorId: draft.advisorId,
           entityId: draft.entityId, currency: draft.currency, purchaseDate: purchaseDate || null, valuationDate,
@@ -82,7 +82,7 @@ export function LrsEntryDialog({ open, onOpenChange, entry, entities, onOpenMana
       <Field id="lrs-entry-quantity" label="Quantity / units (optional)"><Input id="lrs-entry-quantity" disabled={imported} type="number" step="any" value={draft.quantity} onChange={e => set("quantity", e.target.value)} /></Field>
       <Field id="lrs-entry-avg-cost" label="Average cost (optional)"><Input id="lrs-entry-avg-cost" disabled={imported} type="number" step="any" value={draft.avgCost} onChange={e => set("avgCost", e.target.value)} /></Field>
       <Field id="lrs-entry-market-price" label="Market price (optional)"><Input id="lrs-entry-market-price" disabled={imported} type="number" step="any" value={draft.marketPrice} onChange={e => set("marketPrice", e.target.value)} /></Field>
-      {debt && <><Field id="lrs-entry-coupon-rate" label="Coupon rate %"><Input id="lrs-entry-coupon-rate" disabled={imported} type="number" step="any" value={draft.couponRate} onChange={e => set("couponRate", e.target.value)} /></Field><Field id="lrs-entry-maturity-date" label="Maturity date"><Input id="lrs-entry-maturity-date" disabled={imported} value={draft.maturityDate} placeholder="DD-MM-YY" onChange={e => set("maturityDate", e.target.value)} /></Field></>}
+      {debt && <><Field id="lrs-entry-coupon-rate" label="Coupon rate % (annual)"><Input id="lrs-entry-coupon-rate" type="number" min="0" step="any" value={draft.couponRate} onChange={e => set("couponRate", e.target.value)} aria-describedby="lrs-coupon-rate-help" /></Field><Field id="lrs-entry-maturity-date" label="Maturity date"><Input id="lrs-entry-maturity-date" disabled={imported} value={draft.maturityDate} placeholder="DD-MM-YY" onChange={e => set("maturityDate", e.target.value)} /></Field><p id="lrs-coupon-rate-help" className="col-span-2 text-xs text-muted-foreground">Reference rate only, not a guaranteed return. Record dated coupon payments in transaction history to include them in XIRR.</p></>}
       <Field id="lrs-entry-isin" label="ISIN (optional)"><Input id="lrs-entry-isin" disabled={imported} value={draft.isin} onChange={e => set("isin", e.target.value.toUpperCase())} /></Field>
       <div className="sm:col-span-2"><Label htmlFor="lrs-entry-notes">Notes</Label><Textarea id="lrs-entry-notes" disabled={imported} value={draft.notes} onChange={e => set("notes", e.target.value)} rows={3} /></div>
     </div>

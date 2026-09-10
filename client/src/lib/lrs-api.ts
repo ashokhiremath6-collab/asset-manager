@@ -35,7 +35,7 @@ export type LrsHistoryAction = LrsRecordHistoryAction;
 
 export type LrsHistoryPayload = LrsHistoryBase & (
   | { action: "BUY" | "SELL"; quantity: number; price: number; fees: number }
-  | { action: "DIVIDEND"; grossAmount: number; taxWithheld: number }
+  | { action: "DIVIDEND" | "INTEREST"; grossAmount: number; taxWithheld: number }
   | { action: "SPLIT"; quantity: number }
 );
 
