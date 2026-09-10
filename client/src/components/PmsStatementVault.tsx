@@ -17,6 +17,7 @@ function countStatements(value: { entities: Array<{ months: Array<{ statements: 
 
 export function PmsStatementVault() {
   const [open, setOpen] = useState(false);
+  const [selectedFund, setSelectedFund] = useState("");
   const { data = [], isLoading, isError, refetch } = useQuery<PmsVaultStatement[]>({
     queryKey: ["/api/pms/statements/vault"],
     enabled: open,
@@ -28,10 +29,19 @@ export function PmsStatementVault() {
       return response.json();
     },
   });
-  const folders = groupPmsVaultStatements(data);
+  // A fund can have separate portfolio IDs for each owner and statement import.
+  const funds = Array.from(new Set(data.map((statement) => statement.portfolioName)))
+    .sort((a, b) => a.localeCompare(b));
+  const filteredStatements = selectedFund
+    ? data.filter((statement) => statement.portfolioName === selectedFund)
+    : data;
+  const folders = groupPmsVaultStatements(filteredStatements);
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(nextOpen) => {
+      setOpen(nextOpen);
+      if (!nextOpen) setSelectedFund("");
+    }}>
       <DialogTrigger asChild>
         <Button variant="outline" data-testid="button-pms-statement-vault">
           <FolderOpen className="mr-2 size-4" /> Statement Vault
@@ -45,6 +55,29 @@ export function PmsStatementVault() {
           </DialogDescription>
         </DialogHeader>
 
+        {!isLoading && !isError && data.length > 0 && (
+          <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3 sm:flex-row sm:items-end">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <label htmlFor="pms-vault-fund" className="text-sm font-medium">Filter by fund</label>
+              <select
+                id="pms-vault-fund"
+                value={selectedFund}
+                onChange={(event) => setSelectedFund(event.target.value)}
+                className="flex h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <option value="">All funds</option>
+                {funds.map((fund) => <option key={fund} value={fund}>{fund}</option>)}
+              </select>
+            </div>
+            <p role="status" className="py-2 text-sm text-muted-foreground">
+              Showing {filteredStatements.length} of {data.length} statements
+            </p>
+            {selectedFund && (
+              <Button variant="ghost" onClick={() => setSelectedFund("")}>Clear filter</Button>
+            )}
+          </div>
+        )}
+
         {isLoading ? (
           <div className="space-y-3 py-3"><Skeleton className="h-20" /><Skeleton className="h-20" /></div>
         ) : isError ? (
@@ -56,11 +89,13 @@ export function PmsStatementVault() {
         ) : folders.length === 0 ? (
           <div className="py-12 text-center">
             <FileText className="mx-auto mb-3 size-10 text-muted-foreground" />
-            <p className="font-medium">No stored PMS statements yet</p>
-            <p className="mt-1 text-sm text-muted-foreground">Statements uploaded with PMS snapshots will appear here automatically.</p>
+            <p className="font-medium">{selectedFund ? "No statements for this fund" : "No stored PMS statements yet"}</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {selectedFund ? "Choose another fund or clear the filter." : "Statements uploaded with PMS snapshots will appear here automatically."}
+            </p>
           </div>
         ) : (
-          <div className="space-y-3 pt-2" data-testid="pms-statement-vault-folders">
+          <div key={selectedFund} className="space-y-3 pt-2" data-testid="pms-statement-vault-folders">
             {folders.map((year, yearIndex) => (
               <details key={year.key} open={yearIndex === 0} className="group rounded-lg border bg-card">
                 <summary className="flex cursor-pointer list-none items-center gap-3 p-4">
