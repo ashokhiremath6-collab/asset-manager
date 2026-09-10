@@ -33,6 +33,8 @@ export interface ChevronRow {
   id: string;
   /** Main description of the investment. */
   name: string;
+  /** Optional investment-specific information directly below the name. */
+  nameCaption?: string | null;
   /** Small letters below the name (typically the entity). */
   subLabel?: string | null;
   groupId: string;
@@ -185,6 +187,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="dialog-holding-detail">
         <DialogHeader>
           <DialogTitle className="pr-6 leading-snug">{row.name}</DialogTitle>
+          {row.nameCaption && <p className="text-xs text-muted-foreground">{row.nameCaption}</p>}
           {(row.subLabel || row.groupLabel) && (
             <div className="text-xs text-muted-foreground">
               {[row.subLabel, row.groupLabel].filter(Boolean).join(" · ")}
@@ -926,6 +929,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         )}
                         <div>
                           <div className="font-medium leading-tight max-w-[340px]">{h.name}</div>
+                          {h.nameCaption && (
+                            <div className="text-[11px] text-muted-foreground mt-0.5">{h.nameCaption}</div>
+                          )}
                           {h.subLabel && (
                             <div className="text-[11px] text-muted-foreground lowercase mt-0.5">{h.subLabel.toLowerCase()}</div>
                           )}

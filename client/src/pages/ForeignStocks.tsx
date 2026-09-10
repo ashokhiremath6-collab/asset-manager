@@ -20,6 +20,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { formatAssetDate } from "@shared/asset-date";
+import { isLrsCouponInstrument } from "@shared/lrs-entry";
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { DbsStatementVault } from "@/components/DbsStatementVault";
 import { LrsEntryDialog } from "@/components/LrsEntryDialog";
@@ -283,6 +284,10 @@ export default function ForeignStocks() {
       return ({
       id: h.id,
       name: h.name || h.companyName,
+      nameCaption: isLrsCouponInstrument(h.investmentType)
+        && h.couponRate != null && h.couponRate !== ""
+        && Number.isFinite(Number(h.couponRate)) && Number(h.couponRate) >= 0
+        ? `Coupon: ${Number(h.couponRate)}% p.a.` : null,
       subLabel: h.entityName ?? null,
       groupId: `lrs-type:${h.investmentType || "Unassigned"}`,
       groupLabel: h.investmentType || "Unassigned",

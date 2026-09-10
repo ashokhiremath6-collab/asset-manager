@@ -743,6 +743,27 @@ test("bond coupon payments can be recorded, corrected and deleted without quanti
   expect(state.writes).toHaveLength(0);
 });
 
+test("saved coupon rates appear under Bond and ELN names without hiding the owner", async ({ page }) => {
+  const state = await setup(page);
+  const row = page.getByTestId("row-lrs-holding-manual-a");
+  await expect(row.getByText("Coupon: 5% p.a.", { exact: true })).toBeVisible();
+  await expect(row.getByText("owner alpha", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("row-lrs-holding-import-a").getByText(/Coupon:/)).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [investmentType, couponRate, caption] of [
+    ["ELN", 8.125, "Coupon: 8.125% p.a."],
+    ["ELN (OTHER)", 0, "Coupon: 0% p.a."],
+    ["ELN (FIXED COUPON RATE)", null, null],
+  ] as const) {
+    state.entries[0] = { ...manual, investmentType, couponRate };
+    await page.reload();
+    await expect(row).toBeVisible();
+    if (caption) await expect(row.getByText(caption, { exact: true })).toBeVisible();
+    else await expect(row.getByText(/Coupon:/)).toHaveCount(0);
+  }
+  expect(state.writes).toHaveLength(0);
+});
+
 test("imported ELNs allow a coupon reference rate and payment entry on mobile", async ({ page }) => {
   const state = await setup(page);
   state.entries[0] = { ...manual, isManualEntry: false, investmentType: "ELN" };
@@ -764,6 +785,8 @@ test("imported ELNs allow a coupon reference rate and payment entry on mobile", 
   await page.getByTestId("lrs-history-save").click();
   await expect.poll(() => state.historyWrites.length).toBe(1);
   expect(state.historyWrites[0].body).toMatchObject({ action: "INTEREST", grossAmount: 85, taxWithheld: 0 });
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("row-lrs-holding-manual-a").getByText("Coupon: 8.5% p.a.", { exact: true })).toBeVisible();
 });
 
 test("the history screen refreshes the server-calculated XIRR after saving a dividend", async ({ page }) => {
