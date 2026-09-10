@@ -23,7 +23,7 @@ For aggregate LRS XIRR, convert each native-currency realised flow to INR using 
 
 **Why:** The user approved treating cash balances differently from return-seeking investments. Deposits and money-market funds remain investments, not exempt cash merely because they are liquid.
 
-**How to apply:** Preserve cash in portfolio value and currency exposure. Do not extend this subtotal exemption to the headline portfolio return; that remains a separate calculation.
+**How to apply:** Preserve cash in portfolio value and currency exposure. The user explicitly confirmed that non-interest-bearing cash still affects portfolio XIRR: include ending cash in terminal portfolio value, and treat transfers between cash and investments as internal, not external contributions/withdrawals. Do not extend the subtotal exemption to the headline return or change the deferred headline calculation merely to adjust cash labels.
 
 **Currency and revision validation:** A populated individual LRS return does not establish that its transaction currency labels are correct. Resolve explicit record-history revisions using the same authoritative history as individual performance, and request confirmation before treating INR-labelled amounts as USD.
 
