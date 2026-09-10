@@ -1,0 +1,6461 @@
+{
+  "headline": {
+    "totalValueInr": 286890850.14600515,
+    "knownValueInr": 286890850.14600515,
+    "valuationComplete": true,
+    "missingInrValuations": 0,
+    "holdingsCount": 42,
+    "portfolioCount": 12,
+    "portfolioBreakdown": [
+      {
+        "portfolioId": "4a106959-5104-476c-99d9-b24e53ea081b",
+        "portfolioName": "LRS – Bonds and Debentures",
+        "currency": "INR",
+        "value": 10585492,
+        "valueInr": 10585492,
+        "snapshotDate": "2026-08-14",
+        "valuationComplete": true,
+        "valuationSource": "statement",
+        "priceDate": "2026-08-14",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "fc375dc4-0ee7-4d64-a952-14de3aeccc93",
+        "portfolioName": "LRS – Equity Mutual Funds",
+        "currency": "INR",
+        "value": 50984291.77,
+        "valueInr": 50984291.77,
+        "snapshotDate": "2026-08-14",
+        "valuationComplete": true,
+        "valuationSource": "statement",
+        "priceDate": "2026-08-14",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "8fa9697d-4ad6-4224-a716-1a6ce4135f04",
+        "portfolioName": "LRS – DBS Cash",
+        "currency": "INR",
+        "value": 3157727.926,
+        "valueInr": 3157727.926,
+        "snapshotDate": "2026-08-31",
+        "valuationComplete": true,
+        "valuationSource": "statement",
+        "priceDate": "2026-08-31",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "bdad1d06-aa92-4cc5-8546-4129dc9aa3c9",
+        "portfolioName": "LRS – DBS Equity",
+        "currency": "INR",
+        "value": 85902899.88,
+        "valueInr": 85902899.88,
+        "snapshotDate": "2026-08-31",
+        "valuationComplete": true,
+        "valuationSource": "mixed",
+        "priceDate": "2026-09-09T10:46:57.074Z",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "c27b29fc-fb1b-43ed-839f-2aa7ebf1cb3b",
+        "portfolioName": "LRS – DBS Fixed Income",
+        "currency": "INR",
+        "value": 18560882,
+        "valueInr": 18560882,
+        "snapshotDate": "2026-08-31",
+        "valuationComplete": true,
+        "valuationSource": "statement",
+        "priceDate": "2026-08-31",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "f4604635-63d4-4376-9f96-366d205d29ed",
+        "portfolioName": "LRS – DBS Mutual Fund",
+        "currency": "INR",
+        "value": 6254356.70500506,
+        "valueInr": 6254356.70500506,
+        "snapshotDate": "2026-08-31",
+        "valuationComplete": true,
+        "valuationSource": "statement",
+        "priceDate": "2026-08-31",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "bfceb15b-2df9-48e2-90a5-37cad5f8a756",
+        "portfolioName": "LRS – DBS Alternatives Fund",
+        "currency": "INR",
+        "value": 9188722,
+        "valueInr": 9188722,
+        "snapshotDate": "2026-08-31",
+        "valuationComplete": true,
+        "valuationSource": "statement",
+        "priceDate": "2026-08-31",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "10c636ba-3081-4841-b7de-9c1fb27b0141",
+        "portfolioName": "LRS – DBS Cash",
+        "currency": "INR",
+        "value": 4070865.385,
+        "valueInr": 4070865.385,
+        "snapshotDate": "2026-08-31",
+        "valuationComplete": true,
+        "valuationSource": "statement",
+        "priceDate": "2026-08-31",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "a37cdfec-be93-4c34-8191-f872bdec2b8f",
+        "portfolioName": "LRS – DBS Equity",
+        "currency": "INR",
+        "value": 72458623.08,
+        "valueInr": 72458623.08,
+        "snapshotDate": "2026-08-31",
+        "valuationComplete": true,
+        "valuationSource": "cached",
+        "priceDate": "2026-09-07T09:56:27.000Z",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "eff5579d-e545-4dc6-b4ab-a5a42ba13610",
+        "portfolioName": "LRS – DBS Mutual Fund",
+        "currency": "INR",
+        "value": 5051257.5,
+        "valueInr": 5051257.5,
+        "snapshotDate": "2026-08-31",
+        "valuationComplete": true,
+        "valuationSource": "statement",
+        "priceDate": "2026-08-31",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "33d1b7cf-25c8-487a-a82a-5089809db086",
+        "portfolioName": "LRS Manual • ELN(Other)-Undrly: Meta UQ, NFLX UQ, AMZN UQ. Issuer: HSBC BNK. Mat.Dt: 02MAR2027",
+        "currency": "USD",
+        "value": 89050,
+        "valueInr": 8469100.25,
+        "snapshotDate": "2026-09-03",
+        "valuationComplete": true,
+        "valuationSource": "statement",
+        "priceDate": "2026-09-03",
+        "valuationStale": true
+      },
+      {
+        "portfolioId": "3aba8f67-5c9b-415e-8307-5800dec050d2",
+        "portfolioName": "LRS Manual • ELN(Other)-Underly: ASML UQ, NFLX UQ,  AMZN UQ, Issuer: HSBC BNK. Mat.Dt: 24FEB2028",
+        "currency": "USD",
+        "value": 128349,
+        "valueInr": 12206631.65,
+        "snapshotDate": "2026-09-03",
+        "valuationComplete": true,
+        "valuationSource": "statement",
+        "priceDate": "2026-09-03",
+        "valuationStale": true
+      }
+    ]
+  },
+  "diagnostics": {
+    "requestId": "58f1bb97-cf97-48bf-a685-9779740aacb8",
+    "lineages": [
+      {
+        "holdingId": "bffbce7d-f679-426a-8095-43514a378d83",
+        "name": "Meta Platforms INC",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 15,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 51,
+          "current": 17,
+          "candidate": 17,
+          "selected": 15
+        },
+        "selectedRows": [
+          {
+            "id": "9e4c0e17-ef15-4e65-90b4-bee4a793b95d",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 161,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-12-26",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "336dd1ac-8781-4b27-8a7a-9e89130f7bfc",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 169.05,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-03-25",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "8d3a143e-11bf-471e-a6ea-c9a3be4957c8",
+            "action": "BUY",
+            "units": 70,
+            "price": 274.53,
+            "unitPriceProduct": 19217.1,
+            "amount": 19217.1,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2020-08-10",
+            "valueDate": "2026-08-07",
+            "legKind": "SECURITY"
+          },
+          {
+            "id": "4c42c128-cc33-490a-9642-9d81028300a3",
+            "action": "BUY",
+            "units": 240,
+            "price": 121.12,
+            "unitPriceProduct": 29068.800000000003,
+            "amount": 29068.8,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2021-03-31",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "f96d3fc1-2c57-40ff-b704-795fc5630092",
+            "action": "BUY",
+            "units": 150,
+            "price": 299.12,
+            "unitPriceProduct": 44868,
+            "amount": 44868,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2021-05-21",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "ef9e163b-c50d-43bb-9755-a2fb75ee27b9",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 161,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-03-26",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "b00b7617-32c9-452c-93ef-f51b39625d16",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 161,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-06-25",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "5e742fbb-8666-4a22-8ba0-b63d89b661db",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 161,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-09-26",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "0967370b-3ac4-4da7-bf0f-457c1f74454d",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 169.05,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-06-26",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "ff991f37-b45c-413d-9a76-6480c34b4118",
+            "action": "SELL",
+            "units": 50,
+            "price": 636.04,
+            "unitPriceProduct": 31802,
+            "amount": 31802,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-11-04",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "22733f4d-52c5-4c3b-a924-dedb23c5b2d0",
+            "action": "SELL",
+            "units": 19,
+            "price": 630.96,
+            "unitPriceProduct": 11988.240000000002,
+            "amount": 11988.24,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-11-05",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "fb12bc17-6591-42e1-9678-a2bd9a6e7a92",
+            "action": "SELL",
+            "units": 200,
+            "price": 630.05,
+            "unitPriceProduct": 126009.99999999999,
+            "amount": 126010,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-11-10",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "3691c3c4-e6bf-4f4a-9469-ec5423632fcf",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 70.19,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-03-25",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "0088f5c8-1f04-4354-a0e2-aa20a071013e",
+            "action": "BUY",
+            "units": 60,
+            "price": 614.08,
+            "unitPriceProduct": 36844.8,
+            "amount": 36844.8,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-05-18",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "47d703ce-65b8-45d4-8000-2e17b4580bf3",
+            "action": "BUY",
+            "units": 80,
+            "price": 614.08,
+            "unitPriceProduct": 49126.4,
+            "amount": 49126.4,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-06-03",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 331,
+          "valuationQuantity": 296,
+          "currentValue": 169412.64,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 331,
+          "purchased": 600,
+          "sold": 269,
+          "terminal": 331,
+          "valuation": 296
+        }
+      },
+      {
+        "holdingId": "f3ebfd97-5209-424a-80be-57e5cf75bc79",
+        "name": "ELN(Other)- Undrly: AVGO UQ, NFLX UQ, TSM UN. Issuer: DBS BNK. Mat.Dt: 18FEB2027",
+        "investmentType": "ELN",
+        "status": "excluded",
+        "stage": "eligibility",
+        "reason": "ELN lineages are explicitly excluded from aggregate XIRR.",
+        "reviewFlags": [],
+        "selectedRowTotal": 2,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 3,
+          "current": 1,
+          "candidate": 2,
+          "selected": 2
+        },
+        "selectedRows": [
+          {
+            "id": "1eb432dd-fc2a-4502-9033-123afe1d2ca9",
+            "action": "BUY",
+            "units": 100000,
+            "price": 1,
+            "unitPriceProduct": 100000,
+            "amount": 100000,
+            "signedCashAmount": null,
+            "currency": "INR",
+            "tradeDate": "2025-08-04",
+            "valueDate": "2025-08-04",
+            "legKind": null
+          },
+          {
+            "id": "42f2d26a-933c-409f-9f91-1672f93b31ec",
+            "action": "BUY",
+            "units": 1,
+            "price": 100000,
+            "unitPriceProduct": 100000,
+            "amount": 100000,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-08-04",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 105850,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 100001,
+          "purchased": 100001,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "5dfc2e68-a8f0-4810-9b16-53ac20f4dc20",
+        "name": "Equity Linked Note (Other), Undrly: ASML UQ, CRWD UQ, AAPL UQ, Issuer: DBS Bank Ltd, Maturity Date: 24-FEB-2028; Custodian: Clearstream Banking, Luxembourg",
+        "investmentType": "ELN",
+        "status": "excluded",
+        "stage": "eligibility",
+        "reason": "ELN lineages are explicitly excluded from aggregate XIRR.",
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 2,
+          "current": 2,
+          "candidate": 2,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "6d7d1d99-172e-4f4e-95ce-a148be35fe84",
+            "action": "BUY",
+            "units": 130000,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 12344800,
+            "signedCashAmount": -130000,
+            "currency": "USD",
+            "tradeDate": "2026-08-06",
+            "valueDate": "2026-08-20",
+            "legKind": "SECURITY"
+          }
+        ],
+        "terminal": {
+          "quantity": 130000,
+          "valuationQuantity": 130000,
+          "currentValue": 128921,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": false
+        },
+        "quantityEvidence": {
+          "projected": 130000,
+          "purchased": 130000,
+          "sold": 0,
+          "terminal": 130000,
+          "valuation": 130000
+        }
+      },
+      {
+        "holdingId": "65ab05d0-99a4-4b4d-92eb-f7940ef62192",
+        "name": "PC:ASML Holding NV",
+        "investmentType": "PARTICIPATION CERTIFICATE",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 8,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 46,
+          "current": 10,
+          "candidate": 10,
+          "selected": 8
+        },
+        "selectedRows": [
+          {
+            "id": "3ed2d922-d96f-4443-b607-c9010def58b8",
+            "action": "BUY",
+            "units": 60,
+            "price": 815.62,
+            "unitPriceProduct": 48937.2,
+            "amount": 48937.2,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-09-25",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "d650d801-addb-4bf2-b2c8-1b6985a9b8e2",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 83.71,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-11-07",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "ae46a125-f8b6-4344-b649-09c1d9b67065",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 80.09,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-02-19",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "6324e6f4-73c0-455e-85ec-9bbb3eb8ac12",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 106.62,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-05-05",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "5a5f41dd-3a98-4788-8b6c-d72a09d9f902",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 94.19,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-08-07",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "9fe167fc-e368-475e-b261-2e16d6a71586",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 95.07,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-11-05",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "eeefea1b-ac03-44e8-99af-e03ecb276988",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 97.23,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-02-19",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "bf464d4e-71ec-4ea4-8b5c-a4fd5f61215c",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 161.59,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-05-05",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 60,
+          "valuationQuantity": 60.00000000000001,
+          "currentValue": 101760.6,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 60,
+          "purchased": 60,
+          "sold": 0,
+          "terminal": 60,
+          "valuation": 60.00000000000001
+        }
+      },
+      {
+        "holdingId": "8a3a581a-72d5-434a-a845-6581682f573d",
+        "name": "ELN(Fixed Coupon Note-10%)-Undrly: CRWD UQ, GOOGL UQ, MSFT UQ, Issuer: DBS BNK. Mat. Dt:18FEB2027",
+        "investmentType": "ELN",
+        "status": "excluded",
+        "stage": "eligibility",
+        "reason": "ELN lineages are explicitly excluded from aggregate XIRR.",
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "f7a83730-8d5c-4919-84d2-7818ec762cfe",
+            "action": "BUY",
+            "units": 1,
+            "price": 100000,
+            "unitPriceProduct": 100000,
+            "amount": 100000,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-12-02",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 100620,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 1,
+          "purchased": 1,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "e909b4f3-3c01-4071-a56f-8be0f25cca88",
+        "name": "ETF:Invesco QQQ Trust Series 1",
+        "investmentType": "ALTERNATIVE FUNDS",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 8,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 8,
+          "current": 8,
+          "candidate": 8,
+          "selected": 8
+        },
+        "selectedRows": [
+          {
+            "id": "8bcea8f1-73a4-4ea4-be74-41cf9063f82d",
+            "action": "BUY",
+            "units": 75,
+            "price": 187.28,
+            "unitPriceProduct": 14046,
+            "amount": 14046,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2019-10-10",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "dc92a240-0b09-43df-abf2-5151fce1c65b",
+            "action": "BUY",
+            "units": 8,
+            "price": 242.77,
+            "unitPriceProduct": 1942.16,
+            "amount": 1942.16,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2020-06-30",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "b9db67fa-fd39-4c11-9aaf-1e6846769687",
+            "action": "SELL",
+            "units": 4,
+            "price": 303.46,
+            "unitPriceProduct": 1213.84,
+            "amount": 1213.84,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2020-12-02",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "3303fb42-9386-48d2-9aa6-aef1bf4051dd",
+            "action": "SELL",
+            "units": 25,
+            "price": 396.12,
+            "unitPriceProduct": 9903,
+            "amount": 9903,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2021-11-26",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "76839ee4-e8a9-4564-9504-fc3d0c48c901",
+            "action": "SELL",
+            "units": 54,
+            "price": 279.52,
+            "unitPriceProduct": 15094.079999999998,
+            "amount": 15094.08,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2022-06-15",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "aeea61cb-2920-4a25-bbc8-0b77672a1569",
+            "action": "BUY",
+            "units": 50,
+            "price": 727.55,
+            "unitPriceProduct": 36377.5,
+            "amount": 36377.5,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-05-26",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "7f445c82-f529-42c4-9542-cbdaa0de0134",
+            "action": "BUY",
+            "units": 60,
+            "price": 727.47,
+            "unitPriceProduct": 43648.200000000004,
+            "amount": 43648.2,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-05-26",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "b765a083-a58e-47fd-91b1-7e6f7711eaa2",
+            "action": "BUY",
+            "units": 20,
+            "price": 727.5,
+            "unitPriceProduct": 14550,
+            "amount": 14550,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-05-26",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 130,
+          "valuationQuantity": 130,
+          "currentValue": 93178.8,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 130,
+          "purchased": 213,
+          "sold": 83,
+          "terminal": 130,
+          "valuation": 130
+        }
+      },
+      {
+        "holdingId": "7af70538-df5b-4e20-9e1f-9817b077edfe",
+        "name": "PC:Taiwan Semiconductor Manufacturing Co Ltd",
+        "investmentType": "PARTICIPATION CERTIFICATE",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 20,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 20,
+          "current": 20,
+          "candidate": 20,
+          "selected": 20
+        },
+        "selectedRows": [
+          {
+            "id": "a6c61a16-fbd2-49dc-90f5-c89e39525d89",
+            "action": "BUY",
+            "units": 150,
+            "price": 79.79,
+            "unitPriceProduct": 11968.500000000002,
+            "amount": 11968.5,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2022-12-12",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "15c77838-171b-4d29-ba46-8677cc7beb15",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 53,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-01-12",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "5601b65c-a41d-4288-ad5b-c56bf0b236af",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 53.45,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-04-14",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "9da173b3-f54a-4481-81ad-70982526b601",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 52.02,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-07-17",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "787abcd5-4b28-4cd3-9e31-142030000be3",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 55.12,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-10-11",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "76ce9f1f-0e44-43de-bf0d-211e9a8fb6ad",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 57.26,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-01-12",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "221849dd-8ec5-4bdf-90cc-b2188b952041",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 64.65,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-04-11",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "1899e8be-b843-4625-88fa-96a3dbaf5bef",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 64.65,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-04-11",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "51ab30be-d88b-4674-9bae-44f99814bf59",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 63.98,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-07-10",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "fd6c4f8c-dd36-42f2-af1a-136d3f0e47b2",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 63.98,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-07-10",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "249b02f0-1661-4383-9112-ebe56f5ac7da",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 74.04,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-10-08",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "6758eca9-ebdb-42a1-8fc9-5fd80a5938d5",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 74.04,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-10-08",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "afce0f9d-b5e2-42d1-a5bf-a7d1ae03999c",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 72.06,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-01-08",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "083a19fe-8e8b-4457-a35f-368f9b527cec",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 72.06,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-01-08",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "cc0164bc-fed1-43f9-bad1-f790ae48dde2",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 80.31,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-03-31",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "d1960aba-1ae6-46aa-b111-885beef0d6b8",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 92.47,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-07-09",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "e61a74e2-f78e-4809-9ef6-164835896903",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 97.4,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-10-08",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "be9e3469-bb34-494e-bf58-b53bc8d171e7",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 94.26,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-01-07",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "89b02c0a-b213-46d1-8608-7ee5fe6ff426",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 111.27,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-04-08",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "c9684a0a-45d6-47ce-9900-dea334482133",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 111.31,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-07-13",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 150,
+          "valuationQuantity": 150,
+          "currentValue": 62298,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 150,
+          "purchased": 150,
+          "sold": 0,
+          "terminal": 150,
+          "valuation": 150
+        }
+      },
+      {
+        "holdingId": "105c38df-6b68-4d29-adc9-ea7aa8ea8009",
+        "name": "Apple INC",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 4,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 9,
+          "current": 5,
+          "candidate": 4,
+          "selected": 4
+        },
+        "selectedRows": [
+          {
+            "id": "0057ff2e-9018-4f78-9a22-04f306c848ae",
+            "action": "BUY",
+            "units": 100,
+            "price": 116.6,
+            "unitPriceProduct": 11660,
+            "amount": 11660,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2020-09-11",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "9351d862-6a24-4da7-8760-4278c7e98a81",
+            "action": "BUY",
+            "units": 100,
+            "price": 189.6,
+            "unitPriceProduct": 18960,
+            "amount": 18960,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-07-12",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "2a36e4cb-c8b0-4ea4-9133-da20ec14c7ef",
+            "action": "BUY",
+            "units": 100,
+            "price": 189.97,
+            "unitPriceProduct": 18997,
+            "amount": 18997,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-07-12",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "aca17627-52d0-412d-ab5a-c115ef529420",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 2692.116,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-08-12",
+            "valueDate": "2026-08-13",
+            "legKind": "CASH"
+          }
+        ],
+        "terminal": {
+          "quantity": 300,
+          "valuationQuantity": 150,
+          "currentValue": 47527.5,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 300,
+          "purchased": 300,
+          "sold": 0,
+          "terminal": 300,
+          "valuation": 150
+        }
+      },
+      {
+        "holdingId": "268433a4-0834-41a9-b998-8cd2e38320fe",
+        "name": "IREN Ltd.",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "f541d9dc-8344-4208-b420-22b11ff16c59",
+            "action": "BUY",
+            "units": 300,
+            "price": 59.46,
+            "unitPriceProduct": 17838,
+            "amount": 17838,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-05-26",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 300,
+          "valuationQuantity": 300,
+          "currentValue": 11134.5,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 300,
+          "purchased": 300,
+          "sold": 0,
+          "terminal": 300,
+          "valuation": 300
+        }
+      },
+      {
+        "holdingId": "4ea34ad7-e52c-4f32-9142-862f37718818",
+        "name": "ETF:Vanguard FTSE",
+        "investmentType": "ALTERNATIVE FUNDS",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "e9ad653c-f6b4-4544-8bea-d8067b3ad82b",
+            "action": "BUY",
+            "units": 50,
+            "price": 189,
+            "unitPriceProduct": 9450,
+            "amount": 9450,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-05-27",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 50,
+          "valuationQuantity": 50,
+          "currentValue": 9776,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 50,
+          "purchased": 50,
+          "sold": 0,
+          "terminal": 50,
+          "valuation": 50
+        }
+      },
+      {
+        "holdingId": "8aabc0f0-5c50-4beb-8f44-e18d06db47fe",
+        "name": "Advanced Micro Devices INC",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 4,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 4,
+          "current": 4,
+          "candidate": 4,
+          "selected": 4
+        },
+        "selectedRows": [
+          {
+            "id": "f70768a4-2e16-47c4-9ee8-37a98d587489",
+            "action": "BUY",
+            "units": 304,
+            "price": 151.23,
+            "unitPriceProduct": 45973.92,
+            "amount": 45973.92,
+            "signedCashAmount": null,
+            "currency": "INR",
+            "tradeDate": "2024-09-16",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "6a9d2c04-5768-4c04-95c8-b5e4b105fa66",
+            "action": "BUY",
+            "units": 383,
+            "price": 156.58,
+            "unitPriceProduct": 59970.14000000001,
+            "amount": 59970.14,
+            "signedCashAmount": null,
+            "currency": "INR",
+            "tradeDate": "2024-09-23",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "4c12395e-20e4-4c07-85e9-a8f9d27740a6",
+            "action": "SELL",
+            "units": 310,
+            "price": 156.58,
+            "unitPriceProduct": 48539.8,
+            "amount": 48539.8,
+            "signedCashAmount": null,
+            "currency": "INR",
+            "tradeDate": "2024-09-23",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "1d0b3b40-4cb9-4aa7-acb7-cb562404012e",
+            "action": "SELL",
+            "units": 60,
+            "price": 258.61,
+            "unitPriceProduct": 15516.6,
+            "amount": 15516.6,
+            "signedCashAmount": null,
+            "currency": "INR",
+            "tradeDate": "2025-11-05",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 317,
+          "valuationQuantity": 316.99999999999994,
+          "currentValue": 149218.24,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 317,
+          "purchased": 687,
+          "sold": 370,
+          "terminal": 317,
+          "valuation": 316.99999999999994
+        }
+      },
+      {
+        "holdingId": "2400f08e-cd05-467f-b2f9-4f262c1a2bac",
+        "name": "iFAST Corp Ltd.",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 2,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 5,
+          "current": 3,
+          "candidate": 3,
+          "selected": 2
+        },
+        "selectedRows": [
+          {
+            "id": "24bfc23d-b8ce-46e9-96f2-cec8b193692c",
+            "action": "BUY",
+            "units": 1100,
+            "price": 9.1,
+            "unitPriceProduct": 10010,
+            "amount": 10010,
+            "signedCashAmount": null,
+            "currency": "SGD",
+            "tradeDate": "2026-05-26",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "1fa2c2a8-1263-4610-8ce2-6e39ed57eb35",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 33,
+            "signedCashAmount": null,
+            "currency": "SGD",
+            "tradeDate": "2026-08-20",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 1100,
+          "valuationQuantity": 1100,
+          "currentValue": 9768,
+          "currency": "SGD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 1100,
+          "purchased": 1100,
+          "sold": 0,
+          "terminal": 1100,
+          "valuation": 1100
+        }
+      },
+      {
+        "holdingId": "c7500aac-6431-4f3f-b4b9-2157140c6d09",
+        "name": "CrowdStrike Holding INC",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 4,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 7,
+          "current": 5,
+          "candidate": 5,
+          "selected": 4
+        },
+        "selectedRows": [
+          {
+            "id": "a93ca832-072d-4552-bbdf-e40eb2901ea0",
+            "action": "SUBSCRIPTION",
+            "units": 205,
+            "price": 117.63,
+            "unitPriceProduct": 24114.149999999998,
+            "amount": 24114.15,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-02-22",
+            "valueDate": "2026-08-06",
+            "legKind": "SECURITY"
+          },
+          {
+            "id": "d686fd15-c099-45b6-907f-7e1a2e81c6d9",
+            "action": "SELL",
+            "units": 100,
+            "price": 547.23,
+            "unitPriceProduct": 54723,
+            "amount": 54723,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-11-10",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "c39d2cbd-489f-4c7e-8268-7c2af2b71fb1",
+            "action": "SPLIT",
+            "units": 315,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 0,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-07-02",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "eb2287dd-6843-4382-a5b5-7a56421c337a",
+            "action": "SELL",
+            "units": 410,
+            "price": 215,
+            "unitPriceProduct": 88150,
+            "amount": 88150,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-08-05",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 10,
+          "valuationQuantity": 10,
+          "currentValue": 2310,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 10,
+          "purchased": 520,
+          "sold": 510,
+          "terminal": 10,
+          "valuation": 10
+        }
+      },
+      {
+        "holdingId": "5d759dd4-4b5b-4cb9-bd1b-ad748bf7de77",
+        "name": "Azure Power Global Ltd.",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "85f08a32-59a2-429c-becb-8323ac9125f6",
+            "action": "BUY",
+            "units": 1000,
+            "price": 5.91,
+            "unitPriceProduct": 5910,
+            "amount": 5910,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2022-11-09",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 1000,
+          "valuationQuantity": 1000,
+          "currentValue": 1690,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 1000,
+          "purchased": 1000,
+          "sold": 0,
+          "terminal": 1000,
+          "valuation": 1000
+        }
+      },
+      {
+        "holdingId": "e15b2db4-8c93-494c-854d-acac992402ec",
+        "name": "Alphabet Inc Class-A",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 11,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 55,
+          "current": 11,
+          "candidate": 11,
+          "selected": 11
+        },
+        "selectedRows": [
+          {
+            "id": "a8e73f35-a3df-4974-b78e-d2f56db6f3dc",
+            "action": "BUY",
+            "units": 15,
+            "price": 2430.399,
+            "unitPriceProduct": 36455.985,
+            "amount": 36455.984,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2021-06-16",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "9d04fab6-db60-4881-addb-dd877f9b7bac",
+            "action": "SPLIT",
+            "units": 285,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 0,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2022-07-18",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "c590cdee-752d-4d2a-91e9-7043eed8844a",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 42,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-06-18",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "0c0748db-273f-4137-bd98-3d106b55b21a",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 42,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-09-13",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "85840404-5a5e-486f-9b33-61585fe9b812",
+            "action": "BUY",
+            "units": 310,
+            "price": 161.4,
+            "unitPriceProduct": 50034,
+            "amount": 50034,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-09-24",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "e27ba103-3ddc-4bba-b1c7-397ebe85e082",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 85.4,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-12-13",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "6365c904-ac33-475e-a843-46e058859951",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 85.4,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-03-17",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "18b0e80a-365d-4ec7-9e3b-674294c4d189",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 89.67,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-09-12",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "588076e8-4248-458e-94f2-255dd01d6db4",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 89.67,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-12-12",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "8af0446b-a1d5-4f83-8bb7-f179896aa40e",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 89.67,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-03-13",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "c93704cc-3251-46cc-88f1-3fefc24fe72e",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 93.94,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-06-12",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 610,
+          "valuationQuantity": 610,
+          "currentValue": 207003.5,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 610,
+          "purchased": 610,
+          "sold": 0,
+          "terminal": 610,
+          "valuation": 610
+        }
+      },
+      {
+        "holdingId": "31849900-760a-446d-a802-889306bdbbac",
+        "name": "Advanced Micro Devices INC",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "07b35546-75a0-487b-ab55-62debfffd982",
+            "action": "BUY",
+            "units": 317,
+            "price": 151,
+            "unitPriceProduct": 47867,
+            "amount": 47867,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-09-16",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 317,
+          "valuationQuantity": 316.99999999999994,
+          "currentValue": 149218.24,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 317,
+          "purchased": 317,
+          "sold": 0,
+          "terminal": 317,
+          "valuation": 316.99999999999994
+        }
+      },
+      {
+        "holdingId": "d3b8ad69-df1a-4aff-90af-e2e1e1310d4f",
+        "name": "ETF: Invesco QQQ Trust Series 1",
+        "investmentType": "ALTERNATIVE FUNDS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 90,
+          "valuationQuantity": 90,
+          "currentValue": 64508.4,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 90,
+          "valuation": 90
+        }
+      },
+      {
+        "holdingId": "85d8c7f2-d0ce-4565-a2cc-492fa15139c7",
+        "name": "NVIDIA Corp",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 6,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 24,
+          "current": 8,
+          "candidate": 8,
+          "selected": 6
+        },
+        "selectedRows": [
+          {
+            "id": "362ae69a-a350-4e0c-8aa0-4609ab989892",
+            "action": "BUY",
+            "units": 263,
+            "price": 115.39,
+            "unitPriceProduct": 30347.57,
+            "amount": 30347.57,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-09-23",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "63266548-8e99-4ff7-9fd1-1c9fa1d1f681",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 1.84,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-12-26",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "ffdba6e4-5004-4aea-a18e-189929cefca6",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 1.84,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-04-02",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "e972f2c4-ac80-4948-ae4e-4c12273c7fd9",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 1.84,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-12-24",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "13fa8e31-dab1-42f1-803a-f0ab23c941f9",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 1.84,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-03-31",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "3d7f73bc-ec0c-42f1-9814-602077fcb047",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 0.52,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-06-25",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 263,
+          "valuationQuantity": 263,
+          "currentValue": 58065.14,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 263,
+          "purchased": 263,
+          "sold": 0,
+          "terminal": 263,
+          "valuation": 263
+        }
+      },
+      {
+        "holdingId": "f4c9e50e-cf54-45f9-85db-81b45eb97868",
+        "name": "Applied Materials INC",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 8,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 8,
+          "current": 8,
+          "candidate": 8,
+          "selected": 8
+        },
+        "selectedRows": [
+          {
+            "id": "992ecb4f-0604-4e04-9ad3-9aae51ce45ca",
+            "action": "BUY",
+            "units": 128,
+            "price": 194.455,
+            "unitPriceProduct": 24890.24,
+            "amount": 24890.24,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-09-24",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "86a4e77c-8320-4817-b3c4-ff3f262df0da",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 35.84,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-12-11",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "44e09e6b-78e2-433c-af78-dea471f81ccc",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 35.84,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-03-12",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "32e77a77-27c1-4283-b2b5-1a42b881bf0f",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 41.22,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-06-11",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "4fcc0e49-c123-4cb6-866e-f166d8d660c9",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 41.22,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-09-10",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "081d9f94-34f9-4eae-85d5-b32c403a8891",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 41.22,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-12-10",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "2e78e046-7c2a-44f2-9037-7102d23c5281",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 41.22,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-03-11",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "a4e06226-2b95-41cf-84ca-6d809f5cbc4a",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 47.49,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-06-10",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 128,
+          "valuationQuantity": 128,
+          "currentValue": 58673.92,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 128,
+          "purchased": 128,
+          "sold": 0,
+          "terminal": 128,
+          "valuation": 128
+        }
+      },
+      {
+        "holdingId": "f40f428f-42f5-4470-ae48-f8c13094e004",
+        "name": "ETF: Vanguard FTSE All-World UCITS ETF",
+        "investmentType": "ALTERNATIVE FUNDS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 275,
+          "valuationQuantity": 275,
+          "currentValue": 53768,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 275,
+          "valuation": 275
+        }
+      },
+      {
+        "holdingId": "72c2cc3f-77c0-4805-8f40-b2097c68263c",
+        "name": "Amazon INC",
+        "investmentType": "ORDINARY SHARES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 2,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 2,
+          "current": 2,
+          "candidate": 2,
+          "selected": 2
+        },
+        "selectedRows": [
+          {
+            "id": "743b60ce-ae3c-4eb6-9781-8e1d41fd4a38",
+            "action": "BUY",
+            "units": 130,
+            "price": 190.4,
+            "unitPriceProduct": 24752,
+            "amount": 24752,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-09-24",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "1457c9ec-20d3-43b6-a581-c0d64cfec9f6",
+            "action": "BUY",
+            "units": 77,
+            "price": 264.94,
+            "unitPriceProduct": 20400.38,
+            "amount": 20400.38,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-05-18",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 207,
+          "valuationQuantity": 207,
+          "currentValue": 53772.39,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 207,
+          "purchased": 207,
+          "sold": 0,
+          "terminal": 207,
+          "valuation": 207
+        }
+      },
+      {
+        "holdingId": "f7e5e362-12c1-4281-9481-18b54f78d501",
+        "name": "Apple INC",
+        "investmentType": "ORDINARY SHARES",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "invalid_unit_quantity",
+        "reviewFlags": [],
+        "selectedRowTotal": 26,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 30,
+          "current": 26,
+          "candidate": 26,
+          "selected": 26
+        },
+        "selectedRows": [
+          {
+            "id": "d7b05837-1e72-456a-85c0-ea64a085e7a6",
+            "action": "SELL",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 3685363.5,
+            "signedCashAmount": 38809.64,
+            "currency": "USD",
+            "tradeDate": "2026-08-26",
+            "valueDate": "2026-08-26",
+            "legKind": "CASH"
+          },
+          {
+            "id": "02bcf3e7-61c6-4cb3-880a-7a0ea39680f9",
+            "action": "BUY",
+            "units": 250,
+            "price": 130.445,
+            "unitPriceProduct": 32611.25,
+            "amount": 32611.25,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2021-06-16",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "9564a784-6a19-4838-8a95-19b5b309a7da",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 45.5,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-05-14",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "1dc2a1f8-57b4-4a14-9e14-fcce409baeb2",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 38.5,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2021-08-12",
+            "valueDate": "2026-08-13",
+            "legKind": "CASH"
+          },
+          {
+            "id": "49aa5335-51b1-40a8-9b5e-b02594ec5b1e",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 38.5,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2021-11-10",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "d27e4f83-aea5-4f6d-bbbb-9480a7fa025e",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 38.5,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2022-02-09",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "b048c03e-a1bb-41b3-b592-d367b24c92fc",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 40.25,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2022-05-11",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "aaa4ea4e-fd48-41e1-a559-d952b3e83ce0",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 40.25,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2022-08-10",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "b14c14ac-7451-4d79-bcef-77265b8c2b01",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 40.25,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2022-11-09",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "03046be6-aeab-44b0-9dbe-15e90063e0da",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 40.25,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-02-15",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "b17bc614-e148-4eda-af63-a26df550b0fb",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 42,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-05-17",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "e8a7aeef-22e1-463e-81d9-5629e1f5b605",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 42,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-05-17",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "a9ce424b-8577-4103-b8c1-c235b13bc7bb",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 42,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-08-31",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "be208e2a-8e14-4204-8cbd-6306110947a9",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 42,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-11-15",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "b1c24f95-1a7f-4572-8152-a20a60fae33e",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 42,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-02-14",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "c2429e82-5ee7-4ed5-ae13-07fecc29f325",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 43.75,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-05-15",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "2fcd0f00-d1e6-43af-87b8-afe708f5e650",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 43.75,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-08-14",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "032ae480-4a2e-48ff-a49d-1d4a417a5552",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 43.75,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-11-13",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "75313b17-5ac8-436b-86b1-0778577bd830",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 43.75,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-02-12",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "36b9d1ce-13a4-4993-ac34-d0b8c5fa7287",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 45.5,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-05-14",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "dc8771d2-44b9-4abc-9605-1c3d0096083c",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 45.5,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-08-13",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "7348eb6a-8ca4-4f26-977a-e8799db58399",
+            "action": "SELL",
+            "units": 125,
+            "price": 310.95,
+            "unitPriceProduct": 38868.75,
+            "amount": 38868.75,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-08-25",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "ed4dc60b-b03b-4028-a1af-af95cd7b5a1d",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 45.5,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-11-12",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "a552427e-b012-4a74-8313-8e38ce8ceea2",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 45.5,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-02-11",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "7212ddc2-6caf-473d-849a-3da96b6142b7",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 47.25,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-05-13",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "028ba28a-fcea-4760-8100-d6714f592bdf",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 47.25,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-08-13",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 125,
+          "valuationQuantity": 124.99999999999999,
+          "currentValue": 39606.25,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 125,
+          "valuation": 124.99999999999999
+        }
+      },
+      {
+        "holdingId": "1f920b01-0948-4a0c-b4af-49ef2311139f",
+        "name": "Meta Platforms INC",
+        "investmentType": "ORDINARY SHARES",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 60,
+          "valuationQuantity": 60,
+          "currentValue": 34340.4,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 60,
+          "valuation": 60
+        }
+      },
+      {
+        "holdingId": "504b8365-67fb-4e6d-8e24-251ba2e1de93",
+        "name": "ETF: Invesco Nasdaq 100 ETF",
+        "investmentType": "ALTERNATIVE FUNDS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 100,
+          "valuationQuantity": 100,
+          "currentValue": 29518,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 100,
+          "valuation": 100
+        }
+      },
+      {
+        "holdingId": "b18b93e5-792c-42d1-ab2d-4c2b1947e4e2",
+        "name": "IREN Ltd",
+        "investmentType": "ORDINARY SHARES",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 150,
+          "valuationQuantity": 150,
+          "currentValue": 5567.25,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 150,
+          "valuation": 150
+        }
+      },
+      {
+        "holdingId": "3afc3865-e8ff-44cb-97d6-ff4e29562e9a",
+        "name": "Export Import Bank Of Inda 55%",
+        "investmentType": "BONDS & DEBENTURES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 9,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 8,
+          "current": 8,
+          "candidate": 9,
+          "selected": 9
+        },
+        "selectedRows": [
+          {
+            "id": "96f797c6-b9eb-42cf-81dd-e0a6e29272e5",
+            "action": "SELL",
+            "units": 200,
+            "price": 99.54,
+            "unitPriceProduct": 19908,
+            "amount": 19908,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-08-04",
+            "valueDate": "2026-08-04",
+            "legKind": null
+          },
+          {
+            "id": "cfd57c66-01a0-42fe-b022-e02c664030ff",
+            "action": "BUY",
+            "units": 200,
+            "price": 102.133,
+            "unitPriceProduct": 20426.6,
+            "amount": 20426.6,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-03-22",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "fb6590ba-9154-4d48-a966-029335815939",
+            "action": "INTEREST",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 5500,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2023-07-19",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "c4adf2d3-1757-4f8f-b9fd-f6b609587734",
+            "action": "INTEREST",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 5500,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-01-19",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "5b5b118c-9758-457d-b2f2-18bf3e10415b",
+            "action": "INTEREST",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 5500,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2024-07-19",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "ddde04ad-ada6-4d62-b6d2-7bcb308ef7cc",
+            "action": "INTEREST",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 5500,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-01-22",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "8e7345dc-cf71-42e6-88ed-9be9b6f2350e",
+            "action": "INTEREST",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 5500,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-07-22",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "cbf277a7-bc02-4975-9b15-f168e74ece22",
+            "action": "INTEREST",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 5500,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-01-21",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "02500e7d-b2c8-448b-b08e-75d68a74f6aa",
+            "action": "INTEREST",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 5500,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-07-21",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 200,
+          "valuationQuantity": 200,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 200,
+          "sold": 200,
+          "terminal": 200,
+          "valuation": 200
+        }
+      },
+      {
+        "holdingId": "83b8f98c-a125-400f-b81d-ce1ffa3abf5e",
+        "name": "K US EQUITIES FUND-II",
+        "investmentType": "MUTUAL FUNDS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 21124.96,
+          "valuationQuantity": 21124.96,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 21124.96,
+          "valuation": 21124.96
+        }
+      },
+      {
+        "holdingId": "2f58dd20-a01c-42eb-a5b6-a449e96153d2",
+        "name": "Floating Rate Note: Sumito Life Insurance",
+        "investmentType": "BONDS & DEBENTURES",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 2,
+          "current": 2,
+          "candidate": 2,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "e9c8e0ab-4932-4692-9c45-b6131076cf3e",
+            "action": "BUY",
+            "units": 200000,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 19633732,
+            "signedCashAmount": -206757.92,
+            "currency": "USD",
+            "tradeDate": "2026-08-06",
+            "valueDate": "2026-08-07",
+            "legKind": "SECURITY"
+          }
+        ],
+        "terminal": {
+          "quantity": 200000,
+          "valuationQuantity": 200000,
+          "currentValue": 195460,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 200000,
+          "purchased": 200000,
+          "sold": 0,
+          "terminal": 200000,
+          "valuation": 200000
+        }
+      },
+      {
+        "holdingId": "a75c2624-03c4-4096-ac14-61ee5dabc731",
+        "name": "Jupiter Gold & Silver Fund",
+        "investmentType": "ALTERNATIVE FUNDS",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "891f3da8-0a3c-4134-80ce-3e7cd3b08842",
+            "action": "SUBSCRIPTION",
+            "units": 1277.06,
+            "price": 38.8314,
+            "unitPriceProduct": 49590.027684,
+            "amount": 49590.027,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-10-06",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 1277.06,
+          "valuationQuantity": 1277.0600713175459,
+          "currentValue": 69836.03,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 1277.06,
+          "purchased": 1277.06,
+          "sold": 0,
+          "terminal": 1277.06,
+          "valuation": 1277.0600713175459
+        }
+      },
+      {
+        "holdingId": "8c8f84b0-9125-4cb6-8a5e-98c21a6cc69f",
+        "name": "Pictet CH Precious Metals Fund",
+        "investmentType": "ALTERNATIVE FUNDS",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "9edb6fcc-e08d-478f-8a50-82fc3faef3f1",
+            "action": "SUBSCRIPTION",
+            "units": 62.68618,
+            "price": 474.65,
+            "unitPriceProduct": 29753.995337,
+            "amount": 29753.996,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-02-10",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 62.68618,
+          "valuationQuantity": 62.68617454663966,
+          "currentValue": 26928.1,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 62.68618,
+          "purchased": 62.68618,
+          "sold": 0,
+          "terminal": 62.68618,
+          "valuation": 62.68617454663966
+        }
+      },
+      {
+        "holdingId": "e5341b2d-6921-449c-ab65-77f656fa6616",
+        "name": "Ninety One GSF Global Gold Fund",
+        "investmentType": "MUTUAL FUNDS",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "79163d72-161f-4862-bdb1-e110f071a654",
+            "action": "BUY",
+            "units": 450.656,
+            "price": 55.02,
+            "unitPriceProduct": 24795.09312,
+            "amount": 24795.094,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2025-05-22",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 450.656,
+          "valuationQuantity": 450.65600717274356,
+          "currentValue": 30157.9,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 450.656,
+          "purchased": 450.656,
+          "sold": 0,
+          "terminal": 450.656,
+          "valuation": 450.65600717274356
+        }
+      },
+      {
+        "holdingId": "2a7764ef-b580-4ccf-b2e3-fcd0e1e080d9",
+        "name": "BGF World Technology Fund",
+        "investmentType": "MUTUAL FUNDS",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "22f22434-8031-4941-81e1-6bc3e178bde7",
+            "action": "BUY",
+            "units": 130.61,
+            "price": 151.87,
+            "unitPriceProduct": 19835.740700000002,
+            "amount": 19835.74,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-05-26",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 130.61,
+          "valuationQuantity": 130.60998215021283,
+          "currentValue": 19024.65,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 130.61,
+          "purchased": 130.61,
+          "sold": 0,
+          "terminal": 130.61,
+          "valuation": 130.60998215021283
+        }
+      },
+      {
+        "holdingId": "ab2c4c19-edb5-4463-beb8-f2425ef9f82e",
+        "name": "Amova Singapore Dividend Equity Fund",
+        "investmentType": "MUTUAL FUNDS",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 4,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 4,
+          "current": 4,
+          "candidate": 4,
+          "selected": 4
+        },
+        "selectedRows": [
+          {
+            "id": "3c6c23c4-ccea-4d3a-8676-b475187ee876",
+            "action": "BUY",
+            "units": 5262.38,
+            "price": 1.8847,
+            "unitPriceProduct": 9918.007586,
+            "amount": 9918.008,
+            "signedCashAmount": null,
+            "currency": "SGD",
+            "tradeDate": "2026-06-02",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "1334efa5-d98e-4835-9993-684a5e752286",
+            "action": "BUY",
+            "units": 5262.38,
+            "price": 1.8847,
+            "unitPriceProduct": 9918.007586,
+            "amount": 9918.008,
+            "signedCashAmount": null,
+            "currency": "SGD",
+            "tradeDate": "2026-06-02",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "424c5ba3-d3b1-4929-912f-7eba264cfa6e",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 81.04,
+            "signedCashAmount": null,
+            "currency": "SGD",
+            "tradeDate": "2026-07-15",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "e52fa479-3007-4eee-9dbc-1ec4b1ef18f3",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 84.2,
+            "signedCashAmount": null,
+            "currency": "SGD",
+            "tradeDate": "2026-08-20",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 10524.75,
+          "valuationQuantity": 10524.751688518078,
+          "currentValue": 21192.64,
+          "currency": "SGD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 10524.76,
+          "purchased": 10524.76,
+          "sold": 0,
+          "terminal": 10524.75,
+          "valuation": 10524.751688518078
+        }
+      },
+      {
+        "holdingId": "6632611a-91dc-4f07-a5a6-582f996ceca6",
+        "name": "S-618744-0-USD-1/USD/MCSA USD",
+        "investmentType": "CASH INVESTMENTS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 42711.8,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "2c4add02-5311-4992-9196-86995f5d1dbb",
+        "name": "S-618744-0-SGD-1/SGD/MCSA SGD",
+        "investmentType": "CASH INVESTMENTS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 200.06,
+          "currency": "SGD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "6ca3b338-d53a-431b-b08f-ed6320866d70",
+        "name": "S-392549-0-USD-1/USD/MCSA USD",
+        "investmentType": "CASH INVESTMENTS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 29373.75,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "015000d1-a980-47fe-9716-e8dd660cdb27",
+        "name": "S-392549-0-SGD-1/SGD/MCSA SGD",
+        "investmentType": "CASH INVESTMENTS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 4416.54,
+          "currency": "SGD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "ab473a92-dfb2-46ef-8b54-d12687cf2053",
+        "name": "S-392549-0-EUR-1/EUR/MCSA EUR",
+        "investmentType": "CASH INVESTMENTS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 347.39,
+          "currency": "EUR",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "607d3baf-01c3-4c7e-b64e-80f647e2432e",
+        "name": "S-392549-0-AUD-1/AUD/MCSA AUD",
+        "investmentType": "CASH INVESTMENTS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 43.49,
+          "currency": "AUD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "9ff0486c-6591-480d-804a-b57ec744acfe",
+        "name": "S-392549-0-CAD-1/CAD/MCSA CAD",
+        "investmentType": "CASH INVESTMENTS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 0.71,
+          "currency": "CAD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "ccc39c76-7684-40db-89a1-0331673e2f1f",
+        "name": "Polar Capital Artificial Intelligence Fund",
+        "investmentType": "MUTUAL FUNDS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 2818.95,
+          "valuationQuantity": 2818.95,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 2818.95,
+          "valuation": 2818.95
+        }
+      },
+      {
+        "holdingId": "9adb3bd1-23c3-4416-a307-04bd628e8aee",
+        "name": "Silverdale Fund VCC-October 2026",
+        "investmentType": "MUTUAL FUNDS",
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "5d0e205c-11e6-4104-8f89-45a9163053a2",
+        "name": "Polar Capital Artificial Intelligence ARINFRU ID(USD) Fund -",
+        "investmentType": "MUTUAL FUNDS",
+        "status": "included",
+        "stage": "complete",
+        "reason": null,
+        "reviewFlags": [],
+        "selectedRowTotal": 2,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 2,
+          "current": 2,
+          "candidate": 2,
+          "selected": 2
+        },
+        "selectedRows": [
+          {
+            "id": "dcfaebd8-26ba-4cb5-9319-a8e64bea2699",
+            "action": "BUY",
+            "units": 2349.123,
+            "price": 21.11,
+            "unitPriceProduct": 49589.98653,
+            "amount": 49589.99,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-06-04",
+            "valueDate": null,
+            "legKind": null
+          },
+          {
+            "id": "4c355149-ba86-4acc-b84c-504699155f65",
+            "action": "BUY",
+            "units": 469.824,
+            "price": 21.11,
+            "unitPriceProduct": 9917.98464,
+            "amount": 9917.984,
+            "signedCashAmount": null,
+            "currency": "USD",
+            "tradeDate": "2026-06-04",
+            "valueDate": null,
+            "legKind": null
+          }
+        ],
+        "terminal": {
+          "quantity": 2818.947,
+          "valuationQuantity": 2818.9470058293587,
+          "currentValue": 53193.53,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 2818.947,
+          "purchased": 2818.947,
+          "sold": 0,
+          "terminal": 2818.947,
+          "valuation": 2818.9470058293587
+        }
+      },
+      {
+        "holdingId": "01123627-d173-4be6-8fb1-edd7908215ba",
+        "name": "ELN(Other)-Undrly: META UQ, NFLX UQ, AMZN UQ, Issuer: HSBC BNK PLC, Mat.Dt: 02MAR2027",
+        "investmentType": "ELN",
+        "status": "excluded",
+        "stage": "eligibility",
+        "reason": "ELN lineages are explicitly excluded from aggregate XIRR.",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 100000,
+          "valuationQuantity": 100000,
+          "currentValue": 87020,
+          "currency": "USD",
+          "valuationDate": "2026-08-31",
+          "isActive": false
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 100000,
+          "valuation": 100000
+        }
+      },
+      {
+        "holdingId": "beb93782-14ed-4ad3-b5d7-7543bab062d5",
+        "name": "ELN(Other)-Undrly: Meta UQ, NFLX UQ, AMZN UQ. Issuer: HSBC BNK. Mat.Dt: 02MAR2027",
+        "investmentType": "ELN",
+        "status": "excluded",
+        "stage": "eligibility",
+        "reason": "ELN lineages are explicitly excluded from aggregate XIRR.",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 89050,
+          "currency": "USD",
+          "valuationDate": "2026-09-03",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "9a7fae44-2f19-41ae-a1d4-945b7e8946b6",
+        "name": "ELN(Other)-Underly: ASML UQ, NFLX UQ,  AMZN UQ, Issuer: HSBC BNK. Mat.Dt: 24FEB2028",
+        "investmentType": "ELN",
+        "status": "excluded",
+        "stage": "eligibility",
+        "reason": "ELN lineages are explicitly excluded from aggregate XIRR.",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 128349,
+          "currency": "USD",
+          "valuationDate": "2026-09-03",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "9aa38090-f266-4e2c-ae44-9133a340f8a3",
+        "name": "Cash",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 43.49,
+          "currency": "AUD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "0e83774f-aadf-4392-978d-8ba7663a829a",
+        "name": "Cash",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 0.71,
+          "currency": "CAD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "3309e4be-3514-493c-b4be-5518309dd045",
+        "name": "Cash",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 347.39,
+          "currency": "EUR",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "e15b6600-c1f4-4ad7-ab61-eb5cfa6eafb9",
+        "name": "Cash",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 4299.15,
+          "currency": "SGD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "11354781-1e59-4a21-9f27-c0599a429926",
+        "name": "Cash",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 10446.18,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "81b7b289-e417-452d-88d0-f644dc236073",
+        "name": "iFAST Corp Ltd",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1100,
+          "valuationQuantity": 1100,
+          "currentValue": 9999,
+          "currency": "SGD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1100,
+          "valuation": 1100
+        }
+      },
+      {
+        "holdingId": "cf8066f7-6fc2-4d5f-b69e-24c43949af4b",
+        "name": "Equity Linked Note (Fixed Coupon)",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 100000,
+          "valuationQuantity": 1000,
+          "currentValue": 98630,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 100000,
+          "valuation": 1000
+        }
+      },
+      {
+        "holdingId": "596697d9-186e-4cf3-8296-5505ac4dd745",
+        "name": "Equity Linked Note (Other) - AVGO/NFLX/TSM",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 100000,
+          "valuationQuantity": 1000.0000000000001,
+          "currentValue": 96960,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 100000,
+          "valuation": 1000.0000000000001
+        }
+      },
+      {
+        "holdingId": "d8b766a5-a938-4842-9b52-699709d1cc8d",
+        "name": "Equity Linked Note (Other) - META/NFLX/AMZN",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 100000,
+          "valuationQuantity": 1000,
+          "currentValue": 77980,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 100000,
+          "valuation": 1000
+        }
+      },
+      {
+        "holdingId": "41b561c7-d91f-49e3-846c-2dc9fd3e4afb",
+        "name": "Invesco QQQ Trust Series 1",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "purchase_cash_flow_missing",
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "9fbdafcc-9fa0-427c-8803-0532f70e8567",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 7029.8887,
+            "signedCashAmount": 74.03,
+            "currency": "USD",
+            "tradeDate": "2026-07-09",
+            "valueDate": "2026-07-10",
+            "legKind": "CASH"
+          }
+        ],
+        "terminal": {
+          "quantity": 130,
+          "valuationQuantity": 130,
+          "currentValue": 89438.7,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 130,
+          "valuation": 130
+        }
+      },
+      {
+        "holdingId": "98d15d17-7184-4445-9d0a-b81c83f56778",
+        "name": "Vanguard FTSE All-World UCITS ETF",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 50,
+          "valuationQuantity": 50,
+          "currentValue": 9371,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 50,
+          "valuation": 50
+        }
+      },
+      {
+        "holdingId": "dbde1cb7-2e18-40d3-9f94-e6489b7c70d5",
+        "name": "Advanced Micro Devices Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 317,
+          "valuationQuantity": 317,
+          "currentValue": 150939.55,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 317,
+          "valuation": 317
+        }
+      },
+      {
+        "holdingId": "fbeae18d-268a-4cf7-b18c-abbb366fa4dc",
+        "name": "Apple Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 300,
+          "valuationQuantity": 300,
+          "currentValue": 92673,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 300,
+          "valuation": 300
+        }
+      },
+      {
+        "holdingId": "28a7d7ae-c025-4cf6-be13-26c8eb1cda62",
+        "name": "Azure Power Global Ltd",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1000,
+          "valuationQuantity": 1000,
+          "currentValue": 1690,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1000,
+          "valuation": 1000
+        }
+      },
+      {
+        "holdingId": "e3374990-d741-4bee-8e49-3cfd4e4ef3f5",
+        "name": "Crowdstrike Holdings Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "5048f34d-d3ae-42b4-9ffe-49072697f7c4",
+            "action": "SPLIT",
+            "units": 315,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 0,
+            "signedCashAmount": 0,
+            "currency": "USD",
+            "tradeDate": "2026-07-02",
+            "valueDate": "2026-07-02",
+            "legKind": "SECURITY"
+          }
+        ],
+        "terminal": {
+          "quantity": 420,
+          "valuationQuantity": 419.99999999999994,
+          "currentValue": 80161.2,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 420,
+          "valuation": 419.99999999999994
+        }
+      },
+      {
+        "holdingId": "b7325e92-6ae2-4694-ac60-53e3445946d4",
+        "name": "IREN Ltd",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 300,
+          "valuationQuantity": 300,
+          "currentValue": 11040,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 300,
+          "valuation": 300
+        }
+      },
+      {
+        "holdingId": "bc26f2e1-c429-4a0d-a42b-06ea092b371a",
+        "name": "Meta Platforms Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 331,
+          "valuationQuantity": 331,
+          "currentValue": 184271.01,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 331,
+          "valuation": 331
+        }
+      },
+      {
+        "holdingId": "2b328734-53f2-45a6-8de9-0b0c8a62cd70",
+        "name": "Participation Certificate - ASML Holding NV",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 60,
+          "valuationQuantity": 60,
+          "currentValue": 97740,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 60,
+          "valuation": 60
+        }
+      },
+      {
+        "holdingId": "56b3c2f2-db3f-47cd-9936-04692664b28c",
+        "name": "Participation Certificate - Taiwan Semiconductor Manufacturing Co Ltd",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "purchase_cash_flow_missing",
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "72d07996-0b3d-4bfa-a4a8-7fa9db662034",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 10569.998,
+            "signedCashAmount": 111.31,
+            "currency": "USD",
+            "tradeDate": "2026-07-13",
+            "valueDate": "2026-07-09",
+            "legKind": "CASH"
+          }
+        ],
+        "terminal": {
+          "quantity": 150,
+          "valuationQuantity": 150,
+          "currentValue": 60637.5,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 150,
+          "valuation": 150
+        }
+      },
+      {
+        "holdingId": "94608237-619d-4981-88a6-30f0585ff22e",
+        "name": "Export-Import Bank of India 5.5% 18-Jan-2033",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "purchase_cash_flow_missing",
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "10cb058b-a369-4890-9364-9385e6b8eb31",
+            "action": "INTEREST",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 522280,
+            "signedCashAmount": 5500,
+            "currency": "USD",
+            "tradeDate": "2026-07-21",
+            "valueDate": "2026-07-21",
+            "legKind": "CASH"
+          }
+        ],
+        "terminal": {
+          "quantity": 200000,
+          "valuationQuantity": 2000,
+          "currentValue": 201514,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 200000,
+          "valuation": 2000
+        }
+      },
+      {
+        "holdingId": "8ed92216-a699-436f-adc5-a00399550dc2",
+        "name": "Amova Singapore Dividend Equity Fund - SGD - Mdis - Cash",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "purchase_cash_flow_missing",
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "2c1ee0b6-65c8-4563-8993-3c782f1258ea",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 6057.092,
+            "signedCashAmount": 81.04,
+            "currency": "SGD",
+            "tradeDate": "2026-07-15",
+            "valueDate": "2026-07-15",
+            "legKind": "CASH"
+          }
+        ],
+        "terminal": {
+          "quantity": 10524.75,
+          "valuationQuantity": 10524.747834946511,
+          "currentValue": 20660.08,
+          "currency": "SGD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 10524.75,
+          "valuation": 10524.747834946511
+        }
+      },
+      {
+        "holdingId": "3898d737-ce62-46d8-821f-3cfc22cd5aec",
+        "name": "BGF World Technology Fund - A2 - USD - Acc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 130.61,
+          "valuationQuantity": 130.61000650712168,
+          "currentValue": 18064.67,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 130.61,
+          "valuation": 130.61000650712168
+        }
+      },
+      {
+        "holdingId": "2796198e-8222-4abd-aaca-b5896a59a572",
+        "name": "Ninety One GSF Global Gold Fund - A - USD - Acc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 450.656,
+          "valuationQuantity": 450.65606595995285,
+          "currentValue": 22956.42,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 450.656,
+          "valuation": 450.65606595995285
+        }
+      },
+      {
+        "holdingId": "742e55c7-20fd-419f-8ec5-0906c53851e3",
+        "name": "Jupiter Gold & Silver Fund - L - USD - Acc Precious Metal",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1277.06,
+          "valuationQuantity": 1277.0599772742078,
+          "currentValue": 52935.03,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1277.06,
+          "valuation": 1277.0599772742078
+        }
+      },
+      {
+        "holdingId": "36a83bf5-95ae-4f5e-9204-2714d861df73",
+        "name": "Pictet CH Precious Metals Fund - Physical Gold - P - USD - Cash Precious Metal",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 62.68618,
+          "valuationQuantity": 62.686181434599156,
+          "currentValue": 23770.6,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 62.68618,
+          "valuation": 62.686181434599156
+        }
+      },
+      {
+        "holdingId": "955892c5-9279-4d4c-b52c-7677896b8122",
+        "name": "Cash",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 200.05,
+          "currency": "SGD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "92f1130d-924b-4e42-b16a-2be2d7db3262",
+        "name": "Cash",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": 3854.65,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "47c9c43e-1fc1-4da9-83c2-5ec299c44686",
+        "name": "Invesco Nasdaq 100 ETF",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 100,
+          "valuationQuantity": 99.99999999999999,
+          "currentValue": 28329,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 100,
+          "valuation": 99.99999999999999
+        }
+      },
+      {
+        "holdingId": "d97594ac-4380-460d-aa8d-e9a4df943c5f",
+        "name": "Invesco QQQ Trust Series 1",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "purchase_cash_flow_missing",
+        "reviewFlags": [],
+        "selectedRowTotal": 1,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 1,
+          "current": 1,
+          "candidate": 1,
+          "selected": 1
+        },
+        "selectedRows": [
+          {
+            "id": "85d725b0-da82-49c5-80cc-ab4f8e2f3f8a",
+            "action": "DIVIDEND",
+            "units": 0,
+            "price": null,
+            "unitPriceProduct": null,
+            "amount": 4866.7,
+            "signedCashAmount": 51.25,
+            "currency": "USD",
+            "tradeDate": "2026-07-09",
+            "valueDate": "2026-07-10",
+            "legKind": "CASH"
+          }
+        ],
+        "terminal": {
+          "quantity": 90,
+          "valuationQuantity": 90,
+          "currentValue": 61919.1,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 90,
+          "valuation": 90
+        }
+      },
+      {
+        "holdingId": "fb88cbb9-e2ca-4c12-a879-882a1e83d61d",
+        "name": "Vanguard FTSE All-World UCITS ETF",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 275,
+          "valuationQuantity": 275,
+          "currentValue": 51540.5,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 275,
+          "valuation": 275
+        }
+      },
+      {
+        "holdingId": "ab0579dc-4e3c-4076-b79d-2fece75eccc7",
+        "name": "Advanced Micro Devices Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 317,
+          "valuationQuantity": 317,
+          "currentValue": 150939.55,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 317,
+          "valuation": 317
+        }
+      },
+      {
+        "holdingId": "ad168a21-f846-447f-93b0-0d1c000242ee",
+        "name": "Alphabet, Inc.- Class A",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 610,
+          "valuationQuantity": 610,
+          "currentValue": 217239.3,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 610,
+          "valuation": 610
+        }
+      },
+      {
+        "holdingId": "315a9852-b08a-4fc6-b6f5-6db3a6eccba8",
+        "name": "Amazon.com Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 207,
+          "valuationQuantity": 207,
+          "currentValue": 56217.06,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 207,
+          "valuation": 207
+        }
+      },
+      {
+        "holdingId": "dbb19e83-2ba0-47fe-a4e4-69a38de5e7da",
+        "name": "Apple Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 250,
+          "valuationQuantity": 249.99999999999997,
+          "currentValue": 77227.5,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 250,
+          "valuation": 249.99999999999997
+        }
+      },
+      {
+        "holdingId": "16932038-020f-4946-9315-bd1440a53590",
+        "name": "Applied Materials Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 128,
+          "valuationQuantity": 128,
+          "currentValue": 64981.76,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 128,
+          "valuation": 128
+        }
+      },
+      {
+        "holdingId": "d4f54f0d-3a2f-492f-a23c-b946675ac97b",
+        "name": "IREN Ltd",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 150,
+          "valuationQuantity": 150,
+          "currentValue": 5520,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 150,
+          "valuation": 150
+        }
+      },
+      {
+        "holdingId": "75ede524-34ab-427d-8193-868b3aefd9b3",
+        "name": "Meta Platforms Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 60,
+          "valuationQuantity": 59.99999999999999,
+          "currentValue": 33402.6,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 60,
+          "valuation": 59.99999999999999
+        }
+      },
+      {
+        "holdingId": "3a85daec-95b0-4325-aa35-4f3602e43586",
+        "name": "NVIDIA Corp",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 263,
+          "valuationQuantity": 263,
+          "currentValue": 52797.25,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 263,
+          "valuation": 263
+        }
+      },
+      {
+        "holdingId": "c387114b-70ff-4e15-b8be-96ace8a64ade",
+        "name": "Polar Capital Artificial Intelligence Fund - RX - USD - Acc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 2818.947,
+          "valuationQuantity": 2818.9471635150167,
+          "currentValue": 50684.67,
+          "currency": "USD",
+          "valuationDate": "2026-07-31",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 2818.947,
+          "valuation": 2818.9471635150167
+        }
+      },
+      {
+        "holdingId": "f4e3b5ad-cad3-4744-aded-0b83491cdcb1",
+        "name": "DBS-Bank",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 198.6,
+          "valuationQuantity": 198.6,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 198.6,
+          "valuation": 198.6
+        }
+      },
+      {
+        "holdingId": "fee21860-cab6-4883-89b5-b0fc127742a4",
+        "name": "DBS-Bank",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 200.01,
+          "valuationQuantity": 200.01,
+          "currentValue": null,
+          "currency": "SGD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 200.01,
+          "valuation": 200.01
+        }
+      },
+      {
+        "holdingId": "690c0ab6-a492-4394-a932-2975133a64fd",
+        "name": "DBS Bank-EUR-Savings",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 361.32,
+          "valuationQuantity": 361.32,
+          "currentValue": null,
+          "currency": "EUR",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 361.32,
+          "valuation": 361.32
+        }
+      },
+      {
+        "holdingId": "efa1fd4a-5976-4785-aba1-ff2eb30b34b3",
+        "name": "DBS Bank-Singapore-Savings",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 2049.33,
+          "valuationQuantity": 2049.33,
+          "currentValue": null,
+          "currency": "AUD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 2049.33,
+          "valuation": 2049.33
+        }
+      },
+      {
+        "holdingId": "025cff92-9a20-4135-9360-835a26e4b177",
+        "name": "DBS Bank-Singapore-Bank",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1153.09,
+          "valuationQuantity": 1153.09,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1153.09,
+          "valuation": 1153.09
+        }
+      },
+      {
+        "holdingId": "3ff06061-a031-45a0-8ee5-1f681df24273",
+        "name": "DBS Bank-Singapore-Bank",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 3268.5,
+          "valuationQuantity": 3268.5,
+          "currentValue": null,
+          "currency": "SGD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 3268.5,
+          "valuation": 3268.5
+        }
+      },
+      {
+        "holdingId": "694cdfa9-f3e8-4280-aacf-fac76fd5e17c",
+        "name": "DBS Bank-Singapore-Savings",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 41.26,
+          "valuationQuantity": 41.26,
+          "currentValue": null,
+          "currency": "SGD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 41.26,
+          "valuation": 41.26
+        }
+      },
+      {
+        "holdingId": "541bdcc9-4831-4837-872b-787a82b41a08",
+        "name": "DBS Bank-Singapore-Investment",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 4217.92,
+          "valuationQuantity": 4217.92,
+          "currentValue": null,
+          "currency": "SGD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 4217.92,
+          "valuation": 4217.92
+        }
+      },
+      {
+        "holdingId": "786778ad-2366-4da4-9cac-fada138d5d23",
+        "name": "DBS Bank-Singapore-Bank",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 0.04,
+          "valuationQuantity": 0.04,
+          "currentValue": null,
+          "currency": "AUD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 0.04,
+          "valuation": 0.04
+        }
+      },
+      {
+        "holdingId": "199b437e-28c4-4558-8f82-014e9b227667",
+        "name": "DBS Bank-Singapore-Investment",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 347.39,
+          "valuationQuantity": 347.39,
+          "currentValue": null,
+          "currency": "EUR",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 347.39,
+          "valuation": 347.39
+        }
+      },
+      {
+        "holdingId": "8a9e4eca-596e-4942-a411-54afd69819b4",
+        "name": "DBS Bank-Singapore Investment-Bank",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 3756.03,
+          "valuationQuantity": 3756.03,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 3756.03,
+          "valuation": 3756.03
+        }
+      },
+      {
+        "holdingId": "e811199a-4f8e-4685-bf0b-bc177c3f3f84",
+        "name": "ELN(Fixed Coupon Note),Undrly:CRWD UQ, Googl UQ,MSFT UQ, .Maturity Date; 18-Feb-2027 .Coupon Rate: 10%",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "b230b943-42d1-49db-b291-7b935420d851",
+        "name": "Equity Linked Note (Others). Undrly : AVGO , UQ , NFLX UQ , TSM , UN Issuer date: DBS bank Ltd , Maturity date : 18-Feb-2027",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "246c8387-5812-4fa9-acf5-e885e20d35f4",
+        "name": "Equity Linked Note (Others). Undrly :META , UQ , NFLX UQ , AMZN UQ Issuer date: Clearstream Banking , luxembourg",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1,
+          "valuationQuantity": 1,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1,
+          "valuation": 1
+        }
+      },
+      {
+        "holdingId": "6e79377b-bfa5-4a41-bbe2-d6fdd1a7e397",
+        "name": "DBS Bank-Singapore-Investment",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 3927.28,
+          "valuationQuantity": 3927.28,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 3927.28,
+          "valuation": 3927.28
+        }
+      },
+      {
+        "holdingId": "6f7691c0-a940-4f0e-a0e3-382b624946e8",
+        "name": "DBS Bank-Singapore-Investment",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 0.71,
+          "valuationQuantity": 0.71,
+          "currentValue": null,
+          "currency": "CAD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 0.71,
+          "valuation": 0.71
+        }
+      },
+      {
+        "holdingId": "cccf1922-0240-4c5c-b2c9-540f6a29273d",
+        "name": "DBS Bank-Singapore-Investment",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 43.49,
+          "valuationQuantity": 43.49,
+          "currentValue": null,
+          "currency": "AUD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 43.49,
+          "valuation": 43.49
+        }
+      },
+      {
+        "holdingId": "7df6fd01-9329-4036-add3-9e1f28c95fe5",
+        "name": "ASML Holding N.V.",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 60,
+          "valuationQuantity": 60,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 60,
+          "valuation": 60
+        }
+      },
+      {
+        "holdingId": "0fc6c729-da79-42a8-a600-83d17f569e66",
+        "name": "Crowdstrike Holdings Inc-Ordinary Shares-Class A",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 105,
+          "valuationQuantity": 105,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 105,
+          "valuation": 105
+        }
+      },
+      {
+        "holdingId": "7e32568d-1099-4929-9c7f-7a25a17aab56",
+        "name": "Invesco QQQ Trust Series 1 ETF",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 90,
+          "valuationQuantity": 90,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 90,
+          "valuation": 90
+        }
+      },
+      {
+        "holdingId": "54e27b27-fdce-4490-b574-a5fa1cdd5518",
+        "name": "Amova Singapore Dividend Equity Fund",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 10524.75,
+          "valuationQuantity": 10524.75,
+          "currentValue": null,
+          "currency": "SGD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 10524.75,
+          "valuation": 10524.75
+        }
+      },
+      {
+        "holdingId": "5572608e-2e7e-4eff-90c2-ae96ab5bf8ed",
+        "name": "BGF World Technology Fund- A2",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 130.61,
+          "valuationQuantity": 130.61,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 130.61,
+          "valuation": 130.61
+        }
+      },
+      {
+        "holdingId": "a87864ae-ef79-4b02-b94e-405ce70697d4",
+        "name": "Jupiter Gold & Silver Fund L USD Acc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1277.06,
+          "valuationQuantity": 1277.06,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1277.06,
+          "valuation": 1277.06
+        }
+      },
+      {
+        "holdingId": "a99559f9-12f0-46cf-96b1-392543a70d5b",
+        "name": "Ninety One GSF Global Gold Fund",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 450.66,
+          "valuationQuantity": 450.66,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 450.66,
+          "valuation": 450.66
+        }
+      },
+      {
+        "holdingId": "2480a59e-14a3-4a9e-aeb4-20e0c99dbe4c",
+        "name": "Pictet CH Precious Metals Fund – Physical Gold",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 62.69,
+          "valuationQuantity": 62.69,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 62.69,
+          "valuation": 62.69
+        }
+      },
+      {
+        "holdingId": "997e96e7-764b-4fb9-a3dc-4072d0d59409",
+        "name": "Advanced Micro Devices Inc.",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 317,
+          "valuationQuantity": 317,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 317,
+          "valuation": 317
+        }
+      },
+      {
+        "holdingId": "6348490e-5967-4ede-b7fe-ddad91f249bf",
+        "name": "Advanced Micro Devices Inc.",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 317,
+          "valuationQuantity": 317,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 317,
+          "valuation": 317
+        }
+      },
+      {
+        "holdingId": "84fc8502-cb04-4908-84d6-5f96c23795ab",
+        "name": "Alphabet Inc Class A",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 610,
+          "valuationQuantity": 610,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 610,
+          "valuation": 610
+        }
+      },
+      {
+        "holdingId": "5ec2da73-ee62-47ce-8bd0-382a8a114388",
+        "name": "Amazon.com Inc.",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 207,
+          "valuationQuantity": 207,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 207,
+          "valuation": 207
+        }
+      },
+      {
+        "holdingId": "64b9e978-4ab5-45ae-baf1-0efeff93ab48",
+        "name": "Apple Inc.",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 250,
+          "valuationQuantity": 250,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 250,
+          "valuation": 250
+        }
+      },
+      {
+        "holdingId": "e434891a-68b4-4dea-b7fc-ba7611b12015",
+        "name": "Apple Inc.",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 300,
+          "valuationQuantity": 300,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 300,
+          "valuation": 300
+        }
+      },
+      {
+        "holdingId": "af3ddec1-d052-444d-96c2-de2e7d4502e7",
+        "name": "Applied Materials Inc.",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 128,
+          "valuationQuantity": 128,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 128,
+          "valuation": 128
+        }
+      },
+      {
+        "holdingId": "f1094f37-2f17-48bd-8695-4ecca01be710",
+        "name": "Azure Power Global Limited",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1000,
+          "valuationQuantity": 1000,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1000,
+          "valuation": 1000
+        }
+      },
+      {
+        "holdingId": "cacf72a6-9f11-4e51-8716-004eb5affcc3",
+        "name": "IFAST Corp Ltd",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 1100,
+          "valuationQuantity": 1100,
+          "currentValue": null,
+          "currency": "SGD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 1100,
+          "valuation": 1100
+        }
+      },
+      {
+        "holdingId": "59e19f90-8e86-41c8-aa93-4b0847dafd3b",
+        "name": "Invesco NASDAQ 100 ETF",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 100,
+          "valuationQuantity": 100,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 100,
+          "valuation": 100
+        }
+      },
+      {
+        "holdingId": "735096a7-2fd7-4e0e-833b-265e174784b6",
+        "name": "Invesco QQQ Trust Series 1 ETF",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 130,
+          "valuationQuantity": 130,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 130,
+          "valuation": 130
+        }
+      },
+      {
+        "holdingId": "863a6985-434b-49f8-bae9-4c72a360c388",
+        "name": "Iren Limited",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 150,
+          "valuationQuantity": 150,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 150,
+          "valuation": 150
+        }
+      },
+      {
+        "holdingId": "de70de60-07f4-422d-b6fb-1229e13d765c",
+        "name": "Iren Limited",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 300,
+          "valuationQuantity": 300,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 300,
+          "valuation": 300
+        }
+      },
+      {
+        "holdingId": "bf2209cb-c6c9-4b41-a09b-5a073e53df11",
+        "name": "Meta Platforms Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 60,
+          "valuationQuantity": 60,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 60,
+          "valuation": 60
+        }
+      },
+      {
+        "holdingId": "06fbe833-ac7e-4b8d-b7d1-cdc7cecd35c7",
+        "name": "Meta Platforms Inc",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 331,
+          "valuationQuantity": 331,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 331,
+          "valuation": 331
+        }
+      },
+      {
+        "holdingId": "948de2dd-8eaa-406d-8d6f-bd28fa64b69c",
+        "name": "NVIDIA Corporation",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 263,
+          "valuationQuantity": 263,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 263,
+          "valuation": 263
+        }
+      },
+      {
+        "holdingId": "a791f041-9080-4935-8152-f70de42dbf2a",
+        "name": "Selan Exploration Technology Ltd.",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 2500,
+          "valuationQuantity": 2500,
+          "currentValue": 1956500,
+          "currency": "INR",
+          "valuationDate": "14-Aug-2026",
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 2500,
+          "valuation": 2500
+        }
+      },
+      {
+        "holdingId": "1ddf2259-37de-47ff-9a17-a1f72c24a8e4",
+        "name": "Taiwan Semiconductor Manufacturing Company Ltd.",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 150,
+          "valuationQuantity": 150,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 150,
+          "valuation": 150
+        }
+      },
+      {
+        "holdingId": "3297f3ed-23e0-4e1e-9aa9-970808e5070e",
+        "name": "Vanguard FTSE All-World UCITS ETF",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 275,
+          "valuationQuantity": 275,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 275,
+          "valuation": 275
+        }
+      },
+      {
+        "holdingId": "9cc3c7f3-5eb1-4e5b-a62d-ccfc721a449e",
+        "name": "Vanguard FTSE All-World UCITS ETF",
+        "investmentType": null,
+        "status": "unavailable",
+        "stage": "ledger-selection",
+        "reason": "no_cash_flows",
+        "reviewFlags": [],
+        "selectedRowTotal": 0,
+        "selectedRowsTruncated": false,
+        "counts": {
+          "stored": 0,
+          "current": 0,
+          "candidate": 0,
+          "selected": 0
+        },
+        "selectedRows": [],
+        "terminal": {
+          "quantity": 50,
+          "valuationQuantity": 50,
+          "currentValue": null,
+          "currency": "USD",
+          "valuationDate": null,
+          "isActive": true
+        },
+        "quantityEvidence": {
+          "projected": 0,
+          "purchased": 0,
+          "sold": 0,
+          "terminal": 50,
+          "valuation": 50
+        }
+      }
+    ]
+  }
+}
