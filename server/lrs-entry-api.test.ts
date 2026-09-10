@@ -1171,3 +1171,107 @@ test("one LRS save is replay-safe and a zero-unit imported record can be deleted
   const [holdingAfter] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, id));
   assert.deepEqual(holdingAfter, holdingBefore);
 });
+
+test("reversed imported security sale does not leave its linked cash companion in LRS XIRR", async () => {
+  const holdingName = `${TAG}-reversed-linked-settlement`;
+  const created = await request("/api/lrs/entries", {
+    method: "POST",
+    body: {
+      ...entryBody("ORDINARY SHARES", ownerA, holdingName, 40_000),
+      purchaseDate: "2021-06-16",
+      valuationDate: "2027-08-25",
+      quantity: 125,
+      avgCost: 130.445,
+      marketPrice: 320,
+      purchaseValue: 32_611.25,
+    },
+  });
+  assert.equal(created.status, 201);
+  const holdingId = created.body.id as string;
+  const [holding] = await db.select().from(equityHoldings)
+    .where(eq(equityHoldings.id, holdingId));
+  const [snapshot] = await db.select().from(snapshots)
+    .where(eq(snapshots.id, holding.snapshotId));
+  const sourceFileHash = `${TAG}-synthetic-apple-source`;
+  const linkedEventId = `${TAG}-synthetic-sale-event`;
+  const common = {
+    tenantId: tenantA,
+    portfolioId: snapshot.portfolioId,
+    portfolioType: "FOREIGN_STOCKS",
+    entityId: ownerA,
+    name: holdingName,
+    currency: "USD",
+    appliedHoldingId: holdingId,
+    entryMode: "HISTORY_ONLY",
+    sourceReference: sourceFileHash,
+    sourceFileHash,
+  } as const;
+  const [buy, manualSale, importedSale] = await db.insert(tradeTransactions).values([
+    {
+      ...common, action: "BUY", quantity: 250, price: 130.445,
+      amount: 32_611.25, tradeDate: "2021-06-16",
+    },
+    {
+      ...common, action: "SELL", quantity: 125, price: 310.95,
+      amount: 38_868.75, tradeDate: "2025-08-25",
+    },
+    {
+      ...common, action: "SELL", quantity: 125, price: 310.95,
+      amount: 38_868.75, signedCashAmount: 38_809.64,
+      tradeDate: "2026-08-25", valueDate: "2026-08-26",
+      linkedEventId, legKind: "SECURITY", parserVersion: "dbs-synthetic-v1",
+    },
+  ]).returning();
+  const [reversal, cashCompanion] = await db.insert(tradeTransactions).values([
+    {
+      ...common, action: "BUY", quantity: 125, price: 310.95,
+      amount: -38_868.75, signedCashAmount: -38_809.64,
+      tradeDate: "2026-08-25", valueDate: "2026-08-26",
+      linkedEventId, legKind: "SECURITY", parserVersion: "dbs-synthetic-v1",
+      reversalOfTransactionId: importedSale.id,
+      reversalReason: "Synthetic explicit reversal",
+    },
+    {
+      ...common, action: "SELL", quantity: 0, price: null,
+      amount: 38_809.64, signedCashAmount: 38_809.64,
+      tradeDate: "2026-08-26", valueDate: "2026-08-26",
+      linkedEventId, legKind: "CASH", parserVersion: "dbs-synthetic-v1",
+    },
+  ]).returning();
+  const sourceIds = [buy.id, manualSale.id, importedSale.id, reversal.id, cashCompanion.id];
+  const sourceRowsBefore = await db.select().from(tradeTransactions)
+    .where(inArray(tradeTransactions.id, sourceIds));
+
+  const performance = await request(`/api/holdings/${holdingId}/performance`);
+  assert.equal(performance.status, 200);
+  assert.equal(performance.body.calculationStatus, "ok");
+  assert.equal(typeof performance.body.calculatedXirr, "number");
+  assert.equal(Number.isFinite(performance.body.calculatedXirr), true);
+  assert.equal(performance.body.diagnostic.storedVersionCount, 5);
+  assert.equal(performance.body.diagnostic.currentVersionCount, 2);
+  assert.equal(performance.body.diagnostic.cashFlowCount, 2);
+  assert.deepEqual(performance.body.diagnostic.cashFlows, [
+    { date: "2021-06-16", amount: -32_611.25 },
+    { date: "2025-08-25", amount: 38_868.75 },
+  ]);
+
+  const currentLrs = await request("/api/portfolios/lrs-holdings");
+  assert.equal(currentLrs.status, 200);
+  const currentHolding = currentLrs.body.find((row: any) => row.id === holdingId);
+  assert.ok(currentHolding);
+  assert.equal(currentHolding.quantity, 125);
+  const history = await request(`/api/lrs/entries/${holdingId}/history`);
+  assert.equal(history.status, 200);
+  const effectiveManualSale = history.body.transactions
+    .find((row: any) => row.id === manualSale.id);
+  assert.ok(effectiveManualSale);
+  assert.equal(effectiveManualSale.tradeDate, "2025-08-25");
+
+  const sourceRowsAfter = await db.select().from(tradeTransactions)
+    .where(inArray(tradeTransactions.id, sourceIds));
+  assert.deepEqual(
+    new Map(sourceRowsAfter.map((row) => [row.id, row])),
+    new Map(sourceRowsBefore.map((row) => [row.id, row])),
+    "all original ledger and reversal evidence remains persisted unchanged",
+  );
+});

@@ -86,3 +86,9 @@ One save intent must produce one cash-flow record, even when clicked repeatedly 
 Deletion markers must retain legacy evidence without being validated as new, active trades.
 
 **Why:** an imported zero-unit row was visible but could not be removed because active-trade quantity validation also rejected its deletion marker. Never invent a positive quantity just to satisfy that validation.
+
+An explicit security-trade reversal retires its exact-linked settlement evidence only when no current security leg survives for that event. Apply this during current-version selection, before reversal evidence is discarded.
+
+**Why:** a reversed trade can leave a zero-unit cash companion that blocks XIRR or duplicates proceeds. A separately entered sale may have a deliberately corrected date; matching by amount or proximity would override that decision.
+
+**How to apply:** require the same tenant, owner, holding, portfolio, source, currency, and linked event. Keep source records untouched, preserve settlement evidence for surviving security legs, and leave unmatched cash unresolved rather than silently dropping it.

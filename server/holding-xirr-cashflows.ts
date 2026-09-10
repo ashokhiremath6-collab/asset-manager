@@ -12,6 +12,7 @@ type HoldingIdentity = {
 
 type LedgerTrade = {
   id?: string;
+  tenantId?: string | null;
   appliedHoldingId?: string | null;
   portfolioId?: string | null;
   entityId?: string | null;
@@ -189,6 +190,8 @@ type HoldingLedgerDiagnosticSink = (diagnostic: HoldingLedgerDiagnostic) => void
 export function selectCurrentLedgerVersions<T extends Pick<
   LedgerTrade,
   "id" | "reversalOfTransactionId" | "correctionOfTransactionId"
+  | "tenantId" | "portfolioId" | "appliedHoldingId" | "entityId" | "currency"
+  | "sourceFileHash" | "linkedEventId" | "legKind" | "quantity" | "action"
 >>(transactions: T[]): T[] {
   const supersededIds = new Set(
     transactions.flatMap((trade) => [
@@ -196,9 +199,37 @@ export function selectCurrentLedgerVersions<T extends Pick<
       trade.correctionOfTransactionId,
     ]).filter((id): id is string => !!id),
   );
-  return transactions.filter((trade) =>
+  const active = transactions.filter((trade) =>
     !trade.reversalOfTransactionId
     && (!trade.id || !supersededIds.has(trade.id)));
+
+  // An explicitly reversed security event also retires its settlement
+  // evidence when there is no surviving security leg for that exact event.
+  // Do this before callers discard reversal rows, not by guessing from a
+  // replacement trade's amount/date (which the user may have corrected).
+  const eventKey = (trade: T): string | null =>
+    trade.linkedEventId && trade.appliedHoldingId && trade.portfolioId
+      ? JSON.stringify([
+          trade.tenantId || null, trade.portfolioId, trade.appliedHoldingId,
+          trade.entityId || null, trade.linkedEventId,
+          (trade.currency || "").toUpperCase(), trade.sourceFileHash || null,
+        ])
+      : null;
+  const reversedIds = new Set(transactions
+    .map(trade => trade.reversalOfTransactionId).filter(Boolean));
+  const retiredEvents = new Set(transactions
+    .filter(trade => trade.id && reversedIds.has(trade.id) && trade.legKind === "SECURITY")
+    .map(eventKey).filter((key): key is string => key != null));
+  const survivingEvents = new Set(active
+    .filter(trade => trade.legKind === "SECURITY")
+    .map(eventKey).filter((key): key is string => key != null));
+  return active.filter(trade => {
+    const key = eventKey(trade);
+    const settlement = trade.legKind === "CASH"
+      && Number(trade.quantity) === 0
+      && ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION"].includes(trade.action || "");
+    return !settlement || !key || !retiredEvents.has(key) || survivingEvents.has(key);
+  });
 }
 
 function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {

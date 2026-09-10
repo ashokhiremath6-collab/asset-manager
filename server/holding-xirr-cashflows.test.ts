@@ -1,12 +1,105 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildHoldingLedgerCashFlows, projectHoldingLedger } from "./holding-xirr-cashflows";
+import { buildHoldingLedgerCashFlows, projectHoldingLedger, selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { mergeLrsRecordRevisionsIntoLedger } from "./lrs-record-history";
 
 const holding = {
   id: "holding-1", companyName: "Acme Inc", entityId: "owner-1",
   quantity: 3, currency: "USD",
 };
+
+function reversedSettlementFixture() {
+  const common = {
+    tenantId: "tenant-1", appliedHoldingId: holding.id, portfolioId: "portfolio-1",
+    entityId: holding.entityId, currency: "USD", sourceFileHash: "statement-1",
+  };
+  const security = {
+    ...common, id: "old-sale", action: "SELL", quantity: 125, price: 310.95,
+    amount: 38868.75, tradeDate: "2026-08-25", valueDate: "2026-08-26",
+    linkedEventId: "sale-event", legKind: "SECURITY",
+  };
+  const reversal = {
+    ...security, id: "reversal", action: "BUY", amount: -security.amount,
+    reversalOfTransactionId: security.id,
+  };
+  const cash = {
+    ...common, id: "settlement", action: "SELL", quantity: 0, price: null,
+    amount: 3685363.5, signedCashAmount: 38809.64, tradeDate: "2026-08-26",
+    valueDate: "2026-08-26", linkedEventId: "sale-event", legKind: "CASH",
+  };
+  const buy = {
+    ...common, id: "purchase", action: "BUY", quantity: 250, price: 130.445,
+    amount: 32611.25, tradeDate: "2021-06-16",
+  };
+  const sale = {
+    ...common, id: "current-sale", action: "SELL", quantity: 125, price: 310.95,
+    amount: 38868.75, tradeDate: "2025-08-25",
+  };
+  return { security, reversal, cash, buy, sale };
+}
+
+test("an explicitly reversed security retires only its linked settlement, without changing the recorded sale", () => {
+  const { security, reversal, cash, buy, sale } = reversedSettlementFixture();
+  const rows = [cash, buy, sale, security, reversal];
+  const before = JSON.stringify(rows);
+  const current = selectCurrentLedgerVersions(rows);
+  assert.deepEqual(current.map(row => row.id), ["purchase", "current-sale"]);
+  assert.deepEqual(selectCurrentLedgerVersions(current), current);
+  for (const transactions of [rows, current]) {
+    const result = projectHoldingLedger({
+      holding: { ...holding, quantity: 125 }, portfolioId: "portfolio-1",
+      transactions, allowIdentityMatch: false,
+    });
+    assert.ok(result);
+    assert.equal(result.netQuantity, 125);
+    assert.deepEqual(result.cashFlows.map(flow => [
+      flow.date.toISOString().slice(0, 10), flow.amount,
+    ]), [["2021-06-16", -32611.25], ["2025-08-25", 38868.75]]);
+  }
+  assert.equal(JSON.stringify(rows), before, "source evidence must remain untouched");
+});
+
+test("a surviving linked security keeps its settlement evidence after reversal of an older version", () => {
+  const { security, reversal, cash, buy } = reversedSettlementFixture();
+  const replacement = { ...security, id: "replacement" };
+  const current = selectCurrentLedgerVersions([buy, security, reversal, cash, replacement]);
+  assert.ok(current.some(row => row.id === cash.id));
+  const result = projectHoldingLedger({
+    holding: { ...holding, quantity: 125 }, portfolioId: "portfolio-1",
+    transactions: current, allowIdentityMatch: false,
+  });
+  assert.ok(result);
+  assert.equal(result.netQuantity, 125);
+  assert.equal(result.cashFlows.length, 2);
+  assert.equal(result.cashFlows[1].amount, 38809.64);
+  assert.equal(result.cashFlows[1].date.toISOString().slice(0, 10), "2026-08-26");
+});
+
+test("unmatched settlement cash still blocks calculation instead of being silently dropped", () => {
+  const { cash, buy, sale } = reversedSettlementFixture();
+  let reason: string | null = null;
+  const result = projectHoldingLedger({
+    holding: { ...holding, quantity: 125 }, portfolioId: "portfolio-1",
+    transactions: [buy, sale, cash], allowIdentityMatch: false,
+  }, diagnostic => { reason = diagnostic.reasonCode; });
+  assert.equal(result, null);
+  assert.equal(reason, "invalid_unit_quantity");
+});
+
+test("settlement retirement requires the same tenant, portfolio, holding, owner, source, currency and event", () => {
+  const { security, reversal, cash } = reversedSettlementFixture();
+  for (const change of [
+    { tenantId: "tenant-2" }, { portfolioId: "portfolio-2" },
+    { appliedHoldingId: "holding-2" }, { entityId: "owner-2" },
+    { sourceFileHash: "statement-2" }, { currency: "SGD" },
+    { linkedEventId: "different-event" }, { linkedEventId: null },
+    { quantity: 1 }, { action: "DIVIDEND" },
+  ]) {
+    const otherCash = { ...cash, ...change };
+    assert.ok(selectCurrentLedgerVersions([security, reversal, otherCash])
+      .some(row => row.id === cash.id), JSON.stringify(change));
+  }
+});
 
 test("canonical projection dedupes linked cash evidence and retains its settlement date", () => {
   const transactions = [{
