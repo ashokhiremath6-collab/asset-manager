@@ -11,7 +11,13 @@ description: Cross-asset rules for calculated-versus-reported performance withou
 
 If complete dated history or a trustworthy terminal valuation is missing, show “Calculated XIRR unavailable—complete history required.” Do not infer missing flows from purchase value. Any malformed active authoritative flow invalidates the calculation; never skip it and claim complete coverage. Keep currencies isolated, and retain flows after the terminal date in the ledger while excluding them until a newer valuation exists.
 
-For aggregate LRS XIRR, convert each native-currency realised flow to INR using FX on that flow's authoritative date, and convert each open position's terminal value using FX on its valuation date. Exited positions contribute history without a terminal. Exclude ELNs until their accounting policy is defined. Calculate one combined XIRR; never average holding returns.
+For aggregate LRS XIRR, convert each native-currency realised flow to INR using FX on that flow's authoritative date, and convert each open position's terminal value using FX on its valuation date. Exited positions contribute history without a terminal. Calculate one combined XIRR; never average holding returns. Bond/ELN subtotal eligibility does not authorize changing the deferred headline policy.
+
+**Coupon policy:** Bond and ELN returns include dated net coupon receipts and the remaining market value; an entered coupon rate does not generate assumed payments.
+
+**Why:** ELN coupons may be conditional, and market gains are already captured in the terminal valuation. Adding a coupon rate or market gain separately would invent or double-count returns.
+
+**How to apply:** Require actual payment evidence, preserve gross/tax/net when entered, and exclude payments after the terminal valuation until a newer valuation exists. Imported net receipts do not establish an otherwise unknown tax split.
 
 **LRS table subtotal boundary:** Asset-class subtotals describe the currently visible, corrected holdings, with their effective dated history and current authoritative valuations. They are separate from the lifetime headline, which also considers exited positions. Resolve category membership from the current table source, not every historical statement row.
 

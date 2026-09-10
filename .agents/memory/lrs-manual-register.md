@@ -39,9 +39,9 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 **Why:** an old quantity overlay caused an already post-sale Apple valuation to be halved a second time, materially understating XIRR.
 **How to apply:** infer valuation quantity from retained native value ÷ valid native unit price. Without per-unit evidence (for example face-value ELNs), keep the effective quantity and do not auto-scale.
 
-**Rule:** LRS ELNs are one structured instrument, not share-count positions, and XIRR is not applicable.
-**Why:** face/notional values can look like quantities and create meaningless unit scaling or return calculations.
-**How to apply:** display quantity as 1, suppress XIRR in list/history/performance, and never apply stock unit reconciliation to ELN categories.
+**Rule:** ELNs may have individual and subtotal XIRRs from actual dated purchases, coupons, proceeds and terminal valuations; they are no longer inherently not applicable.
+**Why:** The user explicitly requested coupon-inclusive ELN returns. Face/notional values can still look like quantities, so the calculation must reconcile documented units rather than invent a one-unit holding.
+**How to apply:** Keep quantity and valuation evidence consistent, never infer guaranteed coupons from a reference rate, and leave the deferred headline policy alone.
 
 **Rule:** explicit stock/ETF instrument descriptions override stale LRS category metadata; legacy ELN subtypes collapse to ELN.
 **Why:** source portfolios can contain mixed instruments, so grouping by source portfolio strands correctly classified rows under the wrong heading.
