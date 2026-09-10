@@ -4,6 +4,7 @@ import express from "express";
 import { createServer } from "node:http";
 import { registerLrsCategoryXirrRoute, type CurrentLrsXirrHolding } from "./lrs-category-xirr";
 import type { TenantDbTx } from "./tenantContext";
+import type { DatedFxResult } from "./dated-fx";
 
 const holding = (id: string, investmentType = "ORDINARY SHARES", overrides = {}): CurrentLrsXirrHolding => ({
   id, name: id, entityId: "owner-a", advisorId: "advisor-a", investmentType,
@@ -14,6 +15,7 @@ const holding = (id: string, investmentType = "ORDINARY SHARES", overrides = {})
 async function fixture(
   rows: CurrentLrsXirrHolding[],
   run: (get: (query?: string) => Promise<any>, selected: string[], dates: string[]) => Promise<void>,
+  resolveFx?: (currency: string, date: string) => Promise<DatedFxResult>,
 ) {
   const app = express();
   const selected: string[] = [];
@@ -44,9 +46,9 @@ async function fixture(
         soldQuantity: id === "mismatch" ? 1 : 0,
       };
     },
-    getDatedFxRate: async (currency, date) => currency === "EUR"
+    getDatedFxRate: resolveFx || (async (currency, date) => currency === "EUR"
       ? { status: "unavailable", currency, requestedDate: date, date: null, rateToInr: null, source: "fixture", message: "Missing fixture FX" }
-      : { status: "available", currency, requestedDate: date, date, rateToInr: 80, source: "fixture" },
+      : { status: "available", currency, requestedDate: date, date, rateToInr: 80, source: "fixture" }),
   });
   const server = createServer(app);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -159,5 +161,43 @@ test("zero return is calculated; unit and missing native valuation errors fail c
     assert.ok(Math.abs(result.categories["ORDINARY SHARES"].value) < 1e-5);
     assert.equal(result.categories["MUTUAL FUNDS"].status, "unavailable");
     assert.equal(result.categories["BONDS & DEBENTURES"].status, "unavailable");
+  });
+});
+
+test("an explicit dated INR valuation can close USD history without inventing or saving a native valuation", async () => {
+  const rows = [holding("fund", "MUTUAL FUNDS", {
+    nativeCurrentValue: null, currentValue: 9600, currentValueInr: 9600,
+    currency: "INR", investmentCurrency: "USD",
+  })];
+  const before = JSON.stringify(rows);
+  const calls: string[] = [];
+  await fixture(rows, async get => {
+    const result = (await get()).categories["MUTUAL FUNDS"];
+    assert.equal(result.status, "calculated");
+    // USD 100 at historical INR 80/USD invested; terminal observation INR 9600.
+    // Terminal FX is 96, not 80: it must cancel, not reprice the saved INR value.
+    assert.ok(Math.abs(result.value - ((9600 / 8000) ** (365 / 366) - 1) * 100) < 0.001);
+    assert.deepEqual(calls.sort(), ["USD:2024-01-01", "USD:2025-01-01"]);
+    assert.equal(JSON.stringify(rows), before);
+  }, async (currency, date) => {
+    calls.push(`${currency}:${date}`);
+    return { status: "available", currency, requestedDate: date, date,
+      rateToInr: date === "2025-01-01" ? 96 : 80, source: "fixture" };
+  });
+});
+
+test("INR terminal normalization requires a date and valid dated FX; native observations take priority", async () => {
+  await fixture([
+    holding("dated-fx-missing", "MUTUAL FUNDS", { nativeCurrentValue: null, currentValueInr: 9600, currency: "EUR" }),
+    holding("undated", "BONDS & DEBENTURES", { nativeCurrentValue: null, currentValueInr: 9600, priceDate: null }),
+    holding("native-priority", "ORDINARY SHARES", { nativeCurrentValue: 120, currentValueInr: 999999 }),
+    holding("invalid-inr", "ALTERNATIVE FUNDS", { nativeCurrentValue: null, currentValueInr: -10 }),
+  ], async get => {
+    const result = (await get()).categories;
+    assert.equal(result["MUTUAL FUNDS"].status, "unavailable");
+    assert.match(result["MUTUAL FUNDS"].reason, /Dated FX/);
+    assert.equal(result["BONDS & DEBENTURES"].status, "unavailable");
+    assert.equal(result["ALTERNATIVE FUNDS"].status, "unavailable");
+    assert.ok(Math.abs(result["ORDINARY SHARES"].value - ((120 / 100) ** (365 / 366) - 1) * 100) < 0.001);
   });
 });

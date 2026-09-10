@@ -16,6 +16,7 @@ export type CurrentLrsXirrHolding = {
   advisorId?: string | null;
   quantity?: number | null;
   nativeCurrentValue?: number | null;
+  currentValueInr?: number | null;
   currentValue?: number | null;
   investmentCurrency?: string | null;
   currency?: string | null;
@@ -111,10 +112,30 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
         if (!memo.has(key)) memo.set(key, deps.getDatedFxRate(currency, date));
         return memo.get(key)!;
       };
+      const currentById = new Map(holdings.map(row => [row.id, row]));
+      const valuedLineages = await Promise.all(lineages.map(async lineage => {
+        const inrValue = currentById.get(lineage.holdingId)?.currentValueInr;
+        const { currency, valuationDate } = lineage.terminal;
+        if (lineage.terminal.currentValue != null || lineage.investmentType?.startsWith("ELN")
+          || typeof inrValue !== "number" || !Number.isFinite(inrValue) || inrValue < 0
+          || !currency || !valuationDate) return lineage;
+        const rate = await fx(currency, valuationDate);
+        if (rate.status !== "available" || typeof rate.rateToInr !== "number" || !Number.isFinite(rate.rateToInr) || rate.rateToInr <= 0) {
+          return { ...lineage, coverageError: `Dated FX is unavailable for ${currency} on ${valuationDate}; the saved INR valuation cannot be normalized for XIRR.` };
+        }
+        // The existing history validator uses the holding's unit currency.
+        // Normalize this explicit INR observation only inside the calculation.
+        // The same memoized rate converts it back in the aggregate, preserving
+        // the original INR terminal amount. Never persist a guessed native NAV.
+        return {
+          ...lineage,
+          terminal: { ...lineage.terminal, currentValue: inrValue / rate.rateToInr },
+        };
+      }));
       const categories = Object.fromEntries(await Promise.all(
-        Array.from(new Set(lineages.map(row => row.investmentType || "Unassigned"))).map(async category => {
+        Array.from(new Set(valuedLineages.map(row => row.investmentType || "Unassigned"))).map(async category => {
           const result = await calculateLrsAggregateXirr(
-            lineages.filter(row => (row.investmentType || "Unassigned") === category), fx,
+            valuedLineages.filter(row => (row.investmentType || "Unassigned") === category), fx,
           );
           // Separate lines remain inspectable even when the HTTP response log
           // is truncated; no complete transaction histories are logged here.

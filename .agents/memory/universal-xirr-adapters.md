@@ -19,6 +19,12 @@ For aggregate LRS XIRR, convert each native-currency realised flow to INR using 
 
 **How to apply:** Keep subtotal calculations independent of headline completion and apply the same owner, advisor, and investment-type filters as the table. Combine dated INR cash flows, retain explicit predecessor history, and fail closed for missing evidence within the selected current holdings. A displayed per-holding return is not enough to infer aggregate cash flows.
 
+**Valuation currency:** A foreign-currency holding with an explicit dated INR valuation does not need a separately entered native valuation just to calculate an INR subtotal.
+
+**Why:** Imported funds can retain valid INR statement values while their native-value columns are blank. Rejecting that observation blocks a supported calculation; treating the INR number as native would instead overstate its value.
+
+**How to apply:** Preserve the dated INR terminal amount exactly. If validation requires native units, normalize with verified dated FX and use the identical rate when converting back for aggregation. Never save this normalization as a native NAV or substitute today's FX.
+
 **Cash subtotal policy:** Cash balances are held for liquidity; their standalone subtotal XIRR is not applicable, not a missing-history problem. Do not require cash histories solely to populate that subtotal.
 
 **Why:** The user approved treating cash balances differently from return-seeking investments. Deposits and money-market funds remain investments, not exempt cash merely because they are liquid.
