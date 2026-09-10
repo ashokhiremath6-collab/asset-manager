@@ -13,6 +13,12 @@ If complete dated history or a trustworthy terminal valuation is missing, show â
 
 For aggregate LRS XIRR, convert each native-currency realised flow to INR using FX on that flow's authoritative date, and convert each open position's terminal value using FX on its valuation date. Exited positions contribute history without a terminal. Exclude ELNs until their accounting policy is defined. Calculate one combined XIRR; never average holding returns.
 
+**LRS table subtotal boundary:** Asset-class subtotals describe the currently visible, corrected holdings, with their effective dated history and current authoritative valuations. They are separate from the lifetime headline, which also considers exited positions. Resolve category membership from the current table source, not every historical statement row.
+
+**Why:** Historical snapshots are evidence, not additional current investments. Including them can duplicate positions or make a complete current asset class unavailable because an obsolete row has no ledger.
+
+**How to apply:** Keep subtotal calculations independent of headline completion and apply the same owner, advisor, and investment-type filters as the table. Combine dated INR cash flows, retain explicit predecessor history, and fail closed for missing evidence within the selected current holdings. A displayed per-holding return is not enough to infer aggregate cash flows.
+
 **Manual-ledger exception:** Asset classes with no authoritative transaction source may share one manual-only ledger and manual terminal valuations. Corrections and reversals stay append-only; zero is valid only as a terminal valuation.
 
 **Why:** Mixing imported or statement evidence into a user-staged ledger obscures provenance, while mutable edits break auditability and can silently rewrite historical XIRR.

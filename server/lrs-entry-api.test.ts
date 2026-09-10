@@ -1172,6 +1172,48 @@ test("one LRS save is replay-safe and a zero-unit imported record can be deleted
   assert.deepEqual(holdingAfter, holdingBefore);
 });
 
+test("asset-class XIRRs use current corrected values, preserve records, and isolate tenants", async () => {
+  const advisor = await request("/api/lrs/advisors", { method: "POST", body: { name: `${TAG}-category-xirr` } });
+  assert.equal(advisor.status, 201);
+  const created = await request("/api/lrs/entries", {
+    method: "POST",
+    body: {
+      ...entryBody("BONDS & DEBENTURES", ownerA, `${TAG}-category-bond`, 1200, advisor.body.id),
+      currency: "INR", quantity: 10, avgCost: 100, purchaseValue: 1000,
+      purchaseDate: "2024-01-01", valuationDate: "2025-01-01", marketPrice: 120,
+    },
+  });
+  assert.equal(created.status, 201);
+  const holdingId = created.body.id;
+  const [holding] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingId));
+  const [snapshot] = await db.select().from(snapshots).where(eq(snapshots.id, holding.snapshotId));
+  const [trade] = await db.insert(tradeTransactions).values({
+    tenantId: tenantA, portfolioId: snapshot.portfolioId, portfolioType: "FOREIGN_STOCKS",
+    entityId: ownerA, name: `${TAG}-category-bond`, currency: "INR",
+    appliedHoldingId: holdingId, entryMode: "HISTORY_ONLY",
+    action: "BUY", quantity: 10, price: 100, amount: 1000, tradeDate: "2024-01-01",
+  }).returning();
+  // A later dividend remains in history but is outside this terminal valuation.
+  await db.insert(tradeTransactions).values({
+    tenantId: tenantA, portfolioId: snapshot.portfolioId, portfolioType: "FOREIGN_STOCKS",
+    entityId: ownerA, name: `${TAG}-category-bond`, currency: "INR",
+    appliedHoldingId: holdingId, entryMode: "HISTORY_ONLY",
+    action: "DIVIDEND", quantity: 0, amount: 50, tradeDate: "2026-01-01",
+  });
+  const response = await request(`/api/lrs/category-xirr?advisorId=${advisor.body.id}&entityIds=${ownerA}`);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.headline, undefined);
+  const result = response.body.categories["BONDS & DEBENTURES"];
+  assert.equal(result.status, "calculated", JSON.stringify(result));
+  assert.equal(result.holdingCount, 1);
+  assert.ok(Math.abs(result.value - ((1.2 ** (365 / 366) - 1) * 100)) < 0.001);
+  const otherTenant = await request(`/api/lrs/category-xirr?advisorId=${advisor.body.id}`, { user: "b" });
+  assert.equal(otherTenant.status, 200);
+  assert.deepEqual(otherTenant.body.categories, {});
+  const [unchanged] = await db.select().from(tradeTransactions).where(eq(tradeTransactions.id, trade.id));
+  assert.deepEqual(unchanged, trade);
+});
+
 test("reversed imported security sale does not leave its linked cash companion in LRS XIRR", async () => {
   const holdingName = `${TAG}-reversed-linked-settlement`;
   const created = await request("/api/lrs/entries", {

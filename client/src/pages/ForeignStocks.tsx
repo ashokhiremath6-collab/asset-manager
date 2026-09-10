@@ -213,6 +213,25 @@ export default function ForeignStocks() {
   const filteredHoldings = useMemo(() => scopedHoldings.filter((h: any) =>
     (advisorFilter === "all" || (advisorFilter === "unassigned" ? !h.advisorId : h.advisorId === advisorFilter)) &&
     (typeFilter === "all" || h.investmentType === typeFilter)), [scopedHoldings, advisorFilter, typeFilter]);
+  const { data: categoryXirr, isLoading: categoryXirrLoading, error: categoryXirrError } = useQuery<{
+    categories: Record<string, {
+      status: "calculated" | "unavailable"; value: number | null; reason: string | null;
+      notApplicable?: boolean;
+    }>;
+  }>({
+    // Refresh after the authoritative list changes as well as after filter changes.
+    queryKey: ["lrs-category-xirr", aggregateQueryString, lrsHoldings],
+    queryFn: async () => {
+      const response = await fetch(`/api/lrs/category-xirr${aggregateQueryString ? `?${aggregateQueryString}` : ""}`, {
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Could not load asset-class XIRRs. Please refresh to retry.");
+      return response.json();
+    },
+    enabled: !holdingsLoading,
+    staleTime: 60_000,
+    retry: false,
+  });
   const stocksMissingXirr = useMemo(() => filteredHoldings.filter((h: any) =>
     h.investmentType === "ORDINARY SHARES" && h.irr == null && Number(h.quantity) > 0
   ), [filteredHoldings]);
@@ -312,11 +331,19 @@ export default function ForeignStocks() {
     });
   }, [filteredHoldings, calculatedStockXirr]);
   const categoryAggregateXirr = useMemo(() => Object.fromEntries(
-    Object.entries(aggregateXirr?.categories || {}).map(([category, result]) => [
-      `lrs-type:${category}`,
-      result,
-    ]),
-  ), [aggregateXirr]);
+    Array.from(new Set<string>(filteredHoldings.map((row: any) => row.investmentType || "Unassigned")))
+      .map(category => {
+        const result = categoryXirr?.categories?.[category];
+        return [`lrs-type:${category}`, {
+          status: result?.status || "unavailable" as const,
+          value: result?.value ?? null,
+          reason: result?.notApplicable ? "XIRR is not applicable to ELN instruments."
+            : categoryXirrError?.message || result?.reason || "Calculating asset-class XIRR from dated cash flows.",
+          label: result?.notApplicable ? "N/A" : categoryXirrLoading ? "Loading…" : "Unavailable",
+          description: "XIRR in INR for current holdings in this asset class, using dated cash flows and dated exchange rates.",
+        }];
+      }),
+  ), [filteredHoldings, categoryXirr, categoryXirrLoading, categoryXirrError]);
 
   const visibleSummary = useMemo(() => ({
     totalValueInr: Number(lrsHeadline?.totalValueInr || 0),
@@ -339,6 +366,7 @@ export default function ForeignStocks() {
     queryClient.invalidateQueries({ queryKey: ["lrs-holdings"] });
     queryClient.invalidateQueries({ queryKey: ["lrs-headline"] });
     queryClient.invalidateQueries({ queryKey: ["lrs-aggregate-xirr"] });
+    queryClient.invalidateQueries({ queryKey: ["lrs-category-xirr"] });
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     queryClient.invalidateQueries({ queryKey: ["family"] });
   };

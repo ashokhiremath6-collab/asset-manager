@@ -1,0 +1,121 @@
+import type { Express, Request, Response } from "express";
+import { toLrsDisplayInvestmentType } from "@shared/lrs-entry";
+import { calculateLrsAggregateXirr, type AggregateLineage } from "./lrs-aggregate-xirr";
+import type { DatedFxResult } from "./dated-fx";
+import type { TenantDbTx } from "./tenantContext";
+import type { HoldingLedgerDiagnostic } from "./holding-xirr-cashflows";
+import { loadEffectiveLrsLedgerCashFlows } from "./lrs-record-history";
+import { normalizeDateToIso } from "./xirr";
+
+export type CurrentLrsXirrHolding = {
+  id: string;
+  name?: string | null;
+  companyName?: string | null;
+  investmentType?: string | null;
+  entityId?: string | null;
+  advisorId?: string | null;
+  quantity?: number | null;
+  nativeCurrentValue?: number | null;
+  currentValue?: number | null;
+  investmentCurrency?: string | null;
+  currency?: string | null;
+  priceDate?: string | null;
+  valuationDate?: string | null;
+  asOfDate?: string | null;
+};
+
+type Dependencies = {
+  resolveTenantId(req: Request, res: Response): Promise<string | null>;
+  userId(req: Request): string;
+  withTenant<T>(userId: string, tenantId: string, callback: (tx: TenantDbTx) => Promise<T>): Promise<T>;
+  loadCurrentHoldings(tenantId: string, userId: string): Promise<CurrentLrsXirrHolding[]>;
+  getDatedFxRate(currency: string, date: string): Promise<DatedFxResult>;
+  loadLedger?: typeof loadEffectiveLrsLedgerCashFlows;
+};
+
+/** Current table subtotals, deliberately independent of the lifetime headline. */
+export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
+  app.get("/api/lrs/category-xirr", async (req, res) => {
+    const tenantId = await deps.resolveTenantId(req, res);
+    if (!tenantId) return;
+    try {
+      const userId = deps.userId(req);
+      const entityScope = typeof req.query.entityIds === "string";
+      const entities = new Set(String(req.query.entityIds || "").split(",").filter(Boolean));
+      const includeUnassigned = req.query.includeUnassigned === "true";
+      const advisor = typeof req.query.advisorId === "string" ? req.query.advisorId : null;
+      const type = typeof req.query.investmentType === "string" ? req.query.investmentType : null;
+      // This is the SAME current, corrected, deduplicated source as the table.
+      // Never discover additional holdings by scanning historical snapshots.
+      const holdings = (await deps.loadCurrentHoldings(tenantId, userId)).map(row => ({
+        ...row,
+        investmentType: toLrsDisplayInvestmentType(row.investmentType, row.name || row.companyName),
+      })).filter(row =>
+        (!entityScope || (row.entityId ? entities.has(row.entityId) : includeUnassigned)) &&
+        (!advisor || (advisor === "unassigned" ? !row.advisorId : row.advisorId === advisor)) &&
+        (!type || row.investmentType === type));
+      const lineages = await deps.withTenant(userId, tenantId, async tx =>
+        Promise.all(holdings.map(async (row): Promise<AggregateLineage> => {
+          const currency = (row.investmentCurrency || row.currency || "").trim().toUpperCase();
+          const rawDate = row.priceDate || row.valuationDate || row.asOfDate;
+          const timestamp = rawDate && /^\d{4}-\d{2}-\d{2}T/.test(rawDate) ? new Date(rawDate) : null;
+          const valuationDate = timestamp && Number.isFinite(timestamp.getTime())
+            ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(timestamp)
+            : normalizeDateToIso(rawDate);
+          const currentValue = row.nativeCurrentValue ?? (
+            currency === row.currency?.trim().toUpperCase() ? row.currentValue ?? null : null
+          );
+          let diagnostic: HoldingLedgerDiagnostic | undefined;
+          const ledger = row.investmentType?.startsWith("ELN") ? null
+            : await (deps.loadLedger || loadEffectiveLrsLedgerCashFlows)(
+              tx, tenantId, row.id, value => { diagnostic = value; }, valuationDate || undefined,
+            );
+          return {
+            holdingId: row.id,
+            name: row.name || row.companyName || null,
+            entityId: row.entityId || null,
+            advisorId: row.advisorId || null,
+            investmentType: row.investmentType,
+            isActive: true,
+            transactions: [],
+            terminal: {
+              quantity: row.quantity ?? NaN,
+              valuationQuantity: row.quantity ?? NaN,
+              currentValue, currency, valuationDate,
+            },
+            ledgerCashFlows: ledger?.cashFlows,
+            ledgerProjectedQuantity: ledger?.projectedQuantity,
+            ledgerPurchasedQuantity: ledger?.purchasedQuantity,
+            ledgerSoldQuantity: ledger?.soldQuantity,
+            ledgerDiagnostic: diagnostic,
+            coverageError: ledger && ledger.projectedQuantity <= 1e-9 && Number(row.quantity) > 1e-9
+              ? "The ledger shows no remaining units but the current holding still has units."
+              : undefined,
+          };
+        })));
+      const memo = new Map<string, Promise<DatedFxResult>>();
+      const fx = (currency: string, date: string) => {
+        const key = `${currency}:${date}`;
+        if (!memo.has(key)) memo.set(key, deps.getDatedFxRate(currency, date));
+        return memo.get(key)!;
+      };
+      const categories = Object.fromEntries(await Promise.all(
+        Array.from(new Set(lineages.map(row => row.investmentType || "Unassigned"))).map(async category => {
+          const result = await calculateLrsAggregateXirr(
+            lineages.filter(row => (row.investmentType || "Unassigned") === category), fx,
+          );
+          return [category, {
+            status: result.status, value: result.value, reason: result.reason,
+            currency: result.currency, valuationDate: result.valuationDate,
+            holdingCount: result.includedLineageCount,
+            notApplicable: category.startsWith("ELN"),
+          }];
+        }),
+      ));
+      res.json({ rateUnit: "percentage-points", currency: "INR", scope: "current-holdings", categories });
+    } catch (error) {
+      console.error("[lrs-category-xirr]", error);
+      res.status(500).json({ message: "Failed to calculate LRS asset-class XIRRs" });
+    }
+  });
+}

@@ -560,7 +560,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   /** Show separate INR display columns beside native monetary columns. */
   showInrColumns?: boolean;
   /** Authoritative cash-flow aggregates keyed by groupId; avoids averaging holding XIRRs. */
-  groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null }>;
+  groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; label?: string; description?: string }>;
 }) {
   const hide = new Set(hideColumns || []);
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
@@ -693,6 +693,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
       g.irrUnavailableReason = aggregateXirr?.status === "unavailable"
         ? aggregateXirr.reason
         : groupXirr !== undefined ? "Aggregate XIRR is loading or unavailable." : null;
+      g.irrLabel = aggregateXirr?.label;
+      g.irrDescription = aggregateXirr?.description;
       const inv = sumAll(g.invested);
       g.gainPct = showInrColumns && g.investedInr > 0
         ? (g.gainInr / g.investedInr) * 100
@@ -883,9 +885,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   </td>
                   <td
                     className="px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums"
-                    title={g.irrUnavailableReason || undefined}
+                    title={(g.irr != null ? g.irrDescription : g.irrUnavailableReason) || undefined}
                   >
-                    {g.irr != null ? `${g.irr.toFixed(2)}%` : "—"}
+                    {g.irr != null ? `${g.irr.toFixed(2)}%` : g.irrLabel || "—"}
                   </td>
                   {Array.from({ length: 1 + midColsVisible + inrMidColsVisible }, (_, i) => <td key={i} />)}
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>

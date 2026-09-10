@@ -218,6 +218,49 @@ test("LRS list shows native and INR monetary columns without replacing native va
   await expect(page.getByTestId("text-lrs-list-total-inr")).toContainText("₹1.22 L");
 });
 
+test("asset-class XIRRs load separately from headline and follow filters on desktop and mobile", async ({ page }) => {
+  const queries: string[] = [];
+  await setup(page);
+  await page.route("**/api/lrs/category-xirr*", route => {
+    queries.push(new URL(route.request().url()).search);
+    return route.fulfill(json({ categories: {
+      "BONDS & DEBENTURES": { status: "calculated", value: 12.3456, reason: null },
+      "MUTUAL FUNDS": { status: "calculated", value: 0, reason: null },
+    } }));
+  });
+  await page.reload();
+  const bond = page.getByTestId("row-lrs-group-lrs-type:BONDS & DEBENTURES");
+  const fund = page.getByTestId("row-lrs-group-lrs-type:MUTUAL FUNDS");
+  await expect(bond).toContainText("12.35%");
+  await expect(fund).toContainText("0.00%");
+  await expect(bond.getByText("12.35%")).toHaveAttribute("title", /INR.*current holdings/);
+  await expect(page.getByTestId("foreign-aggregate-xirr-incomplete")).toBeVisible();
+  await page.getByTestId("select-lrs-advisor").click();
+  await page.getByRole("option", { name: "Unassigned", exact: true }).click();
+  await expect(bond).toHaveCount(0);
+  await expect(fund).toContainText("0.00%");
+  await expect.poll(() => queries.some(query => query.includes("advisorId=unassigned"))).toBe(true);
+  await page.setViewportSize({ width: 390, height: 780 });
+  await expect(fund.getByText("0.00%", { exact: true })).toBeVisible();
+});
+
+test("asset-class XIRRs show loading and explicit errors, never fall back to a holding average", async ({ page }) => {
+  await setup(page);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/lrs/category-xirr*", async route => {
+    await pending;
+    return route.fulfill({ status: 500, contentType: "application/json", body: '{"message":"test failure"}' });
+  });
+  await page.reload();
+  const bond = page.getByTestId("row-lrs-group-lrs-type:BONDS & DEBENTURES");
+  await expect(bond).toContainText("Loading…");
+  release();
+  await expect(bond).toContainText("Unavailable");
+  await expect(bond).not.toContainText("7.25%");
+  await expect(bond.getByText("Unavailable")).toHaveAttribute("title", /refresh to retry/);
+});
+
 test("aggregate XIRR diagnostics expose blockers and selected native evidence", async ({ page }) => {
   await setup(page);
   await expect(page.getByTestId("foreign-aggregate-xirr-incomplete")).toContainText("1 holding unavailable. See Diagnostics for details.");

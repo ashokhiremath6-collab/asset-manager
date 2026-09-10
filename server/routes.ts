@@ -208,6 +208,7 @@ import {
 } from "./lrs-record-history";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
 import { registerLrsAggregateXirrRoute } from "./lrs-aggregate-xirr";
+import { registerLrsCategoryXirrRoute } from "./lrs-category-xirr";
 import { calculateXIRR, normalizeDateToIso } from "./xirr";
 import { calculateBracketedXIRR } from "@shared/xirr";
 import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
@@ -2416,6 +2417,13 @@ export async function registerRoutes(
     userId: getUserId,
     withTenant: withTenantDbContext,
     getDatedFxRate,
+  });
+  registerLrsCategoryXirrRoute(app, {
+    resolveTenantId: resolveActiveTenantId,
+    userId: getUserId,
+    withTenant: withTenantDbContext,
+    getDatedFxRate,
+    loadCurrentHoldings: (tenantId, userId) => loadAuthoritativeLrsHoldings(tenantId, userId),
   });
 
   const MANUAL_LEDGER_ASSET_CLASSES = new Set([

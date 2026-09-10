@@ -547,6 +547,7 @@ export async function loadEffectiveLrsLedgerCashFlows(
   tenantId: string,
   holdingId: string,
   onDiagnostic?: (diagnostic: HoldingLedgerDiagnostic) => void,
+  throughDate?: string,
 ): Promise<{
   cashFlows: Array<{ date: string; amount: number; currency: string }>;
   projectedQuantity: number;
@@ -590,7 +591,17 @@ export async function loadEffectiveLrsLedgerCashFlows(
       currency: investmentCurrency,
     },
     portfolioId: lineage.current.portfolio.id,
-    transactions: revised,
+    transactions: throughDate
+      ? revised.filter(row => {
+          const date = row.valueDate || row.tradeDate;
+          // Keep malformed dates for validation; only exclude proven future flows.
+          const parsed = new Date(`${date}T00:00:00.000Z`);
+          return !/^\d{4}-\d{2}-\d{2}$/.test(date)
+            || !Number.isFinite(parsed.getTime())
+            || parsed.toISOString().slice(0, 10) !== date
+            || date <= throughDate;
+        })
+      : revised,
     allowIdentityMatch: false,
   }, emitDiagnostic);
   if (!projection) return { cashFlows: [], projectedQuantity: 0, purchasedQuantity: 0, soldQuantity: 0 };
