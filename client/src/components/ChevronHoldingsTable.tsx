@@ -476,7 +476,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
   }
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto" data-testid="dialog-edit-holding">
+      <DialogContent className="w-[calc(100vw-2rem)] max-w-md max-h-[90dvh] overflow-y-auto" data-testid="dialog-edit-holding">
         <DialogHeader>
           <DialogTitle className="pr-6 leading-snug">{fields.length === 1 && fields[0].key === "isin" ? `${row.isin ? "Edit" : "Add"} ISIN for` : "Correct"} “{row.name}”</DialogTitle>
         </DialogHeader>

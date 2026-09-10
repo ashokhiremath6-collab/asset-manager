@@ -68,6 +68,7 @@ const PORTFOLIO_TYPES = [
   { type: "DEBT_FUND", label: "Debt Funds", icon: Banknote, href: "/debt-funds" },
   { type: "DIRECT_EQUITY", label: "Direct Stocks", icon: TrendingUp, href: "/portfolio" },
   { type: "MUTUAL_FUND", label: "Equity Mutual Funds", icon: Building2, href: "/mutual-funds" },
+  { type: "EQUITY_ETF", label: "Equity ETFs", icon: TrendingUp, href: "/equity-etfs" },
   { type: "FIXED_INCOME", label: "Fixed Income", icon: Scale, href: "/fixed-income" },
   { type: "FOREIGN_STOCKS", label: "LRS", icon: Globe, href: "/foreign-stocks" },
   { type: "IIFL", label: "IIFL", icon: Building2, href: "/iifl" },
@@ -84,7 +85,7 @@ const PORTFOLIO_TYPES = [
 // Sidebar grouping. The "Equity" accordion groups all equity-style holdings
 // (in the requested order); everything else stays at the top level of Portfolios.
 const EQUITY_TYPE_ORDER = [
-  "MUTUAL_FUND", "DIRECT_EQUITY", "PRIVATE_INVESTMENT", "PMS", "PRIVATE_EQUITY", "PROMOTER", "IIFL",
+  "MUTUAL_FUND", "EQUITY_ETF", "DIRECT_EQUITY", "PRIVATE_INVESTMENT", "PMS", "PRIVATE_EQUITY", "PROMOTER", "IIFL",
 ];
 const EQUITY_ITEMS = EQUITY_TYPE_ORDER
   .map((t) => PORTFOLIO_TYPES.find((pt) => pt.type === t))

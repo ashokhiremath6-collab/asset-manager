@@ -12,7 +12,7 @@ import PMS from "@/pages/PMS";
 import PMSDetail from "@/pages/PMSDetail";
 import ForeignStocks from "@/pages/ForeignStocks";
 import ForeignStocksDetail from "@/pages/ForeignStocksDetail";
-import MutualFunds from "@/pages/MutualFunds";
+import MutualFunds, { EquityEtfs } from "@/pages/MutualFunds";
 import MFConsolidated from "@/pages/MFConsolidated";
 import MutualFundsDetail from "@/pages/MutualFundsDetail";
 import PrivateInvestments from "@/pages/PrivateInvestments";
@@ -85,7 +85,8 @@ function Router() {
         <Route path="/pms/:id" component={PMSDetail} />
         <Route path="/foreign-stocks" component={ForeignStocks} />
         <Route path="/foreign-stocks/:id" component={ForeignStocksDetail} />
-        <Route path="/mutual-funds" component={MutualFunds} />
+        <Route path="/mutual-funds">{() => <MutualFunds />}</Route>
+        <Route path="/equity-etfs" component={EquityEtfs} />
         <Route path="/mutual-funds/consolidated" component={MFConsolidated} />
         <Route path="/statement-vault" component={StatementVault} />
         <Route path="/mutual-funds/:id" component={MutualFundsDetail} />

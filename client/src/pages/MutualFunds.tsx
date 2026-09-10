@@ -25,6 +25,7 @@ import { assetDateToIso, formatAssetDate, formatAssetTimestamp } from "@shared/a
 import { formatCurrency } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { calculateBlendedMfXirr } from "@shared/mf-xirr";
+import { isEquityEtfHolding } from "@shared/equity-etf";
 
 export function ReconciliationWorkspace({ data, entities, loading, pending, resolutionVersion, onResolve, onCreate }: { data: any; entities: any[]; loading: boolean; pending: boolean; resolutionVersion: number; onResolve: (item: any, body: any) => void; onCreate: (item: any) => void }) {
   const runs = data?.runs || [];
@@ -179,7 +180,12 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
   </section>;
 }
 
-export default function MutualFunds() {
+export function EquityEtfs() {
+  return <MutualFunds equityEtfs />;
+}
+
+export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boolean } = {}) {
+  const sectionTitle = equityEtfs ? "Equity ETFs" : "Equity Mutual Funds";
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const globalEntityFilter = useEntityFilter();
@@ -299,16 +305,19 @@ export default function MutualFunds() {
 
   const filteredHoldings = useMemo(() => {
     return (mfConsolidated?.holdings || []).filter((h: any) =>
+      isEquityEtfHolding(h) === equityEtfs &&
       (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
       (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
-  }, [mfConsolidated, globalEntityFilter, localFilter]);
+  }, [mfConsolidated, globalEntityFilter, localFilter, equityEtfs]);
 
   const visibleMfPortfolios = useMemo(() => {
-    if (localScope === "all") return mfPortfolios;
     const portfolioIdsInScope = new Set(filteredHoldings.map((h: any) => h.portfolioId).filter(Boolean));
     return mfPortfolios.filter((p: any) =>
-      portfolioIdsInScope.has(p.id) || localFilter.matchesId(p.entityId) || localFilter.matchesName(p.entityName));
-  }, [filteredHoldings, localFilter, localScope, mfPortfolios]);
+      portfolioIdsInScope.has(p.id) ||
+      (!(mfConsolidated?.holdings || []).some((h: any) => h.portfolioId === p.id) &&
+        isEquityEtfHolding(p) === equityEtfs &&
+        (localFilter.matchesId(p.entityId) || localFilter.matchesName(p.entityName))));
+  }, [filteredHoldings, localFilter, mfPortfolios, mfConsolidated, equityEtfs]);
 
   // Chevron view: map filtered holdings to the shared ChevronHoldingsTable rows.
   const chevronRows = useMemo<ChevronRow[]>(() => {
@@ -519,13 +528,16 @@ export default function MutualFunds() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">Mutual Funds</h1><div className="flex gap-2"><Button variant="outline" data-testid="button-open-cas-import" onClick={() => setCasImportOpen(open => !open)}>{casImportOpen ? "Close CAS import" : "CAS import"}</Button><CasStatementVault compact /></div></div>
-          <p className="text-muted-foreground text-sm mt-1">Track and analyze your mutual fund investments</p>
+    <div className="min-w-0 space-y-6">
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">{sectionTitle}</h1><div className="flex gap-2"><Button variant="outline" data-testid="button-open-cas-import" onClick={() => setCasImportOpen(open => !open)}>{casImportOpen ? "Close CAS import" : "CAS import"}</Button><CasStatementVault compact /></div></div>
+          <p className="text-muted-foreground text-sm mt-1">{equityEtfs ? "Exchange-traded equity funds, separate from individual stocks and conventional mutual funds." : "Track your fund investments. Recognized equity ETFs are shown separately."}</p>
+          <Link href={equityEtfs ? "/mutual-funds" : "/equity-etfs"} className="text-sm text-primary underline underline-offset-4">
+            {equityEtfs ? "View Equity Mutual Funds" : "View Equity ETFs"}
+          </Link>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <input
             ref={excelInputRef}
             type="file"
@@ -587,19 +599,19 @@ export default function MutualFunds() {
           <Dialog open={showCreate} onOpenChange={setShowCreate}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-mf">
-                <Plus className="size-4 mr-2" /> Add Fund
+                <Plus className="size-4 mr-2" /> {equityEtfs ? "Add ETF Portfolio" : "Add Fund"}
               </Button>
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Add Mutual Fund Portfolio</DialogTitle>
+                <DialogTitle>{equityEtfs ? "Add Equity ETF Portfolio" : "Add Mutual Fund Portfolio"}</DialogTitle>
               </DialogHeader>
               <div className="space-y-4 mt-4">
                 <div>
                   <Label>Portfolio Name *</Label>
                   <Input
                     data-testid="input-mf-name"
-                    placeholder="e.g., PPFAS Flexi Cap, Axis Small Cap"
+                    placeholder={equityEtfs ? "e.g., Nippon India ETF Nifty BeES" : "e.g., PPFAS Flexi Cap, Axis Small Cap"}
                     value={newFund.name}
                     onChange={(e) => setNewFund({ ...newFund, name: e.target.value })}
                   />
@@ -669,7 +681,7 @@ export default function MutualFunds() {
                   disabled={!newFund.name.trim() || !newFund.entityId || createMutation.isPending}
                   onClick={() => createMutation.mutate(newFund)}
                 >
-                  {createMutation.isPending ? "Creating..." : "Create Mutual Fund Portfolio"}
+                  {createMutation.isPending ? "Creating..." : equityEtfs ? "Create ETF Portfolio" : "Create Mutual Fund Portfolio"}
                 </Button>
               </div>
             </DialogContent>
@@ -679,7 +691,7 @@ export default function MutualFunds() {
 
       {casImportOpen && <section className="rounded-xl border bg-muted/20" data-testid="mutual-funds-cas-import"><CasImport embedded /></section>}
 
-      <ReconciliationWorkspace
+      {!equityEtfs && <ReconciliationWorkspace
         data={reconciliationData}
         entities={entities || []}
         loading={reconciliationLoading}
@@ -687,7 +699,13 @@ export default function MutualFunds() {
         resolutionVersion={resolutionVersion}
         onResolve={(item: any, body: any) => resolveItemMutation.mutate({ runId: item.runId, itemId: item.id, body })}
         onCreate={(item: any) => { setEntityForItem(item); setShowNewEntity(true); }}
-      />
+      />}
+      {equityEtfs && (
+        <div className="rounded-md border bg-muted/30 px-4 py-3 text-sm text-muted-foreground" data-testid="equity-etf-scope-note">
+          These holdings remain part of your equity exposure and are counted only once. Their original fund records, ISINs and transaction history are retained.
+          Liquid, debt and commodity ETFs are not included in this equity section.
+        </div>
+      )}
 
       {mfPortfolios.length > 0 && (
         <div className="flex items-center gap-3 flex-wrap">
@@ -747,7 +765,7 @@ export default function MutualFunds() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
               <Card className="border-border/60">
                 <CardContent className="px-5 py-4">
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Total Mutual Funds</p>
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{equityEtfs ? "Total Equity ETFs" : "Total Mutual Funds"}</p>
                   <p className="mt-1.5 text-2xl font-bold font-mono tracking-tight" data-private data-testid="text-mf-family-total">{fmt(total)}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">Selected view</p>
                 </CardContent>
@@ -824,9 +842,9 @@ export default function MutualFunds() {
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center justify-center py-16">
             <Building2 className="size-12 text-muted-foreground/40 mb-4" />
-            <h3 className="text-lg font-semibold mb-2">No mutual fund portfolios yet</h3>
+            <h3 className="text-lg font-semibold mb-2">{equityEtfs ? "No equity ETF portfolios yet" : "No mutual fund portfolios yet"}</h3>
             <p className="text-muted-foreground text-sm text-center max-w-md mb-4">
-              Add your mutual fund holdings to track them alongside your other investments.
+              Add your {equityEtfs ? "equity ETF" : "mutual fund"} holdings to track them alongside your other investments.
               You can import holdings from screenshots or add them manually.
             </p>
             <div className="flex gap-2">
@@ -847,11 +865,11 @@ export default function MutualFunds() {
           {visibleMfPortfolios.length > 0 ? (
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {visibleMfPortfolios.map((mf: any) => (
-                <MFCard key={mf.id} fund={mf} onDelete={() => setConfirmDeleteId(mf.id)} />
+                <MFCard key={mf.id} fund={mf} holdings={filteredHoldings.filter((h: any) => h.portfolioId === mf.id)} sectionTitle={sectionTitle} />
               ))}
             </div>
           ) : (
-            <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">No mutual fund portfolios match this filter.</CardContent></Card>
+            <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">No {sectionTitle.toLowerCase()} portfolios match this filter.</CardContent></Card>
           )}
         </>
       ) : (
@@ -861,6 +879,7 @@ export default function MutualFunds() {
               {holdingsLoading ? (
                 <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
               ) : (
+                chevronRows.length === 0 ? <div className="px-4 py-12 text-center text-sm text-muted-foreground" data-testid="fund-section-empty">No {sectionTitle.toLowerCase()} match this filter.{equityEtfs && " Nifty BeES and other recognized equity ETFs appear here after import. Liquid, debt and commodity ETFs are excluded."}</div> :
                 <ChevronHoldingsTable rows={chevronRows} testIdPrefix="mf" rowSort="name" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. This creates an audited correction overlay for the holding." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "folio", apiKey: "accountId" }, { key: "isin", apiKey: "isin" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
               )}
             </CardContent>
@@ -1205,12 +1224,11 @@ export default function MutualFunds() {
     </div>
   );
 }
-function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
-  const { data: summary } = useQuery({
-    queryKey: ["/api/portfolios", fund.id, "summary"],
-    queryFn: () => api.getPortfolioSummary(fund.id),
-    staleTime: 60000,
-  });
+function MFCard({ fund, holdings, sectionTitle }: { fund: any; holdings: any[]; sectionTitle: string }) {
+  const summary = {
+    totalValue: holdings.reduce((total, h) => total + (Number(h.currentValue) || 0), 0),
+    uniqueCompanies: new Set(holdings.map(h => h.companyName)).size,
+  };
 
   return (
     <Card className="group hover:border-primary/30 transition-colors" data-testid={`card-mf-${fund.id}`}>
@@ -1236,8 +1254,8 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
 
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-muted/50 rounded-md p-2">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Value</p>
-            {summary?.totalValue
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{sectionTitle} value</p>
+            {summary.totalValue != null
               ? <AmountWithTooltip value={summary.totalValue} className="text-sm font-semibold" testId={`text-mf-value-${fund.id}`} />
               : <p className="text-sm font-semibold" data-testid={`text-mf-value-${fund.id}`}>--</p>}
           </div>
@@ -1252,14 +1270,12 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="bg-muted px-1.5 py-0.5 rounded">{fund.market || "India"}</span>
           <span className="bg-muted px-1.5 py-0.5 rounded">{fund.currency || "INR"}</span>
-          {summary?.latestSnapshot && (
-            <span className="ml-auto">as of {formatAssetDate(summary.latestSnapshot.asOfDate)}</span>
-          )}
         </div>
+        <p className="text-xs text-muted-foreground">Values above include only this section and selected owners. The source portfolio may contain other fund types.</p>
 
         <Link href={`/mutual-funds/${fund.id}`}>
           <Button variant="outline" size="sm" className="w-full mt-2" data-testid={`button-view-mf-${fund.id}`}>
-            View Portfolio <ArrowRight className="size-3.5 ml-2" />
+            View Source Portfolio <ArrowRight className="size-3.5 ml-2" />
           </Button>
         </Link>
       </CardContent>
