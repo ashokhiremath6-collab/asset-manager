@@ -167,6 +167,12 @@
 }
 
 @layer utilities {
+  /* Keep financial figures legible without changing other monospace UI.
+     Tabular digits retain numeric alignment in the clearer sans-serif face. */
+  .holdings-readable .font-mono {
+    @apply font-sans font-bold text-[13px] tabular-nums;
+  }
+
   .text-balance {
     text-wrap: balance;
   }

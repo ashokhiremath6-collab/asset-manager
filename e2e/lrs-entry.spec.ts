@@ -218,6 +218,27 @@ test("LRS list shows native and INR monetary columns without replacing native va
   await expect(page.getByTestId("text-lrs-list-total-inr")).toContainText("₹1.22 L");
 });
 
+test("holdings numbers use readable bold sans-serif on desktop and mobile", async ({ page }, testInfo) => {
+  const state = await setup(page);
+  const row = page.getByTestId("row-lrs-holding-manual-a");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(row).toBeVisible();
+    const numbers = row.locator(".font-mono");
+    expect(await numbers.count()).toBeGreaterThan(5);
+    for (const number of await numbers.all()) {
+      await expect(number).toHaveCSS("font-weight", "700");
+      await expect(number).toHaveCSS("font-size", "13px");
+      await expect(number).toHaveCSS("font-family", /Inter.*sans-serif/);
+      await expect(number).toHaveCSS("font-variant-numeric", "tabular-nums");
+    }
+    await expect(row.getByText("owner alpha", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("text-lrs-value-manual-a")).toContainText("$1.1K");
+    await page.screenshot({ path: testInfo.outputPath(`holdings-${width}.png`) });
+  }
+  expect(state.writes).toHaveLength(0);
+});
+
 test("asset-class XIRRs load separately from headline and follow filters on desktop and mobile", async ({ page }) => {
   const queries: string[] = [];
   await setup(page);

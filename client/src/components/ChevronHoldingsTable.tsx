@@ -107,7 +107,7 @@ function fmtMoney(val: number, cur?: string | null) {
 // Keep neutral figures high-contrast while retaining a clear positive/negative
 // signal for return and gain/loss values.
 const posNeg = (v: number) =>
-  v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400";
+  v >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400";
 
 /** Full (unabbreviated) money for the detail dialog, e.g. ₹1,12,16,712.82 */
 function fmtMoneyFull(val: number, cur?: string | null) {
@@ -764,7 +764,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   if (simpleColumns === "nameCurrent") {
     return (
       <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="holdings-readable w-full text-sm">
           <thead className="sticky top-0 z-20 bg-card">
             <tr className="border-b border-border/60">
               <th className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Bank Name</th>
@@ -837,7 +837,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     <div className={showInrColumns
       ? "max-h-[calc(100vh-12rem)] overflow-auto"
       : "overflow-x-auto md:overflow-x-visible"}>
-      <table className={`w-full text-sm ${showInrColumns ? "table-fixed min-w-[1800px]" : ""}`}>
+      <table className={`holdings-readable w-full text-sm ${showInrColumns ? "table-fixed min-w-[1800px]" : ""}`}>
         <thead className="bg-card">
           <tr className="border-b border-border/60">
             {([
@@ -858,7 +858,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
             ] as Array<[string, string | null]>)
               .filter(([, key]) => !key || !hide.has(key as any))
               .map(([label], i) => (
-              <th key={i} className={`sticky top-0 z-20 bg-card px-1 py-1 text-[9px] font-semibold uppercase tracking-normal text-muted-foreground leading-none ${i === 0 ? "w-[220px] text-left" : "w-[96px] text-right"}`}>
+              <th key={i} className={`sticky top-0 z-20 bg-card px-1 py-1 text-[10px] font-semibold uppercase tracking-normal text-foreground/80 leading-tight ${i === 0 ? "w-[220px] text-left" : "w-[96px] text-right"}`}>
                 <span className={`${i === 0 ? "" : "ml-auto block max-w-[88px] whitespace-normal break-words"}`}>
                   {label
                     .replace("Average Cost", "Avg Cost")
