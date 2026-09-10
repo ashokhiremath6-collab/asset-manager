@@ -261,6 +261,23 @@ test("asset-class XIRRs show loading and explicit errors, never fall back to a h
   await expect(bond.getByText("Unavailable")).toHaveAttribute("title", /refresh to retry/);
 });
 
+test("asset-class review explains a currency blocker without requiring hover", async ({ page }) => {
+  await setup(page);
+  await page.route("**/api/lrs/category-xirr*", route => route.fulfill(json({
+    categories: {
+      "BONDS & DEBENTURES": {
+        status: "unavailable", value: null,
+        reason: "Transactions are recorded in INR, but the holding currency is USD. Review the transaction currencies.",
+      },
+    },
+  })));
+  await page.reload();
+  const issues = page.getByTestId("lrs-category-xirr-issues");
+  await issues.locator("summary").click();
+  await expect(issues).toContainText("recorded in INR");
+  await expect(issues).toContainText("holding currency is USD");
+});
+
 test("aggregate XIRR diagnostics expose blockers and selected native evidence", async ({ page }) => {
   await setup(page);
   await expect(page.getByTestId("foreign-aggregate-xirr-incomplete")).toContainText("1 holding unavailable. See Diagnostics for details.");

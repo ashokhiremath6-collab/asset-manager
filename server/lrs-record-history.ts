@@ -153,8 +153,8 @@ function objectValue(value: unknown, key: string): string | null {
   return typeof found === "string" && found ? found : null;
 }
 
-async function loadLineage(tx: TenantDbTx, tenantId: string, targetId: string) {
-  const rows = await tx.select({
+async function loadScopedLrsHoldings(tx: TenantDbTx, tenantId: string) {
+  return tx.select({
     holding: equityHoldings,
     metadata: lrsEntryMetadata,
     portfolio: portfolios,
@@ -167,6 +167,38 @@ async function loadLineage(tx: TenantDbTx, tenantId: string, targetId: string) {
       eq(lrsEntryMetadata.tenantId, tenantId),
     ))
     .where(and(eq(portfolios.tenantId, tenantId), eq(portfolios.type, "FOREIGN_STOCKS")));
+}
+
+export type LrsHistoryReadSnapshot = {
+  tenantId: string;
+  rows: ScopedHolding[];
+  trades: Array<typeof tradeTransactions.$inferSelect>;
+  events: Array<typeof lrsRecordHistoryEvents.$inferSelect>;
+  correctedHoldings: Map<string, typeof equityHoldings.$inferSelect>;
+};
+
+/** Request-local evidence only; never shared across tenants or cached after edits. */
+export async function loadLrsHistoryReadSnapshot(tx: TenantDbTx, tenantId: string): Promise<LrsHistoryReadSnapshot> {
+  const rows = await loadScopedLrsHoldings(tx, tenantId);
+  const ids = rows.map(row => row.holding.id);
+  const [trades, events, corrected] = await Promise.all([
+    ids.length ? tx.select().from(tradeTransactions).where(and(
+      eq(tradeTransactions.tenantId, tenantId), inArray(tradeTransactions.appliedHoldingId, ids),
+    )) : [],
+    ids.length ? tx.select().from(lrsRecordHistoryEvents).where(and(
+      eq(lrsRecordHistoryEvents.tenantId, tenantId), inArray(lrsRecordHistoryEvents.holdingId, ids),
+    )) : [],
+    overlayHoldingRows(tx, tenantId, "equity_holding", rows.map(row => row.holding)),
+  ]);
+  return {
+    tenantId, rows: rows as ScopedHolding[], trades, events,
+    correctedHoldings: new Map(corrected.map(row => [row.id, row as typeof equityHoldings.$inferSelect])),
+  };
+}
+
+async function loadLineage(tx: TenantDbTx, tenantId: string, targetId: string, snapshot?: LrsHistoryReadSnapshot) {
+  if (snapshot && snapshot.tenantId !== tenantId) throw new Error("LRS history snapshot tenant mismatch");
+  const rows = snapshot?.rows ?? await loadScopedLrsHoldings(tx, tenantId);
   const byId = new Map(rows.map((row) => [row.holding.id, row as ScopedHolding]));
   const target = byId.get(targetId);
   if (!target) return null;
@@ -323,10 +355,15 @@ export async function loadEffectiveLrsRecordHistory(
   tx: TenantDbTx,
   tenantId: string,
   holdingId: string,
+  snapshot?: LrsHistoryReadSnapshot,
 ): Promise<EffectiveLrsRecordHistoryTransaction[] | null> {
-  const lineage = await loadLineage(tx, tenantId, holdingId);
+  const lineage = await loadLineage(tx, tenantId, holdingId, snapshot);
   if (!lineage) return null;
-  const [events, imported] = await Promise.all([
+  const [events, imported] = snapshot ? [
+    snapshot.events.filter(row => lineage.ids.includes(row.holdingId)),
+    snapshot.trades.filter(row => row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId)
+      && ["BUY", "SELL"].includes(row.action || "")),
+  ] : await Promise.all([
     tx.select().from(lrsRecordHistoryEvents).where(and(
       eq(lrsRecordHistoryEvents.tenantId, tenantId),
       inArray(lrsRecordHistoryEvents.holdingId, lineage.ids),
@@ -548,22 +585,30 @@ export async function loadEffectiveLrsLedgerCashFlows(
   holdingId: string,
   onDiagnostic?: (diagnostic: HoldingLedgerDiagnostic) => void,
   throughDate?: string,
+  options?: { nativeOnly?: boolean; snapshot?: LrsHistoryReadSnapshot },
 ): Promise<{
   cashFlows: Array<{ date: string; amount: number; currency: string }>;
   projectedQuantity: number;
   purchasedQuantity: number;
   soldQuantity: number;
 } | null> {
-  const lineage = await loadLineage(tx, tenantId, holdingId);
+  const snapshot = options?.snapshot;
+  const lineage = await loadLineage(tx, tenantId, holdingId, snapshot);
   if (!lineage) return null;
-  const [terminal] = await overlayHoldingRows(tx, tenantId, "equity_holding", [lineage.current.holding]);
+  const terminal = snapshot
+    ? snapshot.correctedHoldings.get(lineage.current.holding.id)
+    : (await overlayHoldingRows(tx, tenantId, "equity_holding", [lineage.current.holding]))[0];
   if (!terminal) return null;
-  const rows = await tx.select().from(tradeTransactions).where(and(
+  const rows = snapshot
+    ? snapshot.trades.filter(row => row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId))
+    : await tx.select().from(tradeTransactions).where(and(
     eq(tradeTransactions.tenantId, tenantId),
     inArray(tradeTransactions.appliedHoldingId, lineage.ids),
   ));
   const currentRows = selectCurrentLedgerVersions(rows);
-  const events = await tx.select().from(lrsRecordHistoryEvents).where(and(
+  const events = snapshot
+    ? snapshot.events.filter(row => lineage.ids.includes(row.holdingId))
+    : await tx.select().from(lrsRecordHistoryEvents).where(and(
     eq(lrsRecordHistoryEvents.tenantId, tenantId),
     inArray(lrsRecordHistoryEvents.holdingId, lineage.ids),
   ));
@@ -578,8 +623,17 @@ export async function loadEffectiveLrsLedgerCashFlows(
     portfolioId: lineage.current.portfolio.id,
   }));
   const investmentCurrency = resolveInvestmentCurrency(terminal, lineage.current.portfolio);
+  // Individual holding performance uses its native-currency evidence. The
+  // category adapter opts into exactly that boundary; lifetime aggregation
+  // retains its existing mixed-currency policy until separately reviewed.
+  const eligible = options?.nativeOnly
+    ? revised.filter(row => row.currency?.toUpperCase() === investmentCurrency?.toUpperCase())
+    : revised;
   const emitDiagnostic = (diagnostic: HoldingLedgerDiagnostic) => onDiagnostic?.({
     ...diagnostic,
+    reasonCode: options?.nativeOnly && diagnostic.reasonCode === "no_cash_flows" && revised.length > 0 && eligible.length === 0
+      ? `Transactions are recorded in ${Array.from(new Set(revised.map(row => row.currency || "unknown"))).join(", ")}, but the holding currency is ${investmentCurrency}. Review the transaction currencies.`
+      : diagnostic.reasonCode,
     storedRowCount: rows.length,
     currentRowCount: currentRows.length,
   });
@@ -592,7 +646,7 @@ export async function loadEffectiveLrsLedgerCashFlows(
     },
     portfolioId: lineage.current.portfolio.id,
     transactions: throughDate
-      ? revised.filter(row => {
+      ? eligible.filter(row => {
           const date = row.valueDate || row.tradeDate;
           // Keep malformed dates for validation; only exclude proven future flows.
           const parsed = new Date(`${date}T00:00:00.000Z`);
@@ -601,7 +655,7 @@ export async function loadEffectiveLrsLedgerCashFlows(
             || parsed.toISOString().slice(0, 10) !== date
             || date <= throughDate;
         })
-      : revised,
+      : eligible,
     allowIdentityMatch: false,
   }, emitDiagnostic);
   if (!projection) return { cashFlows: [], projectedQuantity: 0, purchasedQuantity: 0, soldQuantity: 0 };

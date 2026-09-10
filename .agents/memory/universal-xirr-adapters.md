@@ -19,6 +19,12 @@ For aggregate LRS XIRR, convert each native-currency realised flow to INR using 
 
 **How to apply:** Keep subtotal calculations independent of headline completion and apply the same owner, advisor, and investment-type filters as the table. Combine dated INR cash flows, retain explicit predecessor history, and fail closed for missing evidence within the selected current holdings. A displayed per-holding return is not enough to infer aggregate cash flows.
 
+**Currency and revision validation:** A populated individual LRS return does not establish that its transaction currency labels are correct. Resolve explicit record-history revisions using the same authoritative history as individual performance, and request confirmation before treating INR-labelled amounts as USD.
+
+**Why:** Real records included an edited cash sale whose security row was reversed, and native-looking trade prices labelled INR. A different ledger projection lost the retained sale; silently changing currency would conceal a separate data error.
+
+**How to apply:** Replay the actual affected history when diagnosing subtotal failures, keep revision and native-currency boundaries consistent, show the exact blocker visibly, and batch request-local tenant evidence rather than re-reading whole history for each holding.
+
 **Manual-ledger exception:** Asset classes with no authoritative transaction source may share one manual-only ledger and manual terminal valuations. Corrections and reversals stay append-only; zero is valid only as a terminal valuation.
 
 **Why:** Mixing imported or statement evidence into a user-staged ledger obscures provenance, while mutable edits break auditability and can silently rewrite historical XIRR.

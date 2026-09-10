@@ -1195,6 +1195,18 @@ export default function ForeignStocks() {
                     })}
                   </div>
                 </details>
+                {Object.values(categoryXirr?.categories || {}).some(result => result.status === "unavailable" && !result.notApplicable) && (
+                  <details className="mb-3 rounded-md border border-amber-300/50 bg-amber-50/30 p-3 text-sm" data-testid="lrs-category-xirr-issues">
+                    <summary className="cursor-pointer font-medium">Asset-class XIRRs need review — see the reasons</summary>
+                    <p className="mt-2 text-muted-foreground">A subtotal requires consistent dated cash flows for every holding in that asset class. Individual displayed returns alone are not enough.</p>
+                    {Object.entries(categoryXirr?.categories || {}).filter(([, result]) => result.status === "unavailable" && !result.notApplicable).map(([category, result]) => (
+                      <div key={category} className="mt-3">
+                        <p className="font-medium">{category}</p>
+                        <p className="mt-1 break-words text-muted-foreground">{result.reason}</p>
+                      </div>
+                    ))}
+                  </details>
+                )}
                 <ChevronHoldingsTable rows={chevronRows} groupXirr={categoryAggregateXirr} testIdPrefix="lrs" showInrColumns editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="Correct imported investment details here. This creates an audited correction overlay; use “Edit metadata” only for advisor and type." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }, { key: "isin", apiKey: "isin" }, { key: "folio", apiKey: "accountId", label: "Account ID" }]} />
               </>
             )}
