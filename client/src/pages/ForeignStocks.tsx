@@ -24,6 +24,7 @@ import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { DbsStatementVault } from "@/components/DbsStatementVault";
 import { LrsEntryDialog } from "@/components/LrsEntryDialog";
 import { LrsRecordHistoryDialog } from "@/components/LrsRecordHistoryDialog";
+import { LrsDiagnosticsPanel, type LrsDiagnostics, type LrsHeadlineDiagnostics } from "@/components/LrsDiagnosticsPanel";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { lrsApi, LRS_INVESTMENT_TYPES, LRS_TYPE_GROUPS } from "@/lib/lrs-api";
 import { toLrsDisplayInvestmentType } from "@shared/lrs-entry";
@@ -97,6 +98,7 @@ export default function ForeignStocks() {
   const [advisorFilter, setAdvisorFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [historyHolding, setHistoryHolding] = useState<any>(null);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [transactionPickerOpen, setTransactionPickerOpen] = useState(false);
   const [transactionHoldingId, setTransactionHoldingId] = useState("");
   const [setupDrafts, setSetupDrafts] = useState<Record<string, { advisorId: string; investmentType: string }>>({});
@@ -155,11 +157,12 @@ export default function ForeignStocks() {
     if (typeFilter !== "all") params.set("investmentType", typeFilter);
     return params.toString();
   }, [aggregateEntityIds, advisorFilter, typeFilter, globalEntityFilter, localFilter]);
-  const { data: aggregateXirr, isLoading: aggregateXirrLoading } = useQuery<{
+  const { data: aggregateXirr, isLoading: aggregateXirrLoading, isFetching: aggregateXirrFetching, error: aggregateXirrError, refetch: refetchAggregateXirr } = useQuery<{
     rateUnit: "percentage-points";
     currency: "INR";
     headline: { status: "calculated" | "unavailable"; value: number | null; reason: string | null };
     categories: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null }>;
+    diagnostics?: LrsDiagnostics;
   }>({
     queryKey: ["lrs-aggregate-xirr", aggregateQueryString],
     queryFn: async () => {
@@ -172,6 +175,29 @@ export default function ForeignStocks() {
     staleTime: 60_000,
     retry: false,
   });
+  const {
+    data: lrsHeadline,
+    isLoading: lrsHeadlineLoading,
+    isFetching: lrsHeadlineFetching,
+    error: lrsHeadlineError,
+    refetch: refetchLrsHeadline,
+  } = useQuery<LrsHeadlineDiagnostics>({
+    queryKey: ["lrs-headline", aggregateQueryString],
+    queryFn: async () => {
+      const response = await fetch(`/api/lrs/headline${aggregateQueryString ? `?${aggregateQueryString}` : ""}`, {
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Failed to load the authoritative LRS headline");
+      return response.json();
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+  const diagnosticReviewLineages = useMemo(() => (aggregateXirr?.diagnostics?.lineages || []).filter(lineage =>
+    (lineage.reviewFlags || []).length > 0 || (lineage.warnings || []).length > 0
+  ), [aggregateXirr]);
+  const unavailableDiagnosticCount = useMemo(() => (aggregateXirr?.diagnostics?.lineages || [])
+    .filter(lineage => lineage.status === "unavailable").length, [aggregateXirr]);
 
   const scopedHoldings = useMemo(() => {
     return (lrsHoldings || [])
@@ -292,25 +318,13 @@ export default function ForeignStocks() {
     ]),
   ), [aggregateXirr]);
 
-  const visibleSummary = useMemo(() => {
-    let totalValueInr = 0;
-    let missingInrValuations = 0;
-    for (const row of chevronRows) {
-      const inrValue = Number(row.currentValueInr);
-      if (row.currentValueInr != null && Number.isFinite(inrValue)) {
-        totalValueInr += inrValue;
-      } else if (Number(row.currentValue || 0) !== 0) {
-        missingInrValuations += 1;
-      }
-    }
-    return {
-      totalValueInr,
-      missingInrValuations,
-      totalStocks: filteredHoldings.length,
-      portfolioCount: new Set(filteredHoldings.map((holding: any) => holding.portfolioId).filter(Boolean)).size,
-      currencies: [...new Set(chevronRows.map(row => String(row.currency || "").toUpperCase()).filter(Boolean))].sort(),
-    };
-  }, [chevronRows, filteredHoldings]);
+  const visibleSummary = useMemo(() => ({
+    totalValueInr: Number(lrsHeadline?.totalValueInr || 0),
+    missingInrValuations: Number(lrsHeadline?.missingInrValuations || 0),
+    totalStocks: Number(lrsHeadline?.holdingsCount || 0),
+    portfolioCount: Number(lrsHeadline?.portfolioCount || 0),
+    currencies: [...new Set(chevronRows.map(row => String(row.currency || "").toUpperCase()).filter(Boolean))].sort(),
+  }), [chevronRows, lrsHeadline]);
 
   const fmtCr = (val: number) => {
     if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
@@ -321,13 +335,20 @@ export default function ForeignStocks() {
   // Realised, fully exited lineages still contribute to aggregate XIRR even
   // when no current holding row remains visible.
   const showForeignSummary = !holdingsLoading && foreignPortfolios.length > 0;
+  const invalidateLrsValues = () => {
+    queryClient.invalidateQueries({ queryKey: ["lrs-holdings"] });
+    queryClient.invalidateQueries({ queryKey: ["lrs-headline"] });
+    queryClient.invalidateQueries({ queryKey: ["lrs-aggregate-xirr"] });
+    queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    queryClient.invalidateQueries({ queryKey: ["family"] });
+  };
 
   const createMutation = useMutation({
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "FOREIGN_STOCKS" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      invalidateLrsValues();
       queryClient.invalidateQueries({ queryKey: ["family"] });
       queryClient.invalidateQueries({ queryKey: ["family-groups"] });
       setShowCreate(false);
@@ -342,14 +363,14 @@ export default function ForeignStocks() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      invalidateLrsValues();
       toast({ title: "LRS portfolio deleted" });
     },
   });
   const deleteHoldingMutation = useMutation({
     mutationFn: (id: string) => lrsApi.deleteEntry(id),
     onSuccess: () => {
-      queryClient.invalidateQueries();
+      invalidateLrsValues();
       setConfirmHoldingId(null);
       toast({ title: "Entry removed from current values" });
     },
@@ -357,7 +378,7 @@ export default function ForeignStocks() {
   });
   const assignmentMutation = useMutation({
     mutationFn: ({ id, assignment }: { id: string; assignment: { advisorId: string; investmentType: string }; continueToHistory?: any }) => lrsApi.saveEntry(id, assignment),
-    onSuccess: (_saved, variables) => { queryClient.invalidateQueries({ queryKey: ["lrs-holdings"] }); toast({ title: "Investment assignment saved" }); if (variables.continueToHistory) setHistoryHolding({ ...variables.continueToHistory, ...variables.assignment }); },
+    onSuccess: (_saved, variables) => { invalidateLrsValues(); toast({ title: "Investment assignment saved" }); if (variables.continueToHistory) setHistoryHolding({ ...variables.continueToHistory, ...variables.assignment }); },
     onError: (e: any) => toast({ title: "Could not save assignment", description: e.message, variant: "destructive" }),
   });
 
@@ -463,7 +484,7 @@ export default function ForeignStocks() {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["/api/lrs/statements"] });
       queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      invalidateLrsValues();
     } catch (err: any) {
       toast({ title: "Import failed", description: err.message, variant: "destructive" });
     } finally {
@@ -663,6 +684,25 @@ export default function ForeignStocks() {
         }
       }} onOpenChange={(open) => setEntryDialog(open ? entryDialog : { open: false })} />
       <LrsRecordHistoryDialog open={!!historyHolding} holding={historyHolding} onOpenChange={(open) => { if (!open) setHistoryHolding(null); }} onReopenCurrent={(holding) => setHistoryHolding(holding)} onOpenSetup={() => { const entry = historyHolding; setHistoryHolding(null); setEntryDialog({ open: true, entry }); }} />
+      <LrsDiagnosticsPanel
+        open={diagnosticsOpen}
+        onOpenChange={setDiagnosticsOpen}
+        diagnostics={aggregateXirr?.diagnostics}
+        headline={lrsHeadline}
+        headlineLoading={lrsHeadlineLoading}
+        headlineError={lrsHeadlineError as Error | null}
+        loading={aggregateXirrLoading}
+        refreshing={aggregateXirrFetching || lrsHeadlineFetching}
+        error={aggregateXirrError as Error | null}
+        onRefresh={() => { void refetchAggregateXirr(); void refetchLrsHeadline(); }}
+        editableHoldingIds={new Set((lrsHoldings || []).map((holding: any) => holding.id))}
+        onEditHistory={(holdingId) => {
+          const holding = (lrsHoldings || []).find((item: any) => item.id === holdingId);
+          if (!holding) return;
+          setDiagnosticsOpen(false);
+          setHistoryHolding(holding);
+        }}
+      />
       <Dialog open={advisorDialog} onOpenChange={setAdvisorDialog}>
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>Manage advisors</DialogTitle></DialogHeader>
@@ -941,7 +981,11 @@ export default function ForeignStocks() {
           <Card>
             <CardContent className="pt-5 pb-4">
               <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">{valuationIncomplete ? "INR valuation coverage" : "Total Value (INR)"}</p>
-              {valuationIncomplete ? (
+              {lrsHeadlineLoading ? (
+                <p className="text-lg font-semibold text-muted-foreground">Loading authoritative total…</p>
+              ) : lrsHeadlineError ? (
+                <div role="alert" className="text-sm text-destructive">LRS total could not be loaded: {(lrsHeadlineError as Error).message}</div>
+              ) : valuationIncomplete ? (
                 <div data-testid="foreign-summary-incomplete">
                   <p className="text-lg font-bold tracking-tight text-amber-800">Complete INR total unavailable</p>
                   <p className="mt-1 text-xs text-muted-foreground">Known INR subtotal</p>
@@ -951,12 +995,17 @@ export default function ForeignStocks() {
               ) : (
                  <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-value" data-private><AmountWithTooltip value={visibleSummary.totalValueInr} display={fmtCr(visibleSummary.totalValueInr)} /></p>
               )}
-               <p className="text-xs text-muted-foreground mt-1">Across {visibleSummary.portfolioCount} portfolios</p>
+               <p className="text-xs text-muted-foreground mt-1">Across {visibleSummary.portfolioCount} portfolios · same source as Dashboard</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="pt-5 pb-4">
-              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Aggregate XIRR (INR)</p>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground uppercase tracking-wider">Aggregate XIRR (INR)</p>
+                <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => setDiagnosticsOpen(true)} data-testid="button-lrs-diagnostics">
+                  Diagnostics
+                </Button>
+              </div>
               {aggregateXirrLoading ? (
                 <p className="text-lg font-semibold text-muted-foreground">Loading…</p>
               ) : aggregateXirr?.headline.status === "calculated" && aggregateXirr.headline.value != null ? (
@@ -966,7 +1015,15 @@ export default function ForeignStocks() {
               ) : (
                 <div data-testid="foreign-aggregate-xirr-incomplete">
                   <p className="text-lg font-bold tracking-tight text-amber-800">Unavailable</p>
-                  <p className="mt-1 text-xs text-muted-foreground">{aggregateXirr?.headline.reason || "Complete dated history and FX coverage are required."}</p>
+                  {unavailableDiagnosticCount > 0 ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {unavailableDiagnosticCount} holding{unavailableDiagnosticCount === 1 ? "" : "s"} unavailable. See Diagnostics for details.
+                    </p>
+                  ) : (
+                    <p className="mt-1 line-clamp-3 text-xs text-muted-foreground">
+                      {aggregateXirr?.headline.reason || "Complete dated history and FX coverage are required."}
+                    </p>
+                  )}
                 </div>
               )}
               <p className="text-xs text-muted-foreground mt-1">Money-weighted from INR cash flows</p>
@@ -996,6 +1053,24 @@ export default function ForeignStocks() {
               <p className="font-mono text-sm font-semibold" data-private>{Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
             </div>
           ))}
+        </div>
+      )}
+      {diagnosticReviewLineages.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="lrs-diagnostics-review-notice" role="alert">
+          <div>
+            <p className="font-semibold">Stored transaction evidence needs review</p>
+            <p className="mt-0.5">
+              {diagnosticReviewLineages.map(lineage => {
+                const warnings = [...new Set([...(lineage.reviewFlags || []), ...(lineage.warnings || [])])]
+                  .map(warning => warning === "possible_unrecorded_corporate_action_review"
+                    ? "possible unrecorded corporate action"
+                    : warning)
+                  .join("; ");
+                return `${lineage.name || "Unnamed holding"}: ${warnings}`;
+              }).join(" · ")}. Values and XIRR have not been corrected or estimated.
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => setDiagnosticsOpen(true)}>Review diagnostics</Button>
         </div>
       )}
 

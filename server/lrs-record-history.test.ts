@@ -5,8 +5,11 @@ import {
   deriveLrsDividendAmounts,
   deriveLrsHistoryAmount,
   lrsHistoryInputSchema,
+  mergeLrsRecordRevisionsIntoLedger,
   resolveLrsValuationQuantity,
 } from "./lrs-record-history";
+import { projectHoldingLedger } from "./holding-xirr-cashflows";
+import { LRS_RECORD_HISTORY_ACTIONS, isLrsSplitAction } from "@shared/lrs-record-history";
 
 test("LRS terminal projection scales from the quantity represented by its valuation", () => {
   assert.equal(resolveLrsValuationQuantity({
@@ -91,4 +94,99 @@ test("LRS record-only history validates and derives dividends server-side", () =
   ]) {
     assert.equal(lrsHistoryInputSchema.safeParse(input).success, false);
   }
+});
+
+test("LRS record-only split requires an explicit nonzero signed unit adjustment", () => {
+  assert.deepEqual(LRS_RECORD_HISTORY_ACTIONS, ["BUY", "SELL", "DIVIDEND", "SPLIT"]);
+  assert.equal(isLrsSplitAction("SPLIT"), true);
+  assert.equal(isLrsSplitAction("BUY"), false);
+  assert.equal(lrsHistoryInputSchema.safeParse({
+    action: "SPLIT", tradeDate: "2022-07-18", quantity: 285,
+    currency: "USD", notes: "Explicit split correction",
+  }).success, true);
+  for (const input of [
+    { action: "SPLIT", tradeDate: "2022-07-18", quantity: 0, currency: "USD" },
+    { action: "SPLIT", tradeDate: "2022-07-18", quantity: 285, price: 0, currency: "USD" },
+    { action: "SPLIT", tradeDate: "2022-07-18", quantity: 285, fees: 0, currency: "USD" },
+  ]) {
+    assert.equal(lrsHistoryInputSchema.safeParse(input).success, false);
+  }
+});
+
+test("correcting an imported BUY to SPLIT preserves units and removes its cash cost", () => {
+  const rows = [
+    {
+      id: "buy-15", action: "BUY", tradeDate: "2022-07-18", quantity: 15,
+      price: 2430.399, amount: 36455.984, charges: 0, currency: "USD",
+      appliedHoldingId: "alphabet", portfolioId: "lrs",
+    },
+    {
+      id: "buy-285", action: "BUY", tradeDate: "2022-07-18", quantity: 285,
+      price: 2430.399, amount: 692663.7, charges: 0, currency: "USD",
+      appliedHoldingId: "alphabet", portfolioId: "lrs", legKind: "SECURITY",
+    },
+    {
+      id: "buy-285-cash", action: "BUY", tradeDate: "2022-07-18", quantity: 0,
+      price: null, amount: 692663.7, signedCashAmount: -692663.7, charges: 0,
+      currency: "USD", appliedHoldingId: "alphabet", portfolioId: "lrs", legKind: "CASH",
+    },
+    {
+      id: "buy-310", action: "BUY", tradeDate: "2023-01-01", quantity: 310,
+      price: 161.4, amount: 50034, charges: 0, currency: "USD",
+      appliedHoldingId: "alphabet", portfolioId: "lrs",
+    },
+  ] as any;
+  const splitV2 = {
+    recordId: "buy-285", sourceTradeTransactionId: "buy-285", holdingId: "alphabet",
+    version: 2, action: "SPLIT", tradeDate: "2022-07-18", quantity: 285,
+    price: null, fees: 0, amount: 0, currency: "USD", isDeleted: false,
+  } as any;
+  const revised = mergeLrsRecordRevisionsIntoLedger(rows, [splitV2], "alphabet", "lrs");
+  const corrected = revised.find(row => row.id === "buy-285");
+  assert.equal(corrected?.action, "SPLIT");
+  assert.equal(corrected?.amount, 0);
+  assert.equal(corrected?.price, null);
+  assert.equal(revised.some(row => row.id === "buy-285-cash"), false);
+
+  const projection = projectHoldingLedger({
+    holding: { id: "alphabet", entityId: "entity", companyName: "Alphabet", quantity: 610, currency: "USD" },
+    portfolioId: "lrs",
+    transactions: revised,
+    allowIdentityMatch: false,
+  });
+  assert.ok(projection);
+  assert.equal(projection.netQuantity, 610);
+  assert.deepEqual(projection.cashFlows.map(flow => flow.amount), [-36455.984, -50034]);
+
+  const terminal = applyEffectiveLrsHistoryToTerminal([
+    { action: "BUY", tradeDate: "2022-07-18", quantity: 15 },
+    { action: "SPLIT", tradeDate: "2022-07-18", quantity: 285 },
+    { action: "BUY", tradeDate: "2023-01-01", quantity: 310 },
+  ] as any, {
+    quantity: 610, valuationQuantity: 610, currentValue: 100_000,
+    valuationDate: "2025-01-01",
+  });
+  assert.equal(terminal.quantity, 610);
+  assert.equal(terminal.currentValue, 100_000);
+});
+
+test("latest append-only split revision wins without rewriting prior evidence", () => {
+  const rows = [{
+    id: "imported", action: "BUY", tradeDate: "2022-07-18", quantity: 285,
+    price: 2430.399, amount: 692663.7, charges: 0, currency: "USD",
+    appliedHoldingId: "alphabet", portfolioId: "lrs",
+  }] as any;
+  const event = (version: number, quantity: number) => ({
+    recordId: "imported", sourceTradeTransactionId: "imported", holdingId: "alphabet",
+    version, action: "SPLIT", tradeDate: "2022-07-18", quantity,
+    price: null, fees: 0, amount: 0, currency: "USD", isDeleted: false,
+  }) as any;
+  const revised = mergeLrsRecordRevisionsIntoLedger(
+    rows, [event(3, 300), event(2, 285)], "alphabet", "lrs",
+  );
+  assert.equal(revised.length, 1);
+  assert.equal(revised[0].action, "SPLIT");
+  assert.equal(revised[0].quantity, 300);
+  assert.equal(rows[0].action, "BUY");
+  assert.equal(rows[0].amount, 692663.7);
 });

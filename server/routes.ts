@@ -166,6 +166,7 @@ import { currentIstIsoDate } from "@shared/ist-date";
 import { normalizeInvestmentCurrency, resolveInvestmentCurrency } from "@shared/investment-currency";
 import { getDatedFxRate } from "./dated-fx";
 import { aggregateHoldingInrProjection, valueLiveHolding } from "./live-holding-valuation";
+import { calculateAuthoritativeLrsHeadline } from "./lrs-headline";
 import { resolvePersistedFxQuote } from "./persisted-fx";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { historyOnlyCorrectionErrors } from "./trade-history";
@@ -243,7 +244,16 @@ async function overlayHoldingRead(
   family: Parameters<typeof overlayHoldingRows>[2],
   rows: any[],
 ) {
-  return withTenantDbContext((req.user as any).id, tenantId,
+  return overlayHoldingReadForUser((req.user as any).id, tenantId, family, rows);
+}
+
+async function overlayHoldingReadForUser(
+  userId: string,
+  tenantId: string,
+  family: Parameters<typeof overlayHoldingRows>[2],
+  rows: any[],
+) {
+  return withTenantDbContext(userId, tenantId,
     tx => overlayHoldingRows(tx, tenantId, family, rows));
 }
 
@@ -2399,6 +2409,7 @@ export async function registerRoutes(
     checkRole: checkTenantRole,
     userId: getUserId,
     withTenant: withTenantDbContext,
+    invalidateDashboardCache: (tenantId) => dashboardResponseCache.invalidateTenant(tenantId),
   });
   registerLrsAggregateXirrRoute(app, {
     resolveTenantId: resolveActiveTenantId,
@@ -3437,8 +3448,7 @@ export async function registerRoutes(
 
   // Batch: flattened holdings across all LRS portfolios (latest snapshot each),
   // powering the LRS list view. Entity/group scoping happens client-side.
-  app.get("/api/portfolios/lrs-holdings", async (req: Request, res: Response) => {
-    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+  const loadAuthoritativeLrsHoldings = async (tenantId: string, userId: string) => {
     try {
       const [allPortfolios, allEntities] = await Promise.all([
         storage.getPortfolios(undefined, tenantId),
@@ -3453,7 +3463,7 @@ export async function registerRoutes(
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
       const { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors } = await withTenantDbContext(
-        getUserId(req),
+        userId,
         tenantId,
         async (tx) => {
           const lrsCategoryAssignments = await tx.select({
@@ -3624,8 +3634,8 @@ export async function registerRoutes(
         const { latest, holdings } = current;
         return { portfolio: p, p, latest, holdings, partial: current.partial };
       }))).filter(Boolean) as Array<{ portfolio: any; p: any; latest: any; holdings: any[]; partial: boolean }>;
-      const correctedLrsHoldings = await overlayHoldingRead(
-        req,
+      const correctedLrsHoldings = await overlayHoldingReadForUser(
+        userId,
         tenantId,
         "equity_holding",
         rawLrsCandidates.flatMap((candidate) => candidate.holdings),
@@ -3844,6 +3854,16 @@ export async function registerRoutes(
             { ...h, ticker: h.ticker || sym || null },
             lrsCategoryAssignments.filter((assignment) => assignment.portfolioId === p.id),
           );
+          const liveQuoteDate = quote && !liveValuation.livePricingUnavailableReason
+            ? quote.observedAt
+              ?? (sym && liveQuoteCache.get(sym)
+                ? new Date(liveQuoteCache.get(sym)!.ts).toISOString()
+                : null)
+            : null;
+          const authoritativePriceDate = liveQuoteDate
+            ?? normalizeDateToIso(
+              metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
+            );
           rows.push({
             ...displayHolding,
             ...liveValuation,
@@ -3877,6 +3897,9 @@ export async function registerRoutes(
             nativeCurrentValue,
             currentValueInr,
             livePriced: !!quote && !liveValuation.livePricingUnavailableReason,
+            valuationSource: liveQuoteDate ? "cached" : "statement",
+            priceDate: authoritativePriceDate,
+            valuationStale: isValuationDateStale(authoritativePriceDate),
             gainValue: displayMetrics?.gainValue ??
               ((currentValue != null && displayHolding.purchaseValue != null)
                 ? currentValue - displayHolding.purchaseValue
@@ -3907,7 +3930,76 @@ export async function registerRoutes(
           });
         }
       }
-      res.json(rows);
+      return rows;
+    } catch (err: any) {
+      throw err;
+    }
+  };
+
+  app.get("/api/portfolios/lrs-holdings", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      res.json(await loadAuthoritativeLrsHoldings(tenantId, getUserId(req)));
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/lrs/headline", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const requestedEntityIds = typeof req.query.entityIds === "string"
+        ? req.query.entityIds.split(",").map((id) => id.trim()).filter(Boolean)
+        : [];
+      const entityIds = typeof req.query.entityIds === "string" ? new Set(requestedEntityIds) : null;
+      if (entityIds) {
+        const validIds = new Set(
+          (await storage.getEntities(undefined, tenantId)).map((entity) => entity.id),
+        );
+        if (requestedEntityIds.some((id) => !validIds.has(id))) {
+          return res.status(400).json({ error: "Unknown entity" });
+        }
+      }
+      const includeUnassigned =
+        req.query.includeUnassigned === "1" || req.query.includeUnassigned === "true";
+      const advisorId = typeof req.query.advisorId === "string"
+        ? req.query.advisorId.trim()
+        : "";
+      const investmentType = typeof req.query.investmentType === "string"
+        ? req.query.investmentType.trim()
+        : "";
+      let rows = await loadAuthoritativeLrsHoldings(tenantId, getUserId(req));
+      if (advisorId) {
+        rows = rows.filter((row: any) =>
+          advisorId === "unassigned" ? !row.advisorId : row.advisorId === advisorId);
+      }
+      if (investmentType) {
+        rows = rows.filter((row: any) => row.investmentType === investmentType);
+      }
+      const headline = calculateAuthoritativeLrsHeadline(
+        rows,
+        { entityIds, includeUnassigned },
+      );
+      res.json({
+        totalValueInr: headline.valueInr,
+        knownValueInr: headline.valueInr,
+        valuationComplete: headline.valuationComplete,
+        missingInrValuations: headline.missingInrValuations,
+        holdingsCount: headline.rows.length,
+        portfolioCount: headline.portfolioCount,
+        portfolioBreakdown: headline.portfolios.map((portfolio) => ({
+          portfolioId: portfolio.portfolioId,
+          portfolioName: portfolio.portfolioName,
+          currency: portfolio.currency,
+          value: portfolio.value,
+          valueInr: portfolio.valueInr,
+          snapshotDate: portfolio.snapshotDate,
+          valuationComplete: portfolio.valuationComplete,
+          valuationSource: portfolio.valuationSource,
+          priceDate: portfolio.priceDate,
+          valuationStale: portfolio.valuationStale,
+        })),
+      });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -11935,7 +12027,12 @@ export async function registerRoutes(
       return res.json(cachedResponse);
     }
 
-    const dashboardPortfolios = allPortfolios.filter(isCanonicalPortfolio);
+    // LRS has its own authoritative corrected register loader below. Exclude
+    // FOREIGN_STOCKS before dashboard bulk snapshot reads and overlays so it
+    // is never loaded and valued twice.
+    const dashboardPortfolios = allPortfolios.filter(
+      (portfolio) => isCanonicalPortfolio(portfolio) && portfolio.type !== "FOREIGN_STOCKS",
+    );
 
     let grandTotal = 0;
     let allHoldings: any[] = [];
@@ -11966,7 +12063,7 @@ export async function registerRoutes(
 
     // Phase 1: gather latest snapshot + holdings for every portfolio so listed
     // equity holdings can be batch re-priced from persisted closing quotes.
-    const LIVE_PRICED_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
+    const LIVE_PRICED_TYPES = new Set(["DIRECT_EQUITY"]);
     const [
       snapshotEntriesByPortfolio,
       rawPiInvestments,
@@ -11983,7 +12080,6 @@ export async function registerRoutes(
       watchlistItems,
       themes,
       dashboardSecurityResolver,
-      deletedLrsMetadataRows,
     ] = await Promise.all([
       loadDashboardSnapshotEntries(dashboardPortfolios.map(p => p.id), tenantId, getUserId(req)),
       storage.getPrivateInvestments(undefined, tenantId),
@@ -12001,13 +12097,6 @@ export async function registerRoutes(
       storage.getWatchlist(undefined, tenantId),
       storage.getThemes(undefined, tenantId),
       loadSecurityQuoteResolver(),
-      withTenantDbContext(getUserId(req), tenantId, (tx) =>
-        tx.select({ holdingId: lrsEntryMetadata.holdingId })
-          .from(lrsEntryMetadata)
-          .where(and(
-            eq(lrsEntryMetadata.tenantId, tenantId),
-            isNotNull(lrsEntryMetadata.deletedAt),
-          ))),
     ]);
     phase("bulk_load");
     // Use the same canonical latest-account projection as Bank & Cash and
@@ -12138,27 +12227,8 @@ export async function registerRoutes(
     }
     // Drop duplicate same-name portfolios (same register imported by more
     // than one shared-group user) before totalling — keep the newest snapshot.
-    const deletedLrsHoldingIds = new Set(deletedLrsMetadataRows.map((row) => row.holdingId));
-    let removedLrsHoldingCount = 0;
-    let removedLrsStoredValue = 0;
     const dedupedPortfolioEntries = dedupePortfolioEntries(portfolioEntriesRaw);
-    const currentViewPortfolioEntries = applyLrsCurrentView(dedupedPortfolioEntries);
-    const tombstoneFilteredEntries = currentViewPortfolioEntries.flatMap((entry) => {
-      if (entry.portfolio.type !== "FOREIGN_STOCKS") return [entry];
-      const holdings = entry.holdings.filter((holding) => {
-        if (!deletedLrsHoldingIds.has(holding.id)) return true;
-        removedLrsHoldingCount++;
-        removedLrsStoredValue += Number(holding.currentValue || 0);
-        return false;
-      });
-      if (holdings.length === 0) return [];
-      return [{
-        ...entry,
-        holdings,
-        partial: (entry as any).partial || holdings.length !== entry.holdings.length,
-      }];
-    });
-    let portfolioEntries = tombstoneFilteredEntries;
+    let portfolioEntries = dedupedPortfolioEntries;
     if (entityFilter) {
       // Keep a portfolio when it belongs to the entity, or when it contains
       // holdings tagged to the entity (holding tag overrides portfolio tag).
@@ -12175,6 +12245,14 @@ export async function registerRoutes(
         })
         .filter((e): e is NonNullable<typeof e> => e !== null);
     }
+    // FOREIGN_STOCKS must not be valued a second time from dashboard snapshot
+    // rows. The LRS register builder is the sole authority for supersession,
+    // tombstones, append-only ledger corrections, persisted quotes and FX.
+    const authoritativeLrsRows = await loadAuthoritativeLrsHoldings(tenantId, getUserId(req));
+    const authoritativeLrsHeadline = calculateAuthoritativeLrsHeadline(
+      authoritativeLrsRows,
+      { entityIds: entityFilter, includeUnassigned },
+    );
     const liveSymbols: string[] = [];
     for (const { portfolio, holdings } of portfolioEntries) {
       if (LIVE_PRICED_TYPES.has(portfolio.type)) {
@@ -12261,40 +12339,8 @@ export async function registerRoutes(
           snapshotValue: canonicalSnapshotBaseValue(entry),
           snapshotCurrency: headerCurrency,
           snapshotFxRate: fxRates[headerCurrency] ?? null,
-          // LRS is an instrument register: its headline and Dashboard total
-          // must both equal the corrected current rows. Snapshot headers can
-          // retain superseded/imported values and must not be added as a
-          // residual after those rows have been revalued.
-          partial: isPartial || portfolio.type === "FOREIGN_STOCKS",
+          partial: isPartial,
         });
-        if (portfolio.type === "FOREIGN_STOCKS") {
-          logInvestmentDiagnostic({
-            requestId,
-            tenantId,
-            area: "dashboard-lrs",
-            event: "portfolio-valuation",
-            status: liveInrProjection.valuationComplete ? "ok" : "warning",
-            portfolioId: portfolio.id,
-            details: {
-              portfolioName: portfolio.name,
-              entityId: portfolio.entityId,
-              snapshotId: latest.id,
-              snapshotDate: latest.asOfDate,
-              evidenceKind: latest.evidenceKind,
-              holdingCount: holdings.length,
-              partial: isPartial,
-              snapshotValue: canonicalSnapshotBaseValue(entry),
-              snapshotCurrency: headerCurrency,
-              rowValueInr: holdings.reduce(
-                (sum, holding) => sum + Number(holding.currentValueInr || 0),
-                0,
-              ),
-              knownValueInr: liveInrProjection.knownValueInr,
-              residualValueInr: liveInrProjection.residualValueInr,
-              valuationComplete: liveInrProjection.valuationComplete,
-            },
-          });
-        }
         if (!liveInrProjection.valuationComplete) {
           livePricingWarnings.push(`${portfolio.name}: INR valuation is incomplete`);
           dashboardValuationComplete = false;
@@ -12384,6 +12430,62 @@ export async function registerRoutes(
       }
       allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate: fxRate ?? null })));
     }
+
+    // Consume exactly the same row sum shown by the LRS page. In particular,
+    // do not add a snapshot residual for this instrument register.
+    grandTotal += authoritativeLrsHeadline.valueInr;
+    typeBreakdown.LRS = (typeBreakdown.LRS || 0) + authoritativeLrsHeadline.valueInr;
+    if (!authoritativeLrsHeadline.valuationComplete) {
+      dashboardValuationComplete = false;
+      dashboardValuationWarnings.push(
+        `LRS: INR valuation is unavailable for ${authoritativeLrsHeadline.missingInrValuations} current position(s)`,
+      );
+    }
+    for (const lrsPortfolio of authoritativeLrsHeadline.portfolios) {
+      const fxRate = lrsPortfolio.value !== 0
+        ? lrsPortfolio.valueInr / lrsPortfolio.value
+        : null;
+      portfolioBreakdown.push({
+        name: lrsPortfolio.portfolioName,
+        type: "FOREIGN_STOCKS",
+        value: lrsPortfolio.value,
+        valueInr: lrsPortfolio.valueInr,
+        snapshotDate: lrsPortfolio.snapshotDate,
+        currency: lrsPortfolio.currency,
+        market: "International",
+        fxRate,
+        valuationComplete: lrsPortfolio.valuationComplete,
+        knownValueInr: lrsPortfolio.valueInr,
+        valuationSource: lrsPortfolio.valuationSource,
+        priceDate: lrsPortfolio.priceDate,
+        valuationStale: lrsPortfolio.valuationStale,
+      });
+      logInvestmentDiagnostic({
+        requestId,
+        tenantId,
+        area: "dashboard-lrs",
+        event: "portfolio-valuation",
+        status: lrsPortfolio.valuationComplete ? "ok" : "warning",
+        portfolioId: lrsPortfolio.portfolioId,
+        details: {
+          portfolioName: lrsPortfolio.portfolioName,
+          currency: lrsPortfolio.currency,
+          holdingCount: lrsPortfolio.rows.length,
+          rowValueInr: lrsPortfolio.valueInr,
+          valuationComplete: lrsPortfolio.valuationComplete,
+          valuationSource: lrsPortfolio.valuationSource,
+          priceDate: lrsPortfolio.priceDate,
+          valuationStale: lrsPortfolio.valuationStale,
+        },
+      });
+    }
+    allHoldings.push(...authoritativeLrsHeadline.rows.map((holding: any) => ({
+      ...holding,
+      portfolioType: "FOREIGN_STOCKS",
+      fxRate: Number(holding.currentValue)
+        ? Number(holding.currentValueInr || 0) / Number(holding.currentValue)
+        : null,
+    })));
 
     for (const agg of Array.from(altBreakdownByCategory.values())) {
       portfolioBreakdown.push(agg);
@@ -12678,6 +12780,24 @@ export async function registerRoutes(
       valuationComplete: dashboardValuationComplete,
       valuationWarnings: Array.from(new Set(dashboardValuationWarnings)),
       holdingsCount: allHoldings.length,
+      lrsDiagnostics: {
+        totalValueInr: authoritativeLrsHeadline.valueInr,
+        valuationComplete: authoritativeLrsHeadline.valuationComplete,
+        missingInrValuations: authoritativeLrsHeadline.missingInrValuations,
+        holdingsCount: authoritativeLrsHeadline.rows.length,
+        portfolioCount: authoritativeLrsHeadline.portfolioCount,
+        portfolios: authoritativeLrsHeadline.portfolios.map((portfolio) => ({
+          portfolioId: portfolio.portfolioId,
+          portfolioName: portfolio.portfolioName,
+          currency: portfolio.currency,
+          holdingCount: portfolio.rows.length,
+          valueInr: portfolio.valueInr,
+          valuationComplete: portfolio.valuationComplete,
+          valuationSource: portfolio.valuationSource,
+          priceDate: portfolio.priceDate,
+          valuationStale: portfolio.valuationStale,
+        })),
+      },
       portfolioBreakdown,
       typeBreakdown,
       entityBreakdown,
@@ -12687,7 +12807,7 @@ export async function registerRoutes(
       watchlistCount: watchlistItems.length,
       themesCount: themes.length,
       needsReviewCount: allHoldings.filter(h => h.needsReview).length,
-      portfolioCount: entityFilter ? portfolioEntries.length : dashboardPortfolios.length,
+      portfolioCount: portfolioEntries.length + authoritativeLrsHeadline.portfolioCount,
       privateInvestmentsCount: piInvestments.length,
       fxRates,
       livePricingWarnings: Array.from(new Set(livePricingWarnings)),
@@ -12712,11 +12832,19 @@ export async function registerRoutes(
         scope: responseCacheKey,
         rawPortfolioEntryCount: portfolioEntriesRaw.length,
         dedupedPortfolioEntryCount: dedupedPortfolioEntries.length,
-        currentViewPortfolioEntryCount: currentViewPortfolioEntries.length,
-        tombstoneFilteredEntryCount: tombstoneFilteredEntries.length,
         finalPortfolioEntryCount: portfolioEntries.length,
-        deletedLrsHoldingCount: removedLrsHoldingCount,
-        deletedLrsStoredValue: removedLrsStoredValue,
+        authoritativeLrsHoldingCount: authoritativeLrsHeadline.rows.length,
+        authoritativeLrsPortfolioCount: authoritativeLrsHeadline.portfolioCount,
+        authoritativeLrsPortfolios: authoritativeLrsHeadline.portfolios.map((portfolio) => ({
+          portfolioId: portfolio.portfolioId,
+          currency: portfolio.currency,
+          holdingCount: portfolio.rows.length,
+          valueInr: portfolio.valueInr,
+          valuationComplete: portfolio.valuationComplete,
+          valuationSource: portfolio.valuationSource,
+          priceDate: portfolio.priceDate,
+          valuationStale: portfolio.valuationStale,
+        })),
         lrsTotalInr: typeBreakdown.LRS ?? 0,
         grandTotal,
       },

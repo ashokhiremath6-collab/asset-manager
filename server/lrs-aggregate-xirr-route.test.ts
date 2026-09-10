@@ -80,12 +80,28 @@ test("aggregate LRS route returns INR headline/category XIRR and honors scope", 
     assert.ok(body.headline.value > 19 && body.headline.value < 21);
     assert.equal(body.categories["ORDINARY SHARES"].status, "calculated");
     assert.equal(body.categories.ELN, undefined);
+    assert.equal(typeof body.diagnostics.requestId, "string");
+    assert.equal(body.diagnostics.lineages.length, 1);
+    assert.deepEqual(body.diagnostics.lineages[0].counts, {
+      stored: 1, current: 1, candidate: 1, selected: 1,
+    });
+    assert.deepEqual(body.diagnostics.lineages[0].selectedRows[0], {
+      id: "buy", action: "BUY", units: 1, price: 100, unitPriceProduct: 100, amount: 100,
+      signedCashAmount: null, currency: "USD", tradeDate: "2024-01-01",
+      valueDate: null, legKind: null,
+    });
+    assert.equal(body.diagnostics.lineages[0].terminal.currentValue, 120);
+    assert.equal(body.headline.lineageDiagnostics, undefined);
 
     const unfilteredResponse = await fetch(
       `http://127.0.0.1:${address.port}/api/lrs/aggregate-xirr`,
     );
     const unfiltered: any = await unfilteredResponse.json();
     assert.equal(unfiltered.categories.Unassigned.status, "calculated");
+    const excluded = unfiltered.diagnostics.lineages.find((row: any) => row.holdingId === "eln");
+    assert.equal(excluded.status, "excluded");
+    assert.equal(excluded.stage, "eligibility");
+    assert.match(excluded.reason, /explicitly excluded/i);
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close(error => error ? reject(error) : resolve()));

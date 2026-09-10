@@ -113,3 +113,51 @@ test("a revised linked security suppresses its obsolete cash companion", () => {
   assert.equal(projection.cashFlows[0].amount, -200);
   assert.equal(projection.cashFlows[0].date.toISOString().slice(0, 10), "2024-01-10");
 });
+
+test("ledger diagnostics preserve exact unit and monetary arithmetic for review", () => {
+  let diagnostic: any;
+  const transactions = [
+    { id: "a", action: "BUY", quantity: 15, price: 2430.399, amount: 36455.984, tradeDate: "2021-06-16" },
+    { id: "b", action: "BUY", quantity: 285, price: 2430.399, amount: 692663.7, tradeDate: "2022-07-18" },
+    { id: "c", action: "BUY", quantity: 310, price: 161.4, amount: 50034, tradeDate: "2022-07-18" },
+  ].map(row => ({
+    ...row, appliedHoldingId: holding.id, portfolioId: "portfolio-1",
+    entityId: holding.entityId, name: "Alphabet", currency: "USD", entryMode: "HISTORY_ONLY",
+  }));
+  const projection = projectHoldingLedger({
+    holding: { ...holding, companyName: "Alphabet", quantity: 610 },
+    portfolioId: "portfolio-1", transactions, allowIdentityMatch: false,
+  }, value => { diagnostic = value; });
+  assert.ok(projection);
+  assert.equal(projection.purchasedQuantity, 610);
+  assert.ok(Math.abs(projection.cashFlows.reduce((sum, row) => sum + row.amount, 0) + 779153.684) < 1e-8);
+  assert.deepEqual(diagnostic.selectedRows.map((row: any) => ({
+    id: row.id, quantity: row.quantity, price: row.price, amount: row.amount,
+    currency: row.currency, tradeDate: row.tradeDate,
+  })), [
+    { id: "a", quantity: 15, price: 2430.399, amount: 36455.984, currency: "USD", tradeDate: "2021-06-16" },
+    { id: "b", quantity: 285, price: 2430.399, amount: 692663.7, currency: "USD", tradeDate: "2022-07-18" },
+    { id: "c", quantity: 310, price: 161.4, amount: 50034, currency: "USD", tradeDate: "2022-07-18" },
+  ]);
+  assert.equal(diagnostic.selectedRows.some((row: any) => row.action === "SPLIT"), false);
+});
+
+test("inspectable ledger diagnostics return every selected row without silent truncation", () => {
+  let diagnostic: any;
+  const transactions = Array.from({ length: 101 }, (_, index) => ({
+    id: `buy-${index}`, appliedHoldingId: holding.id, portfolioId: "portfolio-1",
+    entityId: holding.entityId, name: holding.companyName, action: "BUY",
+    quantity: 1, price: 1, amount: 1, currency: "USD",
+    tradeDate: "2024-01-01", entryMode: "HISTORY_ONLY",
+  }));
+  const projection = projectHoldingLedger({
+    holding: { ...holding, quantity: 101 },
+    portfolioId: "portfolio-1", transactions, allowIdentityMatch: false,
+  }, value => { diagnostic = value; });
+  assert.ok(projection);
+  assert.equal(diagnostic.selectedRowCount, 101);
+  assert.equal(diagnostic.selectedRowTotal, 101);
+  assert.equal(diagnostic.selectedRowsTruncated, false);
+  assert.equal(diagnostic.selectedRows.length, 101);
+  assert.equal(diagnostic.selectedRows.at(-1).id, "buy-100");
+});

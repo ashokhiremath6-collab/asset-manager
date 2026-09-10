@@ -8,3 +8,9 @@ Every current-value surface must apply the same ordered policy: tenant correctio
 **Why:** Independent endpoint logic previously allowed one surface to keep stale or superseded rows, ignore corrections, double-convert currency, collapse categories, or place a correct grand total under the wrong family member. Removing a reconciled DBS row before supersession also resurrected the legacy row it was meant to replace.
 
 **How to apply:** Route new asset classes and valuation changes through the canonical aggregation policy rather than adding route-local totals. Keep live quote/NAV eligibility separate from ownership allocation: any snapshot-backed holding may carry an owner even when it is not live-priced. Page headline totals must sum the same corrected, filtered holding rows as their category table; never mix a snapshot-header summary with row-level category arithmetic.
+
+For LRS, Dashboard must consume the register's authoritative row calculation, not reproduce its rules independently. A fix limited to removing deleted rows is insufficient when the register also projects corrected ledger quantities. History corrections must invalidate both headline and Dashboard caches together.
+
+**Why:** Matching tombstone and residual rules still left the two surfaces disagreeing because only the register applied the effective ledger projection. Independent recalculation repeatedly required publishing without proving parity.
+
+**How to apply:** Verify exact non-zero equality through the real headline and Dashboard endpoints, including corrections and deletions. Currency slices are not additional portfolios. Diagnostic evidence must be visible in the app and enumerate all blockers, not merely log the first failure.

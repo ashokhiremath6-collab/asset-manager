@@ -132,9 +132,11 @@ async function apply() {
         ALTER COLUMN tax_withheld TYPE double precision USING tax_withheld::double precision,
         ALTER COLUMN net_amount TYPE double precision USING net_amount::double precision;
       ALTER TABLE lrs_record_history_events
-        ADD CONSTRAINT lrs_record_history_action_check CHECK (action IN ('BUY', 'SELL', 'DIVIDEND')),
-        ADD CONSTRAINT lrs_record_history_quantity_check CHECK (is_deleted OR action = 'DIVIDEND' OR quantity > 0),
-        ADD CONSTRAINT lrs_record_history_price_check CHECK (action = 'DIVIDEND' OR price >= 0),
+        ADD CONSTRAINT lrs_record_history_action_check CHECK (action IN ('BUY', 'SELL', 'DIVIDEND', 'SPLIT')),
+        ADD CONSTRAINT lrs_record_history_quantity_check CHECK (
+          is_deleted OR action = 'DIVIDEND' OR (action = 'SPLIT' AND quantity <> 0) OR quantity > 0
+        ),
+        ADD CONSTRAINT lrs_record_history_price_check CHECK (action IN ('DIVIDEND', 'SPLIT') OR price >= 0),
         ADD CONSTRAINT lrs_record_history_dividend_fields_check CHECK (
           (action = 'DIVIDEND' AND quantity IS NULL AND price IS NULL AND fees = 0
             AND gross_amount > 0 AND tax_withheld >= 0 AND tax_withheld <= gross_amount
@@ -143,7 +145,11 @@ async function apply() {
             AND abs(amount::double precision - net_amount)
               <= 1e-6 * greatest(1.0, abs(net_amount)))
           OR
-          (action <> 'DIVIDEND' AND quantity IS NOT NULL AND price IS NOT NULL
+          (action = 'SPLIT' AND quantity IS NOT NULL AND quantity <> 0 AND price IS NULL
+            AND fees = 0 AND amount = 0
+            AND gross_amount IS NULL AND tax_withheld IS NULL AND net_amount IS NULL)
+          OR
+          (action NOT IN ('DIVIDEND', 'SPLIT') AND quantity IS NOT NULL AND price IS NOT NULL
             AND gross_amount IS NULL AND tax_withheld IS NULL AND net_amount IS NULL)
         );
     `);

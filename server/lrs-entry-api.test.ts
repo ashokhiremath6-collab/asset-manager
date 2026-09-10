@@ -964,16 +964,55 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   assert.equal(foreignSummary.status, 200);
   assert.equal(foreignSummary.body.totalValue, totalBeforeDbsRemoval - 810);
 
-  // Dashboard and Family Summary use the same current projection. Compare
-  // their foreign portfolio totals rather than relying on a particular FX rate.
+  // Add one INR-native current row so parity is asserted on a reliable,
+  // strictly non-zero INR value even when no persisted foreign FX fixture is
+  // available. The surrounding register already includes a corrected
+  // successor, deleted rows, and a reconciled DBS row deleted after
+  // supersession.
+  const inrParityEntry = await request("/api/lrs/entries", {
+    method: "POST",
+    body: {
+      ...entryBody("BONDS & DEBENTURES", ownerA, `${TAG}-headline-inr`, 12_345),
+      currency: "INR",
+      avgCost: 1_000,
+      marketPrice: 1_234.5,
+      purchaseValue: 10_000,
+    },
+  });
+  assert.equal(inrParityEntry.status, 201);
+
+  const headline = await request(`/api/lrs/headline?entityIds=${ownerA}`);
+  assert.equal(headline.status, 200);
+  assert.ok(headline.body.totalValueInr > 0, "headline parity fixture must be non-zero");
+  assert.equal(
+    headline.body.portfolioBreakdown.reduce(
+      (total: number, row: any) => total + row.valueInr,
+      0,
+    ),
+    headline.body.totalValueInr,
+  );
+
+  // Dashboard consumes the exact authoritative LRS headline, rather than
+  // independently projecting FOREIGN_STOCKS snapshot rows.
   const dashboard = await request(`/api/dashboard?entityId=${ownerA}`);
   assert.equal(dashboard.status, 200);
   const dashboardForeign = dashboard.body.portfolioBreakdown
     .filter((row: any) => row.type === "FOREIGN_STOCKS");
   assert.equal(
-    dashboardForeign.reduce((total: number, row: any) => total + row.value, 0),
-    foreignSummary.body.totalValue,
+    dashboardForeign.reduce((total: number, row: any) => total + row.valueInr, 0),
+    headline.body.totalValueInr,
   );
+  assert.equal(dashboard.body.typeBreakdown.LRS, headline.body.totalValueInr);
+  assert.ok(dashboard.body.typeBreakdown.LRS > 0);
+  assert.equal(dashboard.body.lrsDiagnostics.totalValueInr, headline.body.totalValueInr);
+  assert.equal(dashboard.body.lrsDiagnostics.portfolioCount, headline.body.portfolioCount);
+  const inrDashboardPortfolio = dashboardForeign.find(
+    (row: any) => row.name.includes(`${TAG}-headline-inr`),
+  );
+  assert.ok(inrDashboardPortfolio);
+  assert.equal(inrDashboardPortfolio.valuationSource, "statement");
+  assert.equal(inrDashboardPortfolio.priceDate, "2025-01-02");
+  assert.equal(typeof inrDashboardPortfolio.valuationStale, "boolean");
   const family = await request("/api/family-groups/summary");
   assert.equal(family.status, 200);
   const fixtureFamily = family.body.groups.find((group: any) => group.id === familyGroupA);
@@ -984,6 +1023,112 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
     familyForeign.reduce((total: number, row: any) => total + row.currentValue, 0),
     dashboardForeign.reduce((total: number, row: any) => total + row.valueInr, 0),
   );
+
+  const cacheEntry = await request("/api/lrs/entries", {
+    method: "POST",
+    body: {
+      ...entryBody("ORDINARY SHARES", ownerA, `cache-invalidation-${TAG}`, 1_000, advisorA),
+      currency: "INR", quantity: 10, avgCost: 100, marketPrice: 100, purchaseValue: 1_000,
+    },
+  });
+  assert.equal(cacheEntry.status, 201);
+  const cacheBuy = await request(`/api/lrs/entries/${cacheEntry.body.id}/history`, {
+    method: "POST",
+    body: {
+      action: "BUY", tradeDate: "2024-01-02", quantity: 10, price: 100,
+      fees: 0, currency: "INR",
+    },
+  });
+  assert.equal(cacheBuy.status, 201);
+  const dashboardBeforeHistoryWrite = await request(`/api/dashboard?entityId=${ownerA}`);
+  assert.equal(dashboardBeforeHistoryWrite.status, 200);
+  const cacheSale = await request(`/api/lrs/entries/${cacheEntry.body.id}/history`, {
+    method: "POST",
+    body: {
+      action: "SELL", tradeDate: "2024-06-01", quantity: 1, price: 100,
+      fees: 0, currency: "INR",
+    },
+  });
+  assert.equal(cacheSale.status, 201);
+  const dashboardAfterHistoryWrite = await request(`/api/dashboard?entityId=${ownerA}`);
+  assert.equal(dashboardAfterHistoryWrite.status, 200);
+  assert.equal(
+    dashboardBeforeHistoryWrite.body.typeBreakdown.LRS -
+      dashboardAfterHistoryWrite.body.typeBreakdown.LRS,
+    100,
+    "a successful record-history write invalidates the tenant dashboard cache",
+  );
+  const correctedCacheSale = await request(
+    `/api/lrs/entries/${cacheEntry.body.id}/history/${cacheSale.body.transaction.id}`,
+    {
+      method: "PATCH",
+      body: {
+        action: "SELL", tradeDate: "2024-06-01", quantity: 2, price: 100,
+        fees: 0, currency: "INR", version: 1,
+      },
+    },
+  );
+  assert.equal(correctedCacheSale.status, 200);
+  const dashboardAfterHistoryCorrection = await request(`/api/dashboard?entityId=${ownerA}`);
+  assert.equal(
+    dashboardAfterHistoryWrite.body.typeBreakdown.LRS -
+      dashboardAfterHistoryCorrection.body.typeBreakdown.LRS,
+    100,
+    "a successful append-only history correction invalidates the tenant dashboard cache",
+  );
+
+  const [importedBuyForSplit] = await db.insert(tradeTransactions).values({
+    tenantId: tenantA, portfolioType: "FOREIGN_STOCKS", action: "BUY",
+    name: `split-correction-${TAG}`, quantity: 285, price: 2430.399,
+    amount: 692663.7, charges: 0, currency: "INR", tradeDate: "2022-07-18",
+    appliedHoldingId: cacheEntry.body.id, entryMode: "HISTORY_ONLY", sourceReference: TAG,
+  }).returning();
+  const [importedEvidenceBefore] = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.id, importedBuyForSplit.id));
+  const buyToSplit = await request(
+    `/api/lrs/entries/${cacheEntry.body.id}/history/${importedBuyForSplit.id}`,
+    {
+      method: "PATCH",
+      body: {
+        action: "SPLIT", tradeDate: "2022-07-18", quantity: 285,
+        currency: "INR", notes: "explicit split correction", version: 1,
+      },
+    },
+  );
+  assert.equal(buyToSplit.status, 200);
+  assert.equal(buyToSplit.body.transaction.action, "SPLIT");
+  assert.equal(buyToSplit.body.transaction.quantity, 285);
+  assert.equal(buyToSplit.body.transaction.price, null);
+  assert.equal(buyToSplit.body.transaction.fees, 0);
+  assert.equal(buyToSplit.body.transaction.amount, 0);
+  const [storedSplitRevision] = await db.select().from(lrsRecordHistoryEvents)
+    .where(eq(lrsRecordHistoryEvents.recordId, importedBuyForSplit.id));
+  assert.equal(storedSplitRevision.action, "SPLIT");
+  assert.equal(storedSplitRevision.sourceTradeTransactionId, importedBuyForSplit.id);
+  assert.equal(storedSplitRevision.version, 2);
+  const effectiveSplitHistory = await request(`/api/lrs/entries/${cacheEntry.body.id}/history`);
+  const effectiveSplit = effectiveSplitHistory.body.transactions
+    .find((row: any) => row.id === importedBuyForSplit.id);
+  assert.equal(effectiveSplit.action, "SPLIT");
+  assert.equal(effectiveSplit.amount, 0);
+  const [unchangedImportedBuy] = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.id, importedBuyForSplit.id));
+  assert.equal(unchangedImportedBuy.action, "BUY");
+  assert.equal(unchangedImportedBuy.amount, importedEvidenceBefore.amount);
+});
+
+test("LRS headline treats an explicitly empty entityIds scope as selecting none", async () => {
+  const headline = await request("/api/lrs/headline?entityIds=");
+  assert.equal(headline.status, 200);
+  assert.equal(headline.body.totalValueInr, 0);
+  assert.equal(headline.body.holdingsCount, 0);
+  assert.deepEqual(headline.body.portfolioBreakdown, []);
+});
+
+test("LRS headline rejects an entity ID owned by another tenant", async () => {
+  const headline = await request(`/api/lrs/headline?entityIds=${ownerB}`);
+  assert.equal(headline.status, 400);
+  assert.equal(headline.body.error, "Unknown entity");
 });
 
 test("one LRS save is replay-safe and a zero-unit imported record can be deleted", async () => {

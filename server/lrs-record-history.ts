@@ -11,6 +11,7 @@ import {
   tradeTransactions,
 } from "@shared/schema";
 import { isRecognizedLrsInvestmentType } from "@shared/lrs-entry";
+import type { LrsRecordHistoryAction } from "@shared/lrs-record-history";
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
@@ -44,6 +45,13 @@ const dividendHistoryFields = {
   taxWithheld: z.number().finite().nonnegative().default(0),
 };
 
+const splitHistoryFields = {
+  ...commonHistoryFields,
+  // Signed unit delta: positive for additional post-split units, negative for
+  // a consolidation. It is explicit record evidence and is never inferred.
+  quantity: z.number().finite().refine((value) => value !== 0, "Split adjustment must be nonzero"),
+};
+
 const tradeHistorySchema = z.object({ action: z.enum(["BUY", "SELL"]), ...tradeHistoryFields }).strict().superRefine((value, context) => {
   if (!Number.isFinite(value.quantity * value.price + value.fees)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["quantity"], message: "Derived amount must be finite" });
@@ -58,7 +66,9 @@ const dividendHistorySchema = z.object({ action: z.literal("DIVIDEND"), ...divid
     path: ["taxWithheld"], message: "Tax withheld cannot exceed gross dividend",
   });
 
-export const lrsHistoryInputSchema = z.union([tradeHistorySchema, dividendHistorySchema]);
+const splitHistorySchema = z.object({ action: z.literal("SPLIT"), ...splitHistoryFields }).strict();
+
+export const lrsHistoryInputSchema = z.union([tradeHistorySchema, dividendHistorySchema, splitHistorySchema]);
 
 const revisionVersionFields = {
   version: z.number().int().positive().optional(),
@@ -77,6 +87,7 @@ const lrsHistoryRevisionSchema = z.union([
     .refine((value) => value.taxWithheld <= value.grossAmount, {
       path: ["taxWithheld"], message: "Tax withheld cannot exceed gross dividend",
     }),
+  z.object({ action: z.literal("SPLIT"), ...splitHistoryFields, ...revisionVersionFields }).strict(),
 ]).refine((value) => value.version !== undefined || value.metadataVersion !== undefined, {
   message: "Version is required",
 }).refine((value) => value.version === undefined || value.metadataVersion === undefined || value.version === value.metadataVersion, {
@@ -95,11 +106,33 @@ export function deriveLrsDividendAmounts(input: { grossAmount: number; taxWithhe
   return { grossAmount: input.grossAmount, taxWithheld: input.taxWithheld, netAmount };
 }
 
+function deriveHistoryStorageValues(input: z.infer<typeof lrsHistoryInputSchema>) {
+  if (input.action === "DIVIDEND") {
+    const dividend = deriveLrsDividendAmounts(input);
+    return {
+      quantity: null, price: null, fees: 0, amount: dividend.netAmount,
+      ...dividend,
+    };
+  }
+  if (input.action === "SPLIT") {
+    return {
+      quantity: input.quantity, price: null, fees: 0, amount: 0,
+      grossAmount: null, taxWithheld: null, netAmount: null,
+    };
+  }
+  return {
+    quantity: input.quantity, price: input.price, fees: input.fees,
+    amount: deriveLrsHistoryAmount(input),
+    grossAmount: null, taxWithheld: null, netAmount: null,
+  };
+}
+
 type Dependencies = {
   resolveTenantId(req: Request, res: Response): Promise<string | null>;
   checkRole(req: Request, res: Response, tenantId: string, role: TenantRole): Promise<boolean>;
   userId(req: Request): string;
   withTenant<T>(userId: string, tenantId: string, callback: (tx: TenantDbTx) => Promise<T>): Promise<T>;
+  invalidateDashboardCache(tenantId: string): void;
 };
 
 type ScopedHolding = {
@@ -182,7 +215,7 @@ function displayEvent(row: typeof lrsRecordHistoryEvents.$inferSelect) {
     id: row.recordId,
     version: row.version,
     metadataVersion: row.version,
-    action: row.action as "BUY" | "SELL" | "DIVIDEND",
+    action: row.action as LrsRecordHistoryAction,
     tradeDate: row.tradeDate,
     quantity: row.quantity,
     price: row.price,
@@ -255,8 +288,11 @@ export function applyEffectiveLrsHistoryToTerminal<T extends {
   for (const transaction of transactions) {
     if (transaction.action === "DIVIDEND" || transaction.tradeDate > terminal.valuationDate) continue;
     const quantity = Number(transaction.quantity);
-    if (!Number.isFinite(quantity) || quantity <= 0) return terminal;
-    if (transaction.action === "BUY") {
+    if (!Number.isFinite(quantity) ||
+        (transaction.action === "SPLIT" ? quantity === 0 : quantity <= 0)) return terminal;
+    if (transaction.action === "SPLIT") {
+      purchased += quantity;
+    } else if (transaction.action === "BUY") {
       purchased += quantity;
       hasPurchase = true;
     } else {
@@ -415,28 +451,55 @@ export function mergeLrsRecordRevisionsIntoLedger(
     const event = revisionTargets.get(row.id);
     if (event && row.linkedEventId) revisedLinkedEvents.set(row.linkedEventId, event);
   }
+  const revisedUnlinkedCashRows = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
+  for (const sourceRow of currentRows) {
+    const event = revisionTargets.get(sourceRow.id);
+    if (!event || Number(sourceRow.quantity) <= 0 || !sourceRow.appliedHoldingId) continue;
+    const sourceAmount = Math.abs(Number(
+      sourceRow.signedCashAmount ?? sourceRow.amount
+        ?? (Number(sourceRow.quantity) * Number(sourceRow.price)),
+    ));
+    for (const candidate of currentRows) {
+      if (!candidate.id || candidate.id === sourceRow.id ||
+          candidate.appliedHoldingId !== sourceRow.appliedHoldingId ||
+          candidate.action !== sourceRow.action ||
+          (candidate.currency || "") !== (sourceRow.currency || "") ||
+          Number(candidate.quantity) !== 0) continue;
+      const candidateAmount = Math.abs(Number(candidate.signedCashAmount ?? candidate.amount));
+      const sourceDate = new Date(`${sourceRow.tradeDate}T00:00:00Z`).getTime();
+      const candidateDate = new Date(`${candidate.tradeDate}T00:00:00Z`).getTime();
+      const closeDate = Number.isFinite(sourceDate) && Number.isFinite(candidateDate) &&
+        Math.abs(sourceDate - candidateDate) <= 86_400_000;
+      if (closeDate && sourceAmount > 0 && candidateAmount > 0 &&
+          Math.abs(sourceAmount - candidateAmount) <= Math.max(1, sourceAmount * 0.02)) {
+        revisedUnlinkedCashRows.set(candidate.id, event);
+      }
+    }
+  }
   const filteredRows = currentRows.filter((row) => {
     const event = revisionTargets.get(row.id);
     const linkedSecurityRevision = row.legKind === "CASH" && row.linkedEventId
       ? revisedLinkedEvents.get(row.linkedEventId)
       : null;
-    const controllingRevision = event ?? linkedSecurityRevision;
+    const controllingRevision = event ?? linkedSecurityRevision ??
+      (row.id ? revisedUnlinkedCashRows.get(row.id) : undefined);
     if (!controllingRevision) return true;
     const revisedAmount = Math.abs(Number(controllingRevision.amount));
     const oldAmount = Math.abs(Number(row.signedCashAmount ?? row.amount));
     const economicsChanged = !Number.isFinite(revisedAmount) || !Number.isFinite(oldAmount)
       || Math.abs(revisedAmount - oldAmount) > Math.max(0.01, revisedAmount * 1e-6);
-    if (!economicsChanged && !controllingRevision.isDeleted) return true;
+    if (!economicsChanged && controllingRevision.action !== "SPLIT" && !controllingRevision.isDeleted) return true;
     // A cash leg carrying the old economics is no longer evidence for the
     // revised security event. Remove it rather than allowing stale cash to
     // override the revised amount; a matching companion remains authoritative
     // and retains its own settlement date.
-    if (row.legKind === "CASH" && (
+    if ((row.id != null && revisedUnlinkedCashRows.has(row.id)) ||
+      (row.legKind === "CASH" && (
       (row.linkedEventId != null && revisedLinkedEvents.has(row.linkedEventId)) ||
       (row.appliedHoldingId === controllingRevision.holdingId &&
         row.action === controllingRevision.action &&
         Number(row.quantity) === 0)
-    )) return false;
+    ))) return false;
     return true;
   });
   const revised = filteredRows.flatMap((row) => {
@@ -514,6 +577,11 @@ export async function loadEffectiveLrsLedgerCashFlows(
     portfolioId: lineage.current.portfolio.id,
   }));
   const investmentCurrency = resolveInvestmentCurrency(terminal, lineage.current.portfolio);
+  const emitDiagnostic = (diagnostic: HoldingLedgerDiagnostic) => onDiagnostic?.({
+    ...diagnostic,
+    storedRowCount: rows.length,
+    currentRowCount: currentRows.length,
+  });
   const projection = projectHoldingLedger({
     holding: {
       ...terminal,
@@ -524,7 +592,7 @@ export async function loadEffectiveLrsLedgerCashFlows(
     portfolioId: lineage.current.portfolio.id,
     transactions: revised,
     allowIdentityMatch: false,
-  }, onDiagnostic);
+  }, emitDiagnostic);
   if (!projection) return { cashFlows: [], projectedQuantity: 0, purchasedQuantity: 0, soldQuantity: 0 };
   return {
     projectedQuantity: projection.netQuantity,
@@ -646,13 +714,7 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
         const values = {
           tenantId, holdingId: lineage.target.holding.id, source: "manual", version: 1,
           action: input.action, tradeDate: input.tradeDate,
-          quantity: input.action === "DIVIDEND" ? null : input.quantity,
-          price: input.action === "DIVIDEND" ? null : input.price,
-          fees: input.action === "DIVIDEND" ? 0 : input.fees,
-          amount: input.action === "DIVIDEND" ? deriveLrsDividendAmounts(input).netAmount : deriveLrsHistoryAmount(input),
-          ...(input.action === "DIVIDEND" ? deriveLrsDividendAmounts(input) : {
-            grossAmount: null, taxWithheld: null, netAmount: null,
-          }),
+          ...deriveHistoryStorageValues(input),
           currency: input.currency.toUpperCase(), notes: input.notes ?? null,
           createdByUserId: deps.userId(req),
         };
@@ -685,6 +747,7 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
         }).returning();
         return row;
       });
+      deps.invalidateDashboardCache(tenantId);
       res.status(201).json({ transaction: displayEvent(created), message: "Recorded for history only; holding units and values were not changed" });
     } catch (error: any) {
       res.status(error?.status || (error?.code === "23505" ? 409 : 500)).json({ message: error?.message || "Failed to add record-only history" });
@@ -735,18 +798,13 @@ export function registerLrsRecordHistoryRoutes(app: Express, deps: Dependencies)
           tenantId, recordId, holdingId: lineage.target.holding.id,
           sourceTradeTransactionId, source, version: version + 1,
           action: input.action, tradeDate: input.tradeDate,
-          quantity: input.action === "DIVIDEND" ? null : input.quantity,
-          price: input.action === "DIVIDEND" ? null : input.price,
-          fees: input.action === "DIVIDEND" ? 0 : input.fees,
-          amount: input.action === "DIVIDEND" ? deriveLrsDividendAmounts(input).netAmount : deriveLrsHistoryAmount(input),
-          ...(input.action === "DIVIDEND" ? deriveLrsDividendAmounts(input) : {
-            grossAmount: null, taxWithheld: null, netAmount: null,
-          }),
+          ...deriveHistoryStorageValues(input),
           currency: input.currency.toUpperCase(), notes: input.notes ?? null,
           isDeleted: deleted, createdByUserId: deps.userId(req),
         }).returning();
         return row;
       });
+      deps.invalidateDashboardCache(tenantId);
       if (deleted) return res.status(204).end();
       res.json({ transaction: displayEvent(revised), message: "Corrected for history only; holding units and values were not changed" });
     } catch (error: any) {

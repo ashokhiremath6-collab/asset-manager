@@ -50,7 +50,16 @@ export function LrsEntryDialog({ open, onOpenChange, entry, entities, onOpenMana
         };
       return lrsApi.saveEntry(entry?.id, body);
     },
-    onSuccess: (saved: any) => { qc.invalidateQueries(); toast({ title: entry ? "Entry updated" : "Entry added" }); onOpenChange(false); onSaved?.(saved?.id || saved?.holdingId || entry?.id); },
+    onSuccess: (saved: any) => {
+      qc.invalidateQueries({ queryKey: ["lrs-holdings"] });
+      qc.invalidateQueries({ queryKey: ["lrs-headline"] });
+      qc.invalidateQueries({ queryKey: ["lrs-aggregate-xirr"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      qc.invalidateQueries({ queryKey: ["family"] });
+      toast({ title: entry ? "Entry updated" : "Entry added" });
+      onOpenChange(false);
+      onSaved?.(saved?.id || saved?.holdingId || entry?.id);
+    },
     onError: (e: any) => toast({ title: "Could not save entry", description: e.message, variant: "destructive" }),
   });
   const set = (key: string, value: string) => setDraft((d: any) => ({ ...d, [key]: value }));

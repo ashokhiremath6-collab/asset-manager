@@ -38,6 +38,8 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
       const common = { tradeDate: draft.tradeDate, currency: draft.currency.trim(), notes: draft.notes.trim() || null };
       const payload: LrsHistoryPayload = draft.action === "DIVIDEND"
         ? { ...common, action: "DIVIDEND", grossAmount: Number(draft.grossAmount), taxWithheld: Number(draft.taxWithheld || 0) }
+        : draft.action === "SPLIT"
+        ? { ...common, action: "SPLIT", quantity: Number(draft.quantity) }
         : { ...common, action: draft.action, quantity: Number(draft.quantity), price: Number(draft.price), fees: Number(draft.fees || 0) };
       if (editing) return lrsApi.updateHistory(holding.id, editing.id, { ...payload, version: editing.version });
       const signature = JSON.stringify([holding.id, payload]);
@@ -78,16 +80,21 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
   function invalidateHistory() {
     qc.invalidateQueries({ queryKey: ["lrs-history"] });
     qc.invalidateQueries({ queryKey: ["lrs-holdings"] });
+    qc.invalidateQueries({ queryKey: ["lrs-headline"] });
+    qc.invalidateQueries({ queryKey: ["dashboard"] });
+    qc.invalidateQueries({ queryKey: ["family"] });
     // History-derived performance is read-time data, never a holding balance write.
     qc.invalidateQueries({ predicate: query => query.queryKey.some(key => typeof key === "string" && /xirr|performance/i.test(key)) });
   }
   const edit = (record: LrsHistoryRecord) => { setEditing(record); setDraft({ action: record.action, tradeDate: record.tradeDate, quantity: record.quantity == null ? "" : String(record.quantity), price: record.price == null ? "" : String(record.price), fees: String(record.fees ?? 0), currency: record.currency, notes: record.notes || "", grossAmount: record.grossAmount == null ? "" : String(record.grossAmount), taxWithheld: String(record.taxWithheld ?? 0) }); };
   const isDividend = draft.action === "DIVIDEND";
+  const isSplit = draft.action === "SPLIT";
   const gross = Number(draft.grossAmount);
   const withheld = Number(draft.taxWithheld || 0);
   const validDividend = draft.grossAmount !== "" && Number.isFinite(gross) && gross > 0 && Number.isFinite(withheld) && withheld >= 0 && withheld <= gross;
   const validTrade = draft.quantity !== "" && Number.isFinite(Number(draft.quantity)) && Number(draft.quantity) > 0 && draft.price !== "" && Number.isFinite(Number(draft.price)) && Number(draft.price) >= 0 && Number.isFinite(Number(draft.fees || 0)) && Number(draft.fees || 0) >= 0 && (draft.action !== "SELL" || Number(draft.fees || 0) <= Number(draft.quantity) * Number(draft.price));
-  const valid = ready && !conflict && !!draft.tradeDate && /^[A-Z]{3}$/.test(draft.currency.trim()) && (isDividend ? validDividend : validTrade);
+  const validSplit = draft.quantity !== "" && Number.isFinite(Number(draft.quantity)) && Number(draft.quantity) !== 0;
+  const valid = ready && !conflict && !!draft.tradeDate && /^[A-Z]{3}$/.test(draft.currency.trim()) && (isDividend ? validDividend : isSplit ? validSplit : validTrade);
   const showDividends = isDividend || query.data?.transactions.some(record => record.action === "DIVIDEND");
   const reviewLatest = () => {
     if (!conflict) return;
@@ -112,7 +119,7 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
   };
   return <><Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-4xl">
     <DialogHeader><DialogTitle>{transactionEntryMode ? "Record new transaction" : "Purchase / sale / dividend history"} — {holding?.name || holding?.companyName}</DialogTitle></DialogHeader>
-    <p className="text-sm text-muted-foreground"><strong>{transactionEntryMode ? "Record transaction:" : "Transaction history:"}</strong> Purchases and sales update calculated XIRR and, when the history is complete, the remaining units shown in LRS. Investment values still use the current valuation, and bank balances are unchanged.</p>
+    <p className="text-sm text-muted-foreground"><strong>{transactionEntryMode ? "Record transaction:" : "Transaction history:"}</strong> Purchases and sales update calculated XIRR and, when the history is complete, the remaining units shown in LRS. Split adjustments change projected units with zero cash and zero cost; they are only recorded when you explicitly choose Split adjustment. Investment values still use the current valuation, and bank balances are unchanged.</p>
     {!transactionEntryMode && query.isSuccess && <div className="rounded-md border bg-muted/40 p-3 text-sm" data-testid="lrs-history-xirr">
       <strong>Calculated XIRR: </strong>
       {query.data.xirr?.status === "calculated" && query.data.xirr.value != null
@@ -124,16 +131,16 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
     {conflict && <div role="alert" className="rounded-md border border-destructive p-3 text-sm"><strong>Version conflict:</strong> a fresh revision is shown in the table. Your draft has not been reset. <Button variant="outline" size="sm" className="ml-2" disabled={query.isFetching} onClick={reviewLatest}>{query.isFetching ? "Loading latest…" : "Review latest revision"}</Button></div>}
     {!transactionEntryMode && <div className="overflow-x-auto rounded-md border"><table className="w-full text-sm [&_th]:p-2 [&_td]:p-2 [&_th]:whitespace-nowrap [&_td]:whitespace-nowrap"><thead><tr className="border-b bg-muted/50 text-left"><th>Date</th><th>Action</th><th>Quantity</th><th>Unit price</th><th>Charges</th><th>Currency</th>{showDividends && <><th>Gross dividend</th><th>Tax withheld</th></>}<th>{showDividends ? "Net cash amount" : "Cash amount"}</th><th>Source</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
       {query.isLoading ? <tr><td colSpan={showDividends ? 11 : 9}>Loading history…</td></tr> : query.isError ? <tr><td className="text-destructive" colSpan={showDividends ? 11 : 9}>History could not be loaded: {(query.error as Error).message}</td></tr> : (query.data?.transactions || []).length === 0 ? <tr><td className="text-muted-foreground" colSpan={showDividends ? 11 : 9}>No purchase, sale, or dividend records yet.</td></tr> : (query.data?.transactions || []).map(record => <tr key={record.id} className="border-b">
-        <td>{record.tradeDate}</td><td>{record.action === "DIVIDEND" ? "Dividend" : record.action}</td>
+        <td>{record.tradeDate}</td><td>{record.action === "DIVIDEND" ? "Dividend" : record.action === "SPLIT" ? "Split adjustment" : record.action}</td>
         <td>{record.quantity ?? "—"}</td><td>{record.price ?? "—"}</td><td>{record.action === "DIVIDEND" ? "—" : record.fees ?? 0}</td><td>{record.currency}</td>
         {showDividends && <><td>{record.grossAmount ?? "—"}</td><td>{record.taxWithheld ?? "—"}</td></>}
-        <td>{record.action === "DIVIDEND" ? record.netAmount ?? "—" : record.amount ?? "—"}</td>
+        <td>{record.action === "SPLIT" ? 0 : record.action === "DIVIDEND" ? record.netAmount ?? "—" : record.amount ?? "—"}</td>
         <td>{record.source} · v{record.version}</td>
         <td><ActionsMenu triggerLabel={`Actions for history ${record.id}`} items={[{ label: "Edit record", disabled: !ready, onSelect: () => edit(record) }, { label: "Delete record", destructive: true, disabled: !ready, onSelect: () => setRemoving(record) }]} /></td>
       </tr>)}
     </tbody></table></div>}
     <div className="grid gap-3 sm:grid-cols-3">
-       <Field id="lrs-history-action" label="Action"><Select disabled={!ready} value={draft.action} onValueChange={action => setDraft({ ...draft, action: action as LrsHistoryAction })}><SelectTrigger id="lrs-history-action" data-testid="lrs-history-action"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="BUY">Purchase</SelectItem><SelectItem value="SELL">Sale</SelectItem>{!transactionEntryMode && <SelectItem value="DIVIDEND">Dividend</SelectItem>}</SelectContent></Select></Field>
+       <Field id="lrs-history-action" label="Action"><Select disabled={!ready} value={draft.action} onValueChange={action => setDraft({ ...draft, action: action as LrsHistoryAction })}><SelectTrigger id="lrs-history-action" data-testid="lrs-history-action"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="BUY">Purchase</SelectItem><SelectItem value="SELL">Sale</SelectItem>{!transactionEntryMode && <><SelectItem value="DIVIDEND">Dividend</SelectItem><SelectItem value="SPLIT">Split adjustment</SelectItem></>}</SelectContent></Select></Field>
       <Field id="lrs-history-date" label={isDividend ? "Payment date" : "Date"}><Input data-testid="lrs-history-date" id="lrs-history-date" type="date" value={draft.tradeDate} onChange={e => setDraft({ ...draft, tradeDate: e.target.value })} disabled={!ready} /></Field>
       <Field id="lrs-history-currency" label="Currency"><Input data-testid="lrs-history-currency" id="lrs-history-currency" value={draft.currency} maxLength={3} onChange={e => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} disabled={!ready} /></Field>
       {isDividend ? <>
@@ -143,6 +150,9 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
         <p id="lrs-history-tax-help" className={`text-xs sm:col-span-3 ${withheld < 0 || (draft.grossAmount !== "" && withheld > gross) ? "text-destructive" : "text-muted-foreground"}`}>
           {withheld < 0 ? "Tax withheld cannot be negative." : draft.grossAmount !== "" && withheld > gross ? "Tax withheld cannot exceed the gross dividend." : "Net amount = gross dividend minus tax withheld. XIRR uses this net receipt on the payment date."}
         </p>
+      </> : isSplit ? <>
+        <Field id="lrs-history-quantity" label="Signed unit adjustment"><Input data-testid="lrs-history-quantity" id="lrs-history-quantity" type="number" step="any" value={draft.quantity} onChange={e => setDraft({ ...draft, quantity: e.target.value })} disabled={!ready} /></Field>
+        <div className="sm:col-span-2 rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">A split adds or removes units without recording a purchase, sale, fee, or cash flow. Enter the explicit signed change, for example +285.</div>
       </> : <>
         <Field id="lrs-history-quantity" label="Quantity"><Input data-testid="lrs-history-quantity" id="lrs-history-quantity" type="number" min="0" step="any" value={draft.quantity} onChange={e => setDraft({ ...draft, quantity: e.target.value })} disabled={!ready} /></Field>
         <Field id="lrs-history-price" label="Unit price"><Input data-testid="lrs-history-price" id="lrs-history-price" type="number" min="0" step="any" value={draft.price} onChange={e => setDraft({ ...draft, price: e.target.value })} disabled={!ready} /></Field>

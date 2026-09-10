@@ -148,8 +148,12 @@ type HoldingLedgerOptions = {
 export type HoldingLedgerDiagnostic = {
   status: "ok" | "unavailable";
   reasonCode: string | null;
+  storedRowCount?: number;
+  currentRowCount?: number;
   candidateCount: number;
   selectedRowCount: number;
+  selectedRowTotal?: number;
+  selectedRowsTruncated?: boolean;
   projectedQuantity: number;
   purchasedQuantity: number;
   soldQuantity: number;
@@ -158,6 +162,9 @@ export type HoldingLedgerDiagnostic = {
     id?: string;
     action?: string | null;
     quantity?: number | null;
+    price?: number | null;
+    amount?: number | null;
+    signedCashAmount?: number | null;
     currency?: string | null;
     tradeDate?: string | null;
     valueDate?: string | null;
@@ -167,6 +174,9 @@ export type HoldingLedgerDiagnostic = {
     id?: string;
     action?: string | null;
     quantity?: number | null;
+    price?: number | null;
+    amount?: number | null;
+    signedCashAmount?: number | null;
     currency?: string | null;
     tradeDate?: string | null;
     valueDate?: string | null;
@@ -294,10 +304,15 @@ export function projectHoldingLedger(
   let purchasedQuantity = 0;
   let soldQuantity = 0;
   const cashFlows: XirrCashFlow[] = [];
-  const selectedRows = rows.slice(0, 100).map((row) => ({
+  // API diagnostics are inspectable evidence, not bounded log payloads.
+  // Logging callers may bound their own serialization separately.
+  const selectedRows = rows.map((row) => ({
     id: row.id,
     action: row.action,
     quantity: row.quantity,
+    price: row.price,
+    amount: row.amount,
+    signedCashAmount: row.signedCashAmount,
     currency: row.currency,
     tradeDate: row.tradeDate,
     valueDate: row.valueDate,
@@ -309,6 +324,8 @@ export function projectHoldingLedger(
       reasonCode,
       candidateCount: candidates.length,
       selectedRowCount: rows.length,
+      selectedRowTotal: rows.length,
+      selectedRowsTruncated: false,
       projectedQuantity: netQuantity,
       purchasedQuantity,
       soldQuantity,
@@ -316,6 +333,9 @@ export function projectHoldingLedger(
         id: row.id,
         action: row.action,
         quantity: row.quantity,
+        price: row.price,
+        amount: row.amount,
+        signedCashAmount: row.signedCashAmount,
         currency: row.currency,
         tradeDate: row.tradeDate,
         valueDate: row.valueDate,
@@ -402,6 +422,8 @@ export function projectHoldingLedger(
     reasonCode: null,
     candidateCount: candidates.length,
     selectedRowCount: rows.length,
+    selectedRowTotal: rows.length,
+    selectedRowsTruncated: false,
     projectedQuantity: netQuantity,
     purchasedQuantity,
     soldQuantity,

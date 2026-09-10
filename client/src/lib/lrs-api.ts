@@ -1,6 +1,7 @@
 import { apiRequest } from "@/lib/queryClient";
 export { LRS_INVESTMENT_TYPES, type LrsInvestmentType, LRS_TYPE_GROUPS } from "@shared/lrs-entry";
 import type { LrsInvestmentType } from "@shared/lrs-entry";
+import type { LrsRecordHistoryAction } from "@shared/lrs-record-history";
 
 export async function lrsJson<T>(method: string, url: string, body?: unknown): Promise<T> {
   const response = await apiRequest(method, url, body);
@@ -30,11 +31,12 @@ type LrsHistoryBase = {
   notes?: string | null;
 };
 
-export type LrsHistoryAction = "BUY" | "SELL" | "DIVIDEND";
+export type LrsHistoryAction = LrsRecordHistoryAction;
 
 export type LrsHistoryPayload = LrsHistoryBase & (
   | { action: "BUY" | "SELL"; quantity: number; price: number; fees: number }
   | { action: "DIVIDEND"; grossAmount: number; taxWithheld: number }
+  | { action: "SPLIT"; quantity: number }
 );
 
 export type LrsHistoryRecord = LrsHistoryBase & {

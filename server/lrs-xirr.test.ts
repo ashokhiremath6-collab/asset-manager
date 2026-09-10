@@ -143,3 +143,19 @@ test("LRS XIRR tolerates double money arithmetic and float32 holding units", () 
   });
   assert.equal(result.status, "calculated");
 });
+
+test("LRS XIRR treats an explicit split as units with zero cash cost", () => {
+  const split: EffectiveLrsRecordHistoryTransaction = {
+    ...buy(), id: "split-1", action: "SPLIT", tradeDate: "2024-02-01",
+    quantity: 90, price: null, fees: 0, amount: 0,
+  };
+  const withSplit = calculateLrsHistoryXirr({
+    transactions: [buy(), split],
+    terminal: { ...terminal, quantity: 100 },
+  });
+  const sameCashFlows = calculateLrsHistoryXirr({ transactions: [buy()], terminal });
+  assert.equal(withSplit.status, "calculated");
+  assert.equal(withSplit.includedFlowCount, 2);
+  // A split does not add a third cash flow or the imported BUY's former cost.
+  assert.equal(withSplit.value, sameCashFlows.value);
+});

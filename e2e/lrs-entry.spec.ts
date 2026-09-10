@@ -34,6 +34,7 @@ async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
       source: "imported",
     }] as any[],
     historyWrites: [] as { method: string; id?: string; body: any }[],
+    headlineRequests: 0,
   };
   await page.route("**/api/**", route => route.fulfill(json([])));
   await page.route("**/api/entities", route => route.fulfill(json([{ id: "owner-a", name: "Owner Alpha" }])));
@@ -43,6 +44,101 @@ async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
     { id: "portfolio-b", type: "FOREIGN_STOCKS", name: "LRS Imported fund", currency: "SGD", entityId: "owner-a" },
   ])));
   await page.route("**/api/portfolios/foreign-summary*", route => route.fulfill(json(foreignSummary)));
+  await page.route("**/api/lrs/aggregate-xirr*", route => route.fulfill(json({
+    rateUnit: "percentage-points",
+    currency: "INR",
+    headline: {
+      status: "unavailable",
+      value: null,
+      reason: "A very long backend reason for the first lineage; a very long backend reason for the second lineage; a very long backend reason for every remaining lineage.",
+    },
+    categories: {},
+    diagnostics: {
+      requestId: "request-lrs-test",
+      lineages: [
+        {
+          holdingId: "manual-a",
+          name: "Manual bond",
+          investmentType: "BONDS & DEBENTURES",
+          status: "included",
+          stage: "cash-flow-selection",
+          reason: "Complete dated history and terminal valuation selected.",
+          reviewFlags: ["possible_unrecorded_corporate_action_review"],
+          counts: { stored: 2, current: 2, candidate: 2, selected: 2 },
+          selectedRows: [
+            {
+              id: "evidence-buy",
+              action: "BUY",
+              units: 10,
+              price: 100,
+              unitPriceProduct: 1000,
+              amount: 1002,
+              signedCashAmount: -1002,
+              currency: "USD",
+              tradeDate: "2026-01-01",
+              valueDate: "2026-01-03",
+              legKind: "historical-trade",
+            },
+            {
+              id: "alphabet-buy-evidence",
+              action: "BUY",
+              units: 285,
+              price: 2430.399,
+              unitPriceProduct: 692663.715,
+              amount: 692663.715,
+              signedCashAmount: -692663.715,
+              currency: "USD",
+              tradeDate: "2026-01-01",
+              valueDate: "2026-01-03",
+              legKind: "historical-trade",
+            },
+          ],
+          terminal: {
+            quantity: 10,
+            valuationQuantity: 10,
+            currentValue: 1050,
+            currency: "USD",
+            valuationDate: "2026-09-01",
+            isActive: true,
+          },
+          quantityEvidence: { projected: 10, purchased: 10, sold: 0, terminal: 10, valuation: 10 },
+        },
+        {
+          holdingId: "historical-exit",
+          name: "Historical exited fund",
+          investmentType: "MUTUAL FUNDS",
+          status: "unavailable",
+          stage: "terminal-valuation",
+          reason: "A terminal valuation is missing.",
+          reviewFlags: [],
+          counts: { stored: 1, current: 0, candidate: 1, selected: 0 },
+          selectedRows: [],
+          terminal: null,
+          quantityEvidence: { projected: 2, purchased: 2, sold: 0, terminal: null, valuation: null },
+        },
+      ],
+    },
+  })));
+  await page.route("**/api/lrs/headline*", route => {
+    state.headlineRequests += 1;
+    return route.fulfill(json({
+    totalValueInr: foreignSummary.totalValueInr ?? foreignSummary.knownValueInr ?? 0,
+    knownValueInr: foreignSummary.knownValueInr ?? foreignSummary.totalValueInr ?? 0,
+    valuationComplete: foreignSummary.valuationComplete ?? true,
+    missingInrValuations: foreignSummary.missingInrValuations ?? (foreignSummary.valuationComplete === false ? 1 : 0),
+    holdingsCount: foreignSummary.totalStocks ?? 2,
+    portfolioCount: foreignSummary.portfolioCount ?? 2,
+    portfolioBreakdown: [{
+      portfolioId: "portfolio-a",
+      portfolioName: "LRS Manual bond",
+      currency: "USD",
+      value: 1050,
+      valueInr: 89250,
+      snapshotDate: "2026-09-01",
+      valuationComplete: true,
+    }],
+    }));
+  });
   await page.route("**/api/portfolios/lrs-holdings", route => route.fulfill(json(state.entries)));
   await page.route("**/api/lrs/advisors", async route => {
     if (route.request().method() === "POST") {
@@ -122,6 +218,33 @@ test("LRS list shows native and INR monetary columns without replacing native va
   await expect(page.getByTestId("text-lrs-list-total-inr")).toContainText("₹1.22 L");
 });
 
+test("aggregate XIRR diagnostics expose blockers and selected native evidence", async ({ page }) => {
+  await setup(page);
+  await expect(page.getByTestId("foreign-aggregate-xirr-incomplete")).toContainText("1 holding unavailable. See Diagnostics for details.");
+  await expect(page.getByTestId("foreign-aggregate-xirr-incomplete")).not.toContainText("A very long backend reason");
+  await expect(page.getByTestId("lrs-diagnostics-review-notice")).toContainText("Manual bond");
+  await expect(page.getByTestId("lrs-diagnostics-review-notice")).toContainText("XIRR have not been corrected or estimated");
+  await page.getByTestId("button-lrs-diagnostics").click();
+  const panel = page.getByTestId("lrs-diagnostics-panel");
+  await expect(panel).toContainText("Request ID: request-lrs-test");
+  await expect(panel).toContainText("Historical exited fund");
+  await expect(panel).toContainText("A terminal valuation is missing.");
+  await panel.getByText("Manual bond", { exact: true }).click();
+  await expect(panel).toContainText("Selected historical evidence ledger");
+  await expect(panel).toContainText("Recorded buy amounts: USD 693,665.715");
+  await expect(panel).toContainText("285");
+  await expect(panel).toContainText("2,430.399");
+  await expect(panel).toContainText("Possible unrecorded corporate action");
+  await expect(panel.getByTestId("lrs-headline-decomposition")).toContainText("Same authoritative LRS register source used by Dashboard");
+  await expect(panel.getByTestId("lrs-headline-decomposition")).toContainText("LRS Manual bond");
+  await expect(panel).toContainText("2026-01-03");
+  await expect(panel.getByRole("button", { name: "Edit history" }).first()).toBeEnabled();
+  await panel.getByLabel("Search diagnostics").fill("terminal valuation is missing");
+  await expect(panel).toContainText("Historical exited fund");
+  await expect(panel.getByTestId("lrs-diagnostic-manual-a")).toHaveCount(0);
+  await expect(panel.getByTestId("button-download-lrs-diagnostics")).toBeEnabled();
+});
+
 test("LRS stock rows load calculated XIRR when the list value is missing", async ({ page }) => {
   const state = await setup(page);
   await page.route("**/api/holdings/manual-a/performance", route => route.fulfill(json({
@@ -177,7 +300,7 @@ test("shows partial INR coverage without presenting a fake complete total", asyn
   });
   await expect(page.getByTestId("foreign-summary-incomplete")).toContainText("Complete INR total unavailable");
   await expect(page.getByTestId("text-foreign-known-value")).toContainText("₹85,000");
-  await expect(page.getByTestId("foreign-summary-incomplete")).toContainText("Meta Platforms is missing a USD/INR close");
+  await expect(page.getByTestId("foreign-summary-incomplete")).toContainText("1 holding missing an INR valuation");
   await expect(page.getByTestId("text-foreign-total-value")).toHaveCount(0);
   await expect(page.getByTestId("foreign-summary-incomplete")).not.toContainText("₹0");
   await expect(page.getByTestId("lrs-native-totals")).toContainText("USD");
@@ -212,7 +335,7 @@ test("create advisors first, then choose an advisor and fixed investment type", 
     entityId: "owner-a", currency: "USD", currentValue: 1200, purchaseValue: 0,
     quantity: null, avgCost: null, marketPrice: null, valuationDate: "2026-09-08",
   });
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toContainText("Purchase / sale / dividend history");
 });
 
 test("manual edit sends only allowed fields and keeps blank optional numbers null", async ({ page }) => {
@@ -223,7 +346,7 @@ test("manual edit sends only allowed fields and keeps blank optional numbers nul
   await page.getByTestId("lrs-entry-current-value").fill("0");
   await page.getByTestId("lrs-entry-save").click();
   await expect.poll(() => state.writes.length).toBe(1);
-  expect(state.writes[0]).toMatchObject({ method: "PATCH", id: "manual-a", body: { currentValue: 0, quantity: null, avgCost: null, marketPrice: null } });
+  expect(state.writes[0]).toMatchObject({ method: "PATCH", id: "manual-a", body: { currentValue: 0, quantity: 10, avgCost: 100, marketPrice: 105 } });
   expect(Object.keys(state.writes[0].body).sort()).toEqual([
     "advisorId", "avgCost", "couponRate", "currency", "currentValue", "entityId", "investmentType", "isin",
     "marketPrice", "maturityDate", "name", "notes", "purchaseDate", "purchaseValue", "quantity", "valuationDate",
@@ -280,13 +403,13 @@ test("header records purchases and sales against a selected holding without chan
 
   await page.getByTestId("button-add-lrs-entry").click();
   await expect(page.getByRole("heading", { name: "Record new transaction", exact: true })).toBeVisible();
-  await expect(page.getByRole("dialog")).toContainText("history for XIRR only");
+  await expect(page.getByRole("dialog")).toContainText("Complete purchase and sale history updates calculated XIRR");
   await page.getByTestId("lrs-transaction-holding").click();
   await page.getByRole("option", { name: "Manual bond — Owner Alpha — USD", exact: true }).click();
   await page.getByTestId("lrs-transaction-continue").click();
 
   await expect(page.getByRole("heading", { name: "Purchase / sale / dividend history — Manual bond", exact: true })).toBeVisible();
-  await expect(page.getByRole("dialog")).toContainText("does not change current units, investment values, or bank balances");
+  await expect(page.getByRole("dialog")).toContainText("Investment values still use the current valuation, and bank balances are unchanged");
   await expect(page.getByRole("dialog").getByRole("table")).toBeVisible();
   await page.getByTestId("lrs-history-date").fill("2026-07-01");
   await page.getByTestId("lrs-history-quantity").fill("4");
@@ -334,7 +457,7 @@ test("investment setup uses fixed types and pre-created advisors before record-o
   await expect(page.getByRole("option", { name: "Unassigned", exact: true })).toHaveCount(0);
   await page.getByRole("option", { name: "Advisor Beta", exact: true }).click();
   await page.getByTestId("lrs-setup-save-import-a").locator("..").getByRole("button", { name: "Continue to history", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("History for XIRR:");
+  await expect(page.getByRole("dialog")).toContainText("Split adjustments change projected units with zero cash and zero cost");
   expect(state.writes[0].body).toEqual({ advisorId: "advisor-b", investmentType: "PARTICIPATION CERTIFICATE" });
   await page.getByTestId("lrs-history-date").fill("2026-07-02");
   await page.getByTestId("lrs-history-action").click();
@@ -396,7 +519,7 @@ test("dividend history derives net cash for XIRR without changing holding balanc
     },
   });
   expect(Object.keys(state.historyWrites[0].body).sort()).toEqual([
-    "action", "currency", "grossAmount", "notes", "taxWithheld", "tradeDate",
+    "action", "currency", "grossAmount", "notes", "requestId", "taxWithheld", "tradeDate",
   ].sort());
   expect(state.history[1]).toMatchObject({
     action: "DIVIDEND", quantity: null, price: null, fees: 0,
@@ -480,8 +603,10 @@ test("history records can be corrected and deleted without changing investment v
   await expect(page.getByTestId("lrs-history-quantity")).toHaveValue("10");
   await page.getByTestId("lrs-history-quantity").fill("8");
   await page.getByTestId("lrs-history-price").fill("110");
+  const headlineRequestsBeforeCorrection = state.headlineRequests;
   await page.getByTestId("lrs-history-save").click();
   await expect.poll(() => state.historyWrites.length).toBe(1);
+  await expect.poll(() => state.headlineRequests).toBeGreaterThan(headlineRequestsBeforeCorrection);
   expect(state.historyWrites[0]).toMatchObject({ method: "PATCH", id: "imported-trade", body: { version: 1, quantity: 8, price: 110 } });
   await expect(page.getByRole("dialog").getByText("882", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Actions for history imported-trade", exact: true }).click();
@@ -490,8 +615,10 @@ test("history records can be corrected and deleted without changing investment v
   expect(state.historyWrites).toHaveLength(1);
   await page.getByRole("button", { name: "Actions for history imported-trade", exact: true }).click();
   await page.getByRole("menuitem", { name: "Delete record", exact: true }).click();
+  const headlineRequestsBeforeDelete = state.headlineRequests;
   await page.getByRole("button", { name: "Delete record", exact: true }).click();
   await expect.poll(() => state.historyWrites.length).toBe(2);
+  await expect.poll(() => state.headlineRequests).toBeGreaterThan(headlineRequestsBeforeDelete);
   expect(state.historyWrites[1]).toMatchObject({ method: "DELETE", id: "imported-trade", body: { version: 2 } });
   await expect(page.getByText("No purchase, sale, or dividend records yet.", { exact: true })).toBeVisible();
   expect(state.writes).toHaveLength(0);

@@ -98,6 +98,18 @@ export function calculateLrsHistoryXirr(input: {
         return unavailable("A dividend history transaction has invalid gross, tax, or net amounts.");
       }
       amount = net; // Income is received after withholding; never use gross for investor XIRR.
+    } else if (transaction.action === "SPLIT") {
+      if (!finiteNumber(transaction.quantity) || transaction.quantity === 0) {
+        return unavailable("A split history transaction has an invalid signed unit adjustment.");
+      }
+      reconciledQuantity += transaction.quantity;
+      const day = unitsByDate.get(transaction.tradeDate) ?? { buys: 0, sells: 0 };
+      if (transaction.quantity > 0) day.buys += transaction.quantity;
+      else day.sells += -transaction.quantity;
+      unitsByDate.set(transaction.tradeDate, day);
+      // A split is quantity-only evidence and intentionally contributes no
+      // XIRR cash flow or cost.
+      continue;
     } else {
       if (!finiteNumber(transaction.quantity) ||
           !finiteNumber(transaction.price) ||

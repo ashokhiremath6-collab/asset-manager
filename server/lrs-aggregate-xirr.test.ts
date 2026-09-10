@@ -206,7 +206,9 @@ test("aggregate LRS XIRR fails closed when one lineage history is incomplete", a
   });
   assert.equal(result.status, "unavailable");
   assert.match(result.reason || "", /incomplete history coverage.*reconcile/i);
-  assert.equal(fxCalls, 0);
+  // The valid lineage is still evaluated independently for dated FX even
+  // though another lineage has a structural coverage failure.
+  assert.equal(fxCalls, 2);
 });
 
 test("a discovered but unreconstructable lineage fails coverage explicitly", async () => {
@@ -234,4 +236,97 @@ test("missing terminal value is unavailable rather than coerced to zero", async 
   }));
   assert.equal(result.status, "unavailable");
   assert.match(result.reason || "", /terminal valuation is incomplete/i);
+});
+
+test("aggregate diagnostics evaluate every unavailable lineage instead of stopping at the first", async () => {
+  const result = await calculateLrsAggregateXirr([{
+    ...active,
+    holdingId: "missing-history",
+    name: "No History",
+    transactions: [],
+  }, {
+    ...active,
+    holdingId: "bad-quantity",
+    name: "Bad Quantity",
+    transactions: [],
+    ledgerCashFlows: [{ date: "2024-01-01", amount: -100, currency: "USD" }],
+    ledgerProjectedQuantity: 2,
+    ledgerPurchasedQuantity: 2,
+    ledgerSoldQuantity: 0,
+    terminal: { ...active.terminal, quantity: 1, valuationQuantity: 1 },
+  }, {
+    ...active,
+    holdingId: "eln",
+    name: "Structured Note",
+    investmentType: "ELN",
+  }], async (currency, date) => ({
+    status: "available", currency, requestedDate: date, date, rateToInr: 80, source: "fixture",
+  }));
+  assert.equal(result.status, "unavailable");
+  assert.deepEqual(result.lineageDiagnostics.map(row => [row.holdingId, row.status, row.stage]), [
+    ["missing-history", "unavailable", "history"],
+    ["bad-quantity", "unavailable", "quantity"],
+    ["eln", "excluded", "eligibility"],
+  ]);
+  assert.match(result.lineageDiagnostics[1].reason || "", /does not reconcile/i);
+});
+
+test("diagnostics flag suspicious BUY arithmetic without inventing a split", async () => {
+  const selectedRows = [
+    { id: "buy-15", action: "BUY", quantity: 15, price: 2430.399, amount: 36455.984, currency: "USD", tradeDate: "2021-06-16" },
+    { id: "buy-285", action: "BUY", quantity: 285, price: 2430.399, amount: 692663.7, currency: "USD", tradeDate: "2022-07-18" },
+    { id: "buy-310", action: "BUY", quantity: 310, price: 161.4, amount: 50034, currency: "USD", tradeDate: "2022-07-18" },
+  ];
+  const result = await calculateLrsAggregateXirr([{
+    ...active,
+    name: "Alphabet",
+    transactions: [],
+    ledgerCashFlows: selectedRows.map(row => ({
+      date: row.tradeDate, amount: -row.amount, currency: row.currency,
+    })),
+    ledgerProjectedQuantity: 610,
+    ledgerPurchasedQuantity: 610,
+    ledgerSoldQuantity: 0,
+    terminal: { ...active.terminal, quantity: 610, valuationQuantity: 610, currentValue: 800000 },
+    ledgerDiagnostic: {
+      status: "ok", reasonCode: null, storedRowCount: 3, currentRowCount: 3,
+      candidateCount: 3, selectedRowCount: 3, projectedQuantity: 610,
+      purchasedQuantity: 610, soldQuantity: 0, selectedRows,
+    },
+  }], async (currency, date) => ({
+    status: "available", currency, requestedDate: date, date, rateToInr: 1, source: "fixture",
+  }));
+  const diagnostic = result.lineageDiagnostics[0];
+  assert.deepEqual(diagnostic.reviewFlags, ["possible_unrecorded_corporate_action_review"]);
+  assert.equal(diagnostic.selectedRows[1].amount, 692663.7);
+  assert.equal(diagnostic.selectedRows[1].unitPriceProduct, 692663.715);
+  assert.equal(diagnostic.selectedRows[2].price, 161.4);
+  assert.equal(diagnostic.selectedRows.some(row => row.action === "SPLIT"), false);
+});
+
+test("structural failures do not prevent FX evaluation for other valid lineages", async () => {
+  const requested: string[] = [];
+  const result = await calculateLrsAggregateXirr([{
+    ...active,
+    holdingId: "structural-gap",
+    name: "Structural Gap",
+    transactions: [],
+  }, {
+    ...active,
+    holdingId: "fx-gap",
+    name: "FX Gap",
+  }], async (currency, date) => {
+    requested.push(`${currency}:${date}`);
+    return {
+      status: "unavailable", currency, requestedDate: date, date: null,
+      rateToInr: null, source: "fixture", message: "missing fixture FX",
+    };
+  });
+  assert.equal(result.status, "unavailable");
+  assert.deepEqual(requested.sort(), ["USD:2024-01-01", "USD:2025-01-01"]);
+  assert.deepEqual(result.lineageDiagnostics.map(row => [row.holdingId, row.status, row.stage]), [
+    ["structural-gap", "unavailable", "history"],
+    ["fx-gap", "unavailable", "fx"],
+  ]);
+  assert.match(result.reason || "", /Structural Gap.*history.*FX Gap.*fx/s);
 });
