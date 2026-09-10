@@ -278,6 +278,34 @@ test("asset-class review explains a currency blocker without requiring hover", a
   await expect(issues).toContainText("holding currency is USD");
 });
 
+test("cash asset-class subtotals stay N/A without warnings or changing values, even if the query fails", async ({ page }) => {
+  const state = await setup(page);
+  state.entries.push({
+    ...manual, id: "cash-a", name: "Cash balance", companyName: "Cash balance",
+    investmentType: "CASH INVESTMENTS", nativeCurrentValue: 100, currentValue: 100, currentValueInr: 8500,
+  });
+  await page.route("**/api/lrs/category-xirr*", route => route.fulfill(json({
+    categories: {
+      "CASH INVESTMENTS": { status: "unavailable", value: null, reason: "Legacy missing cash history" },
+      "BONDS & DEBENTURES": { status: "calculated", value: 12 },
+    },
+  })));
+  await page.reload();
+  const cash = page.getByTestId("row-lrs-group-lrs-type:CASH INVESTMENTS");
+  await expect(cash).toContainText("N/A — Cash balance");
+  await expect(cash).toContainText("$100");
+  await expect(cash.getByText("N/A — Cash balance")).toHaveAttribute("title", /Cash remains included/);
+  await expect(page.getByTestId("lrs-category-xirr-issues")).toHaveCount(0);
+  await expect(page.getByTestId("row-lrs-group-lrs-type:BONDS & DEBENTURES")).toContainText("12.00%");
+  await page.route("**/api/lrs/category-xirr*", route => route.fulfill({ status: 500, body: "{}" }));
+  await page.reload();
+  await expect(cash).toContainText("N/A — Cash balance");
+  await expect(cash).not.toContainText("Unavailable");
+  await expect(cash).toContainText("$100");
+  expect(state.writes).toEqual([]);
+  expect(state.historyWrites).toEqual([]);
+});
+
 test("aggregate XIRR diagnostics expose blockers and selected native evidence", async ({ page }) => {
   await setup(page);
   await expect(page.getByTestId("foreign-aggregate-xirr-incomplete")).toContainText("1 holding unavailable. See Diagnostics for details.");

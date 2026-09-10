@@ -77,7 +77,7 @@ test("current asset-class XIRR combines cash flows, not holding percentages, and
   });
 });
 
-test("all supported classes calculate independently; ELN is explicit and missing history never becomes an average", async () => {
+test("investment classes calculate independently; cash and ELN are explicitly not applicable", async () => {
   const classes = ["ORDINARY SHARES", "MUTUAL FUNDS", "ALTERNATIVE FUNDS", "BONDS & DEBENTURES", "PARTICIPATION CERTIFICATE"];
   await fixture([
     ...classes.map((category, i) => holding(`asset-${i}`, category)),
@@ -86,9 +86,33 @@ test("all supported classes calculate independently; ELN is explicit and missing
     const result = await get();
     for (const category of classes) assert.equal(result.categories[category].status, "calculated", category);
     assert.equal(result.categories["CASH INVESTMENTS"].status, "unavailable");
+    assert.equal(result.categories["CASH INVESTMENTS"].notApplicable, true);
+    assert.equal(result.categories["CASH INVESTMENTS"].value, null);
+    assert.match(result.categories["CASH INVESTMENTS"].reason, /cash balances/);
     assert.equal(result.categories.ELN.notApplicable, true);
     assert.equal(result.categories.ELN.value, null);
     assert.ok(!selected.includes("eln"));
+    assert.ok(!selected.includes("missing"), "cash does not load a transaction ledger");
+  });
+});
+
+test("cash-only scopes need no dated FX or ledger and do not change holdings", async () => {
+  const rows = [
+    holding("cash-a", "CASH INVESTMENTS", { currency: "EUR", priceDate: null, nativeCurrentValue: 43 }),
+    holding("cash-b", "BANK CASH", { entityId: "owner-b", priceDate: null, nativeCurrentValue: 72000 }),
+  ];
+  const before = JSON.stringify(rows);
+  await fixture(rows, async (get, selected) => {
+    const all = await get();
+    for (const category of ["CASH INVESTMENTS", "BANK CASH"]) {
+      assert.equal(all.categories[category].notApplicable, true);
+      assert.equal(all.categories[category].holdingCount, 1);
+      assert.equal(all.categories[category].value, null);
+    }
+    assert.deepEqual(Object.keys((await get("?entityIds=owner-a")).categories), ["CASH INVESTMENTS"]);
+    assert.deepEqual(selected, []);
+    assert.equal(JSON.stringify(rows), before);
+    assert.equal(all.headline, undefined);
   });
 });
 

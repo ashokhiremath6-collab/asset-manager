@@ -27,7 +27,7 @@ import { LrsRecordHistoryDialog } from "@/components/LrsRecordHistoryDialog";
 import { LrsDiagnosticsPanel, type LrsDiagnostics, type LrsHeadlineDiagnostics } from "@/components/LrsDiagnosticsPanel";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { lrsApi, LRS_INVESTMENT_TYPES, LRS_TYPE_GROUPS } from "@/lib/lrs-api";
-import { toLrsDisplayInvestmentType } from "@shared/lrs-entry";
+import { isLrsCashBalanceType, LRS_CASH_XIRR_REASON, toLrsDisplayInvestmentType } from "@shared/lrs-entry";
 
 export default function ForeignStocks() {
   const { toast } = useToast();
@@ -333,11 +333,15 @@ export default function ForeignStocks() {
   const categoryAggregateXirr = useMemo(() => Object.fromEntries(
     Array.from(new Set<string>(filteredHoldings.map((row: any) => row.investmentType || "Unassigned")))
       .map(category => {
+        if (isLrsCashBalanceType(category)) return [`lrs-type:${category}`, {
+          status: "unavailable" as const, value: null, label: "N/A — Cash balance",
+          reason: LRS_CASH_XIRR_REASON, description: LRS_CASH_XIRR_REASON,
+        }];
         const result = categoryXirr?.categories?.[category];
         return [`lrs-type:${category}`, {
           status: result?.status || "unavailable" as const,
           value: result?.value ?? null,
-          reason: result?.notApplicable ? "XIRR is not applicable to ELN instruments."
+          reason: result?.notApplicable ? result.reason || "XIRR is not applicable to this asset class."
             : categoryXirrError?.message || result?.reason || "Calculating asset-class XIRR from dated cash flows.",
           label: result?.notApplicable ? "N/A" : categoryXirrLoading ? "Loading…" : "Unavailable",
           description: "XIRR in INR for current holdings in this asset class, using dated cash flows and dated exchange rates.",
@@ -1195,11 +1199,11 @@ export default function ForeignStocks() {
                     })}
                   </div>
                 </details>
-                {Object.values(categoryXirr?.categories || {}).some(result => result.status === "unavailable" && !result.notApplicable) && (
+                {Object.entries(categoryXirr?.categories || {}).some(([category, result]) => !isLrsCashBalanceType(category) && result.status === "unavailable" && !result.notApplicable) && (
                   <details className="mb-3 rounded-md border border-amber-300/50 bg-amber-50/30 p-3 text-sm" data-testid="lrs-category-xirr-issues">
                     <summary className="cursor-pointer font-medium">Asset-class XIRRs need review — see the reasons</summary>
                     <p className="mt-2 text-muted-foreground">A subtotal requires consistent dated cash flows for every holding in that asset class. Individual displayed returns alone are not enough.</p>
-                    {Object.entries(categoryXirr?.categories || {}).filter(([, result]) => result.status === "unavailable" && !result.notApplicable).map(([category, result]) => (
+                    {Object.entries(categoryXirr?.categories || {}).filter(([category, result]) => !isLrsCashBalanceType(category) && result.status === "unavailable" && !result.notApplicable).map(([category, result]) => (
                       <div key={category} className="mt-3">
                         <p className="font-medium">{category}</p>
                         <p className="mt-1 break-words text-muted-foreground">{result.reason}</p>

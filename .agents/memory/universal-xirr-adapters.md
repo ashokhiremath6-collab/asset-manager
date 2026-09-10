@@ -19,6 +19,12 @@ For aggregate LRS XIRR, convert each native-currency realised flow to INR using 
 
 **How to apply:** Keep subtotal calculations independent of headline completion and apply the same owner, advisor, and investment-type filters as the table. Combine dated INR cash flows, retain explicit predecessor history, and fail closed for missing evidence within the selected current holdings. A displayed per-holding return is not enough to infer aggregate cash flows.
 
+**Cash subtotal policy:** Cash balances are held for liquidity; their standalone subtotal XIRR is not applicable, not a missing-history problem. Do not require cash histories solely to populate that subtotal.
+
+**Why:** The user approved treating cash balances differently from return-seeking investments. Deposits and money-market funds remain investments, not exempt cash merely because they are liquid.
+
+**How to apply:** Preserve cash in portfolio value and currency exposure. Do not extend this subtotal exemption to the headline portfolio return; that remains a separate calculation.
+
 **Currency and revision validation:** A populated individual LRS return does not establish that its transaction currency labels are correct. Resolve explicit record-history revisions using the same authoritative history as individual performance, and request confirmation before treating INR-labelled amounts as USD.
 
 **Why:** Real records included an edited cash sale whose security row was reversed, and native-looking trade prices labelled INR. A different ledger projection lost the retained sale; silently changing currency would conceal a separate data error.

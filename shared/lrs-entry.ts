@@ -15,6 +15,12 @@ export const LRS_INVESTMENT_TYPES = [
 
 export type LrsInvestmentType = typeof LRS_INVESTMENT_TYPES[number];
 
+export function isLrsCashBalanceType(value: string | null | undefined): boolean {
+  return value === "CASH INVESTMENTS" || value === "BANK CASH";
+}
+
+export const LRS_CASH_XIRR_REASON = "XIRR is not applicable to cash balances held for liquidity. Cash remains included in portfolio value and currency exposure.";
+
 const LEGACY_LRS_ELN_TYPES = ["ELN (FIXED COUPON RATE)", "ELN (OTHER)"] as const;
 
 export function isRecognizedLrsInvestmentType(value: string | null | undefined): boolean {

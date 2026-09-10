@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import { toLrsDisplayInvestmentType } from "@shared/lrs-entry";
+import { isLrsCashBalanceType, LRS_CASH_XIRR_REASON, toLrsDisplayInvestmentType } from "@shared/lrs-entry";
 import { calculateLrsAggregateXirr, type AggregateLineage } from "./lrs-aggregate-xirr";
 import type { DatedFxResult } from "./dated-fx";
 import type { TenantDbTx } from "./tenantContext";
@@ -55,10 +55,12 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
         (!entityScope || (row.entityId ? entities.has(row.entityId) : includeUnassigned)) &&
         (!advisor || (advisor === "unassigned" ? !row.advisorId : row.advisorId === advisor)) &&
         (!type || row.investmentType === type));
+      // Exempt only cash subtotals, not portfolio values or the separate headline.
+      const investments = holdings.filter(row => !isLrsCashBalanceType(row.investmentType));
       const lineages = await deps.withTenant(userId, tenantId, async tx => {
-        const evidence = deps.loadLedger || holdings.length === 0 ? undefined
+        const evidence = deps.loadLedger || investments.length === 0 ? undefined
           : await (deps.loadReadSnapshot || loadLrsHistoryReadSnapshot)(tx, tenantId);
-        return Promise.all(holdings.map(async (row): Promise<AggregateLineage> => {
+        return Promise.all(investments.map(async (row): Promise<AggregateLineage> => {
           const currency = (row.investmentCurrency || row.currency || "").trim().toUpperCase();
           const rawDate = row.priceDate || row.valuationDate || row.asOfDate;
           const timestamp = rawDate && /^\d{4}-\d{2}-\d{2}T/.test(rawDate) ? new Date(rawDate) : null;
@@ -129,6 +131,13 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
           }];
         }),
       ));
+      for (const category of Array.from(new Set(holdings.map(row => row.investmentType).filter(isLrsCashBalanceType)))) {
+        categories[category!] = {
+          status: "unavailable", value: null, reason: LRS_CASH_XIRR_REASON,
+          currency: "INR", valuationDate: null, notApplicable: true,
+          holdingCount: holdings.filter(row => row.investmentType === category).length,
+        };
+      }
       res.json({ rateUnit: "percentage-points", currency: "INR", scope: "current-holdings", categories });
     } catch (error) {
       console.error("[lrs-category-xirr]", error);
