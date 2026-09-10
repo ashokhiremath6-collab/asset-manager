@@ -3730,7 +3730,10 @@ export async function registerRoutes(
           ];
           const investmentType = toLrsDisplayInvestmentType(metadata?.investmentType, h.companyName);
           const investmentCurrency = resolveInvestmentCurrency(h, p);
-          const historyProjection = projectedLrsPosition(h.id, h.quantity, investmentCurrency);
+          const isEln = !!investmentType?.startsWith("ELN");
+          // Note counts and face/notional quantities are not interchangeable.
+          // History must never multiply an ELN's authoritative statement value.
+          const historyProjection = isEln ? null : projectedLrsPosition(h.id, h.quantity, investmentCurrency);
           const sourceQuantity = Number(h.quantity);
           const projectedValueScale = historyProjection != null
             && Number.isFinite(sourceQuantity)
@@ -3752,7 +3755,7 @@ export async function registerRoutes(
           // append-only transaction history, but do not render a zero holding
           // in the current LRS register.
           if (historyProjection?.quantity === 0) continue;
-          const quote = sym ? quotes[sym] : undefined;
+          const quote = !isEln && sym ? quotes[sym] : undefined;
           const liveValuation = valueLiveHolding(
             displayHolding, p, quote,
             investmentCurrency ? lrsFx.get(investmentCurrency) : undefined,
@@ -3921,7 +3924,7 @@ export async function registerRoutes(
             accountId: h.accountId || null,
             irr: lrsXirr?.status === "calculated"
               ? lrsXirr.value
-              : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
+              : isEln ? null : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
             asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
             rawRowJson: h.rawRowJson || null,
             investmentType,
@@ -7602,7 +7605,7 @@ export async function registerRoutes(
         // original trade ledger.
         if (!history || !terminal) return null;
         const hasRecordHistoryRevision = history.some((row) => row.isRecordHistoryRevision);
-        if (!hasRecordHistoryRevision) {
+        if (!hasRecordHistoryRevision && !terminal.investmentType?.startsWith("ELN")) {
           const ledgerSourceRows = await tx.select().from(tradeTransactions).where(and(
             eq(tradeTransactions.tenantId, tenantId),
             eq(tradeTransactions.appliedHoldingId, holding.id),

@@ -45,7 +45,7 @@ LRS purchase and sale history feeds calculated XIRR and controls displayed remai
 
 **Rule:** Enabling ELN XIRR does not authorize scaling a statement valuation by quantities from cash-flow history. Face/notional amounts are not share counts.
 **Why:** Removing the single-instrument handling exposed a mixed-unit history as 100,001 units and inflated the displayed LRS value by orders of magnitude. Simple same-unit coupon fixtures did not cover that imported-data case.
-**How to apply:** Keep the dated statement value authoritative unless comparable unit evidence explicitly supports a change; calculate XIRR from dated cash amounts. Include mixed notional/instrument history in valuation regression coverage.
+**How to apply:** Keep the dated statement value authoritative unless comparable unit evidence explicitly supports a change; calculate XIRR from dated cash amounts. Incompatible history must leave XIRR unavailable, not rescale the valuation or silently repair saved records. Include mixed notional/instrument history in valuation regression coverage.
 
 **Rule:** explicit stock/ETF instrument descriptions override stale LRS category metadata; legacy ELN subtypes collapse to ELN.
 **Why:** source portfolios can contain mixed instruments, so grouping by source portfolio strands correctly classified rows under the wrong heading.

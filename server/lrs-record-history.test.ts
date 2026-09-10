@@ -11,6 +11,20 @@ import {
 import { projectHoldingLedger } from "./holding-xirr-cashflows";
 import { LRS_RECORD_HISTORY_ACTIONS, isLrsSplitAction } from "@shared/lrs-record-history";
 
+test("ELN statement value is never scaled by mixed note/notional transaction quantities", () => {
+  const history = [
+    { action: "BUY", quantity: 1, tradeDate: "2023-01-02" },
+    { action: "BUY", quantity: 100_000, tradeDate: "2023-01-02" },
+    { action: "INTEREST", quantity: null, tradeDate: "2023-07-02" },
+  ] as any;
+  for (const investmentType of ["ELN", "ELN (OTHER)", "ELN (FIXED COUPON RATE)"]) {
+    const terminal = { quantity: 1, valuationQuantity: 1, currentValue: 105_850, valuationDate: "2024-01-02", investmentType };
+    assert.deepEqual(applyEffectiveLrsHistoryToTerminal(history, terminal), terminal);
+    assert.deepEqual(applyEffectiveLrsHistoryToTerminal([...history, { action: "SELL", quantity: 100_001, tradeDate: "2023-08-02" }], terminal), terminal,
+      "mixed-unit history cannot silently remove a still-valued ELN");
+  }
+});
+
 test("coupon input derives net income and rejects unsupported or inconsistent money fields", () => {
   const coupon = { action: "INTEREST", tradeDate: "2025-01-31", currency: "USD", grossAmount: 100, taxWithheld: 20 };
   assert.equal(lrsHistoryInputSchema.safeParse(coupon).success, true);

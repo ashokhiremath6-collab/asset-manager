@@ -245,7 +245,7 @@ function diagnoseAggregateLineages(lineages: AggregateLineage[], includeEln = fa
       fail("history", `Complete dated transaction history is missing for LRS lineage ${lineage.holdingId}.`);
     } else {
       const terminal = lineage.isActive
-        ? applyEffectiveLrsHistoryToTerminal(lineage.transactions, lineage.terminal)
+        ? applyEffectiveLrsHistoryToTerminal(lineage.transactions, { ...lineage.terminal, investmentType: lineage.investmentType })
         : {
             ...lineage.terminal, quantity: 0, currentValue: 0,
             valuationDate: lineage.transactions.map(row => row.tradeDate).filter(isoDate).sort().at(-1) ?? null,
@@ -322,7 +322,8 @@ export async function calculateLrsAggregateXirr(
       const currency = String(lineage.terminal.currency).trim().toUpperCase();
       nativeFlows.push({
         date: terminalDate,
-        amount: sourceValue * (projectedQuantity / valuationQuantity),
+        amount: lineage.investmentType?.startsWith("ELN")
+          ? sourceValue : sourceValue * (projectedQuantity / valuationQuantity),
         currency,
         holdingId: lineage.holdingId,
       });
@@ -330,7 +331,7 @@ export async function calculateLrsAggregateXirr(
       continue;
     }
     const terminal = lineage.isActive
-      ? applyEffectiveLrsHistoryToTerminal(lineage.transactions, lineage.terminal)
+      ? applyEffectiveLrsHistoryToTerminal(lineage.transactions, { ...lineage.terminal, investmentType: lineage.investmentType })
       : {
           ...lineage.terminal,
           quantity: 0,

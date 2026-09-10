@@ -319,7 +319,11 @@ export function applyEffectiveLrsHistoryToTerminal<T extends {
   currentValue: number | null;
   valuationDate: string | null;
   valuationQuantity?: number | null;
+  investmentType?: string | null;
 }>(transactions: EffectiveLrsRecordHistoryTransaction[], terminal: T): T {
+  // ELN histories can mix note counts with face/notional amounts. Preserve
+  // statement values and let coverage validation flag incompatible history.
+  if (terminal.investmentType?.startsWith("ELN")) return terminal;
   if (!terminal.valuationDate || !/^\d{4}-\d{2}-\d{2}$/.test(terminal.valuationDate)) return terminal;
   let purchased = 0;
   let sold = 0;
@@ -447,7 +451,9 @@ export async function loadEffectiveLrsCurrentHolding(
   const storedNativeCurrentValue = storedCurrency === currency &&
     holding.currentValue != null &&
     Number.isFinite(Number(holding.currentValue));
-  const valuationQuantity = hasCorrectedCurrentValue
+  const investmentType = lineage.current.metadata?.investmentType
+    ?? (typeof raw.investmentType === "string" ? raw.investmentType : null);
+  const valuationQuantity = hasCorrectedCurrentValue || investmentType?.startsWith("ELN")
     ? Number(holding.quantity)
     : resolveLrsValuationQuantity({
         nativeCurrentValue: raw.nativeCurrentValue,
@@ -481,8 +487,7 @@ export async function loadEffectiveLrsCurrentHolding(
           : null),
     currency,
     irr: holding.irr,
-    investmentType: lineage.current.metadata?.investmentType
-      ?? (typeof raw.investmentType === "string" ? raw.investmentType : null),
+    investmentType,
   };
 }
 

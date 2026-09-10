@@ -1214,6 +1214,48 @@ test("asset-class XIRRs use current corrected values, preserve records, and isol
   assert.deepEqual(unchanged, trade);
 });
 
+test("imported ELN mixed note/notional history cannot inflate holdings or wealth totals", async () => {
+  const advisor = await request("/api/lrs/advisors", { method: "POST", body: { name: `${TAG}-eln-valuation-advisor` } });
+  const created = await request("/api/lrs/entries", { method: "POST", body: {
+    ...entryBody("ELN", ownerA, `${TAG}-ELN mixed note notional`, 10_000_000, advisor.body.id),
+    quantity: 1, currency: "INR", purchaseValue: 9_500_000, avgCost: 9_500_000,
+    purchaseDate: "2023-01-02", valuationDate: "2024-01-02",
+  } });
+  assert.equal(created.status, 201);
+  const id = created.body.id;
+  await db.update(equityHoldings).set({
+    rawRowJson: { investmentCurrency: "USD", nativeCurrentValue: 105_850, nativePurchaseValue: 100_000, nativeAvgCost: 100_000 },
+  }).where(eq(equityHoldings.id, id));
+  await db.update(lrsEntryMetadata).set({ isManualEntry: false }).where(eq(lrsEntryMetadata.holdingId, id));
+  const [original] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, id));
+  const headlinePath = `/api/lrs/headline?advisorId=${advisor.body.id}`;
+  const before = (await request(headlinePath)).body;
+  assert.equal(before.totalValueInr, 10_000_000);
+  const path = `/api/lrs/entries/${id}/history`;
+  for (const [quantity, price] of [[1, 100_000], [100_000, 1]]) {
+    const saved = await request(path, { method: "POST", body: { action: "BUY", quantity, price, fees: 0, tradeDate: "2023-01-02", currency: "USD" } });
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+  }
+  assert.equal((await request(path, { method: "POST", body: { action: "INTEREST", tradeDate: "2023-07-02", currency: "USD", grossAmount: 5_000, taxWithheld: 500 } })).status, 201);
+  const row = (await request("/api/portfolios/lrs-holdings")).body.find((item: any) => item.id === id);
+  assert.equal(row.quantity, 1);
+  assert.equal(row.currentValue, 10_000_000);
+  assert.equal(row.currentValueInr, 10_000_000);
+  assert.equal(row.nativeCurrentValue, 105_850);
+  assert.equal(row.purchaseValue, original.purchaseValue);
+  assert.equal(row.irr, null, "incompatible units require review, not a fabricated return");
+  assert.equal((await request(headlinePath)).body.totalValueInr, before.totalValueInr);
+  const history = (await request(path)).body;
+  assert.equal(history.transactions.length, 3);
+  assert.equal(history.xirr.status, "unavailable");
+  assert.match(history.xirr.reason, /quantities do not reconcile/i);
+  const performance = (await request(`/api/holdings/${id}/performance`)).body;
+  assert.equal(performance.calculatedXirr, null);
+  const subtotal = (await request(`/api/lrs/category-xirr?advisorId=${advisor.body.id}`)).body;
+  assert.equal(subtotal.categories.ELN.status, "unavailable");
+  assert.deepEqual((await db.select().from(equityHoldings).where(eq(equityHoldings.id, id)))[0], original);
+});
+
 test("bond and ELN coupon CRUD recalculates XIRR, preserves balances and enforces tenant boundaries", async () => {
   const advisor = await request("/api/lrs/advisors", { method: "POST", body: { name: `${TAG}-coupon-advisor` } });
   for (const type of ["BONDS & DEBENTURES", "ELN"] as const) {
