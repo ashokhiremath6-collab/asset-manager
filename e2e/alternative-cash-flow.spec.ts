@@ -1,6 +1,49 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("alternative staged cash-flow entry", () => {
+  test("saved entries expand to full read-only details on desktop and mobile", async ({ page }) => {
+    let writes = 0;
+    await page.route("**/api/portfolios/*/cash-flows**", route => {
+      if (route.request().method() !== "GET") writes++;
+      const otherInvestment = route.request().url().includes("alt-venture-1");
+      return route.fulfill({ json: otherInvestment ? [] : [{
+        id: "receipt-1", type: "INTEREST", date: "2026-08-31", currency: "USD",
+        amount: 999.72, grossAmount: 1200, withholdingTax: 200.28,
+        taxJurisdiction: "Singapore", financialYear: "2026-27", sourceType: "MANUAL",
+        description: "Quarterly income received.\nBank reference: FULL-ENTRY-123456789.",
+      }, { id: "receipt-2", type: "DISTRIBUTION", date: "2026-08-30", amount: 3129999.72, currency: "INR" }] });
+    });
+    await page.goto("/alternative-cash-flow-test.html");
+    await page.getByTestId("button-open-alternative-cash-flow-entry").click();
+    const record = page.getByTestId("alternative-record-receipt-1");
+    await record.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(record).toHaveAttribute("open", "");
+    await expect(record).toContainText("Saved entry · read-only");
+    await expect(record).toContainText("Orchard Private Credit Fund");
+    await expect(record).toContainText("Kapoor Family Trust");
+    await expect(record).toContainText("USD");
+    await expect(record.locator("dd").filter({ hasText: "$1,200.00" })).toBeVisible();
+    await expect(record.locator("dd").filter({ hasText: "$200.28" })).toBeVisible();
+    await expect(record.locator("dd").filter({ hasText: "$999.72" })).toBeVisible();
+    await expect(record).toContainText("FULL-ENTRY-123456789.");
+    await expect(record.locator("input,textarea")).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(record.getByText("Bank reference:", { exact: false })).toBeVisible();
+    const distribution = page.getByTestId("alternative-record-receipt-2");
+    await distribution.locator("summary").click();
+    await expect(distribution).toContainText("₹31,29,999.72");
+    await expect(distribution.getByText("No description entered.")).toBeVisible();
+    await expect(distribution.getByText("Gross income", { exact: true })).toHaveCount(0);
+    await record.locator("summary").click();
+    await expect(record).not.toHaveAttribute("open");
+    await page.getByTestId("select-alternative-cash-flow-target").click();
+    await page.getByRole("option", { name: /Northstar Venture Fund/ }).click();
+    await expect(record).toHaveCount(0);
+    await expect(page.getByText("No ledger entries for this investment.")).toBeVisible();
+    expect(writes).toBe(0);
+  });
+
   test("waits for targets, stages and removes rows, and saves one normalized batch", async ({ page }) => {
     let batchRequests = 0;
     let submitted: unknown;
