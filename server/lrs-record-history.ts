@@ -14,7 +14,11 @@ import { isRecognizedLrsInvestmentType } from "@shared/lrs-entry";
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
-import { projectHoldingLedger, selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import {
+  projectHoldingLedger,
+  selectCurrentLedgerVersions,
+  type HoldingLedgerDiagnostic,
+} from "./holding-xirr-cashflows";
 
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -476,7 +480,10 @@ export function mergeLrsRecordRevisionsIntoLedger(
  * distributions, fees, splits, and linked cash evidence.
  */
 export async function loadEffectiveLrsLedgerCashFlows(
-  tx: TenantDbTx, tenantId: string, holdingId: string,
+  tx: TenantDbTx,
+  tenantId: string,
+  holdingId: string,
+  onDiagnostic?: (diagnostic: HoldingLedgerDiagnostic) => void,
 ): Promise<{
   cashFlows: Array<{ date: string; amount: number; currency: string }>;
   projectedQuantity: number;
@@ -517,7 +524,7 @@ export async function loadEffectiveLrsLedgerCashFlows(
     portfolioId: lineage.current.portfolio.id,
     transactions: revised,
     allowIdentityMatch: false,
-  });
+  }, onDiagnostic);
   if (!projection) return { cashFlows: [], projectedQuantity: 0, purchasedQuantity: 0, soldQuantity: 0 };
   return {
     projectedQuantity: projection.netQuantity,

@@ -14,6 +14,10 @@ import {
 } from "./lrs-record-history";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
 import type { DatedFxResult } from "./dated-fx";
+import {
+  investmentDiagnosticRequestId,
+  logInvestmentDiagnostic,
+} from "./investment-diagnostics";
 
 export type LrsAggregateXirrResult = {
   status: "calculated" | "unavailable";
@@ -254,6 +258,7 @@ type RouteDependencies = {
 export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependencies): void {
   app.get("/api/lrs/aggregate-xirr", async (req, res) => {
     const tenantId = await deps.resolveTenantId(req, res); if (!tenantId) return;
+    const requestId = investmentDiagnosticRequestId(req);
     try {
       const entityFilterApplied = typeof req.query.entityIds === "string";
       const includeUnassigned = req.query.includeUnassigned === "true";
@@ -305,7 +310,19 @@ export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependenc
               const [transactions, terminal, ledger] = await Promise.all([
                 loadEffectiveLrsRecordHistory(tx, tenantId, holdingId),
                 loadEffectiveLrsCurrentHolding(tx, tenantId, holdingId),
-                loadEffectiveLrsLedgerCashFlows(tx, tenantId, holdingId),
+                loadEffectiveLrsLedgerCashFlows(tx, tenantId, holdingId, (diagnostic) => {
+                  if (diagnostic.status === "unavailable") {
+                    logInvestmentDiagnostic({
+                      requestId,
+                      tenantId,
+                      area: "lrs-aggregate-xirr",
+                      event: "ledger-projection",
+                      status: "unavailable",
+                      holdingId,
+                      details: diagnostic,
+                    });
+                  }
+                }),
               ]);
               if (!transactions || !terminal || !ledger) return {
                 coverageError: `Unable to reconstruct in-scope LRS lineage ${holdingId}.`,
@@ -375,10 +392,34 @@ export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependenc
           memoizedFx,
         );
       }
+      const headline = await calculateLrsAggregateXirr(lineages, memoizedFx);
+      logInvestmentDiagnostic({
+        requestId,
+        tenantId,
+        area: "lrs-aggregate-xirr",
+        event: "aggregate-result",
+        status: headline.status === "calculated" ? "ok" : "unavailable",
+        details: {
+          status: headline.status,
+          reason: headline.reason,
+          includedLineageCount: headline.includedLineageCount,
+          includedFlowCount: headline.includedFlowCount,
+          excludedElnLineageCount: headline.excludedElnLineageCount,
+          categories: Object.fromEntries(Object.entries(categories).map(([name, result]) => [
+            name,
+            {
+              status: result.status,
+              reason: result.reason,
+              includedLineageCount: result.includedLineageCount,
+              includedFlowCount: result.includedFlowCount,
+            },
+          ])),
+        },
+      });
       res.json({
         rateUnit: "percentage-points",
         currency: "INR",
-        headline: await calculateLrsAggregateXirr(lineages, memoizedFx),
+        headline,
         categories,
       });
     } catch (error: any) {

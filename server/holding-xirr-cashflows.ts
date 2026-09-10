@@ -145,6 +145,37 @@ type HoldingLedgerOptions = {
   allowIdentityMatch: boolean;
 };
 
+export type HoldingLedgerDiagnostic = {
+  status: "ok" | "unavailable";
+  reasonCode: string | null;
+  candidateCount: number;
+  selectedRowCount: number;
+  projectedQuantity: number;
+  purchasedQuantity: number;
+  soldQuantity: number;
+  terminalQuantity?: number;
+  failingRow?: {
+    id?: string;
+    action?: string | null;
+    quantity?: number | null;
+    currency?: string | null;
+    tradeDate?: string | null;
+    valueDate?: string | null;
+    legKind?: string | null;
+  };
+  selectedRows: Array<{
+    id?: string;
+    action?: string | null;
+    quantity?: number | null;
+    currency?: string | null;
+    tradeDate?: string | null;
+    valueDate?: string | null;
+    legKind?: string | null;
+  }>;
+};
+
+type HoldingLedgerDiagnosticSink = (diagnostic: HoldingLedgerDiagnostic) => void;
+
 export function selectCurrentLedgerVersions<T extends Pick<
   LedgerTrade,
   "id" | "reversalOfTransactionId" | "correctionOfTransactionId"
@@ -253,19 +284,53 @@ export type HoldingLedgerProjection = {
   cashFlows: XirrCashFlow[];
 };
 
-export function projectHoldingLedger(opts: HoldingLedgerOptions): HoldingLedgerProjection | null {
+export function projectHoldingLedger(
+  opts: HoldingLedgerOptions,
+  onDiagnostic?: HoldingLedgerDiagnosticSink,
+): HoldingLedgerProjection | null {
   const { candidates, rows } = selectHoldingLedgerRows(opts);
 
   let netQuantity = 0;
   let purchasedQuantity = 0;
   let soldQuantity = 0;
   const cashFlows: XirrCashFlow[] = [];
+  const selectedRows = rows.slice(0, 100).map((row) => ({
+    id: row.id,
+    action: row.action,
+    quantity: row.quantity,
+    currency: row.currency,
+    tradeDate: row.tradeDate,
+    valueDate: row.valueDate,
+    legKind: row.legKind,
+  }));
+  const fail = (reasonCode: string, row?: LedgerTrade): null => {
+    onDiagnostic?.({
+      status: "unavailable",
+      reasonCode,
+      candidateCount: candidates.length,
+      selectedRowCount: rows.length,
+      projectedQuantity: netQuantity,
+      purchasedQuantity,
+      soldQuantity,
+      failingRow: row ? {
+        id: row.id,
+        action: row.action,
+        quantity: row.quantity,
+        currency: row.currency,
+        tradeDate: row.tradeDate,
+        valueDate: row.valueDate,
+        legKind: row.legKind,
+      } : undefined,
+      selectedRows,
+    });
+    return null;
+  };
   for (const row of rows) {
     const quantity = Number(row.quantity);
-    if (!validIsoDate(row.tradeDate)) return null;
+    if (!validIsoDate(row.tradeDate)) return fail("invalid_trade_date", row);
     const tradeDate = new Date(`${row.tradeDate}T00:00:00.000Z`);
     if (row.action === "SPLIT") {
-      if (!Number.isFinite(quantity) || quantity === 0) return null;
+      if (!Number.isFinite(quantity) || quantity === 0) return fail("invalid_split_quantity", row);
       netQuantity += quantity;
       purchasedQuantity += quantity;
       continue;
@@ -299,7 +364,7 @@ export function projectHoldingLedger(opts: HoldingLedgerOptions): HoldingLedgerP
       !Number.isFinite(rawAmount) ||
       rawAmount <= 0
     ) {
-      return null;
+      return fail("invalid_cash_amount", row);
     }
     // A correction can change an imported security event into a different
     // economic action while retaining the old row's settlement metadata.
@@ -308,7 +373,7 @@ export function projectHoldingLedger(opts: HoldingLedgerOptions): HoldingLedgerP
     const cashDate = cashEvidence === row
       ? row.tradeDate || row.valueDate
       : cashEvidence.valueDate || cashEvidence.tradeDate || row.tradeDate || row.valueDate;
-    if (!validIsoDate(cashDate)) return null;
+    if (!validIsoDate(cashDate)) return fail("invalid_cash_date", row);
     const date = new Date(`${cashDate}T00:00:00.000Z`);
     if (row.action === "DIVIDEND" || row.action === "INTEREST") {
       cashFlows.push({ date, amount: Math.abs(rawAmount), currency: String(cashEvidence.currency || row.currency || "").toUpperCase() });
@@ -318,7 +383,7 @@ export function projectHoldingLedger(opts: HoldingLedgerOptions): HoldingLedgerP
       cashFlows.push({ date, amount: -Math.abs(rawAmount), currency: String(cashEvidence.currency || row.currency || "").toUpperCase() });
       continue;
     }
-    if (!Number.isFinite(quantity) || quantity <= 0) return null;
+    if (!Number.isFinite(quantity) || quantity <= 0) return fail("invalid_unit_quantity", row);
     const isBuy = row.action === "BUY" || row.action === "SUBSCRIPTION";
     netQuantity += isBuy ? quantity : -quantity;
     if (isBuy) purchasedQuantity += quantity;
@@ -329,15 +394,65 @@ export function projectHoldingLedger(opts: HoldingLedgerOptions): HoldingLedgerP
     });
   }
 
-  if (cashFlows.length === 0 || !cashFlows.some((flow) => flow.amount < 0)) return null;
+  if (cashFlows.length === 0 || !cashFlows.some((flow) => flow.amount < 0)) {
+    return fail(cashFlows.length === 0 ? "no_cash_flows" : "purchase_cash_flow_missing");
+  }
+  onDiagnostic?.({
+    status: "ok",
+    reasonCode: null,
+    candidateCount: candidates.length,
+    selectedRowCount: rows.length,
+    projectedQuantity: netQuantity,
+    purchasedQuantity,
+    soldQuantity,
+    selectedRows,
+  });
   return { netQuantity, purchasedQuantity, soldQuantity, cashFlows };
 }
 
-export function buildHoldingLedgerCashFlows(opts: HoldingLedgerOptions): XirrCashFlow[] | null {
-  const projection = projectHoldingLedger(opts);
+export function buildHoldingLedgerCashFlows(
+  opts: HoldingLedgerOptions,
+  onDiagnostic?: HoldingLedgerDiagnosticSink,
+): XirrCashFlow[] | null {
+  let projectionDiagnostic: HoldingLedgerDiagnostic | null = null;
+  const projection = projectHoldingLedger(opts, (diagnostic) => {
+    projectionDiagnostic = diagnostic;
+    if (diagnostic.status === "unavailable") onDiagnostic?.(diagnostic);
+  });
   if (!projection) return null;
   const currentQuantity = Number(opts.holding.quantity || 0);
   const tolerance = Math.max(1e-6, Math.abs(currentQuantity) * 1e-5);
-  if (Math.abs(projection.netQuantity - currentQuantity) > tolerance) return null;
+  if (Math.abs(projection.netQuantity - currentQuantity) > tolerance) {
+    onDiagnostic?.({
+      ...(projectionDiagnostic || {
+        candidateCount: 0,
+        selectedRowCount: 0,
+        projectedQuantity: projection.netQuantity,
+        purchasedQuantity: projection.purchasedQuantity,
+        soldQuantity: projection.soldQuantity,
+        selectedRows: [],
+      }),
+      status: "unavailable",
+      reasonCode: "terminal_quantity_mismatch",
+      projectedQuantity: projection.netQuantity,
+      purchasedQuantity: projection.purchasedQuantity,
+      soldQuantity: projection.soldQuantity,
+      terminalQuantity: currentQuantity,
+    });
+    return null;
+  }
+  onDiagnostic?.({
+    ...(projectionDiagnostic || {
+      candidateCount: 0,
+      selectedRowCount: 0,
+      projectedQuantity: projection.netQuantity,
+      purchasedQuantity: projection.purchasedQuantity,
+      soldQuantity: projection.soldQuantity,
+      selectedRows: [],
+    }),
+    status: "ok",
+    reasonCode: null,
+    terminalQuantity: currentQuantity,
+  });
   return projection.cashFlows;
 }

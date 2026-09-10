@@ -44,7 +44,7 @@ import {
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { LRS_INVESTMENT_TYPES, toLrsDisplayInvestmentType } from "@shared/lrs-entry";
-import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
@@ -179,6 +179,10 @@ import {
   selectCurrentLedgerVersions,
   tradeCashFlowIdentityKey,
 } from "./holding-xirr-cashflows";
+import {
+  investmentDiagnosticRequestId,
+  logInvestmentDiagnostic,
+} from "./investment-diagnostics";
 import {
   calculatePrivateInvestmentMetrics,
   isManualPrivateInvestmentSource,
@@ -7473,6 +7477,7 @@ export async function registerRoutes(
     res.setHeader("Expires", "0");
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const requestId = investmentDiagnosticRequestId(req);
       const sourceHolding = await storage.getHolding(param(req, "id"));
       if (!sourceHolding) return res.status(404).json({ message: "Holding not found" });
       const snapshot = await storage.getSnapshot(sourceHolding.snapshotId);
@@ -7522,6 +7527,7 @@ export async function registerRoutes(
             return row.currency?.toUpperCase() === terminal.currency?.toUpperCase()
               && (!terminal.valuationDate || effectiveDate <= terminal.valuationDate);
           });
+          let ledgerProjectionDiagnostic: Record<string, unknown> | null = null;
           const ledgerCashFlows = buildHoldingLedgerCashFlows({
             holding: {
               ...holding,
@@ -7531,6 +7537,8 @@ export async function registerRoutes(
             portfolioId: portfolio.id,
             transactions: eligibleRows,
             allowIdentityMatch: false,
+          }, (diagnostic) => {
+            ledgerProjectionDiagnostic = diagnostic;
           });
           let value: number | null = null;
           let includedFlowCount = 0;
@@ -7573,6 +7581,7 @@ export async function registerRoutes(
               date: flow.date.toISOString().slice(0, 10),
               amount: flow.amount,
             })) || [],
+            ledgerProjection: ledgerProjectionDiagnostic,
             solver: value == null
               ? {
                   version: "primary-plus-bracketed-v2",
@@ -7592,6 +7601,16 @@ export async function registerRoutes(
                     : null,
           };
           console.info(`[lrs-xirr-diagnostic] ${JSON.stringify(diagnostic)}`);
+          logInvestmentDiagnostic({
+            requestId,
+            tenantId,
+            area: "lrs-holding-xirr",
+            event: "holding-result",
+            status: value == null ? "unavailable" : "ok",
+            holdingId: holding.id,
+            portfolioId: portfolio.id,
+            details: diagnostic,
+          });
           return {
             result: {
               status: value == null ? "unavailable" as const : "calculated" as const,
@@ -11857,6 +11876,7 @@ export async function registerRoutes(
       phaseStartedAt = now;
     };
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const requestId = investmentDiagnosticRequestId(req);
     phase("tenant");
     const responseCacheGeneration = dashboardResponseCache.generation;
     const [allPortfolios, allEntities] = await Promise.all([
@@ -11900,6 +11920,17 @@ export async function registerRoutes(
     const responseCacheKey = dashboardScopeKey(tenantId, requestedEntityIds, includeUnassigned);
     const cachedResponse = dashboardResponseCache.get(responseCacheKey);
     if (cachedResponse) {
+      logInvestmentDiagnostic({
+        requestId,
+        tenantId,
+        area: "dashboard-lrs",
+        event: "dashboard-cache-hit",
+        status: "ok",
+        details: {
+          scope: responseCacheKey,
+          lrsTotalInr: cachedResponse.typeBreakdown?.LRS ?? null,
+        },
+      });
       console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=hit total=${Date.now() - requestStartedAt}ms`);
       return res.json(cachedResponse);
     }
@@ -11952,6 +11983,7 @@ export async function registerRoutes(
       watchlistItems,
       themes,
       dashboardSecurityResolver,
+      deletedLrsMetadataRows,
     ] = await Promise.all([
       loadDashboardSnapshotEntries(dashboardPortfolios.map(p => p.id), tenantId, getUserId(req)),
       storage.getPrivateInvestments(undefined, tenantId),
@@ -11969,6 +12001,13 @@ export async function registerRoutes(
       storage.getWatchlist(undefined, tenantId),
       storage.getThemes(undefined, tenantId),
       loadSecurityQuoteResolver(),
+      withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        tx.select({ holdingId: lrsEntryMetadata.holdingId })
+          .from(lrsEntryMetadata)
+          .where(and(
+            eq(lrsEntryMetadata.tenantId, tenantId),
+            isNotNull(lrsEntryMetadata.deletedAt),
+          ))),
     ]);
     phase("bulk_load");
     // Use the same canonical latest-account projection as Bank & Cash and
@@ -12099,9 +12138,27 @@ export async function registerRoutes(
     }
     // Drop duplicate same-name portfolios (same register imported by more
     // than one shared-group user) before totalling — keep the newest snapshot.
-    let portfolioEntries = applyLrsCurrentView(
-       dedupePortfolioEntries(portfolioEntriesRaw),
-    );
+    const deletedLrsHoldingIds = new Set(deletedLrsMetadataRows.map((row) => row.holdingId));
+    let removedLrsHoldingCount = 0;
+    let removedLrsStoredValue = 0;
+    const dedupedPortfolioEntries = dedupePortfolioEntries(portfolioEntriesRaw);
+    const currentViewPortfolioEntries = applyLrsCurrentView(dedupedPortfolioEntries);
+    const tombstoneFilteredEntries = currentViewPortfolioEntries.flatMap((entry) => {
+      if (entry.portfolio.type !== "FOREIGN_STOCKS") return [entry];
+      const holdings = entry.holdings.filter((holding) => {
+        if (!deletedLrsHoldingIds.has(holding.id)) return true;
+        removedLrsHoldingCount++;
+        removedLrsStoredValue += Number(holding.currentValue || 0);
+        return false;
+      });
+      if (holdings.length === 0) return [];
+      return [{
+        ...entry,
+        holdings,
+        partial: (entry as any).partial || holdings.length !== entry.holdings.length,
+      }];
+    });
+    let portfolioEntries = tombstoneFilteredEntries;
     if (entityFilter) {
       // Keep a portfolio when it belongs to the entity, or when it contains
       // holdings tagged to the entity (holding tag overrides portfolio tag).
@@ -12210,6 +12267,34 @@ export async function registerRoutes(
           // residual after those rows have been revalued.
           partial: isPartial || portfolio.type === "FOREIGN_STOCKS",
         });
+        if (portfolio.type === "FOREIGN_STOCKS") {
+          logInvestmentDiagnostic({
+            requestId,
+            tenantId,
+            area: "dashboard-lrs",
+            event: "portfolio-valuation",
+            status: liveInrProjection.valuationComplete ? "ok" : "warning",
+            portfolioId: portfolio.id,
+            details: {
+              portfolioName: portfolio.name,
+              entityId: portfolio.entityId,
+              snapshotId: latest.id,
+              snapshotDate: latest.asOfDate,
+              evidenceKind: latest.evidenceKind,
+              holdingCount: holdings.length,
+              partial: isPartial,
+              snapshotValue: canonicalSnapshotBaseValue(entry),
+              snapshotCurrency: headerCurrency,
+              rowValueInr: holdings.reduce(
+                (sum, holding) => sum + Number(holding.currentValueInr || 0),
+                0,
+              ),
+              knownValueInr: liveInrProjection.knownValueInr,
+              residualValueInr: liveInrProjection.residualValueInr,
+              valuationComplete: liveInrProjection.valuationComplete,
+            },
+          });
+        }
         if (!liveInrProjection.valuationComplete) {
           livePricingWarnings.push(`${portfolio.name}: INR valuation is incomplete`);
           dashboardValuationComplete = false;
@@ -12617,6 +12702,25 @@ export async function registerRoutes(
       },
     };
     phase("aggregate");
+    logInvestmentDiagnostic({
+      requestId,
+      tenantId,
+      area: "dashboard-lrs",
+      event: "dashboard-result",
+      status: "ok",
+      details: {
+        scope: responseCacheKey,
+        rawPortfolioEntryCount: portfolioEntriesRaw.length,
+        dedupedPortfolioEntryCount: dedupedPortfolioEntries.length,
+        currentViewPortfolioEntryCount: currentViewPortfolioEntries.length,
+        tombstoneFilteredEntryCount: tombstoneFilteredEntries.length,
+        finalPortfolioEntryCount: portfolioEntries.length,
+        deletedLrsHoldingCount: removedLrsHoldingCount,
+        deletedLrsStoredValue: removedLrsStoredValue,
+        lrsTotalInr: typeBreakdown.LRS ?? 0,
+        grandTotal,
+      },
+    });
     dashboardResponseCache.set(responseCacheKey, responseBody, Date.now(), responseCacheGeneration);
     console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=miss total=${Date.now() - requestStartedAt}ms phases=${JSON.stringify(timings)}`);
     res.json(responseBody);
