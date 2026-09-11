@@ -70,3 +70,4 @@
 - [Cross-class asset moves](cross-class-asset-moves.md) — reclassify holdings atomically from effective values; never double-count or silently strand dated history.
 - [LRS manual register](lrs-manual-register.md) — removals retain corrected identity claims; manual positions remain independent and their dated values authoritative.
 - [Equity ETF classification](equity-etf-classification.md) — equity ETFs are separate from direct stocks; preserve one source record and distinguish display classification from pricing identity.
+- [Purchase date persistence](purchase-date-persistence.md) — separate source dates, correction dates and display gaps; verify stored saves and never infer deletion from a blank cell.

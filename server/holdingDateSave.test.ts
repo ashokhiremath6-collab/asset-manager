@@ -7,9 +7,9 @@ for (const date of ["2026-08-14", null]) {
     const calls: any[] = [];
     await saveHoldingDate(async (method, url, data) => {
       calls.push({ method, url, data });
-      return { json: async () => ({ version: 3, editableFields: ["investmentDate"], sourceKind: "IMPORTED" }) };
+      return { json: async () => ({ version: 3, editableFields: ["investmentDate"], sourceKind: "IMPORTED", effectiveValues: { investmentDate: date } }) };
     }, { id: "fund", purchaseDate: date, correctionFamily: "private_equity", endpoint: "/api/private-equity/fund", method: "PATCH" });
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     assert.equal(calls[1].method, "POST");
     assert.equal(calls[1].url, "/api/holding-corrections/private_equity/fund");
     assert.deepEqual(calls[1].data.changes, { investmentDate: date });

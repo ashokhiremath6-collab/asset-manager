@@ -542,7 +542,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const inrMidColsVisible = showInrColumns
     ? (["avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length
     : 0;
-  const editablePurchaseDate = !!purchaseDateEndpoint;
+  const editablePurchaseDate = !!purchaseDateEndpoint || (
+    !!correctionFamily && ["debt_fund", "fixed_income", "private_investment"].includes(correctionFamily)
+  );
   const deletable = !!deleteEndpoint;
   const editable = !!editEndpoint && (editFields?.length || 0) > 0;
   const hasRowMenu = deletable || editable || rows.some((row) =>
@@ -579,7 +581,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
       await saveHoldingDate(apiRequest, {
         id, purchaseDate, correctionFamily,
         method: purchaseDateMethod,
-        endpoint: purchaseDateEndpoint!(id),
+        endpoint: purchaseDateEndpoint?.(id) || "",
       });
       return id;
     },
