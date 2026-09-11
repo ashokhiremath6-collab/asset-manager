@@ -87,7 +87,7 @@ import {
   compareDirectEquityLedgerRows,
   isRebasableDirectEquityRow,
 } from "./direct-equity-ledger-rebase";
-import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
+import { sortSnapshotsByStatementDate, snapshotDateToIso } from "@shared/snapshot-date";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
@@ -4465,20 +4465,21 @@ export async function registerRoutes(
           paymentCount = flows.length;
           const comparison = calculatePmsXirrComparison({
             flows,
-            currentValue: latestValue,
-            terminalDate: latest.asOfDate || null,
+            currentValue: latest.totalValue == null ? NaN : Number(latest.totalValue),
+            terminalDate: snapshotDateToIso(latest.asOfDate),
             reportedXirrPct: statedIrr,
+            includeCashFlows: true,
           });
-          irr = comparison.calculatedXirr != null
-            ? comparison.calculatedXirr * 100
-            : statedIrr;
+          irr = comparison.calculatedPostTaxXirr != null
+            ? comparison.calculatedPostTaxXirr * 100
+            : null;
           performance = {
             ...comparison,
             rateUnit: "fraction",
-            asOfDate: latest.asOfDate || null,
+            asOfDate: snapshotDateToIso(latest.asOfDate),
             reportedAsOfDate: statedIrr != null ? latest.asOfDate || null : null,
-            calculationStatus: comparison.calculatedXirr == null ? "incomplete" : "ok",
-            unavailableReason: comparison.calculatedXirr == null
+            calculationStatus: comparison.calculatedPostTaxXirr == null ? "incomplete" : "ok",
+            unavailableReason: comparison.calculatedPostTaxXirr == null
               ? comparison.invalidFlowCount > 0
                 ? "At least one ledger entry has an invalid date, amount, or cash-flow type. Correct every invalid entry before calculating XIRR."
                 : "Add the opening investment and every later contribution, withdrawal, distribution, income payment, and repayment. The latest statement value is added automatically as the terminal cash flow."

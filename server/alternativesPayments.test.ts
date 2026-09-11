@@ -90,7 +90,9 @@ test("cash-flow and real-IRR grouping stays within the requested PMS or alternat
 
 test("Alternatives exposes all payment choices and a headline XIRR card", () => {
   const source = readFileSync("client/src/pages/Alternatives.tsx", "utf8");
-  assert.match(source, />Blended XIRR</);
+  assert.match(source, />Combined XIRR \(net\)</);
+  assert.match(source, /groupXirr=\{groupXirr\}/);
+  assert.doesNotMatch(source, /calculateBlendedPmsXirr/);
   assert.match(source, /value="INTEREST"/);
   assert.match(source, /value="DIVIDEND"/);
   assert.match(source, /value="PRINCIPAL_REPAYMENT"/);

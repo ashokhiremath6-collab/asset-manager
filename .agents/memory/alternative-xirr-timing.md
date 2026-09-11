@@ -11,6 +11,10 @@ Coupon-bearing LRS holdings must not silently substitute a statement-reported or
 
 Alternative investment XIRR treats investments/contributions as outflows and interest, dividends, distributions, withdrawals, and principal repayments as inflows. An explicit investment ledger replaces any inferred opening investment.
 
+Alternatives headline and category XIRRs require all included investments to have usable recorded cash flows, one currency, and a common terminal valuation date. Do not average individual rates or substitute statement-reported returns. Main returns use net receipts; keep reported and pre-tax comparisons separate.
+
+**Why:** Different valuation cutoffs and partial-history averages can look like a verified combined investment return even when payouts or remaining values are missing. Prefer explicit unavailable coverage.
+
 **Why:** combining a payment with a terminal valuation dated before that payment misstates the remaining investment value and can materially distort or invalidate XIRR.
 
 **How to apply:** choose terminal value by valuation date rather than upload time. Retain later payments in the ledger, but exclude them from XIRR until a newer statement establishes the post-payment remaining value. Keep all flow operations inside tenant database context because the ledger uses forced RLS.

@@ -24,7 +24,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { AlternativeCashFlowEntryPanel } from "@/components/AlternativeCashFlowEntryPanel";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
-import { calculateBlendedPmsXirr } from "@shared/pms-xirr";
+import { combineAlternativePerformance, type AlternativePerformanceInput } from "@shared/alternative-performance";
 import type { AssetPerformanceComparison } from "@/components/AssetPerformanceComparison";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -45,7 +45,7 @@ interface AltItem {
   purchaseDate: string | null;
   statedIrr: number | null;
   paymentCount: number;
-  performance: AssetPerformanceComparison;
+  performance: AssetPerformanceComparison & AlternativePerformanceInput["performance"];
 }
 
 type SortKey = "name" | "entityName" | "category" | "manager" | "latestValue" | "irr" | "asOfDate";
@@ -161,7 +161,16 @@ export default function Alternatives() {
   // Data
   const { data: altList, isLoading } = useQuery<AltItem[]>({
     queryKey: ["alternatives-list"],
-    queryFn: () => fetch("/api/portfolios/alternatives-list").then(r => r.json()),
+    queryFn: async () => {
+      const response = await fetch("/api/portfolios/alternatives-list");
+      if (!response.ok) throw new Error("Alternative investment performance could not be loaded");
+      const rows: AltItem[] = await response.json();
+      return rows.map(row => ({
+        ...row,
+        irr: row.performance?.calculationStatus === "ok" && row.performance.calculatedPostTaxXirr != null
+          ? row.performance.calculatedPostTaxXirr * 100 : null,
+      }));
+    },
     staleTime: 60000,
   });
 
@@ -173,7 +182,7 @@ export default function Alternatives() {
   // Summary stats
   const globalBase = (altList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
   const totalValue = globalBase.reduce((s, p) => s + p.latestValue, 0);
-  const blendedXirr = calculateBlendedPmsXirr(globalBase);
+  const combinedXirr = combineAlternativePerformance(globalBase);
 
   // Unique entities for filter pills
   const entityOptions = useMemo(() => {
@@ -208,6 +217,12 @@ export default function Alternatives() {
       return primary;
     });
   }, [altList, entityFilter, fundSearch, sortKey, sortDir, globalEntityFilter]);
+
+  const groupXirr = Object.fromEntries(
+    Array.from(new Set(filtered.map(alt => alt.category || "Other"))).map(category => [
+      category, combineAlternativePerformance(filtered.filter(alt => (alt.category || "Other") === category)),
+    ]),
+  );
 
   const handleSort = (k: SortKey) => {
     if (k === sortKey) setSortDir(d => d === "asc" ? "desc" : "asc");
@@ -410,22 +425,22 @@ export default function Alternatives() {
           </Card>
           <Card className="border-border/60">
             <CardContent className="px-5 py-4">
-              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Blended XIRR</p>
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Combined XIRR (net)</p>
               <p
                 className={cn(
                   "text-2xl font-bold font-mono tracking-tight mt-1.5",
-                  blendedXirr.xirr == null
+                  combinedXirr.value == null
                     ? "text-muted-foreground"
-                    : blendedXirr.xirr >= 0
+                    : combinedXirr.value >= 0
                       ? "text-emerald-600 dark:text-emerald-400"
                       : "text-red-600 dark:text-red-400",
                 )}
                 data-testid="text-alternatives-blended-xirr"
               >
-                {blendedXirr.xirr == null ? "Unavailable" : `${blendedXirr.xirr.toFixed(2)}%`}
+                {combinedXirr.value == null ? "Unavailable" : `${combinedXirr.value.toFixed(2)}%`}
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Current-value weighted across {blendedXirr.includedPortfolios} of {globalBase.length} investments
+                {combinedXirr.reason || combinedXirr.description}
               </p>
             </CardContent>
           </Card>
@@ -514,6 +529,11 @@ export default function Alternatives() {
       )}
 
       {/* Table */}
+      <p className="text-xs text-muted-foreground" data-testid="alternative-xirr-basis">
+        XIRRs use recorded net payouts and the remaining investment value at its statement date.
+        Later payouts wait for a newer valuation. Missing payouts are not inferred.
+        Statement-reported returns appear separately in holding details, never as calculated XIRR.
+      </p>
       {isLoading ? (
         <Card>
           <CardContent className="p-0">
@@ -551,6 +571,7 @@ export default function Alternatives() {
           <CardContent className="p-0">
             <ChevronHoldingsTable
               testIdPrefix="alt"
+              groupXirr={groupXirr}
               purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
               deleteConfirmText="This permanently removes this portfolio and all its statements. This action cannot be undone."
               rows={filtered.map((alt): ChevronRow => ({
@@ -560,7 +581,7 @@ export default function Alternatives() {
                 groupId: alt.category || "Other",
                 groupLabel: alt.category || "Other",
                 purchaseDate: alt.purchaseDate ?? null,
-                irr: alt.irr ?? null,
+                irr: alt.performance?.calculatedPostTaxXirr != null ? alt.performance.calculatedPostTaxXirr * 100 : null,
                 quantity: null,
                 avgCost: null,
                 marketPrice: null,
@@ -572,6 +593,10 @@ export default function Alternatives() {
                 currency: alt.currency,
                 entityName: alt.entityName || null,
                 performance: alt.performance,
+                extraFields: {
+                  "XIRR basis": "Recorded net payouts and dated remaining investment value. Statement-reported returns are shown separately in the comparison.",
+                  "XIRR unavailable reason": alt.performance?.unavailableReason,
+                },
                 detailActions: [
                   { label: "Record cash flow", onClick: () => setCashFlowTargetId(alt.id) },
                   { label: "Open fund page", onClick: () => { window.location.href = `/pms/${alt.id}`; } },

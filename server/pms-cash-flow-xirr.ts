@@ -89,6 +89,7 @@ export function calculatePmsXirrComparison(input: {
   currentValue: number;
   terminalDate: string | null;
   reportedXirrPct?: number | null;
+  includeCashFlows?: boolean;
 }) {
   const terminalDate = isoDate(input.terminalDate);
   const terminalDateMs = terminalDate?.getTime() ?? 0;
@@ -174,6 +175,11 @@ export function calculatePmsXirrComparison(input: {
     : null;
 
   return {
+    ...(input.includeCashFlows ? {
+      xirrCashFlows: canCalculate ? postTaxCashFlows.map(flow => ({
+        date: flow.date.toISOString().slice(0, 10), amount: flow.amount,
+      })) : [],
+    } : {}),
     calculatedXirr,
     calculatedPostTaxXirr,
     reportedXirr,
