@@ -218,6 +218,70 @@ test("holding details label dividends and splits by their recorded event type", 
   await dialog.screenshot({ path: testInfo.outputPath("transaction-labels.png") });
 });
 
+test("holding history removes reviewed duplicates and exports only the final version", async ({ page }, testInfo) => {
+  await setup(page);
+  const base = { name: "Manual bond", entityName: "Owner Alpha", action: "DIVIDEND", tradeDate: "2026-09-01", quantity: 0, price: null, amount: 42, currency: "USD", entryMode: "HISTORY_ONLY" };
+  const ledger: any[] = [
+    { ...base, id: "keep" }, { ...base, id: "duplicate" },
+    { ...base, id: "old" }, { ...base, id: "old-reversal", reversalOfTransactionId: "old", amount: -42 },
+    { ...base, id: "corrected", correctionOfTransactionId: "old", amount: 45 },
+  ];
+  let deletions = 0;
+  let reject = true;
+  await page.route("**/api/trade-transactions", route => route.fulfill(json(ledger)));
+  await page.route("**/api/trade-transactions/duplicate", async route => {
+    expect(route.request().method()).toBe("DELETE");
+    if (reject) return route.fulfill({ status: 409, ...json({ message: "Transaction changed; review and retry." }) });
+    deletions++;
+    ledger.push({ ...base, id: "duplicate-reversal", reversalOfTransactionId: "duplicate", amount: -42 });
+    return route.fulfill(json({ ok: true }));
+  });
+  const open = async () => {
+    await page.getByTestId("row-lrs-holding-manual-a").click();
+    await expect(page.getByRole("heading", { name: "Final version · 3 transactions", exact: true })).toBeVisible();
+  };
+  await open();
+  await expect(page.getByTestId("history-transaction-old")).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit history", exact: true }).click();
+  const chooseRemove = async () => {
+    await page.getByRole("button", { name: "Transaction actions duplicate", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Remove duplicate / transaction", exact: true }).click();
+  };
+  await chooseRemove();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(deletions).toBe(0);
+  await expect(page.getByTestId("history-transaction-duplicate")).toBeVisible();
+  await chooseRemove();
+  await page.getByRole("button", { name: "Confirm removal", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Transaction changed");
+  await expect(page.getByTestId("history-transaction-duplicate")).toBeAttached();
+  reject = false;
+  await page.getByRole("button", { name: "Confirm removal", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Final version · 2 transactions", exact: true })).toBeVisible();
+  expect(deletions).toBe(1);
+  await expect(page.getByTestId("history-transaction-duplicate")).toHaveCount(0);
+  await page.getByRole("button", { name: "Done editing", exact: true }).click();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download final CSV", exact: true }).click();
+  const download = await downloadPromise;
+  const stream = await download.createReadStream();
+  let csv = "";
+  for await (const chunk of stream!) csv += chunk.toString();
+  expect(csv).toContain('"keep"');
+  expect(csv).toContain('"corrected"');
+  expect(csv).not.toContain('"duplicate"');
+  expect(csv).not.toContain('"old-reversal"');
+  await page.getByRole("button", { name: "Show audit history", exact: true }).click();
+  await expect(page.getByTestId("history-transaction-duplicate")).toContainText("Removed / superseded");
+  await expect(page.getByTestId("history-transaction-duplicate-reversal")).toContainText("Reversal");
+  await page.reload();
+  await page.getByTestId("row-lrs-holding-manual-a").click();
+  await expect(page.getByRole("heading", { name: "Final version · 2 transactions", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId("holding-transaction-history").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("final-history-mobile.png") });
+});
+
 test("LRS list shows native and INR monetary columns without replacing native values", async ({ page }) => {
   await setup(page);
   await expect(page.getByRole("columnheader", { name: "Avg Cost (Native)" })).toBeVisible();

@@ -6,7 +6,7 @@ import { saveHoldingDate } from "@/lib/save-holding-date";
 import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, purchaseDateToIso, todayIsoInIst } from "@/lib/purchaseDate";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
-import { transactionLabel } from "@shared/transaction-label";
+import { HoldingTransactionHistory } from "@/components/HoldingTransactionHistory";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -138,7 +138,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
     },
     onError: (e: any) => toast({ title: "Could not save folio number", description: String(e?.message || e), variant: "destructive" }),
   });
-  const { data: allTrades = [], isLoading: tradesLoading } = useQuery<any[]>({
+  const { data: allTrades = [], isLoading: tradesLoading, isError: tradesError } = useQuery<any[]>({
     queryKey: ["trade-transactions"],
     queryFn: async () => (await apiRequest("GET", "/api/trade-transactions")).json(),
     enabled: !!row,
@@ -262,43 +262,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             />
           </div>
         )}
-        <div className="mt-2">
-          <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">Transactions recorded in this app</div>
-          {tradesLoading ? (
-            <div className="text-xs text-muted-foreground py-2">Loading…</div>
-          ) : trades.length === 0 ? (
-            <div className="text-xs text-muted-foreground py-2">
-              No transactions recorded here yet. Earlier transactions are shown only when their history has been imported or entered.
-            </div>
-          ) : (
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-border/60 text-muted-foreground">
-                  <th className="text-left py-1 pr-2 font-medium">Date</th>
-                  <th className="text-left py-1 pr-2 font-medium">Type</th>
-                  <th className="text-right py-1 pr-2 font-medium">Units</th>
-                  <th className="text-right py-1 pr-2 font-medium">Price</th>
-                  <th className="text-right py-1 pr-2 font-medium">Amount</th>
-                  <th className="text-right py-1 font-medium">Realized Gain</th>
-                </tr>
-              </thead>
-              <tbody>
-                {trades.map((t: any) => (
-                  <tr key={t.id} className="border-b border-border/20 last:border-0">
-                    <td className="py-1 pr-2 font-mono whitespace-nowrap">{formatAssetDate(t.tradeDate)}</td>
-                    <td className="py-1 pr-2">{transactionLabel(t)}</td>
-                    <td className="py-1 pr-2 text-right font-mono" data-private>{t.quantity != null ? Number(t.quantity).toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"}</td>
-                    <td className="py-1 pr-2 text-right font-mono" data-private>{t.price != null ? Number(t.price).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}</td>
-                    <td className="py-1 pr-2 text-right font-mono" data-private>{t.amount != null ? fmtMoneyFull(t.amount, t.currency) : "—"}</td>
-                    <td className={`py-1 text-right font-mono ${t.realizedGain != null ? posNeg(t.realizedGain) : ""}`} data-private>
-                      {t.realizedGain != null ? fmtMoneyFull(t.realizedGain, t.currency) : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+        <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />
         {((row.detailActions?.length || 0) > 0 || onEdit || onDelete) && (
           <div className="flex justify-end gap-2 mt-2">
             {onDelete && (
