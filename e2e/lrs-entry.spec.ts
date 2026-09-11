@@ -204,7 +204,7 @@ async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
 test("holding details label dividends and splits by their recorded event type", async ({ page }, testInfo) => {
   await setup(page);
   await page.route("**/api/trade-transactions", route => route.fulfill(json(
-    ["BUY", "SELL", "DIVIDEND", "SPLIT", "INTEREST", "OTHER_EVENT"].map((action, i) => ({
+    ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "SPLIT", "INTEREST", "OTHER_EVENT"].map((action, i) => ({
       id: `event-${i}`, name: "Manual bond", entityName: "Owner Alpha", action,
       tradeDate: "2026-09-01", quantity: action === "DIVIDEND" ? 0 : 10,
       price: null, amount: action === "SPLIT" ? 0 : 42, currency: "USD",
@@ -212,10 +212,12 @@ test("holding details label dividends and splits by their recorded event type", 
   )));
   await page.getByTestId("row-lrs-holding-manual-a").click();
   const dialog = page.getByTestId("dialog-holding-detail");
-  for (const label of ["Purchase", "Redemption / Sale", "Dividends", "Splits", "Interest / Coupon", "OTHER EVENT"]) {
+  for (const label of ["Buy", "Sale", "Subscription", "Redemption", "Dividends", "Splits", "Interest / Coupon", "OTHER EVENT"]) {
     await expect(dialog.getByRole("cell", { name: label, exact: true })).toHaveCount(1);
   }
-  await dialog.screenshot({ path: testInfo.outputPath("transaction-labels.png") });
+  const history = page.getByTestId("holding-transaction-history");
+  await history.scrollIntoViewIfNeeded();
+  await history.screenshot({ path: testInfo.outputPath("transaction-labels.png") });
 });
 
 test("holding history removes reviewed duplicates and exports only the final version", async ({ page }, testInfo) => {

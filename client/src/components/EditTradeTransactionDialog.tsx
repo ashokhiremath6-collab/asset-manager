@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
+import { transactionLabel } from "@shared/transaction-label";
 
 /**
  * Record-only edit of a trade ledger entry (date, quantity, price, entity).
@@ -101,11 +102,11 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
             <Select value={action} onValueChange={(value) => setAction(value as TradeTransactionAction)}>
               <SelectTrigger data-testid="select-edit-txn-action"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="BUY">Subscription</SelectItem>
-                <SelectItem value="SELL">Redemption</SelectItem>
+                <SelectItem value="BUY">{transactionLabel({ ...txn, action: "BUY", reversalOfTransactionId: null })}</SelectItem>
+                <SelectItem value="SELL">{transactionLabel({ ...txn, action: "SELL", reversalOfTransactionId: null })}</SelectItem>
                 <SelectItem value="SWITCH_IN">Switch In</SelectItem>
                 <SelectItem value="SWITCH_OUT">Switch Out</SelectItem>
-                <SelectItem value="DIVIDEND">Dividend Received</SelectItem>
+                <SelectItem value="DIVIDEND">Dividends</SelectItem>
               </SelectContent>
             </Select>
           </div>
