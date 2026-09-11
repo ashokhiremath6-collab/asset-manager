@@ -1716,7 +1716,7 @@ export interface AmfiScheme {
   isinReinvestment: string | null;
 }
 
-export type AmfiReconciliationDestination = "MUTUAL_FUND" | "SHORT_TERM_FUND" | "REVIEW";
+export type AmfiReconciliationDestination = "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES" | "REVIEW";
 
 export interface AmfiReconciliationCandidate {
   schemeCode: string;
@@ -1750,8 +1750,14 @@ export function isValidMfIsin(value: string | null | undefined): boolean {
 export function classifyAmfiReconciliationDestination(
   schemeCategory: string | null | undefined,
   schemeType?: string | null,
+  schemeName?: string | null,
 ): AmfiReconciliationDestination {
   const text = `${schemeCategory ?? ""} ${schemeType ?? ""}`.toLowerCase();
+  // AMFI often categorizes gold feeder funds simply as "Other Scheme - FoF".
+  // Only use the authoritative AMFI scheme name here, never an uploaded label.
+  if (/\b(gold|silver|precious metals?|commodit(?:y|ies))\b/i.test(`${text} ${schemeName ?? ""}`)) {
+    return "ALTERNATIVES";
+  }
   if (/\b(equity|elss|sectoral|thematic|index fund|large cap|mid cap|small cap|focused|value fund|contra fund|dividend yield)\b/.test(text)) {
     return "MUTUAL_FUND";
   }
@@ -1781,7 +1787,7 @@ function toAmfiReconciliationCandidates(
     schemeName: scheme.schemeName,
     navName: scheme.navName,
     category: scheme.schemeCategory,
-    destination: classifyAmfiReconciliationDestination(scheme.schemeCategory, scheme.schemeType),
+    destination: classifyAmfiReconciliationDestination(scheme.schemeCategory, scheme.schemeType, scheme.schemeName),
     confidence,
     reasons,
   };

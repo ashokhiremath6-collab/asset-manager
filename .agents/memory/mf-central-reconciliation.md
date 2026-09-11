@@ -5,6 +5,12 @@ description: Durable ownership, identity, concurrency, and history rules for CAS
 
 MF Central/CAS reconciliation is a discovery-and-review workflow, not a replacement import. Exact normalized PAN is the only automatic entity assignment. A unique exact holder-name or alias match is only a suggestion that requires an explicit user assignment; ambiguous, joint, or missing identity remains unmatched.
 
+Gold funds such as Kotak Gold belong in Alternatives even though they arrive in an MF Central statement. Use the authoritative AMFI scheme name when its generic FoF category cannot distinguish gold from other funds.
+
+**Why:** The user explicitly classifies gold funds as Alternative investments; an Equity/Debt-only destination gate otherwise leaves the entire source run blocked.
+
+**How to apply:** Keep Alternatives in source accounting, confirmation, add/link/update checks and repeat-import identity detection. Preserve exact ISIN+folio ownership across asset classes; do not create a second equity-fund representation or silently move an existing holding from another class.
+
 **Why:** Family-group membership and names are not proof of ownership. Silent ownership inference can put a folio under the wrong family entity.
 
 **How to apply:** Keep authoritative parsed CAS data server-side and tenant/user-bound. Use normalized ISIN + folio as the sole position identity; scheme names are evidence only.

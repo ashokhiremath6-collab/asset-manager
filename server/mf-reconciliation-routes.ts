@@ -83,7 +83,7 @@ import {
   type AmfiReconciliationDestination,
 } from "./mf-data";
 
-export const MF_RECONCILIATION_PORTFOLIO_TYPES = ["MUTUAL_FUND", "EQUITY_MF"] as const;
+export const MF_RECONCILIATION_PORTFOLIO_TYPES = ["MUTUAL_FUND", "EQUITY_MF", "ALTERNATIVES"] as const;
 
 // ─── In-memory CAS parse session cache ──────────────────────────────────────
 
@@ -217,6 +217,7 @@ export async function loadCurrentMfHoldings(
         h.rawRowJson as Record<string, any> | null | undefined,
         h.rawHoldingText,
       );
+      if (p.type === "ALTERNATIVES" && !isValidMfIsin(isin)) continue;
       result.push({
         id: h.id,
         portfolioId: p.id,
@@ -542,7 +543,7 @@ function enrichItem(
 function persistedReconciliationDestination(item: MfReconciliationItem): AmfiReconciliationDestination | null {
   const raw = (item.sourceRawJson ?? {}) as Record<string, any>;
   const value = raw.reconciliationDestination ?? raw.publicIdentity?.destination;
-  return value === "MUTUAL_FUND" || value === "SHORT_TERM_FUND" || value === "REVIEW" ? value : null;
+  return value === "MUTUAL_FUND" || value === "SHORT_TERM_FUND" || value === "ALTERNATIVES" || value === "REVIEW" ? value : null;
 }
 
 export function requiredReconciliationInputs(
@@ -594,6 +595,8 @@ export function buildReconciliationTally(
     equityValue: 0,
     debtCount: 0,
     debtValue: 0,
+    alternativesCount: 0,
+    alternativesValue: 0,
     dematCount: 0,
     dematValue: 0,
     unresolvedCount: 0,
@@ -632,7 +635,10 @@ export function buildReconciliationTally(
       tally.unresolvedValue += value;
       continue;
     }
-    if (destination === "SHORT_TERM_FUND") {
+    if (destination === "ALTERNATIVES") {
+      tally.alternativesCount += 1;
+      tally.alternativesValue += value;
+    } else if (destination === "SHORT_TERM_FUND") {
       tally.debtCount += 1;
       tally.debtValue += value;
     } else {
@@ -640,7 +646,7 @@ export function buildReconciliationTally(
       tally.equityValue += value;
     }
   }
-  const includedValue = tally.equityValue + tally.debtValue + tally.dematValue;
+  const includedValue = tally.equityValue + tally.debtValue + tally.alternativesValue + tally.dematValue;
   tally.balanced = tally.ignoredCount === 0
     && tally.unresolvedCount === 0
     && Math.abs(tally.sourceValue - includedValue) <= 0.01;
@@ -708,7 +714,7 @@ async function loadAmfiLookupsForItems(
 
 async function assertItemReadyForDestination(
   item: MfReconciliationItem,
-  requestedDestination: "MUTUAL_FUND" | "SHORT_TERM_FUND",
+  requestedDestination: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES",
 ): Promise<void> {
   if (!isValidMfIsin(item.sourceIsin)) {
     throw Object.assign(new Error("Confirm a valid AMFI ISIN before applying this item"), { code: "SOURCE_INPUT_REQUIRED" });
@@ -728,7 +734,7 @@ async function assertItemReadyForDestination(
 
 export function assertItemDestinationFromLookup(
   item: MfReconciliationItem,
-  requestedDestination: "MUTUAL_FUND" | "SHORT_TERM_FUND",
+  requestedDestination: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES",
   lookup: AmfiReconciliationLookup,
 ): void {
   if (!isValidMfIsin(item.sourceIsin) || !String(item.sourceFolio ?? "").trim()) {
@@ -751,11 +757,13 @@ export function assertItemDestinationFromLookup(
     authoritativeDestination = lookup.recommended.destination;
   }
   if (!authoritativeDestination || authoritativeDestination === "REVIEW") {
-    throw Object.assign(new Error("Confirm whether this scheme belongs in Equity Mutual Funds or Debt Funds"), { code: "SOURCE_INPUT_REQUIRED" });
+    throw Object.assign(new Error("Confirm whether this scheme belongs in Equity Mutual Funds, Debt Funds or Alternatives"), { code: "SOURCE_INPUT_REQUIRED" });
   }
   if (authoritativeDestination !== requestedDestination) {
     throw Object.assign(new Error(
-      authoritativeDestination === "SHORT_TERM_FUND"
+      authoritativeDestination === "ALTERNATIVES"
+        ? "AMFI identifies a gold or commodity fund; route it to Alternatives"
+        : authoritativeDestination === "SHORT_TERM_FUND"
         ? "AMFI classifies this scheme as debt; route it to Debt Funds"
         : "AMFI classifies this scheme as equity; route it to Equity Mutual Funds",
     ), { code: "SOURCE_DESTINATION_MISMATCH" });
@@ -779,7 +787,7 @@ async function assertRunTallyReadyTx(
   tenantId: string,
   runId: string,
   targetItemId: string,
-  requestedDestination: "MUTUAL_FUND" | "SHORT_TERM_FUND",
+  requestedDestination: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES",
 ): Promise<void> {
   const items = await tx.select().from(mfReconciliationItems).where(and(
     eq(mfReconciliationItems.runId, runId),
@@ -1506,12 +1514,15 @@ export function registerMfReconciliationRoutes(
         const holdingRowMap = new Map(holdingRows.map(row => [row.id, row]));
         const snapshotRows = holdings.length ? await tx.select({ id: snapshots.id, asOfDate: snapshots.asOfDate }).from(snapshots).where(inArray(snapshots.id, holdings.map(h => h.snapshotId))) : [];
         const snapshotMap = new Map(snapshotRows.map(row => [row.id, row]));
+        const candidatePortfolios = holdings.length ? await tx.select({ id: portfolios.id, type: portfolios.type })
+          .from(portfolios).where(and(eq(portfolios.tenantId, tenantId), inArray(portfolios.id, holdings.map(h => h.portfolioId)))) : [];
+        const candidatePortfolioTypes = new Map(candidatePortfolios.map(p => [p.id, p.type]));
         for (const holding of holdings) {
           const row = holdingRowMap.get(holding.id);
           if (!row) continue;
           const snap = snapshotMap.get(holding.snapshotId);
           candidates.push({
-            targetKind: "MF_HOLDING", targetId: holding.id, name: row.companyName,
+            targetKind: candidatePortfolioTypes.get(holding.portfolioId) === "ALTERNATIVES" ? "ALTERNATIVE_HOLDING" : "MF_HOLDING", targetId: holding.id, name: row.companyName,
             entity: item.assignedEntityId, units: holding.quantity, value: holding.currentValue,
             nav: row.marketPrice, ISIN: holding.isin, folio: holding.accountId,
             exactIdentity: holdingKey(holding.isin, holding.accountId) === holdingKey(item.sourceIsin, item.sourceFolio), currentAsOfDate: snap?.asOfDate ?? null,
@@ -1575,9 +1586,9 @@ export function registerMfReconciliationRoutes(
         action: "ASSIGN" | "IGNORE" | "APPLY" | "LINK_EXISTING" | "ADD_NEW" | "UPDATE_EXISTING" | "CONFIRM_SOURCE";
         entityId?: string;
         entityName?: string;
-        targetKind?: "MF_HOLDING" | "SHORT_TERM_FUND";
+        targetKind?: "MF_HOLDING" | "SHORT_TERM_FUND" | "ALTERNATIVE_HOLDING";
         targetId?: string;
-        destination?: "MUTUAL_FUND" | "SHORT_TERM_FUND";
+        destination?: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES";
         sourceIsin?: string;
         sourceFolio?: string;
         schemeCode?: string;
@@ -1614,11 +1625,11 @@ export function registerMfReconciliationRoutes(
       if (["APPLY", "LINK_EXISTING", "ADD_NEW", "UPDATE_EXISTING"].includes(action)) {
         const requestedDestination =
           action === "LINK_EXISTING"
-            ? (targetKind === "SHORT_TERM_FUND" ? "SHORT_TERM_FUND" : targetKind === "MF_HOLDING" ? "MUTUAL_FUND" : null)
+            ? (targetKind === "ALTERNATIVE_HOLDING" ? "ALTERNATIVES" : targetKind === "SHORT_TERM_FUND" ? "SHORT_TERM_FUND" : targetKind === "MF_HOLDING" ? "MUTUAL_FUND" : null)
             : action === "ADD_NEW"
               ? destination ?? null
-              : "MUTUAL_FUND";
-        if (requestedDestination === "MUTUAL_FUND" || requestedDestination === "SHORT_TERM_FUND") {
+              : destination ?? "MUTUAL_FUND";
+        if (requestedDestination === "MUTUAL_FUND" || requestedDestination === "SHORT_TERM_FUND" || requestedDestination === "ALTERNATIVES") {
           const { item, runItems } = await withTenantDbContext(userId, tenantId, async tx => {
             const [row] = await tx.select().from(mfReconciliationItems).where(and(
               eq(mfReconciliationItems.id, itemId),
@@ -1637,7 +1648,7 @@ export function registerMfReconciliationRoutes(
           const tally = buildReconciliationTally(runItems, lookups) as { readyToConfirm: boolean };
           if (!tally.readyToConfirm) {
             res.status(409).json({
-              message: "Complete every owner, ISIN, folio and destination first. Equity Mutual Funds plus Debt Funds must reproduce the MF Central source total before anything is applied.",
+              message: "Complete every owner, ISIN, folio and destination first. Equity Mutual Funds, Debt Funds and Alternatives must reproduce the MF Central source total before anything is applied.",
               tally,
             }); return;
           }
@@ -1654,8 +1665,8 @@ export function registerMfReconciliationRoutes(
         if (!normalizedFolio) {
           res.status(400).json({ message: "Folio number is required to establish the investment identity" }); return;
         }
-        if (destination !== "MUTUAL_FUND" && destination !== "SHORT_TERM_FUND") {
-          res.status(400).json({ message: "Choose Equity Mutual Funds or Debt Funds" }); return;
+        if (destination !== "MUTUAL_FUND" && destination !== "SHORT_TERM_FUND" && destination !== "ALTERNATIVES") {
+          res.status(400).json({ message: "Choose Equity Mutual Funds, Debt Funds or Alternatives" }); return;
         }
 
         let currentItem: MfReconciliationItem | undefined;
@@ -1689,7 +1700,9 @@ export function registerMfReconciliationRoutes(
         }
         if (publicCandidate.destination !== "REVIEW" && publicCandidate.destination !== destination) {
           res.status(400).json({
-            message: publicCandidate.destination === "SHORT_TERM_FUND"
+            message: publicCandidate.destination === "ALTERNATIVES"
+              ? "AMFI identifies a gold or commodity fund; route it to Alternatives"
+              : publicCandidate.destination === "SHORT_TERM_FUND"
               ? "AMFI classifies this scheme as debt; route it to Debt Funds"
               : "AMFI classifies this scheme as equity; route it to Equity Mutual Funds",
           }); return;
@@ -1945,7 +1958,7 @@ export function registerMfReconciliationRoutes(
       // Explicit candidate linking. This is intentionally separate from legacy
       // APPLY: a name/units suggestion never chooses a row implicitly.
       if (action === "LINK_EXISTING") {
-        if (!targetId || !targetKind || !["MF_HOLDING", "SHORT_TERM_FUND"].includes(targetKind)) {
+        if (!targetId || !targetKind || !["MF_HOLDING", "SHORT_TERM_FUND", "ALTERNATIVE_HOLDING"].includes(targetKind)) {
           res.status(400).json({ message: "LINK_EXISTING requires targetKind and targetId" }); return;
         }
         let result: MfReconciliationItem;
@@ -1956,7 +1969,7 @@ export function registerMfReconciliationRoutes(
             tenantId,
             runId,
             itemId,
-            targetKind === "SHORT_TERM_FUND" ? "SHORT_TERM_FUND" : "MUTUAL_FUND",
+            targetKind === "ALTERNATIVE_HOLDING" ? "ALTERNATIVES" : targetKind === "SHORT_TERM_FUND" ? "SHORT_TERM_FUND" : "MUTUAL_FUND",
           );
           const [run] = await tx.select().from(mfReconciliationRuns).where(and(eq(mfReconciliationRuns.id, runId), eq(mfReconciliationRuns.tenantId, tenantId)));
           const [item] = await tx.select().from(mfReconciliationItems).where(and(eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId), eq(mfReconciliationItems.tenantId, tenantId)));
@@ -1967,7 +1980,7 @@ export function registerMfReconciliationRoutes(
           const beforeState = { matchStatus: item.matchStatus, resolution: item.resolution, targetKind, targetId };
           let appliedSnapshotId: string | null = null;
           let debtAudit: any = null;
-          if (targetKind === "MF_HOLDING") {
+          if (targetKind === "MF_HOLDING" || targetKind === "ALTERNATIVE_HOLDING") {
             const currents = await loadCurrentMfHoldings(tx, tenantId);
             const target = currents.find(h => h.id === targetId && h.entityId === item.assignedEntityId);
             if (!target) throw Object.assign(new Error("Selected MF holding is not a current holding of the assigned entity"), { code: "APPLY_CONFLICT" });
@@ -1980,6 +1993,10 @@ export function registerMfReconciliationRoutes(
             const live = await loadCurrentMfHoldings(tx, tenantId);
             const lockedTarget = live.find(h => h.id === targetId && h.entityId === item.assignedEntityId);
             if (!lockedTarget) throw Object.assign(new Error("Selected MF holding changed; reload candidates"), { code: "APPLY_STALE" });
+            const [targetPortfolio] = await tx.select().from(portfolios).where(and(eq(portfolios.id, lockedTarget.portfolioId), eq(portfolios.tenantId, tenantId)));
+            if ((targetPortfolio?.type === "ALTERNATIVES") !== (targetKind === "ALTERNATIVE_HOLDING")) {
+              throw Object.assign(new Error("Selected holding does not belong to the confirmed destination"), { code: "SOURCE_DESTINATION_MISMATCH" });
+            }
             const exactElsewhere = live.some(h => h.id !== targetId && holdingKey(h.isin, h.accountId) === holdingKey(item.sourceIsin, item.sourceFolio));
             const debtExact = await tx.select({ id: debtFunds.id }).from(debtFunds).where(and(eq(debtFunds.tenantId, tenantId), sql`upper(trim(${debtFunds.sourceIsin})) = upper(trim(${item.sourceIsin})) and upper(trim(coalesce(${debtFunds.sourceFolio}, ''))) = upper(trim(${item.sourceFolio ?? ""}))`));
             if (exactElsewhere || debtExact.length) throw Object.assign(new Error("Exact source identity already exists in another position"), { code: "APPLY_CONFLICT" });
@@ -2046,7 +2063,7 @@ export function registerMfReconciliationRoutes(
         });
         res.json(enrichItem(result!, entityMap)); return;
       }
-      if (action === "ADD_NEW" && destination !== "MUTUAL_FUND") { res.status(400).json({ message: "ADD_NEW requires destination MUTUAL_FUND or SHORT_TERM_FUND" }); return; }
+      if (action === "ADD_NEW" && destination !== "MUTUAL_FUND" && destination !== "ALTERNATIVES") { res.status(400).json({ message: "ADD_NEW requires destination MUTUAL_FUND, SHORT_TERM_FUND or ALTERNATIVES" }); return; }
       if (action === "ADD_NEW" || action === "UPDATE_EXISTING") action = "APPLY";
 
       // ── APPLY ────────────────────────────────────────────────────────────
@@ -2055,7 +2072,7 @@ export function registerMfReconciliationRoutes(
 
         await withTenantDbContext(userId, tenantId, async (tx) => {
           await acquireReconciliationRunLock(tx, tenantId, runId);
-          await assertRunTallyReadyTx(tx, tenantId, runId, itemId, "MUTUAL_FUND");
+          await assertRunTallyReadyTx(tx, tenantId, runId, itemId, destination === "ALTERNATIVES" ? "ALTERNATIVES" : "MUTUAL_FUND");
           // Re-select run + item inside tx
           const [run] = await tx.select()
             .from(mfReconciliationRuns)
@@ -2179,6 +2196,9 @@ export function registerMfReconciliationRoutes(
             // A DIFFERENT status with no MF snapshot is an exact debt-fund
             // identity. UPDATE_EXISTING updates that mutable record directly.
             if (!freshPatch.currentPortfolioId) {
+              if (destination === "ALTERNATIVES") {
+                throw Object.assign(new Error("The exact holding is in Debt Funds, not Alternatives. Review its asset class before updating."), { code: "SOURCE_DESTINATION_MISMATCH" });
+              }
               const debtRows = await tx.select().from(debtFunds).where(and(
                 eq(debtFunds.tenantId, tenantId), eq(debtFunds.entityId, assignedEntityId),
                 sql`upper(trim(${debtFunds.sourceIsin})) = upper(trim(${item.sourceIsin})) and upper(trim(coalesce(${debtFunds.sourceFolio}, ''))) = upper(trim(${item.sourceFolio ?? ""}))`,
@@ -2199,6 +2219,10 @@ export function registerMfReconciliationRoutes(
               debtUpdateAudit = { before: { id: fund.id, entityId: fund.entityId, sourceIsin: fund.sourceIsin, sourceFolio: fund.sourceFolio, sourceAsOfDate: fund.sourceAsOfDate, reconciliationProvenance: fund.reconciliationProvenance, units: fund.units, currentValue: fund.currentValue, nav: fund.nav, investedAmount: fund.investedAmount, updatedAt: fund.updatedAt }, after: { id: updatedFund.id, entityId: updatedFund.entityId, sourceIsin: updatedFund.sourceIsin, sourceFolio: updatedFund.sourceFolio, sourceAsOfDate: updatedFund.sourceAsOfDate, reconciliationProvenance: updatedFund.reconciliationProvenance, units: updatedFund.units, currentValue: updatedFund.currentValue, nav: updatedFund.nav, investedAmount: updatedFund.investedAmount, updatedAt: updatedFund.updatedAt } };
             } else {
             const livePortfolioId = freshPatch.currentPortfolioId!;
+            const [livePortfolio] = await tx.select().from(portfolios).where(and(eq(portfolios.id, livePortfolioId), eq(portfolios.tenantId, tenantId)));
+            if ((livePortfolio?.type === "ALTERNATIVES") !== (destination === "ALTERNATIVES")) {
+              throw Object.assign(new Error("The exact holding is in a different asset class. Review its destination before updating; reconciliation will not silently reclassify it."), { code: "SOURCE_DESTINATION_MISMATCH" });
+            }
 
             const latestSnap = await getLatestPortfolioSnapshot(tx, livePortfolioId);
             if (!latestSnap) throw new Error("No latest snapshot found for portfolio");
@@ -2249,21 +2273,24 @@ export function registerMfReconciliationRoutes(
             }
 
             // Find or create entity-owned reconciliation portfolio (serialized by advisory lock above)
-            const portfolioName = `MF Central Reconciliation - ${entityMap.get(assignedEntityId) ?? assignedEntityId}`;
+            const portfolioName = destination === "ALTERNATIVES"
+              ? `${item.sourceSchemeName ?? item.sourceIsin} · ${item.sourceFolio}`
+              : `MF Central Reconciliation - ${entityMap.get(assignedEntityId) ?? assignedEntityId}`;
 
             const existingPortfolios = await tx.select()
               .from(portfolios)
               .where(and(
                 eq(portfolios.tenantId, tenantId),
                 eq(portfolios.entityId, assignedEntityId),
-                eq(portfolios.type, "MUTUAL_FUND"),
+                eq(portfolios.type, destination === "ALTERNATIVES" ? "ALTERNATIVES" : "MUTUAL_FUND"),
               ));
             let reconPortfolio = existingPortfolios.find(p => p.name === portfolioName);
 
             if (!reconPortfolio) {
               const [created] = await tx.insert(portfolios).values({
                 name: portfolioName,
-                type: "MUTUAL_FUND",
+                type: destination === "ALTERNATIVES" ? "ALTERNATIVES" : "MUTUAL_FUND",
+                category: destination === "ALTERNATIVES" ? "Gold & Commodity Funds" : null,
                 entityId: assignedEntityId,
                 tenantId,
                 userId,

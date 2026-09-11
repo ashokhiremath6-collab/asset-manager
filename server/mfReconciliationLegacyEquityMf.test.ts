@@ -86,15 +86,16 @@ test("current MF loading uses corrected ISIN and folio without mutating snapshot
   assert.equal(result.source.accountId, sourceFolio);
 });
 
-test("legacy EQUITY_MF holding is loaded and blocks a duplicate reconciliation apply", async () => {
-  const ISIN = "INF200K01RR0";
+for (const portfolioType of ["EQUITY_MF", "ALTERNATIVES"]) {
+test(`${portfolioType} holding is loaded and blocks a duplicate reconciliation apply`, async () => {
+  const ISIN = portfolioType === "ALTERNATIVES" ? "INF200K01SS0" : "INF200K01RR0";
   const FOLIO = "1234567/56";
 
   const result = await withTenantDbContext(userId, tenantId, async (tx) => {
     const [entity] = await tx.insert(entities).values({ name: TAG, userId, tenantId }).returning();
     entityId = entity.id;
     const [portfolio] = await tx.insert(portfolios).values({
-      name: TAG, type: "EQUITY_MF", entityId, userId, tenantId, market: "India", currency: "INR",
+      name: TAG, type: portfolioType, entityId, userId, tenantId, market: "India", currency: "INR",
     }).returning();
     const [snapshot] = await tx.insert(snapshots).values({
       portfolioId: portfolio.id, asOfDate: "2026-08-20", sourceName: TAG, totalValue: 5000,
@@ -129,3 +130,4 @@ test("legacy EQUITY_MF holding is loaded and blocks a duplicate reconciliation a
     "apply must never enter the snapshot-insert path for an existing legacy holding",
   );
 });
+}

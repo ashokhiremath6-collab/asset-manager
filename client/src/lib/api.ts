@@ -151,13 +151,13 @@ export type MfReconciliationAction =
   | { action: "ASSIGN"; entityId?: string | null; entityName?: string }
   | { action: "IGNORE" }
   | { action: "LINK_EXISTING"; targetKind: string; targetId: string }
-  | { action: "UPDATE_EXISTING" }
-  | { action: "ADD_NEW"; destination: "MUTUAL_FUND" | "SHORT_TERM_FUND" };
+  | { action: "UPDATE_EXISTING"; destination?: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES" }
+  | { action: "ADD_NEW"; destination: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES" };
 export type MfReconciliationSourceConfirmation = {
   action: "CONFIRM_SOURCE";
   sourceIsin: string;
   sourceFolio: string;
-  destination: "MUTUAL_FUND" | "SHORT_TERM_FUND";
+  destination: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES";
   schemeCode?: string | number;
 };
 export type LinkSwitchTransactionsInput = {

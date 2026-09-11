@@ -38,7 +38,7 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
   const { toast } = useToast();
   const [sourceIsin, setSourceIsin] = useState("");
   const [sourceFolio, setSourceFolio] = useState("");
-  const [destination, setDestination] = useState<"MUTUAL_FUND" | "SHORT_TERM_FUND" | "REVIEW">("REVIEW");
+  const [destination, setDestination] = useState<"MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES" | "REVIEW">("REVIEW");
   const [identityConfirmed, setIdentityConfirmed] = useState(false);
   const [selectedPublicCandidate, setSelectedPublicCandidate] = useState<any>(null);
   const { data: candidateData, isLoading: candidatesLoading, isFetching: candidatesFetching, isError: candidatesError } = useQuery({
@@ -67,7 +67,7 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
       action: "CONFIRM_SOURCE",
       sourceIsin: sourceIsin.trim(),
       sourceFolio: sourceFolio.trim(),
-      destination: destination as "MUTUAL_FUND" | "SHORT_TERM_FUND",
+      destination: destination as "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES",
       ...(chosenPublicCandidate?.schemeCode && chosenPublicCandidate.isin === sourceIsin.trim().toUpperCase()
         ? { schemeCode: chosenPublicCandidate.schemeCode }
         : {}),
@@ -98,7 +98,7 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
     setIdentityConfirmed(!!candidateData.confirmedIdentity);
     setSelectedPublicCandidate(candidateData.publicLookup?.recommended || null);
     const suggested = candidateData.confirmedIdentity?.destination || candidateData.publicLookup?.recommended?.destination;
-    if (suggested === "MUTUAL_FUND" || suggested === "SHORT_TERM_FUND") setDestination(suggested);
+    if (suggested === "MUTUAL_FUND" || suggested === "SHORT_TERM_FUND" || suggested === "ALTERNATIVES") setDestination(suggested);
   }, [candidateData, reviewItem]);
   // Keep the server's order within each group while placing candidates with
   // explicit match signals ahead of unranked possibilities.
@@ -120,7 +120,7 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
   const statusLabel = (s: string) => ({ MATCHED: "Matched", MISSING: "Missing", DIFFERENT: "Different", DUPLICATE: "Duplicate holding", SOURCE_DUPLICATE: "Duplicate in statement", UNMATCHED_ENTITY: "Unmatched entity", ENTITY_CONFLICT: "Entity conflict" } as any)[s] || s;
   const statusClass = (s: string) => s === "MATCHED" ? "text-emerald-700 bg-emerald-50 border-emerald-200" : s === "MISSING" || s === "DIFFERENT" ? "text-amber-700 bg-amber-50 border-amber-200" : "text-rose-700 bg-rose-50 border-rose-200";
   const money = (value: any) => value == null ? "—" : formatCurrency(Number(value));
-  const destinationLabel = (value: string) => value === "SHORT_TERM_FUND" ? "Debt Funds" : value === "MUTUAL_FUND" ? "Equity Mutual Funds" : "Choose destination";
+  const destinationLabel = (value: string) => value === "ALTERNATIVES" || value === "ALTERNATIVE_HOLDING" ? "Alternatives" : value === "SHORT_TERM_FUND" ? "Debt Funds" : value === "MUTUAL_FUND" || value === "MF_HOLDING" ? "Equity Mutual Funds" : "Choose destination";
   const identityReady = /^INF[A-Z0-9]{9}$/i.test(sourceIsin.trim()) && sourceFolio.trim().length > 0 && destination !== "REVIEW";
   const savedDestination = candidateData?.confirmedIdentity?.destination
     || (publicLookup?.status === "EXACT_ISIN" ? recommended?.destination : "REVIEW");
@@ -134,7 +134,7 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
   const sourceIdentityNeedsEditing = true;
   const blockerLabel = (blocker: string) => ({
     owner: "assign an owner", isin: "enter a valid AMFI ISIN", folio: "enter a folio",
-    destination: "choose Equity Mutual Funds or Debt Funds",
+    destination: "choose Equity Mutual Funds, Debt Funds or Alternatives",
     public_match_confirmation: "confirm the AMFI identity",
     identity_conflict: "resolve the duplicate or identity conflict",
     demat_client_id: "supply a custody client identity", custody_match: "match the current custody statement",
@@ -145,6 +145,9 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
   const currentRequiredInputs: string[] = candidateData?.requiredInputs || reviewItem?.requiredInputs || [];
   const currentRowReady = !!candidateData && !candidatesLoading && !candidatesFetching && !candidatesError && currentRequiredInputs.length === 0 && !sourceMustBeSaved;
   return <section className="space-y-4" data-testid="mf-reconciliation-workspace">
+    {latest?.summary?.tally && (tally.alternativesCount ?? 0) > 0 && <p className="rounded-md border bg-muted/30 p-3 text-sm" data-testid="mf-alternatives-tally">
+      Alternatives: {tally.alternativesCount} rows · {money(tally.alternativesValue)} — included in the source total.
+    </p>}
     <div className="flex items-end justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">MF Central control room</p><h2 className="text-xl font-semibold tracking-tight">Reconciliation status</h2></div><Link href="/cas-import" className="text-sm font-medium text-primary hover:underline">Import a new CAS</Link></div>
     {loading ? <Card><CardContent className="py-8 text-sm text-muted-foreground">Loading reconciliation history...</CardContent></Card> : <div className="grid gap-3 md:grid-cols-[1.2fr_1fr_1fr]">
       <Card className="border-primary/20 bg-primary/[0.035]"><CardContent className="p-4"><p className="text-xs text-muted-foreground">Family coverage</p><div className="mt-2 flex items-baseline gap-2"><span className="text-3xl font-semibold">{counts.matched ?? counts.MATCHED ?? 0}</span><span className="text-sm text-muted-foreground">automatic matches</span></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-emerald-600" style={{ width: `${(counts.total || items.length) ? Math.round(((counts.matched || counts.MATCHED || 0) / (counts.total || items.length)) * 100) : 0}%` }} /></div><p className="mt-2 text-xs text-muted-foreground">{counts.resolved ?? counts.RESOLVED ?? 0} resolved · {openItems.length} open exception{openItems.length === 1 ? "" : "s"}</p><p className="mt-1 text-xs text-muted-foreground">Automatic matches are not a verification of current balances.</p></CardContent></Card>
@@ -163,16 +166,60 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
         <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">A matching scheme with a different folio may be a separate investment. Verify the folio before linking or updating.</p>
          {publicLookup && <Card className="border-slate-200 bg-slate-50/60"><CardHeader className="p-4 pb-2"><div className="flex items-center justify-between"><CardTitle className="text-sm">Public identity evidence</CardTitle><Badge variant="secondary">AMFI · {publicLookup.status?.replace(/_/g, " ")}</Badge></div><p className="text-xs text-muted-foreground">{publicLookup.message || "AMFI evidence is used to explain the proposed identity."}</p></CardHeader><CardContent className="space-y-3 p-4 pt-1">{chosenPublicCandidate && <div className="rounded-md border bg-background p-3"><div className="flex flex-wrap items-center gap-2"><span className="font-medium">{chosenPublicCandidate.schemeName}</span><Badge variant="outline">{chosenPublicCandidate.category || "Category unavailable"}</Badge><Badge variant={chosenPublicCandidate.confidence === "EXACT" ? "default" : "secondary"}>{chosenPublicCandidate.confidence === "EXACT" ? "Exact" : "Suggested"}</Badge><Badge variant="outline">{destinationLabel(chosenPublicCandidate.destination)}</Badge></div><p className="mt-2 font-mono text-xs">{chosenPublicCandidate.isin} · {chosenPublicCandidate.isinVariant}</p><p className="mt-1 text-xs text-muted-foreground">Why: {(chosenPublicCandidate.reasons || []).join(" · ") || "AMFI returned the closest available scheme identity."}</p></div>}{!chosenPublicCandidate && sourceDetailsDirty && <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">The edited ISIN has not been verified yet. Save it to recheck against the current AMFI catalogue.</p>}{publicCandidates.length > 1 && <div className="space-y-2"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Choose the exact AMFI plan and option</p>{publicCandidates.slice(0, 8).map((candidate: any) => <button type="button" key={`${candidate.schemeCode}-${candidate.isin}`} onClick={() => { setSelectedPublicCandidate(candidate); setSourceIsin(candidate.isin); setDestination(candidate.destination === "REVIEW" ? "REVIEW" : candidate.destination); setIdentityConfirmed(false); }} className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-left text-xs transition-colors ${selectedPublicCandidate?.isin === candidate.isin ? "border-primary bg-primary/5" : "bg-background hover:border-primary/50"}`}><span><span className="font-medium">{candidate.navName || candidate.schemeName}</span><span className="mt-0.5 block font-mono text-muted-foreground">{candidate.isin} · {candidate.isinVariant}</span></span><span className="text-muted-foreground">{candidate.category || "Category unavailable"} · {destinationLabel(candidate.destination)}</span></button>)}</div>}{needsConfirmation && <div className="flex flex-col gap-3 rounded-md border border-amber-200 bg-amber-50 p-3 sm:flex-row sm:items-end sm:justify-between"><div className="text-xs text-amber-900"><p className="font-semibold">Identification requires your confirmation</p><p className="mt-1">Confirm the valid ISIN, folio and destination against current AMFI evidence.</p></div><Button size="sm" disabled={confirmSource.isPending || !identityReady} onClick={() => confirmSource.mutate()}>{confirmSource.isPending ? "Confirming…" : identityConfirmed ? "Identification confirmed" : "Confirm identification"}</Button></div>}</CardContent></Card>}
          {requiredInputs.length > 0 && <p className="text-xs text-amber-700">Required inputs: {requiredInputs.map((v) => v === "sourceIsin" ? "source ISIN" : v === "sourceFolio" ? "source folio" : v).join(", ")}.</p>}
-         {!runReadyToApply && <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Applying remains locked until every row in this MF Central run has an owner, valid AMFI identity, folio and destination, and the Equity Mutual Funds plus Debt Funds values reproduce the source total.</p>}
+         {!runReadyToApply && <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Applying remains locked until every row in this MF Central run has an owner, valid AMFI identity, folio and destination, and the Equity Mutual Funds, Debt Funds and Alternatives values reproduce the source total.</p>}
         {candidatesLoading && <p className="text-sm text-muted-foreground">Loading existing investments…</p>}
         {candidatesError && <p className="text-sm text-destructive">Could not load existing investment candidates. Leave this exception pending and retry the review.</p>}
         {!candidatesLoading && !candidatesError && <div className="space-y-2" data-testid="mf-candidate-section">
           <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Suggested existing investments</h3><span className="text-xs text-muted-foreground">Recommendations appear first</span></div>
           {candidates.length === 0 && <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">No existing investments were suggested. Review the CAS details and choose an appropriate destination only if this is a new holding.</p>}
-            {orderedCandidates.map((candidate: any) => { const kind = candidate.targetKind || candidate.kind || candidate.type || "MUTUAL_FUND"; const id = candidate.targetId || candidate.id; const reasons = (candidate.matchReasons || []).map((reason: string) => reason === "normalized_scheme_name" ? "Scheme name is similar" : reason === "close_units" ? "Units are close" : reason.replace(/_/g, " ")); const candidateDestination = kind === "SHORT_TERM_FUND" ? "Debt Funds" : "Equity Mutual Funds"; return <Card key={`${kind}-${id}`} data-testid={`mf-candidate-${id}`}><CardContent className="p-4"><div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between"><div className="text-sm"><div className="flex flex-wrap items-center gap-2"><p className="font-medium">{candidate.schemeName || candidate.name || candidate.portfolioName || "Existing investment"}</p><Badge variant="secondary">{candidateDestination}</Badge>{reasons.length > 0 && <Badge variant="outline">Recommended</Badge>}</div><p className="text-muted-foreground">ISIN: {candidate.isin || candidate.ISIN || candidate.sourceIsin || "—"} · Folio: {candidate.folioNo || candidate.folio || candidate.accountId || "—"} · Units: {candidate.units ?? candidate.quantity ?? "—"} · NAV: {candidate.nav ?? candidate.marketPrice ?? "—"} · Value: {candidate.value ?? candidate.currentValue ?? "—"}</p>{reasons.length > 0 ? <p className="mt-1 text-xs text-muted-foreground">Why suggested: {reasons.join(" · ")}</p> : <p className="mt-1 text-xs text-muted-foreground">No automatic match signals — review carefully before linking.</p>}</div>{id && <Button disabled={pending || confirmSource.isPending || candidatesFetching || !runReadyToApply || sourceMustBeSaved || !currentRowReady} data-testid={`button-link-candidate-${id}`} onClick={() => onResolve(reviewItem, { action: "LINK_EXISTING", targetKind: kind, targetId: id })}>Link & update</Button>}</div></CardContent></Card>; })}
+            {orderedCandidates.map((candidate: any) => {
+              const kind = candidate.targetKind || candidate.kind || candidate.type || "MUTUAL_FUND";
+              const id = candidate.targetId || candidate.id;
+              const reasons = (candidate.matchReasons || []).map((reason: string) => reason === "normalized_scheme_name" ? "Scheme name is similar" : reason === "close_units" ? "Units are close" : reason.replace(/_/g, " "));
+              const candidateDestination = destinationLabel(kind);
+              const wrongDestination = kind === "ALTERNATIVE_HOLDING" ? destination !== "ALTERNATIVES"
+                : kind === "SHORT_TERM_FUND" ? destination !== "SHORT_TERM_FUND" : destination !== "MUTUAL_FUND";
+              return <Card key={`${kind}-${id}`} data-testid={`mf-candidate-${id}`}><CardContent className="p-4">
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <div className="text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-medium">{candidate.schemeName || candidate.name || candidate.portfolioName || "Existing investment"}</p>
+                      <Badge variant="secondary">{candidateDestination}</Badge>
+                      {reasons.length > 0 && <Badge variant="outline">Recommended</Badge>}
+                    </div>
+                    <p className="text-muted-foreground">ISIN: {candidate.isin || candidate.ISIN || candidate.sourceIsin || "—"} · Folio: {candidate.folioNo || candidate.folio || candidate.accountId || "—"} · Units: {candidate.units ?? candidate.quantity ?? "—"} · NAV: {candidate.nav ?? candidate.marketPrice ?? "—"} · Value: {candidate.value ?? candidate.currentValue ?? "—"}</p>
+                    {reasons.length > 0 ? <p className="mt-1 text-xs text-muted-foreground">Why suggested: {reasons.join(" · ")}</p> : <p className="mt-1 text-xs text-muted-foreground">No automatic match signals — review carefully before linking.</p>}
+                    {wrongDestination && <p className="mt-1 text-xs text-amber-700">This holding is in a different destination.</p>}
+                  </div>
+                  {id && <Button disabled={pending || confirmSource.isPending || candidatesFetching || !runReadyToApply || sourceMustBeSaved || !currentRowReady || wrongDestination}
+                    data-testid={`button-link-candidate-${id}`}
+                    onClick={() => onResolve(reviewItem, { action: "LINK_EXISTING", targetKind: kind, targetId: id })}>Link & update</Button>}
+                </div>
+              </CardContent></Card>;
+            })}
         </div>}
-        {!candidatesLoading && !candidatesError && (source?.matchStatus === "DIFFERENT" || source?.comparisonStatus === "DIFFERENT") && <Button disabled={pending || confirmSource.isPending || candidatesFetching || !runReadyToApply || sourceMustBeSaved || !currentRowReady} variant="outline" data-testid="button-update-exact-mf" onClick={() => onResolve(reviewItem, { action: "UPDATE_EXISTING" })}>Update exact Mutual Fund comparison</Button>}
-         {!candidatesLoading && !candidatesError && <div className="space-y-2"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Destination</p><Select value={destination} onValueChange={(value: any) => { setDestination(value); setIdentityConfirmed(false); }}><SelectTrigger className="w-full sm:w-[260px]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="MUTUAL_FUND">Equity Mutual Funds</SelectItem><SelectItem value="SHORT_TERM_FUND">Debt Funds</SelectItem><SelectItem value="REVIEW">Choose destination</SelectItem></SelectContent></Select><div className="flex flex-wrap gap-2"><Button disabled={pending || confirmSource.isPending || candidatesFetching || !runReadyToApply || sourceMustBeSaved || !currentRowReady || destination !== "MUTUAL_FUND"} data-testid="button-add-to-mutual-funds" onClick={() => onResolve(reviewItem, { action: "ADD_NEW", destination: "MUTUAL_FUND" })}>Add to Equity Mutual Funds</Button><Button disabled={pending || confirmSource.isPending || candidatesFetching || !runReadyToApply || sourceMustBeSaved || !currentRowReady || destination !== "SHORT_TERM_FUND"} variant="outline" data-testid="button-add-to-short-term-funds" onClick={() => onResolve(reviewItem, { action: "ADD_NEW", destination: "SHORT_TERM_FUND" })}>Add to Debt Funds</Button></div></div>}
+        {!candidatesLoading && !candidatesError && (source?.matchStatus === "DIFFERENT" || source?.comparisonStatus === "DIFFERENT") && <Button disabled={pending || confirmSource.isPending || candidatesFetching || !runReadyToApply || sourceMustBeSaved || !currentRowReady || destination === "REVIEW"} variant="outline" data-testid="button-update-exact-mf" onClick={() => onResolve(reviewItem, { action: "UPDATE_EXISTING", ...(destination === "ALTERNATIVES" ? { destination } : {}) })}>Update exact {destination === "ALTERNATIVES" ? "Alternative investment" : "Mutual Fund"} comparison</Button>}
+        {!candidatesLoading && !candidatesError && <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Destination</p>
+          <Select value={destination} onValueChange={(value: any) => { setDestination(value); setIdentityConfirmed(false); }}>
+            <SelectTrigger data-testid="select-mf-destination" className="w-full sm:w-[260px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="MUTUAL_FUND">Equity Mutual Funds</SelectItem>
+              <SelectItem value="SHORT_TERM_FUND">Debt Funds</SelectItem>
+              <SelectItem value="ALTERNATIVES">Alternatives</SelectItem>
+              <SelectItem value="REVIEW">Choose destination</SelectItem>
+            </SelectContent>
+          </Select>
+          <div className="flex flex-wrap gap-2">
+            {(["MUTUAL_FUND", "SHORT_TERM_FUND", "ALTERNATIVES"] as const).map(value => <Button key={value}
+              disabled={pending || confirmSource.isPending || candidatesFetching || !runReadyToApply || sourceMustBeSaved || !currentRowReady || destination !== value}
+              variant={value === "MUTUAL_FUND" ? "default" : "outline"}
+              data-testid={value === "ALTERNATIVES" ? "button-add-to-alternatives" : value === "MUTUAL_FUND" ? "button-add-to-mutual-funds" : "button-add-to-short-term-funds"}
+              onClick={() => onResolve(reviewItem, { action: "ADD_NEW", destination: value })}>
+              Add to {destinationLabel(value)}
+            </Button>)}
+          </div>
+        </div>}
         <DialogFooter><Button variant="outline" disabled={pending} onClick={() => setReviewItem(null)} data-testid="button-leave-pending">Leave pending</Button></DialogFooter>
       </DialogContent>
     </Dialog>
