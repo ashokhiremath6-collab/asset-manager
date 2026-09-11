@@ -6,8 +6,24 @@ import {
   equityHoldingIdentityCollision,
   successorEquityHoldingData,
   validateHoldingChanges,
+  isLedgerIdentityCorrection,
 } from "./holding-corrections";
 import { extractHoldingIsin } from "./mf-reconciliation";
+
+test("ledger identity corrections never allow financial, date or owner changes", () => {
+  assert.deepEqual(validateHoldingChanges(["isin", "accountId"], { isin: "INE009A01021" }), { isin: "INE009A01021" });
+  assert.deepEqual(validateHoldingChanges(["isin", "accountId"], { accountId: "" }), { accountId: null });
+  for (const family of ["equity_holding", "equity_line"]) {
+    assert.equal(isLedgerIdentityCorrection(family, { isin: "INF200K01SH3", accountId: "123/90" }), true);
+    assert.equal(isLedgerIdentityCorrection(family, { accountId: "123/90" }), true);
+    assert.equal(isLedgerIdentityCorrection(family, {}), false);
+    for (const key of ["quantity", "purchaseDate", "avgCost", "currentValue", "entityId", "entityName", "securityId"]) {
+      assert.equal(isLedgerIdentityCorrection(family, { isin: "INF200K01SH3", [key]: 1 }), false);
+    }
+  }
+  assert.equal(isLedgerIdentityCorrection("transaction-derived", { isin: "INF200K01SH3" }), false);
+  assert.equal(isLedgerIdentityCorrection("debt_fund", { isin: "INF200K01SH3" }), false);
+});
 
 test("holding correction overlays compose without changing source evidence", () => {
   const source = Object.freeze({ id: "h1", quantity: 10, currentValue: 100, rawRowJson: { original: true } });

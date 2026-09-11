@@ -79,7 +79,7 @@ const adapters: Record<HoldingFamily, Adapter> = {
   },
   equity_line: {
     table: equityLineHoldings,
-    editable: ["name", "entityName", "quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue", "irrPct", "purchaseDate", "notes"],
+    editable: ["name", "entityName", "isin", "accountId", "quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue", "irrPct", "purchaseDate", "notes"],
     sourceKind: importedWhenSource,
     tenantRecord: directTenantRecord(equityLineHoldings),
   },
@@ -327,12 +327,16 @@ async function assertEquityHoldingIdentityAvailable(
     currentRows.push(...await tx.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, latestSnapshot.id)));
   }
   const effectiveRows = await overlayHoldingRows(tx, tenantId, "equity_holding", currentRows);
+  const shortTermRows = await tx.select().from(equityLineHoldings).where(and(
+    eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, "STF"),
+  ));
+  const effectiveShortTermRows = await overlayHoldingRows(tx, tenantId, "equity_line", shortTermRows);
   const collision = equityHoldingIdentityCollision(
     holdingId,
     isin,
     effective.accountId,
     debtMatches.filter((row: { id: string }) => row.id !== debtHoldingId),
-    effectiveRows.map(row => {
+    [...effectiveRows, ...effectiveShortTermRows].map(row => {
       const rowIsin = extractHoldingIsin(row.isin, row.rawRowJson, row.rawHoldingText);
       return { id: row.id, isin: rowIsin, accountId: row.accountId };
     }),
@@ -400,6 +404,12 @@ export async function overlayHoldingRowSets(
   }));
 }
 
+export function isLedgerIdentityCorrection(family: string, changes: Record<string, unknown>): boolean {
+  const keys = Object.keys(changes);
+  return (family === "equity_holding" || family === "equity_line")
+    && keys.length > 0 && keys.every(key => key === "isin" || key === "accountId");
+}
+
 export function registerHoldingCorrectionRoutes(app: Express) {
   app.get("/api/holding-corrections/transaction-derived/:id", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -444,6 +454,7 @@ export function registerHoldingCorrectionRoutes(app: Express) {
         holdingId: source.id,
         sourceKind: transactionDerived ? "TRANSACTION_DERIVED" : adapters[family].sourceKind(source),
         canDirectEdit: !transactionDerived,
+        editableIdentityFields: ["equity_holding", "equity_line"].includes(family) ? ["isin", "accountId"] : [],
         correctionEndpoint: transactionDerived ? `/api/trade-transactions/${ledgerRow.id}` : undefined,
         correctionMode: adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY",
         version: corrections.length ? corrections[corrections.length - 1].version : 0,
@@ -495,7 +506,7 @@ export function registerHoldingCorrectionRoutes(app: Express) {
               ne(tradeTransactions.entryMode, "HISTORY_ONLY"),
             ))
             .limit(1);
-          if (ledgerRow) {
+          if (ledgerRow && !isLedgerIdentityCorrection(family, changes)) {
             throw new CorrectionInputError(
               "Transaction-derived holdings cannot be overwritten; correct the underlying ledger transaction",
               409,
@@ -518,7 +529,7 @@ export function registerHoldingCorrectionRoutes(app: Express) {
          const after = family === "private_investment"
            ? applyHoldingCorrectionOverlay(before, [{ afterValues: changes }], family)
            : { ...before, ...changes };
-         if (family === "equity_holding" && ("isin" in changes || "accountId" in changes)) {
+         if ((family === "equity_holding" || family === "equity_line") && ("isin" in changes || "accountId" in changes)) {
            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
            await assertEquityHoldingIdentityAvailable(tx, tenantId, source.id, after);
          }
@@ -535,7 +546,10 @@ export function registerHoldingCorrectionRoutes(app: Express) {
              ...("sourceFolio" in changes ? { sourceFolio: changes.sourceFolio as string } : {}),
            }).where(and(eq(debtFunds.id, source.id), eq(debtFunds.tenantId, tenantId)));
          }
-        const mode = adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY";
+        // Identity metadata stays audited and never rewrites source trades.
+        // equity_line folios live in the overlay, not an undeclared DB column.
+        const mode = (family === "equity_line" && ("isin" in changes || "accountId" in changes))
+          ? "OVERLAY" : adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY";
         if (mode === "DIRECT") {
           const directChanges = family === "private_investment"
             ? {

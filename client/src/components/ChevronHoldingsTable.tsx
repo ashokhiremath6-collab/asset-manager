@@ -314,7 +314,7 @@ const EDIT_FIELD_DEFAULTS: Record<ChevronEditField["key"], { label: string; nume
 };
 
 /** Generic edit dialog: pre-fills from the row, PATCHes only changed fields. */
-function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLabel = "Save correction", correctionFamily }: {
+function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClose, notice, saveLabel = "Save correction", correctionFamily }: {
   row: ChevronRow;
   fields: ChevronEditField[];
   endpoint: (id: string) => string;
@@ -328,12 +328,12 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
   const queryClient = useQueryClient();
   const initial = useMemo(() => {
     const m: Record<string, string> = {};
-    for (const f of fields) {
+    for (const f of configuredFields) {
       const v = (row as any)[f.key];
       m[f.key] = f.key === "purchaseDate" ? assetDateInputValue(v) : v == null ? "" : String(v);
     }
     return m;
-  }, [row, fields]);
+  }, [row, configuredFields]);
   const [draft, setDraft] = useState<Record<string, string>>(initial);
   const [reason, setReason] = useState("");
   const { data: correctionState, isLoading: correctionStateLoading } = useQuery<{
@@ -341,11 +341,16 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
     sourceKind?: string;
     canDirectEdit?: boolean;
     correctionEndpoint?: string;
+    editableIdentityFields?: string[];
   }>({
     queryKey: ["holding-correction", correctionFamily, row.id],
     queryFn: async () => (await apiRequest("GET", `/api/holding-corrections/${correctionFamily}/${row.id}`)).json(),
     enabled: !!correctionFamily,
   });
+  const transactionDerived = correctionState?.sourceKind === "TRANSACTION_DERIVED";
+  const fields = transactionDerived
+    ? configuredFields.filter(field => correctionState.editableIdentityFields?.includes(field.apiKey))
+    : configuredFields;
   const saveMut = useMutation({
     mutationFn: async (body: Record<string, any>) => {
       const url = correctionFamily ? `/api/holding-corrections/${correctionFamily}/${row.id}` : endpoint(row.id);
@@ -417,7 +422,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
   };
   const historyAction = row.detailActions?.find((action) =>
     /reconstruct|investment history|transaction history/i.test(action.label));
-  if (correctionFamily && correctionState?.sourceKind === "TRANSACTION_DERIVED") {
+  if (correctionFamily && transactionDerived && fields.length === 0) {
     return (
       <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
         <DialogContent className="max-w-md" data-testid="dialog-edit-transaction-derived-holding">
@@ -446,7 +451,9 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
           <DialogTitle className="pr-6 leading-snug">{fields.length === 1 && fields[0].key === "isin" ? `${row.isin ? "Edit" : "Add"} ISIN for` : "Correct"} “{row.name}”</DialogTitle>
         </DialogHeader>
         <div className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-          <span className="font-medium text-foreground">Audit note.</span> {notice || "Only changed values are submitted. This correction is retained with the source record and may update valuations, returns, and allocation totals."}
+          <span className="font-medium text-foreground">Audit note.</span> {transactionDerived
+            ? "ISIN and folio/account details can be corrected here. For direct stocks, use the demat/account reference where applicable. These changes do not rewrite transactions. Purchase dates, quantities and costs must be corrected in investment history."
+            : notice || "Only changed values are submitted. This correction is retained with the source record and may update valuations, returns, and allocation totals."}
         </div>
         <div className="space-y-3">
           {fields.map((f) => {
