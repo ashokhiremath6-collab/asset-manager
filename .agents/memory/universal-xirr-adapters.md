@@ -11,6 +11,12 @@ description: Cross-asset rules for calculated-versus-reported performance withou
 
 If complete dated history or a trustworthy terminal valuation is missing, show “Calculated XIRR unavailable—complete history required.” Do not infer missing flows from purchase value. Any malformed active authoritative flow invalidates the calculation; never skip it and claim complete coverage. Keep currencies isolated, and retain flows after the terminal date in the ledger while excluding them until a newer valuation exists.
 
+**Debt Funds exception:** The user explicitly authorized a one-time-purchase assumption when no cash-flow history exists. Use the corrected saved purchase date and invested amount with the dated valuation, never today's date. Explain the assumption in the UI.
+
+**Why:** These Debt Fund positions are typically single purchases; blanket missing-ledger suppression hid usable returns even after their dates were supplied.
+
+**How to apply:** Existing manual history replaces the assumed purchase, malformed history never falls back, and known trades/redemptions require reconciliation. Apply the same result to list and detail views. Combine dated flows for category returns rather than averaging holding percentages.
+
 For aggregate LRS XIRR, convert each native-currency realised flow to INR using FX on that flow's authoritative date, and convert each open position's terminal value using FX on its valuation date. Exited positions contribute history without a terminal. Calculate one combined XIRR; never average holding returns. Bond/ELN subtotal eligibility does not authorize changing the deferred headline policy.
 
 **LRS reporting currency:** Individual, detail/history, and combined calculated returns must all be reported in INR. Preserve native-currency amounts for transaction entry; keep statement returns separately labelled rather than mixing their unverified currency basis into calculated comparisons.

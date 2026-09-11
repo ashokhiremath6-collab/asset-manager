@@ -29,15 +29,12 @@ import {
 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
+import { performanceRateToPercentagePoints } from "@shared/asset-performance";
+import { calculateXIRR } from "@shared/xirr";
 
-function computeAnnualizedIRR(invested: number | null, current: number | null, purchaseDate: string | null): number | null {
-  if (!invested || !current || !purchaseDate || invested <= 0) return null;
-  const t0 = new Date(purchaseDate).getTime();
-  if (isNaN(t0)) return null;
-  const years = (Date.now() - t0) / (365.25 * 24 * 3600 * 1000);
-  if (years <= 0) return null;
-  return (Math.pow(current / invested, 1 / years) - 1) * 100;
-}
+const fundXirr = (fund: any) => performanceRateToPercentagePoints(
+  fund.performance?.calculatedXirr, fund.performance?.rateUnit,
+);
 
 const DEBT_CATEGORIES = [
   "Liquid", "Ultra Short Duration", "Low Duration", "Money Market",
@@ -561,11 +558,11 @@ export default function DebtFunds() {
       subLabel: f.entityId ? (entityMap.get(f.entityId) ?? null) : null,
       groupId: cat,
       groupLabel: cat,
-      irr: null,
+      irr: fundXirr(f),
       quantity: f.units ?? null,
       avgCost: null,
       marketPrice: f.nav ?? null,
-      priceDate: f.updatedAt ? formatAssetTimestamp(f.updatedAt) : null,
+      priceDate: f.performance?.asOfDate || (f.updatedAt ? formatAssetTimestamp(f.updatedAt) : null),
       purchaseDate: f.purchaseDate ?? null,
       purchaseValue: invested,
       currentValue: f.currentValue ?? null,
@@ -576,13 +573,16 @@ export default function DebtFunds() {
       entityName: f.entityId ? (entityMap.get(f.entityId) ?? null) : null,
       isin: f.sourceIsin ?? null,
       folio: f.sourceFolio ?? null,
-      performance: {
+      performance: f.performance || {
         reportedXirr: null,
         calculatedXirr: null,
         calculationStatus: "incomplete",
-        unavailableReason: "This annualized display is based on purchase and current values, not a complete dated fund-transaction ledger. Record the full transaction history before calculating XIRR.",
+        unavailableReason: "XIRR is unavailable until the purchase and dated valuation details have been checked.",
       },
       extraFields: {
+        "XIRR basis": f.performance?.basis,
+        "XIRR valuation date": f.performance?.asOfDate,
+        "XIRR unavailable reason": f.performance?.unavailableReason,
         "Fund House": f.fundHouse, Category: f.category, "Sub-category": f.subCategory,
         YTM: f.ytm, "Expense Ratio": f.expenseRatio, "Exit Load": f.exitLoad, Notes: f.notes,
       },
@@ -591,6 +591,21 @@ export default function DebtFunds() {
       ],
     };
   });
+
+  const groupXirr = Object.fromEntries(Object.entries(categoryGroups).map(([category, rows]) => {
+    const eligible = rows.every((f: any) => f.performance?.basis === "One-time purchase" && fundXirr(f) != null);
+    const dates = new Set(rows.map((f: any) => f.performance?.asOfDate));
+    const value = eligible && dates.size === 1 ? calculateXIRR(rows.flatMap((f: any) => [
+      { date: new Date(`${assetDateToIso(f.purchaseDate)}T00:00:00Z`), amount: -f.investedAmount },
+      { date: new Date(`${f.performance.asOfDate}T00:00:00Z`), amount: f.performance.terminalValue },
+    ])) : null;
+    return [category, {
+      status: value == null ? "unavailable" as const : "calculated" as const,
+      value: value == null ? null : value * 100,
+      reason: value == null ? "A combined XIRR requires complete cash flows and a common valuation date for every holding." : null,
+      description: "Combined dated one-time purchases and current valuations; not an average of holding returns.",
+    }];
+  }));
 
   const rateChange = parseFloat(rateChangeInput) || 0;
 
@@ -900,10 +915,14 @@ export default function DebtFunds() {
                   </button>
                 </div>
               </div>
+              <p className="text-xs text-muted-foreground" data-testid="debt-xirr-basis">
+                XIRR assumes one purchase on the saved purchase date unless cash-flow history is recorded.
+                It uses the dated valuation, not today's date. Recorded trades or redemptions require reconciled history.
+              </p>
               {viewMode === "chevron" ? (
                 <Card>
                   <CardContent className="p-0">
-                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} editEndpoint={(id) => `/api/debt-funds/${id}`} editMethod="POST" correctionFamily="debt_fund" editNotice="Changes are recorded in the correction history. The source statement is retained. Confirm the exact fund plan's ISIN and folio against your statement; saved identity details are also used by MF Central reconciliation." editFields={[{ key: "name", apiKey: "fundName" }, { key: "isin", apiKey: "sourceIsin" }, { key: "folio", apiKey: "sourceFolio" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "units", label: "Units" }, { key: "marketPrice", apiKey: "nav", label: "NAV" }, { key: "purchaseValue", apiKey: "investedAmount", label: "Invested Amount" }, { key: "currentValue", apiKey: "currentValue" }]} />
+                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} groupXirr={groupXirr} editEndpoint={(id) => `/api/debt-funds/${id}`} editMethod="POST" correctionFamily="debt_fund" editNotice="Changes are recorded in the correction history. The source statement is retained. Confirm the exact fund plan's ISIN and folio against your statement; saved identity details are also used by MF Central reconciliation." editFields={[{ key: "name", apiKey: "fundName" }, { key: "isin", apiKey: "sourceIsin" }, { key: "folio", apiKey: "sourceFolio" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "units", label: "Units" }, { key: "marketPrice", apiKey: "nav", label: "NAV" }, { key: "purchaseValue", apiKey: "investedAmount", label: "Invested Amount" }, { key: "currentValue", apiKey: "currentValue" }]} />
                   </CardContent>
                 </Card>
               ) : (
@@ -964,7 +983,7 @@ export default function DebtFunds() {
                               </TableCell>
                             )}
                             {!noCostBasisTotal && (() => {
-                              const irr = computeAnnualizedIRR(f.investedAmount, f.currentValue, f.purchaseDate);
+                              const irr = fundXirr(f);
                               return (
                                 <TableCell className="text-right font-mono text-sm">
                                   {irr === null

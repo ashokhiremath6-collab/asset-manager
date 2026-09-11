@@ -51,6 +51,7 @@ import passport from "passport";
 import { storage } from "./storage";
 import { db, pool } from "./db";
 import { isManualLedgerSource, selectLatestActiveManualValuation, strictManualLedgerIsoDate, toManualLedgerCents } from "./manual-asset-ledger";
+import { addDebtFundPerformance } from "./debt-fund-performance";
 import { hashPassword } from "./auth";
 import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
@@ -2727,6 +2728,11 @@ export async function registerRoutes(
       const assetId = param(req, "id");
       const asset = await resolveManualLedgerAsset(tx, tenantId, assetClass, assetId);
       if (!asset) return null;
+      if (assetClass === "DEBT_FUND") {
+        const source = await tx.select().from(debtFunds).where(and(eq(debtFunds.id, assetId), eq(debtFunds.tenantId, tenantId)));
+        const corrected = await overlayHoldingRows(tx, tenantId, "debt_fund", source);
+        return (await addDebtFundPerformance(tx, tenantId, corrected))[0].performance;
+      }
       const [flows, valuations] = await Promise.all([
         tx.select().from(manualAssetCashFlows).where(and(
           eq(manualAssetCashFlows.tenantId, tenantId),
@@ -18762,7 +18768,8 @@ Respond with ONLY valid JSON:
   app.get("/api/debt-funds", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const funds = await storage.getDebtFunds(undefined, tenantId);
-    res.json(await overlayHoldingRead(req, tenantId, "debt_fund", funds));
+    res.json(await withTenantDbContext(getUserId(req), tenantId, async tx =>
+      addDebtFundPerformance(tx, tenantId, await overlayHoldingRows(tx, tenantId, "debt_fund", funds))));
   });
 
   app.get("/api/debt-funds/:id", async (req: Request, res: Response) => {
@@ -18770,7 +18777,8 @@ Respond with ONLY valid JSON:
     const fund = await storage.getDebtFund(param(req, "id"));
     if (!fund) return res.status(404).json({ message: "Not found" });
     if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
-    res.json((await overlayHoldingRead(req, tenantId, "debt_fund", [fund]))[0]);
+    res.json(await withTenantDbContext(getUserId(req), tenantId, async tx =>
+      (await addDebtFundPerformance(tx, tenantId, await overlayHoldingRows(tx, tenantId, "debt_fund", [fund])))[0]));
   });
 
   app.post("/api/debt-funds", async (req: Request, res: Response) => {
