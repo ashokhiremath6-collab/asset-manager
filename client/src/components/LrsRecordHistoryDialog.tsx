@@ -15,14 +15,14 @@ import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import { isLrsIncomeAction } from "@shared/lrs-record-history";
 import { isLrsCouponInstrument } from "@shared/lrs-entry";
 
-type Props = { open: boolean; onOpenChange: (open: boolean) => void; holding?: any; onOpenSetup: () => void; onReopenCurrent: (holding: any) => void; transactionEntryMode?: boolean };
+type Props = { open: boolean; onOpenChange: (open: boolean) => void; holding?: any; onOpenSetup: () => void; onReopenCurrent: (holding: any) => void; transactionEntryMode?: boolean; inrReturn?: { status: string; value: number | null; reason: string | null; valuationDate: string | null } };
 type HistoryDraft = {
   action: LrsHistoryAction; tradeDate: string; quantity: string; price: string;
   fees: string; currency: string; notes: string; grossAmount: string; taxWithheld: string;
 };
 const empty: HistoryDraft = { action: "BUY", tradeDate: "", quantity: "", price: "", fees: "0", currency: "USD", notes: "", grossAmount: "", taxWithheld: "0" };
 
-export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetup, onReopenCurrent, transactionEntryMode = false }: Props) {
+export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetup, onReopenCurrent, transactionEntryMode = false, inrReturn }: Props) {
   const qc = useQueryClient(); const { toast } = useToast();
   const nativeCurrency = resolveInvestmentCurrency(holding) || "";
   const couponInstrument = isLrsCouponInstrument(holding?.investmentType);
@@ -127,14 +127,15 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
     <p className="text-sm text-muted-foreground"><strong>{transactionEntryMode ? "Record transaction:" : "Transaction history:"}</strong> Purchases and sales update calculated XIRR and, when the history is complete, the remaining units shown in LRS. Split adjustments change projected units with zero cash and zero cost; they are only recorded when you explicitly choose Split adjustment. Investment values still use the current valuation, and bank balances are unchanged.</p>
     {couponInstrument && <p className="rounded-md border bg-muted/40 p-3 text-sm" data-testid="lrs-coupon-help"><strong>{lrsCouponTermsCaption(holding)}.</strong> Calculated XIRR uses recorded purchase costs, recorded net coupon receipts through the valuation date, sale/redemption proceeds and the remaining dated market value. Record each coupon on its actual receipt date. The coupon rate is informational: future or conditional coupons are not assumed, and unpaid accrued interest is not a cash receipt. Any accrued interest already included in the quoted market value must not be added again.</p>}
     {!transactionEntryMode && query.isSuccess && <div className="rounded-md border bg-muted/40 p-3 text-sm" data-testid="lrs-history-xirr">
-      <strong>Calculated XIRR (recorded cash flows): </strong>
-      {query.data.xirr?.status === "calculated" && query.data.xirr.value != null
-        ? <>{query.data.xirr.value.toFixed(2)}% <span className="text-muted-foreground">· {query.data.xirr.currency} · valuation {query.data.xirr.valuationDate}</span></>
-        : <span className="text-muted-foreground">Unavailable — {query.data.xirr?.reason || "complete dated history and a dated valuation are required."}</span>}
+      <strong>Calculated XIRR (INR): </strong>
+      {inrReturn?.status === "calculated" && inrReturn.value != null
+        ? <>{inrReturn.value.toFixed(2)}% <span className="text-muted-foreground">· INR · valuation {inrReturn.valuationDate}</span></>
+        : <span className="text-muted-foreground">Unavailable — {inrReturn?.reason || "complete dated history and dated FX are required."}</span>}
+      <p className="mt-1 text-xs text-muted-foreground">Each purchase, receipt and ending value is converted to INR at its respective dated exchange rate before calculating XIRR.</p>
       <p className="mt-1 text-xs text-muted-foreground">Dividends and coupons use net cash after tax. Cash flows after the valuation date wait for a newer valuation.</p>
       {couponInstrument && <>
         <p className="mt-2 text-xs text-muted-foreground">{query.data.xirr?.coverageExplanation}</p>
-        <p className="mt-2">Statement-reported XIRR (not verified): {holding.statementReportedXirr == null ? "Not provided" : `${holding.statementReportedXirr}%`}</p>
+        <p className="mt-2">Statement-reported return (original currency basis unverified; not comparable to INR XIRR): {holding.statementReportedXirr == null ? "Not provided" : `${holding.statementReportedXirr}%`}</p>
         <h4 className="mt-3 font-medium">Coupon cash flows at valuation {query.data.xirr?.valuationDate || "unavailable"}</h4>
         {!query.data.xirr?.couponFlows?.length ? <p>No effective coupon receipts recorded. Payment schedule and completeness are unverified.</p> :
           <ul className="mt-1 space-y-1">{query.data.xirr.couponFlows.map(row => <li key={row.id}>

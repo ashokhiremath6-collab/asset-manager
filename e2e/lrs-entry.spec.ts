@@ -1,6 +1,31 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
+
+test("LRS rows and history show INR XIRR without native-return fallbacks", async ({ page }) => {
+  const state = await setup(page);
+  state.entries[0] = { ...manual, irr: 8 } as any;
+  let missingFx = false;
+  await page.route("**/api/lrs/category-xirr*", route => route.fulfill(json({
+    categories: {},
+    holdingReturns: { "manual-a": missingFx
+      ? { status: "unavailable", value: null, reason: "Dated FX is missing", valuationDate: null }
+      : { status: "calculated", value: 24.5, reason: null, valuationDate: "2026-08-31", currency: "INR" } },
+  })));
+  await page.reload();
+  const row = page.getByTestId("row-lrs-holding-manual-a");
+  await expect(page.getByRole("columnheader", { name: "XIRR (INR) %" })).toBeVisible();
+  await expect(row).toContainText("24.50%");
+  await expect(row).not.toContainText("8.00%");
+  await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale / coupon history", exact: true }).click();
+  await expect(page.getByTestId("lrs-history-xirr")).toContainText("Calculated XIRR (INR)");
+  await expect(page.getByTestId("lrs-history-xirr")).toContainText("24.50%");
+  missingFx = true;
+  await page.reload();
+  await expect(row).not.toContainText("24.50%");
+  await expect(row).not.toContainText("8.00%");
+});
 const advisors = [{ id: "advisor-a", name: "Advisor Alpha" }, { id: "advisor-b", name: "Advisor Beta" }];
 const types = [
   "ELN", "ORDINARY SHARES", "MUTUAL FUNDS",

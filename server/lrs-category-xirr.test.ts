@@ -23,6 +23,26 @@ test("bond category cannot override unavailable holding history with a ledger fa
   });
 });
 
+test("individual INR returns use dated FX and share category evidence without extra ledger reads", async () => {
+  const calls: string[] = [];
+  await fixture([holding("usd"), holding("eur", "MUTUAL FUNDS", { currency: "EUR" })], async (get, selected) => {
+    const response = await get();
+    const expected = ((120 * 90 / (100 * 80)) ** (365 / 366) - 1) * 100;
+    assert.ok(Math.abs(response.holdingReturns.usd.value - expected) < 0.00001);
+    assert.equal(response.holdingReturns.usd.currency, "INR");
+    assert.equal(response.holdingReturns.usd.value, response.categories["ORDINARY SHARES"].value);
+    assert.equal(response.holdingReturns.eur.status, "unavailable");
+    assert.equal(response.holdingReturns.eur.value, null);
+    assert.deepEqual(selected.sort(), ["eur", "usd"]);
+    assert.equal(new Set(calls).size, calls.length, "FX requests are shared by rows and totals");
+  }, async (currency, date) => {
+    calls.push(`${currency}:${date}`);
+    return currency === "EUR"
+      ? { status: "unavailable", currency, requestedDate: date, date: null, rateToInr: null, source: "fixture", message: "Missing FX" }
+      : { status: "available", currency, requestedDate: date, date, rateToInr: date === "2024-01-01" ? 80 : 90, source: "fixture" };
+  });
+});
+
 async function fixture(
   rows: CurrentLrsXirrHolding[],
   run: (get: (query?: string) => Promise<any>, selected: string[], dates: string[]) => Promise<void>,

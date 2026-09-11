@@ -13,6 +13,12 @@ If complete dated history or a trustworthy terminal valuation is missing, show â
 
 For aggregate LRS XIRR, convert each native-currency realised flow to INR using FX on that flow's authoritative date, and convert each open position's terminal value using FX on its valuation date. Exited positions contribute history without a terminal. Calculate one combined XIRR; never average holding returns. Bond/ELN subtotal eligibility does not authorize changing the deferred headline policy.
 
+**LRS reporting currency:** Individual, detail/history, and combined calculated returns must all be reported in INR. Preserve native-currency amounts for transaction entry; keep statement returns separately labelled rather than mixing their unverified currency basis into calculated comparisons.
+
+**Why:** The user requested consistent INR reporting after native-USD holding returns appeared lower than an INR subtotal, making a valid calculation look incorrect.
+
+**How to apply:** Reuse the subtotal's dated cash-flow and FX policy for each holding; missing FX means unavailable, never a fallback to native XIRR. Share loaded evidence and request-local FX across individual and combined calculations.
+
 **Coupon policy:** Bond and ELN returns include dated net coupon receipts and the remaining market value; an entered coupon rate does not generate assumed payments.
 
 **Why:** ELN coupons may be conditional, and market gains are already captured in the terminal valuation. Adding a coupon rate or market gain separately would invent or double-count returns.

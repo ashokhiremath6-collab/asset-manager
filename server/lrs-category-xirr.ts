@@ -164,7 +164,17 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
           holdingCount: holdings.filter(row => row.investmentType === category).length,
         };
       }
-      res.json({ rateUnit: "percentage-points", currency: "INR", scope: "current-holdings", categories });
+      // Reuse the already-loaded evidence and memoized dated FX. No additional
+      // database reads or per-holding HTTP requests for individual INR returns.
+      const holdingReturns = Object.fromEntries(await Promise.all(valuedLineages.map(async lineage => {
+        const result = await calculateLrsAggregateXirr([lineage], fx, { includeEln: true });
+        return [lineage.holdingId, {
+          status: result.status, value: result.value, reason: result.reason,
+          currency: "INR", valuationDate: result.valuationDate,
+          includedFlowCount: result.includedFlowCount,
+        }];
+      })));
+      res.json({ rateUnit: "percentage-points", currency: "INR", scope: "current-holdings", categories, holdingReturns });
     } catch (error) {
       console.error("[lrs-category-xirr]", error);
       res.status(500).json({ message: "Failed to calculate LRS asset-class XIRRs" });

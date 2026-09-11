@@ -1,6 +1,6 @@
 import { useEntityFilter, resolveEntitySelection } from "@/contexts/EntityFilterContext";
 import { useState, useRef, useMemo } from "react";
-import { useQueries, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
@@ -216,6 +216,7 @@ export default function ForeignStocks() {
     (advisorFilter === "all" || (advisorFilter === "unassigned" ? !h.advisorId : h.advisorId === advisorFilter)) &&
     (typeFilter === "all" || h.investmentType === typeFilter)), [scopedHoldings, advisorFilter, typeFilter]);
   const { data: categoryXirr, isLoading: categoryXirrLoading, error: categoryXirrError } = useQuery<{
+    holdingReturns: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; valuationDate: string | null; includedFlowCount: number }>;
     categories: Record<string, {
       status: "calculated" | "unavailable"; value: number | null; reason: string | null;
       notApplicable?: boolean;
@@ -234,31 +235,6 @@ export default function ForeignStocks() {
     staleTime: 60_000,
     retry: false,
   });
-  const stocksMissingXirr = useMemo(() => filteredHoldings.filter((h: any) =>
-    h.investmentType === "ORDINARY SHARES" && h.irr == null && Number(h.quantity) > 0
-  ), [filteredHoldings]);
-  const stockXirrQueries = useQueries({
-    queries: stocksMissingXirr.map((holding: any) => ({
-      queryKey: ["asset-performance", `/api/holdings/${holding.id}/performance`],
-      queryFn: async () => {
-        const response = await fetch(`/api/holdings/${holding.id}/performance`, { credentials: "include" });
-        if (!response.ok) throw new Error("Failed to load stock XIRR");
-        return response.json();
-      },
-      staleTime: 60_000,
-      retry: false,
-    })),
-  });
-  const calculatedStockXirr = useMemo(() => {
-    const values = new Map<string, number>();
-    stockXirrQueries.forEach((query, index) => {
-      const result = query.data as any;
-      if (result?.calculationStatus === "ok" && Number.isFinite(result.calculatedXirr)) {
-        values.set(stocksMissingXirr[index].id, Number(result.calculatedXirr));
-      }
-    });
-    return values;
-  }, [stockXirrQueries, stocksMissingXirr]);
   const nativeTotals = useMemo(() => filteredHoldings.reduce((out: Record<string, number>, h: any) => {
     const currency = h.currency || "INR";
     out[currency] = (out[currency] || 0) + Number(h.currentValue || 0);
@@ -283,22 +259,21 @@ export default function ForeignStocks() {
         ? Number(nativeCurrentValue) - Number(nativePurchaseValue)
         : null);
       const evidence = h.calculatedXirr ?? h.xirrEvidence;
+      const inrReturn = categoryXirr?.holdingReturns?.[h.id];
       const reportedXirr = h.statementReportedXirr ?? h.statedXirr;
       return ({
       id: h.id,
       name: h.name || h.companyName,
       nameCaption: isLrsCouponInstrument(h.investmentType) ? [
         lrsCouponTermsCaption(h),
-        evidence?.status === "calculated"
-          ? `${evidence.couponFlows?.filter((p: any) => p.treatment === "included").length ?? evidence.couponPayments?.filter((p: any) => !p.afterValuation).length ?? 0} recorded coupons included · XIRR from recorded history`
-          : "XIRR unavailable — review history",
+        inrReturn?.status === "calculated"
+          ? `${evidence?.couponFlows?.filter((p: any) => p.treatment === "included").length ?? evidence?.couponPayments?.filter((p: any) => !p.afterValuation).length ?? 0} recorded coupons included · XIRR in INR`
+          : "XIRR (INR) unavailable — review history / dated FX",
       ].join(" · ") : null,
       subLabel: h.entityName ?? null,
       groupId: `lrs-type:${h.investmentType || "Unassigned"}`,
       groupLabel: h.investmentType || "Unassigned",
-      irr: isLrsCouponInstrument(h.investmentType)
-        ? (evidence?.status === "calculated" ? evidence.value : null)
-        : h.irr ?? calculatedStockXirr.get(h.id) ?? null,
+      irr: inrReturn?.status === "calculated" ? inrReturn.value : null,
       quantity: h.quantity ?? null,
       avgCost: nativeAvgCost,
       avgCostInr: h.avgCostInr ?? (validRate && nativeAvgCost != null ? Number(nativeAvgCost) * rateToInr : null),
@@ -313,18 +288,15 @@ export default function ForeignStocks() {
       gainValue: nativeGainValue,
       gainValueInr: h.gainValueInr ?? (currentValueInr != null && purchaseValueInr != null ? currentValueInr - purchaseValueInr : null),
       gainPct: h.gainPct ?? null,
-      performanceEndpoint: isLrsCouponInstrument(h.investmentType) ? undefined : `/api/holdings/${h.id}/performance`,
-      performance: isLrsCouponInstrument(h.investmentType) ? {
+      performance: {
         rateUnit: "percentage-points" as const,
-        reportedXirr: reportedXirr ?? null,
-        reportedSource: "Statement-reported (not verified)",
-        calculatedXirr: evidence?.status === "calculated" ? evidence.value : null,
-        calculationStatus: evidence?.status === "calculated" ? "ok" as const : "unavailable" as const,
-        unavailableReason: evidence?.reason || "Complete dated history is required.",
-        asOfDate: evidence?.valuationDate ?? null,
-        includedFlowCount: evidence?.includedFlowCount,
-        afterValuationFlowCount: evidence?.afterValuationFlowCount,
-      } : undefined,
+        reportedXirr: null,
+        calculatedXirr: inrReturn?.status === "calculated" ? inrReturn.value : null,
+        calculationStatus: inrReturn?.status === "calculated" ? "ok" as const : "unavailable" as const,
+        unavailableReason: isLrsCashBalanceType(h.investmentType) ? LRS_CASH_XIRR_REASON : categoryXirrError?.message || inrReturn?.reason || "Calculating INR cash flows; complete dated history and FX are required.",
+        asOfDate: inrReturn?.valuationDate ?? null,
+        includedFlowCount: inrReturn?.includedFlowCount,
+      },
       currency,
       entityName: h.entityName ?? null,
       isin: h.isin ?? h.rawRowJson?.ISIN ?? null,
@@ -340,13 +312,14 @@ export default function ForeignStocks() {
       extraFields: {
         ...(h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : {}),
         Advisor: h.advisorName || "Unassigned",
+        "XIRR reporting currency": "INR — each cash flow converted at its dated exchange rate",
+        "Statement-reported return (original currency; not comparable to INR XIRR)": reportedXirr == null ? "Not provided" : `${reportedXirr}% — currency basis not independently verified`,
         "Investment type": h.investmentType || "Unassigned",
         "Valuation date": h.valuationDate || h.asOfDate || null,
         "Coupon rate": h.couponRate ?? null,
         ...(isLrsCouponInstrument(h.investmentType) ? {
           "Coupon terms": lrsCouponTermsCaption(h),
           "Calculated XIRR coverage": evidence?.reason || evidence?.coverageExplanation || LRS_RECORDED_RETURN_COVERAGE,
-          "Statement-reported XIRR (not verified)": reportedXirr == null ? "Not provided" : `${reportedXirr}%`,
           "XIRR valuation date": evidence?.valuationDate || "Missing",
           "Recorded coupon receipts": evidence?.couponFlows?.length
             ? evidence.couponFlows.map((p: any) => `${p.date}: ${p.currency} ${p.net ?? "Unknown net amount"} — ${p.treatment === "included" ? "Included (net of withholding)" : p.treatment === "after-valuation" ? "Excluded: after valuation" : "Recorded; XIRR unavailable"}`).join("; ")
@@ -363,7 +336,7 @@ export default function ForeignStocks() {
       ],
       });
     });
-  }, [filteredHoldings, calculatedStockXirr]);
+  }, [filteredHoldings, categoryXirr, categoryXirrError]);
   const categoryAggregateXirr = useMemo(() => Object.fromEntries(
     Array.from(new Set<string>(filteredHoldings.map((row: any) => row.investmentType || "Unassigned")))
       .map(category => {
@@ -749,7 +722,7 @@ export default function ForeignStocks() {
           setHistoryHolding(holding);
         }
       }} onOpenChange={(open) => setEntryDialog(open ? entryDialog : { open: false })} />
-      <LrsRecordHistoryDialog open={!!historyHolding} holding={historyHolding} onOpenChange={(open) => { if (!open) setHistoryHolding(null); }} onReopenCurrent={(holding) => setHistoryHolding(holding)} onOpenSetup={() => { const entry = historyHolding; setHistoryHolding(null); setEntryDialog({ open: true, entry }); }} />
+      <LrsRecordHistoryDialog open={!!historyHolding} holding={historyHolding} inrReturn={categoryXirr?.holdingReturns?.[historyHolding?.id]} onOpenChange={(open) => { if (!open) setHistoryHolding(null); }} onReopenCurrent={(holding) => setHistoryHolding(holding)} onOpenSetup={() => { const entry = historyHolding; setHistoryHolding(null); setEntryDialog({ open: true, entry }); }} />
       <LrsDiagnosticsPanel
         open={diagnosticsOpen}
         onOpenChange={setDiagnosticsOpen}

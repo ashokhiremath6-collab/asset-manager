@@ -814,7 +814,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         <thead className="bg-card">
           <tr className="border-b border-border/60">
             {([
-              [showSerialNumbers ? "S.No. / Holding" : "", null], ["XIRR %", null], [purchaseDateLabel, null],
+              [showSerialNumbers ? "S.No. / Holding" : "", null], [testIdPrefix === "lrs" ? "XIRR (INR) %" : "XIRR %", null], [purchaseDateLabel, null],
               ["Quantity / Units", "quantity"],
               [showInrColumns ? "Average Cost (Native)" : "Average Cost", "avgCost"],
               ...(showInrColumns && !hide.has("avgCost") ? [["Average Cost (INR)", null]] : []),
