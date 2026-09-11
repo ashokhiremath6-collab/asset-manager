@@ -3924,7 +3924,9 @@ export async function registerRoutes(
             accountId: h.accountId || null,
             irr: lrsXirr?.status === "calculated"
               ? lrsXirr.value
-              : isLrsCouponInstrument(investmentType) ? null : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
+              : isEln || isLrsCouponInstrument(investmentType) ? null : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
+            calculatedXirr: lrsXirr,
+            statementReportedXirr: statedIrr,
             xirrEvidence: lrsXirr,
             statedXirr: statedIrr,
             asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
@@ -7607,7 +7609,7 @@ export async function registerRoutes(
         // original trade ledger.
         if (!history || !terminal) return null;
         const hasRecordHistoryRevision = history.some((row) => row.isRecordHistoryRevision);
-        if (!hasRecordHistoryRevision && !terminal.investmentType?.startsWith("ELN")) {
+        if (!hasRecordHistoryRevision && !isLrsCouponInstrument(terminal.investmentType)) {
           const ledgerSourceRows = await tx.select().from(tradeTransactions).where(and(
             eq(tradeTransactions.tenantId, tenantId),
             eq(tradeTransactions.appliedHoldingId, holding.id),
@@ -7742,6 +7744,8 @@ export async function registerRoutes(
           variancePercentagePoints: result.value != null && reportedXirr != null ? result.value - reportedXirr : null,
           includedFlowCount: result.includedFlowCount,
           afterValuationFlowCount: result.afterValuationFlowCount,
+          coverageExplanation: "coverageExplanation" in result ? result.coverageExplanation : null,
+          couponFlows: "couponFlows" in result ? result.couponFlows : [],
           asOfDate: result.valuationDate,
           calculationStatus: result.status === "calculated" ? "ok" : "incomplete",
           unavailableReason: result.reason,

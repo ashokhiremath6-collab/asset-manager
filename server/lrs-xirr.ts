@@ -1,5 +1,6 @@
 import { calculateXIRR } from "@shared/xirr";
 import { isLrsIncomeAction } from "@shared/lrs-record-history";
+import { LRS_RECORDED_RETURN_COVERAGE, type LrsCouponFlowCoverage } from "@shared/lrs-coupon-coverage";
 import type { EffectiveLrsRecordHistoryTransaction } from "./lrs-record-history";
 
 export type LrsXirrResult = {
@@ -10,6 +11,8 @@ export type LrsXirrResult = {
   currency: string;
   includedFlowCount: number;
   afterValuationFlowCount: number;
+  coverageExplanation: string;
+  couponFlows: LrsCouponFlowCoverage[];
   couponPayments: Array<{ date: string; netAmount: number | null; afterValuation: boolean }>;
 };
 
@@ -53,18 +56,26 @@ export function calculateLrsHistoryXirr(input: {
 }): LrsXirrResult {
   const currency = String(input.terminal.currency || "").trim().toUpperCase();
   const terminalDate = validDate(input.terminal.valuationDate);
-  // These are effective (not reversed/superseded) receipts, not projected coupons.
-  const couponPayments = input.transactions.filter(t => t.action === "INTEREST").map(t => ({
-    date: t.tradeDate,
-    netAmount: finiteNumber(t.netAmount) ? t.netAmount : null,
-    afterValuation: !!terminalDate && !!validDate(t.tradeDate) && validDate(t.tradeDate)! > terminalDate,
+  const couponFlows: LrsCouponFlowCoverage[] = input.transactions
+    .filter(row => row.action === "INTEREST")
+    .map(row => ({
+      id: row.id, date: row.tradeDate, currency: row.currency,
+      gross: row.grossAmount ?? null, withheld: row.taxWithheld ?? null, net: row.netAmount ?? null,
+      treatment: terminalDate && validDate(row.tradeDate) && row.tradeDate > input.terminal.valuationDate!
+        ? "after-valuation" : "unavailable",
+    }));
+  const couponPayments = couponFlows.map(row => ({
+    date: row.date, netAmount: finiteNumber(row.net) ? row.net : null,
+    afterValuation: row.treatment === "after-valuation",
   }));
+  const coverage = { coverageExplanation: LRS_RECORDED_RETURN_COVERAGE, couponFlows, couponPayments };
   const unavailable = (
     reason: string, includedFlowCount = 0, afterValuationFlowCount = 0,
   ): LrsXirrResult => ({
+    ...coverage,
     status: "unavailable", value: null, reason,
     valuationDate: terminalDate ? input.terminal.valuationDate : null,
-    currency, includedFlowCount, afterValuationFlowCount, couponPayments,
+    currency, includedFlowCount, afterValuationFlowCount,
   });
   if (!currency) return unavailable("The current LRS holding has no native currency.");
   if (!terminalDate) return unavailable("The current LRS holding lacks a valid dated terminal valuation.");
@@ -178,15 +189,18 @@ export function calculateLrsHistoryXirr(input: {
   const rate = hasInvestment && hasReturn ? calculateXIRR(flows) : null;
   if (rate == null || !Number.isFinite(rate)) {
     return {
+      ...coverage,
       status: "unavailable", value: null,
       reason: "The complete history and terminal valuation do not produce a calculable XIRR.",
       valuationDate: input.terminal.valuationDate, currency,
-      includedFlowCount: flows.length, afterValuationFlowCount, couponPayments,
+      includedFlowCount: flows.length, afterValuationFlowCount,
     };
   }
   return {
+    ...coverage,
+    couponFlows: couponFlows.map(row => ({ ...row, treatment: row.treatment === "after-valuation" ? "after-valuation" : "included" })),
     status: "calculated", value: rate * 100, reason: null,
     valuationDate: input.terminal.valuationDate, currency,
-    includedFlowCount: flows.length, afterValuationFlowCount, couponPayments,
+    includedFlowCount: flows.length, afterValuationFlowCount,
   };
 }

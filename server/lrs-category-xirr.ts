@@ -6,6 +6,7 @@ import type { TenantDbTx } from "./tenantContext";
 import type { HoldingLedgerDiagnostic } from "./holding-xirr-cashflows";
 import { loadEffectiveLrsLedgerCashFlows, loadEffectiveLrsRecordHistory, loadLrsHistoryReadSnapshot } from "./lrs-record-history";
 import { normalizeDateToIso } from "./xirr";
+import { LRS_RECORDED_RETURN_COVERAGE } from "@shared/lrs-coupon-coverage";
 
 export type CurrentLrsXirrHolding = {
   id: string;
@@ -151,6 +152,7 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
             status: result.status, value: result.value, reason: result.reason,
             currency: result.currency, valuationDate: result.valuationDate,
             holdingCount: result.includedLineageCount,
+            coverageExplanation: LRS_RECORDED_RETURN_COVERAGE,
             notApplicable: false,
           }];
         }),

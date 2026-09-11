@@ -21,6 +21,7 @@ import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { formatAssetDate } from "@shared/asset-date";
 import { isLrsCouponInstrument } from "@shared/lrs-entry";
+import { lrsCouponTermsCaption, LRS_RECORDED_RETURN_COVERAGE } from "@shared/lrs-coupon-coverage";
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { DbsStatementVault } from "@/components/DbsStatementVault";
 import { LrsEntryDialog } from "@/components/LrsEntryDialog";
@@ -281,25 +282,22 @@ export default function ForeignStocks() {
       const nativeGainValue = h.nativeGainValue ?? (nativeCurrentValue != null && nativePurchaseValue != null
         ? Number(nativeCurrentValue) - Number(nativePurchaseValue)
         : null);
+      const evidence = h.calculatedXirr ?? h.xirrEvidence;
+      const reportedXirr = h.statementReportedXirr ?? h.statedXirr;
       return ({
       id: h.id,
       name: h.name || h.companyName,
-      nameCaption: isLrsCouponInstrument(h.investmentType)
-        ? [
-            h.couponRate != null && h.couponRate !== "" && Number.isFinite(Number(h.couponRate)) && Number(h.couponRate) >= 0
-              ? `Coupon: ${Number(h.couponRate)}% p.a. (reference rate)`
-              : "Coupon details missing",
-            /floating|float rate|\bFRN\b/i.test(h.name || h.companyName || "") ? "Floating rate — resets apply" : null,
-            h.xirrEvidence?.status === "calculated"
-              ? `${h.xirrEvidence.couponPayments?.filter((p: any) => !p.afterValuation).length || 0} recorded coupons included · XIRR from recorded history`
-              : "XIRR unavailable — review history",
-          ].filter(Boolean).join(" · ")
-        : null,
+      nameCaption: isLrsCouponInstrument(h.investmentType) ? [
+        lrsCouponTermsCaption(h),
+        evidence?.status === "calculated"
+          ? `${evidence.couponFlows?.filter((p: any) => p.treatment === "included").length ?? evidence.couponPayments?.filter((p: any) => !p.afterValuation).length ?? 0} recorded coupons included · XIRR from recorded history`
+          : "XIRR unavailable — review history",
+      ].join(" · ") : null,
       subLabel: h.entityName ?? null,
       groupId: `lrs-type:${h.investmentType || "Unassigned"}`,
       groupLabel: h.investmentType || "Unassigned",
       irr: isLrsCouponInstrument(h.investmentType)
-        ? (h.xirrEvidence?.status === "calculated" ? h.xirrEvidence.value : null)
+        ? (evidence?.status === "calculated" ? evidence.value : null)
         : h.irr ?? calculatedStockXirr.get(h.id) ?? null,
       quantity: h.quantity ?? null,
       avgCost: nativeAvgCost,
@@ -318,14 +316,14 @@ export default function ForeignStocks() {
       performanceEndpoint: isLrsCouponInstrument(h.investmentType) ? undefined : `/api/holdings/${h.id}/performance`,
       performance: isLrsCouponInstrument(h.investmentType) ? {
         rateUnit: "percentage-points" as const,
-        reportedXirr: h.statedXirr ?? null,
+        reportedXirr: reportedXirr ?? null,
         reportedSource: "Statement-reported (not verified)",
-        calculatedXirr: h.xirrEvidence?.status === "calculated" ? h.xirrEvidence.value : null,
-        calculationStatus: h.xirrEvidence?.status === "calculated" ? "ok" as const : "unavailable" as const,
-        unavailableReason: h.xirrEvidence?.reason || "Complete dated history is required.",
-        asOfDate: h.xirrEvidence?.valuationDate ?? null,
-        includedFlowCount: h.xirrEvidence?.includedFlowCount,
-        afterValuationFlowCount: h.xirrEvidence?.afterValuationFlowCount,
+        calculatedXirr: evidence?.status === "calculated" ? evidence.value : null,
+        calculationStatus: evidence?.status === "calculated" ? "ok" as const : "unavailable" as const,
+        unavailableReason: evidence?.reason || "Complete dated history is required.",
+        asOfDate: evidence?.valuationDate ?? null,
+        includedFlowCount: evidence?.includedFlowCount,
+        afterValuationFlowCount: evidence?.afterValuationFlowCount,
       } : undefined,
       currency,
       entityName: h.entityName ?? null,
@@ -346,16 +344,15 @@ export default function ForeignStocks() {
         "Valuation date": h.valuationDate || h.asOfDate || null,
         "Coupon rate": h.couponRate ?? null,
         ...(isLrsCouponInstrument(h.investmentType) ? {
-          "Coupon terms": h.couponRate == null ? "Coupon details missing — edit metadata. A rate is not a receipt." : "Reference rate only. For floating-rate notes, confirm reset terms from the statement.",
-          "Calculated XIRR": h.xirrEvidence?.status === "calculated"
-            ? `${h.xirrEvidence.value.toFixed(2)}% — recorded cash flows plus dated remaining value`
-            : `Unavailable — ${h.xirrEvidence?.reason || "Complete dated history is required."}`,
-          "Statement-reported XIRR (not verified)": h.statedXirr == null ? "Not provided" : `${h.statedXirr}%`,
-          "XIRR valuation date": h.xirrEvidence?.valuationDate || "Missing",
-          "Coupon coverage": "Only recorded net receipts through the valuation date are included. No receipts does not confirm that no coupon was due. Future coupons are not estimated.",
-          "Recorded coupon receipts": h.xirrEvidence?.couponPayments?.length
-            ? h.xirrEvidence.couponPayments.map((p: any) => `${p.date}: ${p.netAmount == null ? "Invalid net amount" : `${currency} ${p.netAmount}`} — ${p.afterValuation ? "Excluded: after valuation" : h.xirrEvidence.status === "calculated" ? "Included (net of withholding)" : "Recorded; XIRR unavailable"}`).join("; ")
-            : "No coupon receipts recorded",
+          "Coupon terms": lrsCouponTermsCaption(h),
+          "Calculated XIRR coverage": evidence?.reason || evidence?.coverageExplanation || LRS_RECORDED_RETURN_COVERAGE,
+          "Statement-reported XIRR (not verified)": reportedXirr == null ? "Not provided" : `${reportedXirr}%`,
+          "XIRR valuation date": evidence?.valuationDate || "Missing",
+          "Recorded coupon receipts": evidence?.couponFlows?.length
+            ? evidence.couponFlows.map((p: any) => `${p.date}: ${p.currency} ${p.net ?? "Unknown net amount"} — ${p.treatment === "included" ? "Included (net of withholding)" : p.treatment === "after-valuation" ? "Excluded: after valuation" : "Recorded; XIRR unavailable"}`).join("; ")
+            : evidence?.couponPayments?.length
+              ? evidence.couponPayments.map((p: any) => `${p.date}: ${currency} ${p.netAmount ?? "Unknown net amount"} — ${p.afterValuation ? "Excluded: after valuation" : evidence.status === "calculated" ? "Included (net of withholding)" : "Recorded; XIRR unavailable"}`).join("; ")
+              : "No coupon receipts recorded",
         } : {}),
         "Maturity date": h.maturityDate ?? null,
         Notes: h.notes ?? null,
@@ -381,7 +378,7 @@ export default function ForeignStocks() {
           reason: result?.notApplicable ? result.reason || "XIRR is not applicable to this asset class."
             : categoryXirrError?.message || result?.reason || "Calculating asset-class XIRR from dated cash flows.",
           label: result?.notApplicable ? "N/A" : categoryXirrLoading ? "Loading…" : "Unavailable",
-          description: "XIRR in INR for current holdings in this asset class, using recorded dated cash flows and dated exchange rates. Only recorded net coupons through each valuation date are included; coupon completeness is not independently verified.",
+          description: `XIRR in INR for current holdings in this asset class, using dated cash flows and dated exchange rates. ${LRS_RECORDED_RETURN_COVERAGE}`,
         }];
       }),
   ), [filteredHoldings, categoryXirr, categoryXirrLoading, categoryXirrError]);
@@ -1236,6 +1233,7 @@ export default function ForeignStocks() {
                     })}
                   </div>
                 </details>
+                <p className="mb-3 text-xs text-muted-foreground" data-testid="lrs-return-coverage"><strong>Holding and asset-class XIRR coverage:</strong> {LRS_RECORDED_RETURN_COVERAGE} Open a coupon instrument’s history to review included and excluded receipts.</p>
                 {Object.entries(categoryXirr?.categories || {}).some(([category, result]) => !isLrsCashBalanceType(category) && result.status === "unavailable" && !result.notApplicable) && (
                   <details className="mb-3 rounded-md border border-amber-300/50 bg-amber-50/30 p-3 text-sm" data-testid="lrs-category-xirr-issues">
                     <summary className="cursor-pointer font-medium">Asset-class XIRRs need review — see the reasons</summary>

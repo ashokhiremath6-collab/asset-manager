@@ -14,3 +14,9 @@ Alternative investment XIRR treats investments/contributions as outflows and int
 **Why:** combining a payment with a terminal valuation dated before that payment misstates the remaining investment value and can materially distort or invalidate XIRR.
 
 **How to apply:** choose terminal value by valuation date rather than upload time. Retain later payments in the ledger, but exclude them from XIRR until a newer statement establishes the post-payment remaining value. Keep all flow operations inside tenant database context because the ledger uses forced RLS.
+
+Coupon-ledger reconciliation and coupon-schedule completeness are different claims. A return may be calculable from recorded receipts while the payment schedule remains unverified; do not require a coupon before the first payment date or interpret an empty coupon ledger as proof that none was due.
+
+**Why:** Missing rate/schedule evidence cannot establish missed payments, and even a populated coupon ledger cannot establish that every contractual payment was captured. Treating a floating reference rate as fixed creates a different unsupported claim.
+
+**How to apply:** Label holding and category returns as based on recorded cash flows, disclose schedule uncertainty, and keep statement-reported returns separate. Name-derived floating-rate identification is descriptive evidence only, not verified benchmark/spread/reset terms.

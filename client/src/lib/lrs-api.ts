@@ -59,6 +59,8 @@ export type LrsHistoryResponse = {
   isWritable?: boolean;
   reason?: string | null;
   xirr?: {
+    coverageExplanation: string;
+    couponFlows: import("@shared/lrs-coupon-coverage").LrsCouponFlowCoverage[];
     status: "calculated" | "unavailable";
     value: number | null;
     reason: string | null;

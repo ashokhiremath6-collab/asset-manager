@@ -1266,6 +1266,10 @@ test("bond and ELN coupon CRUD recalculates XIRR, preserves balances and enforce
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const id = created.body.id;
     const path = `/api/lrs/entries/${id}/history`;
+    await db.update(equityHoldings).set({ irr: -4.5 }).where(eq(equityHoldings.id, id));
+    const noHistory = (await request("/api/portfolios/lrs-holdings")).body.find((h: any) => h.id === id);
+    assert.equal(noHistory.irr, null, "statement return must not substitute for calculated bond XIRR");
+    assert.equal(noHistory.statementReportedXirr, -4.5);
     const [original] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, id));
     const banksBefore = await db.select().from(bankCashBalances).where(eq(bankCashBalances.tenantId, tenantA));
     const purchase = await request(path, { method: "POST", body: {
@@ -1284,6 +1288,9 @@ test("bond and ELN coupon CRUD recalculates XIRR, preserves balances and enforce
     assert.equal(history.body.transactions.length, 2);
     assert.equal(history.body.xirr.status, "calculated", JSON.stringify(history.body.xirr));
     assert.ok(Math.abs(history.body.xirr.value - 20) < 0.0001);
+    assert.equal(history.body.xirr.couponFlows[0].treatment, "included");
+    assert.equal(history.body.xirr.couponFlows[0].net, 80);
+    assert.match(history.body.xirr.coverageExplanation, /completeness is unverified/);
     const current = await request("/api/portfolios/lrs-holdings");
     const row = current.body.find((h: any) => h.id === id);
     assert.equal(row.quantity, 10);
@@ -1295,6 +1302,7 @@ test("bond and ELN coupon CRUD recalculates XIRR, preserves balances and enforce
     assert.equal(subtotal.body.categories[type].status, "calculated", JSON.stringify(subtotal.body));
     assert.ok(Math.abs(subtotal.body.categories[type].value - 20) < 0.0001);
     assert.equal(subtotal.body.categories[type].notApplicable, false);
+    assert.match(subtotal.body.categories[type].coverageExplanation, /recorded cash flows only/);
     assert.equal((await request(path, { user: "b" })).status, 404);
     assert.equal((await request(path, { user: "b", method: "POST", body: coupon })).status, 404);
     assert.equal((await request(recordPath, { user: "b", method: "PATCH", body: { ...coupon, requestId: undefined, version: 1 } })).status, 404);
@@ -1310,6 +1318,7 @@ test("bond and ELN coupon CRUD recalculates XIRR, preserves balances and enforce
     assert.equal((await request(path)).body.xirr.afterValuationFlowCount, 1);
     assert.equal((await request(recordPath, { method: "DELETE", body: { version: 2 } })).status, 204);
     const after = (await request(path)).body;
+    assert.deepEqual(after.xirr.couponFlows.map((flow: any) => flow.treatment), ["after-valuation"]);
     assert.ok(Math.abs(after.xirr.value - (1000 / 900 - 1) * 100) < 0.0001, "coupon rate alone never creates income");
     assert.deepEqual((await db.select().from(equityHoldings).where(eq(equityHoldings.id, id)))[0], original);
     assert.deepEqual(await db.select().from(bankCashBalances).where(eq(bankCashBalances.tenantId, tenantA)), banksBefore);

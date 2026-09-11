@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
+import { lrsCouponTermsCaption } from "@shared/lrs-coupon-coverage";
 import type { EffectiveLrsRecordHistoryTransaction } from "./lrs-record-history";
 
 test("bond and ELN XIRR combines net coupons with market gains, losses and redemption", () => {
@@ -42,6 +43,40 @@ const dividend = (taxWithheld = 2): EffectiveLrsRecordHistoryTransaction => ({
   grossAmount: 10, taxWithheld, netAmount: 10 - taxWithheld, currency: "USD", notes: null, source: "manual",
 });
 const terminal = { quantity: 10, currentValue: 110, valuationDate: "2025-01-01", currency: "USD" };
+
+test("missing and floating coupon terms never imply a fixed rate", () => {
+  assert.match(lrsCouponTermsCaption({ name: "Bond" }), /terms not recorded/);
+  assert.match(lrsCouponTermsCaption({ name: "Sumitomo floating-rate note" }), /Floating-rate.*benchmark, spread and reset terms not recorded/);
+  assert.match(lrsCouponTermsCaption({ name: "Sumitomo FRN", couponRate: 5 }), /reference rate 5%.*not fixed/);
+  assert.match(lrsCouponTermsCaption({ name: "Bond", couponRate: 0 }), /0%.*basis unverified/);
+});
+
+test("no receipts before a first payment is not a coverage failure or proof of no coupon due", () => {
+  const result = calculateLrsHistoryXirr({ transactions: [buy()], terminal });
+  assert.equal(result.status, "calculated");
+  assert.deepEqual(result.couponFlows, []);
+  assert.match(result.coverageExplanation, /first payment may not yet be due/);
+  assert.match(result.coverageExplanation, /completeness is unverified/);
+});
+
+test("coupon breakdown exposes net withholding, terminal boundary and effective reversals", () => {
+  const coupon = { ...dividend(), action: "INTEREST" as const };
+  const late = { ...coupon, id: "late", tradeDate: "2025-01-02" };
+  const onTerminal = { ...coupon, id: "boundary", tradeDate: terminal.valuationDate };
+  const result = calculateLrsHistoryXirr({ transactions: [buy(), coupon, onTerminal, late], terminal });
+  assert.deepEqual(result.couponFlows.map(row => row.treatment), ["included", "included", "after-valuation"]);
+  assert.deepEqual(result.couponFlows[0], {
+    id: coupon.id, date: coupon.tradeDate, currency: "USD",
+    gross: 10, withheld: 2, net: 8, treatment: "included",
+  });
+  assert.equal(result.value, calculateLrsHistoryXirr({ transactions: [buy(), coupon, onTerminal], terminal }).value);
+  // The canonical history loader removes reversed/deleted receipts before calculation.
+  const reversed = calculateLrsHistoryXirr({ transactions: [buy(), late], terminal });
+  assert.equal(reversed.value, calculateLrsHistoryXirr({ transactions: [buy()], terminal }).value);
+  assert.equal(reversed.couponFlows.length, 1);
+  const unavailable = calculateLrsHistoryXirr({ transactions: [coupon], terminal });
+  assert.equal(unavailable.couponFlows[0].treatment, "unavailable");
+});
 
 test("LRS XIRR includes net dividends, not gross dividends", () => {
   const withoutDividend = calculateLrsHistoryXirr({ transactions: [buy()], terminal });

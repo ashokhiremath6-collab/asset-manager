@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { lrsCouponTermsCaption } from "@shared/lrs-coupon-coverage";
 import { lrsApi, type LrsHistoryRecord, type LrsHistoryAction, type LrsHistoryPayload } from "@/lib/lrs-api";
 import { useToast } from "@/hooks/use-toast";
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
@@ -124,13 +125,22 @@ export function LrsRecordHistoryDialog({ open, onOpenChange, holding, onOpenSetu
   return <><Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-4xl">
     <DialogHeader><DialogTitle>{transactionEntryMode ? "Record new transaction" : couponInstrument ? "Purchase / sale / coupon history" : "Purchase / sale / dividend history"} — {holding?.name || holding?.companyName}</DialogTitle></DialogHeader>
     <p className="text-sm text-muted-foreground"><strong>{transactionEntryMode ? "Record transaction:" : "Transaction history:"}</strong> Purchases and sales update calculated XIRR and, when the history is complete, the remaining units shown in LRS. Split adjustments change projected units with zero cash and zero cost; they are only recorded when you explicitly choose Split adjustment. Investment values still use the current valuation, and bank balances are unchanged.</p>
-    {couponInstrument && <p className="rounded-md border bg-muted/40 p-3 text-sm" data-testid="lrs-coupon-help">XIRR includes purchase costs, net coupons actually received, sale/redemption proceeds and the remaining dated market value. Record each coupon on its payment date. The coupon rate is informational: future or conditional ELN coupons are not assumed, and unpaid accrued interest is not a cash receipt. Any accrued interest already included in the quoted market value must not be added again.</p>}
+    {couponInstrument && <p className="rounded-md border bg-muted/40 p-3 text-sm" data-testid="lrs-coupon-help"><strong>{lrsCouponTermsCaption(holding)}.</strong> Calculated XIRR uses recorded purchase costs, recorded net coupon receipts through the valuation date, sale/redemption proceeds and the remaining dated market value. Record each coupon on its actual receipt date. The coupon rate is informational: future or conditional coupons are not assumed, and unpaid accrued interest is not a cash receipt. Any accrued interest already included in the quoted market value must not be added again.</p>}
     {!transactionEntryMode && query.isSuccess && <div className="rounded-md border bg-muted/40 p-3 text-sm" data-testid="lrs-history-xirr">
-      <strong>Calculated XIRR: </strong>
+      <strong>Calculated XIRR (recorded cash flows): </strong>
       {query.data.xirr?.status === "calculated" && query.data.xirr.value != null
         ? <>{query.data.xirr.value.toFixed(2)}% <span className="text-muted-foreground">· {query.data.xirr.currency} · valuation {query.data.xirr.valuationDate}</span></>
         : <span className="text-muted-foreground">Unavailable — {query.data.xirr?.reason || "complete dated history and a dated valuation are required."}</span>}
       <p className="mt-1 text-xs text-muted-foreground">Dividends and coupons use net cash after tax. Cash flows after the valuation date wait for a newer valuation.</p>
+      {couponInstrument && <>
+        <p className="mt-2 text-xs text-muted-foreground">{query.data.xirr?.coverageExplanation}</p>
+        <p className="mt-2">Statement-reported XIRR (not verified): {holding.statementReportedXirr == null ? "Not provided" : `${holding.statementReportedXirr}%`}</p>
+        <h4 className="mt-3 font-medium">Coupon cash flows at valuation {query.data.xirr?.valuationDate || "unavailable"}</h4>
+        {!query.data.xirr?.couponFlows?.length ? <p>No effective coupon receipts recorded. Payment schedule and completeness are unverified.</p> :
+          <ul className="mt-1 space-y-1">{query.data.xirr.couponFlows.map(row => <li key={row.id}>
+            {row.date} · {row.currency} · Gross {row.gross ?? "unknown"} · Withheld {row.withheld ?? "unknown"} · Net {row.net ?? "unknown"} — {row.treatment === "included" ? "Included in calculated XIRR" : row.treatment === "after-valuation" ? "Excluded: after terminal valuation" : "Not included: XIRR unavailable"}
+          </li>)}</ul>}
+      </>}
     </div>}
     {query.isSuccess && !ready && <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">{summaryOnly ? "This is an aggregate summary row, so investment history cannot be recorded against it." : query.data?.reason || "Choose an advisor and investment type in Investment setup before adding or editing history."} {!summaryOnly && !hasCurrentSuccessor && <Button variant="link" className="h-auto p-0" onClick={onOpenSetup}>Open setup</Button>} {hasCurrentSuccessor && <Button variant="link" className="h-auto p-0" disabled={reopening} onClick={reopenCurrent}>{reopening ? "Opening…" : "Reopen current investment"}</Button>}</div>}
     {conflict && <div role="alert" className="rounded-md border border-destructive p-3 text-sm"><strong>Version conflict:</strong> a fresh revision is shown in the table. Your draft has not been reset. <Button variant="outline" size="sm" className="ml-2" disabled={query.isFetching} onClick={reviewLatest}>{query.isFetching ? "Loading latest…" : "Review latest revision"}</Button></div>}
