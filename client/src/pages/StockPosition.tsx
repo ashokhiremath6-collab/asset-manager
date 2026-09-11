@@ -21,6 +21,7 @@ import { activeTradeRows } from "@/lib/trade-lineage";
 import { isEditableStockHistoryRow, reconcileStockHistory } from "@shared/stock-history-reconciliation";
 import { normalizeInvestmentCurrency, resolveInvestmentCurrency } from "@shared/investment-currency";
 import type { DatedFxRate } from "@/lib/api";
+import { HoldingTransactionHistory } from "@/components/HoldingTransactionHistory";
 
 type Holding = any;
 type Trade = any;
@@ -273,9 +274,17 @@ export default function StockPosition() {
     },
     onError: (error: Error) => toast({ title: "History was not confirmed", description: error.message, variant: "destructive" }),
   });
-  if (holdingsQuery.isLoading) return <div className="space-y-5"><Skeleton className="h-8 w-72" /><Skeleton className="h-44 w-full" /><Skeleton className="h-72 w-full" /></div>;
+  if (holdingsQuery.isLoading || portfoliosQuery.isLoading) return <div className="space-y-5"><Skeleton className="h-8 w-72" /><Skeleton className="h-44 w-full" /><Skeleton className="h-72 w-full" /></div>;
   if (holdingsQuery.isError) return <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-7"><h1 className="text-lg font-semibold">Position data is unavailable</h1><p className="mt-1 text-sm text-muted-foreground">The register could not be read. No ledger changes were made.</p><Button className="mt-4" onClick={() => holdingsQuery.refetch()}>Try again</Button></div>;
   if (!holding) return <div className="rounded-lg border bg-card p-8"><h1 className="text-lg font-semibold">Position not found</h1><p className="mt-1 text-sm text-muted-foreground">This position may belong to a superseded snapshot.</p><Link href="/portfolio" className="mt-4 inline-flex text-sm font-medium text-primary">Return to Direct Stocks</Link></div>;
+  if (portfolio?.type === "MUTUAL_FUND" || portfolio?.type === "EQUITY_MF") {
+    return <main className="space-y-4" data-testid="fund-transaction-history-page">
+      <Link href="/mutual-funds" className="text-sm text-primary">← Mutual Funds</Link>
+      <h1 className="text-2xl font-semibold">{holding.companyName}</h1>
+      <p className="text-sm text-muted-foreground">Fund transaction history — edit individual transactions below. No stock-history reconstruction is required.</p>
+      <HoldingTransactionHistory trades={trades} allTrades={tradesQuery.data || []} loading={tradesQuery.isLoading} error={tradesQuery.isError} money={money} />
+    </main>;
+  }
   const gain = Number(holding.gainValue ?? Number(holding.currentValue || 0) - Number(holding.purchaseValue || 0));
   const holdingUnits = Number(holding.quantity) || 0;
   const historyReconciliation = reconcileStockHistory(drafts, holdingUnits);

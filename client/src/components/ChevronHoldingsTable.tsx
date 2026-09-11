@@ -788,7 +788,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         </table>
         <HoldingDetailDialog
           key={detailRow?.id ?? "none"}
-          row={detailRow}
+          row={detailRow ? rows.find(row => row.id === detailRow.id) || detailRow : null}
           onClose={() => setDetailRow(null)}
           purchaseDateLabel={purchaseDateLabel}
           onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}
@@ -1142,7 +1142,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
       </table>
       <HoldingDetailDialog
         key={detailRow?.id ?? "none"}
-        row={detailRow}
+        row={detailRow ? rows.find(row => row.id === detailRow.id) || detailRow : null}
         onClose={() => setDetailRow(null)}
         purchaseDateLabel={purchaseDateLabel}
           onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}

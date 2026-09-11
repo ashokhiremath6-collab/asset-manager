@@ -14,6 +14,7 @@ description: Decisions for the trade_transactions buy/sell ledger and realised g
 - Corrections remain append-only. `HISTORY_ONLY` corrections bypass balance effects; `APPLIED` corrections reverse and replace their holding effect. All ledger storage calls must use the tenant DB context or RLS makes them read/write nothing.
 - Backed holdings may receive audited ISIN and folio/account metadata corrections without rewriting their ledger. Demat/account references for Direct Stocks are optional.
 - Show financial details alongside editable identity in the same holding dialog, but mark transaction-linked values read-only rather than hiding them.
+- Transaction corrections should open within holding details, not require a separate portfolio or whole-history reconstruction. **Why:** the user found that navigation too lengthy and mutual-fund links misleadingly opened stock history. Preserve the original audited correction safeguards.
 - **Why:** The user explicitly chose one combined view with protected transaction-calculated values, not permission to overwrite the ledger.
 - **Why:** the user must be able to correct identity without inventing an account reference or altering historical quantities, dates, or costs.
 - **How to apply:** allow only identity fields through the transaction-derived holding edit guard; leave financial changes in investment history. Short-term folios remain audited overlays because their source table has no folio column.

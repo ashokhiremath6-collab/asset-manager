@@ -1,0 +1,99 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function setup(page: Page) {
+  const original = {
+    id: "trade-a", portfolioId: "portfolio-meta", appliedHoldingId: "holding-meta",
+    name: "Fixture Debt Fund", entityId: "owner-a", entityName: "Fixture Owner",
+    portfolioType: "MUTUAL_FUND", assetType: "mutual_fund", action: "BUY",
+    tradeDate: "2026-09-11", quantity: 17224.47, price: 43.81, amount: 754604.06,
+    currency: "INR", entryMode: "APPLIED",
+  };
+  const state = { trades: [original] as any[], writes: [] as any[], reject: false };
+  const holding = {
+    id: "holding-meta", companyName: original.name, entityId: "owner-a", entityName: original.entityName,
+    portfolioId: "portfolio-meta", portfolioName: "Fixture Funds", snapshotId: "snapshot-meta",
+    quantity: original.quantity, avgCost: original.price, purchaseValue: original.amount,
+    marketPrice: original.price, currentValue: original.amount, currency: "INR",
+  };
+  await page.route("**/api/**", route => route.fulfill({ json: [] }));
+  await page.route("**/api/entities", route => route.fulfill({ json: [{ id: "owner-a", name: "Fixture Owner" }] }));
+  await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
+  await page.route("**/api/mf-reconciliations", route => route.fulfill({ json: { runs: [], openExceptions: [], entityCoverage: [] } }));
+  await page.route("**/api/portfolios", route => route.fulfill({ json: [
+    { id: "portfolio-meta", name: "Fixture Funds", type: "MUTUAL_FUND", entityId: "owner-a", currency: "INR" },
+  ] }));
+  await page.route("**/api/portfolios/mf-consolidated", route => route.fulfill({ json: {
+    holdings: [holding], totalValue: holding.currentValue, totalSchemes: 1, entityBreakdown: {}, portfolioCount: 1,
+  } }));
+  await page.route("**/api/snapshots/snapshot-meta/holdings", route => route.fulfill({ json: [holding] }));
+  await page.route("**/api/trade-transactions", route => route.fulfill({ json: state.trades }));
+  await page.route("**/api/trade-transactions/trade-a", async route => {
+    const patch = route.request().postDataJSON();
+    state.writes.push(patch);
+    if (state.reject) return route.fulfill({ status: 409, json: { message: "This transaction has changed. Reload before editing." } });
+    state.trades = [original,
+      { ...original, id: "reversal", reversalOfTransactionId: original.id },
+      { ...original, ...patch, id: "corrected", correctionOfTransactionId: original.id },
+    ];
+    return route.fulfill({ json: state.trades[2] });
+  });
+  return state;
+}
+
+test("edit a fund date directly inside its holding popup, preserve amount, refresh and retain audit", async ({ page }) => {
+  const state = await setup(page);
+  await page.goto("/mutual-funds-cas-import-test.html");
+  await page.getByTestId("row-mf-holding-holding-meta").click();
+  await page.getByTestId("button-edit-history-trade-a").click();
+  await expect(page.getByTestId("inline-edit-transaction")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page.getByTestId("button-edit-txn-save")).toBeDisabled();
+  await page.getByTestId("input-edit-txn-date").fill("11-09-25");
+  await expect(page.getByTestId("input-edit-txn-amount")).toHaveValue("754604.06");
+  await page.getByTestId("button-edit-txn-save").click();
+  await expect(page.getByTestId("inline-edit-transaction")).toHaveCount(0);
+  expect(state.writes).toEqual([{ tradeDate: "2025-09-11" }]);
+  await expect(page.getByTestId("history-transaction-corrected")).toContainText("11-09-25");
+  await expect(page.getByTestId("history-transaction-trade-a")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show audit history", exact: true }).click();
+  await expect(page.getByTestId("history-transaction-trade-a")).toContainText("11-09-26");
+  await expect(page.getByTestId("button-edit-history-trade-a")).toHaveCount(0);
+  await page.reload();
+  await page.getByTestId("row-mf-holding-holding-meta").click();
+  await expect(page.getByTestId("history-transaction-corrected")).toContainText("11-09-25");
+  await expect(page).toHaveURL(/mutual-funds-cas-import-test/);
+});
+
+test("inline units/price edit validates, supports cancellation and keeps drafts on failure", async ({ page }) => {
+  const state = await setup(page);
+  await page.goto("/mutual-funds-cas-import-test.html");
+  await page.getByTestId("row-mf-holding-holding-meta").click();
+  await page.getByTestId("button-edit-history-trade-a").click();
+  await page.getByTestId("input-edit-txn-date").fill("31-02-25");
+  await expect(page.getByTestId("button-edit-txn-save")).toBeDisabled();
+  await page.getByTestId("inline-edit-transaction").getByRole("button", { name: "Cancel" }).click();
+  expect(state.writes).toHaveLength(0);
+  await page.getByTestId("button-edit-history-trade-a").click();
+  await page.getByTestId("input-edit-txn-qty").fill("100");
+  await page.getByTestId("input-edit-txn-price").fill("50");
+  await expect(page.getByTestId("input-edit-txn-amount")).toHaveValue("5000");
+  state.reject = true;
+  await page.getByTestId("button-edit-txn-save").click();
+  await expect(page.getByText("This transaction has changed. Reload before editing.").first()).toBeVisible();
+  await expect(page.getByTestId("input-edit-txn-qty")).toHaveValue("100");
+  expect(state.writes).toEqual([{ quantity: 100, price: 50 }]);
+  state.reject = false;
+  await page.getByTestId("button-edit-txn-save").click();
+  await expect(page.getByTestId("inline-edit-transaction")).toHaveCount(0);
+  await expect(page.getByTestId("history-transaction-corrected")).toContainText("100");
+});
+
+test("old stock-history links open fund history without stock labels or reconstruction", async ({ page }) => {
+  await setup(page);
+  await page.goto("/stock-position-test.html");
+  await expect(page.getByTestId("fund-transaction-history-page")).toBeVisible();
+  await expect(page.getByText("Reconstruct complete share history")).toHaveCount(0);
+  await expect(page.getByText("UNLISTED", { exact: true })).toHaveCount(0);
+  await page.getByTestId("button-edit-history-trade-a").click();
+  await expect(page.getByTestId("inline-edit-transaction")).toBeVisible();
+});

@@ -971,6 +971,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                         ? undefined
                         : isDirectEquity
                           ? () => setCategoryHolding(h)
+                          : isMutualFundPortfolio ? undefined
                           : () => navigate(`/portfolio/stock/${encodeURIComponent(h.portfolioId || portfolioId)}/${encodeURIComponent(h.snapshotId || activeSnapshotId)}/${encodeURIComponent(h.id)}`),
                     }))}
                   />

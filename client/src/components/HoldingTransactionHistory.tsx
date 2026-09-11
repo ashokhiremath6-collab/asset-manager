@@ -8,15 +8,16 @@ import { ActionsMenu } from "@/components/ActionsMenu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatAssetDate } from "@shared/asset-date";
 import { transactionLabel } from "@shared/transaction-label";
+import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 
 export function HoldingTransactionHistory({ trades, allTrades, loading, error, money }: {
   trades: any[]; allTrades: any[]; loading: boolean; error: boolean;
   money: (amount: number, currency?: string | null) => string;
 }) {
-  const [editing, setEditing] = useState(false);
   const [audit, setAudit] = useState(false);
   const [removing, setRemoving] = useState<any>(null);
   const [failure, setFailure] = useState("");
+  const [editingTransaction, setEditingTransaction] = useState<any>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const activeIds = new Set(activeTradeRows(allTrades).map(t => t.id));
@@ -59,15 +60,15 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
         <p className="text-xs text-muted-foreground">Transactions recorded in this app. Final version excludes reversed and superseded entries.</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={loading || error} onClick={() => { setEditing(!editing); setAudit(false); }}>{editing ? "Done editing" : "Edit history"}</Button>
-        <Button size="sm" variant="ghost" onClick={() => { setAudit(!audit); setEditing(false); }}>{audit ? "Show final version" : "Show audit history"}</Button>
+        <Button size="sm" variant="ghost" onClick={() => { setAudit(!audit); setEditingTransaction(null); }}>{audit ? "Show final version" : "Show audit history"}</Button>
         <Button size="sm" variant="outline" disabled={loading || error || !current.length} onClick={download}>Download final CSV</Button>
       </div>
     </div>
-    {editing && <p className="rounded border p-2 text-xs">Use a row’s three-dot menu to remove a confirmed duplicate. Keep one valid entry for each actual transaction. Matching dates or amounts alone do not prove duplication.</p>}
+    {!audit && <p className="text-xs text-muted-foreground">Click Edit beside a transaction to change its date, units or price here. Original records remain in audit history.</p>}
+    <EditTradeTransactionDialog txn={editingTransaction} open={!!editingTransaction} inline onOpenChange={open => { if (!open) setEditingTransaction(null); }} />
     {loading ? <p className="text-xs">Loading transactions…</p> : error ? <p role="alert" className="text-sm text-destructive">Transaction history could not be loaded. Retry before editing or exporting.</p> : !visible.length ? <p className="text-xs text-muted-foreground">No {audit ? "recorded" : "effective"} transactions. Earlier transactions appear only when imported or entered.</p> : <div className="overflow-x-auto"><table className="w-full text-xs">
       <thead><tr className="border-b text-muted-foreground">
-        {["Date", "Type", "Units", "Price", "Amount", "Realized Gain", ...(audit ? ["Status"] : []), ...(editing ? ["Actions"] : [])].map(label => <th key={label} className="p-1 text-left font-medium">{label}</th>)}
+        {["Date", "Type", "Units", "Price", "Amount", "Realized Gain", ...(audit ? ["Status"] : ["Actions"])].map(label => <th key={label} className="p-1 text-left font-medium">{label}</th>)}
       </tr></thead>
       <tbody>{visible.map(t => <tr key={t.id} data-testid={`history-transaction-${t.id}`} className="border-b">
         <td className="p-1 whitespace-nowrap">{formatAssetDate(t.tradeDate)}</td>
@@ -77,7 +78,10 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
         <td className="p-1 text-right whitespace-nowrap" data-private>{t.amount == null ? "—" : money(t.amount, t.currency)}</td>
         <td className={`p-1 text-right ${t.realizedGain == null ? "" : t.realizedGain >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`} data-private>{t.realizedGain == null ? "—" : money(t.realizedGain, t.currency)}</td>
         {audit && <td className="p-1">{activeIds.has(t.id) ? "Current" : t.reversalOfTransactionId ? "Reversal" : "Removed / superseded"}</td>}
-        {editing && <td><ActionsMenu triggerLabel={`Transaction actions ${t.id}`} items={[{ label: "Remove duplicate / transaction", destructive: true, disabled: remove.isPending, onSelect: () => { setFailure(""); setRemoving(t); } }]} /></td>}
+        {!audit && <td><div className="flex items-center gap-1">
+          {["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT", "DIVIDEND"].includes(t.action) && <Button size="sm" variant="outline" data-testid={`button-edit-history-${t.id}`} onClick={() => setEditingTransaction(t)}>Edit</Button>}
+          <ActionsMenu triggerLabel={`Transaction actions ${t.id}`} items={[{ label: "Remove duplicate / transaction", destructive: true, disabled: remove.isPending, onSelect: () => { setFailure(""); setRemoving(t); } }]} />
+        </div></td>}
       </tr>)}</tbody>
     </table></div>}
     <Dialog open={!!removing} onOpenChange={open => { if (!open && !remove.isPending) setRemoving(null); }}>

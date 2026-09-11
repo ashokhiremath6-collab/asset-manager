@@ -9601,12 +9601,13 @@ export async function registerRoutes(
       const newQty = patch.quantity ?? row.quantity;
       const newPrice = "price" in patch ? patch.price : row.price;
       const correctedAction = patch.action || row.action;
-      if (correctedAction !== "DIVIDEND") patch.amount = newPrice != null ? newQty * newPrice : null;
+      const financialChange = newQty !== row.quantity || newPrice !== row.price || correctedAction !== row.action;
+      if (correctedAction !== "DIVIDEND" && financialChange) patch.amount = newPrice != null ? newQty * newPrice : null;
       patch.switchLinkState = switchLinkState(correctedAction, patch.switchPairId ?? row.switchPairId);
-      if (correctedAction === "SELL" || correctedAction === "SWITCH_OUT") {
+      if (financialChange && (correctedAction === "SELL" || correctedAction === "SWITCH_OUT")) {
         patch.realizedGain = (newPrice != null && row.avgCostAtSale != null)
           ? (newPrice - row.avgCostAtSale) * newQty : null;
-      } else {
+      } else if (financialChange) {
         patch.avgCostAtSale = null;
         patch.realizedGain = null;
       }
