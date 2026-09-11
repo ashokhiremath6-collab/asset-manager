@@ -17,6 +17,12 @@ Gold funds such as Kotak Gold belong in Alternatives even though they arrive in 
 
 Fund name + folio may be presented as a strong user-confirmed linking aid when ISIN is missing, but it is never an automatic identity.
 
+Debt-fund ISIN/folio corrections must atomically update the canonical identity columns alongside their append-only audit record, under the tenant investment-identity lock.
+
+**Why:** MF Central comparisons and database cross-store guards read those columns directly. An overlay-only identity correction would look saved in the edit dialog but remain invisible to reconciliation.
+
+**How to apply:** Preserve prior identity in correction history, validate and check collisions against debt and current fund holdings, update identity only, and leave dates and financial values unchanged unless explicitly edited.
+
 **Why:** Folios are scoped to an AMC/registrar rather than globally unique, one folio may contain multiple schemes, and scheme names can change or blur Direct/Regular and Growth/IDCW options.
 
 **How to apply:** Show the complete scheme/plan/option name and folio for manual review. Persist an entered folio independently, but require exact ISIN + folio before future runs can match automatically.

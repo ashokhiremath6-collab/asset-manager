@@ -109,7 +109,7 @@ const adapters: Record<HoldingFamily, Adapter> = {
   },
   debt_fund: {
     table: debtFunds,
-    editable: ["fundName", "entityId", "investedAmount", "currentValue", "units", "nav", "purchaseDate", "notes"],
+    editable: ["fundName", "entityId", "sourceIsin", "sourceFolio", "investedAmount", "currentValue", "units", "nav", "purchaseDate", "notes"],
     sourceKind: conservativeImported,
     tenantRecord: directTenantRecord(debtFunds),
   },
@@ -153,6 +153,17 @@ export function validateHoldingChanges(editable: readonly string[], input: unkno
   const normalizedEntries: Array<[string, unknown]> = [];
   for (const [key, originalValue] of entries) {
     let value = originalValue;
+    if (key === "sourceFolio") {
+      if (typeof value !== "string" || !value.trim()) throw new Error("Folio number cannot be empty");
+      value = value.trim();
+      if (value.length > 60) throw new Error("Folio number must be at most 60 characters");
+    }
+    if (key === "sourceIsin") {
+      if (typeof value !== "string" || !/^INF[A-Z0-9]{8}\d$/i.test(value.trim())) {
+        throw new Error("Enter a valid 12-character mutual fund ISIN beginning with INF");
+      }
+      value = value.trim().toUpperCase();
+    }
     if (key === "accountId") {
       if (value !== null && typeof value !== "string") throw new Error("accountId must be a string or null");
       value = typeof value === "string" ? value.trim() || null : null;
@@ -287,6 +298,7 @@ async function assertEquityHoldingIdentityAvailable(
   tenantId: string,
   holdingId: string,
   effective: Record<string, any>,
+  debtHoldingId?: string,
 ): Promise<void> {
   const isin = extractHoldingIsin(
     effective.isin,
@@ -302,7 +314,7 @@ async function assertEquityHoldingIdentityAvailable(
     .from(portfolios)
     .where(and(
       eq(portfolios.tenantId, tenantId),
-      inArray(portfolios.type, ["MUTUAL_FUND", "EQUITY_MF"]),
+      inArray(portfolios.type, ["MUTUAL_FUND", "EQUITY_MF", "ALTERNATIVES"]),
     ));
   const currentRows: Array<Record<string, any>> = [];
   for (const portfolio of mfPortfolios) {
@@ -319,7 +331,7 @@ async function assertEquityHoldingIdentityAvailable(
     holdingId,
     isin,
     effective.accountId,
-    debtMatches,
+    debtMatches.filter((row: { id: string }) => row.id !== debtHoldingId),
     effectiveRows.map(row => {
       const rowIsin = extractHoldingIsin(row.isin, row.rawRowJson, row.rawHoldingText);
       return { id: row.id, isin: rowIsin, accountId: row.accountId };
@@ -509,6 +521,19 @@ export function registerHoldingCorrectionRoutes(app: Express) {
          if (family === "equity_holding" && ("isin" in changes || "accountId" in changes)) {
            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
            await assertEquityHoldingIdentityAvailable(tx, tenantId, source.id, after);
+         }
+         if (family === "debt_fund" && ("sourceIsin" in changes || "sourceFolio" in changes)) {
+           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
+           await assertEquityHoldingIdentityAvailable(tx, tenantId, source.id, {
+             isin: after.sourceIsin, accountId: after.sourceFolio,
+           }, source.id);
+           // These are the canonical identity columns consumed by reconciliation
+           // and database uniqueness guards. Retain their previous values in the
+           // append-only correction below, in the same transaction.
+           await tx.update(debtFunds).set({
+             ...("sourceIsin" in changes ? { sourceIsin: changes.sourceIsin as string } : {}),
+             ...("sourceFolio" in changes ? { sourceFolio: changes.sourceFolio as string } : {}),
+           }).where(and(eq(debtFunds.id, source.id), eq(debtFunds.tenantId, tenantId)));
          }
         const mode = adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY";
         if (mode === "DIRECT") {
