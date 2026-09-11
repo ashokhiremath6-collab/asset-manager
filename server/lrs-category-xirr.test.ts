@@ -12,6 +12,17 @@ const holding = (id: string, investmentType = "ORDINARY SHARES", overrides = {})
   ...overrides,
 });
 
+test("bond category cannot override unavailable holding history with a ledger fallback", async () => {
+  await fixture([holding("bond", "BONDS & DEBENTURES", {
+    xirrEvidence: { status: "unavailable", reason: "Complete dated buy history is required." },
+  })], async get => {
+    const result = (await get()).categories["BONDS & DEBENTURES"];
+    assert.equal(result.status, "unavailable");
+    assert.equal(result.value, null);
+    assert.match(result.reason, /Complete dated buy history/);
+  });
+});
+
 async function fixture(
   rows: CurrentLrsXirrHolding[],
   run: (get: (query?: string) => Promise<any>, selected: string[], dates: string[]) => Promise<void>,

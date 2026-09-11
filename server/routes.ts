@@ -43,7 +43,7 @@ import {
   mfReconciliationItems,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
-import { LRS_INVESTMENT_TYPES, toLrsDisplayInvestmentType } from "@shared/lrs-entry";
+import { LRS_INVESTMENT_TYPES, toLrsDisplayInvestmentType, isLrsCouponInstrument } from "@shared/lrs-entry";
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { type Server } from "http";
 import multer from "multer";
@@ -3924,7 +3924,9 @@ export async function registerRoutes(
             accountId: h.accountId || null,
             irr: lrsXirr?.status === "calculated"
               ? lrsXirr.value
-              : isEln ? null : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
+              : isLrsCouponInstrument(investmentType) ? null : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
+            xirrEvidence: lrsXirr,
+            statedXirr: statedIrr,
             asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
             rawRowJson: h.rawRowJson || null,
             investmentType,

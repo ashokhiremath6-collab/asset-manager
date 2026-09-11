@@ -25,6 +25,9 @@ test("bond and ELN XIRR combines net coupons with market gains, losses and redem
   });
   assert.ok(Math.abs(future.value! - 5) < 0.0001);
   assert.equal(future.afterValuationFlowCount, 1);
+  assert.deepEqual(future.couponPayments, [{ date: "2024-01-02", netAmount: 80, afterValuation: true }]);
+  assert.deepEqual(redeemed.couponPayments, [{ date: "2024-01-01", netAmount: 80, afterValuation: false }]);
+  assert.deepEqual(calculateLrsHistoryXirr({ transactions: [purchase], terminal: valueAt(1050) }).couponPayments, []);
   assert.equal(coupon.quantity, null, "a coupon does not acquire or sell units");
 });
 

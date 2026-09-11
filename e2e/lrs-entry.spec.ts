@@ -676,7 +676,7 @@ test("investment setup uses fixed types and pre-created advisors before record-o
 test("dividend history derives net cash for XIRR without changing holding balances", async ({ page }) => {
   const state = await setup(page);
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Purchase \/ sale \/ (dividend|coupon) history$/ }).click();
   await page.getByTestId("lrs-history-action").click();
   await page.getByRole("option", { name: "Dividend", exact: true }).click();
 
@@ -767,7 +767,7 @@ test("LRS history prevents repeated clicks and reuses the same save ID on retry"
     return route.fallback();
   });
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Purchase \/ sale \/ (dividend|coupon) history$/ }).click();
   await expect(page.getByTestId("lrs-history-currency")).toHaveValue("USD");
   await page.getByTestId("lrs-history-date").fill("2026-07-01");
   await page.getByTestId("lrs-history-quantity").fill("4");
@@ -789,7 +789,7 @@ test("LRS history prevents repeated clicks and reuses the same save ID on retry"
 test("history records can be corrected and deleted without changing investment values", async ({ page }) => {
   const state = await setup(page);
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Purchase \/ sale \/ (dividend|coupon) history$/ }).click();
   await page.getByRole("button", { name: "Actions for history imported-trade", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit record", exact: true }).click();
   await expect(page.getByTestId("lrs-history-quantity")).toHaveValue("10");
@@ -821,7 +821,7 @@ test("history records can be corrected and deleted without changing investment v
 test("bond coupon payments can be recorded, corrected and deleted without quantity fields", async ({ page }) => {
   const state = await setup(page);
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Purchase / sale / coupon history", exact: true }).click();
   await expect(page.getByTestId("lrs-coupon-help")).toContainText("conditional ELN coupons are not assumed");
   await page.getByTestId("lrs-history-action").click();
   await page.getByRole("option", { name: "Coupon payment", exact: true }).click();
@@ -850,7 +850,7 @@ test("bond coupon payments can be recorded, corrected and deleted without quanti
 test("saved coupon rates appear under Bond and ELN names without hiding the owner", async ({ page }) => {
   const state = await setup(page);
   const row = page.getByTestId("row-lrs-holding-manual-a");
-  await expect(row.getByText("Coupon: 5% p.a.", { exact: true })).toBeVisible();
+  await expect(row).toContainText("Coupon: 5% p.a. (reference rate)");
   await expect(row.getByText("owner alpha", { exact: true })).toBeVisible();
   await expect(page.getByTestId("row-lrs-holding-import-a").getByText(/Coupon:/)).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -862,9 +862,33 @@ test("saved coupon rates appear under Bond and ELN names without hiding the owne
     state.entries[0] = { ...manual, investmentType, couponRate };
     await page.reload();
     await expect(row).toBeVisible();
-    if (caption) await expect(row.getByText(caption, { exact: true })).toBeVisible();
-    else await expect(row.getByText(/Coupon:/)).toHaveCount(0);
+    if (caption) await expect(row).toContainText(caption);
+    else await expect(row).toContainText("Coupon details missing");
   }
+  expect(state.writes).toHaveLength(0);
+});
+
+test("floating bond exposes missing coupon details and never displays an unverified fallback", async ({ page }, testInfo) => {
+  const state = await setup(page);
+  state.entries[0] = { ...manual, name: "Floating Rate Note: Example", couponRate: null, irr: -57.45,
+    statedXirr: -57.45, xirrEvidence: { status: "unavailable", value: null,
+      reason: "Complete dated buy history is required.", couponPayments: [] } } as any;
+  await page.reload();
+  const row = page.getByTestId("row-lrs-holding-manual-a");
+  await expect(row).toContainText("Coupon details missing");
+  await expect(row).toContainText("Floating rate — resets apply");
+  await expect(row).toContainText("XIRR unavailable");
+  await expect(row).not.toContainText("-57.45%");
+  state.entries[0] = { ...state.entries[0], xirrEvidence: {
+    status: "calculated", value: 8, valuationDate: "2026-08-31",
+    couponPayments: [{ date: "2026-07-01", netAmount: 80, afterValuation: false },
+      { date: "2026-09-01", netAmount: 80, afterValuation: true }],
+  } } as any;
+  await page.reload();
+  await expect(row).toContainText("1 recorded coupons included");
+  await expect(row).toContainText("8.00%");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: testInfo.outputPath("bond-coupon-evidence.png"), fullPage: true });
   expect(state.writes).toHaveLength(0);
 });
 
@@ -906,7 +930,7 @@ test("the history screen refreshes the server-calculated XIRR after saving a div
     }));
   });
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Purchase \/ sale \/ (dividend|coupon) history$/ }).click();
   await expect(page.getByTestId("lrs-history-xirr")).toContainText("8.50%");
   await page.getByTestId("lrs-history-action").click();
   await page.getByRole("option", { name: "Dividend", exact: true }).click();
@@ -959,7 +983,7 @@ test("a history conflict requires reviewing the latest revision before retrying 
     return route.fallback();
   });
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Purchase \/ sale \/ (dividend|coupon) history$/ }).click();
   await page.getByRole("button", { name: "Actions for history imported-trade", exact: true }).click();
   await page.getByRole("menuitem", { name: "Edit record", exact: true }).click();
   await page.getByTestId("lrs-history-quantity").fill("8");
@@ -990,7 +1014,7 @@ test("adding history after a concurrent investment revision refreshes and offers
     return route.fallback();
   });
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Purchase / sale / dividend history", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Purchase \/ sale \/ (dividend|coupon) history$/ }).click();
   await page.getByTestId("lrs-history-date").fill("2026-07-03");
   await page.getByTestId("lrs-history-quantity").fill("3");
   await page.getByTestId("lrs-history-price").fill("120");

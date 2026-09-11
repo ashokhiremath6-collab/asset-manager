@@ -10,6 +10,7 @@ export type LrsXirrResult = {
   currency: string;
   includedFlowCount: number;
   afterValuationFlowCount: number;
+  couponPayments: Array<{ date: string; netAmount: number | null; afterValuation: boolean }>;
 };
 
 const validDate = (value: string | null | undefined): Date | null => {
@@ -52,12 +53,18 @@ export function calculateLrsHistoryXirr(input: {
 }): LrsXirrResult {
   const currency = String(input.terminal.currency || "").trim().toUpperCase();
   const terminalDate = validDate(input.terminal.valuationDate);
+  // These are effective (not reversed/superseded) receipts, not projected coupons.
+  const couponPayments = input.transactions.filter(t => t.action === "INTEREST").map(t => ({
+    date: t.tradeDate,
+    netAmount: finiteNumber(t.netAmount) ? t.netAmount : null,
+    afterValuation: !!terminalDate && !!validDate(t.tradeDate) && validDate(t.tradeDate)! > terminalDate,
+  }));
   const unavailable = (
     reason: string, includedFlowCount = 0, afterValuationFlowCount = 0,
   ): LrsXirrResult => ({
     status: "unavailable", value: null, reason,
     valuationDate: terminalDate ? input.terminal.valuationDate : null,
-    currency, includedFlowCount, afterValuationFlowCount,
+    currency, includedFlowCount, afterValuationFlowCount, couponPayments,
   });
   if (!currency) return unavailable("The current LRS holding has no native currency.");
   if (!terminalDate) return unavailable("The current LRS holding lacks a valid dated terminal valuation.");
@@ -174,12 +181,12 @@ export function calculateLrsHistoryXirr(input: {
       status: "unavailable", value: null,
       reason: "The complete history and terminal valuation do not produce a calculable XIRR.",
       valuationDate: input.terminal.valuationDate, currency,
-      includedFlowCount: flows.length, afterValuationFlowCount,
+      includedFlowCount: flows.length, afterValuationFlowCount, couponPayments,
     };
   }
   return {
     status: "calculated", value: rate * 100, reason: null,
     valuationDate: input.terminal.valuationDate, currency,
-    includedFlowCount: flows.length, afterValuationFlowCount,
+    includedFlowCount: flows.length, afterValuationFlowCount, couponPayments,
   };
 }

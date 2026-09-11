@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import { isLrsCashBalanceType, LRS_CASH_XIRR_REASON, toLrsDisplayInvestmentType } from "@shared/lrs-entry";
+import { isLrsCashBalanceType, isLrsCouponInstrument, LRS_CASH_XIRR_REASON, toLrsDisplayInvestmentType } from "@shared/lrs-entry";
 import { calculateLrsAggregateXirr, type AggregateLineage } from "./lrs-aggregate-xirr";
 import type { DatedFxResult } from "./dated-fx";
 import type { TenantDbTx } from "./tenantContext";
@@ -23,6 +23,7 @@ export type CurrentLrsXirrHolding = {
   priceDate?: string | null;
   valuationDate?: string | null;
   asOfDate?: string | null;
+  xirrEvidence?: { status: "calculated" | "unavailable"; reason: string | null };
 };
 
 type Dependencies = {
@@ -99,7 +100,9 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
             ledgerPurchasedQuantity: ledger?.purchasedQuantity,
             ledgerSoldQuantity: ledger?.soldQuantity,
             ledgerDiagnostic: diagnostic,
-            coverageError: ledger && diagnostic?.status !== "unavailable" && ledger.cashFlows.length > 0
+            coverageError: isLrsCouponInstrument(row.investmentType) && row.xirrEvidence?.status === "unavailable"
+              ? row.xirrEvidence.reason || "Complete dated bond history is required."
+              : ledger && diagnostic?.status !== "unavailable" && ledger.cashFlows.length > 0
               && ledger.projectedQuantity <= 1e-9 && Number(row.quantity) > 1e-9
               ? "The ledger shows no remaining units but the current holding still has units."
               : undefined,
