@@ -6,6 +6,7 @@ import { saveHoldingDate } from "@/lib/save-holding-date";
 import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, purchaseDateToIso, todayIsoInIst } from "@/lib/purchaseDate";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
+import { transactionLabel } from "@shared/transaction-label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -267,7 +268,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             <div className="text-xs text-muted-foreground py-2">Loading…</div>
           ) : trades.length === 0 ? (
             <div className="text-xs text-muted-foreground py-2">
-              No buy/sell entries recorded here yet. Trades made before this app (or in imported statements) aren't listed individually.
+              No transactions recorded here yet. Earlier transactions are shown only when their history has been imported or entered.
             </div>
           ) : (
             <table className="w-full text-xs">
@@ -285,7 +286,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
                 {trades.map((t: any) => (
                   <tr key={t.id} className="border-b border-border/20 last:border-0">
                     <td className="py-1 pr-2 font-mono whitespace-nowrap">{formatAssetDate(t.tradeDate)}</td>
-                    <td className="py-1 pr-2">{t.action === "BUY" ? "Purchase" : "Redemption / Sale"}</td>
+                    <td className="py-1 pr-2">{transactionLabel(t)}</td>
                     <td className="py-1 pr-2 text-right font-mono" data-private>{t.quantity != null ? Number(t.quantity).toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"}</td>
                     <td className="py-1 pr-2 text-right font-mono" data-private>{t.price != null ? Number(t.price).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}</td>
                     <td className="py-1 pr-2 text-right font-mono" data-private>{t.amount != null ? fmtMoneyFull(t.amount, t.currency) : "—"}</td>
