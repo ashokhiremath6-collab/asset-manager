@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -309,6 +310,7 @@ export default function PMS() {
         </div>
         <div className="flex items-center gap-2">
         <PmsStatementVault />
+        <AssetEntryMenu>
         <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf,image/*" className="hidden" onChange={handleWrFile} data-testid="input-import-pms-excel" />
         <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-pms">
           {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import Excel/PDF</>}
@@ -401,6 +403,7 @@ export default function PMS() {
             </div>
           </DialogContent>
         </Dialog>
+        </AssetEntryMenu>
         </div>
       </div>
 

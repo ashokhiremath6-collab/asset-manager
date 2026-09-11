@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, Fragment } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -590,9 +591,9 @@ export default function ManualPortfolio() {
           <h1 className="text-2xl font-bold tracking-tight">Manual Portfolio</h1>
           <p className="text-muted-foreground text-sm mt-0.5">Track equity & mutual fund investments with XIRR analysis</p>
         </div>
-        <Button onClick={() => setShowCreatePortfolio(true)} size="sm" data-testid="button-create-portfolio">
+        <AssetEntryMenu><Button onClick={() => setShowCreatePortfolio(true)} size="sm" data-testid="button-create-portfolio">
           <Plus className="size-4 mr-1" /> New Portfolio
-        </Button>
+        </Button></AssetEntryMenu>
       </div>
 
       {portfoliosLoading ? (

@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -679,7 +680,7 @@ export default function DebtFunds() {
             Debt Funds
           </h1>
         </div>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2"><AssetEntryMenu>
           <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf" className="hidden" onChange={handleExcelUpload} data-testid="input-debt-excel-upload" />
           <input ref={screenshotInputRef} type="file" accept=".png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleScreenshotUpload} data-testid="input-debt-screenshot-upload" />
           {funds.length > 0 && (
@@ -696,6 +697,7 @@ export default function DebtFunds() {
           <Button onClick={() => { setEditId(null); setForm(EMPTY_FORM); setShowDialog(true); }} data-testid="button-add-debt-fund">
             <Plus className="h-4 w-4 mr-1" /> Add Fund
           </Button>
+        </AssetEntryMenu>
           <DeleteAllButton endpoint="/api/debt-funds" queryKey="debt-funds" count={allDebtFunds.length} itemLabel="fund" />
         </div>
       </div>

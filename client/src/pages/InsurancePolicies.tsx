@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -216,7 +217,7 @@ export default function InsurancePolicies() {
             Protection cover is excluded from net worth. Only an investment policy's current fund or surrender value is included.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <AssetEntryMenu>
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-policy"><Plus className="mr-2 h-4 w-4" />Add Policy</Button>
@@ -226,7 +227,7 @@ export default function InsurancePolicies() {
               <PolicyForm onSave={() => { setShowAdd(false); refresh(); }} />
             </DialogContent>
           </Dialog>
-        </div>
+        </AssetEntryMenu>
       </div>
 
       <ManualCashFlowEntryPanel title="Investment policy cash-flow entry" targets={investmentPolicies.map((policy) => ({ assetClass: "INSURANCE_INVESTMENT" as const, id: policy.id, name: policy.policyName, currency: (policy as any).currency || "INR" }))} />

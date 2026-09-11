@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -131,7 +132,7 @@ export default function RealEstate() {
           </h1>
           <p className="text-muted-foreground text-sm mt-1">Track your property holdings with purchase and current values</p>
         </div>
-        <div className="flex gap-2">
+        <AssetEntryMenu>
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-property">
@@ -151,7 +152,7 @@ export default function RealEstate() {
               />
             </DialogContent>
           </Dialog>
-        </div>
+        </AssetEntryMenu>
       </div>
 
       <ManualCashFlowEntryPanel title="Property cash-flow entry" targets={properties.map((property) => ({ assetClass: "REAL_ESTATE" as const, id: property.id, name: property.propertyName, currency: "INR" }))} />

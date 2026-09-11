@@ -7,6 +7,7 @@ import { trackEvent } from "@/lib/analytics";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu, AssetEntryAction } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -578,13 +579,13 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
     <div className="min-w-0 space-y-6">
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">{sectionTitle}</h1><div className="flex gap-2"><Button variant="outline" data-testid="button-open-cas-import" onClick={() => setCasImportOpen(open => !open)}>{casImportOpen ? "Close CAS import" : "CAS import"}</Button><CasStatementVault compact /></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">{sectionTitle}</h1><div className="flex gap-2"><CasStatementVault compact /><AssetEntryMenu><Button variant="outline" data-testid="button-open-cas-import" onClick={() => setCasImportOpen(open => !open)}>{casImportOpen ? "Close CAS import" : "Import CAS statement"}</Button></AssetEntryMenu></div></div>
           <p className="text-muted-foreground text-sm mt-1">{equityEtfs ? "Exchange-traded equity funds, separate from individual stocks and conventional mutual funds." : "Track your fund investments. Recognized equity ETFs are shown separately."}</p>
           <Link href={equityEtfs ? "/mutual-funds" : "/equity-etfs"} className="text-sm text-primary underline underline-offset-4">
             {equityEtfs ? "View Equity Mutual Funds" : "View Equity ETFs"}
           </Link>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <AssetEntryAction><div className="flex flex-wrap gap-2">
           <input
             ref={excelInputRef}
             type="file"
@@ -733,7 +734,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
               </div>
             </DialogContent>
           </Dialog>
-        </div>
+        </div></AssetEntryAction>
       </div>
 
       {casImportOpen && <section className="rounded-xl border bg-muted/20" data-testid="mutual-funds-cas-import"><CasImport embedded /></section>}

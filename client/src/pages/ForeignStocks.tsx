@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -582,6 +583,7 @@ export default function ForeignStocks() {
         </div>
         <div className="flex flex-wrap justify-end gap-2">
           <DbsStatementVault />
+          <AssetEntryMenu>
            <Button variant="outline" data-testid="button-import-lrs" onClick={() => { resetWealthDialog(); setShowWealthImport(true); }}>
             <Upload className="size-4 mr-2" /> Import LRS
           </Button>
@@ -687,6 +689,7 @@ export default function ForeignStocks() {
             </div>
           </DialogContent>
         </Dialog>
+          </AssetEntryMenu>
         </div>
       </div>
       <Dialog open={transactionPickerOpen} onOpenChange={setTransactionPickerOpen}>

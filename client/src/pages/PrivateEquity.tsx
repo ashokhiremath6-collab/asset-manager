@@ -6,6 +6,7 @@ import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -363,7 +364,7 @@ export default function PrivateEquity() {
           <h1 className="text-2xl font-bold tracking-tight">Private Equity</h1>
           <p className="text-sm text-muted-foreground mt-1">LP commitments to PE/VC funds</p>
         </div>
-        <div className="flex items-center gap-2">
+        <AssetEntryMenu>
           <input
             ref={fileInputRef}
             type="file"
@@ -573,7 +574,7 @@ export default function PrivateEquity() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        </div>
+        </AssetEntryMenu>
       </div>
 
       <ManualCashFlowEntryPanel title="Private-equity cash-flow entry" targets={filteredFunds.map((fund: any) => ({ assetClass: "PRIVATE_EQUITY" as const, id: fund.id, name: fund.fundName, currency: fund.currency || "INR" }))} />

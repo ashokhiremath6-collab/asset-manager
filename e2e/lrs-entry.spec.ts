@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { clickEntryAction } from "./entry-menu";
 
 const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
 
@@ -527,12 +528,12 @@ test("shows partial INR coverage without presenting a fake complete total", asyn
 
 test("create advisors first, then choose an advisor and fixed investment type", async ({ page }) => {
   const state = await setup(page);
-  await page.getByTestId("button-manage-lrs-advisors").click();
+  await clickEntryAction(page, "button-manage-lrs-advisors");
   await page.getByPlaceholder("New advisor name").fill("New custom advisor");
   await page.getByRole("dialog").getByRole("button", { name: "Add", exact: true }).click();
   await expect.poll(() => state.advisors.length).toBe(3);
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
-  await page.getByTestId("button-add-lrs-entry").click();
+  await clickEntryAction(page, "button-add-lrs-entry");
   await page.getByTestId("lrs-transaction-new-investment").click();
   await page.getByTestId("lrs-entry-type").click();
   for (const type of types) await expect(page.getByRole("option", { name: type, exact: true })).toHaveCount(1);
@@ -559,7 +560,7 @@ for (const [category, currency] of [["SAVINGS", "SGD"], ["INVESTMENT ACCOUNT", "
   test(`${category} cash balance saves currency, survives reload and keeps other investments unchanged`, async ({ page }) => {
     const state = await setup(page);
     const previous = JSON.stringify(state.entries);
-    await page.getByTestId("button-add-lrs-entry").click();
+    await clickEntryAction(page, "button-add-lrs-entry");
     await page.getByTestId("lrs-transaction-new-investment").click();
     await page.getByTestId("lrs-entry-type").click();
     await page.getByRole("option", { name: category, exact: true }).click();
@@ -638,7 +639,7 @@ test("advisor filters preserve currency-specific totals and dialog works in a sm
   await expect(page.getByTestId("lrs-native-totals")).toContainText("SGD");
   await expect(page.getByTestId("lrs-native-totals")).not.toContainText("USD");
   await page.setViewportSize({ width: 390, height: 680 });
-  await page.getByTestId("button-add-lrs-entry").click();
+  await clickEntryAction(page, "button-add-lrs-entry");
   await page.getByTestId("lrs-transaction-new-investment").click();
   await page.getByTestId("lrs-entry-save").scrollIntoViewIfNeeded();
   await expect(page.getByTestId("lrs-entry-save")).toBeVisible();
@@ -651,7 +652,7 @@ test("header records purchases and sales against a selected holding without chan
   const state = await setup(page);
   const opening = { currentValue: manual.currentValue, purchaseValue: manual.purchaseValue };
 
-  await page.getByTestId("button-add-lrs-entry").click();
+  await clickEntryAction(page, "button-add-lrs-entry");
   await expect(page.getByRole("heading", { name: "Record new transaction", exact: true })).toBeVisible();
   await expect(page.getByRole("dialog")).toContainText("Dated history updates calculated XIRR");
   await page.getByTestId("lrs-transaction-holding").click();

@@ -65,6 +65,7 @@ import SIFDetail from "@/pages/SIFDetail";
 import ManualPortfolio from "@/pages/ManualPortfolio";
 import { PromoterInvestments, IIFL, ShortTermFunds } from "@/pages/EquityHoldingsPage";
 import BankCash from "@/pages/BankCash";
+import { AssetEntryProvider } from "@/components/AssetEntryMenu";
 import AuthPage from "@/pages/AuthPage";
 import ResetPasswordPage from "@/pages/ResetPasswordPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
@@ -76,7 +77,7 @@ import { Loader2 } from "lucide-react";
 function Router() {
   return (
     <SidebarLayout>
-      <Switch>
+      <AssetEntryProvider><Switch>
         <Route path="/" component={Dashboard} />
         <Route path="/portfolio/stock/:portfolioId/:snapshotId/:holdingId" component={StockPosition} />
         <Route path="/portfolio">{() => <Portfolio />}</Route>
@@ -142,7 +143,7 @@ function Router() {
         <Route path="/sharing" component={SharingPage} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
-      </Switch>
+      </Switch></AssetEntryProvider>
     </SidebarLayout>
   );
 }

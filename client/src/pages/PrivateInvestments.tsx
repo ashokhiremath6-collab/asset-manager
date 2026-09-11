@@ -6,6 +6,7 @@ import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -381,7 +382,7 @@ export default function PrivateInvestments() {
             Track unlisted, pre-IPO, and startup investments
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <AssetEntryMenu>
           <input
             ref={fileInputRef}
             type="file"
@@ -623,7 +624,7 @@ export default function PrivateInvestments() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        </div>
+        </AssetEntryMenu>
       </div>
 
       <ManualCashFlowEntryPanel title="Private investment cash-flow entry" targets={filteredInvestments.map((investment: any) => ({ assetClass: "PRIVATE_INVESTMENT" as const, id: investment.id, name: investment.companyName, currency: investment.currency || "INR" }))} />

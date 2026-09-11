@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { trackEvent } from "@/lib/analytics";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu, AssetEntryAction } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -89,12 +90,13 @@ const CAP_COLORS: Record<string, string> = {
 };
 
 interface PortfolioProps {
+  entryMenuInParent?: boolean;
   portfolioId?: string;
   portfolioName?: string;
   portfolioMeta?: { manager?: string; market?: string; currency?: string; type?: string; entityName?: string };
 }
 
-export default function Portfolio({ portfolioId: propPortfolioId, portfolioName, portfolioMeta }: PortfolioProps = {}) {
+export default function Portfolio({ portfolioId: propPortfolioId, portfolioName, portfolioMeta, entryMenuInParent }: PortfolioProps = {}) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -582,6 +584,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   }, [classification]);
 
   const activeSnapshot = snapshots?.find((s: any) => s.id === activeSnapshotId);
+  const EntryContainer = entryMenuInParent ? AssetEntryAction : AssetEntryMenu;
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -596,7 +599,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             {portfolioCurrency !== "INR" && <span className="ml-1 text-xs opacity-70">({portfolioCurrency})</span>}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <EntryContainer>
           <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
           {portfolioId && isDirectEquity && (
             <Button variant="outline" onClick={() => setShowCategoryManager(true)} data-testid="button-create-stock-subcategory">
@@ -634,7 +637,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           <Button onClick={() => startSnapshotUpload("current")} disabled={uploading} data-testid="button-upload-snapshot">
             <Upload className="mr-2 h-4 w-4" /> {uploading ? "Uploading..." : "Import Snapshot"}
           </Button>
-        </div>
+        </EntryContainer>
       </div>
 
       {portfolioId && (

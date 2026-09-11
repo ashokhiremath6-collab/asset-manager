@@ -7,6 +7,7 @@ import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
 import { useToast } from "@/hooks/use-toast";
 import type { ManualCashFlowTarget } from "@/components/ManualCashFlowDialog";
 import { Button } from "@/components/ui/button";
+import { AssetEntryAction } from "@/components/AssetEntryMenu";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -64,7 +65,7 @@ export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry" }:
     setStaged((rows) => [...rows, { kind: isValuation ? "VALUATION" : "FLOW", date, amount: hasWithholding ? gross - tax : gross, ...(!isValuation ? { type: draft.type } : {}), ...(hasWithholding ? { grossAmount: gross, withholdingTax: tax } : {}), ...(!isValuation && draft.description.trim() ? { description: draft.description.trim() } : {}), ...(draft.evidenceReference.trim() ? { evidenceReference: draft.evidenceReference.trim() } : {}), ...(editingParent ? { entryKind: "CORRECTION" as const, supersedesId: editingParent.id } : {}) }]);
     setDraft(emptyDraft()); setEditingParent(null);
   };
-  if (!isOpen) return <div className="flex flex-wrap items-center justify-end gap-2">
+  if (!isOpen) return <AssetEntryAction><div className="flex flex-wrap items-center justify-end gap-2">
     {!targets.length && <span className="text-xs text-muted-foreground">Add an eligible holding before recording cash flows.</span>}
     <Button
       type="button"
@@ -75,9 +76,9 @@ export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry" }:
       data-testid="button-open-manual-cash-flow-entry"
     >
       <Plus className="mr-1.5 size-4" />
-      Cash-flow entry
+      Record cash flow / valuation
     </Button>
-  </div>;
+  </div></AssetEntryAction>;
   return <Card className="border-primary/20 bg-card" data-testid="manual-cash-flow-entry-panel"><CardContent className="space-y-3 p-4 sm:p-5">
     <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-bold tracking-tight">{title}</h2><p className="text-xs text-muted-foreground">Stage dated entries, review the ledger, then save the complete batch together.</p></div><Button type="button" variant="ghost" size="sm" onClick={() => setIsOpen(false)} data-testid="button-close-manual-cash-flow-entry"><X className="mr-1 size-4" />Close</Button></div>
     <div className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 md:grid-cols-6">

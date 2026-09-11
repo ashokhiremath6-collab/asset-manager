@@ -6,6 +6,7 @@ import Portfolio from "./Portfolio";
 import { ArrowLeft, Plus, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, Eye, AlertTriangle, XCircle, Pencil, Check, X, RefreshCw } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -63,7 +64,7 @@ export default function PMSDetail() {
             <ArrowLeft className="size-3.5" /> Back to PMS
           </Button>
         </Link>
-        <div className="flex items-center gap-2">
+        <AssetEntryMenu>
           <AddPmsCorpusDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
           <AddPmsStatementDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
           <Button
@@ -77,7 +78,7 @@ export default function PMSDetail() {
             Cash Flows & XIRR
             {showPerformance ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
           </Button>
-        </div>
+        </AssetEntryMenu>
       </div>
 
       {showPerformance && (
@@ -87,6 +88,7 @@ export default function PMSDetail() {
       <StatementHistory portfolioId={portfolioId} currency={portfolio.currency || "INR"} />
 
       <Portfolio
+        entryMenuInParent
         portfolioId={portfolioId}
         portfolioName={displayName}
         portfolioMeta={{

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { clickEntryAction } from "./entry-menu";
 
 const json = (body: unknown, status = 200) => ({
   status,
@@ -267,7 +268,7 @@ test("Mutual Funds embeds the full CAS import workflow without leaving the page"
   });
   await page.goto("/mutual-funds-cas-import-test.html");
   await expect(page.getByTestId("text-mf-title")).toBeVisible();
-  await page.getByTestId("button-open-cas-import").click();
+  await clickEntryAction(page, "button-open-cas-import");
   await expect(page.getByTestId("mutual-funds-cas-import")).toBeVisible();
   await expect(page.getByTestId("input-cas-file")).toBeVisible();
   await page.getByTestId("select-cas-existing-entity").click();

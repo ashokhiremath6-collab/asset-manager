@@ -3,6 +3,7 @@ import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -102,7 +103,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           </h1>
           <p className="text-muted-foreground text-sm mt-1">{config.subtitle}</p>
         </div>
-        <div className="flex gap-2">
+        <AssetEntryMenu>
           <Dialog open={showImport} onOpenChange={setShowImport}>
             <DialogTrigger asChild>
               <Button variant="outline" data-testid="button-open-import">
@@ -195,7 +196,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               />
             </DialogContent>
           </Dialog>
-        </div>
+        </AssetEntryMenu>
       </div>
 
       {config.bucket === "STF" && (

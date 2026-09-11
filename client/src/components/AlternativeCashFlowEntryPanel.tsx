@@ -5,6 +5,7 @@ import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/as
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
+import { AssetEntryAction } from "@/components/AssetEntryMenu";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -96,11 +97,11 @@ export function AlternativeCashFlowEntryPanel({
     setDraft(blank());
   };
 
-  if (!open) return <div className="flex justify-end">
+  if (!open) return <AssetEntryAction><div className="flex justify-end">
     <Button type="button" variant="outline" onClick={() => setOpen(true)} disabled={!targets.length} data-testid="button-open-alternative-cash-flow-entry">
-      <Plus className="mr-1.5 size-4" />Cash-flow entry
+      <Plus className="mr-1.5 size-4" />Record cash flow / payout
     </Button>
-  </div>;
+  </div></AssetEntryAction>;
 
   const gross = Number(draft.amount.replace(/,/g, "")) || 0;
   const tax = Number(draft.withholdingTax.replace(/,/g, "")) || 0;

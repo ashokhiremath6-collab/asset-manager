@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -298,6 +299,7 @@ export default function Alternatives() {
         </div>
         <div className="flex items-center gap-2">
         <WithholdingTaxStatement />
+        <AssetEntryMenu>
         <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleWrFile} data-testid="input-import-alternatives-excel" />
         <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-alternatives">
           {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import from Wealth Register</>}
@@ -403,6 +405,7 @@ export default function Alternatives() {
             </div>
           </DialogContent>
         </Dialog>
+        </AssetEntryMenu>
         </div>
       </div>
       <AlternativeCashFlowEntryPanel

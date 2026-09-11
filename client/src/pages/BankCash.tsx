@@ -6,6 +6,7 @@ import { usePrivacy } from "@/contexts/PrivacyContext";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -90,10 +91,10 @@ export default function BankCash() {
           <h1 className="text-3xl font-semibold tracking-tight text-foreground">Bank & cash</h1>
           <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">A considered view of cash held across the family. Account identity stays private until you choose to reveal it.</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <AssetEntryMenu>
           <Button variant="outline" onClick={() => { setStatementAccount(null); setImportOpen(true); }}><UploadCloud className="mr-2 size-4" />Review statement</Button>
           <Button onClick={() => setEditor("new")}><Plus className="mr-2 size-4" />Add account</Button>
-        </div>
+        </AssetEntryMenu>
       </header>
 
       <section className="grid gap-3 sm:grid-cols-3">

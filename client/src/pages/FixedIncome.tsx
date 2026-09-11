@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -396,7 +397,7 @@ export default function FixedIncome() {
             Corporate bonds, government securities, SGBs, and other fixed income instruments
           </p>
         </div>
-        <div className="flex gap-2">
+        <AssetEntryMenu>
         <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf" className="hidden" onChange={handleExcelUpload} data-testid="input-fi-excel-upload" />
         <input ref={screenshotInputRef} type="file" accept=".png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleScreenshotUpload} data-testid="input-fi-screenshot-upload" />
         <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-fi-excel">
@@ -515,7 +516,7 @@ export default function FixedIncome() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        </div>
+        </AssetEntryMenu>
       </div>
 
       <ManualCashFlowEntryPanel title="Fixed-income cash-flow entry" targets={holdings.map((holding) => ({ assetClass: "FIXED_INCOME" as const, id: holding.id, name: holding.instrumentName, currency: "INR" }))} />
