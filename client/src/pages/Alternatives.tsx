@@ -44,6 +44,12 @@ interface AltItem {
   asOfDate: string | null;
   irr: number | null;
   purchaseDate: string | null;
+  purchaseValue: number | null;
+  quantity: number | null;
+  avgCost: number | null;
+  marketPrice: number | null;
+  gainValue: number | null;
+  gainPct: number | null;
   statedIrr: number | null;
   paymentCount: number;
   performance: AssetPerformanceComparison & AlternativePerformanceInput["performance"];
@@ -535,7 +541,8 @@ export default function Alternatives() {
       <p className="text-xs text-muted-foreground" data-testid="alternative-xirr-basis">
         XIRRs use recorded net payouts and the remaining investment value at its statement date.
         Later payouts wait for a newer valuation. Missing payouts are not inferred.
-        Statement-reported returns appear separately in holding details, never as calculated XIRR.
+        Statement-reported XIRR is labelled separately on each holding, never substituted for calculated XIRR.
+        Purchase values come from saved statements; unrealized gains exclude payouts.
       </p>
       {isLoading ? (
         <Card>
@@ -580,19 +587,20 @@ export default function Alternatives() {
               rows={filtered.map((alt): ChevronRow => ({
                 id: alt.id,
                 name: alt.name,
+                nameCaption: alt.statedIrr != null ? `Statement-reported XIRR: ${alt.statedIrr.toFixed(2)}% (not independently verified)` : null,
                 subLabel: alt.entityName || null,
                 groupId: alt.category || "Other",
                 groupLabel: alt.category || "Other",
                 purchaseDate: alt.purchaseDate ?? null,
                 irr: alt.performance?.calculatedPostTaxXirr != null ? alt.performance.calculatedPostTaxXirr * 100 : null,
-                quantity: null,
-                avgCost: null,
-                marketPrice: null,
+                quantity: alt.quantity ?? null,
+                avgCost: alt.avgCost ?? null,
+                marketPrice: alt.marketPrice ?? null,
                 priceDate: alt.asOfDate || null,
-                purchaseValue: null,
+                purchaseValue: alt.purchaseValue ?? null,
                 currentValue: alt.latestValue ?? null,
-                gainValue: null,
-                gainPct: null,
+                gainValue: alt.gainValue ?? null,
+                gainPct: alt.gainPct ?? null,
                 currency: alt.currency,
                 entityName: alt.entityName || null,
                 performance: alt.performance,
@@ -619,8 +627,11 @@ export default function Alternatives() {
                     <SortTh label="Category" k="category" />
                     <SortTh label="Entity" k="entityName" />
                     <SortTh label="Manager / Provider" k="manager" />
+                    <th className="px-4 py-3 text-right">Purchase Date</th>
+                    <th className="px-4 py-3 text-right">Purchase Value</th>
                     <SortTh label="Current Value" k="latestValue" right />
-                    <SortTh label="XIRR" k="irr" right />
+                    <th className="px-4 py-3 text-right">Unrealized Gain/Loss</th>
+                    <SortTh label="Calculated XIRR" k="irr" right />
                     <SortTh label="As of Date" k="asOfDate" right />
                     <th className="w-10" />
                   </tr>
@@ -640,6 +651,9 @@ export default function Alternatives() {
                           </div>
                           <div className="min-w-0">
                             <div className="font-semibold text-sm truncate max-w-[240px]">{alt.name}</div>
+                            {alt.statedIrr != null && <div className="text-xs text-muted-foreground" data-testid={`text-alternative-reported-xirr-${alt.id}`}>
+                              Statement-reported XIRR: {alt.statedIrr.toFixed(2)}% (not independently verified)
+                            </div>}
                             {alt.description && (
                               <div className="text-xs text-muted-foreground truncate max-w-[240px]">{alt.description}</div>
                             )}
@@ -664,11 +678,20 @@ export default function Alternatives() {
                       </td>
 
                       <td className="px-4 py-3 text-right" data-private>
+                        <span data-testid={`text-alternative-purchase-date-${alt.id}`}>{formatAssetDate(alt.purchaseDate)}</span>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono" data-private data-testid={`text-alternative-purchase-value-${alt.id}`}>
+                        {alt.purchaseValue != null ? <AmountWithTooltip value={alt.purchaseValue} currency={alt.currency} /> : "—"}
+                      </td>
+                      <td className="px-4 py-3 text-right" data-private>
                         <span className="font-mono font-semibold text-sm" data-testid={`text-alternative-value-${alt.id}`}>
                           <AmountWithTooltip value={alt.latestValue} currency={alt.currency} display={fmtValue(alt.latestValue, alt.currency)} />
                         </span>
                       </td>
 
+                      <td className="px-4 py-3 text-right font-mono" data-private data-testid={`text-alternative-gain-${alt.id}`}>
+                        {alt.gainValue != null ? <AmountWithTooltip value={alt.gainValue} currency={alt.currency} /> : "—"}
+                      </td>
                       <td className="px-4 py-3 text-right">
                         {alt.irr != null ? (
                           <span

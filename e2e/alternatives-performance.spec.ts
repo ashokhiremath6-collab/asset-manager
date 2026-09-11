@@ -30,3 +30,31 @@ test("only calculated net XIRRs appear; combined/category rates are not averages
   await expect(page.getByTestId("row-alt-group-Invits").getByRole("cell").nth(1)).toHaveText("—");
   await expect(page.getByTestId("alternative-xirr-basis")).toContainText("Missing payouts are not inferred");
 });
+
+test("saved purchases and reported XIRR remain visible without an opening cash-flow ledger", async ({ page }) => {
+  await page.route("**/api/**", route => route.fulfill({ json: [] }));
+  await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
+  await page.route("**/api/portfolios/alternatives-list", route => route.fulfill({ json: [{
+    id: "saved-alt", name: "Saved investment", category: "Invits", currency: "INR",
+    latestValue: 125, purchaseValue: 100, gainValue: 25, gainPct: 25,
+    quantity: 2, avgCost: 50, purchaseDate: null, statedIrr: 8.75, irr: null,
+    asOfDate: "2026-01-01", performance: {
+      calculationStatus: "incomplete", calculatedPostTaxXirr: null, calculatedXirr: null,
+      reportedXirr: 0.0875, rateUnit: "fraction", asOfDate: "2026-01-01",
+      unavailableReason: "Opening investment date is missing.",
+    },
+  }] }));
+  await page.goto("/alternatives-performance-test.html");
+  const row = page.getByTestId("row-alt-holding-saved-alt");
+  await expect(row).toContainText("Statement-reported XIRR: 8.75%");
+  await expect(row.getByRole("cell").nth(1)).toHaveText("—");
+  await expect(row.getByRole("cell").nth(6)).toContainText("100");
+  await expect(row.getByRole("cell").nth(8)).toContainText("25");
+  await expect(page.getByTestId("button-alt-purchase-date-saved-alt")).toContainText("Add date");
+  await expect(page.getByTestId("text-alternatives-blended-xirr")).toHaveText("Unavailable");
+  await page.getByRole("button", { name: "Detailed", exact: true }).click();
+  await expect(page.getByTestId("text-alternative-purchase-value-saved-alt")).toContainText("100");
+  await expect(page.getByTestId("text-alternative-gain-saved-alt")).toContainText("25");
+  await expect(page.getByTestId("text-alternative-reported-xirr-saved-alt")).toContainText("8.75%");
+  await expect(page.getByTestId("text-alternative-purchase-date-saved-alt")).toHaveText("—");
+});

@@ -2,6 +2,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToTenant, withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import { bootstrapCanonicalData } from "./canonical-bootstrap";
+import { alternativePurchaseSummary } from "./alternative-purchase-summary";
 import { retainDailyQuoteProvenance, type DailyQuote } from "./daily-quote";
 import {
   insertSifMasterSchema,
@@ -4436,6 +4437,7 @@ export async function registerRoutes(
         let irr: number | null = null;
         let statedIrr: number | null = null;
         let paymentCount = 0;
+        let purchase = alternativePurchaseSummary([], alt.purchaseDate, null);
         let performance: Record<string, unknown> = {
           rateUnit: "fraction",
           reportedXirr: null,
@@ -4452,6 +4454,7 @@ export async function registerRoutes(
         if (latest) {
           latestValue = latest.totalValue || 0;
           const holdings = await storage.getHoldingsBySnapshot(latest.id);
+          purchase = alternativePurchaseSummary(holdings, alt.purchaseDate, latest.totalValue);
           holdingsCount = holdings.length;
           asOfDate = latest.asOfDate || null;
           statedIrr = typeof latest.rSI === "number"
@@ -4489,7 +4492,7 @@ export async function registerRoutes(
         return {
           id: alt.id,
           name: alt.name,
-          purchaseDate: alt.purchaseDate || null,
+          ...purchase,
           category: alt.category || null,
           manager: alt.manager || null,
           description: alt.description || null,

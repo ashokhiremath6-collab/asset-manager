@@ -13,6 +13,10 @@ Alternative investment XIRR treats investments/contributions as outflows and int
 
 Alternatives headline and category XIRRs require all included investments to have usable recorded cash flows, one currency, and a common terminal valuation date. Do not average individual rates or substitute statement-reported returns. Main returns use net receipts; keep reported and pre-tax comparisons separate.
 
+Missing cash-flow history must not hide independently saved purchase evidence or statement-reported XIRR. Keep reported rates explicitly labelled and separate from calculated rates in the holding list, not only inside details.
+
+**Why:** Tightening XIRR eligibility previously left the Alternatives screen looking as though its saved purchase amounts and returns had been deleted. Valuation evidence and calculation eligibility are independent.
+
 **Why:** Different valuation cutoffs and partial-history averages can look like a verified combined investment return even when payouts or remaining values are missing. Prefer explicit unavailable coverage.
 
 **Why:** combining a payment with a terminal valuation dated before that payment misstates the remaining investment value and can materially distort or invalidate XIRR.
