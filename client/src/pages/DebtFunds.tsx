@@ -903,7 +903,7 @@ export default function DebtFunds() {
               {viewMode === "chevron" ? (
                 <Card>
                   <CardContent className="p-0">
-                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} editEndpoint={(id) => `/api/debt-funds/${id}`} editMethod="POST" correctionFamily="debt_fund" editNotice="Changes are recorded in the correction history. The source statement is retained. Confirm the exact fund plan's ISIN and folio against your statement; saved identity details are also used by MF Central reconciliation." editFields={[{ key: "name", apiKey: "fundName" }, { key: "isin", apiKey: "sourceIsin" }, { key: "folio", apiKey: "sourceFolio" }, { key: "quantity", apiKey: "units", label: "Units" }, { key: "purchaseValue", apiKey: "investedAmount", label: "Invested Amount" }, { key: "currentValue", apiKey: "currentValue" }]} />
+                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} editEndpoint={(id) => `/api/debt-funds/${id}`} editMethod="POST" correctionFamily="debt_fund" editNotice="Changes are recorded in the correction history. The source statement is retained. Confirm the exact fund plan's ISIN and folio against your statement; saved identity details are also used by MF Central reconciliation." editFields={[{ key: "name", apiKey: "fundName" }, { key: "isin", apiKey: "sourceIsin" }, { key: "folio", apiKey: "sourceFolio" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "units", label: "Units" }, { key: "marketPrice", apiKey: "nav", label: "NAV" }, { key: "purchaseValue", apiKey: "investedAmount", label: "Invested Amount" }, { key: "currentValue", apiKey: "currentValue" }]} />
                   </CardContent>
                 </Card>
               ) : (

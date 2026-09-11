@@ -15,7 +15,8 @@ function Fixture() {
     <ChevronHoldingsTable testIdPrefix={family} correctionFamily={family}
       editEndpoint={id => `/api/holding-corrections/${family}/${id}`}
       editFields={[{ key: "isin", apiKey: "isin" }, { key: "folio", apiKey: "accountId" },
-        { key: "quantity", apiKey: "quantity" }, { key: "purchaseDate", apiKey: "purchaseDate" }]}
+        { key: "quantity", apiKey: "quantity" }, { key: "purchaseDate", apiKey: "purchaseDate" },
+        { key: "avgCost", apiKey: "avgCost" }, { key: "currentValue", apiKey: "currentValue" }]}
       rows={data.filter((r: any) => r.id === family).map((r: any) => ({
         ...r, name: family, groupId: family, groupLabel: family,
         folio: r.accountId, currency: "INR",

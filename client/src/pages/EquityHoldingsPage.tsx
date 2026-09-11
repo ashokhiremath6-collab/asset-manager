@@ -305,7 +305,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               editMethod="POST"
               correctionFamily="equity_line"
               editNotice="This holding is corrected through an append-only source record. The imported row remains unchanged; corrected values can change balances, returns, and totals."
-              editFields={[{ key: "name", apiKey: "name" }, ...(!isBankCash ? [{ key: "isin" as const, apiKey: "isin" }, { key: "folio" as const, apiKey: "accountId" }] : []), { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irrPct" }]}
+              editFields={[{ key: "name", apiKey: "name" }, ...(!isBankCash ? [{ key: "isin" as const, apiKey: "isin" }, { key: "folio" as const, apiKey: "accountId" }, { key: "purchaseDate" as const, apiKey: "purchaseDate" }, { key: "marketPrice" as const, apiKey: "marketPrice" }] : []), { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irrPct" }]}
               simpleColumns={isBankCash ? "nameCurrent" : undefined}
               rows={holdings.map((h): ChevronRow => ({
                 id: h.id,

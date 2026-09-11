@@ -446,41 +446,44 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
   }
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="w-[calc(100vw-2rem)] max-w-md max-h-[90dvh] overflow-y-auto" data-testid="dialog-edit-holding">
+      <DialogContent className={`w-[calc(100vw-2rem)] ${configuredFields.length > 4 ? "max-w-2xl" : "max-w-md"} max-h-[90dvh] overflow-y-auto`} data-testid="dialog-edit-holding">
         <DialogHeader>
-          <DialogTitle className="pr-6 leading-snug">{fields.length === 1 && fields[0].key === "isin" ? `${row.isin ? "Edit" : "Add"} ISIN for` : "Correct"} “{row.name}”</DialogTitle>
+          <DialogTitle className="pr-6 leading-snug">{configuredFields.length === 1 && configuredFields[0].key === "isin" ? `${row.isin ? "Edit" : "Add"} ISIN for` : "Correct"} “{row.name}”</DialogTitle>
         </DialogHeader>
         <div className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
           <span className="font-medium text-foreground">Audit note.</span> {transactionDerived
-            ? "ISIN and folio/account details can be corrected here. For direct stocks, use the demat/account reference where applicable. These changes do not rewrite transactions. Purchase dates, quantities and costs must be corrected in investment history."
+            ? "All holding details are shown together. ISIN and folio/account details are editable; the demat/account reference is optional for direct stocks. These changes do not rewrite transactions. Fields marked read-only are protected because this holding is linked to investment history."
             : notice || "Only changed values are submitted. This correction is retained with the source record and may update valuations, returns, and allocation totals."}
         </div>
-        <div className="space-y-3">
-          {fields.map((f) => {
+        <div className={`grid gap-3 ${configuredFields.length > 4 ? "sm:grid-cols-2" : ""}`}>
+          {configuredFields.map((f) => {
             const def = EDIT_FIELD_DEFAULTS[f.key];
+            const readOnly = transactionDerived && !fields.includes(f);
             return (
               <div key={f.key}>
-                <label htmlFor={`holding-edit-${f.key}`} className="block text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{f.label || def.label}</label>
+                <label htmlFor={`holding-edit-${f.key}`} className="block text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{f.label || def.label}{readOnly && <span className="ml-2 normal-case tracking-normal">(read-only)</span>}</label>
                 <Input
                   id={`holding-edit-${f.key}`}
-                  value={draft[f.key] ?? ""}
+                  value={readOnly ? initial[f.key] ?? "" : draft[f.key] ?? ""}
+                  readOnly={readOnly}
+                  disabled={!!correctionFamily && correctionStateLoading}
                   onChange={(e) => setDraft((d) => ({ ...d, [f.key]: f.key === "isin" ? e.target.value.toUpperCase() : e.target.value }))}
                   inputMode={def.numeric ? "decimal" : "text"}
-                  className="h-8 text-sm font-mono"
+                  className={`h-8 text-sm font-mono ${readOnly ? "bg-muted text-muted-foreground" : ""}`}
                   data-testid={`input-edit-${f.key}`}
                   placeholder={f.key === "purchaseDate" ? "DD-MM-YY" : f.key === "folio" ? "e.g. 12345678/90" : f.key === "isin" ? "e.g. INF000A01023" : undefined}
                   maxLength={f.key === "purchaseDate" ? 10 : f.key === "folio" ? 60 : f.key === "isin" ? 12 : undefined}
                 />
                 {f.key === "isin" && (
                   <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                    Enter the exact 12-character ISIN from your CAS, demat statement, or fund-house record. This identifies the fund/ETF and its specific plan or option; it is not the folio number.
+                    Enter the exact 12-character ISIN from your statement. This identifies the security or fund plan; it is not the folio number.
                   </p>
                 )}
               </div>
             );
           })}
           {correctionFamily && (
-            <div>
+            <div className="sm:col-span-full">
               <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">Correction reason</div>
               <Input value={reason} onChange={(e) => setReason(e.target.value)} className="h-8 text-sm" placeholder="e.g. Statement value transcribed incorrectly" data-testid="input-correction-reason" maxLength={1000} />
             </div>
