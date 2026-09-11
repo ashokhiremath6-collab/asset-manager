@@ -11,12 +11,15 @@ export const LRS_INVESTMENT_TYPES = [
   "ALTERNATIVE FUNDS",
   "CASH INVESTMENTS",
   "BANK CASH",
+  "SAVINGS",
+  "INVESTMENT ACCOUNT",
 ] as const;
 
 export type LrsInvestmentType = typeof LRS_INVESTMENT_TYPES[number];
 
 export function isLrsCashBalanceType(value: string | null | undefined): boolean {
-  return value === "CASH INVESTMENTS" || value === "BANK CASH";
+  return value === "CASH INVESTMENTS" || value === "BANK CASH"
+    || value === "SAVINGS" || value === "INVESTMENT ACCOUNT";
 }
 
 export const LRS_CASH_XIRR_REASON = "XIRR is not applicable to cash balances held for liquidity. Cash remains included in portfolio value and currency exposure.";
@@ -47,5 +50,5 @@ export const LRS_TYPE_GROUPS = {
   EQUITY: LRS_INVESTMENT_TYPES.slice(0, 4),
   "FIXED INCOME": ["BONDS & DEBENTURES"],
   ALTERNATIVE: ["ALTERNATIVE FUNDS"],
-  CASH: ["CASH INVESTMENTS", "BANK CASH"],
+  CASH: ["CASH INVESTMENTS", "BANK CASH", "SAVINGS", "INVESTMENT ACCOUNT"],
 } as const;

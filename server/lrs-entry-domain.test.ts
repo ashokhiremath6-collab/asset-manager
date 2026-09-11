@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   isRecognizedLrsInvestmentType,
+  isLrsCashBalanceType,
   LRS_INVESTMENT_TYPES,
   toLrsDisplayInvestmentType,
 } from "../shared/lrs-entry";
@@ -22,7 +23,7 @@ test("LRS investment type contract merges ELNs and normalizes stock descriptions
   assert.deepEqual(LRS_INVESTMENT_TYPES, [
     "ELN", "ORDINARY SHARES",
     "MUTUAL FUNDS", "PARTICIPATION CERTIFICATE", "BONDS & DEBENTURES",
-    "ALTERNATIVE FUNDS", "CASH INVESTMENTS", "BANK CASH",
+    "ALTERNATIVE FUNDS", "CASH INVESTMENTS", "BANK CASH", "SAVINGS", "INVESTMENT ACCOUNT",
   ]);
   assert.equal(toLrsDisplayInvestmentType(
     "ALTERNATIVE FUNDS",
@@ -35,6 +36,18 @@ test("LRS investment type contract merges ELNs and normalizes stock descriptions
   assert.equal(toLrsDisplayInvestmentType("ELN (OTHER)", "Structured note"), "ELN");
   assert.equal(toLrsDisplayInvestmentType("ELN (FIXED COUPON RATE)", "Structured note"), "ELN");
   assert.equal(isRecognizedLrsInvestmentType("ELN (OTHER)"), true);
+});
+
+test("Savings and Investment Account are cash-only categories; other investments keep their classifications", () => {
+  for (const type of ["SAVINGS", "INVESTMENT ACCOUNT"]) {
+    assert.equal(isRecognizedLrsInvestmentType(type), true);
+    assert.equal(isLrsCashBalanceType(type), true);
+    assert.equal(toLrsDisplayInvestmentType(type, "USD account balance"), type);
+  }
+  for (const type of ["ORDINARY SHARES", "MUTUAL FUNDS", "ELN", "BONDS & DEBENTURES"]) {
+    assert.equal(isLrsCashBalanceType(type), false);
+    assert.equal(toLrsDisplayInvestmentType(type, "Existing investment"), type);
+  }
 });
 
 test("current projection removes a tombstone and replaces stale headline value", () => {

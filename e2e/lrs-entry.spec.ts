@@ -29,7 +29,7 @@ test("LRS rows and history show INR XIRR without native-return fallbacks", async
 const advisors = [{ id: "advisor-a", name: "Advisor Alpha" }, { id: "advisor-b", name: "Advisor Beta" }];
 const types = [
   "ELN", "ORDINARY SHARES", "MUTUAL FUNDS",
-  "PARTICIPATION CERTIFICATE", "BONDS & DEBENTURES", "ALTERNATIVE FUNDS", "CASH INVESTMENTS", "BANK CASH",
+  "PARTICIPATION CERTIFICATE", "BONDS & DEBENTURES", "ALTERNATIVE FUNDS", "CASH INVESTMENTS", "BANK CASH", "SAVINGS", "INVESTMENT ACCOUNT",
 ];
 const manual = {
   id: "manual-a", name: "Manual bond", companyName: "Manual bond", isManualEntry: true,
@@ -554,6 +554,39 @@ test("create advisors first, then choose an advisor and fixed investment type", 
   });
   await expect(page.getByRole("dialog")).toContainText("Purchase / sale / dividend history");
 });
+
+for (const [category, currency] of [["SAVINGS", "SGD"], ["INVESTMENT ACCOUNT", "USD"]]) {
+  test(`${category} cash balance saves currency, survives reload and keeps other investments unchanged`, async ({ page }) => {
+    const state = await setup(page);
+    const previous = JSON.stringify(state.entries);
+    await page.getByTestId("button-add-lrs-entry").click();
+    await page.getByTestId("lrs-transaction-new-investment").click();
+    await page.getByTestId("lrs-entry-type").click();
+    await page.getByRole("option", { name: category, exact: true }).click();
+    await expect(page.getByText(/Cash balance only/)).toBeVisible();
+    await page.getByTestId("lrs-entry-name").fill(`${category} cash`);
+    await page.getByTestId("lrs-entry-valuation-date").fill("11-09-26");
+    await page.getByTestId("lrs-entry-purchase-value").fill("0");
+    await page.getByTestId("lrs-entry-current-value").fill("1234.56");
+    await page.getByTestId("lrs-entry-currency").click();
+    await page.getByRole("option", { name: currency, exact: true }).click();
+    await page.getByTestId("lrs-entry-advisor").click();
+    await page.getByRole("option", { name: state.advisors[0].name, exact: true }).click();
+    await page.getByTestId("lrs-entry-save").click();
+    await expect.poll(() => state.writes.length).toBe(1);
+    expect(state.writes[0].body).toMatchObject({
+      investmentType: category, currency, currentValue: 1234.56, quantity: null,
+    });
+    await page.reload();
+    await expect(page.getByTestId(`row-lrs-group-lrs-type:${category}`)).toContainText("N/A — Cash balance");
+    expect(JSON.stringify(state.entries.slice(0, 2))).toBe(previous);
+    await page.getByRole("button", { name: `${category} cash actions`, exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit investment details", exact: true }).click();
+    await expect(page.getByTestId("lrs-entry-type")).toHaveText(category);
+    await expect(page.getByTestId("lrs-entry-currency")).toHaveText(currency);
+    await expect(page.getByTestId("lrs-entry-current-value")).toHaveValue("1234.56");
+  });
+}
 
 test("manual edit sends only allowed fields and keeps blank optional numbers null", async ({ page }) => {
   const state = await setup(page);

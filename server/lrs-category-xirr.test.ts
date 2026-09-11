@@ -133,11 +133,13 @@ test("cash-only scopes need no dated FX or ledger and do not change holdings", a
   const rows = [
     holding("cash-a", "CASH INVESTMENTS", { currency: "EUR", priceDate: null, nativeCurrentValue: 43 }),
     holding("cash-b", "BANK CASH", { entityId: "owner-b", priceDate: null, nativeCurrentValue: 72000 }),
+    holding("savings", "SAVINGS", { entityId: "owner-b", currency: "SGD", priceDate: null, nativeCurrentValue: 500 }),
+    holding("investment-account", "INVESTMENT ACCOUNT", { entityId: "owner-b", currency: "USD", priceDate: null, nativeCurrentValue: 200 }),
   ];
   const before = JSON.stringify(rows);
   await fixture(rows, async (get, selected) => {
     const all = await get();
-    for (const category of ["CASH INVESTMENTS", "BANK CASH"]) {
+    for (const category of ["CASH INVESTMENTS", "BANK CASH", "SAVINGS", "INVESTMENT ACCOUNT"]) {
       assert.equal(all.categories[category].notApplicable, true);
       assert.equal(all.categories[category].holdingCount, 1);
       assert.equal(all.categories[category].value, null);

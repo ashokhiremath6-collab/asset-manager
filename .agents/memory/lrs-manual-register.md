@@ -3,6 +3,10 @@ name: LRS manual register
 description: Manual valuation authority, evidence-preserving removals, and independent LRS position identity.
 ---
 
+**Rule:** Savings and Investment Account are cash-balance-only LRS groups, not containers for the existing securities.
+**Why:** The user clarified that these groups hold balances in different currencies; all other investment categories must remain unchanged.
+**How to apply:** Keep currency-specific balances in LRS value, treat their XIRR as not applicable, and never automatically move securities into these groups or duplicate balances in Bank Cash.
+
 LRS removal is a current-view exclusion, not a sale or destruction of statement/trade evidence. Excluded rows must still carry their effective corrected owner, account, and instrument through snapshot selection and DBS supersession before being hidden.
 
 **Why:** hiding the row too early resurrects an older Wealth Register holding; ignoring its ownership correction can resurrect another owner's older snapshot. Corrections may update the exclusion's identity but must never restore its quantity or current value.
