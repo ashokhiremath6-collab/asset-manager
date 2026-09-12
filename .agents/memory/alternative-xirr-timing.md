@@ -19,6 +19,10 @@ An Alternatives ledger starting after a known purchase date is incomplete openin
 
 **How to apply:** Require opening contribution coverage on or before the saved inception date, retain reported returns separately, and have the user correct the live entry classification and record the missing opening investment.
 
+PMS/Alternatives source ledgers remain append-only even for manually entered rows. Edits must create linked corrections, and financial consumers must select the active correction chain.
+
+**Why:** Reconciliation protects the original evidence with database triggers; a visible Edit form and an UPDATE RLS policy do not mean an in-place update is permitted. Never disable those protections to make an editor save.
+
 Missing cash-flow history must not hide independently saved purchase evidence or statement-reported XIRR. Keep reported rates explicitly labelled and separate from calculated rates in the holding list, not only inside details.
 
 **Why:** Tightening XIRR eligibility previously left the Alternatives screen looking as though its saved purchase amounts and returns had been deleted. Valuation evidence and calculation eligibility are independent.

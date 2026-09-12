@@ -1292,8 +1292,29 @@ export class DatabaseStorage implements IStorage {
     return row;
   }
   async updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>, tx?: DbClient): Promise<PmsCashFlow | undefined> {
-    const [updated] = await (tx ?? db).update(pmsCashFlows).set(data).where(eq(pmsCashFlows.id, id)).returning();
-    return updated;
+    if (!tx || !data.actorUserId) throw new Error("Cash-flow corrections require an authenticated tenant transaction");
+    const [existing] = await tx.select().from(pmsCashFlows).where(eq(pmsCashFlows.id, id)).for("update");
+    if (!existing) return undefined;
+    const [successor] = await tx.select({ id: pmsCashFlows.id }).from(pmsCashFlows)
+      .where(eq(pmsCashFlows.supersedesId, id)).limit(1);
+    if (successor || existing.entryKind === "REVERSAL") {
+      throw Object.assign(new Error("This entry has already been corrected or reversed. Refresh the ledger before editing again."), { status: 409 });
+    }
+    const { id: _id, createdAt: _createdAt, ...original } = existing;
+    const [correction] = await tx.insert(pmsCashFlows).values({
+      ...original,
+      ...data,
+      portfolioId: existing.portfolioId,
+      tenantId: existing.tenantId,
+      entityId: existing.entityId,
+      fundGroupKey: existing.fundGroupKey,
+      currency: existing.currency,
+      entryKind: "CORRECTION",
+      supersedesId: id,
+      sourceType: "MANUAL",
+      actorUserId: data.actorUserId,
+    }).returning();
+    return correction;
   }
   async deletePmsCashFlow(id: string, tx?: DbClient): Promise<void> {
     await (tx ?? db).delete(pmsCashFlows).where(eq(pmsCashFlows.id, id));

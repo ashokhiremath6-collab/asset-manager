@@ -36,7 +36,7 @@ function isoDate(raw: string | null | undefined): Date | null {
     : null;
 }
 
-function activeCashFlows(flows: PmsCashFlowForXirr[]): PmsCashFlowForXirr[] {
+export function activeCashFlows<T extends PmsCashFlowForXirr>(flows: T[]): T[] {
   const superseded = new Set(
     flows
       .map((flow) => flow.supersedesId)

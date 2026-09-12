@@ -1,3 +1,4 @@
+import { activeCashFlows } from "./pms-cash-flow-xirr";
 import type { Express, Request, Response, NextFunction } from "express";
 import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToTenant, withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
@@ -10136,7 +10137,7 @@ export async function registerRoutes(
 
       const pmsPortfolios = dbData.ports.filter((p) => p.type === "PMS");
       const pmsCashFlows = (await Promise.all(pmsPortfolios.map(async (p) =>
-        (await storage.getPmsCashFlows(p.id)).map((flow) => ({
+        activeCashFlows(await storage.getPmsCashFlows(p.id)).map((flow) => ({
           portfolioId: p.id,
           date: flow.date,
           amount: flow.amount,
@@ -16279,7 +16280,7 @@ RULES:
       (await Promise.all(groupIds.map((id: string) => storage.getPmsCashFlows(id, tx))))
         .flat()
         .sort((a: any, b: any) => String(b.date).localeCompare(String(a.date))));
-    res.json(data);
+    res.json(activeCashFlows(data));
   });
 
   app.post("/api/portfolios/:id/cash-flows", async (req: Request, res: Response) => {
@@ -16379,6 +16380,7 @@ RULES:
         if (!normalizedPayment.ok) throw new Error(normalizedPayment.message);
         return storage.updatePmsCashFlow(id, {
           ...body,
+          actorUserId: getUserId(req),
           type: nextType,
           amount: normalizedPayment.netAmount,
           grossAmount: normalizedPayment.grossAmount,
@@ -16389,7 +16391,9 @@ RULES:
       if (!updated) return res.status(404).json({ message: "Not found" });
       res.json(updated);
     } catch (err: any) {
-      res.status(400).json({ message: err.message });
+      res.status(err.status === 409 || err.code === "23505" ? 409 : 400).json({
+        message: err.code === "23505" ? "This entry was already corrected. Refresh the ledger before editing again." : err.message,
+      });
     }
   });
 
@@ -16515,7 +16519,7 @@ RULES:
       const { financialYearOf } = await import("./pms-capital-flows");
       const rows = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
         const nested = await Promise.all(alternatives.map(async (portfolio: any) => {
-          const flows = await storage.getPmsCashFlows(portfolio.id, tx);
+          const flows = activeCashFlows(await storage.getPmsCashFlows(portfolio.id, tx));
           return flows
             .filter((flow: any) =>
               (flow.type === "INTEREST" || flow.type === "DIVIDEND")

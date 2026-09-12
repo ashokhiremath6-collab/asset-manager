@@ -278,7 +278,7 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
       queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
       setEditFlow(null);
       if (assetLabel === "Alternatives") queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
-      toast({ title: "Cash flow updated" });
+      toast({ title: "Cash-flow correction recorded", description: "The original entry is retained in the audit history." });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -554,6 +554,9 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
               </Select>
                   <p className="mt-1.5 text-xs text-muted-foreground">
                     {typeConfig(editForm.type).help.replace(/PMS/g, assetLabel)}
+                  </p>
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    Saving records a correction. The original entry remains unchanged in the audit history.
                   </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
