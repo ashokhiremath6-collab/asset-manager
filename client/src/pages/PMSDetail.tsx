@@ -252,6 +252,7 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
       queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
       setShowAdd(false);
       setNewFlow({ date: new Date().toISOString().split("T")[0], amount: "", type: "INVESTMENT", financialYear: "", description: "" });
+      if (assetLabel === "Alternatives") queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
       toast({ title: "Cash flow recorded" });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -262,6 +263,7 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", portfolioId] });
       queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
+      if (assetLabel === "Alternatives") queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
       toast({ title: "Cash flow deleted" });
     },
   });
@@ -275,6 +277,7 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
       queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", portfolioId] });
       queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
       setEditFlow(null);
+      if (assetLabel === "Alternatives") queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
       toast({ title: "Cash flow updated" });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),

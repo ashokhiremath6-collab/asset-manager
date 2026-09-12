@@ -90,6 +90,8 @@ export function calculatePmsXirrComparison(input: {
   terminalDate: string | null;
   reportedXirrPct?: number | null;
   includeCashFlows?: boolean;
+  /** Existing purchase evidence that the opening investment must cover. Never invent an opening flow. */
+  expectedOpeningDate?: string | null;
 }) {
   const terminalDate = isoDate(input.terminalDate);
   const terminalDateMs = terminalDate?.getTime() ?? 0;
@@ -162,7 +164,14 @@ export function calculatePmsXirrComparison(input: {
   const hasCompleteValuation = !!terminalDate
     && Number.isFinite(currentValue)
     && currentValue >= 0;
-  const canCalculate = invalidFlowCount === 0 && hasCompleteValuation;
+  const expectedOpeningDate = isoDate(input.expectedOpeningDate);
+  const missingOpeningInvestment = !!expectedOpeningDate && !activeFlows.some(flow => {
+    const date = isoDate(flow.date);
+    return CONTRIBUTION_TYPES.has(flow.type) && date != null
+      && date.getTime() <= expectedOpeningDate.getTime()
+      && date.getTime() <= terminalDateMs && Number(flow.amount) > 0;
+  });
+  const canCalculate = invalidFlowCount === 0 && hasCompleteValuation && !missingOpeningInvestment;
   const calculatedXirr = canCalculate && preTaxCashFlows.length >= 2
     ? calculateXIRR(preTaxCashFlows)
     : null;
@@ -199,5 +208,6 @@ export function calculatePmsXirrComparison(input: {
     includedFlowCount,
     afterValuationFlowCount,
     invalidFlowCount,
+    missingOpeningInvestment,
   };
 }

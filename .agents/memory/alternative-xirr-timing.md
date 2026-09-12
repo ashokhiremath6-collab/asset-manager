@@ -13,6 +13,12 @@ Alternative investment XIRR treats investments/contributions as outflows and int
 
 Alternatives headline and category XIRRs require all included investments to have usable recorded cash flows, one currency, and a common terminal valuation date. Do not average individual rates or substitute statement-reported returns. Main returns use net receipts; keep reported and pre-tax comparisons separate.
 
+An Alternatives ledger starting after a known purchase date is incomplete opening-history evidence, even if it contains an entry labelled Investment. Do not manufacture the missing opening flow or cap the resulting rate to conceal the problem.
+
+**Why:** A misclassified receipt can become the entire investment basis and mathematically produce an enormous annualised return over a few days. This is a cash-flow coverage problem, not necessarily a numerical solver failure.
+
+**How to apply:** Require opening contribution coverage on or before the saved inception date, retain reported returns separately, and have the user correct the live entry classification and record the missing opening investment.
+
 Missing cash-flow history must not hide independently saved purchase evidence or statement-reported XIRR. Keep reported rates explicitly labelled and separate from calculated rates in the holding list, not only inside details.
 
 **Why:** Tightening XIRR eligibility previously left the Alternatives screen looking as though its saved purchase amounts and returns had been deleted. Valuation evidence and calculation eligibility are independent.

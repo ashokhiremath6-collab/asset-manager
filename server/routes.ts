@@ -4517,6 +4517,7 @@ export async function registerRoutes(
             terminalDate: snapshotDateToIso(latest.asOfDate),
             reportedXirrPct: statedIrr,
             includeCashFlows: true,
+            expectedOpeningDate: snapshotDateToIso(purchase.purchaseDate),
           });
           irr = comparison.calculatedPostTaxXirr != null
             ? comparison.calculatedPostTaxXirr * 100
@@ -4528,7 +4529,9 @@ export async function registerRoutes(
             reportedAsOfDate: statedIrr != null ? latest.asOfDate || null : null,
             calculationStatus: comparison.calculatedPostTaxXirr == null ? "incomplete" : "ok",
             unavailableReason: comparison.calculatedPostTaxXirr == null
-              ? comparison.invalidFlowCount > 0
+              ? comparison.missingOpeningInvestment
+                ? "The cash-flow ledger is missing the opening investment on or before the saved purchase date. Review entry types and record the original investment; a later payment cannot replace it."
+                : comparison.invalidFlowCount > 0
                 ? "At least one ledger entry has an invalid date, amount, or cash-flow type. Correct every invalid entry before calculating XIRR."
                 : "Add the opening investment and every later contribution, withdrawal, distribution, income payment, and repayment. The latest statement value is added automatically as the terminal cash flow."
               : null,
@@ -16465,6 +16468,9 @@ RULES:
         currentValue,
         terminalDate: latestSnapshot?.asOfDate || null,
         reportedXirrPct,
+        expectedOpeningDate: portfolio.type === "ALTERNATIVES"
+          ? snapshotDateToIso(alternativePurchaseSummary(latestHoldings, portfolio.purchaseDate, currentValue).purchaseDate)
+          : null,
       });
 
       res.json({
@@ -16472,7 +16478,9 @@ RULES:
         rateUnit: "fraction",
         calculationStatus: comparison.calculatedXirr == null ? "incomplete" : "ok",
         unavailableReason: comparison.calculatedXirr == null
-          ? comparison.invalidFlowCount > 0
+          ? comparison.missingOpeningInvestment
+            ? "The cash-flow ledger is missing the opening investment on or before the saved purchase date. Review entry types and record the original investment; a later payment cannot replace it."
+            : comparison.invalidFlowCount > 0
             ? "At least one ledger entry has an invalid date, amount, or cash-flow type. Correct every invalid entry before calculating XIRR."
             : "Add the opening investment and every later contribution, withdrawal, distribution, income payment, and repayment. A latest complete statement valuation is also required."
           : null,

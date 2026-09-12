@@ -1,6 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateXIRR } from "@shared/xirr";
+
+test("a later misclassified receipt cannot replace the saved opening investment", () => {
+  const result = calculatePmsXirrComparison({
+    flows: [{ date: "2026-08-01", amount: 156007.5, type: "INVESTMENT" }],
+    currentValue: 6473544, terminalDate: "2026-08-04",
+    expectedOpeningDate: "2026-05-25", includeCashFlows: true,
+    reportedXirrPct: 25.33,
+  });
+  assert.equal(result.missingOpeningInvestment, true);
+  assert.equal(result.calculatedXirr, null);
+  assert.equal(result.calculatedPostTaxXirr, null);
+  assert.deepEqual(result.xirrCashFlows, []);
+  assert.ok(Math.abs(result.reportedXirr! - 0.2533) < 1e-12);
+});
+
+test("correcting a distribution still requires the opening investment; full history calculates", () => {
+  const distribution = { date: "2026-08-01", amount: 156007.5, type: "DISTRIBUTION" };
+  const base = { currentValue: 6473544, terminalDate: "2026-08-04", expectedOpeningDate: "2026-05-25" };
+  assert.equal(calculatePmsXirrComparison({ ...base, flows: [distribution] }).missingOpeningInvestment, true);
+  const result = calculatePmsXirrComparison({
+    ...base, flows: [{ date: "2026-05-25", amount: 6195338, type: "INVESTMENT" }, distribution],
+  });
+  assert.equal(result.missingOpeningInvestment, false);
+  assert.ok(result.calculatedPostTaxXirr != null && result.calculatedPostTaxXirr > 0 && result.calculatedPostTaxXirr < 1);
+  assert.equal(result.totalInvested, 6195338);
+  assert.equal(result.totalReturned, 156007.5);
+});
 import {
   calculatePmsXirrComparison,
   buildPmsFundGroupKey,
