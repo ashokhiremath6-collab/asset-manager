@@ -21,3 +21,7 @@ MF holding values are statement snapshots by default; portfolio views overlay th
 **Availability rule:** portfolio routes may await the local persisted-cache read but never contact AMFI. The scheduled end-of-day job is the only automatic provider caller.
 **Why:** a cold cache or AMFI outage must not delay initial portfolio, dashboard, or family-summary rendering.
 **How to apply:** retain the persisted map as stale fallback, refresh it under the once-daily cross-process job, and report statement values explicitly when no safe NAV match exists.
+
+**Return-display rule:** Repricing must also refresh dependent gain percentages from the effective cost and value. Preserve the statement evidence rather than repairing imported percentages in place.
+**Why:** Imported percentages may be both stale and differently scaled; combining one with a current rupee gain can show opposite signs. Holding-period gain is also distinct from annualised XIRR.
+**How to apply:** Use the same valuation basis for gain amount and percentage; zero or missing cost cannot support a percentage. Never reinterpret a stored percentage as a substitute for missing cost.

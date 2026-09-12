@@ -20,6 +20,9 @@ let userId = "";
 let entityId = "";
 let portfolioId = "";
 let snapshotId = "";
+let foreignHoldingId = "";
+let mfPortfolioId = "";
+let mfSnapshotId = "";
 let incompletePortfolioId = "";
 let incompleteSnapshotId = "";
 let incompleteHoldingId = "";
@@ -128,6 +131,10 @@ after(async () => {
     await new Promise<void>((resolve, reject) =>
       server!.close(error => error ? reject(error) : resolve()));
   }
+  if (mfSnapshotId) await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, mfSnapshotId));
+  if (mfSnapshotId) await db.delete(snapshots).where(eq(snapshots.id, mfSnapshotId));
+  if (mfPortfolioId) await db.delete(portfolios).where(eq(portfolios.id, mfPortfolioId));
+  if (foreignHoldingId) await db.delete(equityHoldings).where(eq(equityHoldings.id, foreignHoldingId));
   if (snapshotId) await db.delete(snapshots).where(eq(snapshots.id, snapshotId));
   if (incompleteHoldingId) await db.delete(equityHoldings).where(eq(equityHoldings.id, incompleteHoldingId));
   if (incompleteSnapshotId) await db.delete(snapshots).where(eq(snapshots.id, incompleteSnapshotId));
@@ -162,6 +169,12 @@ test("foreign summary converts a snapshot-only USD portfolio with persisted dail
 });
 
 test("dashboard and family handlers expose incomplete valuation with known INR subtotal", async () => {
+  // The canonical LRS register needs a real position, unlike the separate
+  // snapshot-only foreign-summary case above.
+  [foreignHoldingId] = (await db.insert(equityHoldings).values({
+    snapshotId, entityId, companyName: `${TAG}-usd-position`, currency: "USD",
+    quantity: 1, currentValue: 10, purchaseValue: 8,
+  }).returning({ id: equityHoldings.id })).map(row => row.id);
   const dashboardResponse = await fetch(`${baseUrl}/api/dashboard`);
   assert.equal(dashboardResponse.status, 200);
   const dashboard = await dashboardResponse.json() as any;
@@ -176,4 +189,35 @@ test("dashboard and family handlers expose incomplete valuation with known INR s
   assert.equal(family.knownValueInr, 850);
   assert.ok(Array.isArray(family.valuationWarnings) && family.valuationWarnings.length > 0);
   assert.equal(family.groups.find((group: any) => group.id === familyGroupId)?.totalCurrent, 850);
+});
+
+test("MF gain percentages use effective cost and valuation, preserving imported records", async () => {
+  [mfPortfolioId] = (await db.insert(portfolios).values({
+    name: `${TAG}-mutual-funds`, type: "MUTUAL_FUND", currency: "INR", tenantId, userId, entityId,
+  }).returning({ id: portfolios.id })).map(row => row.id);
+  [mfSnapshotId] = (await db.insert(snapshots).values({
+    portfolioId: mfPortfolioId, asOfDate: "2026-09-10", totalValue: 15328079.54,
+  }).returning({ id: snapshots.id })).map(row => row.id);
+  const rows = await db.insert(equityHoldings).values([
+    { snapshotId: mfSnapshotId, companyName: `${TAG}-loss`, entityId, currency: "INR", quantity: 24179.12,
+      purchaseValue: 15802491, currentValue: 15327869.54, gainPct: 37, purchaseDate: "27-02-2026" },
+    { snapshotId: mfSnapshotId, companyName: `${TAG}-profit`, entityId, currency: "INR", quantity: 1,
+      purchaseValue: 100, currentValue: 110, gainPct: -15 },
+    { snapshotId: mfSnapshotId, companyName: `${TAG}-zero-cost`, entityId, currency: "INR", quantity: 1,
+      purchaseValue: 0, currentValue: 50, gainPct: 37 },
+    { snapshotId: mfSnapshotId, companyName: `${TAG}-missing-cost`, entityId, currency: "INR", quantity: 1,
+      purchaseValue: null, currentValue: 50, gainPct: 37 },
+  ]).returning();
+  const response = await fetch(`${baseUrl}/api/portfolios/mf-consolidated`);
+  assert.equal(response.status, 200);
+  const body = await response.json() as any;
+  const byId = new Map(body.holdings.map((h: any) => [h.id, h])) as Map<string, any>;
+  assert.ok(Math.abs(byId.get(rows[0].id).gainPct - (-3.00346)) < 0.0001);
+  assert.ok(Math.abs(byId.get(rows[0].id).gainValue - (-474621.46)) < 1);
+  assert.equal(byId.get(rows[1].id).gainPct, 10);
+  assert.equal(byId.get(rows[2].id).gainPct, null);
+  assert.equal(byId.get(rows[3].id).gainPct, null);
+  const [stored] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, rows[0].id));
+  assert.equal(stored.gainPct, 37, "read-time calculation must preserve the source statement");
+  assert.equal(stored.purchaseDate, "27-02-2026");
 });

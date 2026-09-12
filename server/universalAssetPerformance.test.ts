@@ -59,7 +59,7 @@ test("PMS, alternatives, funds, foreign holdings, property, and insurance expose
   assert.match(sources, /complete dated investment ledger/);
 });
 
-test("Alternatives never uses purchase value as a fallback XIRR cash flow", () => {
+test("Alternatives permits only the disclosed single-holding purchase basis without creating ledger entries", () => {
   const routeStart = routesSource.indexOf('app.get("/api/portfolios/alternatives-list"');
   const routeEnd = routesSource.indexOf('app.get("/api/portfolios/pms-summary"', routeStart);
   const route = routesSource.slice(routeStart, routeEnd > routeStart ? routeEnd : routeStart + 12000);
@@ -68,7 +68,13 @@ test("Alternatives never uses purchase value as a fallback XIRR cash flow", () =
   assert.match(route, /calculatePmsXirrComparison/);
   assert.match(route, /comparison\.invalidFlowCount/);
   assert.doesNotMatch(route, /fallbackInvestment/);
-  assert.doesNotMatch(route, /purchaseValue/);
+  assert.match(route, /openingPurchase: holdings\.length === 1 \?/);
+  assert.match(route, /expectedOpeningDate: snapshotDateToIso\(purchase\.purchaseDate\)/);
+  assert.doesNotMatch(route, /storage\.createPmsCashFlow/);
+  const calculator = readFileSync("server/pms-cash-flow-xirr.ts", "utf8");
+  assert.match(calculator, /hasAmbiguousHistory/);
+  assert.match(calculator, /calculationBasis:/);
+  assert.match(calculator, /no unrecorded intervening flows/);
 });
 
 test("purchase/current-value estimates are not presented or aggregated as XIRR", () => {

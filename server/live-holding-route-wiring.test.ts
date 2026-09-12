@@ -13,7 +13,7 @@ const section = (start: string, end: string) => {
 test("portfolio-facing live routes share persisted FX valuation and never call dated provider", () => {
   const routes = [
     section('app.get("/api/portfolios/foreign-summary"', 'const lrsEntryBodySchema'),
-    section('app.get("/api/portfolios/lrs-holdings"', 'app.post("/api/lrs/entries"'),
+    section('const loadAuthoritativeLrsHoldings =', 'app.get("/api/portfolios/lrs-holdings"'),
     section('app.get("/api/snapshots/:id/holdings"', 'app.delete("/api/snapshots/:id"'),
     section('app.get("/api/dashboard"', '// ─── Performance Scorecard'),
     section('app.get("/api/family-groups/summary"', 'app.patch("/api/family-groups/:id"'),
@@ -23,6 +23,8 @@ test("portfolio-facing live routes share persisted FX valuation and never call d
     assert.match(route, /getPersistedClosingFxRate/);
     assert.doesNotMatch(route, /getDatedFxRate\(currency,\s*currentIstIsoDate/);
   }
+  const lrsRoute = section('app.get("/api/portfolios/lrs-holdings"', 'app.get("/api/lrs/headline"');
+  assert.match(lrsRoute, /loadAuthoritativeLrsHoldings\(tenantId, getUserId\(req\)\)/);
 });
 
 test("current closing-rate lookup contains no fixed or one-to-one foreign fallback", () => {

@@ -59,7 +59,7 @@ test("Private Equity exposes full edit actions and committed-capital fallback", 
   const page = readFileSync("client/src/pages/PrivateEquity.tsx", "utf8");
   assert.match(page, /fund\.calledCapital \?\? fund\.committedCapital/);
   assert.match(page, /label: "Edit investment", onClick: \(\) => openEdit\(fund\)/);
-  assert.match(page, /data-testid=\{`button-edit-pe-\$\{fund\.id\}`\}/);
+  assert.match(page, /<ActionsMenu[\s\S]*?onSelect: \(\) => openEdit\(fund\)[\s\S]*?testId: `button-edit-pe-\$\{fund\.id\}`/);
   assert.match(page, /editMethod="PATCH"/);
 });
 

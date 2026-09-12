@@ -4748,6 +4748,10 @@ export async function registerRoutes(
             portfolioName: p.name,
             portfolioId: p.id,
             gainValue: (currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null),
+            gainPct: currentValue != null && Number.isFinite(currentValue)
+              && h.purchaseValue != null && Number.isFinite(h.purchaseValue) && h.purchaseValue > 0
+              ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
+              : null,
             asOfDate: liveNav ? liveNav.date : (latest.asOfDate || null),
             livePriced: !!liveNav,
             liveNavDateMs: liveNav ? parseAmfiDate(liveNav.date) : null,

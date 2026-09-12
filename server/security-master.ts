@@ -207,7 +207,10 @@ export async function syncSecurityMaster(client: DbClient = db): Promise<Securit
       if (!security.market && (candidate.market || inferred.market)) updates.market = candidate.market || inferred.market;
       if (!security.currency && (candidate.currency || inferred.currency)) updates.currency = candidate.currency || inferred.currency;
       if (status === "listed" && security.status !== "listed") updates.status = "listed";
-      if (verifiedExactIsin && security.source !== candidate.source) {
+      // Attaching a verified ISIN and its provenance is one operation. Waiting
+      // for the next bootstrap to recognize that ISIN makes the sync non-idempotent.
+      if ((verifiedExactIsin || (candidate.source === "verified_reference" && !!updates.normalizedIsin))
+        && security.source !== candidate.source) {
         updates.source = candidate.source;
         updates.provenance = candidate.provenance || null;
       }

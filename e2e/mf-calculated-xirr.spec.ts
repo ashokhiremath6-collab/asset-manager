@@ -20,6 +20,7 @@ test("MF table displays calculated return and keeps reported return separate in 
       purchaseDate: "30-Sept-2024", purchaseValue: 21798836, quantity: 214878,
       currentValue: 21186970.8, marketPrice: 98.6, asOfDate: "10-Sep-2026",
       livePriced: true, irr: -1.45, reportedXirr: 8.2, performance,
+      gainValue: -611865.2, gainPct: -2.806871,
     }], totalValue: 21186970.8, entityBreakdown: {}, portfolioCount: 1,
   } }));
   await page.route("**/api/holdings/nippon-test/performance", route => route.fulfill({ json: performance }));
@@ -27,6 +28,7 @@ test("MF table displays calculated return and keeps reported return separate in 
   await page.getByTestId("fixture-asset").selectOption("funds");
   const row = page.locator("tr").filter({ hasText: "Nippon India Large Cap Fund-Direct Growth" });
   await expect(row).toContainText("-1.45%");
+  await expect(row).toContainText("-2.81%");
   await expect(row).toContainText("30-09-24");
   await expect(row).not.toContainText("8.20%");
   await row.getByText("Nippon India Large Cap Fund-Direct Growth", { exact: true }).click();
