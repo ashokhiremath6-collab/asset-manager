@@ -31,6 +31,11 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
     reportedSource: "Imported statement", calculatedXirr: null, calculatedPostTaxXirr: null,
     calculationStatus: "incomplete", includedFlowCount: 0, afterValuationFlowCount: 0,
     asOfDate: terminalDate, calculationBasis: "",
+    benchmark: {
+      name: /^nippon india large cap fund\b/i.test(holding.companyName || "") ? "BSE 100 TRI" : "Official fund benchmark",
+      xirr: null, asOfDate: terminalDate, matchedCashFlows: false,
+      unavailableReason: "Official total-return index history is not connected. No price-index or index-fund proxy is used.",
+    },
     unavailableReason: "A valid purchase date, purchase value and dated valuation are required.",
   };
   if (!terminalDate || options.currentValue == null || !Number.isFinite(options.currentValue)

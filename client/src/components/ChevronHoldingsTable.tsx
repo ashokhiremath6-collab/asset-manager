@@ -6,6 +6,7 @@ import { saveHoldingDate } from "@/lib/save-holding-date";
 import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, purchaseDateToIso, todayIsoInIst } from "@/lib/purchaseDate";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
+import { benchmarkXirrColour, comparableBenchmarkXirr } from "@shared/asset-performance";
 import { HoldingTransactionHistory } from "@/components/HoldingTransactionHistory";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -512,7 +513,7 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, groupXirr }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
@@ -556,6 +557,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   showSerialNumbers?: boolean;
   /** Show separate INR display columns beside native monetary columns. */
   showInrColumns?: boolean;
+  showBenchmark?: boolean;
   /** Authoritative cash-flow aggregates keyed by groupId; avoids averaging holding XIRRs. */
   groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; label?: string; description?: string }>;
 }) {
@@ -838,7 +840,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         <thead className="bg-card">
           <tr className="border-b border-border/60">
             {([
-              [showSerialNumbers ? "S.No. / Holding" : "", null], [testIdPrefix === "lrs" ? "XIRR (INR) %" : "XIRR %", null], [purchaseDateLabel, null],
+              [showSerialNumbers ? "S.No. / Holding" : "", null], [testIdPrefix === "lrs" ? "XIRR (INR) %" : "XIRR %", null],
+              ...(showBenchmark ? [["Benchmark XIRR %", null]] : []),
+              [purchaseDateLabel, null],
               ["Quantity / Units", "quantity"],
               [showInrColumns ? "Average Cost (Native)" : "Average Cost", "avgCost"],
               ...(showInrColumns && !hide.has("avgCost") ? [["Average Cost (INR)", null]] : []),
@@ -889,7 +893,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   >
                     {g.irr != null ? `${g.irr.toFixed(2)}%` : g.irrLabel || "—"}
                   </td>
-                  {Array.from({ length: 1 + midColsVisible + inrMidColsVisible }, (_, i) => <td key={i} />)}
+                  {Array.from({ length: 1 + midColsVisible + inrMidColsVisible + Number(showBenchmark) }, (_, i) => <td key={i} />)}
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
                     {g.investedRaw > 0 ? renderTotals(g.invested) : "—"}
                   </td>
@@ -937,9 +941,14 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     </td>
                     <td className="px-1.5 py-1.5 text-right">
                       {h.irr != null ? (
-                        <span className={`font-mono text-xs tabular-nums ${posNeg(h.irr)}`}>{h.irr.toFixed(2)}%</span>
+                        <span data-testid={`text-${testIdPrefix}-xirr-${h.id}`} className={`font-mono text-xs tabular-nums ${showBenchmark ? benchmarkXirrColour(h.irr, comparableBenchmarkXirr(h.performance)) : posNeg(h.irr)}`}>{h.irr.toFixed(2)}%</span>
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
+                    {showBenchmark && <td className="px-1.5 py-1.5 text-right text-xs" data-testid={`text-${testIdPrefix}-benchmark-${h.id}`}
+                      title={comparableBenchmarkXirr(h.performance) == null ? h.performance?.benchmark?.unavailableReason || "Official TRI history for matching dates and cash flows is not connected. No proxy benchmark is used." : "Official TRI, using the same investment cash flows and valuation date."}>
+                      <div className="font-mono tabular-nums">{comparableBenchmarkXirr(h.performance)?.toFixed(2) != null ? `${comparableBenchmarkXirr(h.performance)!.toFixed(2)}%` : "Unavailable"}</div>
+                      {h.performance?.benchmark?.name && <div className="text-[10px] text-muted-foreground">{h.performance.benchmark.name}</div>}
+                    </td>}
                     <td
                       className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground whitespace-nowrap"
                       onClick={editablePurchaseDate ? (e) => e.stopPropagation() : undefined}
@@ -1129,7 +1138,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         <tfoot>
           <tr className="border-t-2 border-border/60 bg-muted/40">
             <td className="px-1.5 py-2 font-bold text-xs uppercase tracking-wider">Total</td>
-            {Array.from({ length: 2 + midColsVisible + inrMidColsVisible }, (_, i) => <td key={i} />)}
+            {Array.from({ length: 2 + midColsVisible + inrMidColsVisible + Number(showBenchmark) }, (_, i) => <td key={i} />)}
             <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private>
               {sumAllOf(grand.invested) > 0 ? renderTotals(grand.invested) : "—"}
             </td>

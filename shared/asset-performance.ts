@@ -11,8 +11,31 @@ export type AssetPerformanceComparison = {
   unavailableReason?: string | null;
   reportedSource?: string | null;
   calculationBasis?: string | null;
+  /** Percentage points, calculated from official TRI using identical investor cash flows. */
+  benchmark?: {
+    name: string;
+    xirr: number | null;
+    asOfDate: string | null;
+    matchedCashFlows: boolean;
+    unavailableReason?: string | null;
+  };
   rateUnit?: "fraction" | "percentage-points";
 };
+
+export function comparableBenchmarkXirr(performance?: AssetPerformanceComparison): number | null {
+  const benchmark = performance?.benchmark;
+  if (!benchmark?.matchedCashFlows || !benchmark.asOfDate ||
+    benchmark.asOfDate !== performance?.asOfDate ||
+    benchmark.xirr == null || !Number.isFinite(benchmark.xirr)) return null;
+  return benchmark.xirr;
+}
+
+export function benchmarkXirrColour(fund: number | null | undefined, benchmark: number | null): string {
+  if (fund == null || !Number.isFinite(fund) || benchmark == null) return "text-foreground";
+  if (fund < benchmark) return "text-red-600";
+  if (fund > benchmark) return "text-emerald-600";
+  return "text-foreground";
+}
 
 export function performanceRateToPercentagePoints(
   value: number | null | undefined,

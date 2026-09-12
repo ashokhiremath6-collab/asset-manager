@@ -73,3 +73,4 @@
 - [LRS manual register](lrs-manual-register.md) — removals retain corrected identity claims; manual positions remain independent and their dated values authoritative.
 - [Equity ETF classification](equity-etf-classification.md) — equity ETFs are separate from direct stocks; preserve one source record and distinguish display classification from pricing identity.
 - [Purchase date persistence](purchase-date-persistence.md) — separate source dates, correction dates and display gaps; verify stored saves and never infer deletion from a blank cell.
+- [Official benchmark data](benchmark-data-integrity.md) — use genuine TRI with matched cash flows; legacy endpoint docs and index-fund proxies are not verified history.
