@@ -5,6 +5,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
+import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -200,6 +201,15 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
         </AssetEntryMenu>
       </div>
 
+      {isIifl && <ManualCashFlowEntryPanel
+        title="IIFL distributions and cash flows"
+        actionLabel="Record distribution / cash flow"
+        targets={holdings.map(h => ({
+          assetClass: "IIFL" as const, id: h.id,
+          name: `${h.name}${h.entityName ? ` — ${h.entityName}` : ""}`, currency: "INR",
+        }))}
+      />}
+
       {config.bucket === "STF" && (
         <EquityLineTradeDialog
           apiBase={config.apiBase}
@@ -312,6 +322,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               rows={holdings.map((h): ChevronRow => ({
                 id: h.id,
                 name: h.name,
+                manualCashFlowTarget: isIifl ? { assetClass: "IIFL", id: h.id, name: h.name, currency: "INR" } : undefined,
                 subLabel: config.sectionLabel ? (h.entityName || null) : null,
                 groupId: config.sectionLabel || h.entityName || "Unassigned",
                 groupLabel: config.sectionLabel || h.entityName || "Unassigned",

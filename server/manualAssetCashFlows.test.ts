@@ -8,6 +8,15 @@ const schemaSource = readFileSync("shared/schema.ts", "utf8");
 const rlsSource = readFileSync("scripts/applyRlsPolicies.ts", "utf8");
 const routesSource = readFileSync("server/routes.ts", "utf8");
 
+test("IIFL cash-flow access requires the IIFL bucket within the authenticated tenant", () => {
+  assert.match(routesSource, /case "IIFL": table = equityLineHoldings/);
+  assert.match(routesSource, /eq\(table\.tenantId, tenantId\)/);
+  assert.match(routesSource, /assetClass === "IIFL" && row\.bucket !== "IIFL"\) return null/);
+  assert.match(routesSource, /assetClass === "PRIVATE_EQUITY" \|\| assetClass === "IIFL"/);
+  assert.match(routesSource, /deleteIiflWithoutManualHistory/);
+  assert.match(schemaSource, /manual_asset_flows_class_check[^\n]*'IIFL'/);
+});
+
 test("manual asset cash flows are tenant-scoped, constrained, and append-only under forced RLS", () => {
   const tableStart = schemaSource.indexOf('pgTable("manual_asset_cash_flows"');
   const tableEnd = schemaSource.indexOf('pgTable("asset_valuation_observations"', tableStart);

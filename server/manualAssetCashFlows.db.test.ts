@@ -33,6 +33,25 @@ const flowValues = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+test("IIFL distributions persist in the shared ledger and stay tenant isolated", async () => {
+  const assetId = `${TAG}-iifl`;
+  await withTenantDbContext(userA, tenantA, async tx => {
+    await tx.insert(manualAssetCashFlows).values(flowValues({
+      assetClass: "IIFL", assetId, type: "DISTRIBUTION", amount: "5000.00",
+    }));
+    const rows = await tx.select().from(manualAssetCashFlows).where(and(
+      eq(manualAssetCashFlows.assetClass, "IIFL"), eq(manualAssetCashFlows.assetId, assetId)));
+    assert.equal(rows.length, 1);
+    assert.equal(Number(rows[0].amount), 5000);
+    assert.equal(rows[0].type, "DISTRIBUTION");
+  });
+  await withTenantDbContext(userB, tenantB, async tx => {
+    const rows = await asManualLedgerRuntime(tx, () => tx.select().from(manualAssetCashFlows)
+      .where(eq(manualAssetCashFlows.assetId, assetId)));
+    assert.equal(rows.length, 0);
+  });
+});
+
 async function asManualLedgerRuntime<T>(tx: any, callback: () => Promise<T>): Promise<T> {
   await tx.execute(sql.raw(`SET LOCAL ROLE ${TEST_ROLE}`));
   return callback();

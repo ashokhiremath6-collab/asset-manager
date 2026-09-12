@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 export type ManualAssetClass =
+  | "IIFL"
   | "DEBT_FUND"
   | "FIXED_INCOME"
   | "REAL_ESTATE"

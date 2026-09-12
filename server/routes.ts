@@ -21,6 +21,7 @@ import {
   pmsCashFlows,
   snapshots,
   equityHoldings,
+  equityLineHoldings,
   tradeTransactions,
   dbsStatementDocuments,
   manualAssetCashFlows,
@@ -1068,6 +1069,28 @@ async function unlockReqPdfs(req: Request, res: Response, tenantId: string): Pro
 }
 
 function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMOTER" | "IIFL" | "CASH" | "STF") {
+  async function deleteIiflWithoutManualHistory(req: Request, tenantId: string, id?: string) {
+    return withTenantDbContext((req.user as any).id, tenantId, async tx => {
+      const rows = await tx.select({ id: equityLineHoldings.id }).from(equityLineHoldings)
+        .where(and(eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, "IIFL"),
+          ...(id ? [eq(equityLineHoldings.id, id)] : [])));
+      const ids = rows.map(row => row.id).sort();
+      if (!ids.length) return 0;
+      for (const assetId of ids) await acquireManualAssetWriteLock(tx, tenantId, "IIFL", assetId);
+      const [flows, valuations] = await Promise.all([
+        tx.select({ id: manualAssetCashFlows.id }).from(manualAssetCashFlows).where(and(
+          eq(manualAssetCashFlows.tenantId, tenantId), eq(manualAssetCashFlows.assetClass, "IIFL"),
+          inArray(manualAssetCashFlows.assetId, ids))).limit(1),
+        tx.select({ id: assetValuationObservations.id }).from(assetValuationObservations).where(and(
+          eq(assetValuationObservations.tenantId, tenantId), eq(assetValuationObservations.assetClass, "IIFL"),
+          eq(assetValuationObservations.sourceType, "MANUAL"), inArray(assetValuationObservations.assetId, ids))).limit(1),
+      ]);
+      if (flows.length || valuations.length) return null;
+      await tx.delete(equityLineHoldings).where(and(
+        eq(equityLineHoldings.tenantId, tenantId), inArray(equityLineHoldings.id, ids)));
+      return ids.length;
+    });
+  }
   app.get(`${prefix}`, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
@@ -1515,6 +1538,11 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     const existing = await storage.getEquityLineHolding(id);
     if (!existing || existing.bucket !== bucket) return res.status(404).json({ message: "Not found" });
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    if (bucket === "IIFL") {
+      const deleted = await deleteIiflWithoutManualHistory(req, tenantId, id);
+      if (deleted == null) return res.status(409).json({ message: "This holding has cash-flow history. Keep it to preserve the audit trail; correct or reverse ledger entries instead." });
+      return res.json({ success: true });
+    }
     await storage.deleteEquityLineHolding(id);
     res.json({ success: true });
   });
@@ -1523,6 +1551,11 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      if (bucket === "IIFL") {
+        const deleted = await deleteIiflWithoutManualHistory(req, tenantId);
+        if (deleted == null) return res.status(409).json({ message: "Some IIFL holdings have cash-flow history. No holdings were deleted." });
+        return res.json({ success: true, deleted });
+      }
       const deleted = await storage.deleteAllEquityLineHoldings(bucket, tenantId);
       res.json({ success: true, deleted });
     } catch (err: any) {
@@ -2431,6 +2464,7 @@ export async function registerRoutes(
   });
 
   const MANUAL_LEDGER_ASSET_CLASSES = new Set([
+    "IIFL",
     "DEBT_FUND",
     "FIXED_INCOME",
     "REAL_ESTATE",
@@ -2459,6 +2493,7 @@ export async function registerRoutes(
     let table: any;
     let nameKey: string;
     switch (assetClass) {
+      case "IIFL": table = equityLineHoldings; nameKey = "name"; break;
       case "DEBT_FUND": table = debtFunds; nameKey = "fundName"; break;
       case "FIXED_INCOME": table = fixedIncomeHoldings; nameKey = "instrumentName"; break;
       case "REAL_ESTATE": table = realEstateProperties; nameKey = "propertyName"; break;
@@ -2471,6 +2506,7 @@ export async function registerRoutes(
       .where(and(eq(table.id, assetId), eq(table.tenantId, tenantId)))
       .limit(1);
     if (!row) return null;
+    if (assetClass === "IIFL" && row.bucket !== "IIFL") return null;
     if (assetClass === "INSURANCE_INVESTMENT" && String(row.purpose || "").trim().toUpperCase() !== "INVESTMENT") {
       return null;
     }
@@ -2481,11 +2517,19 @@ export async function registerRoutes(
     if (!/^[A-Z]{3}$/.test(currency)) {
       throw new Error("The asset has no valid authoritative currency");
     }
-    const reported = assetClass === "PRIVATE_EQUITY" || assetClass === "PRIVATE_INVESTMENT"
+    const reported = assetClass === "IIFL"
+      ? (row.irrPct == null ? NaN : Number(row.irrPct))
+      : assetClass === "PRIVATE_EQUITY" || assetClass === "PRIVATE_INVESTMENT"
       ? Number(row.irr)
       : NaN;
+    let entityId = row.entityId || null;
+    if (assetClass === "IIFL" && row.entityName) {
+      const owners = await tx.select({ id: entities.id }).from(entities)
+        .where(and(eq(entities.tenantId, tenantId), eq(entities.name, row.entityName))).limit(2);
+      if (owners.length === 1) entityId = owners[0].id;
+    }
     return {
-      entityId: row.entityId || null,
+      entityId,
       name: String(row[nameKey] || "").trim(),
       currency,
       reportedXirrPct: Number.isFinite(reported) ? reported : null,
@@ -2629,7 +2673,7 @@ export async function registerRoutes(
     try {
       const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
         const assetId = param(req, "id");
-        if (assetClass === "PRIVATE_EQUITY") {
+        if (assetClass === "PRIVATE_EQUITY" || assetClass === "IIFL") {
           await acquireManualAssetWriteLock(tx, tenantId, assetClass, assetId);
         }
         const asset = await resolveManualLedgerAsset(tx, tenantId, assetClass, assetId);

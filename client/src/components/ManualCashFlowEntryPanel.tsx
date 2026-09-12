@@ -27,7 +27,7 @@ const emptyDraft = (): Draft => ({ type: "INVESTMENT", date: "", amount: "", wit
 const typeLabel = (value?: string | null, kind?: string) => kind === "VALUATION" ? "Terminal valuation" : TYPES.find((item) => item.value === value)?.label || String(value || "Cash flow").replace(/_/g, " ");
 const symbol = (currency?: string | null) => ({ INR: "₹", USD: "$", GBP: "£", EUR: "€", SGD: "S$" }[(currency || "INR").toUpperCase()] || `${currency} `);
 
-export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry" }: { targets: ManualCashFlowTarget[]; title?: string }) {
+export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry", actionLabel = "Record cash flow / valuation" }: { targets: ManualCashFlowTarget[]; title?: string; actionLabel?: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [isOpen, setIsOpen] = useState(false);
@@ -76,7 +76,7 @@ export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry" }:
       data-testid="button-open-manual-cash-flow-entry"
     >
       <Plus className="mr-1.5 size-4" />
-      Record cash flow / valuation
+      {actionLabel}
     </Button>
   </div></AssetEntryAction>;
   return <Card className="border-primary/20 bg-card" data-testid="manual-cash-flow-entry-panel"><CardContent className="space-y-3 p-4 sm:p-5">
