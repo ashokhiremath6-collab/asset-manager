@@ -17,6 +17,7 @@ import {
 } from "@shared/schema";
 import { resolveActiveTenantId, checkTenantRole, withTenantDbContext } from "./tenantContext";
 import { purchaseDateValidationError } from "./purchase-date-validation";
+import { currentIdentityHoldingsQuery } from "./holding-identity-query";
 import {
   calculatePrivateInvestmentMetrics,
   isManualPrivateInvestmentSource,
@@ -310,22 +311,8 @@ async function assertEquityHoldingIdentityAvailable(
   const debtMatches = await tx.select({ id: debtFunds.id, isin: debtFunds.sourceIsin, folio: debtFunds.sourceFolio })
     .from(debtFunds)
     .where(eq(debtFunds.tenantId, tenantId));
-  const mfPortfolios = await tx.select({ id: portfolios.id })
-    .from(portfolios)
-    .where(and(
-      eq(portfolios.tenantId, tenantId),
-      inArray(portfolios.type, ["MUTUAL_FUND", "EQUITY_MF", "ALTERNATIVES"]),
-    ));
-  const currentRows: Array<Record<string, any>> = [];
-  for (const portfolio of mfPortfolios) {
-    const [latestSnapshot] = await tx.select({ id: snapshots.id })
-      .from(snapshots)
-      .where(eq(snapshots.portfolioId, portfolio.id))
-      .orderBy(desc(snapshots.createdAt), desc(snapshots.id))
-      .limit(1);
-    if (!latestSnapshot) continue;
-    currentRows.push(...await tx.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, latestSnapshot.id)));
-  }
+  const currentRows = (await currentIdentityHoldingsQuery(tx, tenantId))
+    .map((row: { holding: Record<string, any> }) => row.holding);
   const effectiveRows = await overlayHoldingRows(tx, tenantId, "equity_holding", currentRows);
   const shortTermRows = await tx.select().from(equityLineHoldings).where(and(
     eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, "STF"),
@@ -492,6 +479,9 @@ export function registerHoldingCorrectionRoutes(app: Express) {
     const userId = (req.user as any).id as string;
     try {
       const result = await withTenantDbContext(userId, tenantId, async (tx) => {
+        // These limits roll back a blocked correction, without affecting imports
+        // or leaving session settings on the pooled connection.
+        await tx.execute(sql`SELECT set_config('lock_timeout', '8s', true), set_config('statement_timeout', '20s', true)`);
         if (family === "private_equity") {
           await acquireManualAssetWriteLock(tx, tenantId, "PRIVATE_EQUITY", String(req.params.id));
         }
@@ -588,6 +578,11 @@ export function registerHoldingCorrectionRoutes(app: Express) {
       }
       res.status(201).json(result);
     } catch (error: any) {
+      const code = error?.cause?.code || error?.code;
+      if (code === "55P03" || code === "57014") {
+        res.status(503).json({ message: "The holding is busy. This correction was rolled back; your changes were not saved. Please retry shortly." });
+        return;
+      }
       if (error instanceof CorrectionInputError) {
         res.status(error.status).json({ message: error.message, correctionEndpoint: error.correctionEndpoint });
         return;

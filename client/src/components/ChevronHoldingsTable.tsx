@@ -336,7 +336,7 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
   }, [row, configuredFields]);
   const [draft, setDraft] = useState<Record<string, string>>(initial);
   const [reason, setReason] = useState("");
-  const { data: correctionState, isLoading: correctionStateLoading } = useQuery<{
+  const { data: correctionState, isLoading: correctionStateLoading, isFetching: correctionStateFetching, error: correctionStateError, refetch: retryCorrectionState } = useQuery<{
     version: number;
     sourceKind?: string;
     canDirectEdit?: boolean;
@@ -344,7 +344,7 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
     editableIdentityFields?: string[];
   }>({
     queryKey: ["holding-correction", correctionFamily, row.id],
-    queryFn: async () => (await apiRequest("GET", `/api/holding-corrections/${correctionFamily}/${row.id}`)).json(),
+    queryFn: async ({ signal }) => (await apiRequest("GET", `/api/holding-corrections/${correctionFamily}/${row.id}`, undefined, AbortSignal.any([signal, AbortSignal.timeout(15_000)]))).json(),
     enabled: !!correctionFamily,
   });
   const transactionDerived = correctionState?.sourceKind === "TRANSACTION_DERIVED";
@@ -357,14 +357,20 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
       const payload = correctionFamily
         ? { expectedVersion: correctionState?.version ?? 0, reason: reason.trim(), changes: body }
         : body;
-      return (await apiRequest(correctionFamily ? "POST" : method, url, payload)).json();
+      return (await apiRequest(correctionFamily ? "POST" : method, url, payload, AbortSignal.timeout(45_000))).json();
     },
     onSuccess: () => {
       toast({ title: "Changes saved" });
       queryClient.invalidateQueries();
       onClose();
     },
-    onError: (e: any) => toast({ title: "Could not save changes", description: String(e?.message || e), variant: "destructive" }),
+    onError: (e: any) => toast({
+      title: e?.name === "TimeoutError" ? "Could not confirm changes" : "Could not save changes",
+      description: e?.name === "TimeoutError"
+        ? "Save confirmation timed out. Your draft is still here. Check the holding history before retrying: the request may already have saved."
+        : String(e?.message || e),
+      variant: "destructive",
+    }),
   });
   const save = () => {
     const body: Record<string, any> = {};
@@ -450,6 +456,12 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
         <DialogHeader>
           <DialogTitle className="pr-6 leading-snug">{configuredFields.length === 1 && configuredFields[0].key === "isin" ? `${row.isin ? "Edit" : "Add"} ISIN for` : "Correct"} “{row.name}”</DialogTitle>
         </DialogHeader>
+        {correctionStateError && <div role="alert" className="rounded-md border border-destructive/40 p-3 text-sm">
+          Could not load the edit history. Your draft is kept; reload the history before saving.
+          <Button type="button" variant="outline" size="sm" className="mt-2" disabled={correctionStateFetching} onClick={() => void retryCorrectionState()} data-testid="button-retry-edit-history">
+            {correctionStateFetching ? "Loading…" : "Retry loading history"}
+          </Button>
+        </div>}
         <div className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
           <span className="font-medium text-foreground">Audit note.</span> {transactionDerived
             ? "All holding details are shown together. ISIN and folio/account details are editable; the demat/account reference is optional for direct stocks. These changes do not rewrite transactions. Fields marked read-only are protected because this holding is linked to investment history."
@@ -491,7 +503,7 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
         </div>
         <div className="flex justify-end gap-2 mt-2">
           <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" disabled={saveMut.isPending || (correctionFamily && correctionStateLoading)} onClick={save} data-testid="button-save-edit">
+          <Button size="sm" disabled={saveMut.isPending || (!!correctionFamily && (correctionStateLoading || correctionStateFetching || !!correctionStateError || !correctionState))} onClick={save} data-testid="button-save-edit">
             {saveMut.isPending ? "Saving…" : saveLabel}
           </Button>
         </div>

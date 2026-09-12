@@ -8,6 +8,9 @@ if (!process.env.DATABASE_URL) {
 
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
+  // Bound connection establishment AND waiting for a free pooled client.
+  // SQL/import duration is unchanged.
+  connectionTimeoutMillis: 10_000,
 });
 
 // Prevent unhandled 'error' events (e.g. connection terminated by DB server

@@ -54,6 +54,7 @@
 - [Rollback schema safety](rollback-schema-safety.md) — rolling back app behavior must retain newer production schema declarations and RLS; never approve destructive publish diffs.
 - [Autoscale startup safety](autoscale-startup-safety.md) — never run schema/RLS setup in production start; open the web port immediately or cold starts fail health checks.
 - [Security-master trust boundary](security-master-trust-boundary.md) — global stock identities come only from curated/admin-approved sources; tenant imports may link but never create or mutate them.
+- [Identity save performance](holding-identity-save-performance.md) — batch collision scans under the existing lock; preserve corrected/raw identities and never auto-replay an uncertain save.
 - [Canonical data startup ownership](canonical-data-startup.md) — startup reads global security/PMS/PE directories; only the explicit locked bootstrap may insert missing canonical records.
 - [Destructive action menus](destructive-action-menus.md) — always hide delete actions inside a three-dot overflow menu; never show standalone trash buttons.
 - [Asset entry navigation](asset-entry-navigation.md) — one Add / update menu per asset page, not a central hub; preserve existing forms, drafts and accounting safeguards.

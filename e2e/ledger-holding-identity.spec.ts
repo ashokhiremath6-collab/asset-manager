@@ -1,5 +1,75 @@
 import { test, expect } from "@playwright/test";
 
+test("stalled edit history is recoverable without losing the draft or restarting", async ({ page }) => {
+  await page.addInitScript(() => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = ms => timeout(ms === 15_000 ? 100 : ms);
+  });
+  let stalled = true;
+  let rejectSave = true;
+  let writes = 0;
+  await page.route("**/api/identity-fixture", route => route.fulfill({ json: [{
+    id: "equity_holding", quantity: 100, avgCost: 75, currentValue: 10000, isin: null,
+  }] }));
+  await page.route("**/api/holding-corrections/equity_holding/equity_holding", route => {
+    if (route.request().method() === "GET") {
+      if (stalled) return;
+      return route.fulfill({ json: { version: 0, sourceKind: "IMPORTED" } });
+    }
+    writes++;
+    return route.fulfill({ status: rejectSave ? 503 : 201, json: rejectSave
+      ? { message: "The holding is busy. This correction was rolled back; your changes were not saved. Please retry shortly." }
+      : { version: 1 } });
+  });
+  await page.goto("/holding-identity-test.html");
+  await page.getByTestId("button-equity_holding-row-menu-equity_holding").click();
+  await page.getByTestId("menuitem-equity_holding-edit-equity_holding").click();
+  await page.getByTestId("input-edit-isin").fill("INE009A01021");
+  await page.getByTestId("input-correction-reason").fill("Verified against statement");
+  await expect(page.getByTestId("button-retry-edit-history")).toBeVisible();
+  await expect(page.getByTestId("button-save-edit")).toBeDisabled();
+  stalled = false;
+  await page.getByTestId("button-retry-edit-history").click();
+  await expect(page.getByTestId("button-save-edit")).toBeEnabled();
+  await expect(page.getByTestId("input-edit-isin")).toHaveValue("INE009A01021");
+  await page.getByTestId("button-save-edit").click();
+  await expect(page.getByLabel("Notifications (F8)").getByText(/This correction was rolled back/)).toBeVisible();
+  await expect(page.getByTestId("input-edit-isin")).toHaveValue("INE009A01021");
+  await expect(page.getByTestId("button-save-edit")).toBeEnabled();
+  expect(writes).toBe(1);
+  rejectSave = false;
+  await page.getByTestId("button-save-edit").click();
+  await expect(page.getByTestId("dialog-edit-holding")).toBeHidden();
+  expect(writes).toBe(2);
+});
+
+test("a missing save response releases the form and warns against duplicate retries", async ({ page }) => {
+  await page.addInitScript(() => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = ms => timeout(ms === 45_000 ? 100 : ms);
+  });
+  let writes = 0;
+  await page.route("**/api/identity-fixture", route => route.fulfill({ json: [{ id: "equity_holding", isin: null }] }));
+  await page.route("**/api/holding-corrections/equity_holding/equity_holding", route => {
+    if (route.request().method() === "POST") { writes++; return; }
+    return route.fulfill({ json: { version: 0, sourceKind: "IMPORTED" } });
+  });
+  await page.goto("/holding-identity-test.html");
+  await page.getByTestId("button-equity_holding-row-menu-equity_holding").click();
+  await page.getByTestId("menuitem-equity_holding-edit-equity_holding").click();
+  await page.getByTestId("input-edit-isin").fill("INE009A01021");
+  await page.getByTestId("input-correction-reason").fill("Verified");
+  await page.getByTestId("button-save-edit").click();
+  await expect(page.getByLabel("Notifications (F8)").getByText(/Check the holding history before retrying/)).toBeVisible();
+  await expect(page.getByTestId("button-save-edit")).toBeEnabled();
+  await expect(page.getByTestId("input-edit-isin")).toHaveValue("INE009A01021");
+  expect(writes).toBe(1);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByTestId("dialog-edit-holding")).toBeHidden();
+  await page.getByTestId("button-equity_holding-row-menu-equity_holding").click();
+  await expect(page.getByTestId("menuitem-equity_holding-edit-equity_holding")).toBeVisible();
+});
+
 for (const family of ["equity_holding", "equity_line"]) {
   test(`${family} ledger holding allows only audited identity edits and survives reload`, async ({ page }) => {
     const source = { id: family, quantity: 100, avgCost: 75, currentValue: 10000, purchaseDate: "2023-01-01", isin: null, accountId: null };
