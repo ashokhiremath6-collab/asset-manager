@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -374,6 +375,7 @@ function SummaryCard({ label, value, detail, privateValue, testId }: {
 }
 
 type PolicyDisplayProps = {
+  serialNumber?: number;
   policy: RegisterPolicy;
   ownerName?: string;
   onEdit: () => void;
@@ -443,8 +445,9 @@ function PolicySection({
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {policies.map((policy) => (
+                {policies.map((policy, serialIndex) => (
                   <PolicyTableRow
+                    serialNumber={serialIndex + 1}
                     key={policy.id}
                     policy={policy}
                     ownerName={policy.entityId ? entityMap.get(policy.entityId) : undefined}
@@ -461,8 +464,9 @@ function PolicySection({
             </table>
           </div>
           <div className="divide-y lg:hidden">
-            {policies.map((policy) => (
+            {policies.map((policy, serialIndex) => (
               <PolicyCard
+                serialNumber={serialIndex + 1}
                 key={policy.id}
                 policy={policy}
                 ownerName={policy.entityId ? entityMap.get(policy.entityId) : undefined}
@@ -489,7 +493,7 @@ function PolicyTableRow(props: PolicyDisplayProps) {
     <tr className="align-top hover:bg-muted/20" data-testid={`row-policy-${policy.id}`}>
       <td className="px-4 py-4">
         <div className="flex items-center gap-2">
-          <span className="font-semibold" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</span>
+          {props.serialNumber != null && <AssetSerialNumber number={props.serialNumber} />}<span className="font-semibold" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</span>
           <Badge variant="outline" className={stateBadge(state)}>{state}</Badge>
         </div>
         <p className="mt-1 text-xs text-muted-foreground">{policy.insurer || "Insurer not specified"}</p>
@@ -534,7 +538,7 @@ function PolicyCard(props: PolicyDisplayProps) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-semibold" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</h3>
+            {props.serialNumber != null && <AssetSerialNumber number={props.serialNumber} />}<h3 className="font-semibold" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</h3>
             <Badge variant="outline" className={stateBadge(state)}>{state}</Badge>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">{policy.insurer || "Insurer not specified"} · <span className="font-mono">{policy.policyNumber}</span></p>

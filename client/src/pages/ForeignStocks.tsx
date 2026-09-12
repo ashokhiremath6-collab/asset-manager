@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -1182,8 +1183,8 @@ export default function ForeignStocks() {
         </Card>
       ) : viewMode === "cards" ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {foreignPortfolios.filter((p: any) => filteredHoldings.some((h: any) => h.portfolioId === p.id)).map((p: any) => (
-            <ForeignCard key={p.id} portfolio={p} onDelete={() => setConfirmDeleteId(p.id)} />
+          {foreignPortfolios.filter((p: any) => filteredHoldings.some((h: any) => h.portfolioId === p.id)).map((p: any, serialIndex: number) => (
+            <ForeignCard key={p.id} serialNumber={serialIndex + 1} portfolio={p} onDelete={() => setConfirmDeleteId(p.id)} />
           ))}
         </div>
       ) : (
@@ -1257,7 +1258,7 @@ export default function ForeignStocks() {
   );
 }
 
-function ForeignCard({ portfolio, onDelete }: { portfolio: any; onDelete: () => void }) {
+function ForeignCard({ portfolio, onDelete, serialNumber }: { portfolio: any; onDelete: () => void; serialNumber: number }) {
   const { data: summary } = useQuery({
     queryKey: ["/api/portfolios", portfolio.id, "summary"],
     queryFn: () => api.getPortfolioSummary(portfolio.id),
@@ -1288,7 +1289,7 @@ function ForeignCard({ portfolio, onDelete }: { portfolio: any; onDelete: () => 
               <Globe className="size-4 text-blue-500" />
             </div>
             <div>
-              <CardTitle className="text-base">{portfolio.name}</CardTitle>
+              <CardTitle className="text-base"><AssetSerialNumber number={serialNumber} />{portfolio.name}</CardTitle>
               {portfolio.entityName && <p className="text-xs text-muted-foreground">{portfolio.entityName}</p>}
               {portfolio.manager && <p className="text-[10px] text-muted-foreground/70">{portfolio.manager}</p>}
             </div>

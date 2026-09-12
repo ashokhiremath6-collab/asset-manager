@@ -7,6 +7,7 @@ import { trackEvent } from "@/lib/analytics";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu, AssetEntryAction } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -912,8 +913,8 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         <>
           {visibleMfPortfolios.length > 0 ? (
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {visibleMfPortfolios.map((mf: any) => (
-                <MFCard key={mf.id} fund={mf} holdings={filteredHoldings.filter((h: any) => h.portfolioId === mf.id)} sectionTitle={sectionTitle} />
+              {visibleMfPortfolios.map((mf: any, serialIndex: number) => (
+                <MFCard key={mf.id} serialNumber={serialIndex + 1} fund={mf} holdings={filteredHoldings.filter((h: any) => h.portfolioId === mf.id)} sectionTitle={sectionTitle} />
               ))}
             </div>
           ) : (
@@ -1272,7 +1273,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
     </div>
   );
 }
-function MFCard({ fund, holdings, sectionTitle }: { fund: any; holdings: any[]; sectionTitle: string }) {
+function MFCard({ fund, holdings, sectionTitle, serialNumber }: { fund: any; holdings: any[]; sectionTitle: string; serialNumber: number }) {
   const summary = {
     totalValue: holdings.reduce((total, h) => total + (Number(h.currentValue) || 0), 0),
     uniqueCompanies: new Set(holdings.map(h => h.companyName)).size,
@@ -1287,7 +1288,7 @@ function MFCard({ fund, holdings, sectionTitle }: { fund: any; holdings: any[]; 
               <Building2 className="size-4 text-amber-500" />
             </div>
             <div>
-              <CardTitle className="text-base">{fund.name}</CardTitle>
+              <CardTitle className="text-base"><AssetSerialNumber number={serialNumber} />{fund.name}</CardTitle>
               {fund.entityName && <p className="text-xs text-muted-foreground">{fund.entityName}</p>}
               {fund.manager && <p className="text-[10px] text-muted-foreground/70">{fund.manager}</p>}
             </div>

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -239,7 +240,7 @@ export default function RealEstate() {
             </Card>
           ) : (
           <>
-          {properties.map((property) => {
+          {properties.map((property, serialIndex) => {
             const g = gainPct(property.purchasePrice, property.currentValue);
             const irr = estimatedAnnualizedReturn(property.purchasePrice, property.currentValue, property.purchaseDate);
             return (
@@ -248,7 +249,7 @@ export default function RealEstate() {
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <h3 className="font-semibold truncate" data-testid={`text-property-name-${property.id}`}>{property.propertyName}</h3>
+                        <AssetSerialNumber number={serialIndex + 1} /><h3 className="font-semibold truncate" data-testid={`text-property-name-${property.id}`}>{property.propertyName}</h3>
                         {property.status && (
                           <Badge variant={property.status === "Sold" ? "secondary" : "default"} className="text-xs">{property.status}</Badge>
                         )}

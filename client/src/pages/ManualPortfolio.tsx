@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, Fragment } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -804,6 +805,7 @@ export default function ManualPortfolio() {
                                     >
                                       <td className="px-5 py-3">
                                         <div className="flex items-center gap-2.5">
+                                          <AssetSerialNumber number={idx + 1} />
                                           <div className={cn("w-0.5 h-8 rounded-full shrink-0", isExpanded ? "bg-primary" : "bg-transparent")} />
                                           {isExpanded ? <ChevronDown className="size-3.5 text-primary shrink-0" /> : <ChevronRight className="size-3.5 text-muted-foreground shrink-0" />}
                                           <div>
@@ -913,7 +915,7 @@ export default function ManualPortfolio() {
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {closedHoldings.map(h => {
+                                  {closedHoldings.map((h, serialIndex) => {
                                     const realPos = h.realizedPnl >= 0;
                                     const proceeds = h.totalBuyCost + h.realizedPnl;
                                     const returnPct = h.totalBuyCost > 0 ? h.realizedPnl / h.totalBuyCost : 0;
@@ -930,6 +932,7 @@ export default function ManualPortfolio() {
                                         >
                                           <td className="px-5 py-3">
                                             <div className="flex items-center gap-2.5">
+                                              <AssetSerialNumber number={serialIndex + 1} />
                                               <div className={cn("w-0.5 h-8 rounded-full shrink-0", isClosedExpanded ? "bg-primary" : "bg-transparent")} />
                                               {isClosedExpanded ? <ChevronDown className="size-3.5 text-primary shrink-0" /> : <ChevronRight className="size-3.5 text-muted-foreground shrink-0" />}
                                               <div>

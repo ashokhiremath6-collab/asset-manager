@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { trackEvent } from "@/lib/analytics";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu, AssetEntryAction } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -1042,13 +1043,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                         </TableRow>
                       </TableHeader>
                       <TableBody data-private>
-                        {filteredHoldings.map((h: any) => {
+                        {filteredHoldings.map((h: any, serialIndex: number) => {
                           const isCash = h.companyName?.toLowerCase() === "cash";
                           const isNonResearchable = /\baif\b/i.test(h.companyName || "") || /\bwealth[- ]?bank\b/i.test(h.companyName || "");
                           return (
                             <TableRow key={h.id} data-testid={`row-holding-${h.id}`}>
                               <TableCell className="font-medium">
                                 <div className="flex items-center gap-2">
+                                  <AssetSerialNumber number={serialIndex + 1} />
                                   {isCash || isNonResearchable ? (
                                     <span className={isCash ? "text-muted-foreground" : ""}>{h.companyName}</span>
                                   ) : (

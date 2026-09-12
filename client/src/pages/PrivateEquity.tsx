@@ -6,6 +6,7 @@ import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -943,7 +944,7 @@ export default function PrivateEquity() {
                   <Table>
                     <TableHeader>
                       <TableRow className="text-xs">
-                        <TableHead className="pl-6">Fund</TableHead>
+                        <TableHead className="pl-6">S.No. / Fund</TableHead>
                         <TableHead>Strategy</TableHead>
                         <TableHead className="text-center">Vintage</TableHead>
                         <TableHead className="text-right">Committed</TableHead>
@@ -958,11 +959,11 @@ export default function PrivateEquity() {
                       </TableRow>
                     </TableHeader>
                     <TableBody data-private>
-                      {funds.map((fund: any) => (
+                      {funds.map((fund: any, serialIndex: number) => (
                         <TableRow key={fund.id} data-testid={`row-pe-${fund.id}`}>
                           <TableCell className="pl-6">
                             <div>
-                              <span className="font-medium text-sm">{fund.fundName}</span>
+                              <AssetSerialNumber number={serialIndex + 1} /><span className="font-medium text-sm">{fund.fundName}</span>
                               {fund.fundManager && <span className="text-[10px] text-muted-foreground ml-1.5">{fund.fundManager}</span>}
                             </div>
                             {fund.investmentDate && (

@@ -6,6 +6,7 @@ import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -818,7 +819,7 @@ export default function PrivateInvestments() {
       </div>
 
       {/* Filter Row */}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <span className="text-sm text-muted-foreground">Filter:</span>
         {["all", ...STATUSES].map(s => (
           <Button
@@ -949,7 +950,7 @@ export default function PrivateInvestments() {
                   <Table>
                     <TableHeader>
                       <TableRow className="text-xs">
-                        <TableHead className="pl-6">Company</TableHead>
+                        <TableHead className="pl-6">S.No. / Company</TableHead>
                         <TableHead>Stage</TableHead>
                         <TableHead>Instrument</TableHead>
                         <TableHead className="text-right">Quantity / Units</TableHead>
@@ -966,13 +967,13 @@ export default function PrivateInvestments() {
                       </TableRow>
                     </TableHeader>
                     <TableBody data-private>
-                      {investments.map((inv: any) => {
+                      {investments.map((inv: any, serialIndex: number) => {
                         const gPct = gainPct(inv.amountInvested, inv.status === "Exited" ? inv.exitAmount : inv.currentValuation);
                         return (
                           <TableRow key={inv.id} data-testid={`row-pi-${inv.id}`}>
                             <TableCell className="pl-6">
                               <div>
-                                <span className="font-medium text-sm">{inv.companyName}</span>
+                                <AssetSerialNumber number={serialIndex + 1} /><span className="font-medium text-sm">{inv.companyName}</span>
                                 {inv.sector && <span className="text-[10px] text-muted-foreground ml-1.5">{inv.sector}</span>}
                               </div>
                               {inv.investmentDate && (

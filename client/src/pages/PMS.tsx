@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -614,7 +615,7 @@ export default function PMS() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map(pms => (
+                  {filtered.map((pms, serialIndex) => (
                     <tr
                       key={`${pms.id}:${pms.entityId || "unassigned"}`}
                       className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors group cursor-pointer"
@@ -624,6 +625,7 @@ export default function PMS() {
                       {/* Fund name */}
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2.5">
+                          <AssetSerialNumber number={serialIndex + 1} />
                           <div className="size-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
                             <Briefcase className="size-3.5 text-primary" />
                           </div>

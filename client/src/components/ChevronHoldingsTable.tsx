@@ -512,7 +512,7 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = false, showInrColumns = false, groupXirr }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, groupXirr }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
@@ -552,7 +552,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   rowSort?: "value" | "name";
   /** A deliberately minimal list view for simple assets such as bank balances. */
   simpleColumns?: "nameCurrent";
-  /** Number rows in their current filtered and sorted display order. */
+  /** Number rows in their current filtered and sorted display order. Defaults to true. */
   showSerialNumbers?: boolean;
   /** Show separate INR display columns beside native monetary columns. */
   showInrColumns?: boolean;
@@ -773,14 +773,14 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
               rowSort === "name"
                 ? a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
                 : (b.currentValue || 0) - (a.currentValue || 0),
-            ).map((h) => (
+            ).map((h, serialIndex) => (
               <tr
                 key={h.id}
                 className="border-b border-border/20 last:border-0 hover:bg-muted/40 transition-colors cursor-pointer"
                 data-testid={`row-${testIdPrefix}-holding-${h.id}`}
                 onClick={h.onClick || (() => setDetailRow(h))}
               >
-                <td className="px-4 py-3 font-medium">{h.name}</td>
+                <td className="px-4 py-3 font-medium">{showSerialNumbers && <span className="mr-2 font-mono text-xs text-muted-foreground" data-testid="asset-serial-number" aria-label={`Serial number ${serialIndex + 1}`}>{serialIndex + 1}.</span>}{h.name}</td>
                 <td className="px-4 py-3 text-right font-mono text-sm font-semibold tabular-nums whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-${h.id}`}>
                   {h.currentValue != null ? (
                     <AmountWithTooltip value={h.currentValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.currentValue, h.currency)} />
@@ -920,7 +920,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     <td className="px-1.5 py-1.5 pl-9">
                       <div className="flex items-start gap-2">
                         {showSerialNumbers && (
-                          <span className="w-6 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                          <span className="w-6 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground" data-testid="asset-serial-number" aria-label={`Serial number ${h.serialNumber}`}>
                             {h.serialNumber}.
                           </span>
                         )}

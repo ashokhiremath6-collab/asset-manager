@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -948,7 +949,7 @@ export default function DebtFunds() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {funds.map((f: any) => {
+                    {funds.map((f: any, serialIndex: number) => {
                       const gain = (f.currentValue || 0) - (f.investedAmount || 0);
                       const gainP = f.investedAmount > 0 ? (gain / f.investedAmount) * 100 : 0;
                       const noCostBasis = f.purchaseDate == null && Math.abs(gain) < 0.01;
@@ -961,7 +962,7 @@ export default function DebtFunds() {
                               {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                             </TableCell>
                             <TableCell>
-                              <div className="font-medium text-sm">{f.fundName}</div>
+                              <div className="font-medium text-sm"><AssetSerialNumber number={serialIndex + 1} />{f.fundName}</div>
                               {f.fundHouse && <div className="text-xs text-muted-foreground">{f.fundHouse}</div>}
                               {f.entityId && <Badge variant="outline" className="text-[10px] mt-0.5">{entityMap.get(f.entityId) ?? f.entityId}</Badge>}
                             </TableCell>

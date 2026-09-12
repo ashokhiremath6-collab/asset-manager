@@ -3,6 +3,7 @@ import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -350,7 +351,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
         </Card>
       ) : !isBankCash && (
         <div className="space-y-3">
-          {holdings.map((h) => {
+          {holdings.map((h, serialIndex) => {
             const g = gainPct(h.purchaseValue, h.currentValue);
             return (
               <Card key={h.id} data-testid={`card-holding-${h.id}`}>
@@ -358,7 +359,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <h3 className="font-semibold truncate" data-testid={`text-holding-name-${h.id}`}>{h.name}</h3>
+                        <AssetSerialNumber number={serialIndex + 1} /><h3 className="font-semibold truncate" data-testid={`text-holding-name-${h.id}`}>{h.name}</h3>
                         {h.entityName && <Badge variant="outline" className="text-xs">{h.entityName}</Badge>}
                       </div>
                       <div className="flex flex-wrap gap-x-6 gap-y-1 mt-2 text-xs text-muted-foreground" data-private>

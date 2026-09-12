@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -624,10 +625,10 @@ export default function FixedIncome() {
                         </tr>
                       </thead>
                       <tbody data-private>
-                        {items.map(h => (
+                        {items.map((h, serialIndex) => (
                           <tr key={h.id} className="border-t hover:bg-muted/30" data-testid={`row-fi-${h.id}`}>
                             <td className="p-2 max-w-[220px]">
-                              <div className="font-medium truncate" title={h.instrumentName}>{h.instrumentName}</div>
+                              <div className="font-medium truncate" title={h.instrumentName}><AssetSerialNumber number={serialIndex + 1} />{h.instrumentName}</div>
                               {h.issuer && <div className="text-xs text-muted-foreground">{h.issuer}</div>}
                               {(h as any).entityId && <Badge variant="outline" className="text-[10px] mt-0.5">{entityMap.get((h as any).entityId) ?? (h as any).entityId}</Badge>}
                             </td>
