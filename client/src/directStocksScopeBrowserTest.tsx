@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "@/lib/queryClient";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { EntityFilterProvider, useEntityFilter } from "@/contexts/EntityFilterContext";
 import Portfolio from "@/pages/Portfolio";
@@ -13,7 +14,6 @@ function Fixture() {
     <Portfolio />
   </>;
 }
-const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={client}><TooltipProvider><EntityFilterProvider><Fixture /></EntityFilterProvider></TooltipProvider></QueryClientProvider>,
+  <QueryClientProvider client={queryClient}><TooltipProvider><EntityFilterProvider><Fixture /></EntityFilterProvider></TooltipProvider></QueryClientProvider>,
 );

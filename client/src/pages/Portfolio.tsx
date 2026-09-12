@@ -269,7 +269,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         );
         for (const snapshot of portfolioSnapshots) {
           const snapshotHoldings = directPortfolio.id === portfolioId && snapshot.id === activeSnapshotId && holdings
-            ? holdings
+            ? queryClient.getQueryData<any[]>(["holdings", snapshot.id]) ?? holdings
             : await api.getSnapshotHoldings(snapshot.id);
           candidates.push({
             snapshotId: snapshot.id,
@@ -672,6 +672,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   portfolioId={categoryHolding.portfolioId || portfolioId}
                   holding={categoryHolding}
                   allowCreate={false}
+                  onSaved={() => setCategoryHolding(null)}
                 />
               </div>
             </div>

@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { queryClient } from "@/lib/queryClient";
 import { ChevronHoldingsTable } from "@/components/ChevronHoldingsTable";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/toaster";
@@ -24,7 +25,7 @@ function Fixture() {
   </section>)}</main>;
 }
 createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+  <QueryClientProvider client={queryClient}>
     <TooltipProvider><Fixture /><Toaster /></TooltipProvider>
   </QueryClientProvider>,
 );

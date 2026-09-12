@@ -11,6 +11,7 @@ export function StockCategorySelector({
   portfolioId,
   holding,
   allowCreate = true,
+  onSaved,
 }: {
   portfolioId: string;
   holding: {
@@ -21,6 +22,7 @@ export function StockCategorySelector({
     stockCategoryAllocations?: Array<{ id: string; name: string; quantity: number; legacy?: boolean }>;
   };
   allowCreate?: boolean;
+  onSaved?: () => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -56,10 +58,28 @@ export function StockCategorySelector({
     : null;
   const saveAllocations = useMutation({
     mutationFn: () => api.allocateStockCategories(portfolioId, holding.id, allocationRows),
-    onSuccess: () => {
+    onSuccess: async (result) => {
+      // Reflect the confirmed response immediately so reopening the holding
+      // during the background refresh cannot expose the old allocation.
+      const allocations = result.allocations.map((row: { categoryId: string; categoryName: string; quantity: number }) => ({
+        id: row.categoryId, name: row.categoryName, quantity: row.quantity,
+      }));
+      queryClient.setQueriesData<any[]>({
+        predicate: query => ["holdings", "stock-position-holdings", "direct-equity-consolidated-holdings"].includes(String(query.queryKey[0])),
+      }, rows => Array.isArray(rows) ? rows.map(row => row.id === holding.id
+        ? { ...row, stockCategory: null, stockCategoryAllocations: allocations }
+        : row) : rows);
       trackEvent("subcategory_quantity_allocation_changed", { strategyCount: allocationRows.length });
-      queryClient.invalidateQueries();
       toast({ title: "Strategy allocation saved" });
+      // Release the modal before refreshing data; a successful save must not
+      // leave the surrounding page blocked while historical holdings reload.
+      onSaved?.();
+      await queryClient.invalidateQueries({
+        predicate: query => ["holdings", "stock-position-holdings"].includes(String(query.queryKey[0])),
+      });
+      await queryClient.invalidateQueries({
+        predicate: query => ["direct-equity-consolidated-holdings", "direct-equity-complete-history"].includes(String(query.queryKey[0])),
+      });
     },
     onError: (error: any) => {
       toast({ title: "Could not save allocation", description: error.message, variant: "destructive" });
