@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { api } from "@/lib/api";
 import Portfolio from "./Portfolio";
+import { UploadStatementDialog } from "./Alternatives";
 import { ArrowLeft, Plus, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, Eye, AlertTriangle, XCircle, Pencil, Check, X, RefreshCw } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ export default function PMSDetail() {
   const params = useParams<{ id: string }>();
   const portfolioId = params.id;
   const [showPerformance, setShowPerformance] = useState(true);
+  const [showAlternativeValuation, setShowAlternativeValuation] = useState(false);
 
   const { data: portfolio, isLoading } = useQuery({
     queryKey: ["/api/portfolios", portfolioId],
@@ -55,18 +57,21 @@ export default function PMSDetail() {
   const displayName = portfolio.entityName
     ? `${portfolio.name} — ${portfolio.entityName}`
     : portfolio.name;
+  const isAlternative = portfolio.type === "ALTERNATIVES";
+  const assetLabel = isAlternative ? "Alternatives" : "PMS";
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <Link href="/pms">
+        <Link href={isAlternative ? "/alternatives" : "/pms"}>
           <Button variant="ghost" size="sm" className="gap-1 text-muted-foreground" data-testid="button-back-to-pms">
-            <ArrowLeft className="size-3.5" /> Back to PMS
+            <ArrowLeft className="size-3.5" /> Back to {assetLabel}
           </Button>
         </Link>
         <AssetEntryMenu>
           <AddPmsCorpusDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
-          <AddPmsStatementDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
+          {isAlternative ? <Button variant="outline" onClick={() => setShowAlternativeValuation(true)}>Upload statement / enter valuation</Button>
+            : <AddPmsStatementDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />}
           <Button
             variant={showPerformance ? "default" : "outline"}
             size="sm"
@@ -82,10 +87,11 @@ export default function PMSDetail() {
       </div>
 
       {showPerformance && (
-        <PerformanceTaxSection portfolioId={portfolioId} currency={portfolio.currency || "INR"} />
+        <PerformanceTaxSection portfolioId={portfolioId} currency={portfolio.currency || "INR"} assetLabel={assetLabel} />
       )}
 
       <StatementHistory portfolioId={portfolioId} currency={portfolio.currency || "INR"} />
+      <UploadStatementDialog alt={showAlternativeValuation && isAlternative ? { id: portfolioId, name: portfolio.name, currency: portfolio.currency || "INR" } : null} onClose={() => setShowAlternativeValuation(false)} />
 
       <Portfolio
         entryMenuInParent
@@ -215,7 +221,7 @@ const FLOW_TYPES = [
   { value: "CAPITAL_DISTRIBUTION", label: "Capital distribution", shortLabel: "Capital distribution", color: "text-emerald-600", sign: "+", help: "An older imported capital-return entry." },
 ];
 
-function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string; currency: string }) {
+function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { portfolioId: string; currency: string; assetLabel?: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showAdd, setShowAdd] = useState(false);
@@ -314,7 +320,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
         <div className="flex items-center justify-between">
           <CardTitle className="text-base flex items-center gap-2">
             <Calculator className="size-4 text-primary" />
-            PMS Cash Flow Ledger & XIRR
+            {assetLabel} Cash Flow Ledger & XIRR
           </CardTitle>
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
@@ -324,7 +330,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Record PMS cash flow</DialogTitle>
+                <DialogTitle>Record {assetLabel} cash flow</DialogTitle>
               </DialogHeader>
               <div className="space-y-4 mt-4">
                 <div>
@@ -335,12 +341,12 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                     </SelectTrigger>
                     <SelectContent>
                       {FLOW_TYPES.map(t => (
-                        <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                        <SelectItem key={t.value} value={t.value}>{t.label.replace(/PMS/g, assetLabel)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                   <p className="mt-1.5 text-xs text-muted-foreground">
-                    {typeConfig(newFlow.type).help}
+                    {typeConfig(newFlow.type).help.replace(/PMS/g, assetLabel)}
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -409,7 +415,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
       <CardContent className="space-y-4">
         {irrData && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <MetricTile label="Total Inflows" value={fmtAmt(irrData.totalInvested)} sub="Invested into PMS" />
+            <MetricTile label="Total Inflows" value={fmtAmt(irrData.totalInvested)} sub={`Invested into ${assetLabel}`} />
             <MetricTile label="Total Outflows" value={fmtAmt(irrData.totalReturned)} sub="Returned to investor" />
             <MetricTile label="Current Value" value={fmtAmt(irrData.currentValue)} sub={irrData.asOfDate ? `as of ${formatAssetDate(irrData.asOfDate)}` : undefined} />
             <MetricTile label="Gain (Pre-Tax)" value={fmtAmt(irrData.absoluteGain)} className={irrData.absoluteGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"} />
@@ -539,12 +545,12 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                 </SelectTrigger>
                 <SelectContent>
                   {FLOW_TYPES.map(t => (
-                    <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                    <SelectItem key={t.value} value={t.value}>{t.label.replace(/PMS/g, assetLabel)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
                   <p className="mt-1.5 text-xs text-muted-foreground">
-                    {typeConfig(editForm.type).help}
+                    {typeConfig(editForm.type).help.replace(/PMS/g, assetLabel)}
                   </p>
             </div>
             <div className="grid grid-cols-2 gap-3">

@@ -18,6 +18,8 @@ import InsurancePolicies from "@/pages/InsurancePolicies";
 import RealEstate from "@/pages/RealEstate";
 import BankCash from "@/pages/BankCash";
 import PMS from "@/pages/PMS";
+import PMSDetail from "@/pages/PMSDetail";
+import { Router, Route } from "wouter";
 import ManualPortfolio from "@/pages/ManualPortfolio";
 import "@/index.css";
 
@@ -27,6 +29,7 @@ const pages = {
   alternatives: Alternatives, privateEquity: PrivateEquity, privateInvestments: PrivateInvestments,
   lrs: ForeignStocks, insurance: InsurancePolicies, property: RealEstate, bank: BankCash,
   pms: PMS, manual: ManualPortfolio,
+  alternativeDetail: () => <Router hook={() => ["/alternatives/test-alt", () => {}]}><Route path="/alternatives/:id" component={PMSDetail} /></Router>,
 };
 const client = new QueryClient({ defaultOptions: { queries: {
   retry: false, queryFn: async ({ queryKey }) => (await fetch(queryKey.join("/"))).json(),

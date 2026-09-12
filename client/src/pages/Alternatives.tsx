@@ -95,6 +95,7 @@ export default function Alternatives() {
 
   // Upload statement dialog
   const [statementAlt, setStatementAlt] = useState<AltItem | null>(null);
+  const [chooseValuationFund, setChooseValuationFund] = useState(false);
   const [cashFlowTargetId, setCashFlowTargetId] = useState<string | null>(null);
 
   // Add dialog
@@ -307,6 +308,9 @@ export default function Alternatives() {
         <div className="flex items-center gap-2">
         <WithholdingTaxStatement />
         <AssetEntryMenu>
+        <Button variant="outline" disabled={!filtered.length} onClick={() => setChooseValuationFund(true)} data-testid="button-alternative-valuation">
+          <Upload className="size-4 mr-2" /> Upload statement / enter valuation
+        </Button>
         <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleWrFile} data-testid="input-import-alternatives-excel" />
         <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-alternatives">
           {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import from Wealth Register</>}
@@ -610,8 +614,9 @@ export default function Alternatives() {
                   "XIRR unavailable reason": alt.performance?.unavailableReason,
                 },
                 detailActions: [
+                  { label: "Upload statement / enter valuation", onClick: () => setStatementAlt(alt) },
                   { label: "Record cash flow", onClick: () => setCashFlowTargetId(alt.id) },
-                  { label: "Open fund page", onClick: () => { window.location.href = `/pms/${alt.id}`; } },
+                  { label: "Open fund page", onClick: () => { window.location.href = `/alternatives/${alt.id}`; } },
                 ],
               }))}
             />
@@ -643,7 +648,7 @@ export default function Alternatives() {
                       key={alt.id}
                       className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors group cursor-pointer"
                       data-testid={`row-alternative-${alt.id}`}
-                      onClick={() => window.location.href = `/pms/${alt.id}`}
+                      onClick={() => window.location.href = `/alternatives/${alt.id}`}
                     >
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2.5">
@@ -719,7 +724,7 @@ export default function Alternatives() {
                             size="sm"
                             variant="outline"
                             className="h-7 gap-1 px-2 text-xs"
-                            onClick={() => setIncomeAlt(alt)}
+                            onClick={() => setCashFlowTargetId(alt.id)}
                             data-testid={`button-record-income-alternative-${alt.id}`}
                           >
                             <Plus className="size-3" /> Payment
@@ -732,7 +737,7 @@ export default function Alternatives() {
                           >
                             <Upload className="size-3.5" />
                           </button>
-                          <Link href={`/pms/${alt.id}`}>
+                          <Link href={`/alternatives/${alt.id}`}>
                             <button
                               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-primary/10 text-primary hover:bg-primary/20 transition-colors whitespace-nowrap"
                               data-testid={`button-view-alternative-${alt.id}`}
@@ -850,6 +855,16 @@ export default function Alternatives() {
       />
 
       {/* Upload Statement Dialog */}
+      <Dialog open={chooseValuationFund} onOpenChange={setChooseValuationFund}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Choose an alternative investment</DialogTitle></DialogHeader>
+          <div className="max-h-80 overflow-y-auto space-y-2">
+            {filtered.map(alt => <Button key={alt.id} variant="outline" className="w-full h-auto whitespace-normal justify-start text-left" onClick={() => { setChooseValuationFund(false); setStatementAlt(alt); }}>
+              {alt.name}{alt.entityName ? ` — ${alt.entityName}` : ""}
+            </Button>)}
+          </div>
+        </DialogContent>
+      </Dialog>
       <UploadStatementDialog
         alt={statementAlt}
         onClose={() => setStatementAlt(null)}
@@ -1209,7 +1224,7 @@ function IncomeDistributionDialog({ alt, onClose }: { alt: AltItem | null; onClo
 
 // ─── Upload Statement Dialog ──────────────────────────────────────────────────
 // Reuses the PMS statement parse + save routes (they accept ALTERNATIVES portfolios).
-function UploadStatementDialog({ alt, onClose }: { alt: AltItem | null; onClose: () => void }) {
+export function UploadStatementDialog({ alt, onClose }: { alt: Pick<AltItem, "id" | "name" | "currency"> | null; onClose: () => void }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [parsing, setParsing] = useState(false);
@@ -1263,6 +1278,8 @@ function UploadStatementDialog({ alt, onClose }: { alt: AltItem | null; onClose:
     }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
+      queryClient.invalidateQueries({ queryKey: ["pms-statements", alt?.id] });
+      queryClient.invalidateQueries({ queryKey: ["pms-real-irr", alt?.id] });
       queryClient.invalidateQueries({ predicate: (q) => {
         const k = q.queryKey?.[0];
         return typeof k === "string" && (k.includes("snapshot") || k.includes("scorecard") || k.includes("portfolio") || k.includes("dashboard"));
@@ -1273,17 +1290,20 @@ function UploadStatementDialog({ alt, onClose }: { alt: AltItem | null; onClose:
     onError: (err: any) => toast({ title: "Error saving statement", description: err.message, variant: "destructive" }),
   });
 
-  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && !!assetDateToIso(form.asOfDate) && !parsing;
+  const canSave = form.currentValue.trim() !== "" && Number.isFinite(Number(form.currentValue)) && Number(form.currentValue) >= 0
+    && (form.invested === "" || (Number.isFinite(Number(form.invested)) && Number(form.invested) >= 0))
+    && (form.irrPct === "" || Number.isFinite(Number(form.irrPct)))
+    && !!assetDateToIso(form.asOfDate) && !parsing;
 
   return (
     <Dialog open={!!alt} onOpenChange={open => { if (!open) handleClose(); }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Upload Statement — {alt?.name}</DialogTitle>
+          <DialogTitle>Update valuation — {alt?.name}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <p className="text-xs text-muted-foreground">
-            Upload the statement PDF or screenshot. We'll extract the headline figures — review and edit before saving.
+            Enter the dated valuation manually, or upload a statement PDF or screenshot to extract the figures. Review before saving; no upload is required for manual entry.
           </p>
 
           <label

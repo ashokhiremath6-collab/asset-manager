@@ -82,6 +82,7 @@ function Router() {
         <Route path="/portfolio/stock/:portfolioId/:snapshotId/:holdingId" component={StockPosition} />
         <Route path="/portfolio">{() => <Portfolio />}</Route>
         <Route path="/alternatives" component={Alternatives} />
+        <Route path="/alternatives/:id" component={PMSDetail} />
         <Route path="/pms" component={PMS} />
         <Route path="/pms/:id" component={PMSDetail} />
         <Route path="/foreign-stocks" component={ForeignStocks} />
