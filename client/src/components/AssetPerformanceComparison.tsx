@@ -77,7 +77,7 @@ export function AssetPerformanceComparisonCard({
         <Calculator className="size-4 text-muted-foreground" />
         <div>
           <h3 className="text-sm font-semibold">Independent XIRR check</h3>
-          <p className="text-[11px] text-muted-foreground">Calculated from dated ledger cash flows, not blended holding returns.</p>
+          <p className="text-[11px] text-muted-foreground">{performance.calculationBasis || "Calculated from dated ledger cash flows, not blended holding returns."}</p>
         </div>
       </div>
 
@@ -86,7 +86,7 @@ export function AssetPerformanceComparisonCard({
           label="Calculated XIRR"
           value={pct(calculated)}
           sub={calculated != null
-            ? `${performance.includedFlowCount ?? 0} ledger entries${calculatedAsOf ? ` · ${calculatedAsOf}` : ""}`
+            ? `${performance.includedFlowCount ?? 0} ${performance.calculationBasis ? "cash flows" : "ledger entries"}${calculatedAsOf ? ` · ${calculatedAsOf}` : ""}`
             : calculatedAsOf}
           emphasis
         />
@@ -107,7 +107,7 @@ export function AssetPerformanceComparisonCard({
         <div className="flex items-start gap-2 rounded-md border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-xs">
           <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
           <span>
-            Complete dated history was used for this independent calculation.
+            {performance.calculationBasis ? "Calculated using the basis described above." : "Complete dated history was used for this independent calculation."}
             {variance != null && ` It is ${Math.abs(variance).toFixed(2)} percentage points ${variance >= 0 ? "above" : "below"} the reported figure.`}
           </span>
         </div>

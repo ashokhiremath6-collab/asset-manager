@@ -1,0 +1,74 @@
+import { assetDateToIso } from "@shared/asset-date";
+import type { AssetPerformanceComparison } from "@shared/asset-performance";
+import { calculateXIRR, type XirrCashFlow } from "@shared/xirr";
+import { parseLenientNumber } from "./excel-parser";
+import { buildHoldingLedgerCashFlows, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey, selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+
+type LedgerOptions = Parameters<typeof buildHoldingLedgerCashFlows>[0];
+export function calculateMfHoldingPerformance(options: LedgerOptions & {
+  holding: LedgerOptions["holding"] & {
+    purchaseDate?: string | null; purchaseValue?: number | null; irr?: number | null;
+    rawRowJson?: unknown;
+  };
+  currentValue: number | null;
+  valuationDate: string | null;
+  statementDate: string | null;
+}): AssetPerformanceComparison & { calculationBasis: string } {
+  const { holding } = options;
+  const terminalDate = assetDateToIso(options.valuationDate);
+  let reported = typeof holding.irr === "number" && Number.isFinite(holding.irr) ? holding.irr : null;
+  if (reported == null && holding.rawRowJson && typeof holding.rawRowJson === "object") {
+    for (const [key, value] of Object.entries(holding.rawRowJson)) {
+      if (/^\s*x?irr\b/i.test(key)) {
+        reported = parseLenientNumber(value);
+        if (reported != null) break;
+      }
+    }
+  }
+  const result: AssetPerformanceComparison & { calculationBasis: string } = {
+    rateUnit: "percentage-points", reportedXirr: reported,
+    reportedAsOfDate: reported == null ? null : assetDateToIso(options.statementDate),
+    reportedSource: "Imported statement", calculatedXirr: null, calculatedPostTaxXirr: null,
+    calculationStatus: "incomplete", includedFlowCount: 0, afterValuationFlowCount: 0,
+    asOfDate: terminalDate, calculationBasis: "",
+    unavailableReason: "A valid purchase date, purchase value and dated valuation are required.",
+  };
+  if (!terminalDate || options.currentValue == null || !Number.isFinite(options.currentValue)
+    || options.currentValue <= 0 || !holding.currency) return result;
+  const matched = options.transactions.filter(trade =>
+    trade.portfolioId === options.portfolioId &&
+    (trade.appliedHoldingId === holding.id ||
+      (options.allowIdentityMatch && (trade.entityId || null) === (holding.entityId || null)
+        && tradeCashFlowIdentityKey(trade) === holdingCashFlowIdentityKey(holding))));
+  const active = selectCurrentLedgerVersions(matched);
+  const eligible = active.filter(trade => {
+    const date = assetDateToIso(trade.valueDate || trade.tradeDate);
+    return !date || date <= terminalDate;
+  });
+  result.afterValuationFlowCount = active.length - eligible.length;
+  let flows: XirrCashFlow[] | null = null;
+  if (matched.length) {
+    result.calculationBasis = "Recorded cash flows reconciled to the holding’s units, plus the dated terminal valuation.";
+    result.unavailableReason = "Recorded cash flows do not fully reconcile to this holding’s units, currency and valuation date.";
+    if (eligible.every(trade => trade.currency?.toUpperCase() === holding.currency?.toUpperCase())) {
+      flows = buildHoldingLedgerCashFlows({ ...options, transactions: eligible });
+    }
+  } else {
+    const purchaseDate = assetDateToIso(holding.purchaseDate);
+    const purchaseValue = holding.purchaseValue;
+    if (purchaseDate && purchaseDate < terminalDate && purchaseValue != null
+      && Number.isFinite(purchaseValue) && purchaseValue > 0) {
+      flows = [{ date: new Date(`${purchaseDate}T00:00:00Z`), amount: -purchaseValue }];
+      result.calculationBasis = "Dated purchase value and latest valuation; assumes no intervening cash flows because none are recorded.";
+    }
+  }
+  if (!flows?.length) return result;
+  const withTerminal = [...flows, { date: new Date(`${terminalDate}T00:00:00Z`), amount: options.currentValue }];
+  const rate = calculateXIRR(withTerminal);
+  if (rate == null || !Number.isFinite(rate)) return result;
+  return {
+    ...result, calculatedXirr: rate * 100, calculationStatus: "ok", unavailableReason: null,
+    includedFlowCount: withTerminal.length,
+    variancePercentagePoints: reported == null ? null : rate * 100 - reported,
+  };
+}

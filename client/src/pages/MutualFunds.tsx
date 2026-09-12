@@ -378,6 +378,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       groupId: h.entityName && h.entityName !== "Unknown" ? h.entityName : "Unassigned",
       groupLabel: h.entityName && h.entityName !== "Unknown" ? h.entityName : "Unassigned",
       irr: h.irr ?? null,
+      performance: h.performance,
       quantity: h.quantity ?? null,
       avgCost: h.avgCost ?? null,
       marketPrice: h.marketPrice ?? null,
@@ -394,7 +395,11 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       isin: h.isin ?? null,
       isinEditable: true,
       folio: h.accountId ?? null,
-      extraFields: h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : undefined,
+      extraFields: {
+        ...(h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : {}),
+        "XIRR basis": h.performance?.calculationBasis,
+        "XIRR unavailable reason": h.performance?.unavailableReason,
+      },
       detailActions: h.portfolioId ? [{ label: "Open portfolio", onClick: () => { window.location.href = `/mutual-funds/${h.portfolioId}`; } }] : undefined,
     }));
   }, [filteredHoldings]);

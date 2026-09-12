@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { calculateMfHoldingPerformance } from "./mf-holding-performance";
+import { assetDateToIso } from "@shared/asset-date";
+
+const options = {
+  holding: { id: "fund", companyName: "Example Fund", entityId: "owner", currency: "INR",
+    quantity: 100, purchaseValue: 1000, purchaseDate: "30-Sept-2024", irr: 9 },
+  portfolioId: "portfolio", allowIdentityMatch: true, transactions: [],
+  currentValue: 900, valuationDate: "10-Sep-2026", statementDate: "02-Aug-2026",
+};
+test("September dates and negative calculated returns are supported; statement XIRR stays separate", () => {
+  assert.equal(assetDateToIso("30-Sept-2024"), "2024-09-30");
+  assert.equal(assetDateToIso("31-Sept-2024"), null);
+  assert.equal(assetDateToIso("30-Jann-2024"), null);
+  const result = calculateMfHoldingPerformance(options);
+  const years = (Date.parse("2026-09-10") - Date.parse("2024-09-30")) / 86400000 / 365;
+  assert.ok(Math.abs(result.calculatedXirr! - ((.9 ** (1 / years)) - 1) * 100) < 1e-7);
+  assert.equal(result.reportedXirr, 9);
+  assert.equal(result.reportedAsOfDate, "2026-08-02");
+  assert.equal(result.asOfDate, "2026-09-10");
+  assert.match(result.calculationBasis, /assumes no intervening/);
+});
+test("the reported Nippon holding inputs produce a calculated negative XIRR", () => {
+  const result = calculateMfHoldingPerformance({
+    ...options, holding: { ...options.holding, quantity: 214878, purchaseValue: 21798836, irr: null },
+    currentValue: 214878 * 98.6,
+  });
+  assert.equal(result.calculationStatus, "ok");
+  assert.ok(result.calculatedXirr! < -1.4 && result.calculatedXirr! > -1.5);
+});
+test("invalid, missing and same-day purchase dates stay unavailable", () => {
+  for (const purchaseDate of [null, "", "31-02-2024", "10-Sep-2026", "11-Sep-2026"]) {
+    assert.equal(calculateMfHoldingPerformance({ ...options, holding: { ...options.holding, purchaseDate } }).calculatedXirr, null);
+  }
+});
+const buy = { id: "buy", portfolioId: "portfolio", entityId: "owner", appliedHoldingId: "fund",
+  currency: "INR", action: "BUY", quantity: 100, amount: 800, tradeDate: "2024-09-30" };
+test("reconciled ledger takes precedence; partial or wrong-currency history cannot use the purchase fallback", () => {
+  const result = calculateMfHoldingPerformance({ ...options, transactions: [buy] });
+  assert.ok(result.calculatedXirr! > 0);
+  assert.match(result.calculationBasis, /Recorded cash flows/);
+  for (const row of [{ ...buy, quantity: 50 }, { ...buy, currency: "USD" }, { ...buy, tradeDate: "invalid" }]) {
+    assert.equal(calculateMfHoldingPerformance({ ...options, transactions: [row] }).calculatedXirr, null);
+  }
+});
+test("foreign portfolio records cannot affect the holding; terminal date cuts off later payouts", () => {
+  assert.ok(calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, portfolioId: "other" }] }).calculatedXirr! < 0);
+  const result = calculateMfHoldingPerformance({ ...options, transactions: [buy,
+    { ...buy, id: "income", action: "DIVIDEND", quantity: 0, amount: 500, tradeDate: "2026-09-11" },
+  ] });
+  assert.equal(result.afterValuationFlowCount, 1);
+  assert.equal(result.includedFlowCount, 2);
+});

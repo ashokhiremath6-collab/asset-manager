@@ -3,6 +3,7 @@ import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToT
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import { bootstrapCanonicalData } from "./canonical-bootstrap";
 import { alternativePurchaseSummary } from "./alternative-purchase-summary";
+import { calculateMfHoldingPerformance } from "./mf-holding-performance";
 import { retainDailyQuoteProvenance, type DailyQuote } from "./daily-quote";
 import {
   insertSifMasterSchema,
@@ -4668,17 +4669,25 @@ export async function registerRoutes(
       // Shared overlay logic — same repricing used by /api/dashboard and
       // /api/family-groups/summary (server/mfLiveNav.ts).
       const liveNavOverlay = await buildMfLiveNavOverlay();
+      const mfTransactions = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        storage.getTradeTransactions(tenantId, tx));
       let pricedLive = 0;
       let eligibleHoldings = 0;
       let liveNavDate: string | null = null;
 
       for (const p of mfPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
-        const latest = snaps[0];
+        const latest = sortSnapshotsByStatementDate(snaps)[0];
         if (!latest) continue;
         if (!latestDate || latest.asOfDate > latestDate) latestDate = latest.asOfDate;
         const sourceHoldings = await storage.getHoldingsBySnapshot(latest.id);
         const holdings = await overlayHoldingRead(req, tenantId, "equity_holding", sourceHoldings);
+        const portfolioTransactions = mfTransactions.filter(transaction => transaction.portfolioId === p.id);
+        const identityCounts = new Map<string, number>();
+        for (const row of holdings) {
+          const key = holdingCashFlowIdentityKey({ ...row, id: row.id });
+          identityCounts.set(key, (identityCounts.get(key) || 0) + 1);
+        }
         totalValue += latest.totalValue || 0;
         for (const h of holdings) {
           // Keep the response total on the same effective baseline as the
@@ -4714,9 +4723,18 @@ export async function registerRoutes(
             totalValue += (currentValue || 0) - (h.currentValue || 0);
           }
           entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (currentValue || 0);
+          const performance = calculateMfHoldingPerformance({
+            holding: { ...h, id: h.id, currency: h.currency || p.currency },
+            portfolioId: p.id, transactions: portfolioTransactions,
+            allowIdentityMatch: identityCounts.get(holdingCashFlowIdentityKey({ ...h, id: h.id })) === 1,
+            currentValue, valuationDate: liveNav ? liveNav.date : latest.asOfDate,
+            statementDate: latest.asOfDate,
+          });
           allHoldings.push({
             ...h,
-            irr,
+            irr: performance.calculatedXirr,
+            reportedXirr: irr,
+            performance,
             currentValue,
             marketPrice,
             entityName,
@@ -7648,6 +7666,23 @@ export async function registerRoutes(
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
       const [holding] = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
         overlayHoldingRows(tx, tenantId, "equity_holding", [sourceHolding]));
+
+      if (portfolio.type === "MUTUAL_FUND") {
+        const [overlay, transactions, siblings] = await Promise.all([
+          buildMfLiveNavOverlay(),
+          withTenantDbContext(getUserId(req), tenantId, tx => storage.getTradeTransactions(tenantId, tx)),
+          storage.getHoldingsBySnapshot(snapshot.id).then(rows => overlayHoldingRead(req, tenantId, "equity_holding", rows)),
+        ]);
+        const live = (portfolio.currency || "INR").toUpperCase() === "INR" ? overlay.lookup(holding) : null;
+        return res.json(calculateMfHoldingPerformance({
+          holding: { ...holding, id: holding.id, currency: holding.currency || portfolio.currency },
+          portfolioId: portfolio.id, transactions,
+          allowIdentityMatch: siblings.filter(candidate =>
+            holdingCashFlowIdentityKey({ ...candidate, id: candidate.id }) === holdingCashFlowIdentityKey({ ...holding, id: holding.id })).length === 1,
+          currentValue: live ? holding.quantity * live.nav : holding.currentValue,
+          valuationDate: live ? live.date : snapshot.asOfDate, statementDate: snapshot.asOfDate,
+        }));
+      }
 
       // An explicit LRS register is the authoritative performance ledger for
       // that entry. Do not fall back to the source trade ledger after a manual

@@ -10,6 +10,7 @@ export type AssetPerformanceComparison = {
   calculationStatus?: "ok" | "incomplete" | "unavailable" | "not-applicable";
   unavailableReason?: string | null;
   reportedSource?: string | null;
+  calculationBasis?: string | null;
   rateUnit?: "fraction" | "percentage-points";
 };
 
