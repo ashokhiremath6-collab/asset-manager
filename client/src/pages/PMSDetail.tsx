@@ -436,6 +436,7 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
               variancePercentagePoints: irrData.variancePercentagePoints,
               includedFlowCount: irrData.includedFlowCount,
               afterValuationFlowCount: irrData.afterValuationFlowCount,
+              calculationBasis: irrData.calculationBasis,
               asOfDate: irrData.asOfDate,
               calculationStatus: irrData.calculationStatus ?? (irrData.calculatedXirr == null ? "incomplete" : "ok"),
               unavailableReason: irrData.unavailableReason || "Add the opening investment and every later investment or withdrawal. The latest complete statement value is added automatically as the terminal cash flow.",
@@ -443,6 +444,13 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
           />
         )}
 
+        {irrData?.openingPurchaseUsed && (
+          <div className="rounded-md border bg-muted/20 p-3 text-xs" data-testid="saved-opening-purchase">
+            <strong>Opening investment from saved holding: {fmtAmt(irrData.openingPurchaseUsed.amount)}</strong>
+            {" · "}{formatAssetDate(irrData.openingPurchaseUsed.date)}
+            <p className="mt-1 text-muted-foreground">Included once in the XIRR calculation. This is the existing purchase record, not another investment or editable ledger entry.</p>
+          </div>
+        )}
         {cashFlows.length === 0 && !flowsLoading ? (
           <div className="text-center py-8 text-muted-foreground text-sm">
             <Receipt className="size-8 mx-auto mb-2 opacity-40" />

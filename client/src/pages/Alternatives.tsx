@@ -545,6 +545,7 @@ export default function Alternatives() {
       {/* Table */}
       <p className="text-xs text-muted-foreground" data-testid="alternative-xirr-basis">
         XIRRs use recorded net payouts and the remaining investment value at its statement date.
+        {" "}Where disclosed, a single saved dated purchase supplies the opening investment without creating another ledger entry.
         Later payouts wait for a newer valuation. Missing payouts are not inferred.
         Statement-reported XIRR is labelled separately on each holding, never substituted for calculated XIRR.
         Purchase values come from saved statements; unrealized gains exclude payouts.

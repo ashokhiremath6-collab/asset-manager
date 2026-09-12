@@ -92,6 +92,8 @@ export function calculatePmsXirrComparison(input: {
   includeCashFlows?: boolean;
   /** Existing purchase evidence that the opening investment must cover. Never invent an opening flow. */
   expectedOpeningDate?: string | null;
+  /** Opt-in for a single Alternatives holding; read-time evidence, never a persisted transaction. */
+  openingPurchase?: { date: string | null; amount: number | null } | null;
 }) {
   const terminalDate = isoDate(input.terminalDate);
   const terminalDateMs = terminalDate?.getTime() ?? 0;
@@ -108,6 +110,26 @@ export function calculatePmsXirrComparison(input: {
   let invalidFlowCount = 0;
 
   const activeFlows = activeCashFlows(input.flows);
+  const purchaseDate = isoDate(input.openingPurchase?.date);
+  const purchaseAmount = input.openingPurchase?.amount;
+  // A later contribution or a capital withdrawal makes snapshot cost an
+  // ambiguous opening basis. Never add it on top of an investment ledger.
+  const hasAmbiguousHistory = activeFlows.some(flow =>
+    CONTRIBUTION_TYPES.has(flow.type)
+    || ["WITHDRAWAL", "CAPITAL_DISTRIBUTION", "PRINCIPAL_REPAYMENT"].includes(flow.type)
+    || (!!purchaseDate && !!isoDate(flow.date) && isoDate(flow.date)!.getTime() < purchaseDate.getTime()))
+    || input.flows.some(flow => flow.entryKind === "REVERSAL"
+      && input.flows.some(parent => parent.id === flow.supersedesId && CONTRIBUTION_TYPES.has(parent.type)));
+  const openingPurchaseUsed = purchaseDate && terminalDate && purchaseDate < terminalDate
+    && purchaseAmount != null && Number.isFinite(purchaseAmount) && purchaseAmount > 0
+    && !hasAmbiguousHistory
+    ? { date: input.openingPurchase!.date!, amount: purchaseAmount }
+    : null;
+  if (openingPurchaseUsed) {
+    preTaxCashFlows.push({ date: purchaseDate!, amount: -openingPurchaseUsed.amount });
+    postTaxCashFlows.push({ date: purchaseDate!, amount: -openingPurchaseUsed.amount });
+    totalInvested += openingPurchaseUsed.amount;
+  }
   for (const flow of activeFlows) {
     const date = isoDate(flow.date);
     const amount = Number(flow.amount);
@@ -165,7 +187,7 @@ export function calculatePmsXirrComparison(input: {
     && Number.isFinite(currentValue)
     && currentValue >= 0;
   const expectedOpeningDate = isoDate(input.expectedOpeningDate);
-  const missingOpeningInvestment = !!expectedOpeningDate && !activeFlows.some(flow => {
+  const missingOpeningInvestment = !openingPurchaseUsed && !!expectedOpeningDate && !activeFlows.some(flow => {
     const date = isoDate(flow.date);
     return CONTRIBUTION_TYPES.has(flow.type) && date != null
       && date.getTime() <= expectedOpeningDate.getTime()
@@ -184,6 +206,10 @@ export function calculatePmsXirrComparison(input: {
     : null;
 
   return {
+    openingPurchaseUsed,
+    calculationBasis: openingPurchaseUsed
+      ? `Saved holding purchase value (${openingPurchaseUsed.amount}) dated ${openingPurchaseUsed.date}, plus recorded cash flows through ${input.terminalDate}. Assumes one opening investment and no unrecorded intervening flows. The purchase is used once for calculation only; no ledger entry was created.`
+      : null,
     ...(input.includeCashFlows ? {
       xirrCashFlows: canCalculate ? postTaxCashFlows.map(flow => ({
         date: flow.date.toISOString().slice(0, 10), amount: flow.amount,
@@ -205,7 +231,7 @@ export function calculatePmsXirrComparison(input: {
     postTaxAbsoluteGain:
       totalInvested > 0 ? currentValue + totalReturned - totalInvested - explicitTaxPaid : null,
     activeFlowCount: activeFlows.length,
-    includedFlowCount,
+    includedFlowCount: includedFlowCount + Number(!!openingPurchaseUsed),
     afterValuationFlowCount,
     invalidFlowCount,
     missingOpeningInvestment,

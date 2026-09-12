@@ -17,7 +17,13 @@ An Alternatives ledger starting after a known purchase date is incomplete openin
 
 **Why:** A misclassified receipt can become the entire investment basis and mathematically produce an enormous annualised return over a few days. This is a cash-flow coverage problem, not necessarily a numerical solver failure.
 
-**How to apply:** Require opening contribution coverage on or before the saved inception date, retain reported returns separately, and have the user correct the live entry classification and record the missing opening investment.
+**How to apply:** Require opening contribution coverage or the explicitly disclosed saved-purchase basis below. Retain reported returns separately and correct misclassified receipts rather than treating them as investments.
+
+A single Alternatives holding's saved dated purchase may provide the opening investment as a read-time calculation input when the active ledger has no contributions and no ambiguous capital withdrawals/repayments. Never persist a duplicate investment or add snapshot cost on top of an investment ledger.
+
+**Why:** The user confirmed that the original purchase already exists in the imported holding and should not need re-entry. This is an evidence-based calculation assumption, not verification of complete transaction history.
+
+**How to apply:** Clearly disclose the saved purchase amount/date and the assumption of no unrecorded intervening flows. Any explicit investment ledger takes precedence; ambiguous contribution or repayment histories require review. Correcting a misclassified investment to a distribution permits the saved purchase basis, but reversing an investment must not resurrect it implicitly.
 
 PMS/Alternatives source ledgers remain append-only even for manually entered rows. Edits must create linked corrections, and financial consumers must select the active correction chain.
 

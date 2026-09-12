@@ -4519,6 +4519,9 @@ export async function registerRoutes(
             reportedXirrPct: statedIrr,
             includeCashFlows: true,
             expectedOpeningDate: snapshotDateToIso(purchase.purchaseDate),
+            openingPurchase: holdings.length === 1 ? {
+              date: snapshotDateToIso(purchase.purchaseDate), amount: purchase.purchaseValue,
+            } : null,
           });
           irr = comparison.calculatedPostTaxXirr != null
             ? comparison.calculatedPostTaxXirr * 100
@@ -16470,11 +16473,15 @@ RULES:
       const comparison = calculatePmsXirrComparison({
         flows,
         currentValue,
-        terminalDate: latestSnapshot?.asOfDate || null,
+        terminalDate: snapshotDateToIso(latestSnapshot?.asOfDate),
         reportedXirrPct,
         expectedOpeningDate: portfolio.type === "ALTERNATIVES"
           ? snapshotDateToIso(alternativePurchaseSummary(latestHoldings, portfolio.purchaseDate, currentValue).purchaseDate)
           : null,
+        openingPurchase: portfolio.type === "ALTERNATIVES" && latestHoldings.length === 1 ? {
+          date: snapshotDateToIso(alternativePurchaseSummary(latestHoldings, portfolio.purchaseDate, currentValue).purchaseDate),
+          amount: alternativePurchaseSummary(latestHoldings, portfolio.purchaseDate, currentValue).purchaseValue,
+        } : null,
       });
 
       res.json({

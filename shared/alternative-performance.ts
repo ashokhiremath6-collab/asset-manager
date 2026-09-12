@@ -8,6 +8,7 @@ export type AlternativePerformanceInput = {
     calculatedPostTaxXirr?: number | null;
     asOfDate?: string | null;
     xirrCashFlows?: { date: string; amount: number }[];
+    calculationBasis?: string | null;
   };
 };
 
@@ -39,6 +40,6 @@ export function combineAlternativePerformance(rows: AlternativePerformanceInput[
   if (value == null || !Number.isFinite(value)) return unavailable("The combined cash flows do not produce a valid XIRR.");
   return {
     status: "calculated" as const, value: value * 100, reason: null, covered,
-    description: `Net payouts plus remaining values as of ${dates[0]}; based on recorded history, not averaged percentages.`,
+    description: `Net payouts plus remaining values as of ${dates[0]}; ${rows.some(row => row.performance.calculationBasis) ? "includes saved purchase evidence where disclosed" : "based on recorded history"}, not averaged percentages.`,
   };
 }
