@@ -27,7 +27,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
-import { calculateCombinedPmsXirr } from "@shared/pms-xirr";
+import { selectPmsDisplayReturn, summarizePmsReturns } from "@shared/pms-xirr";
 import { PmsStatementVault } from "@/components/PmsStatementVault";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -44,6 +44,7 @@ interface PmsItem {
   holdingsCount: number;
   asOfDate: string | null;
   irr: number | null;
+  calculatedXirrPct?: number | null;
   calculationStatus?: string;
   calculationCurrency?: string;
   calculationAsOfDate?: string | null;
@@ -189,10 +190,11 @@ export default function PMS() {
   });
 
   // Summary stats
-  const globalBase = (pmsList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
+  const globalBase = (pmsList || []).filter(p => globalEntityFilter.matchesName(p.entityName))
+    .map(p => ({ ...p, irr: selectPmsDisplayReturn(p).value }));
   const totalValue = globalBase.reduce((s, p) => s + p.latestValue, 0);
   const totalStocks = globalBase.reduce((s, p) => s + p.holdingsCount, 0);
-  const blendedXirr = calculateCombinedPmsXirr(globalBase);
+  const blendedXirr = summarizePmsReturns(globalBase);
   const globalPortfolioCount = new Set(globalBase.map(p => p.id)).size;
 
   // Unique entities for filter pills
@@ -217,7 +219,8 @@ export default function PMS() {
 
   // Filter + sort
   const filtered = useMemo(() => {
-    let rows = (pmsList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
+    let rows = (pmsList || []).filter(p => globalEntityFilter.matchesName(p.entityName))
+      .map(p => ({ ...p, irr: selectPmsDisplayReturn(p).value }));
     if (entityFilter !== "all") rows = rows.filter(p => p.entityName === entityFilter);
     if (fundSearch.trim()) {
       const q = fundSearch.trim().toLowerCase();
@@ -443,7 +446,7 @@ export default function PMS() {
           </Card>
           <Card className="border-border/60">
             <CardContent className="px-5 py-4">
-              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Combined calculated XIRR</p>
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">{blendedXirr.label}</p>
               <p
                 className={cn(
                   "text-2xl font-bold font-mono tracking-tight mt-1.5",
@@ -458,7 +461,7 @@ export default function PMS() {
                 {blendedXirr.xirr == null ? "—" : `${blendedXirr.xirr.toFixed(2)}%`}
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {blendedXirr.reason || `Combined dated cash flows across ${blendedXirr.includedPortfolios} portfolios; not an average of returns`}
+                {blendedXirr.reason || blendedXirr.description}
               </p>
             </CardContent>
           </Card>
@@ -577,17 +580,17 @@ export default function PMS() {
           <CardContent className="p-0">
             <ChevronHoldingsTable
               testIdPrefix="pms"
-              xirrLabel="Calculated XIRR %"
+              xirrLabel="XIRR / return %"
               groupXirr={Object.fromEntries(Array.from(new Set(filtered.map(p => p.entityName || "Unassigned"))).map(group => {
-                const result = calculateCombinedPmsXirr(filtered.filter(p => (p.entityName || "Unassigned") === group));
+                const result = summarizePmsReturns(filtered.filter(p => (p.entityName || "Unassigned") === group));
                 return [group, { status: result.xirr == null ? "unavailable" as const : "calculated" as const,
-                  value: result.xirr, reason: result.reason, label: result.xirr == null ? "Unavailable" : undefined, description: "Combined dated cash flows, not a weighted average." }];
+                  value: result.xirr, reason: result.reason, label: result.xirr == null ? "Unavailable" : undefined, description: `${result.label}: ${result.description}` }];
               }))}
               rows={filtered.map((pms): ChevronRow => ({
                 id: `${pms.id}:${pms.entityId || "unassigned"}`,
                 name: pms.name,
-                subLabel: [pms.entityName, `Calculated XIRR in ${pms.calculationCurrency || "INR"} through ${formatAssetDate(pms.calculationAsOfDate)}`,
-                  pms.latestReported ? `${pms.latestReported.label}: ${pms.latestReported.valuePct.toFixed(2)}% (${formatAssetDate(pms.latestReported.date)})` : "Statement return unavailable",
+                subLabel: [pms.entityName, `${selectPmsDisplayReturn(pms).label} · ${formatAssetDate(selectPmsDisplayReturn(pms).date)}`,
+                  pms.calculationStatus === "ok" && pms.latestReported ? `${pms.latestReported.label}: ${pms.latestReported.valuePct.toFixed(2)}% (${formatAssetDate(pms.latestReported.date)})` : null,
                   pms.irr == null ? pms.unavailableReason : null].filter(Boolean).join(" · "),
                 groupId: pms.entityName || "Unassigned",
                 groupLabel: pms.entityName || "Unassigned",
@@ -624,7 +627,7 @@ export default function PMS() {
                     <SortTh label="Manager / Provider" k="manager" />
                     <SortTh label="Current Value" k="latestValue" right />
                     <SortTh label="Holdings" k="holdingsCount" right />
-                    <SortTh label="Calculated XIRR" k="irr" right />
+                    <SortTh label="XIRR / return" k="irr" right />
                     <th className="px-4 py-3 text-right">Statement return</th>
                     <SortTh label="As of Date" k="asOfDate" right />
                     <th className="w-10" />
@@ -687,7 +690,7 @@ export default function PMS() {
                             className={cn("font-mono text-sm tabular-nums", pms.irr >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400")}
                             data-testid={`text-pms-irr-${pms.id}`}
                           >
-                            {pms.irr.toFixed(1)}%
+                            {pms.irr.toFixed(2)}%
                           </span>
                         ) : (
                           <span className="text-muted-foreground">—</span>
@@ -695,6 +698,7 @@ export default function PMS() {
                       </td>
 
                       <td className="px-4 py-3 text-right text-xs">
+                        <div className="text-muted-foreground">{selectPmsDisplayReturn(pms).label} · {formatAssetDate(selectPmsDisplayReturn(pms).date)}</div>
                         {pms.latestReported ? <><div>{pms.latestReported.valuePct.toFixed(2)}%</div><div className="text-muted-foreground">{pms.latestReported.label} · {formatAssetDate(pms.latestReported.date)}</div></> : "—"}
                       </td>
                       {/* As of date */}

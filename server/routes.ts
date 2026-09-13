@@ -4426,7 +4426,10 @@ export async function registerRoutes(
           latestValue,
           holdingsCount: holdings.length,
           asOfDate: latest.asOfDate || null,
-          irr: performance.calculatedPostTaxXirr == null ? null : performance.calculatedPostTaxXirr * 100,
+          // A missing ledger must not erase the independently reported return.
+          irr: performance.calculatedPostTaxXirr == null
+            ? performance.latestReported?.valuePct ?? null
+            : performance.calculatedPostTaxXirr * 100,
           calculatedXirrPct: performance.calculatedPostTaxXirr == null ? null : performance.calculatedPostTaxXirr * 100,
           calculationStatus: performance.calculationStatus,
           unavailableReason: performance.unavailableReason,

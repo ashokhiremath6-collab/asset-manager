@@ -32,3 +32,9 @@ Large monetary values must not use PostgreSQL single-precision real when preserv
 **Why:** A regression fixture lost fifty paise on a crore-scale closing valuation. Widening numeric precision prevents future loss but cannot reconstruct amounts already rounded in old records.
 
 **How to apply:** Re-import authoritative source statements to repair already-rounded figures; never adjust historical amounts by guessing.
+
+Adding calculated XIRR must preserve independently reported returns for other PMS mandates without complete ledgers.
+
+**Why:** A calculated-only display hid every other fund's existing statement XIRR while addressing one fund's history. The user explicitly requires item-specific fixes not to suppress other items.
+
+**How to apply:** Prefer a usable calculation, otherwise show the dated statement return with its original label. Keep indicative value-weighted summaries distinct from a cash-flow-calculated portfolio XIRR, disclose missing coverage, and test mixed-coverage portfolios together.

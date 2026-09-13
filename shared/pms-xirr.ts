@@ -1,5 +1,30 @@
 import { calculateXIRR } from "./xirr";
 
+/** Missing transaction history must not hide an independently reported return. */
+export function selectPmsDisplayReturn(row: {
+  irr?: number | null; calculatedXirrPct?: number | null; calculationStatus?: string;
+  calculationAsOfDate?: string | null; asOfDate?: string | null;
+  latestReported?: { valuePct: number; date: string | null; label: string } | null;
+}) {
+  const calculated = row.calculatedXirrPct ?? (row.calculationStatus === "ok" ? row.irr : null);
+  if (typeof calculated === "number" && Number.isFinite(calculated) && row.calculationStatus !== "incomplete")
+    return { value: calculated, label: "Calculated XIRR", date: row.calculationAsOfDate ?? null };
+  if (row.latestReported && Number.isFinite(row.latestReported.valuePct))
+    return { value: row.latestReported.valuePct, label: row.latestReported.label, date: row.latestReported.date };
+  if (row.calculationStatus === undefined && typeof row.irr === "number" && Number.isFinite(row.irr))
+    return { value: row.irr, label: "Recorded XIRR", date: row.asOfDate ?? null };
+  return { value: null, label: "Return unavailable", date: null };
+}
+
+export function summarizePmsReturns(rows: Array<Parameters<typeof calculateCombinedPmsXirr>[0][number] & Parameters<typeof selectPmsDisplayReturn>[0] & { latestValue: number }>) {
+  const combined = calculateCombinedPmsXirr(rows);
+  if (combined.xirr != null) return { ...combined, label: "Combined calculated XIRR",
+    description: `Combined dated cash flows across ${rows.length} portfolios; not an average of returns.` };
+  const blended = calculateBlendedPmsXirr(rows.map(row => ({ latestValue: row.latestValue, irr: selectPmsDisplayReturn(row).value })));
+  return { ...blended, label: "Value-weighted return", reason: blended.xirr == null ? "No recorded returns available." : null,
+    description: `${blended.includedPortfolios} of ${rows.length} portfolios; value-weighted displayed returns, not a calculated portfolio XIRR. Statement dates may differ.` };
+}
+
 export function calculateCombinedPmsXirr(rows: Array<{
   calculationStatus?: string; calculationCurrency?: string;
   calculationAsOfDate?: string | null;

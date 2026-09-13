@@ -2,9 +2,28 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calculatePmsStatementPerformance } from "./pms-statement-performance";
 import { calculateXIRR } from "@shared/xirr";
-import { calculateCombinedPmsXirr } from "@shared/pms-xirr";
+import { calculateCombinedPmsXirr, selectPmsDisplayReturn, summarizePmsReturns } from "@shared/pms-xirr";
 
 const opening = { id: "initial", date: "2018-05-31", type: "INVESTMENT", amount: 3500000, description: "Initial investment" };
+test("missing history in one PMS never hides another fund's reported XIRR", () => {
+  const reported = { latestValue: 100, irr: null, calculationStatus: "incomplete",
+    latestReported: { valuePct: 21.39, date: "2026-09-02", label: "Statement XIRR" } };
+  const calculated = { latestValue: 100, calculationStatus: "ok", calculatedXirrPct: 19.25,
+    latestReported: { valuePct: 18.68, date: "2026-07-31", label: "Statement since-inception return" } };
+  assert.equal(selectPmsDisplayReturn(reported).value, 21.39);
+  assert.equal(selectPmsDisplayReturn(calculated).value, 19.25);
+  assert.equal(selectPmsDisplayReturn({ ...calculated, calculationStatus: "incomplete" }).value, 18.68);
+  const result = summarizePmsReturns([reported, calculated, { latestValue: 100, calculationStatus: "incomplete" }]);
+  assert.equal(result.label, "Value-weighted return");
+  assert.equal(result.includedPortfolios, 2);
+  assert.equal(result.xirr, (21.39 + 19.25) / 2);
+  assert.match(result.description, /2 of 3/);
+  for (const valuePct of [0, -5]) {
+    assert.equal(selectPmsDisplayReturn({ ...reported, latestReported: { ...reported.latestReported, valuePct } }).value, valuePct);
+  }
+  assert.equal(selectPmsDisplayReturn({ irr: 12 }).value, 12, "legacy payloads retain recorded returns");
+  assert.equal(selectPmsDisplayReturn({ calculationStatus: "incomplete", irr: 12 }).value, null, "do not invent a verified return from a stale calculated alias");
+});
 const withdrawal = { id: "withdrawal", date: "2021-06-15", type: "WITHDRAWAL", amount: 100000, description: "Withdrawal" };
 const topup = { id: "topup", date: "2023-03-10", type: "INVESTMENT", amount: 500000, description: "Additional capital" };
 const flows = [opening, withdrawal, topup];

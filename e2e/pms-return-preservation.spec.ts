@@ -1,0 +1,31 @@
+import { expect, test } from "@playwright/test";
+
+test("a calculated PMS and missing ledgers do not hide other statement returns", async ({ page }) => {
+  const base = { entityId: "owner", entityName: "Owner", currency: "INR", latestValue: 100,
+    investedValue: 80, holdingsCount: 1, asOfDate: "2026-08-31", irr: null,
+    calculationStatus: "incomplete", calculationCurrency: "INR" };
+  const rows = [
+    { ...base, id: "reported", name: "Reported fund", latestReported: { valuePct: 21.39, date: "2026-08-31", label: "Statement XIRR" } },
+    { ...base, id: "calculated", name: "Calculated fund", calculationStatus: "ok", calculatedXirrPct: 19.25,
+      calculationAsOfDate: "2026-08-31", latestReported: { valuePct: 18.68, date: "2026-07-31", label: "Statement since-inception return" } },
+    { ...base, id: "zero", name: "Zero return fund", latestReported: { valuePct: 0, date: "2026-08-31", label: "Statement XIRR" } },
+    { ...base, id: "missing", name: "Missing return fund" },
+  ];
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ json: path === "/api/portfolios/pms-list" ? rows
+      : path === "/api/entities" ? [{ id: "owner", name: "Owner" }] : [] });
+  });
+  await page.goto("/asset-entry-menu-test.html");
+  await page.getByTestId("fixture-asset").selectOption("pms");
+  await expect(page.getByTestId("text-pms-xirr-reported:owner")).toHaveText("21.39%");
+  await expect(page.getByTestId("text-pms-xirr-calculated:owner")).toHaveText("19.25%");
+  await expect(page.getByTestId("text-pms-xirr-zero:owner")).toHaveText("0.00%");
+  await expect(page.getByTestId("text-pms-blended-xirr")).toHaveText("13.55%");
+  await expect(page.getByText("Value-weighted return", { exact: true })).toBeVisible();
+  await expect(page.getByText(/3 of 4 portfolios/)).toBeVisible();
+  await page.getByRole("button", { name: "Detailed", exact: true }).click();
+  await expect(page.getByTestId("text-pms-irr-reported")).toHaveText("21.39%");
+  await expect(page.getByTestId("text-pms-irr-calculated")).toHaveText("19.25%");
+  await expect(page.getByTestId("text-pms-irr-zero")).toHaveText("0.00%");
+});
