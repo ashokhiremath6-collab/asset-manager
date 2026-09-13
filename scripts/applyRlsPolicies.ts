@@ -41,6 +41,28 @@ async function apply() {
     `);
     console.log("[rls] SQL helper functions: OK");
 
+    // Investor grants are not workspace memberships. Recipients can read only
+    // their own grant; only current-workspace managers can create/change grants.
+    const investorManager = `tenant_id = current_app_tenant_id() AND EXISTS (
+      SELECT 1 FROM tenant_members m WHERE m.tenant_id = investor_access_links.tenant_id
+      AND m.user_id = current_app_user_id() AND m.status = 'active' AND m.role IN ('admin', 'owner')
+    )`;
+    const investorOwner = `EXISTS (SELECT 1 FROM entities e
+      WHERE e.id = investor_access_links.entity_id AND e.tenant_id = investor_access_links.tenant_id)`;
+    for (const operation of ["select", "insert", "update", "delete"]) {
+      await client.query(`DROP POLICY IF EXISTS investor_access_${operation} ON investor_access_links`);
+    }
+    await client.query(`CREATE POLICY investor_access_select ON investor_access_links FOR SELECT
+      USING (recipient_user_id = current_app_user_id() OR (${investorManager}))`);
+    await client.query(`CREATE POLICY investor_access_insert ON investor_access_links FOR INSERT
+      WITH CHECK (${investorManager} AND ${investorOwner} AND created_by = current_app_user_id())`);
+    await client.query(`CREATE POLICY investor_access_update ON investor_access_links FOR UPDATE
+      USING (${investorManager}) WITH CHECK (${investorManager} AND ${investorOwner})`);
+    await client.query(`CREATE POLICY investor_access_delete ON investor_access_links FOR DELETE USING (false)`);
+    await client.query("ALTER TABLE investor_access_links ENABLE ROW LEVEL SECURITY");
+    await client.query("ALTER TABLE investor_access_links FORCE ROW LEVEL SECURITY");
+    console.log("[rls] restricted investor access: tenant manager writes, recipient-only reads");
+
     for (const table of ["stock_categories", "stock_category_assignments"]) {
       for (const operation of ["select", "insert", "update", "delete"]) {
         await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);

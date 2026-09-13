@@ -51,6 +51,7 @@ import CasImport from "@/pages/CasImport";
 import StatementVault from "@/pages/StatementVault";
 import GroupsPage from "@/pages/GroupsPage";
 import SharingPage from "@/pages/SharingPage";
+import InvestorPortal from "@/pages/InvestorPortal";
 import ForecastTool from "@/pages/ForecastTool";
 import ForensicAnalysis from "@/pages/ForensicAnalysis";
 import BridgeAnalysis from "@/pages/BridgeAnalysis";
@@ -178,20 +179,18 @@ function AppContent() {
     return <AuthPage />;
   }
 
-  return <Router />;
+  if (user.investorOnly || window.location.pathname.startsWith("/investor/")) {
+    return <InvestorPortal userId={user.id} />;
+  }
+  return <PrivacyProvider><EntityFilterProvider><Router /><UpdateBanner /></EntityFilterProvider></PrivacyProvider>;
 }
 
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <PrivacyProvider>
-          <EntityFilterProvider>
             <Toaster />
             <AppContent />
-            <UpdateBanner />
-          </EntityFilterProvider>
-        </PrivacyProvider>
       </TooltipProvider>
     </QueryClientProvider>
   );

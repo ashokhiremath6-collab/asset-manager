@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { UserPlus, Users, Shield } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import InvestorAccessPanel from "@/components/InvestorAccessPanel";
 
 interface WorkspaceMember {
   userId: string;
@@ -108,6 +109,7 @@ export default function SharingPage() {
         </p>
       </div>
 
+      {canManage && <InvestorAccessPanel />}
       {canManage && (
         <Card>
           <CardHeader>

@@ -1,4 +1,6 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
+import { investorApiBoundary } from "./investor-access-policy";
+import { registerInvestorAccessRoutes } from "./investor-access";
 import type { Express, Request, Response, NextFunction } from "express";
 import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToTenant, withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
@@ -2399,6 +2401,8 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  app.use("/api", investorApiBoundary);
+  registerInvestorAccessRoutes(app);
   registerHoldingCorrectionRoutes(app);
   await seedEntities();
   await seedDefaultPortfolios();
@@ -2873,7 +2877,7 @@ export async function registerRoutes(
       const user = await storage.createUser({ username, password: hashed, email: cleanEmail });
       req.login(user, (err) => {
         if (err) { res.status(500).json({ message: "Login failed after registration" }); return; }
-        res.json({ id: user.id, username: user.username });
+        res.json({ id: user.id, username: user.username, investorOnly: user.investorOnly });
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Registration failed" });
@@ -2886,7 +2890,7 @@ export async function registerRoutes(
       if (!user) { res.status(401).json({ message: info?.message || "Invalid credentials" }); return; }
       req.login(user, (loginErr) => {
         if (loginErr) return next(loginErr);
-        res.json({ id: user.id, username: user.username });
+        res.json({ id: user.id, username: user.username, investorOnly: user.investorOnly });
       });
     })(req, res, next);
   });
@@ -2976,7 +2980,7 @@ export async function registerRoutes(
     res.set("Pragma", "no-cache");
     if (!req.isAuthenticated()) { res.status(401).json({ message: "Not authenticated" }); return; }
     const user = req.user as any;
-    res.json({ id: user.id, username: user.username, isSystemAdmin: user.isSystemAdmin === true });
+    res.json({ id: user.id, username: user.username, isSystemAdmin: user.isSystemAdmin === true, investorOnly: user.investorOnly === true });
   });
 
   // ─── Workspace sharing / access management ──────────────────────────────
@@ -3018,6 +3022,10 @@ export async function registerRoutes(
     const target = await storage.getUserByUsername(username.trim());
     if (!target) {
       res.status(404).json({ message: `No app user found with username "${username.trim()}". They must create an account in this app first.` });
+      return;
+    }
+    if (target.investorOnly) {
+      res.status(409).json({ message: "This is a restricted investor account. Manage its access using Restricted investor links, not workspace membership." });
       return;
     }
     const existing = await storage.getTenantMember(tenantId, target.id);
@@ -4957,6 +4965,7 @@ export async function registerRoutes(
           schema.privateInvestments, schema.privateEquityFunds, schema.debtFunds,
           schema.insurancePolicies, schema.realEstateProperties, schema.fixedIncomeHoldings,
           schema.casStatementDocuments, schema.casStatementFilings,
+          schema.investorAccessLinks,
         ] as const;
 
         for (const [, g] of Array.from(groups)) {

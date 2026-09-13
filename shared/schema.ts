@@ -60,6 +60,7 @@ export const users = pgTable("users", {
   password: text("password").notNull(),
   email: text("email"),
   isSystemAdmin: boolean("is_system_admin").notNull().default(false),
+  investorOnly: boolean("investor_only").notNull().default(false),
 });
 
 export const insertUserSchema = createInsertSchema(users).pick({
@@ -2039,6 +2040,21 @@ export type TenantMember = typeof tenantMembers.$inferSelect;
 export type InsertTenantMember = z.infer<typeof insertTenantMemberSchema>;
 
 // ─── Tenant Invitations ──────────────────────────────────
+export const investorAccessLinks = pgTable("investor_access_links", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  createdBy: varchar("created_by").notNull().references(() => users.id),
+  recipientUserId: varchar("recipient_user_id").references(() => users.id),
+  label: text("label").notNull(),
+  status: text("status").notNull().default("draft"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, t => [
+  index("investor_access_tenant_idx").on(t.tenantId),
+  uniqueIndex("investor_access_recipient_idx").on(t.recipientUserId),
+]);
+
 export const tenantInvitations = pgTable("tenant_invitations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
