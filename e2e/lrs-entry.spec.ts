@@ -238,12 +238,15 @@ test("holding details label dividends and splits by their recorded event type", 
   )));
   await page.getByTestId("row-lrs-holding-manual-a").click();
   const dialog = page.getByTestId("dialog-holding-detail");
+  await expect(dialog.getByTestId("button-detail-reconstruct-history")).toBeInViewport();
   for (const label of ["Buy", "Sale", "Subscription", "Redemption", "Dividends", "Splits", "Interest / Coupon", "OTHER EVENT"]) {
     await expect(dialog.getByRole("cell", { name: label, exact: true })).toHaveCount(1);
   }
   const history = page.getByTestId("holding-transaction-history");
   await history.scrollIntoViewIfNeeded();
   await history.screenshot({ path: testInfo.outputPath("transaction-labels.png") });
+  await dialog.getByTestId("button-detail-reconstruct-history").click();
+  await expect(page).toHaveURL(/\/portfolio\/stock\/portfolio-a\/snapshot-a\/manual-a$/);
 });
 
 test("holding history removes reviewed duplicates and exports only the final version", async ({ page }, testInfo) => {

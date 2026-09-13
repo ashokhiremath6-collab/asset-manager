@@ -166,6 +166,8 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
   }, [allTrades, row]);
 
   if (!row) return null;
+  const historyAction = row.detailActions?.find((action) =>
+    /reconstruct|investment history|transaction history/i.test(action.label));
   const cur = row.currency || "INR";
   const gain = row.gainValue ?? ((row.currentValue ?? 0) - (row.purchaseValue ?? 0));
   const performance: AssetPerformanceComparison = remotePerformance || row.performance || {
@@ -198,6 +200,14 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </div>
           )}
         </DialogHeader>
+        {historyAction && (
+          <div className="rounded-md border bg-muted/30 p-3">
+            <Button onClick={() => { onClose(); historyAction.onClick(); }} data-testid="button-detail-reconstruct-history">
+              {historyAction.label}
+            </Button>
+            <p className="mt-2 text-xs text-muted-foreground">Review and update this investment’s dated transaction history.</p>
+          </div>
+        )}
         {(row.provenance || row.editDisabledReason) && (
           <div className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
             {row.provenance && <p><span className="font-medium text-foreground">Record source:</span> {row.provenance}</p>}
@@ -280,7 +290,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
                 <Pencil className="size-3.5 mr-1.5" /> Edit
               </Button>
             )}
-            {(row.detailActions || []).map((a) => (
+            {(row.detailActions || []).filter((a) => a !== historyAction).map((a) => (
               <Button key={a.label} variant="outline" size="sm" onClick={() => { onClose(); a.onClick(); }} data-testid={`button-detail-action-${a.label.toLowerCase().replace(/\s+/g, "-")}`}>
                 {a.label}
               </Button>

@@ -41,4 +41,9 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await expect(page.getByText("Astec owned stock", { exact: true })).toHaveCount(0);
   await expect(page.getByTestId("direct-stocks-snapshot-total")).toContainText("2,000");
   await expect.poll(() => historyScopes.some(url => url.includes("entityIds=other"))).toBe(true);
+  await page.getByText("Other owned stock", { exact: true }).click();
+  const historyButton = page.getByTestId("button-stock-reconstruct-history");
+  await expect(historyButton).toBeInViewport();
+  await historyButton.click();
+  await expect(page).toHaveURL(/\/portfolio\/stock\/direct\/snapshot\/b$/);
 });

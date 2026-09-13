@@ -651,7 +651,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       <Dialog open={!!categoryHolding} onOpenChange={(open) => { if (!open) setCategoryHolding(null); }}>
         <DialogContent className="max-w-md" data-testid="dialog-assign-stock-subcategory">
           <DialogHeader>
-            <DialogTitle>Allocate shares across strategies</DialogTitle>
+            <DialogTitle>Investment history and strategy allocation</DialogTitle>
           </DialogHeader>
           {categoryHolding && portfolioId && (
             <div className="space-y-4">
@@ -660,6 +660,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <div className="text-sm text-muted-foreground">
                   {[categoryHolding.entityName, categoryHolding.ticker || categoryHolding.isin].filter(Boolean).join(" · ")}
                 </div>
+              </div>
+              <div className="rounded-md border bg-muted/30 p-3">
+                <Button data-testid="button-stock-reconstruct-history" onClick={() => navigate(`/portfolio/stock/${encodeURIComponent(categoryHolding.portfolioId || portfolioId)}/${encodeURIComponent(categoryHolding.snapshotId || activeSnapshotId)}/${encodeURIComponent(categoryHolding.id)}`)}>
+                  Reconstruct history
+                </Button>
+                <p className="mt-2 text-xs text-muted-foreground">Review purchases, sales and other dated transactions. Nothing is saved until you review and confirm.</p>
               </div>
               {categoryHolding.stockCategoryAllocationNeedsReview && (
                 <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
@@ -679,11 +685,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           )}
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setCategoryHolding(null)}>Done</Button>
-            {categoryHolding && (
-              <Button onClick={() => navigate(`/portfolio/stock/${encodeURIComponent(categoryHolding.portfolioId || portfolioId)}/${encodeURIComponent(categoryHolding.snapshotId || activeSnapshotId)}/${encodeURIComponent(categoryHolding.id)}`)}>
-                Open history
-              </Button>
-            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
