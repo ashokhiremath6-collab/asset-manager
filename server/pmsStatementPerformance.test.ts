@@ -1,0 +1,74 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { calculatePmsStatementPerformance } from "./pms-statement-performance";
+import { calculateXIRR } from "@shared/xirr";
+import { calculateCombinedPmsXirr } from "@shared/pms-xirr";
+
+const opening = { id: "initial", date: "2018-05-31", type: "INVESTMENT", amount: 3500000, description: "Initial investment" };
+const withdrawal = { id: "withdrawal", date: "2021-06-15", type: "WITHDRAWAL", amount: 100000, description: "Withdrawal" };
+const topup = { id: "topup", date: "2023-03-10", type: "INVESTMENT", amount: 500000, description: "Additional capital" };
+const flows = [opening, withdrawal, topup];
+const entry = (id: string, date: string, value: number, evidence?: any, rSI: number | null = null) => ({
+  latest: { id, asOfDate: date, totalValue: value, sourceName: "PMS Statement", createdAt: `${date}T10:00:00Z`, rSI },
+  holdings: [{ currentValue: value, rawRowJson: { isPmsMandate: true, capitalEvidence: { cashFlowEvidence: evidence } } }],
+});
+const july = entry("july", "2026-07-31", 13920478, { flows, droppedRows: 0 }, 18.68);
+const august = entry("august", "2026-08-31", 14637929.50);
+const run = (entries = [july, august], ledger: any[] = flows) =>
+  calculatePmsStatementPerformance({ entries, flows: ledger, purchaseDate: "2018-05-31", currency: "INR" });
+test("July dated history plus August closing value calculates August XIRR without inventing cash flows", () => {
+  const result = run();
+  const expected = calculateXIRR([
+    ...flows.map(flow => ({ date: new Date(flow.date), amount: flow.type === "INVESTMENT" ? -flow.amount : flow.amount })),
+    { date: new Date("2026-08-31"), amount: 14637929.50 },
+  ]);
+  assert.equal(result.calculatedPostTaxXirr, expected);
+  assert.equal(result.asOfDate, "2026-08-31");
+  assert.equal(result.xirrCashFlows?.length, 4);
+  assert.equal(result.latestReported?.valuePct, 18.68);
+  assert.equal(result.latestReported?.date, "2026-07-31");
+  assert.equal(result.reportedXirr, null, "July's reported return is not relabelled as August XIRR");
+  assert.ok(!result.xirrCashFlows?.some(flow => flow.amount === 13920478), "July's terminal value is not a cash movement");
+});
+test("an actual August movement is included; later movements wait for their valuation", () => {
+  const ledger = [...flows, { id: "aug", date: "2026-08-10", type: "WITHDRAWAL", amount: 50000 },
+    { id: "sep", date: "2026-09-01", type: "INVESTMENT", amount: 900000 }];
+  const result = run(undefined, ledger);
+  assert.equal(result.includedFlowCount, 4);
+  assert.equal(result.afterValuationFlowCount, 1);
+  assert.equal(result.xirrCashFlows?.filter(flow => flow.date === "2026-08-31").length, 1);
+});
+test("deselected or deleted July rows cannot silently produce complete August XIRR", () => {
+  assert.equal(run(undefined, [opening, topup]).calculationStatus, "incomplete");
+  assert.equal(run(undefined, [opening, topup]).missingExtractedFlows, 1);
+  const reversed = [...flows, { id: "undo", date: withdrawal.date, type: "WITHDRAWAL", amount: withdrawal.amount, entryKind: "REVERSAL", supersedesId: withdrawal.id }];
+  assert.equal(run(undefined, reversed).calculatedPostTaxXirr, null);
+});
+test("unreadable extraction blocks XIRR until a complete same-date statement is imported", () => {
+  const partial = entry("partial", july.latest.asOfDate, 13920478, { flows, droppedRows: 1 });
+  assert.equal(run([partial, august]).calculationStatus, "incomplete");
+  const replacement = { ...july, latest: { ...july.latest, createdAt: "2026-09-01T12:00:00Z" } };
+  assert.equal(run([partial, replacement, august]).calculationStatus, "ok");
+});
+test("backdated uploads and corpus projections do not replace the latest independent terminal value", () => {
+  const laterUpload = { ...july, latest: { ...july.latest, createdAt: "2026-09-01T12:00:00Z" } };
+  const projection = entry("projection", "2026-09-01", 15537929.5);
+  projection.latest.sourceName = "Manual PMS corpus";
+  assert.equal(run([laterUpload, august, projection]).asOfDate, "2026-08-31");
+});
+test("an explicit ledger correction replaces the earlier flow, including its corrected date", () => {
+  const ledger = [...flows, { ...opening, id: "corrected", date: "2018-06-01", entryKind: "CORRECTION", supersedesId: opening.id }];
+  const result = run(undefined, ledger);
+  assert.equal(result.calculationStatus, "ok");
+  assert.equal(result.xirrCashFlows?.filter(flow => flow.amount === -3500000).length, 1);
+  assert.equal(result.xirrCashFlows?.find(flow => flow.amount === -3500000)?.date, "2018-06-01");
+});
+test("combined PMS XIRR uses actual pooled flows, refuses mixed currencies, missing history and different terminal dates", () => {
+  const result = run();
+  const row = { calculationStatus: "ok", calculationCurrency: "INR", calculationAsOfDate: result.asOfDate, xirrCashFlows: result.xirrCashFlows };
+  const combined = calculateCombinedPmsXirr([row, row]);
+  assert.ok(Math.abs(combined.xirr! - result.calculatedPostTaxXirr! * 100) < 0.00001);
+  assert.equal(calculateCombinedPmsXirr([row, { ...row, calculationCurrency: "USD" }]).xirr, null);
+  assert.equal(calculateCombinedPmsXirr([row, { ...row, calculationStatus: "incomplete" }]).xirr, null);
+  assert.equal(calculateCombinedPmsXirr([row, { ...row, calculationAsOfDate: "2026-07-31" }]).xirr, null);
+});

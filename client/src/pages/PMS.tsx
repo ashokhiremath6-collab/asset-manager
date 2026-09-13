@@ -27,7 +27,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
-import { calculateBlendedPmsXirr } from "@shared/pms-xirr";
+import { calculateCombinedPmsXirr } from "@shared/pms-xirr";
 import { PmsStatementVault } from "@/components/PmsStatementVault";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -44,6 +44,12 @@ interface PmsItem {
   holdingsCount: number;
   asOfDate: string | null;
   irr: number | null;
+  calculationStatus?: string;
+  calculationCurrency?: string;
+  calculationAsOfDate?: string | null;
+  unavailableReason?: string | null;
+  xirrCashFlows?: Array<{ date: string; amount: number }>;
+  latestReported?: { date: string | null; valuePct: number; label: string } | null;
   investedValue: number | null;
   gainValue: number | null;
   gainPct: number | null;
@@ -186,7 +192,7 @@ export default function PMS() {
   const globalBase = (pmsList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
   const totalValue = globalBase.reduce((s, p) => s + p.latestValue, 0);
   const totalStocks = globalBase.reduce((s, p) => s + p.holdingsCount, 0);
-  const blendedXirr = calculateBlendedPmsXirr(globalBase);
+  const blendedXirr = calculateCombinedPmsXirr(globalBase);
   const globalPortfolioCount = new Set(globalBase.map(p => p.id)).size;
 
   // Unique entities for filter pills
@@ -437,7 +443,7 @@ export default function PMS() {
           </Card>
           <Card className="border-border/60">
             <CardContent className="px-5 py-4">
-              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Blended XIRR</p>
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Combined calculated XIRR</p>
               <p
                 className={cn(
                   "text-2xl font-bold font-mono tracking-tight mt-1.5",
@@ -452,7 +458,7 @@ export default function PMS() {
                 {blendedXirr.xirr == null ? "—" : `${blendedXirr.xirr.toFixed(2)}%`}
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Current-value weighted across {blendedXirr.includedPortfolios} of {globalBase.length} portfolios
+                {blendedXirr.reason || `Combined dated cash flows across ${blendedXirr.includedPortfolios} portfolios; not an average of returns`}
               </p>
             </CardContent>
           </Card>
@@ -571,10 +577,18 @@ export default function PMS() {
           <CardContent className="p-0">
             <ChevronHoldingsTable
               testIdPrefix="pms"
+              xirrLabel="Calculated XIRR %"
+              groupXirr={Object.fromEntries(Array.from(new Set(filtered.map(p => p.entityName || "Unassigned"))).map(group => {
+                const result = calculateCombinedPmsXirr(filtered.filter(p => (p.entityName || "Unassigned") === group));
+                return [group, { status: result.xirr == null ? "unavailable" as const : "calculated" as const,
+                  value: result.xirr, reason: result.reason, label: result.xirr == null ? "Unavailable" : undefined, description: "Combined dated cash flows, not a weighted average." }];
+              }))}
               rows={filtered.map((pms): ChevronRow => ({
                 id: `${pms.id}:${pms.entityId || "unassigned"}`,
                 name: pms.name,
-                subLabel: pms.entityName || null,
+                subLabel: [pms.entityName, `Calculated XIRR in ${pms.calculationCurrency || "INR"} through ${formatAssetDate(pms.calculationAsOfDate)}`,
+                  pms.latestReported ? `${pms.latestReported.label}: ${pms.latestReported.valuePct.toFixed(2)}% (${formatAssetDate(pms.latestReported.date)})` : "Statement return unavailable",
+                  pms.irr == null ? pms.unavailableReason : null].filter(Boolean).join(" · "),
                 groupId: pms.entityName || "Unassigned",
                 groupLabel: pms.entityName || "Unassigned",
                 irr: pms.irr ?? null,
@@ -610,7 +624,8 @@ export default function PMS() {
                     <SortTh label="Manager / Provider" k="manager" />
                     <SortTh label="Current Value" k="latestValue" right />
                     <SortTh label="Holdings" k="holdingsCount" right />
-                    <SortTh label="XIRR" k="irr" right />
+                    <SortTh label="Calculated XIRR" k="irr" right />
+                    <th className="px-4 py-3 text-right">Statement return</th>
                     <SortTh label="As of Date" k="asOfDate" right />
                     <th className="w-10" />
                   </tr>
@@ -679,6 +694,9 @@ export default function PMS() {
                         )}
                       </td>
 
+                      <td className="px-4 py-3 text-right text-xs">
+                        {pms.latestReported ? <><div>{pms.latestReported.valuePct.toFixed(2)}%</div><div className="text-muted-foreground">{pms.latestReported.label} · {formatAssetDate(pms.latestReported.date)}</div></> : "—"}
+                      </td>
                       {/* As of date */}
                       <td className="px-4 py-3 text-right text-xs text-muted-foreground whitespace-nowrap">
                         {formatAssetDate(pms.asOfDate)}
@@ -1050,7 +1068,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
               <Input inputMode="decimal" placeholder="0" value={form.currentValue} onChange={e => setForm({ ...form, currentValue: e.target.value })} data-testid="input-stmt-import-current" />
             </div>
             <div className="space-y-1 col-span-2">
-              <Label className="text-xs">Stated XIRR / CAGR (%)</Label>
+              <Label className="text-xs">Statement XIRR (%)</Label>
               <Input inputMode="decimal" placeholder="e.g. 13.14" value={form.irrPct} onChange={e => setForm({ ...form, irrPct: e.target.value })} data-testid="input-stmt-import-irr" />
             </div>
           </div>
@@ -1224,7 +1242,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
               />
             </div>
             <div className="space-y-1 col-span-2">
-              <Label className="text-xs" htmlFor="stmt-irr">Stated XIRR / CAGR (%)</Label>
+              <Label className="text-xs" htmlFor="stmt-irr">Statement XIRR (%)</Label>
               <Input
                 id="stmt-irr"
                 inputMode="decimal"

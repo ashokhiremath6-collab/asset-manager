@@ -7,6 +7,7 @@ import * as s from "@shared/schema";
 import { preservePmsInitialCapital } from "./pms-initial-capital";
 import { reviewPmsContinuity } from "./pms-continuity-review";
 import { PmsContinuityReviewRequired } from "./pms-continuity";
+import { calculatePmsStatementPerformance } from "./pms-statement-performance";
 after(() => pool.end());
 
 test("July → August → re-import preserves confirmed capital, owner isolation and original evidence atomically", async () => {
@@ -85,6 +86,28 @@ test("July → August → re-import preserves confirmed capital, owner isolation
       const [persisted] = await tx.select().from(s.equityHoldings).where(eq(s.equityHoldings.id, reviewed.id));
       assert.equal((persisted.rawRowJson as any).continuityReview.reason, confirmation.reason);
       await assert.rejects(() => reviewPmsContinuity(tx, confirmation), PmsContinuityReviewRequired, "changed history requires a fresh confirmation");
+      const historyFlows = [
+        { date: "2018-05-31", type: "INVESTMENT", amount: 3500000, description: "Initial investment" },
+        { date: "2022-07-14", type: "WITHDRAWAL", amount: 100000, description: "Dated withdrawal" },
+      ];
+      await tx.insert(s.pmsCashFlows).values(historyFlows.map(flow => ({
+        ...flow, portfolioId: first.id, tenantId: tenant.id, entityId: owner.id, currency: "INR",
+      })));
+      const storedFlows = await tx.select().from(s.pmsCashFlows).where(eq(s.pmsCashFlows.portfolioId, first.id));
+      const sourceHoldings = await tx.select().from(s.equityHoldings).where(eq(s.equityHoldings.id, original.id));
+      await tx.update(s.equityHoldings).set({ rawRowJson: {
+        ...(sourceHoldings[0].rawRowJson as object), capitalEvidence: { cashFlowEvidence: { flows: historyFlows, droppedRows: 0 } },
+      } }).where(eq(s.equityHoldings.id, original.id));
+      const statements = await tx.select().from(s.snapshots).where(eq(s.snapshots.portfolioId, first.id));
+      const entries = await Promise.all(statements.map(async latest => ({
+        latest, holdings: await tx.select().from(s.equityHoldings).where(eq(s.equityHoldings.snapshotId, latest.id)),
+      })));
+      const performance = calculatePmsStatementPerformance({ entries, flows: storedFlows, purchaseDate: "2018-05-31", currency: "INR" });
+      assert.equal(performance.calculationStatus, "ok");
+      assert.equal(performance.asOfDate, "2026-08-31");
+      assert.equal(performance.currentValue, 14637929.50);
+      assert.equal(performance.includedFlowCount, 2);
+      assert.equal(performance.xirrCashFlows?.length, 3);
       throw rollback;
     });
   } catch (error) {

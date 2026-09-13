@@ -2,6 +2,8 @@ import { activeCashFlows } from "./pms-cash-flow-xirr";
 import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, PmsStatementValidationError } from "./pms-statement-semantics";
 import { reviewPmsContinuity } from "./pms-continuity-review";
 import { PmsContinuityReviewRequired } from "./pms-continuity";
+import { calculatePmsStatementPerformance } from "./pms-statement-performance";
+import { buildPmsFundGroupKey } from "./pms-cash-flow-xirr";
 import { preservePmsInitialCapital } from "./pms-initial-capital";
 import { investorApiBoundary } from "./investor-access-policy";
 import { registerInvestorAccessRoutes } from "./investor-access";
@@ -4330,7 +4332,7 @@ export async function registerRoutes(
 
       const pmsGroups = new Map<string, any[]>();
       const pmsKey = (portfolio: any) =>
-        `${portfolio.type}::${String(portfolio.name || "").trim().toUpperCase()}::${portfolio.entityId || ""}`;
+        `${portfolio.type}::${buildPmsFundGroupKey(portfolio)}`;
       for (const portfolio of pmsPortfolios) {
         const key = pmsKey(portfolio);
         if (!pmsGroups.has(key)) pmsGroups.set(key, []);
@@ -4359,12 +4361,12 @@ export async function registerRoutes(
         for (const selected of selectCanonicalOwnerSlices(representative, entries)) {
           const ownerId = selected.entityId;
           const ownerEntries = entries
-            .map((entry) => ({
-              latest: entry.latest,
-              holdings: entry.holdings.filter(
-                (holding: any) => (holding.entityId || null) === ownerId,
-              ),
-            }))
+            .map((entry) => {
+              const holdings = entry.holdings.filter((holding: any) => (holding.entityId || null) === ownerId);
+              return { latest: { ...entry.latest, totalValue: canonicalSnapshotBaseValue({
+                latest: entry.latest, holdings, partial: holdings.length !== entry.holdings.length,
+              }) }, holdings };
+            })
             .filter((entry) => entry.holdings.length > 0);
           const sourcePortfolio = snapshotOwners.get(selected.latest.id) ?? representative;
           const ownerPortfolio = { ...sourcePortfolio, entityId: ownerId };
@@ -4381,6 +4383,12 @@ export async function registerRoutes(
         async (currency) => getClosingExchangeRate(currency, "INR"),
       );
 
+      const pmsLedger = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const { pmsCashFlows } = await import("@shared/schema");
+        return pmsPortfolios.length ? tx.select().from(pmsCashFlows).where(and(
+          eq(pmsCashFlows.tenantId, tenantId), inArray(pmsCashFlows.portfolioId, pmsPortfolios.map(row => row.id)),
+        )) : [];
+      });
       const results = selectedPms.map((selected) => {
         const pms = selected.portfolio;
         const latest = selected.latest;
@@ -4400,46 +4408,12 @@ export async function registerRoutes(
           holdings.map((holding: any) => holding.purchaseDate),
         );
 
-        let irrWeight = 0;
-        let irrAmount = 0;
-        for (const holding of holdings) {
-          const currentValue = typeof holding.currentValue === "number" ? holding.currentValue : 0;
-          if (typeof holding.irr === "number" && currentValue > 0) {
-            irrAmount += holding.irr * currentValue;
-            irrWeight += currentValue;
-          }
-        }
-        let irr: number | null = irrWeight > 0 ? irrAmount / irrWeight : (latest.rSI ?? null);
-
-        // Repair older manual corpus rows that were saved without XIRR.
-        if (irr == null && latest.sourceName === "Manual PMS corpus" && investedNative > 0) {
-          const entries = selectionEntriesByKey.get(pmsKey(pms)) ?? [];
-          const ordered = sortSnapshotsByStatementDate(entries.map((entry) => entry.latest));
-          const currentIndex = ordered.findIndex((snapshot) => snapshot.id === latest.id);
-          const previous = currentIndex >= 0 ? ordered[currentIndex + 1] ?? null : null;
-          const previousHoldings = previous
-            ? entries.find((entry) => entry.latest.id === previous.id)?.holdings ?? []
-            : [];
-          if (previous) {
-            const previousInvested = previousHoldings.reduce(
-              (sum: number, holding: any) =>
-                sum + (typeof holding.purchaseValue === "number" ? holding.purchaseValue : 0),
-              0,
-            );
-            const previousIrr = previousHoldings.find(
-              (holding: any) => typeof holding.irr === "number",
-            )?.irr ?? null;
-            irr = computePmsCorpusXirrPct({
-              priorInvested: previousInvested,
-              purchaseDate: holdings[0]?.purchaseDate || previousHoldings[0]?.purchaseDate || pms.purchaseDate || null,
-              topUpAmount: investedNative - previousInvested,
-              topUpDate: latest.asOfDate,
-              currentValue: latestValueNative,
-              fallbackIrrPct: previousIrr,
-            });
-          }
-        }
-
+        const groupIds = new Set(pmsPortfolios.filter(row => buildPmsFundGroupKey(row) === buildPmsFundGroupKey(pms)).map(row => row.id));
+        const performance = calculatePmsStatementPerformance({
+          entries: selectionEntriesByKey.get(pmsKey(pms)) || [],
+          flows: pmsLedger.filter(row => groupIds.has(row.portfolioId) && (!row.entityId || row.entityId === pms.entityId)),
+          purchaseDate, currency: pms.currency || "INR",
+        });
         return {
           id: pms.id,
           name: pms.name,
@@ -4452,7 +4426,14 @@ export async function registerRoutes(
           latestValue,
           holdingsCount: holdings.length,
           asOfDate: latest.asOfDate || null,
-          irr,
+          irr: performance.calculatedPostTaxXirr == null ? null : performance.calculatedPostTaxXirr * 100,
+          calculatedXirrPct: performance.calculatedPostTaxXirr == null ? null : performance.calculatedPostTaxXirr * 100,
+          calculationStatus: performance.calculationStatus,
+          unavailableReason: performance.unavailableReason,
+          calculationCurrency: performance.calculationCurrency,
+          calculationAsOfDate: performance.asOfDate,
+          xirrCashFlows: performance.xirrCashFlows,
+          latestReported: performance.latestReported,
           investedValue,
           gainValue: investedValue != null ? latestValue - investedValue : null,
           gainPct: investedValue ? ((latestValue - investedValue) / investedValue) * 100 : null,
@@ -16490,9 +16471,11 @@ RULES:
       const groupPortfolios = (await storage.getPortfolios(undefined, tenantId))
         .filter((candidate: any) =>
           candidate.type === portfolio.type
-          && candidate.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
-          && (candidate.entityId || "") === (portfolio.entityId || "")
-          && String(candidate.currency || "INR").toUpperCase() === String(portfolio.currency || "INR").toUpperCase());
+          && (portfolio.type === "PMS"
+            ? buildPmsFundGroupKey(candidate) === buildPmsFundGroupKey(portfolio)
+            : candidate.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
+              && (candidate.entityId || "") === (portfolio.entityId || "")
+              && String(candidate.currency || "INR").toUpperCase() === String(portfolio.currency || "INR").toUpperCase()));
       const groupIds = groupPortfolios.map((candidate: any) => candidate.id);
       const [flows, snapshotsByPortfolio] = await Promise.all([
         withTenantDbContext(getUserId(req), tenantId, async (tx) =>
@@ -16501,6 +16484,23 @@ RULES:
       ]);
 
       const snaps = snapshotsByPortfolio.flat();
+      if (portfolio.type === "PMS") {
+        const entries = await Promise.all(snaps.map(async latest => ({
+          latest, holdings: await storage.getHoldingsBySnapshot(latest.id),
+        })));
+        const corrected = await overlayHoldingRead(req, tenantId, "equity_holding", entries.flatMap(entry => entry.holdings));
+        const effectiveEntries = applyCanonicalHoldingCorrections(entries, corrected).map(entry => {
+          const holdings = entry.holdings.filter((row: any) => (row.entityId || portfolio.entityId || null) === (portfolio.entityId || null));
+          return { latest: { ...entry.latest, totalValue: canonicalSnapshotBaseValue({
+            latest: entry.latest, holdings, partial: holdings.length !== entry.holdings.length,
+          }) }, holdings };
+        });
+        return res.json(calculatePmsStatementPerformance({
+          entries: effectiveEntries,
+          flows: flows.filter((row: any) => !row.entityId || row.entityId === portfolio.entityId),
+          purchaseDate: portfolio.purchaseDate, currency: portfolio.currency || "INR",
+        }));
+      }
       const orderedSnapshots = [...snaps].sort((a: any, b: any) => {
         const byDate = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
         if (byDate !== 0) return byDate;

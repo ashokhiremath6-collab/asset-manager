@@ -30,12 +30,17 @@ for (const kind of ["account_performance", "holdings"]) {
       if (path === "/api/portfolios/pms-list") return route.fulfill({ json: [{
         id: "pms-fixture", name: "Synthetic PMS", entityId: "owner-fixture", entityName: "Owner fixture",
         currency: "INR", latestValue: 13920478, investedValue: 3500000, holdingsCount: 1,
-        asOfDate: "2026-07-31", irr: null,
+        asOfDate: "2026-08-31", irr: 17.25,
+        calculationCurrency: "INR", calculationAsOfDate: "2026-08-31",
+        latestReported: { date: "2026-07-31", valuePct: 18.68, label: "Statement since-inception return" },
       }] });
       return route.fulfill({ json: [] });
     });
     await page.goto("/asset-entry-menu-test.html");
     await page.getByTestId("fixture-asset").selectOption("pms");
+    await expect(page.getByText("Calculated XIRR %", { exact: true })).toBeVisible();
+    await expect(page.getByText(/statement since-inception return: 18.68%/i).first()).toBeVisible();
+    await expect(page.getByText("17.25%", { exact: true }).first()).toBeVisible();
     await page.getByTestId("input-import-pms-excel").setInputFiles({
       name: "synthetic-statement.png", mimeType: "image/png", buffer: Buffer.from("fixture image"),
     });

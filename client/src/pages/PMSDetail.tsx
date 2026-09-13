@@ -427,6 +427,7 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
         )}
 
         {irrData && (
+          <>
           <AssetPerformanceComparisonCard
             performance={{
               rateUnit: "fraction",
@@ -443,6 +444,12 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
               unavailableReason: irrData.unavailableReason || "Add the opening investment and every later investment or withdrawal. The latest complete statement value is added automatically as the terminal cash flow.",
             }}
           />
+          {irrData.calculationCurrency && <p className="text-xs text-muted-foreground">Calculated in {irrData.calculationCurrency} using the statement dated {formatAssetDate(irrData.asOfDate)}.</p>}
+          {irrData.latestReported && <p className="text-xs text-muted-foreground" data-testid="pms-last-statement-return">
+            {irrData.latestReported.label}: {irrData.latestReported.valuePct.toFixed(2)}% · {formatAssetDate(irrData.latestReported.date)}.
+            {" "}This stays attached to its original report, not carried forward as the latest calculated XIRR.
+          </p>}
+          </>
         )}
 
         {irrData?.openingPurchaseUsed && (
@@ -853,7 +860,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
               />
             </div>
             <div className="space-y-1 col-span-2">
-              <Label className="text-xs" htmlFor="pms-irr">Since Inception XIRR (%)</Label>
+              <Label className="text-xs" htmlFor="pms-irr">Statement XIRR (%)</Label>
               <Input
                 id="pms-irr"
                 inputMode="decimal"

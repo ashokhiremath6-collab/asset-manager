@@ -338,7 +338,8 @@ CAPITAL FLOWS — Many PMS statements include a capital account / capital moveme
   - amount is the absolute rupee amount (positive number, convert Lakhs/Crores to absolute rupees)
   - description: the row's label/narration from the statement, or null
   - Do NOT include fees, taxes, brokerage, or intra-portfolio trades — only money moving between the client and the PMS account.
-  - Use [] if the statement has no dated capital-flow rows. Never invent dates: skip rows without a readable date.
+  - Extract the ENTIRE dated cash-flow history across ALL supplied pages, including the original investment and every later contribution, withdrawal and payout, not just the latest month. Do not summarize or net multiple dated rows.
+  - Use [] only if the statement has no cash-flow table. For an existing row with an unreadable date or amount, include the row with that field null so the importer can flag incomplete extraction. Never invent a date from account activation or assign a period-end date to a summary total.
 
 Rules:
 - All return values are percentage numbers (e.g. 18.42, NOT 0.1842).
@@ -411,13 +412,19 @@ export async function parsePmsStatement(
         : "Could not read the statement figures from the image. Try a clearer screenshot."]);
       parsed = JSON.parse(jsonMatch[0]);
     } else if (isPdf) {
+      let pdfPageCount = 0;
       // ── Step 1: extract text layer ──────────────────────────────────────
       const { PDFParse } = await import("pdf-parse");
       let text = "";
       try {
         const p = new PDFParse({ data: buffer });
         const r = await p.getText();
-        text = (r?.text || "").slice(0, 20000);
+        pdfPageCount = Number(r.total) || 0;
+        text = r?.text || "";
+        await p.destroy();
+        if (text.length > 150000 || pdfPageCount > 30) {
+          return empty(["This statement is too long for complete extraction. Upload an account-level statement of at most 30 pages containing the full cash-flow history; no partial history has been accepted."]);
+        }
       } catch {
         text = "";
       }
@@ -437,21 +444,22 @@ export async function parsePmsStatement(
       }
 
       // ── Step 3: vision fallback ──────────────────────────────────────────
-      // Many PMS statements render their performance-returns table as an image
-      // inside the PDF (not selectable text).  When text extraction confirms it
-      // IS a PMS document but all period returns are null, render the first two
-      // pages via pdftoppm and re-run GPT-4o vision to capture the table.
+      // Image-based returns or cash-flow tables need every page, not a
+      // first-page approximation of the account's since-inception history.
       const allReturnsMissing = (p: any) =>
         p?.isPmsDocument === true &&
         p?.statementKind !== "holdings" &&
         p?.r1m == null && p?.r3m == null && p?.r1y == null &&
         p?.r3y == null && p?.r5y == null && p?.rSI == null;
 
-      const needsVision = !text.trim() || allReturnsMissing(textParsed);
+      const needsVision = !text.trim() || allReturnsMissing(textParsed)
+        || (["account_performance", "capital_statement", "mixed"].includes(textParsed?.statementKind)
+          && !textParsed?.capitalFlows?.length);
 
       if (needsVision) {
         try {
-          const pngPages = await pdfPagesToPng(buffer, 6);
+          if (!pdfPageCount) return empty(["Could not verify the complete PDF page count. Upload the original readable PDF; a partial history will not be accepted."]);
+          const pngPages = await pdfPagesToPng(buffer, pdfPageCount);
           if (pngPages.length > 0) {
             const visionContent: any[] = [{ type: "text", text: PMS_STATEMENT_PROMPT }];
             for (const png of pngPages) {
@@ -463,7 +471,7 @@ export async function parsePmsStatement(
             const vResp = await openai.chat.completions.create({
               model: "gpt-5",
               messages: [{ role: "user", content: visionContent }],
-              max_completion_tokens: 8192,
+              max_completion_tokens: 24000,
               reasoning_effort: "low",
               response_format: { type: "json_object" },
             });
@@ -559,6 +567,7 @@ export async function parsePmsStatement(
   const { normalizeExtractedCapitalFlows } = await import("./pms-capital-flows");
   const normalizedFlows = normalizeExtractedCapitalFlows(parsed?.capitalFlows);
   const capitalFlows = normalizedFlows.flows;
+  capitalEvidence.cashFlowEvidence = { flows: capitalFlows, droppedRows: normalizedFlows.dropped };
   if (normalizedFlows.dropped) errors.push(`${normalizedFlows.dropped} capital-flow rows could not be read. Cash-flow history is incomplete and must be reconciled.`);
 
   return {

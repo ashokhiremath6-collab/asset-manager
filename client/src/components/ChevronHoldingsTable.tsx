@@ -513,9 +513,10 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr, xirrLabel }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
+  xirrLabel?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
   purchaseDateLabel?: string;
   /**
@@ -840,7 +841,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         <thead className="bg-card">
           <tr className="border-b border-border/60">
             {([
-              [showSerialNumbers ? "S.No. / Holding" : "", null], [testIdPrefix === "lrs" ? "XIRR (INR) %" : "XIRR %", null],
+              [showSerialNumbers ? "S.No. / Holding" : "", null], [xirrLabel || (testIdPrefix === "lrs" ? "XIRR (INR) %" : "XIRR %"), null],
               ...(showBenchmark ? [["Benchmark XIRR %", null]] : []),
               [purchaseDateLabel, null],
               ["Quantity / Units", "quantity"],

@@ -30,7 +30,9 @@ export function PmsCapitalFlowsReview({
   onToggle: (index: number, checked: boolean) => void;
   currencySymbol: string;
 }) {
-  if (flows.length === 0) return null;
+  if (flows.length === 0) return <p className="text-xs text-muted-foreground" data-testid="capital-history-retained">
+    No dated cash-flow rows were supplied by this file. Previously saved history is retained and reused with the new closing value; the closing value is not a new investment.
+  </p>;
 
   const fmtAmt = (v: number) => {
     if (Math.abs(v) >= 1e7) return `${currencySymbol}${(v / 1e7).toFixed(2)} Cr`;
@@ -44,6 +46,9 @@ export function PmsCapitalFlowsReview({
     <div className="space-y-1.5" data-testid="section-capital-flows-review">
       <p className="text-[11px] font-medium text-muted-foreground">
         Capital flows found in the statement — {selectedCount} of {flows.length} will be recorded (duplicates already on file are skipped automatically)
+      </p>
+      <p className="text-xs text-muted-foreground">
+        Retained history is reused with later statement closing values to calculate XIRR. Excluding a required historical row leaves calculated XIRR unavailable until it is reconciled.
       </p>
       <div className="max-h-40 overflow-y-auto rounded-md border divide-y divide-border/40">
         {flows.map((f, i) => {

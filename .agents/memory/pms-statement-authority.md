@@ -20,3 +20,15 @@ Continuity warnings require a deliberate explanation, not silent acceptance. Com
 **Why:** Large movements can be real, and missing reports may be intentional. Confirmation acknowledges a discrepancy; it does not repair a gap, certify complete cash-flow history, or override inconsistent totals and conflicting initial capital.
 
 **How to apply:** Recheck against current tenant/owner/currency-scoped history when saving. Bind confirmation to the actual figures, source file, reviewer and history; store the explanation with the new statement. Do not treat temporary corpus projections as independent monthly reports.
+
+Use the full earlier dated cash-flow table with the newest independent closing valuation. A newer holdings-only report does not erase earlier cash flows or make its closing value another investment.
+
+**Why:** The user expects a complete historical performance report to supply the investment history for subsequent holdings reports. A stored or weighted reported return is not the new month's calculated XIRR.
+
+**How to apply:** Keep statement-reported returns attached to their actual dates. Missing extracted rows or unreadable rows prevent a complete calculated result; corrected/reimported evidence can resolve them. Combine portfolios only with matching terminal dates and calculation currencies.
+
+Large monetary values must not use PostgreSQL single-precision real when preserving paise matters.
+
+**Why:** A regression fixture lost fifty paise on a crore-scale closing valuation. Widening numeric precision prevents future loss but cannot reconstruct amounts already rounded in old records.
+
+**How to apply:** Re-import authoritative source statements to repair already-rounded figures; never adjust historical amounts by guessing.

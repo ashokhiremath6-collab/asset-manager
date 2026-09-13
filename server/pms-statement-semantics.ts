@@ -9,6 +9,7 @@ export type PmsCapitalEvidence = {
   unrealizedGain: number | null;
   currentValueLabel: string | null;
   warnings: string[];
+  cashFlowEvidence?: { flows: Array<{ date: string; type: string; amount: number; description: string | null }>; droppedRows: number };
 };
 const amount = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -73,7 +74,7 @@ export function issuePmsStatementReceipt(evidence: PmsCapitalEvidence, file: Buf
 }
 export function verifyPmsStatementReceipt(token: unknown, file: Buffer, tenantId: string, actorId: string): PmsCapitalEvidence {
   const fail = () => { throw new PmsStatementValidationError("Statement review is missing, expired, or belongs to a different file. Upload and review this statement again."); };
-  if (typeof token !== "string" || token.length > 20000) return fail();
+  if (typeof token !== "string" || token.length > 500000) return fail();
   const [payload, signature, extra] = token.split(".");
   if (!payload || !signature || extra) return fail();
   const expected = createHmac("sha256", signingKey()).update(payload).digest();
