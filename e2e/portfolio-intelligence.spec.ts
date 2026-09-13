@@ -1,5 +1,30 @@
 import { test, expect } from "@playwright/test";
 
+test("stock evidence separates market prices from personal XIRR and shows gaps on mobile", async ({ page }) => {
+  await page.route("**/api/portfolio-intelligence?**", route => route.fulfill({ json: {
+    responseKind: "conversation", question: "How did our direct stocks perform?",
+    answer: "Stock return and personal XIRR are different. [S1]",
+    conversationId: "00000000-0000-4000-8000-000000000001", startDate: "", endDate: "", rows: [], notes: [],
+    stockCalculations: [{ sourceId: "S1", requestedOpeningDate: "2025-01-01", requestedClosingDate: "2026-01-01",
+      rows: [{ name: "Example stock", account: "Stocks 2", owner: "Owner A", symbol: "EXAMPLE.NS", currency: "INR",
+        status: "ok", priceReturnPct: 20, adjustedTotalReturnPct: 22, recordedTransactions: 3,
+        openingDate: "2025-01-01", closingDate: "2026-01-01",
+        personal: { status: "ok", xirr: 15, openingUnits: 10, closingUnits: 6 } },
+      { name: "Unlinked stock", account: "Stocks 2", owner: "Owner A", currency: "INR", symbol: null,
+        status: "unavailable", reason: "Confirm the exchange identity.", recordedTransactions: 1 }] }],
+  } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/portfolio-intelligence-test.html");
+  await page.getByRole("textbox").fill("How did our direct stocks perform?");
+  await page.getByRole("button", { name: "Ask portfolio" }).click();
+  await expect(page.getByText("20.00%")).toBeVisible();
+  await expect(page.getByText("15.00%")).toBeVisible();
+  await expect(page.getByText("Confirm the exchange identity.")).toBeVisible();
+  await expect(page.getByText("3 linked transaction records checked")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: "/tmp/intelligence-stock-mobile.png", fullPage: true });
+});
+
 test("scheme history is displayed as NAV return, not a personal XIRR", async ({ page }) => {
   await page.route("**/api/portfolio-intelligence?**", route => route.fulfill({ json: {
     responseKind: "conversation", question: "How did our equity mutual funds perform in the last two years?",

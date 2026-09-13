@@ -137,7 +137,7 @@ function isoTradeDate(raw: string): string | null {
   return normalizeDateToIso(raw);
 }
 
-function periodIrrPct(
+export function periodIrrPct(
   startValue: number,
   startDate: string,
   flows: PeriodCashFlow[],

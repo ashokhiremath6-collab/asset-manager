@@ -5,9 +5,11 @@ import { parseSnapshotAsOf } from "./gains-statement";
 import { matchIntelligenceName, normalizeIntelligenceName } from "./intelligence-name-match";
 import type { GainsPortfolio } from "./historical-gains-valuation";
 import type { PeriodSnapshot } from "./period-performance";
-import { companies, mutualFundData } from "../shared/schema";
+import { companies, mutualFundData, securityMaster } from "../shared/schema";
 import { eq, or, isNull } from "drizzle-orm";
 import { calculateScopedFundPerformance, type FundPerformanceQuery, type ScopedFund } from "./intelligence-mf-performance";
+import { calculateScopedStockPerformance, type StockPerformanceQuery, type StockTrade } from "./intelligence-stock-performance";
+import { scopedStockRecords, type StockHoldingRecord, type StockIdentityLink } from "./intelligence-stock-records";
 
 export interface IntelligenceRecord {
   name: string;
@@ -22,6 +24,7 @@ export interface IntelligenceRecord {
 export interface IntelligenceRecordTools {
   search: (query: { name: string; offset: number; includeHoldings: boolean }) => Promise<unknown>;
   fundPerformance?: (query: FundPerformanceQuery, today: string) => Promise<Awaited<ReturnType<typeof calculateScopedFundPerformance>>>;
+  stockPerformance?: (query: StockPerformanceQuery, today: string) => Promise<Awaited<ReturnType<typeof calculateScopedStockPerformance>>>;
 }
 
 /** Whitelisted record fields only: no raw JSON, credentials, PAN, PDF bytes or filenames. */
@@ -39,7 +42,10 @@ export async function loadIntelligenceRecords(
       .from(mutualFundData).innerJoin(companies, eq(companies.id, mutualFundData.companyId))
       .where(or(eq(mutualFundData.tenantId, tenantId), isNull(mutualFundData.tenantId)));
     const transactions = await storage.getTradeTransactions(tenantId, tx);
-    return { entities, portfolios, snapshots, schemeLinks, transactions };
+    const stockLinks = await tx.select({ id: securityMaster.id, normalizedIsin: securityMaster.normalizedIsin,
+      providerTicker: securityMaster.providerTicker, currency: securityMaster.currency })
+      .from(securityMaster).where(eq(securityMaster.status, "listed"));
+    return { entities, portfolios, snapshots, schemeLinks, transactions, stockLinks };
   });
   return createIntelligenceRecordTools(data, entityIds, includeUnassigned,
     snapshotId => withTenantDbContext(userId, tenantId, tx => storage.getHoldingsBySnapshot(snapshotId, tx)));
@@ -48,11 +54,11 @@ export async function loadIntelligenceRecords(
 export function createIntelligenceRecordTools(
   data: { entities: Array<{ id: string; name: string }>; portfolios: GainsPortfolio[]; snapshots: PeriodSnapshot[];
     schemeLinks?: Array<{ name: string; schemeCode: string | null }>;
-    transactions?: Array<{ portfolioId?: string | null; entityId?: string | null; tradeDate: string }> },
+    transactions?: StockTrade[]; stockLinks?: StockIdentityLink[] },
   entityIds: string[] | null, includeUnassigned: boolean,
-  loadHoldings: (snapshotId: string) => Promise<Array<{ companyName: string; currency?: string | null; entityId?: string | null;
-    isin?: string | null; purchaseDate?: string | null }>>,
+  loadHoldings: (snapshotId: string) => Promise<Array<StockHoldingRecord & { purchaseDate?: string | null }>>,
   calculateFunds = calculateScopedFundPerformance,
+  calculateStocks = calculateScopedStockPerformance,
 ): IntelligenceRecordTools {
   const allowed = new Set(data.entities.map(e => e.id));
   if (entityIds?.some(id => !allowed.has(id))) throw Object.assign(new Error("Invalid entity scope"), { status: 400 });
@@ -93,6 +99,15 @@ export function createIntelligenceRecordTools(
     return { record, ports, byDate };
   });
   return {
+    stockPerformance: async (query, today) => {
+      const stocks = await scopedStockRecords(directory.filter(d => d.record.assetClass === "DIRECT_EQUITY").map(item => ({
+        name: item.record.name, currency: item.record.currency, entityId: item.ports[0].entityId,
+        market: item.ports[0].market, portfolioIds: item.ports.map(p => p.id),
+        snapshots: Array.from(item.byDate.entries()).filter(([date]) => date <= today).map(([date, s]) => ({ id: s.id, date })),
+      })), data.transactions || [], data.stockLinks || [], loadHoldings, matches,
+      id => id ? entityNames.get(id) || "Selected owner" : "Unassigned");
+      return calculateStocks(stocks, query, today);
+    },
     fundPerformance: async (query, today) => {
       const funds: ScopedFund[] = [];
       for (const item of directory.filter(d => d.record.assetClass === "MUTUAL_FUND")) {

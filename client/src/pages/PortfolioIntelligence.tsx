@@ -96,6 +96,6 @@ export function IntelligenceWorkspace({ entityIds, includeUnassigned, label }: {
     {result && <section aria-live="polite" data-testid="intelligence-answer" className="space-y-4">
       <IntelligenceAnswer result={result} />
     </section>}
-    {!result && !pending && <p className="text-sm text-muted-foreground">Ask naturally: “How did our equity mutual funds perform over two years?”, “Would earlier statements help?”, or “Compare that with the previous period.” The assistant can use linked scheme NAV history, saved portfolio records and XIRR tools. It cannot open original PDFs, browse arbitrary websites, or change your records.</p>}
+    {!result && !pending && <p className="text-sm text-muted-foreground">Ask naturally: “How did our direct stocks perform over two years?”, “What was my personal return?”, or “Compare that with the previous period.” The assistant can use historical stock prices, linked scheme NAVs, saved transactions and XIRR tools. It cannot open original PDFs, browse arbitrary websites, or change your records.</p>}
   </div>;
 }

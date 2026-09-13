@@ -38,3 +38,9 @@ Saved scheme-code links are not permission to ignore explicit direct/regular-pla
 **Why:** Existing public scheme metadata can link differently labelled plan names to the same code. Blindly reusing such a link can give a plausible return for the wrong plan.
 
 **How to apply:** Validate plan consistency against the public scheme directory and flag conflicting identities rather than guessing or modifying the saved link. Distribution-option NAV changes alone are not total returns.
+
+Direct-stock questions should consult recorded purchases, sales and dividends as well as public prices; don't assume the purchase-date field is the only history.
+
+**Why:** The user confirmed that stock purchase history should already be in the system. Snapshot-only analysis overlooks useful transaction history, while market-price returns alone do not measure their investment experience.
+
+**How to apply:** Separate split-adjusted price returns, provider-adjusted total-return estimates and recorded-ledger personal XIRR. Reconcile share movements to saved quantities, retain sold positions, and disclose that reconciliation is not independent certification of ledger completeness. Never mix split-adjusted historical prices with unadjusted investor share quantities; leave personal XIRR unavailable when corporate actions cannot be reconciled. Use approved exact identities, not external company-name searches.

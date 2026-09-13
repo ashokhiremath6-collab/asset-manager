@@ -55,6 +55,25 @@ test("NAV tool returns supporting evidence without invoking personal XIRR and re
   assert.equal(result.calculations?.length, 0);
 });
 
+test("stock tool checks personal history and exposes separate return evidence", async () => {
+  const { store, options } = setup();
+  let called = false;
+  const result = await runPortfolioConversation({ ...options, question: "How did our direct stocks perform over two years?",
+    records: { ...options.records, stockPerformance: async args => {
+      assert.equal(args.personal, true);
+      called = true;
+      return { requestedOpeningDate: "2024-09-13", requestedClosingDate: "2026-09-13",
+        rows: [{ name: "Example", account: "Stocks 2", owner: "Owner A", symbol: "EXAMPLE.NS", currency: "INR",
+          status: "ok", priceReturnPct: 20, recordedTransactions: 3, personal: { status: "ok", xirr: 15 } }],
+        nextOffset: null, basis: "Separate stock return and personal XIRR", limitations: "" };
+    } },
+  }, { store, complete: async () => !called
+    ? tool("stock_performance", { target: "", months: 24, openingDate: null, endDate: null, personal: true, offset: 0 })
+    : answer("Stock return was 20%; recorded personal XIRR was 15%. [S1]") });
+  assert.equal(result.stockCalculations?.[0].rows[0].personal?.xirr, 15);
+  assert.equal(result.sources?.[0].href, "/portfolio");
+});
+
 test("server-owned history remembers a fund across a follow-up and returns tool evidence", async () => {
   const { store, options } = setup();
   let call = 0;

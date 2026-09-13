@@ -2,6 +2,7 @@ import { Link } from "wouter";
 import { ArrowUpRight } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import type { IntelligenceResult } from "@shared/portfolio-intelligence";
+import { StockIntelligenceEvidence } from "./StockIntelligenceEvidence";
 
 const money = (value: number | null, currency: string) => value == null ? "Unavailable" :
   `${currency} ${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -21,6 +22,7 @@ export function IntelligenceAnswer({ result }: { result: IntelligenceResult }) {
         {result.sources.map(source => <Link key={source.id} href={source.href} className="block text-sm text-primary underline">[{source.id}] {source.label}</Link>)}
       </div>}
     </CardContent></Card>
+    <StockIntelligenceEvidence calculations={result.stockCalculations} />
     {result.schemeCalculations?.map((calculation, index) => <Card key={`scheme-${index}`}><CardContent className="space-y-3 pt-5">
       <h3 className="font-semibold">Scheme NAV performance [{calculation.sourceId}]</h3>
       <p className="text-xs text-muted-foreground">Requested: {calculation.requestedOpeningDate} to {calculation.requestedClosingDate}. These are scheme returns, not your personal XIRR or a combined portfolio return.</p>

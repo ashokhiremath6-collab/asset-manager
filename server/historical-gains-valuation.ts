@@ -11,6 +11,23 @@ import {
 const YahooFinance = (YahooFinanceDefault as any).default || YahooFinanceDefault;
 const yahooFinance = new YahooFinance();
 
+/** Exact stored/approved symbol only; no provider name search at this boundary. */
+export async function fetchIntelligenceStockChart(symbol: string, start: string, end: string): Promise<any> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      yahooFinance.chart(symbol, {
+        period1: new Date(`${addDaysIso(start, -10)}T00:00:00Z`),
+        period2: new Date(`${addDaysIso(end, 1)}T00:00:00Z`),
+        interval: "1d", events: "div|split",
+      } as any, { validateResult: false } as any),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Historical stock price service timed out")), 12000); }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export interface GainsPortfolio {
   id: string;
   name: string;
