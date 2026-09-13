@@ -9,6 +9,23 @@ import {
   isLedgerIdentityCorrection,
 } from "./holding-corrections";
 import { extractHoldingIsin } from "./mf-reconciliation";
+import { reconcilePrivateInvestmentEdit } from "@shared/private-investment-domain";
+
+test("private investment total correction survives audit replay and later unrelated edits", () => {
+  const source = Object.freeze({
+    id: "pi-total", quantity: 30, avgCost: 10, marketPrice: 10,
+    amountInvested: 300, currentValuation: 300, investmentDate: "2024-01-01",
+  });
+  const delta = reconcilePrivateInvestmentEdit(source, { amountInvested: 2500000 });
+  const history = [{ afterValues: delta }, { afterValues: { companyName: "Corrected name" } }];
+  const effective = applyHoldingCorrectionOverlay(source, history, "private_investment");
+  assert.equal(effective.amountInvested, 2500000);
+  assert.equal(effective.currentValuation, 300);
+  assert.equal(effective.quantity, 30);
+  assert.equal(source.amountInvested, 300);
+  assert.equal(source.avgCost, 10);
+  assert.deepEqual(Object.keys(delta).sort(), ["amountInvested", "avgCost"]);
+});
 
 test("ledger identity corrections never allow financial, date or owner changes", () => {
   assert.deepEqual(validateHoldingChanges(["isin", "accountId"], { isin: "INE009A01021" }), { isin: "INE009A01021" });

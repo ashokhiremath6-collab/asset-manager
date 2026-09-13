@@ -519,6 +519,7 @@ export default function PrivateInvestments() {
                   value={form.amountInvested}
                   onChange={(e) => setForm({ ...form, amountInvested: e.target.value })}
                 />
+                <p className="text-xs text-muted-foreground">Changing this total updates average cost when units are available. Current valuation stays separate.</p>
               </div>
               <div>
                 <Label>Current Valuation</Label>
@@ -530,6 +531,7 @@ export default function PrivateInvestments() {
                   value={form.currentValuation}
                   onChange={(e) => setForm({ ...form, currentValuation: e.target.value })}
                 />
+                <p className="text-xs text-muted-foreground">Changing this total updates market price when units are available.</p>
               </div>
               <div>
                 <Label>Stake %</Label>
@@ -898,9 +900,9 @@ export default function PrivateInvestments() {
                 };
               })}
               editEndpoint={(id) => `/api/holding-corrections/private_investment/${id}`}
+              editNotice="Corrections retain the original evidence. Changing Amount Invested updates average cost; changing Current Valuation updates market price when units are available. These two totals remain separate."
               editMethod="POST"
               correctionFamily="private_investment"
-              editNotice="The original investment record remains unchanged. This creates an audited correction overlay."
               editSaveLabel="Record correction"
               editFields={[{ key: "name", apiKey: "companyName", label: "Company Name" }, { key: "quantity", apiKey: "quantity", label: "Quantity / Units" }, { key: "avgCost", apiKey: "avgCost", label: "Average Cost" }, { key: "marketPrice", apiKey: "marketPrice", label: "Current Market Price" }, { key: "purchaseValue", apiKey: "amountInvested", label: "Amount Invested" }, { key: "currentValue", apiKey: "currentValuation", label: "Current Valuation" }, { key: "purchaseDate", apiKey: "investmentDate", label: "Investment Date" }]}
             />

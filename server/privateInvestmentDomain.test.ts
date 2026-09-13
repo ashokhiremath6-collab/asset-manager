@@ -3,9 +3,34 @@ import test from "node:test";
 import {
   normalizeNonnegativeFiniteNumber,
   normalizePrivateInvestmentPricing,
+  reconcilePrivateInvestmentEdit,
   calculatePrivateInvestmentMetrics,
   isManualPrivateInvestmentSource,
 } from "@shared/private-investment-domain";
+
+test("explicit investment total edits persist through unit normalization and reload", () => {
+  const before = { quantity: 30, avgCost: 10, marketPrice: 10, amountInvested: 300, currentValuation: 300 };
+  const changes = reconcilePrivateInvestmentEdit(before, { amountInvested: 2500000 });
+  const after = normalizePrivateInvestmentPricing({ ...before, ...changes });
+  assert.equal(after.amountInvested, 2500000);
+  assert.equal(after.quantity, 30);
+  assert.equal(after.currentValuation, 300);
+  assert.equal(normalizePrivateInvestmentPricing(after).amountInvested, 2500000);
+  assert.equal(before.avgCost, 10);
+  assert.equal(normalizePrivateInvestmentPricing({ ...before, ...reconcilePrivateInvestmentEdit(before, {
+    ...before, amountInvested: 2500000,
+  }) }).amountInvested, 2500000, "full editor payload ignores unchanged unit fields");
+});
+
+test("total edits preserve zero, clear missing prices, and reject conflicting simultaneous edits", () => {
+  const before = { quantity: 30, avgCost: 10, marketPrice: 10, amountInvested: 300, currentValuation: 300 };
+  assert.equal(reconcilePrivateInvestmentEdit(before, { amountInvested: 0 }).avgCost, 0);
+  assert.equal(reconcilePrivateInvestmentEdit(before, { amountInvested: null }).avgCost, null);
+  assert.equal(reconcilePrivateInvestmentEdit({ ...before, quantity: 0 }, { amountInvested: 2500000 }).avgCost, null);
+  assert.equal(reconcilePrivateInvestmentEdit(before, { currentValuation: 600 }).marketPrice, 20);
+  assert.throws(() => reconcilePrivateInvestmentEdit(before, { quantity: 40, amountInvested: 2500000 }), /does not match/);
+  assert.equal(normalizePrivateInvestmentPricing({ ...before, ...reconcilePrivateInvestmentEdit(before, { quantity: 40 }) }).amountInvested, 400);
+});
 
 test("private investment complete unit pairs derive both totals", () => {
   assert.deepEqual(normalizePrivateInvestmentPricing({

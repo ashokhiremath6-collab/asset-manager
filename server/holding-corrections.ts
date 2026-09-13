@@ -22,6 +22,7 @@ import {
   calculatePrivateInvestmentMetrics,
   isManualPrivateInvestmentSource,
   normalizePrivateInvestmentPricing,
+  reconcilePrivateInvestmentEdit,
   privateInvestmentMetricsAreInvalidated,
 } from "@shared/private-investment-domain";
 import {
@@ -516,6 +517,10 @@ export function registerHoldingCorrectionRoutes(app: Express) {
           return { conflict: true as const, version };
         }
          const before = applyHoldingCorrectionOverlay(source, history, family);
+         if (family === "private_investment") {
+           try { changes = reconcilePrivateInvestmentEdit(before, changes); }
+           catch (error: any) { throw new CorrectionInputError(error.message); }
+         }
          const after = family === "private_investment"
            ? applyHoldingCorrectionOverlay(before, [{ afterValues: changes }], family)
            : { ...before, ...changes };

@@ -194,6 +194,7 @@ import {
   calculatePrivateInvestmentMetrics,
   isManualPrivateInvestmentSource,
   normalizePrivateInvestmentPricing,
+  reconcilePrivateInvestmentEdit,
 } from "@shared/private-investment-domain";
 import {
   resolveSnapshotImportDate,
@@ -14850,6 +14851,7 @@ export async function registerRoutes(
       if (body.irr !== undefined) data.irr = body.irr != null ? Number(body.irr) : null;
       let merged: any;
       try {
+        Object.assign(data, reconcilePrivateInvestmentEdit(existing, data));
         merged = normalizePrivateInvestmentPricing({ ...existing, ...data });
       } catch (error: any) {
         res.status(400).json({ message: error.message });

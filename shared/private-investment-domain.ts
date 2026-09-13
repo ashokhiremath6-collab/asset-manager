@@ -56,7 +56,37 @@ export function normalizePrivateInvestmentPricing<T extends Record<string, unkno
   return result as T;
 }
 
-/** Calculates the established private-investment MOIC and annualized IRR. */
+/** Reconcile an explicit edit before deriving totals; read-time/import rules stay unchanged. */
+export function reconcilePrivateInvestmentEdit(
+  before: Record<string, unknown>,
+  changes: Record<string, unknown>,
+): Record<string, unknown> {
+  const patch = { ...changes };
+  for (const field of PRIVATE_INVESTMENT_PRICING_FIELDS) {
+    if (field in patch) patch[field] = normalizeNonnegativeFiniteNumber(patch[field], field);
+  }
+  const changed = (field: string) => field in patch && patch[field] !== before[field];
+  for (const [total, price] of [["amountInvested", "avgCost"], ["currentValuation", "marketPrice"]]) {
+    if (!changed(total)) continue;
+    const quantity = "quantity" in patch ? patch.quantity : before.quantity;
+    const unitPrice = price in patch ? patch[price] : before[price];
+    if (changed("quantity") || changed(price)) {
+      if (typeof quantity === "number" && typeof unitPrice === "number"
+        && (typeof patch[total] !== "number" || Math.abs(quantity * unitPrice - (patch[total] as number)) > 0.01)) {
+        throw new Error(`${total} does not match quantity × unit price. Change the total or the unit figures, not conflicting values together.`);
+      }
+    } else {
+      // An explicit total edit adjusts its own price, never the other total.
+      // Without positive units the unit price is unknown, not zero.
+      patch[price] = typeof quantity === "number" && quantity > 0 && typeof patch[total] === "number"
+        ? (patch[total] as number) / quantity
+        : null;
+    }
+  }
+  return patch;
+}
+
+/** Calculates the established private-investment MOIC and annualized XIRR. */
 export function calculatePrivateInvestmentMetrics(
   values: Record<string, unknown>,
   now = new Date(),
