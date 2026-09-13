@@ -1,0 +1,54 @@
+import { expect, test } from "@playwright/test";
+
+for (const kind of ["account_performance", "holdings"]) {
+  test(`${kind} review keeps initial capital separate and sends server review receipt`, async ({ page }) => {
+    let savedBody = "";
+    let attempts = 0;
+    const initial = kind === "account_performance" ? 3500000 : null;
+    const parsed = {
+      documentType: "pms_statement", fundName: "Synthetic PMS", asOfDate: "2026-08-31",
+      invested: initial, currentValue: 14637929.50, irrPct: null, capitalFlows: [],
+      statementReceipt: "signed-review-fixture",
+      capitalEvidence: { statementKind: kind, initialInvestment: initial, initialInvestmentLabel: "Initial Investment",
+        holdingsCost: kind === "holdings" ? 12516834.64 : null, unrealizedGain: kind === "holdings" ? 2121094.86 : null },
+      errors: [],
+    };
+    await page.route("**/api/**", async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/parse")) return route.fulfill({ json: parsed });
+      if (path === "/api/pms/pms-fixture/statement") {
+        savedBody = route.request().postData() || "";
+        attempts++;
+        return route.fulfill(attempts === 1
+          ? { status: 422, json: { message: "Holdings cost + unrealised gain does not equal market value. Review the statement." } }
+          : { json: { ok: true, invested: 3500000, capitalBasis: "confirmed_initial" } });
+      }
+      if (path === "/api/entities") return route.fulfill({ json: [{ id: "owner-fixture", name: "Owner fixture" }] });
+      if (path === "/api/portfolios/pms-list") return route.fulfill({ json: [{
+        id: "pms-fixture", name: "Synthetic PMS", entityId: "owner-fixture", entityName: "Owner fixture",
+        currency: "INR", latestValue: 13920478, investedValue: 3500000, holdingsCount: 1,
+        asOfDate: "2026-07-31", irr: null,
+      }] });
+      return route.fulfill({ json: [] });
+    });
+    await page.goto("/asset-entry-menu-test.html");
+    await page.getByTestId("fixture-asset").selectOption("pms");
+    await page.getByTestId("input-import-pms-excel").setInputFiles({
+      name: "synthetic-statement.png", mimeType: "image/png", buffer: Buffer.from("fixture image"),
+    });
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByTestId("pms-capital-review")).toContainText(kind.replace(/_/g, " "));
+    const field = dialog.getByTestId("input-stmt-import-invested");
+    await expect(field).toHaveValue(initial == null ? "" : String(initial));
+    await expect(field).toHaveAttribute("readonly");
+    if (kind === "holdings") await expect(dialog.getByTestId("pms-capital-review")).toContainText("Previously recorded capital will be preserved");
+    await dialog.getByTestId("button-save-stmt-import").click();
+    await expect.poll(() => attempts).toBe(1);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId("input-stmt-import-current")).toHaveValue("14637929.5");
+    expect(savedBody).toContain("signed-review-fixture");
+    expect(savedBody).not.toContain('name="invested"\r\n\r\n12516834');
+    await dialog.getByTestId("button-save-stmt-import").click();
+    await expect(dialog).toBeHidden();
+  });
+}

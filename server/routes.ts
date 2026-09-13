@@ -1,4 +1,6 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
+import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, PmsStatementValidationError } from "./pms-statement-semantics";
+import { preservePmsInitialCapital } from "./pms-initial-capital";
 import { investorApiBoundary } from "./investor-access-policy";
 import { registerInvestorAccessRoutes } from "./investor-access";
 import type { Express, Request, Response, NextFunction } from "express";
@@ -6244,7 +6246,8 @@ export async function registerRoutes(
       if (!await unlockReqPdfs(req, res, tenantId)) return;
       const { parsePmsStatement } = await import("./screenshot-parser");
       const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname);
-      res.json(result);
+      res.json({ ...result, statementReceipt: result.capitalEvidence
+        ? issuePmsStatementReceipt(result.capitalEvidence, file.buffer, tenantId, getUserId(req)) : null });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to parse statement" });
     }
@@ -6334,6 +6337,15 @@ export async function registerRoutes(
 
       const schema = await import("@shared/schema");
       const result = await withTenantDbContext(userId, tenantId, async (tx) => {
+        const capitalEvidence = req.file
+          ? verifyPmsStatementReceipt(req.body?.statementReceipt, req.file.buffer, tenantId, userId) : null;
+        if (capitalEvidence) {
+          const error = validatePmsValuation(capitalEvidence, currentValue);
+          if (error) throw new PmsStatementValidationError(error);
+        }
+        const pmsCapital = await preservePmsInitialCapital(tx, tenantId, { name, entityId, currency },
+          capitalEvidence ? capitalEvidence.initialInvestment : invested);
+        const initialCapital = pmsCapital.investedCapital;
         const [portfolio] = await tx.insert(schema.portfolios).values({
           name,
           type: "PMS",
@@ -6369,18 +6381,18 @@ export async function registerRoutes(
           accountId: null,
           quantity: 1,
           lotSize: null,
-          avgCost: invested,
+          avgCost: initialCapital,
           allocationPct: null,
-          purchaseValue: invested,
+          purchaseValue: initialCapital,
           marketPrice: currentValue,
           currentValue,
-          gainValue,
-          gainPct,
+          gainValue: initialCapital == null ? null : currentValue - initialCapital,
+          gainPct: initialCapital != null && initialCapital > 0 ? (currentValue - initialCapital) / initialCapital * 100 : null,
           irr: irrPct,
           purchaseDate: null,
           needsReview: false,
           rawHoldingText: name,
-          rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true },
+          rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true, pmsCapital, capitalEvidence },
         });
 
         if (req.file) {
@@ -6416,7 +6428,7 @@ export async function registerRoutes(
           });
         }
 
-        return { portfolio, snapshot };
+        return { portfolio, snapshot, initialCapital, capitalBasis: pmsCapital.basis };
       });
 
       invalidateScorecardCache(tenantId);
@@ -6425,11 +6437,11 @@ export async function registerRoutes(
         portfolioId: result.portfolio.id,
         portfolioName: result.portfolio.name,
         snapshotId: result.snapshot.id,
-        asOfDate, currentValue, invested, irrPct,
+        asOfDate, currentValue, invested: result.initialCapital, capitalBasis: result.capitalBasis, irrPct,
         flowsAdded: flowsToInsert.length, flowsSkipped,
       });
     } catch (err: any) {
-      res.status(500).json({ message: err.message || "Failed to import statement" });
+      res.status(err instanceof PmsStatementValidationError ? 422 : 500).json({ message: err.message || "Failed to import statement" });
     }
   });
 
@@ -6486,7 +6498,8 @@ export async function registerRoutes(
       const { parsePmsStatement } = await import("./screenshot-parser");
       const expectedFundName = typeof req.body?.expectedFundName === "string" ? req.body.expectedFundName : undefined;
       const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname, expectedFundName);
-      res.json(result);
+      res.json({ ...result, statementReceipt: result.capitalEvidence
+        ? issuePmsStatementReceipt(result.capitalEvidence, file.buffer, tenantId, getUserId(req)) : null });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to parse statement" });
     }
@@ -6572,6 +6585,16 @@ export async function registerRoutes(
       }
 
       const saved = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const capitalEvidence = req.file && portfolio.type === "PMS"
+          ? verifyPmsStatementReceipt(req.body?.statementReceipt, req.file.buffer, tenantId, getUserId(req)) : null;
+        if (capitalEvidence) {
+          const error = validatePmsValuation(capitalEvidence, currentValue);
+          if (error) throw new PmsStatementValidationError(error);
+        }
+        const pmsCapital = portfolio.type === "PMS"
+          ? await preservePmsInitialCapital(tx, tenantId, portfolio, capitalEvidence ? capitalEvidence.initialInvestment : invested)
+          : null;
+        const initialCapital = pmsCapital ? pmsCapital.investedCapital : invested;
         if (purchaseDate && !portfolio.purchaseDate) {
           await storage.updatePortfolio(portfolio.id, { purchaseDate }, tx);
         }
@@ -6598,18 +6621,18 @@ export async function registerRoutes(
           accountId: null,
           quantity: 1,
           lotSize: null,
-          avgCost: invested,
+          avgCost: initialCapital,
           allocationPct: null,
-          purchaseValue: invested,
+          purchaseValue: initialCapital,
           marketPrice: currentValue,
           currentValue,
-          gainValue,
-          gainPct,
+          gainValue: initialCapital == null ? null : currentValue - initialCapital,
+          gainPct: initialCapital != null && initialCapital > 0 ? (currentValue - initialCapital) / initialCapital * 100 : null,
           irr: irrPct,
           purchaseDate,
           needsReview: false,
           rawHoldingText: portfolio.name,
-          rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true },
+          rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true, pmsCapital, capitalEvidence },
         }], tx);
         if (req.file) {
           await storage.saveStatementAttachment(
@@ -6666,7 +6689,7 @@ export async function registerRoutes(
           flowsAdded = toInsert.length;
           flowsSkipped = skipped.length;
         }
-        return { snapshot, flowsAdded, flowsSkipped };
+        return { snapshot, flowsAdded, flowsSkipped, initialCapital, capitalBasis: pmsCapital?.basis };
       });
 
       invalidateScorecardCache(tenantId);
@@ -6676,13 +6699,14 @@ export async function registerRoutes(
         snapshotId: saved.snapshot.id,
         asOfDate,
         currentValue,
-        invested,
+        invested: saved.initialCapital,
+        capitalBasis: saved.capitalBasis,
         irrPct,
         flowsAdded: saved.flowsAdded,
         flowsSkipped: saved.flowsSkipped,
       });
     } catch (err: any) {
-      res.status(500).json({ message: err.message || "Failed to save statement" });
+      res.status(err instanceof PmsStatementValidationError ? 422 : 500).json({ message: err.message || "Failed to save statement" });
     }
   });
 

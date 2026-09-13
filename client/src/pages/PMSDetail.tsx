@@ -1,4 +1,5 @@
 import { useState, Fragment } from "react";
+import PmsCapitalReview from "@/components/PmsCapitalReview";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { api } from "@/lib/api";
@@ -660,6 +661,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
   const [parsing, setParsing] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [statementReview, setStatementReview] = useState<any>(null);
   const [parseWarning, setParseWarning] = useState<{ type: "wrong_doc" | "partial"; message: string } | null>(null);
   const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
   const [capitalFlows, setCapitalFlows] = useState<ExtractedCapitalFlow[]>([]);
@@ -668,6 +670,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
   const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : currency;
 
   const reset = () => {
+    setStatementReview(null);
     setFileName(null);
     setUploadedFile(null);
     setParsing(false);
@@ -682,9 +685,11 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     setFileName(file.name);
     setUploadedFile(file);
     setParsing(true);
+    setStatementReview(null);
     setParseWarning(null);
     try {
       const r = await api.parsePmsStatement(portfolioId, file, fundName);
+      setStatementReview(r);
 
       // Hard-block: server signals non-PMS document
       const isHardBlock = r.documentType === "non_pms";
@@ -725,6 +730,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
 
   const saveMutation = useMutation({
     mutationFn: () => api.addPmsStatement(portfolioId, {
+      statementReceipt: statementReview?.statementReceipt,
       asOfDate: assetDateToIso(form.asOfDate)!,
       invested: form.invested === "" ? null : Number(form.invested),
       currentValue: Number(form.currentValue),
@@ -750,14 +756,16 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
         : data?.flowsSkipped
           ? `All ${data.flowsSkipped} capital flow${data.flowsSkipped === 1 ? " was" : "s were"} already on file — nothing double-counted.`
           : undefined;
-      toast({ title: "Statement added", description: flowsNote });
+      toast({ title: "Statement added", description: [flowsNote, data?.capitalBasis === "legacy_unverified"
+        ? "Previous capital was preserved but is unverified. Import an account-performance statement to confirm initial investment." : ""].filter(Boolean).join(" ") });
       setOpen(false);
       reset();
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
-  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && !!assetDateToIso(form.asOfDate) && !parsing && parseWarning?.type !== "wrong_doc";
+  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && !!assetDateToIso(form.asOfDate) && !parsing && parseWarning?.type !== "wrong_doc"
+    && (!uploadedFile || !!statementReview?.statementReceipt);
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
@@ -822,9 +830,10 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs" htmlFor="pms-invested">Invested ({sym})</Label>
+              <Label className="text-xs" htmlFor="pms-invested">Initial investment ({sym})</Label>
               <Input
                 id="pms-invested"
+                readOnly={!!uploadedFile}
                 inputMode="decimal"
                 placeholder="0"
                 value={form.invested}
@@ -856,6 +865,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
             </div>
           </div>
 
+          <PmsCapitalReview evidence={statementReview?.capitalEvidence} />
           <p className="text-[11px] font-medium text-muted-foreground">Period returns — from the statement (optional, %)</p>
           <div className="grid grid-cols-3 gap-2">
             {([["r1m","1M"],["r3m","3M"],["r1y","1Y"],["r3y","3Y"],["r5y","5Y"],["rSI","SI"]] as const).map(([key, label]) => (

@@ -287,6 +287,7 @@ export interface PmsStatementCapitalFlow {
 }
 
 export interface PmsStatementParseResult {
+  capitalEvidence?: import("./pms-statement-semantics").PmsCapitalEvidence;
   fundName: string | null;
   asOfDate: string | null;
   invested: number | null;
@@ -310,9 +311,14 @@ Extract the following fields. If this does NOT appear to be a PMS / portfolio st
 - isPmsDocument: true if this is a PMS account statement, performance report, equity register, or portfolio valuation from a PMS fund manager. false for everything else.
 - fundName: The PMS scheme / strategy name (e.g. "Girik Multicap Growth PMS"). null if not clear.
 - asOfDate: The valuation / "as on" date. Format "YYYY-MM-DD". null if not found.
-- invested: Total amount invested = net capital contributed / cost / "amount invested" / "net contribution" / "cost value" / "capital in". Plain number, strip currency symbols and commas. null if not found.
+- statementKind: "holdings", "account_performance", "capital_statement", "mixed", or "unknown". A Holding Statement listing stocks, average cost, Total Cost and Current Market Value is "holdings", NOT a capital contribution statement.
+- initialInvestment: ONLY an explicitly labelled Initial Investment / Initial Capital / Initial Contribution / Initial Corpus. Copy its exact amount. Never use current securities cost, net contributions, cumulative additions, market value or opening market balance. A holdings-only statement must return null.
+- initialInvestmentLabel: exact printed label supporting initialInvestment, or null.
+- holdingsCost: complete portfolio's securities/cash total COST, from the Total Strategy Value row under Total Cost. Not invested capital. null if not shown.
+- unrealizedGain: complete total unrealised gain/loss from the SAME Total Strategy Value row. Keep its sign. null if not shown.
+- currentValueLabel: exact heading for the extracted market value (e.g. Current Market Value or Current Strategy Value).
 - currentValue: Current portfolio market value = "portfolio value" / "market value" / "current value" / "valuation" / "closing value". Plain number. null if not found.
-- irrPct: Annualised return since inception — labelled IRR / XIRR / "annualised return" / "CAGR" / "since inception return". Percentage number (e.g. 18.42 for 18.42%). null if none.
+- irrPct: ONLY explicitly labelled XIRR / IRR for this account. CAGR, weighted strategy returns and unspecified annualised returns belong in rSI, NOT irrPct. Percentage number (18.42 for 18.42%, 0.65 for 0.65%). null if none.
 
 PERFORMANCE TABLE — Most PMS statements include a returns table comparing Portfolio vs Benchmark. Extract the PORTFOLIO / STRATEGY column (NOT the Benchmark/Index column) for each period:
 - r1m: 1-month portfolio return % — labels: "1M" / "1 Month" / "1 Months" / "Last 1 Month" / "Last Month" / "MTD". null if not shown.
@@ -337,7 +343,9 @@ CAPITAL FLOWS — Many PMS statements include a capital account / capital moveme
 Rules:
 - All return values are percentage numbers (e.g. 18.42, NOT 0.1842).
 - Amounts are absolute rupees; if stated in Lakhs/Crores, convert to absolute rupees.
-- Return STRICT JSON: {"isPmsDocument":boolean,"fundName":string|null,"asOfDate":string|null,"invested":number|null,"currentValue":number|null,"irrPct":number|null,"r1m":number|null,"r3m":number|null,"r1y":number|null,"r3y":number|null,"r5y":number|null,"rSI":number|null,"capitalFlows":[{"date":"YYYY-MM-DD","type":"INVESTMENT","amount":number,"description":string|null}]}. No commentary.`;
+- Read column HEADINGS and keep their alignment across pages. Never infer column order from numeric size. Holdings COST + unrealised GAIN = MARKET VALUE. Include cash and cash-equivalent liabilities in the final total. Do not treat an equity subtotal or a partial screenshot as the whole account.
+- Do not invent a dated opening contribution from an activation date plus initial investment; extract a cash-flow date only from explicit contribution evidence.
+- Return STRICT JSON with every field listed above, including statementKind, initialInvestment, initialInvestmentLabel, holdingsCost, unrealizedGain, currentValueLabel, the period returns and capitalFlows. No commentary.`;
 
 function coerceNum(v: any): number | null {
   if (v == null) return null;
@@ -392,11 +400,15 @@ export async function parsePmsStatement(
             ],
           },
         ],
-        max_completion_tokens: 1024,
+        max_completion_tokens: 8192,
+        reasoning_effort: "low",
+        response_format: { type: "json_object" },
       });
       const responseText = response.choices[0]?.message?.content || "";
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) return empty(["Could not read the statement figures from the image. Try a clearer screenshot."]);
+      if (!jsonMatch) return empty([response.choices[0]?.finish_reason === "length"
+        ? "Statement extraction exceeded its response budget. No figures were accepted; retry with the complete original statement."
+        : "Could not read the statement figures from the image. Try a clearer screenshot."]);
       parsed = JSON.parse(jsonMatch[0]);
     } else if (isPdf) {
       // ── Step 1: extract text layer ──────────────────────────────────────
@@ -431,6 +443,7 @@ export async function parsePmsStatement(
       // pages via pdftoppm and re-run GPT-4o vision to capture the table.
       const allReturnsMissing = (p: any) =>
         p?.isPmsDocument === true &&
+        p?.statementKind !== "holdings" &&
         p?.r1m == null && p?.r3m == null && p?.r1y == null &&
         p?.r3y == null && p?.r5y == null && p?.rSI == null;
 
@@ -438,7 +451,7 @@ export async function parsePmsStatement(
 
       if (needsVision) {
         try {
-          const pngPages = await pdfPagesToPng(buffer, 2);
+          const pngPages = await pdfPagesToPng(buffer, 6);
           if (pngPages.length > 0) {
             const visionContent: any[] = [{ type: "text", text: PMS_STATEMENT_PROMPT }];
             for (const png of pngPages) {
@@ -450,7 +463,9 @@ export async function parsePmsStatement(
             const vResp = await openai.chat.completions.create({
               model: "gpt-5",
               messages: [{ role: "user", content: visionContent }],
-              max_completion_tokens: 1024,
+              max_completion_tokens: 8192,
+              reasoning_effort: "low",
+              response_format: { type: "json_object" },
             });
             const vText = vResp.choices[0]?.message?.content || "";
             const vMatch = vText.match(/\{[\s\S]*\}/);
@@ -499,16 +514,17 @@ export async function parsePmsStatement(
     return empty([`AI processing failed: ${err.message}`]);
   }
 
-  const invested = coerceNum(parsed?.invested);
+  const { classifyPmsStatement, validatePmsValuation } = await import("./pms-statement-semantics");
+  const capitalEvidence = classifyPmsStatement(parsed || {});
+  const invested = capitalEvidence.initialInvestment;
   const currentValue = coerceNum(parsed?.currentValue);
-  let irrPct = coerceNum(parsed?.irrPct);
-  if (irrPct != null && Math.abs(irrPct) > 0 && Math.abs(irrPct) < 1) irrPct = irrPct * 100;
+  const irrPct = coerceNum(parsed?.irrPct);
 
   const normPct = (v: any): number | null => {
     const n = coerceNum(v);
     if (n == null) return null;
-    // If model returned a decimal fraction (e.g. 0.18 instead of 18), multiply up.
-    return Math.abs(n) > 0 && Math.abs(n) < 1 ? n * 100 : n;
+    // Contract is percentage points. Small valid percentages are not fractions.
+    return n;
   };
 
   const isPmsDocument: boolean = parsed?.isPmsDocument === true;
@@ -522,6 +538,9 @@ export async function parsePmsStatement(
   }
 
   const errors: string[] = [];
+  errors.push(...capitalEvidence.warnings);
+  const valuationError = validatePmsValuation(capitalEvidence, currentValue);
+  if (valuationError) errors.push(valuationError);
 
   const extractedFundName = parsed?.fundName ? String(parsed.fundName).trim() : null;
 
@@ -538,12 +557,15 @@ export async function parsePmsStatement(
 
   // Normalize + validate any extracted capital-flow rows (drops unusable ones).
   const { normalizeExtractedCapitalFlows } = await import("./pms-capital-flows");
-  const capitalFlows = normalizeExtractedCapitalFlows(parsed?.capitalFlows).flows;
+  const normalizedFlows = normalizeExtractedCapitalFlows(parsed?.capitalFlows);
+  const capitalFlows = normalizedFlows.flows;
+  if (normalizedFlows.dropped) errors.push(`${normalizedFlows.dropped} capital-flow rows could not be read. Cash-flow history is incomplete and must be reconciled.`);
 
   return {
     fundName: extractedFundName,
     asOfDate: parsed?.asOfDate ? String(parsed.asOfDate).trim() : null,
     invested,
+    capitalEvidence,
     currentValue,
     irrPct,
     r1m: normPct(parsed?.r1m),

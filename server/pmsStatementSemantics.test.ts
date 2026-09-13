@@ -1,0 +1,57 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { classifyPmsStatement, validatePmsValuation, choosePmsInitialCapital,
+  issuePmsStatementReceipt, verifyPmsStatementReceipt } from "./pms-statement-semantics";
+
+test("account-performance opening capital is distinct from net capital and holdings cost", () => {
+  const july = classifyPmsStatement({
+    statementKind: "account_performance", initialInvestmentLabel: "Initial Investment",
+    initialInvestment: 3500000, invested: 3401872, holdingsCost: 12000000,
+  });
+  assert.equal(july.initialInvestment, 3500000);
+  assert.equal(choosePmsInitialCapital([], 2500000, july.initialInvestment).initialInvestment, 3500000);
+});
+test("holdings report cannot invent or overwrite initial investment even if AI assigns its cost to capital", () => {
+  const august = classifyPmsStatement({
+    statementKind: "holdings", initialInvestmentLabel: "Initial Investment",
+    initialInvestment: 14637929.50, invested: 14637929.50,
+    holdingsCost: 12516834.64, unrealizedGain: 2121094.86,
+  });
+  assert.equal(august.initialInvestment, null);
+  assert.deepEqual(choosePmsInitialCapital([3500000], 14637929.50, august.initialInvestment),
+    { initialInvestment: 3500000, basis: "confirmed_initial" });
+  assert.equal(validatePmsValuation(august, 14637929.50), null);
+  assert.match(validatePmsValuation(august, 12516834.64)!, /does not equal/);
+});
+test("unrecognised labels and net contributions never become initial investment", () => {
+  for (const initialInvestmentLabel of ["Total Cost", "Net Contribution", "Capital In", "Opening Market Value", null]) {
+    assert.equal(classifyPmsStatement({ statementKind: "account_performance",
+      initialInvestmentLabel, initialInvestment: 8000000 }).initialInvestment, null);
+  }
+});
+test("unknown and partial reports fail closed instead of guessing capital or total valuation", () => {
+  assert.equal(classifyPmsStatement({ invested: 8000000 }).initialInvestment, null);
+  assert.equal(choosePmsInitialCapital([], null, null).initialInvestment, null);
+  assert.match(validatePmsValuation(classifyPmsStatement({ statementKind: "holdings" }), 300000)!, /complete/);
+});
+test("conflicting confirmed initial capital blocks imports; repeats and backdated statements are stable", () => {
+  assert.throws(() => choosePmsInitialCapital([3500000], null, 2500000), /conflicts/);
+  assert.throws(() => choosePmsInitialCapital([3500000, 2500000], null, null), /conflicts/);
+  assert.equal(choosePmsInitialCapital([3500000, 3500000], null, 3500000).initialInvestment, 3500000);
+  assert.deepEqual(choosePmsInitialCapital([], 3500000, null), { initialInvestment: 3500000, basis: "legacy_unverified" });
+});
+test("negative holdings gain reconciles without forcing market value above cost", () => {
+  const evidence = classifyPmsStatement({ statementKind: "holdings", holdingsCost: 1000, unrealizedGain: -400 });
+  assert.equal(validatePmsValuation(evidence, 600), null);
+  assert.match(validatePmsValuation(evidence, 603.70)!, /does not equal/);
+});
+test("review evidence is bound to file, tenant, and actor and cannot be changed by the browser", () => {
+  const evidence = classifyPmsStatement({ statementKind: "holdings", holdingsCost: 1000, unrealizedGain: -400 });
+  const file = Buffer.from("synthetic statement");
+  const receipt = issuePmsStatementReceipt(evidence, file, "tenant-a", "actor-a");
+  assert.deepEqual(verifyPmsStatementReceipt(receipt, file, "tenant-a", "actor-a"), evidence);
+  assert.throws(() => verifyPmsStatementReceipt(receipt, Buffer.from("different"), "tenant-a", "actor-a"), /review/);
+  assert.throws(() => verifyPmsStatementReceipt(receipt, file, "tenant-b", "actor-a"), /review/);
+  assert.throws(() => verifyPmsStatementReceipt(receipt, file, "tenant-a", "actor-b"), /review/);
+  assert.throws(() => verifyPmsStatementReceipt("tampered." + receipt.split(".")[1], file, "tenant-a", "actor-a"), /review/);
+});

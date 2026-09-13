@@ -1,4 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import PmsCapitalReview from "@/components/PmsCapitalReview";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -941,6 +942,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
     setSaving(true);
     try {
       const figures = {
+        statementReceipt: data.parsed?.statementReceipt,
         asOfDate: asOfDateIso,
         invested: form.invested === "" ? null : Number(form.invested),
         currentValue: Number(form.currentValue),
@@ -950,6 +952,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
         file: data.file,
       };
       let label = pmsList.find(p => p.id === targetId)?.name || "";
+      let capitalBasis: string | undefined;
       if (targetId === "__new__") {
         // Atomic server-side create: portfolio + first statement in one
         // transaction, so a failure never leaves an empty portfolio behind.
@@ -959,13 +962,14 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
           ...figures,
         });
         label = created.portfolioName || newName.trim();
+        capitalBasis = created.capitalBasis;
       } else {
-        await api.addPmsStatement(targetId, figures);
+        capitalBasis = (await api.addPmsStatement(targetId, figures)).capitalBasis;
       }
       queryClient.invalidateQueries({ queryKey: ["pms-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      toast({ title: "Statement saved", description: `${label} updated as on ${formatAssetDate(asOfDateIso)}.` });
+      toast({ title: "Statement saved", description: `${label} updated as on ${formatAssetDate(asOfDateIso)}.${capitalBasis === "legacy_unverified" ? " Previous capital was preserved but is unverified. Import a statement explicitly showing initial investment to confirm it." : ""}` });
       onClose();
     } catch (err: any) {
       toast({ title: "Error saving statement", description: err.message, variant: "destructive" });
@@ -976,6 +980,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
 
   const canSave =
     form.currentValue !== "" && Number(form.currentValue) > 0 &&
+    (!data?.file || !!data?.parsed?.statementReceipt) &&
     !!assetDateToIso(form.asOfDate) &&
     (targetId !== "__new__" ? !!targetId : (newName.trim() !== "" && !!newEntityId));
 
@@ -1037,8 +1042,8 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
               <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.asOfDate)} onChange={e => setForm({ ...form, asOfDate: e.target.value })} data-testid="input-stmt-import-asofdate" />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Invested (₹)</Label>
-              <Input inputMode="decimal" placeholder="0" value={form.invested} onChange={e => setForm({ ...form, invested: e.target.value })} data-testid="input-stmt-import-invested" />
+              <Label className="text-xs">Initial investment (₹)</Label>
+              <Input readOnly={!!data?.file} inputMode="decimal" placeholder="Unavailable — existing capital preserved" value={form.invested} onChange={e => setForm({ ...form, invested: e.target.value })} data-testid="input-stmt-import-invested" />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Current value (₹)</Label>
@@ -1050,6 +1055,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
             </div>
           </div>
 
+          <PmsCapitalReview evidence={data?.parsed?.capitalEvidence} />
           <PmsCapitalFlowsReview
             flows={capitalFlows}
             selected={flowsSelected}
@@ -1078,6 +1084,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
   const [parsing, setParsing] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [statementReview, setStatementReview] = useState<any>(null);
   const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
   const [capitalFlows, setCapitalFlows] = useState<ExtractedCapitalFlow[]>([]);
   const [flowsSelected, setFlowsSelected] = useState<boolean[]>([]);
@@ -1085,6 +1092,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
   const sym = !pms ? "₹" : pms.currency === "USD" ? "$" : pms.currency === "EUR" ? "€" : pms.currency === "GBP" ? "£" : "₹";
 
   const reset = () => {
+    setStatementReview(null);
     setFileName(null);
     setUploadedFile(null);
     setParsing(false);
@@ -1097,11 +1105,13 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
 
   const handleFile = async (file: File | undefined | null) => {
     if (!file || !pms) return;
+    setStatementReview(null);
     setFileName(file.name);
     setUploadedFile(file);
     setParsing(true);
     try {
       const r = await api.parsePmsStatement(pms.id, file);
+      setStatementReview(r);
       setForm({
         asOfDate: r.asOfDate || "",
         invested: r.invested != null ? String(r.invested) : "",
@@ -1125,6 +1135,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
 
   const saveMutation = useMutation({
     mutationFn: () => api.addPmsStatement(pms!.id, {
+      statementReceipt: statementReview?.statementReceipt,
       asOfDate: assetDateToIso(form.asOfDate)!,
       invested: form.invested === "" ? null : Number(form.invested),
       currentValue: Number(form.currentValue),
@@ -1132,19 +1143,20 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
       capitalFlows: capitalFlows.filter((_, i) => flowsSelected[i]),
       file: uploadedFile,
     }),
-    onSuccess: () => {
+    onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/pms"] });
       queryClient.invalidateQueries({ predicate: (q) => {
         const k = q.queryKey?.[0];
         return typeof k === "string" && (k.includes("snapshot") || k.includes("scorecard") || k.includes("portfolio") || k.includes("pms"));
       }});
-      toast({ title: "Statement saved", description: `${pms?.name} updated.` });
+      toast({ title: "Statement saved", description: `${pms?.name} updated.${data?.capitalBasis === "legacy_unverified" ? " Previous capital remains unverified; confirm it with an account-performance statement." : ""}` });
       handleClose();
     },
     onError: (err: any) => toast({ title: "Error saving statement", description: err.message, variant: "destructive" }),
   });
 
-  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && !!assetDateToIso(form.asOfDate) && !parsing;
+  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && !!assetDateToIso(form.asOfDate) && !parsing
+    && (!uploadedFile || !!statementReview?.statementReceipt);
 
   return (
     <Dialog open={!!pms} onOpenChange={open => { if (!open) handleClose(); }}>
@@ -1189,9 +1201,10 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs" htmlFor="stmt-invested">Invested ({sym})</Label>
+              <Label className="text-xs" htmlFor="stmt-invested">Initial investment ({sym})</Label>
               <Input
                 id="stmt-invested"
+                readOnly={!!uploadedFile}
                 inputMode="decimal"
                 placeholder="0"
                 value={form.invested}
@@ -1223,6 +1236,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
             </div>
           </div>
 
+          <PmsCapitalReview evidence={statementReview?.capitalEvidence} />
           <PmsCapitalFlowsReview
             flows={capitalFlows}
             selected={flowsSelected}
