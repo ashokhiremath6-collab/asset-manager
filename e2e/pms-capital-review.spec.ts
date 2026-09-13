@@ -2,15 +2,23 @@ import { expect, test } from "@playwright/test";
 
 for (const kind of ["account_performance", "holdings"]) {
   test(`${kind} review keeps initial capital separate and sends server review receipt`, async ({ page }) => {
+    if (kind === "holdings") await page.setViewportSize({ width: 390, height: 844 });
     let savedBody = "";
     let attempts = 0;
     const initial = kind === "account_performance" ? 3500000 : null;
+    const extractedFlows = [
+      { date: "2018-05-31", type: "INVESTMENT", amount: 3500000, description: "Initial contribution" },
+      { date: "2022-03-14", type: "INVESTMENT", amount: 250000.75, description: "Additional contribution" },
+    ];
     const parsed = {
       documentType: "pms_statement", fundName: "Synthetic PMS", asOfDate: "2026-08-31",
-      invested: initial, currentValue: 14637929.50, irrPct: null, capitalFlows: [],
+      invested: initial, currentValue: 14637929.50, irrPct: null, capitalFlows: extractedFlows,
       statementReceipt: "signed-review-fixture",
       capitalEvidence: { statementKind: kind, initialInvestment: initial, initialInvestmentLabel: "Initial Investment",
-        holdingsCost: kind === "holdings" ? 12516834.64 : null, unrealizedGain: kind === "holdings" ? 2121094.86 : null },
+        holdingsCost: kind === "holdings" ? 12516834.64 : null, unrealizedGain: kind === "holdings" ? 2121094.86 : null,
+        cashFlowEvidence: { flows: extractedFlows, droppedRows: kind === "holdings" ? 1 : 0,
+          status: kind === "holdings" ? "review_required" : "extracted", pageCount: 3,
+          pagesReviewed: kind === "holdings" ? [1, 2] : [1, 2, 3], issues: [] } },
       errors: [],
     };
     await page.route("**/api/**", async route => {
@@ -46,6 +54,9 @@ for (const kind of ["account_performance", "holdings"]) {
       name: "synthetic-statement.png", mimeType: "image/png", buffer: Buffer.from("fixture image"),
     });
     const dialog = page.getByRole("dialog");
+    await expect(dialog.getByTestId("pms-history-coverage")).toContainText(kind === "holdings" ? "Extraction needs review" : "All supplied pages reviewed");
+    await expect(dialog.getByTestId("checkbox-capital-flow-0")).toBeChecked();
+    await expect(dialog.getByTestId("checkbox-capital-flow-1")).toBeChecked();
     await expect(dialog.getByTestId("pms-capital-review")).toContainText(kind.replace(/_/g, " "));
     const field = dialog.getByTestId("input-stmt-import-invested");
     await expect(field).toHaveValue(initial == null ? "" : String(initial));
@@ -80,6 +91,8 @@ for (const kind of ["account_performance", "holdings"]) {
     await dialog.getByTestId("button-save-stmt-import").click();
     await expect(dialog).toBeHidden();
     expect(savedBody).toContain("continuity-fixture");
+    expect(savedBody).toContain('"date":"2018-05-31"');
+    expect(savedBody).toContain("250000.75");
     expect(savedBody).toContain("Verified against the original manager statement.");
   });
 }

@@ -1008,7 +1008,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
 
   return (
     <Dialog open={!!data} onOpenChange={o => { if (!o) onClose(); }}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Import PMS Statement</DialogTitle>
         </DialogHeader>
@@ -1182,7 +1182,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
 
   return (
     <Dialog open={!!pms} onOpenChange={open => { if (!open) handleClose(); }}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Import Statement — {pms?.name}</DialogTitle>
         </DialogHeader>

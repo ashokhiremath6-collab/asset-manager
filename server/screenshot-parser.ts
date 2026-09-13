@@ -386,6 +386,20 @@ export async function parsePmsStatement(
   const isImage = mimeType.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(originalName || "");
 
   let parsed: any = null;
+  let historyReview: import("./pms-history-extraction").PmsHistoryExtraction | null = null;
+  const { extractPmsHistoryPages, PMS_HISTORY_PROMPT, readPmsExtractionJson } = await import("./pms-history-extraction");
+  const readHistory = (images: Buffer[], mediaType = "image/png") => extractPmsHistoryPages(images.length, async (pages, signal) => {
+    const content: any[] = [{ type: "text", text: `${PMS_HISTORY_PROMPT}\nRequested physical pages: ${pages.join(", ")}` }];
+    const references = pages[0] > 1 ? Array.from(new Set([1, pages[0] - 1])) : [];
+    for (const page of [...references, ...pages]) {
+      content.push({ type: "text", text: `${references.includes(page) ? "REFERENCE ONLY" : "REQUESTED"} physical page ${page}` });
+      content.push({ type: "image_url", image_url: { url: `data:${mediaType};base64,${images[page - 1].toString("base64")}`, detail: "high" } });
+    }
+    return readPmsExtractionJson(await openai.chat.completions.create({
+      model: "gpt-5", messages: [{ role: "user", content }],
+      max_completion_tokens: 16000, reasoning_effort: "low", response_format: { type: "json_object" },
+    }, { signal, maxRetries: 0 }));
+  });
   try {
     if (isImage) {
       const base64Image = buffer.toString("base64");
@@ -410,9 +424,17 @@ export async function parsePmsStatement(
       if (!jsonMatch) return empty([response.choices[0]?.finish_reason === "length"
         ? "Statement extraction exceeded its response budget. No figures were accepted; retry with the complete original statement."
         : "Could not read the statement figures from the image. Try a clearer screenshot."]);
-      parsed = JSON.parse(jsonMatch[0]);
+      parsed = readPmsExtractionJson(response);
+      if (parsed?.isPmsDocument) historyReview = await readHistory([buffer], mediaType);
     } else if (isPdf) {
       let pdfPageCount = 0;
+      let renderedPages: Buffer[] | null = null;
+      const completeImages = async () => {
+        if (!pdfPageCount) throw new Error("Could not verify the complete PDF page count.");
+        if (!renderedPages) renderedPages = await pdfPagesToPng(buffer, pdfPageCount);
+        if (renderedPages.length !== pdfPageCount) throw new Error("Not every statement page could be rendered.");
+        return renderedPages;
+      };
       // ── Step 1: extract text layer ──────────────────────────────────────
       const { PDFParse } = await import("pdf-parse");
       let text = "";
@@ -439,8 +461,10 @@ export async function parsePmsStatement(
             { role: "user", content: `${PMS_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },
           ],
           response_format: { type: "json_object" },
+          max_completion_tokens: 24000,
+          reasoning_effort: "low",
         });
-        textParsed = JSON.parse(resp.choices[0]?.message?.content || "{}");
+        textParsed = readPmsExtractionJson(resp);
       }
 
       // ── Step 3: vision fallback ──────────────────────────────────────────
@@ -452,14 +476,12 @@ export async function parsePmsStatement(
         p?.r1m == null && p?.r3m == null && p?.r1y == null &&
         p?.r3y == null && p?.r5y == null && p?.rSI == null;
 
-      const needsVision = !text.trim() || allReturnsMissing(textParsed)
-        || (["account_performance", "capital_statement", "mixed"].includes(textParsed?.statementKind)
-          && !textParsed?.capitalFlows?.length);
+      const needsVision = !text.trim() || allReturnsMissing(textParsed);
 
       if (needsVision) {
         try {
           if (!pdfPageCount) return empty(["Could not verify the complete PDF page count. Upload the original readable PDF; a partial history will not be accepted."]);
-          const pngPages = await pdfPagesToPng(buffer, pdfPageCount);
+          const pngPages = await completeImages();
           if (pngPages.length > 0) {
             const visionContent: any[] = [{ type: "text", text: PMS_STATEMENT_PROMPT }];
             for (const png of pngPages) {
@@ -477,7 +499,7 @@ export async function parsePmsStatement(
             });
             const vText = vResp.choices[0]?.message?.content || "";
             const vMatch = vText.match(/\{[\s\S]*\}/);
-            const visionParsed = vMatch ? JSON.parse(vMatch[0]) : null;
+            const visionParsed = vMatch ? readPmsExtractionJson(vResp) : null;
             if (visionParsed) {
               if (!textParsed || !textParsed.isPmsDocument) {
                 // No usable text pass at all — use vision result entirely
@@ -494,9 +516,7 @@ export async function parsePmsStatement(
                   r5y:  textParsed.r5y  ?? visionParsed.r5y,
                   rSI:  textParsed.rSI  ?? visionParsed.rSI,
                   irrPct: textParsed.irrPct ?? visionParsed.irrPct,
-                  capitalFlows: Array.isArray(textParsed.capitalFlows) && textParsed.capitalFlows.length > 0
-                    ? textParsed.capitalFlows
-                    : visionParsed.capitalFlows,
+                  capitalFlows: [], // The complete-page history pass below owns these.
                 };
               }
             } else {
@@ -511,6 +531,14 @@ export async function parsePmsStatement(
         }
       } else {
         parsed = textParsed;
+      }
+      if (parsed?.isPmsDocument) {
+        try {
+          historyReview = await readHistory(await completeImages());
+        } catch (error: any) {
+          historyReview = { flows: [], droppedRows: 1, pagesReviewed: [], pageCount: pdfPageCount,
+            status: "review_required", issues: [`Complete cash-flow page review failed: ${error.message}. Existing saved history is retained.`] };
+        }
       }
 
       if (!parsed) return empty(["Could not read text from the PDF. It may be scanned/image-only — upload a screenshot instead."]);
@@ -566,9 +594,10 @@ export async function parsePmsStatement(
   // Normalize + validate any extracted capital-flow rows (drops unusable ones).
   const { normalizeExtractedCapitalFlows } = await import("./pms-capital-flows");
   const normalizedFlows = normalizeExtractedCapitalFlows(parsed?.capitalFlows);
-  const capitalFlows = normalizedFlows.flows;
-  capitalEvidence.cashFlowEvidence = { flows: capitalFlows, droppedRows: normalizedFlows.dropped };
-  if (normalizedFlows.dropped) errors.push(`${normalizedFlows.dropped} capital-flow rows could not be read. Cash-flow history is incomplete and must be reconciled.`);
+  const capitalFlows = historyReview?.flows ?? normalizedFlows.flows;
+  capitalEvidence.cashFlowEvidence = historyReview ?? { flows: capitalFlows, droppedRows: normalizedFlows.dropped };
+  if (historyReview) errors.push(...historyReview.issues);
+  else if (normalizedFlows.dropped) errors.push(`${normalizedFlows.dropped} capital-flow rows could not be read. Cash-flow history is incomplete and must be reconciled.`);
 
   return {
     fundName: extractedFundName,

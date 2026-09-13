@@ -1,5 +1,5 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
-import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, PmsStatementValidationError } from "./pms-statement-semantics";
+import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, validatePmsFlowSelection, PmsStatementValidationError } from "./pms-statement-semantics";
 import { reviewPmsContinuity } from "./pms-continuity-review";
 import { PmsContinuityReviewRequired } from "./pms-continuity";
 import { calculatePmsStatementPerformance } from "./pms-statement-performance";
@@ -6301,7 +6301,10 @@ export async function registerRoutes(
         try { rawFlows = JSON.parse(req.body.capitalFlows); } catch {
           res.status(400).json({ message: "capitalFlows must be valid JSON" }); return;
         }
-        const { flows: candidates } = normalizeExtractedCapitalFlows(rawFlows);
+        const { flows: candidates, dropped } = normalizeExtractedCapitalFlows(rawFlows);
+        if (!Array.isArray(rawFlows) || dropped) {
+          res.status(422).json({ message: "Invalid selected cash flows. Review the complete statement again." }); return;
+        }
         if (candidates.length > 0) {
           const existing = await withTenantDbContext(userId, tenantId, async (tx) => {
             const allPortfolios = await storage.getPortfolios(undefined, tenantId, tx);
@@ -6326,6 +6329,9 @@ export async function registerRoutes(
         const capitalEvidence = req.file
           ? verifyPmsStatementReceipt(req.body?.statementReceipt, req.file.buffer, tenantId, userId) : null;
         if (capitalEvidence) {
+          flowsToInsert = validatePmsFlowSelection(capitalEvidence,
+            typeof req.body?.capitalFlows === "string" && req.body.capitalFlows.trim()
+              ? flowsToInsert : capitalEvidence.cashFlowEvidence?.flows ?? []);
           const error = validatePmsValuation(capitalEvidence, currentValue);
           if (error) throw new PmsStatementValidationError(error);
         }
@@ -6577,13 +6583,21 @@ export async function registerRoutes(
         try { rawFlows = JSON.parse(req.body.capitalFlows); } catch {
           res.status(400).json({ message: "capitalFlows must be valid JSON" }); return;
         }
-        capitalFlowCandidates = capitalFlowTools.normalizeExtractedCapitalFlows(rawFlows).flows;
+        const normalized = capitalFlowTools.normalizeExtractedCapitalFlows(rawFlows);
+        if (portfolio.type === "PMS" && (!Array.isArray(rawFlows) || normalized.dropped)) {
+          res.status(422).json({ message: "Invalid selected cash flows. Review the complete statement again." }); return;
+        }
+        capitalFlowCandidates = normalized.flows;
       }
 
       const saved = await withTenantDbContext(getUserId(req), tenantId, async tx => {
         const capitalEvidence = req.file && portfolio.type === "PMS"
           ? verifyPmsStatementReceipt(req.body?.statementReceipt, req.file.buffer, tenantId, getUserId(req)) : null;
         if (capitalEvidence) {
+          capitalFlowTools ??= await import("./pms-capital-flows");
+          capitalFlowCandidates = validatePmsFlowSelection(capitalEvidence,
+            typeof req.body?.capitalFlows === "string" && req.body.capitalFlows.trim()
+              ? capitalFlowCandidates : capitalEvidence.cashFlowEvidence?.flows ?? []);
           const error = validatePmsValuation(capitalEvidence, currentValue);
           if (error) throw new PmsStatementValidationError(error);
         }

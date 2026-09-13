@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { normalizeExtractedCapitalFlows } from "./pms-capital-flows";
 export class PmsStatementValidationError extends Error { status = 422; }
 
 export type PmsCapitalEvidence = {
@@ -9,8 +10,23 @@ export type PmsCapitalEvidence = {
   unrealizedGain: number | null;
   currentValueLabel: string | null;
   warnings: string[];
-  cashFlowEvidence?: { flows: Array<{ date: string; type: string; amount: number; description: string | null }>; droppedRows: number };
+  cashFlowEvidence?: { flows: Array<{ date: string; type: string; amount: number; description: string | null }>; droppedRows: number;
+    status?: string; pageCount?: number; pagesReviewed?: number[]; issues?: string[] };
 };
+
+/** The receipt, not an editable request body, owns statement-derived flows. */
+export function validatePmsFlowSelection(evidence: PmsCapitalEvidence, selected: unknown) {
+  const normalized = normalizeExtractedCapitalFlows(selected);
+  if (!Array.isArray(selected) || normalized.dropped)
+    throw new PmsStatementValidationError("Selected statement cash flows are invalid. Review the original statement again.");
+  const key = (row: { date: string; type: string; amount: number }) => `${row.date}|${row.type}|${row.amount}`;
+  const reviewed = new Map((evidence.cashFlowEvidence?.flows || []).map(row => [key(row), row]));
+  return normalized.flows.map(row => {
+    const original = reviewed.get(key(row));
+    if (!original) throw new PmsStatementValidationError("Selected cash flows differ from the reviewed statement. Re-import and review the complete original.");
+    return { ...row, description: original.description };
+  });
+}
 const amount = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 

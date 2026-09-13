@@ -781,7 +781,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
           <Plus className="size-3.5" /> Add Statement
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Add PMS Statement</DialogTitle>
         </DialogHeader>

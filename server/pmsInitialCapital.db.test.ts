@@ -8,6 +8,9 @@ import { preservePmsInitialCapital } from "./pms-initial-capital";
 import { reviewPmsContinuity } from "./pms-continuity-review";
 import { PmsContinuityReviewRequired } from "./pms-continuity";
 import { calculatePmsStatementPerformance } from "./pms-statement-performance";
+import { extractPmsHistoryPages } from "./pms-history-extraction";
+import { classifyPmsStatement, validatePmsFlowSelection } from "./pms-statement-semantics";
+import { dedupeCapitalFlows } from "./pms-capital-flows";
 after(() => pool.end());
 
 test("July → August → re-import preserves confirmed capital, owner isolation and original evidence atomically", async () => {
@@ -90,19 +93,28 @@ test("July → August → re-import preserves confirmed capital, owner isolation
         { date: "2018-05-31", type: "INVESTMENT", amount: 3500000, description: "Initial investment" },
         { date: "2022-07-14", type: "WITHDRAWAL", amount: 100000, description: "Dated withdrawal" },
       ];
-      await tx.insert(s.pmsCashFlows).values(historyFlows.map(flow => ({
+      const extracted = await extractPmsHistoryPages(3, async pages => ({
+        pages: pages.map(page => ({ page, unreadableRows: 0,
+          rows: page === 1 ? [historyFlows[0]] : page === 3 ? [historyFlows[1]] : [] })),
+      }));
+      const evidence = { ...classifyPmsStatement({ statementKind: "account_performance" }), cashFlowEvidence: extracted };
+      const selectedFlows = validatePmsFlowSelection(evidence, extracted.flows);
+      await tx.insert(s.pmsCashFlows).values(selectedFlows.map(flow => ({
         ...flow, portfolioId: first.id, tenantId: tenant.id, entityId: owner.id, currency: "INR",
       })));
       const storedFlows = await tx.select().from(s.pmsCashFlows).where(eq(s.pmsCashFlows.portfolioId, first.id));
+      assert.equal(dedupeCapitalFlows(selectedFlows, storedFlows).toInsert.length, 0);
       const sourceHoldings = await tx.select().from(s.equityHoldings).where(eq(s.equityHoldings.id, original.id));
       await tx.update(s.equityHoldings).set({ rawRowJson: {
-        ...(sourceHoldings[0].rawRowJson as object), capitalEvidence: { cashFlowEvidence: { flows: historyFlows, droppedRows: 0 } },
+        ...(sourceHoldings[0].rawRowJson as object), capitalEvidence: evidence,
       } }).where(eq(s.equityHoldings.id, original.id));
       const statements = await tx.select().from(s.snapshots).where(eq(s.snapshots.portfolioId, first.id));
       const entries = await Promise.all(statements.map(async latest => ({
         latest, holdings: await tx.select().from(s.equityHoldings).where(eq(s.equityHoldings.snapshotId, latest.id)),
       })));
       const performance = calculatePmsStatementPerformance({ entries, flows: storedFlows, purchaseDate: "2018-05-31", currency: "INR" });
+      const retained = entries.flatMap(entry => entry.holdings).find(holding => holding.id === original.id);
+      assert.deepEqual((retained?.rawRowJson as any).capitalEvidence.cashFlowEvidence.pagesReviewed, [1, 2, 3]);
       assert.equal(performance.calculationStatus, "ok");
       assert.equal(performance.asOfDate, "2026-08-31");
       assert.equal(performance.currentValue, 14637929.50);

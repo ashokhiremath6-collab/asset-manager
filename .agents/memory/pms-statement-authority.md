@@ -44,3 +44,9 @@ Treat absent saved PMS cash flows as an extraction or retention gap to investiga
 **Why:** The user clarified that their fund-manager statements always provide cash-flow history. This is a user-supplied source expectation, not an independent verification of every document.
 
 **How to apply:** Check the complete original statement and retained earlier reports before attributing missing history to the source. Distinguish history available in documents from history successfully extracted and saved; never invent transactions to bridge that gap.
+
+Finding headline returns or a few flows in PDF text does not establish cash-flow extraction coverage.
+
+**Why:** Manager PDFs can mix selectable summary text with image-only cash-flow tables and later continuation pages. A text-first success shortcut misses those tables while appearing successful.
+
+**How to apply:** Independently account for every supplied page, retain review coverage with the signed source evidence, and keep failed/partial extraction visibly distinct from a complete history. Never let posted flow values replace reviewed source facts.
