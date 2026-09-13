@@ -21,6 +21,19 @@ export function IntelligenceAnswer({ result }: { result: IntelligenceResult }) {
         {result.sources.map(source => <Link key={source.id} href={source.href} className="block text-sm text-primary underline">[{source.id}] {source.label}</Link>)}
       </div>}
     </CardContent></Card>
+    {result.schemeCalculations?.map((calculation, index) => <Card key={`scheme-${index}`}><CardContent className="space-y-3 pt-5">
+      <h3 className="font-semibold">Scheme NAV performance [{calculation.sourceId}]</h3>
+      <p className="text-xs text-muted-foreground">Requested: {calculation.requestedOpeningDate} to {calculation.requestedClosingDate}. These are scheme returns, not your personal XIRR or a combined portfolio return.</p>
+      {calculation.rows.map((row, i) => <div key={i} className="space-y-1 border-t pt-3 text-sm">
+        <p className="font-medium">{row.name}</p>
+        {row.status === "ok" && row.totalReturnPct != null ? <>
+          <p>Period NAV return: <strong>{row.totalReturnPct.toFixed(2)}%</strong>
+            {row.annualizedReturnPct != null && <> · Annualized: {row.annualizedReturnPct.toFixed(2)}%</>}</p>
+          <p className="text-xs text-muted-foreground">Actual NAV dates: {row.openingDate} to {row.closingDate}</p>
+          {(row.closingLagDays || 0) > 7 && <p className="text-xs text-amber-700">Closing NAV is {row.closingLagDays} days before the requested end; this is a shorter, stale-data window.</p>}
+        </> : <p className="text-muted-foreground">{row.reason || "Unavailable"}</p>}
+      </div>)}
+    </CardContent></Card>)}
     <div className="grid gap-4 md:grid-cols-2">{result.rows.map((row, i) => <Card key={`${row.name}-${row.currency}-${i}`}><CardContent className="space-y-3 pt-5">
       {row.rank && <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{row.rank} · {row.currency}</p>}
       <div className="flex justify-between gap-3"><h3 className="font-semibold">{row.name}</h3>

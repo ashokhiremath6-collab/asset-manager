@@ -72,7 +72,7 @@ export function IntelligenceWorkspace({ entityIds, includeUnassigned, label }: {
           onChange={e => setQuestion(e.target.value)} className="min-h-28 text-base"
           placeholder={conversationId ? "Ask a follow-up, compare another period, or explore what the records mean…" : "Ask about an investment, compare periods, or ask what history is needed…"} />
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">No period specified? We use the last 12 months. Rankings use annualized XIRR.</p>
+          <p className="text-xs text-muted-foreground">No period specified? We use the last 12 months. Scheme NAV returns and your personal XIRR are shown separately.</p>
           <Button type="submit" disabled={pending || question.trim().length < 3} data-testid="intelligence-submit">
             {pending ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Send className="mr-2 size-4" />}
             {pending ? "Checking records…" : "Ask portfolio"}
@@ -96,6 +96,6 @@ export function IntelligenceWorkspace({ entityIds, includeUnassigned, label }: {
     {result && <section aria-live="polite" data-testid="intelligence-answer" className="space-y-4">
       <IntelligenceAnswer result={result} />
     </section>}
-    {!result && !pending && <p className="text-sm text-muted-foreground">Ask naturally: “Would earlier statements help?”, “What does annualized mean?”, or “Compare that with the previous period.” The assistant can read saved portfolio records and use XIRR tools for PMS, direct stocks, mutual funds and foreign stocks. It cannot open original PDFs, browse the web, or change your records.</p>}
+    {!result && !pending && <p className="text-sm text-muted-foreground">Ask naturally: “How did our equity mutual funds perform over two years?”, “Would earlier statements help?”, or “Compare that with the previous period.” The assistant can use linked scheme NAV history, saved portfolio records and XIRR tools. It cannot open original PDFs, browse arbitrary websites, or change your records.</p>}
   </div>;
 }

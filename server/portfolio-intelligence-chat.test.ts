@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { calculateScopedFundPerformance } from "./intelligence-mf-performance";
 import assert from "node:assert/strict";
 import type { ChatCompletionMessage, ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { PortfolioConversationStore, runPortfolioConversation, chatRequestSchema } from "./portfolio-intelligence-chat";
@@ -26,6 +27,33 @@ function setup() {
   };
   return { store, options };
 }
+
+test("NAV tool returns supporting evidence without invoking personal XIRR and rejects model scope injection", async () => {
+  const { store, options } = setup();
+  let calls = 0;
+  const result = await runPortfolioConversation({
+    ...options, question: "How did our equity mutual funds perform in the last 2 years?",
+    records: { ...options.records, fundPerformance: async (args, today) => {
+      assert.equal(args.months, 24);
+      assert.equal(today, "2026-09-13");
+      return { basis: "NOT personal XIRR", requestedOpeningDate: "2024-09-13", requestedClosingDate: today,
+        rows: [{ name: "Example", status: "ok", totalReturnPct: 44, openingDate: "2024-09-13", closingDate: "2026-09-11" }],
+        excludedNonEquity: 0, nextOffset: null, limitations: "" } as Awaited<ReturnType<typeof calculateScopedFundPerformance>>;
+    } },
+    calculate: async () => { throw new Error("Do not block NAV returns on personal XIRR"); },
+  }, { store, complete: async messages => {
+    if (++calls === 1) return tool("mutual_fund_performance", {
+      target: "", months: 24, openingDate: null, endDate: null, equityOnly: true, offset: 0, tenantId: "other",
+    });
+    if (calls === 2) {
+      assert.match(JSON.stringify(messages.at(-1)), /Invalid tool arguments/);
+      return tool("mutual_fund_performance", { target: "", months: 24, openingDate: null, endDate: null, equityOnly: true, offset: 0 });
+    }
+    return answer("The scheme NAV return was 44%, not personal XIRR. [S2]");
+  } });
+  assert.equal(result.schemeCalculations?.[0].rows[0].totalReturnPct, 44);
+  assert.equal(result.calculations?.length, 0);
+});
 
 test("server-owned history remembers a fund across a follow-up and returns tool evidence", async () => {
   const { store, options } = setup();

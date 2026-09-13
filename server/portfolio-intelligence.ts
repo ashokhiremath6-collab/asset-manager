@@ -79,6 +79,24 @@ Use months for trailing periods (years * 12), default 12 months when omitted; da
 export async function resolveIntelligenceStatementWindow(
   intent: IntelligenceIntent, report: PeriodPerformanceReport, options: PeriodPerformanceOptions,
 ): Promise<PeriodPerformanceReport> {
+  if (intent.assetClass === "MUTUAL_FUND" && !intent.target && ["xirr", "rank"].includes(intent.action)) {
+    const portfolios = options.portfolios.filter(p => p.type === "MUTUAL_FUND" && options.matchesEntity(p.entityId, null));
+    const dates = portfolios.map(p => new Set(options.snapshots.filter(s => s.portfolioId === p.id)
+      .map(s => parseSnapshotAsOf(s.asOfDate)).filter((d): d is string => !!d && d >= report.openingDate && d <= report.endDate)));
+    const common = dates.length ? Array.from(dates[0]).filter(d => dates.every(set => set.has(d))).sort() : [];
+    // Never drop an owner or assume an absent opening position was zero.
+    if (common.length >= 2) {
+      const start = common[0], end = common.at(-1)!;
+      if (start !== report.openingDate || end !== report.endDate) {
+        const adjusted = await buildPeriodPerformanceReport({
+          ...options, portfolios, startDate: addDaysIso(start, 1), endDate: end,
+        });
+        adjusted.warnings.unshift(`Requested window: ${report.openingDate} to ${report.endDate}. Available common statement window: ${start} to ${end}; this is not the full requested-period return. Missing cash-flow or valuation coverage remains unavailable.`);
+        return adjusted;
+      }
+    }
+    return report;
+  }
   if (intent.action !== "xirr" || !intent.target || !["ALL", "PMS"].includes(intent.assetClass)) return report;
   const eligible = report.investments.filter(r => intent.assetClass === "ALL" || r.assetClass === intent.assetClass);
   const names = Array.from(new Set(eligible.flatMap(r => [r.name, r.accountName || ""]).filter(Boolean)));
@@ -210,7 +228,7 @@ export function answerPortfolioQuestion(
     result.notes.push("Rankings cover eligible holdings only. With a small eligible set, the best and worst lists can overlap.");
   } else {
     result.rows = summaries;
-    result.answer = !summaries.length ? "No supported investment history was found for this scope and period."
+    result.answer = !summaries.length ? "No personal XIRR could be established from the eligible dated positions for this period. This does not mean scheme NAV history is absent; check saved scheme history and transaction coverage separately."
       : summaries.every(r => r.xirr == null) ? "The requested period XIRR is unavailable. See the missing-history reasons below."
       : "Here is the period XIRR calculated from your records. Separate currencies are not combined.";
   }

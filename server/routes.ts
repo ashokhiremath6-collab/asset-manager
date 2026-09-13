@@ -10156,6 +10156,9 @@ export async function registerRoutes(
         const selectedSnapshotIds = new Set<string>();
         for (const portfolio of eligible) {
           const portfolioSnapshots = snaps.filter((snapshot) => snapshot.portfolioId === portfolio.id);
+          if (intelligence?.intent.assetClass === "MUTUAL_FUND" && portfolio.type === "MUTUAL_FUND") {
+            for (const snapshot of portfolioSnapshots) selectedSnapshotIds.add(snapshot.id);
+          }
           for (const boundary of [openingDate, endDate]) {
             const snapshot = selectSnapshotOnOrBefore(portfolioSnapshots, boundary);
             if (snapshot) selectedSnapshotIds.add(snapshot.id);
@@ -10207,7 +10210,8 @@ export async function registerRoutes(
       const performanceOptions = {
         startDate,
         endDate,
-        portfolios: dbData.ports,
+        portfolios: intelligence && intelligence.intent.assetClass !== "ALL"
+          ? dbData.ports.filter(p => p.type === intelligence.intent.assetClass) : dbData.ports,
         snapshots: dbData.snaps,
         getHoldings: async (snapshotId: string) => dbData.holdings.get(snapshotId) || [],
         // Stored text enum columns are wider than the report's literal unions.
@@ -10225,7 +10229,7 @@ export async function registerRoutes(
 
       const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
         .filter((row) => matchesEntity(null, row.entityName));
-      if (unsupportedRows.length > 0) {
+      if (unsupportedRows.length > 0 && (!intelligence || intelligence.intent.assetClass === "ALL")) {
         report.excludedAssetClasses.push({
           assetClass: "PROMOTER_IIFL_EQUITY_LINES",
           reason: `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,

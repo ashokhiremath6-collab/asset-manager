@@ -24,6 +24,19 @@ const holdings = async (snapshotId: string) => snapshotId !== "sm" ? [] : [
   { companyName: "Secret stock B", entityId: "b" },
   { companyName: "Unassigned stock", entityId: null },
 ];
+test("scheme calculations only receive selected owner's latest holdings and whitelisted public links", async () => {
+  const fixture = data();
+  fixture.portfolios.find(p => p.id === "pm")!.type = "MUTUAL_FUND";
+  let received: unknown;
+  const tools = createIntelligenceRecordTools(fixture, ["a"], false, holdings, async funds => {
+    received = funds;
+    return { status: "unavailable", reason: "fixture" };
+  });
+  await tools.fundPerformance!({ target: "", months: 24, openingDate: null, endDate: null, equityOnly: true, offset: 0 }, "2026-09-13");
+  const json = JSON.stringify(received);
+  assert.match(json, /Allowed stock/);
+  assert.doesNotMatch(json, /Secret|Unassigned|Owner B/);
+});
 test("only scoped whitelisted records reach the model; mixed books do not leak totals or owners", async () => {
   const tools = createIntelligenceRecordTools(data(), ["a"], false, holdings);
   const result = JSON.stringify(await tools.search({ name: "", offset: 0, includeHoldings: true }));

@@ -19,6 +19,19 @@ async function resolve(input = options(), query = intent) {
   const initial = await buildPeriodPerformanceReport(input);
   return { initial, result: await resolveIntelligenceStatementWindow(query, initial, input) };
 }
+test("mutual funds use a common saved window without dropping an owner", async () => {
+  const query = validateIntelligenceIntent({ action: "xirr", assetClass: "MUTUAL_FUND", months: 24 }, "2026-09-13");
+  const input = options();
+  input.startDate = query.start;
+  input.portfolios = [{ id: "p", name: "Funds", type: "MUTUAL_FUND", entityId: "a" }];
+  const { result } = await resolve(input, query);
+  assert.equal(result.openingDate, "2026-05-31");
+  assert.equal(result.endDate, "2026-09-02");
+  input.portfolios.push({ id: "other", name: "Other owner", type: "MUTUAL_FUND", entityId: "b" });
+  const { result: incomplete, initial } = await resolve(input, query);
+  assert.equal(incomplete, initial, "No partial family window when one owner has no common statement history");
+});
+
 test("automatically answers from May 31 through September 2, disclosing the shorter window", async () => {
   const { initial, result } = await resolve();
   assert.equal(initial.investments[0].status, "unavailable");

@@ -1,5 +1,28 @@
 import { test, expect } from "@playwright/test";
 
+test("scheme history is displayed as NAV return, not a personal XIRR", async ({ page }) => {
+  await page.route("**/api/portfolio-intelligence?**", route => route.fulfill({ json: {
+    responseKind: "conversation", question: "How did our equity mutual funds perform in the last two years?",
+    answer: "Here is the scheme performance, not your personal XIRR. [S1]",
+    conversationId: "00000000-0000-4000-8000-000000000001", startDate: "", endDate: "", rows: [], notes: [],
+    schemeCalculations: [{ sourceId: "S1", requestedOpeningDate: "2024-09-13", requestedClosingDate: "2026-09-13",
+      rows: [{ name: "Example Equity Growth", status: "ok", totalReturnPct: 44, annualizedReturnPct: 20,
+        openingDate: "2024-09-13", closingDate: "2026-09-11", closingLagDays: 2 },
+      { name: "Unlinked scheme", status: "unavailable", reason: "Confirm the scheme code or ISIN." }] }],
+  } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/portfolio-intelligence-test.html");
+  await page.getByRole("textbox").fill("How did our equity mutual funds perform in the last two years?");
+  await page.getByRole("button", { name: "Ask portfolio" }).click();
+  await expect(page.getByText("Scheme NAV performance [S1]")).toBeVisible();
+  await expect(page.getByText("44.00%")).toBeVisible();
+  await expect(page.getByText("Actual NAV dates: 2024-09-13 to 2026-09-11")).toBeVisible();
+  await expect(page.getByText("Confirm the scheme code or ISIN.")).toBeVisible();
+  await expect(page.getByText("Annualized period XIRR · recorded cash flows and dated valuations")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: "/tmp/intelligence-scheme-mobile.png", fullPage: true });
+});
+
 test("conversation sends only the server session ID, remembers history, resets, and renders sources safely", async ({ page }) => {
   const bodies: any[] = [];
   const conversationId = "00000000-0000-4000-8000-000000000001";

@@ -3,7 +3,7 @@ name: Portfolio Intelligence boundaries
 description: Natural-language portfolio questions must use deterministic scoped performance calculations.
 ---
 
-AI may reason over relevant, selected-scope records and trusted conversation history using read-only tools. Portfolio calculations and rankings must still come from the existing period-performance engine, never model-generated arithmetic or model-written SQL.
+AI may reason over relevant, selected-scope records and trusted conversation history using read-only tools. Personal portfolio calculations and rankings must come from the period-performance engine; scheme NAV returns must come from deterministic historical-NAV calculations, never model arithmetic or model-written SQL.
 
 **Why:** On 2026-09-13 the user explicitly approved sending relevant scoped portfolio records to the AI for contextual answers, replacing the earlier question-only restriction. They want a genuine conversation, not a narrow keyword/query translator. Mixing reported returns, guessed valuations or partial coverage still produces convincing but incorrect answers.
 
@@ -26,3 +26,15 @@ Chat-facing explicit opening dates mean valuation dates, not the engine's inclus
 **Why:** In live conversation testing, exposing the engine's day-before convention caused an unchanged follow-up to shift the required opening date backward by one day.
 
 **How to apply:** Translate the opening valuation date once at the tool boundary. For unchanged trailing-period follow-ups keep the same months rather than asking the model to reconstruct dates.
+
+Broad mutual-fund performance questions should use linked scheme NAV history without requiring old investor statements. Clearly distinguish scheme returns from personal XIRR and from historical portfolio membership.
+
+**Why:** The user correctly pointed out that scheme history existed even when the snapshot-based personal-return engine reported missing opening positions. Those are different evidence sources; rejecting one must not suppress the other.
+
+**How to apply:** Inspect existing records before requesting uploads. Report exact NAV dates and individual identity/coverage gaps. Never infer opening units from current holdings or certify a complete ledger from purchase dates alone. Do not blend scheme returns into a personal return.
+
+Saved scheme-code links are not permission to ignore explicit direct/regular-plan conflicts.
+
+**Why:** Existing public scheme metadata can link differently labelled plan names to the same code. Blindly reusing such a link can give a plausible return for the wrong plan.
+
+**How to apply:** Validate plan consistency against the public scheme directory and flag conflicting identities rather than guessing or modifying the saved link. Distribution-option NAV changes alone are not total returns.

@@ -5,6 +5,9 @@ import { parseSnapshotAsOf } from "./gains-statement";
 import { matchIntelligenceName, normalizeIntelligenceName } from "./intelligence-name-match";
 import type { GainsPortfolio } from "./historical-gains-valuation";
 import type { PeriodSnapshot } from "./period-performance";
+import { companies, mutualFundData } from "../shared/schema";
+import { eq, or, isNull } from "drizzle-orm";
+import { calculateScopedFundPerformance, type FundPerformanceQuery, type ScopedFund } from "./intelligence-mf-performance";
 
 export interface IntelligenceRecord {
   name: string;
@@ -18,6 +21,7 @@ export interface IntelligenceRecord {
 }
 export interface IntelligenceRecordTools {
   search: (query: { name: string; offset: number; includeHoldings: boolean }) => Promise<unknown>;
+  fundPerformance?: (query: FundPerformanceQuery, today: string) => Promise<Awaited<ReturnType<typeof calculateScopedFundPerformance>>>;
 }
 
 /** Whitelisted record fields only: no raw JSON, credentials, PAN, PDF bytes or filenames. */
@@ -29,16 +33,26 @@ export async function loadIntelligenceRecords(
       storage.getEntities(undefined, tenantId, tx), storage.getPortfolios(undefined, tenantId, tx),
       storage.getSnapshotsByTenantId(tenantId, tx),
     ]);
-    return { entities, portfolios, snapshots };
+    // Legacy scheme links contain public identifiers only; never project their
+    // private notes, valuations or other tenants' non-null rows.
+    const schemeLinks = await tx.select({ name: companies.name, schemeCode: mutualFundData.schemeCode })
+      .from(mutualFundData).innerJoin(companies, eq(companies.id, mutualFundData.companyId))
+      .where(or(eq(mutualFundData.tenantId, tenantId), isNull(mutualFundData.tenantId)));
+    const transactions = await storage.getTradeTransactions(tenantId, tx);
+    return { entities, portfolios, snapshots, schemeLinks, transactions };
   });
   return createIntelligenceRecordTools(data, entityIds, includeUnassigned,
     snapshotId => withTenantDbContext(userId, tenantId, tx => storage.getHoldingsBySnapshot(snapshotId, tx)));
 }
 
 export function createIntelligenceRecordTools(
-  data: { entities: Array<{ id: string; name: string }>; portfolios: GainsPortfolio[]; snapshots: PeriodSnapshot[] },
+  data: { entities: Array<{ id: string; name: string }>; portfolios: GainsPortfolio[]; snapshots: PeriodSnapshot[];
+    schemeLinks?: Array<{ name: string; schemeCode: string | null }>;
+    transactions?: Array<{ portfolioId?: string | null; entityId?: string | null; tradeDate: string }> },
   entityIds: string[] | null, includeUnassigned: boolean,
-  loadHoldings: (snapshotId: string) => Promise<Array<{ companyName: string; currency?: string | null; entityId?: string | null }>>,
+  loadHoldings: (snapshotId: string) => Promise<Array<{ companyName: string; currency?: string | null; entityId?: string | null;
+    isin?: string | null; purchaseDate?: string | null }>>,
+  calculateFunds = calculateScopedFundPerformance,
 ): IntelligenceRecordTools {
   const allowed = new Set(data.entities.map(e => e.id));
   if (entityIds?.some(id => !allowed.has(id))) throw Object.assign(new Error("Invalid entity scope"), { status: 400 });
@@ -79,6 +93,23 @@ export function createIntelligenceRecordTools(
     return { record, ports, byDate };
   });
   return {
+    fundPerformance: async (query, today) => {
+      const funds: ScopedFund[] = [];
+      for (const item of directory.filter(d => d.record.assetClass === "MUTUAL_FUND")) {
+        const date = item.record.statementDates.at(-1);
+        const snapshot = date && item.byDate.get(date);
+        if (!snapshot) continue;
+        for (const h of await loadHoldings(snapshot.id)) {
+          if (!matches(h.entityId ?? item.ports[0].entityId)) continue;
+          const links = new Set((data.schemeLinks || []).filter(l =>
+            normalizeIntelligenceName(l.name) === normalizeIntelligenceName(h.companyName))
+            .map(l => l.schemeCode).filter((c): c is string => !!c));
+          funds.push({ name: h.companyName, isin: h.isin, purchaseDate: h.purchaseDate,
+            statementDate: date!, schemeCode: links.size === 1 ? Array.from(links)[0] : null });
+        }
+      }
+      return calculateFunds(funds, query, today);
+    },
     search: async ({ name, offset, includeHoldings }) => {
       const candidates = directory.map(d => d.record.name);
       const match = name ? matchIntelligenceName(name, candidates) : null;
@@ -101,11 +132,17 @@ export function createIntelligenceRecordTools(
         const details = includeHoldings ? scopedHoldings.slice(0, count).map(h => ({
           name: h.companyName, currency: h.currency || item.record.currency,
           owner: h.entityId ? entityNames.get(h.entityId) || "Selected owner" : item.record.owner,
+          purchaseDate: h.purchaseDate || null,
         })) : undefined;
+        const ids = new Set(item.ports.map(p => p.id));
+        const transactionDates = (data.transactions || []).filter(t => t.portfolioId && ids.has(t.portfolioId) &&
+          matches(t.entityId ?? item.ports[0].entityId)).map(t => t.tradeDate).sort();
         holdingsBudget -= details?.length || 0;
         records.push({
           ...item.record, statementDates: mixedBook ? (latestDate ? [latestDate] : []) : item.record.statementDates,
           holdings: details, holdingsOmitted: includeHoldings ? Math.max(0, scopedHoldings.length - count) : undefined,
+          transactionHistory: { recordedRows: transactionDates.length, earliest: transactionDates[0] || null,
+            latest: transactionDates.at(-1) || null, completeness: "Not certified. Purchase dates and a few ledger rows alone do not establish complete opening units or all cash flows." },
         });
       }
       return {

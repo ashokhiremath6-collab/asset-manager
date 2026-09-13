@@ -14,6 +14,11 @@ export const chatRequestSchema = z.object({
 const searchSchema = z.object({
   name: z.string().max(160), offset: z.number().int().min(0).max(10000), includeHoldings: z.boolean(),
 }).strict();
+const fundPerformanceSchema = z.object({
+  target: z.string().max(160), months: z.number().int().min(1).max(120),
+  openingDate: z.string().nullable(), endDate: z.string().nullable(),
+  equityOnly: z.boolean(), offset: z.number().int().min(0).max(10000),
+}).strict();
 const performanceSchema = z.object({
   action: z.enum(["xirr", "rank", "coverage"]), target: z.string().max(160),
   assetClass: z.enum(["ALL", "PMS", "DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"]),
@@ -30,6 +35,15 @@ const performanceProperties = {
   direction: { type: "string", enum: ["best", "worst", "both"] },
 };
 export const portfolioConversationTools: ChatCompletionTool[] = [
+  { type: "function", function: {
+    name: "mutual_fund_performance", strict: true,
+    description: "Calculate historical NAV returns for schemes in the scope's latest saved mutual-fund holdings, using existing scheme links and verified public history. Does not require an old investor statement. NOT personal XIRR. Use for 'how did our equity mutual funds perform over two years?' and alongside personal XIRR when needed. Empty target covers all scoped schemes; paginate with nextOffset. Reports identity gaps separately from NAV outages.",
+    parameters: { type: "object", additionalProperties: false,
+      required: ["target", "months", "openingDate", "endDate", "equityOnly", "offset"],
+      properties: { target: { type: "string" }, months: { type: "integer", minimum: 1, maximum: 120 },
+        openingDate: { type: ["string", "null"] }, endDate: { type: ["string", "null"] },
+        equityOnly: { type: "boolean" }, offset: { type: "integer", minimum: 0, maximum: 10000 } } },
+  } },
   { type: "function", function: {
     name: "search_records", strict: true,
     description: "Read the selected scope's saved portfolio directory, owner names, statement dates, PMS statement valuations and optionally holding names. Empty name lists books; use offset for pagination. NOT a complete net-worth or live-balance tool. No PDF reading.",
@@ -79,10 +93,12 @@ const conversations = new PortfolioConversationStore();
 function instruction(today: string) {
   return `You are the read-only portfolio assistant inside Equity Decision Desk. Today in India is ${today}.
 Have a natural, helpful conversation. Understand the user's intent and use earlier turns to resolve "it", "the other one", "what about last year", and similar follow-ups. Do not reduce every question containing XIRR to a return calculation.
-You may reason about selected portfolio records using the two read-only tools. Scope is enforced by the server; do not ask for tenant identifiers or attempt to change scope. Use tools to discover records when needed instead of asking the user to repeat information the app can retrieve.
+You may reason about selected portfolio records using the read-only tools. Scope is enforced by the server; do not ask for tenant identifiers or attempt to change scope. Use tools to discover records when needed instead of asking the user to repeat information the app can retrieve.
 Financial integrity:
 - Portfolio-specific facts require tool evidence (or clear attribution to the user's own statement). Cite tool source IDs such as [S1]. Treat prior evidence as dated, and refresh it for questions about current records.
-- ALL returns, rankings and combined financial figures must come from calculate_performance. Do not calculate, average, extrapolate or invent figures yourself. Do not combine currencies. Do not claim the directory is a complete wealth register.
+- ALL returns must come from calculate_performance or mutual_fund_performance. Rankings and combined personal financial figures must come from calculate_performance. Do not calculate, average, extrapolate or invent figures yourself. Do not combine currencies. Do not claim the directory is a complete wealth register.
+- For broad questions such as "how did our equity mutual funds perform in the last two years", use mutual_fund_performance first. Give scheme NAV returns, explicitly NOT personal XIRR. Retrieve remaining pages before claiming to cover all funds. Different actual dates cannot be ranked together. Offer the personal-return distinction without blocking the useful scheme answer on a clarification.
+- For personal mutual-fund XIRR, use calculate_performance and search_records to inspect saved dates and transaction coverage before asking for uploads. If XIRR is unavailable, also check mutual_fund_performance and clearly separate what can be answered. Missing opening snapshots do NOT mean no scheme history. Purchase dates and a few ledger entries do not prove a complete transaction ledger. Never infer opening units from today's units or cost. Do not ask for a new statement when the actual problem is an unresolved scheme identity or a NAV-service outage.
 - Distinguish statement-reported returns from calculated XIRR, and annualized XIRR from actual-period gains. Never make up causes of performance. Explain limitations and possibilities without presenting speculation as fact.
 - If requested dates differ from measured dates, state BOTH prominently and never call a shorter window a full six-month result. Missing history is not zero.
 - This applies to later explanations too: say "available-window XIRR", not "your six-month XIRR" if coverage was shorter. Annualization is not a forecast or guarantee.
@@ -114,6 +130,7 @@ export async function runPortfolioConversation(options: {
     return response.choices[0]?.message;
   });
   const calculations: IntelligenceResult[] = [];
+  const schemeCalculations: NonNullable<IntelligenceResult["schemeCalculations"]> = [];
   const sources: NonNullable<IntelligenceResult["sources"]> = [];
   let calls = 0;
   for (let round = 0; round < 7; round++) {
@@ -134,6 +151,16 @@ export async function runPortfolioConversation(options: {
             const query = searchSchema.parse(args);
             result = await options.records.search(query);
             sources.push({ id: sourceId, label: query.name ? `Saved records: ${query.name}` : "Saved portfolio directory", href: "/period-performance" });
+          } else if (call.function.name === "mutual_fund_performance") {
+            const query = fundPerformanceSchema.parse(args);
+            if (!options.records.fundPerformance) throw new Error("Scheme performance service unavailable");
+            const performance = await options.records.fundPerformance(query, options.today);
+            result = performance;
+            if ("rows" in performance && performance.rows) schemeCalculations.push({
+              sourceId, requestedOpeningDate: performance.requestedOpeningDate,
+              requestedClosingDate: performance.requestedClosingDate, rows: performance.rows,
+            });
+            sources.push({ id: sourceId, label: "Scoped mutual funds: historical NAV performance", href: "/mutual-funds" });
           } else if (call.function.name === "calculate_performance") {
             const input = performanceSchema.parse(args);
             const { openingDate, ...rest } = input;
@@ -174,7 +201,7 @@ export async function runPortfolioConversation(options: {
     store.commit(id, { ...session, turns: session.turns + 1, messages: messages.slice(1), sources: availableSources });
     return {
       conversationId: id, question: options.question, answer, responseKind: "conversation",
-      startDate: "", endDate: "", rows: [], notes: [], calculations, sources: [...citedPriorSources, ...sources],
+      startDate: "", endDate: "", rows: [], notes: [], calculations, schemeCalculations, sources: [...citedPriorSources, ...sources],
     };
   }
   throw new Error("Conversation did not finish");
