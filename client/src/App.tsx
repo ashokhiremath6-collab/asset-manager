@@ -30,6 +30,7 @@ import PerformanceScorecard from "@/pages/PerformanceScorecard";
 import PeLeagueTable from "@/pages/PeLeagueTable";
 import PortfolioXRay from "@/pages/PortfolioXRay";
 import PeriodPerformance from "@/pages/PeriodPerformance";
+import PortfolioIntelligence from "@/pages/PortfolioIntelligence";
 import SectorHeatmap from "@/pages/SectorHeatmap";
 import EarningsCalendar from "@/pages/EarningsCalendar";
 import TaxCenter from "@/pages/TaxCenter";
@@ -121,6 +122,7 @@ function Router() {
         <Route path="/bridge" component={BridgeAnalysis} />
         <Route path="/portfolio-xray" component={PortfolioXRay} />
         <Route path="/period-performance" component={PeriodPerformance} />
+        <Route path="/portfolio-intelligence" component={PortfolioIntelligence} />
         <Route path="/sector-heatmap" component={SectorHeatmap} />
         <Route path="/earnings-calendar" component={EarningsCalendar} />
         <Route path="/tax-center" component={TaxCenter} />

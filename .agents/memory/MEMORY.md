@@ -76,3 +76,4 @@
 - [Purchase date persistence](purchase-date-persistence.md) — separate source dates, correction dates and display gaps; verify stored saves and never infer deletion from a blank cell.
 - [Official benchmark data](benchmark-data-integrity.md) — use genuine TRI with matched cash flows; legacy endpoint docs and index-fund proxies are not verified history.
 - [Alternatives statement cost](alternative-statement-cost.md) — holding purchase cost is not PMS initial capital; preserve full digits and separate reported annualized yield from XIRR.
+- [Portfolio Intelligence](portfolio-intelligence.md) — AI interprets questions only; scoped period calculations own every figure and ranking.

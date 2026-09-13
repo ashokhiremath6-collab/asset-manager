@@ -116,6 +116,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Period Performance", icon: CalendarRange, href: "/period-performance" },
   { label: "PMS League Table", icon: Trophy, href: "/pms-league-table" },
   { label: "Portfolio Bridge", icon: GitCompare, href: "/bridge" },
+  { label: "Portfolio Intelligence", icon: Brain, href: "/portfolio-intelligence" },
   { label: "Portfolio X-Ray", icon: Crosshair, href: "/portfolio-xray" },
   { label: "Rebalancing", icon: Scale, href: "/rebalancing" },
   { label: "Research", icon: Search, href: "/research" },

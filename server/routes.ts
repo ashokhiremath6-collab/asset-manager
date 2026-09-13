@@ -10120,13 +10120,15 @@ export async function registerRoutes(
   // Period performance report: money-weighted IRR (XIRR) between two dates,
   // per investment, per asset class, and combined — with explicit
   // unavailability instead of guessed values.
-  const periodPerformanceHandler = async (req: Request, res: Response) => {
+  const periodPerformanceHandler = async (req: Request, res: Response, intelligence?: {
+    question: string; intent: import("./portfolio-intelligence").IntelligenceIntent;
+  }) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
       const currentFy = currentIndianFy(todayIst);
-      const startDate = typeof req.query.startDate === "string" ? req.query.startDate : currentFy.start;
-      const endDate = typeof req.query.endDate === "string" ? req.query.endDate : todayIst;
+      const startDate = intelligence?.intent.start ?? (typeof req.query.startDate === "string" ? req.query.startDate : currentFy.start);
+      const endDate = intelligence?.intent.end ?? (typeof req.query.endDate === "string" ? req.query.endDate : todayIst);
       if (!isValidIso(startDate) || !isValidIso(endDate)) {
         res.status(400).json({ message: "startDate and endDate must be valid YYYY-MM-DD dates" });
         return;
@@ -10200,7 +10202,7 @@ export async function registerRoutes(
 
       const pmsPortfolios = dbData.ports.filter((p) => p.type === "PMS");
       const pmsCashFlows = (await Promise.all(pmsPortfolios.map(async (p) =>
-        activeCashFlows(await storage.getPmsCashFlows(p.id)).map((flow) => ({
+        activeCashFlows(await withTenantDbContext(getUserId(req), tenantId, tx => storage.getPmsCashFlows(p.id, tx))).map((flow) => ({
           portfolioId: p.id,
           date: flow.date,
           amount: flow.amount,
@@ -10218,7 +10220,7 @@ export async function registerRoutes(
         pmsCashFlows,
         matchesEntity,
         entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
-        requireExactPmsBoundaries: req.path.endsWith("/dashboard/bridge"),
+        requireExactPmsBoundaries: !!intelligence || req.path.endsWith("/dashboard/bridge"),
       });
 
       const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
@@ -10229,14 +10231,72 @@ export async function registerRoutes(
           reason: `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,
         });
       }
+      if (intelligence) {
+        const { answerPortfolioQuestion, normalizeIntelligenceName } = await import("./portfolio-intelligence");
+        let equityNames: Set<string> | undefined;
+        if (intelligence.intent.equityFundsOnly) {
+          const { fetchAmfiSchemeMaster } = await import("./mf-data");
+          const master = await fetchAmfiSchemeMaster();
+          equityNames = new Set<string>();
+          const equityIsins = new Set<string>();
+          for (const scheme of Array.from(master.values())) {
+            if (!/^Equity Scheme\b/i.test(scheme.schemeCategory)) continue;
+            equityNames.add(normalizeIntelligenceName(scheme.schemeName));
+            equityNames.add(normalizeIntelligenceName(scheme.navName));
+            for (const isin of [scheme.isinGrowth, scheme.isinPayout, scheme.isinReinvestment]) {
+              if (isin) equityIsins.add(isin.toUpperCase());
+            }
+          }
+          for (const holdings of Array.from(dbData.holdings.values())) {
+            for (const holding of holdings) {
+              if (holding.isin && equityIsins.has(holding.isin.toUpperCase())) equityNames.add(normalizeIntelligenceName(holding.companyName));
+            }
+          }
+        }
+        res.json(answerPortfolioQuestion(intelligence.question, intelligence.intent, report, equityNames));
+        return;
+      }
       res.json(req.path.endsWith("/dashboard/bridge") ? buildDashboardBridge(report) : report);
     } catch (err: any) {
       console.error("[period-performance] Error:", err);
       res.status(500).json({ message: err.message || "Failed to build period performance report" });
     }
   };
-  app.get("/api/period-performance", periodPerformanceHandler);
-  app.get("/api/dashboard/bridge", periodPerformanceHandler);
+  app.get("/api/period-performance", (req, res) => periodPerformanceHandler(req, res));
+  app.get("/api/dashboard/bridge", (req, res) => periodPerformanceHandler(req, res));
+
+  // Natural-language interpretation is isolated from financial calculations.
+  // The model receives the question only; no SQL, write tools or account data.
+  const intelligenceRequests = new Map<string, number>();
+  const intelligenceInFlight = new Set<string>();
+  app.post("/api/portfolio-intelligence", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const key = `${tenantId}:${getUserId(req)}`;
+    const { questionSchema, interpretPortfolioQuestion } = await import("./portfolio-intelligence");
+    const parsed = questionSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ message: "Enter a question between 3 and 1,000 characters." }); return; }
+    const now = Date.now();
+    for (const [entry, time] of Array.from(intelligenceRequests)) if (now - time > 60000) intelligenceRequests.delete(entry);
+    if (intelligenceInFlight.has(key) || now - (intelligenceRequests.get(key) || 0) < 5000) {
+      res.status(429).json({ message: "Please wait for your current question to finish, then try again." }); return;
+    }
+    intelligenceRequests.set(key, now);
+    intelligenceInFlight.add(key);
+    try {
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const intent = await interpretPortfolioQuestion(parsed.data.question, today);
+      if (intent.action === "unsupported") {
+        res.json({ question: parsed.data.question, answer: "I can calculate period XIRR and rank PMS, direct stocks, mutual funds and foreign-stock holdings from your records. Please ask for an investment or account, a period, or a best/worst ranking. I cannot change records, predict returns or establish reasons for underperformance.", startDate: intent.start, endDate: intent.end, notes: [], rows: [] });
+        return;
+      }
+      await periodPerformanceHandler(req, res, { question: parsed.data.question, intent });
+    } catch (error: any) {
+      console.error("[portfolio-intelligence] Request failed:", error?.name);
+      res.status(503).json({ message: "Portfolio Intelligence could not complete this question. Please try a clear investment name and period, or use Period Performance directly. No records were changed." });
+    } finally {
+      intelligenceInFlight.delete(key);
+    }
+  });
 
   // Statement-date coverage per asset class — no holdings loads, no price
   // lookups, so this is safe to serve on page load.
