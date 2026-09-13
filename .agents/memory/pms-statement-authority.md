@@ -14,3 +14,9 @@ Do not loosen monetary reconciliation tolerance in proportion to account size.
 **Why:** A low-resolution screenshot can produce small digit errors in otherwise plausible large totals. Cost plus unrealised gain must agree with the closing market value; a percentage-based tolerance can silently accept those OCR mistakes.
 
 **How to apply:** Keep review evidence attached to its file and use a small absolute monetary tolerance. An unreadable or unreconciled report should remain blocked rather than be made plausible by guessing or swapping columns.
+
+Continuity warnings require a deliberate explanation, not silent acceptance. Compare both neighbours for backdated reports and account for recorded contributions and withdrawals before flagging value changes.
+
+**Why:** Large movements can be real, and missing reports may be intentional. Confirmation acknowledges a discrepancy; it does not repair a gap, certify complete cash-flow history, or override inconsistent totals and conflicting initial capital.
+
+**How to apply:** Recheck against current tenant/owner/currency-scoped history when saving. Bind confirmation to the actual figures, source file, reviewer and history; store the explanation with the new statement. Do not treat temporary corpus projections as independent monthly reports.

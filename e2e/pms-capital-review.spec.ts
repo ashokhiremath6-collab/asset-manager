@@ -19,9 +19,12 @@ for (const kind of ["account_performance", "holdings"]) {
       if (path === "/api/pms/pms-fixture/statement") {
         savedBody = route.request().postData() || "";
         attempts++;
-        return route.fulfill(attempts === 1
-          ? { status: 422, json: { message: "Holdings cost + unrealised gain does not equal market value. Review the statement." } }
-          : { json: { ok: true, invested: 3500000, capitalBasis: "confirmed_initial" } });
+        if (attempts === 1) return route.fulfill({ status: 422, json: { message: "Holdings cost + unrealised gain does not equal market value. Review the statement." } });
+        if (!savedBody.includes("continuityToken")) return route.fulfill({
+          status: 409, json: { code: "PMS_CONTINUITY_REVIEW_REQUIRED", token: "continuity-fixture",
+            issues: [{ code: "UNUSUAL_VALUE_CHANGE", message: "The valuation changed unusually. Check the original statement and missing cash movements." }] },
+        });
+        return route.fulfill({ json: { ok: true, invested: 3500000, capitalBasis: "confirmed_initial" } });
       }
       if (path === "/api/entities") return route.fulfill({ json: [{ id: "owner-fixture", name: "Owner fixture" }] });
       if (path === "/api/portfolios/pms-list") return route.fulfill({ json: [{
@@ -48,7 +51,29 @@ for (const kind of ["account_performance", "holdings"]) {
     await expect(dialog.getByTestId("input-stmt-import-current")).toHaveValue("14637929.5");
     expect(savedBody).toContain("signed-review-fixture");
     expect(savedBody).not.toContain('name="invested"\r\n\r\n12516834');
+    if (kind === "holdings") {
+      page.once("dialog", async warning => {
+        expect(warning.message()).toContain("valuation changed unusually");
+        await warning.dismiss();
+      });
+      await dialog.getByTestId("button-save-stmt-import").click();
+      await expect.poll(() => attempts).toBe(2);
+      await expect(dialog.getByTestId("button-save-stmt-import")).toBeEnabled();
+      await expect(dialog).toBeVisible();
+      expect(savedBody).not.toContain("continuityToken");
+    }
+    page.on("dialog", async warning => {
+      if (warning.type() === "confirm") {
+        expect(warning.message()).toContain("valuation changed unusually");
+        await warning.accept();
+      } else {
+        expect(warning.message()).toContain("explanation");
+        await warning.accept("Verified against the original manager statement.");
+      }
+    });
     await dialog.getByTestId("button-save-stmt-import").click();
     await expect(dialog).toBeHidden();
+    expect(savedBody).toContain("continuity-fixture");
+    expect(savedBody).toContain("Verified against the original manager statement.");
   });
 }

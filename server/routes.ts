@@ -1,5 +1,7 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
 import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, PmsStatementValidationError } from "./pms-statement-semantics";
+import { reviewPmsContinuity } from "./pms-continuity-review";
+import { PmsContinuityReviewRequired } from "./pms-continuity";
 import { preservePmsInitialCapital } from "./pms-initial-capital";
 import { investorApiBoundary } from "./investor-access-policy";
 import { registerInvestorAccessRoutes } from "./investor-access";
@@ -6346,6 +6348,13 @@ export async function registerRoutes(
         const pmsCapital = await preservePmsInitialCapital(tx, tenantId, { name, entityId, currency },
           capitalEvidence ? capitalEvidence.initialInvestment : invested);
         const initialCapital = pmsCapital.investedCapital;
+        const continuity = await reviewPmsContinuity(tx, {
+          tenantId, actorId: userId, scope: { name, entityId, currency }, asOfDate, currentValue, rSI,
+          figures: { pmsCapital, irrPct, r1m, r3m, r1y, r3y, r5y },
+          pendingFlows: flowsToInsert, file: req.file?.buffer, token: req.body?.continuityToken, reason: req.body?.continuityReason,
+        });
+        flowsSkipped += flowsToInsert.length - continuity.pendingFlows.length;
+        flowsToInsert = continuity.pendingFlows;
         const [portfolio] = await tx.insert(schema.portfolios).values({
           name,
           type: "PMS",
@@ -6392,7 +6401,7 @@ export async function registerRoutes(
           purchaseDate: null,
           needsReview: false,
           rawHoldingText: name,
-          rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true, pmsCapital, capitalEvidence },
+          rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true, pmsCapital, capitalEvidence, continuityReview: continuity.audit },
         });
 
         if (req.file) {
@@ -6441,6 +6450,9 @@ export async function registerRoutes(
         flowsAdded: flowsToInsert.length, flowsSkipped,
       });
     } catch (err: any) {
+      if (err instanceof PmsContinuityReviewRequired) {
+        res.status(409).json({ code: err.code, message: err.message, issues: err.issues, token: err.token }); return;
+      }
       res.status(err instanceof PmsStatementValidationError ? 422 : 500).json({ message: err.message || "Failed to import statement" });
     }
   });
@@ -6595,6 +6607,11 @@ export async function registerRoutes(
           ? await preservePmsInitialCapital(tx, tenantId, portfolio, capitalEvidence ? capitalEvidence.initialInvestment : invested)
           : null;
         const initialCapital = pmsCapital ? pmsCapital.investedCapital : invested;
+        const continuity = portfolio.type === "PMS" ? await reviewPmsContinuity(tx, {
+          tenantId, actorId: getUserId(req), scope: portfolio, asOfDate, currentValue, rSI,
+          figures: { pmsCapital, irrPct, r1m, r3m, r1y, r3y, r5y, purchaseDate },
+          pendingFlows: capitalFlowCandidates, file: req.file?.buffer, token: req.body?.continuityToken, reason: req.body?.continuityReason,
+        }) : null;
         if (purchaseDate && !portfolio.purchaseDate) {
           await storage.updatePortfolio(portfolio.id, { purchaseDate }, tx);
         }
@@ -6632,7 +6649,7 @@ export async function registerRoutes(
           purchaseDate,
           needsReview: false,
           rawHoldingText: portfolio.name,
-          rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true, pmsCapital, capitalEvidence },
+          rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true, pmsCapital, capitalEvidence, continuityReview: continuity?.audit },
         }], tx);
         if (req.file) {
           await storage.saveStatementAttachment(
@@ -6706,6 +6723,9 @@ export async function registerRoutes(
         flowsSkipped: saved.flowsSkipped,
       });
     } catch (err: any) {
+      if (err instanceof PmsContinuityReviewRequired) {
+        res.status(409).json({ code: err.code, message: err.message, issues: err.issues, token: err.token }); return;
+      }
       res.status(err instanceof PmsStatementValidationError ? 422 : 500).json({ message: err.message || "Failed to save statement" });
     }
   });

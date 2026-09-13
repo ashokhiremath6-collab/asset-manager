@@ -1,4 +1,5 @@
 import { queryClient } from "./queryClient";
+import { submitReviewedPmsStatement } from "./pms-statement-submit";
 
 const API_BASE = "/api";
 
@@ -469,12 +470,7 @@ export const api = {
     if (data.capitalFlows && data.capitalFlows.length > 0) fd.append("capitalFlows", JSON.stringify(data.capitalFlows));
     if (data.statementReceipt) fd.append("statementReceipt", data.statementReceipt);
     if (data.file) fd.append("file", data.file);
-    const res = await fetch(`${API_BASE}/pms/${portfolioId}/statement`, { method: "POST", body: fd });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: res.statusText }));
-      throw new Error(err.message || err.error || "Failed to save statement");
-    }
-    return res.json();
+    return submitReviewedPmsStatement(`${API_BASE}/pms/${portfolioId}/statement`, fd);
   },
 
   // Atomic create-new-PMS + first statement (single transaction server-side;
@@ -491,12 +487,7 @@ export const api = {
     if (data.capitalFlows && data.capitalFlows.length > 0) fd.append("capitalFlows", JSON.stringify(data.capitalFlows));
     if (data.statementReceipt) fd.append("statementReceipt", data.statementReceipt);
     if (data.file) fd.append("file", data.file);
-    const res = await fetch(`${API_BASE}/pms/statement/import-new`, { method: "POST", body: fd });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: res.statusText }));
-      throw new Error(err.message || err.error || "Failed to import statement");
-    }
-    return res.json();
+    return submitReviewedPmsStatement(`${API_BASE}/pms/statement/import-new`, fd);
   },
 
   getPmsStatements: (portfolioId: string) =>

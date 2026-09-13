@@ -5,6 +5,8 @@ import { sql, eq } from "drizzle-orm";
 import { db, pool } from "./db";
 import * as s from "@shared/schema";
 import { preservePmsInitialCapital } from "./pms-initial-capital";
+import { reviewPmsContinuity } from "./pms-continuity-review";
+import { PmsContinuityReviewRequired } from "./pms-continuity";
 after(() => pool.end());
 
 test("July → August → re-import preserves confirmed capital, owner isolation and original evidence atomically", async () => {
@@ -58,6 +60,31 @@ test("July → August → re-import preserves confirmed capital, owner isolation
       const afterTopUp = await preservePmsInitialCapital(tx, tenant.id, scope, null);
       assert.equal(afterTopUp.initialInvestment, 3500000, "initial capital must not change after a top-up");
       assert.equal(afterTopUp.investedCapital, 4000000, "a holdings report must not erase a real top-up");
+      const input = {
+        tenantId: tenant.id, actorId: user.id, scope, asOfDate: "2026-08-15", currentValue: 30000000,
+        rSI: null, figures: { initialInvestment: 3500000 }, pendingFlows: [],
+      };
+      let challenge!: PmsContinuityReviewRequired;
+      await assert.rejects(() => reviewPmsContinuity(tx, input), error => {
+        assert.ok(error instanceof PmsContinuityReviewRequired);
+        challenge = error; return true;
+      });
+      assert.ok(challenge.issues.some(issue => issue.code === "BACKDATED_IMPORT"));
+      assert.ok(challenge.issues.some(issue => issue.code === "UNUSUAL_VALUE_CHANGE"));
+      const confirmation = { ...input, token: challenge.token, reason: "Verified against the original manager statement." };
+      const review = await reviewPmsContinuity(tx, confirmation);
+      assert.equal(review.audit.status, "confirmed_with_warnings");
+      assert.equal(review.audit.actorId, user.id);
+      assert.equal(review.audit.historyCompletenessCertified, false);
+      await assert.rejects(() => reviewPmsContinuity(tx, { ...confirmation, currentValue: 31000000 }), PmsContinuityReviewRequired);
+      await assert.rejects(() => reviewPmsContinuity(tx, { ...confirmation, actorId: randomUUID() }), PmsContinuityReviewRequired);
+      assert.equal((await reviewPmsContinuity(tx, { ...input, scope: { ...scope, entityId: otherOwner.id } })).audit.status, "first_statement");
+      assert.equal((await reviewPmsContinuity(tx, { ...input, scope: { ...scope, currency: "USD" } })).audit.status, "first_statement");
+      const reviewed = await save(first, "2026-08-15", 30000000, repeated);
+      await tx.update(s.equityHoldings).set({ rawRowJson: { ...(reviewed.rawRowJson as object), continuityReview: review.audit } }).where(eq(s.equityHoldings.id, reviewed.id));
+      const [persisted] = await tx.select().from(s.equityHoldings).where(eq(s.equityHoldings.id, reviewed.id));
+      assert.equal((persisted.rawRowJson as any).continuityReview.reason, confirmation.reason);
+      await assert.rejects(() => reviewPmsContinuity(tx, confirmation), PmsContinuityReviewRequired, "changed history requires a fresh confirmation");
       throw rollback;
     });
   } catch (error) {
