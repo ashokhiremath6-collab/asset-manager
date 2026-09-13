@@ -59,7 +59,7 @@ test("saved purchases and reported XIRR remain visible without an opening cash-f
   await expect(page.getByTestId("text-alternative-purchase-date-saved-alt")).toHaveText("—");
 });
 
-test("annualized yield is labelled separately and calculated history remains unverified", async ({ page }) => {
+test("annualized yield is labelled separately and entered payment dates are accepted", async ({ page }) => {
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
   await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
   await page.route("**/api/portfolios/alternatives-list", route => route.fulfill({ json: [{
@@ -69,13 +69,13 @@ test("annualized yield is labelled separately and calculated history remains unv
       calculationStatus: "ok", calculatedPostTaxXirr: 0.3889, calculatedXirr: 0.3889,
       reportedXirr: 0.34, rateUnit: "fraction", asOfDate: "2026-08-31",
       reportedReturnLabel: "Statement-reported annualized yield", reportedReturnComparable: false,
-      historyReviewNote: "Complete payout history and payment dates have not been independently verified.",
+      historyReviewNote: "Calculated from recorded cash flows and entered dates.",
     },
   }] }));
   await page.goto("/alternatives-performance-test.html");
   const row = page.getByTestId("row-alt-holding-review-alt");
   await expect(row).toContainText("Statement-reported annualized yield: 34.00%");
-  await expect(row).toContainText("Calculated XIRR: recorded history, not independently verified.");
+  await expect(row).toContainText("Calculated XIRR: based on recorded cash flows and entered dates.");
   await row.click();
   const comparison = page.getByTestId("asset-performance-comparison");
   await expect(comparison).toContainText("Statement-reported annualized yield");

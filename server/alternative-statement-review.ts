@@ -4,7 +4,7 @@ export function alternativeReturnDisclosure(annualizedReturn: number | null | un
   return {
     reportedReturnLabel: annualizedReturn != null ? "Statement-reported annualized yield" : "Statement-reported XIRR",
     reportedReturnComparable: annualizedReturn == null,
-    historyReviewNote: "Calculated from saved purchase evidence and recorded cash flows; complete payout history and payment dates have not been independently verified. Review the ledger against dated payment evidence. Statement income totals alone do not verify payout dates.",
+    historyReviewNote: "Calculated from saved purchase evidence, recorded payouts and their entered dates. User-entered payment dates are used as the calculation dates. Statement income totals are not added again as separate payouts.",
   };
 }
 

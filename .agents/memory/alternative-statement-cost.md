@@ -13,4 +13,6 @@ A mathematically reproducible Alternatives XIRR does not verify payout dates or 
 
 **Why:** The user requested verification after a correct valuation produced a different calculated return from the manager's annualized yield. An existing payout can explain the calculation without the supplied statement verifying its payment date.
 
-**How to apply:** Check the active ledger read-only, disclose its actual opening basis and payout timing, and require dated evidence before changing or duplicating transactions.
+**How to apply:** Check the active ledger read-only and disclose its actual opening basis and payout timing. Accept user-entered payment dates as calculation inputs; do not demand a separate statement date or mark them deficient merely because the statement shows only aggregate income. Never change or duplicate transactions from that aggregate.
+
+**Why:** The user explicitly confirmed that entered payout dates may be presumed for XIRR when the statement supports the income amount. Describe the calculation basis neutrally, without claiming an independent audit or inventing missing dates.

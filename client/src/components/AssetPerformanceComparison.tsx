@@ -105,7 +105,7 @@ export function AssetPerformanceComparisonCard({
       </div>
 
       {performance.historyReviewNote && (
-        <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs" data-testid="performance-history-review">
+        <p className="rounded-md border bg-muted/20 p-3 text-xs text-muted-foreground" data-testid="performance-history-review">
           {performance.historyReviewNote}
         </p>
       )}

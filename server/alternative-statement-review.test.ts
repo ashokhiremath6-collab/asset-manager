@@ -17,7 +17,7 @@ test("recorded payout reproduces the return without duplicating income or assert
   const disclosure = alternativeReturnDisclosure(34);
   assert.equal(disclosure.reportedReturnComparable, false);
   assert.equal(disclosure.reportedReturnLabel, "Statement-reported annualized yield");
-  assert.match(disclosure.historyReviewNote, /not been independently verified/);
+  assert.match(disclosure.historyReviewNote, /User-entered payment dates are used/);
   assert.equal(alternativeReturnDisclosure(null).reportedReturnComparable, true);
 });
 import type { PmsStatementParseResult } from "./screenshot-parser";

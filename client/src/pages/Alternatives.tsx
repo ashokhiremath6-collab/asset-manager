@@ -595,7 +595,7 @@ export default function Alternatives() {
                 name: alt.name,
                 nameCaption: [
                   alt.statedIrr != null ? `${alt.performance?.reportedReturnLabel || "Statement-reported XIRR"}: ${alt.statedIrr.toFixed(2)}% (not independently verified)` : null,
-                  alt.performance?.historyReviewNote ? "Calculated XIRR: recorded history, not independently verified." : null,
+                  alt.performance?.historyReviewNote ? "Calculated XIRR: based on recorded cash flows and entered dates." : null,
                 ].filter(Boolean).join(" · ") || null,
                 subLabel: alt.entityName || null,
                 groupId: alt.category || "Other",
@@ -666,7 +666,7 @@ export default function Alternatives() {
                             {alt.statedIrr != null && <div className="text-xs text-muted-foreground" data-testid={`text-alternative-reported-xirr-${alt.id}`}>
                               {alt.performance?.reportedReturnLabel || "Statement-reported XIRR"}: {alt.statedIrr.toFixed(2)}% (not independently verified)
                             </div>}
-                            {alt.performance?.historyReviewNote && <p className="text-xs text-amber-700">Calculated XIRR: recorded history, not independently verified.</p>}
+                            {alt.performance?.historyReviewNote && <p className="text-xs text-muted-foreground">Calculated XIRR: based on recorded cash flows and entered dates.</p>}
                             {alt.description && (
                               <div className="text-xs text-muted-foreground truncate max-w-[240px]">{alt.description}</div>
                             )}
