@@ -4525,6 +4525,7 @@ export async function registerRoutes(
             : null;
           performance = {
             ...comparison,
+            ...(await import("./alternative-statement-review")).alternativeReturnDisclosure(latest.rSI),
             rateUnit: "fraction",
             asOfDate: snapshotDateToIso(latest.asOfDate),
             reportedAsOfDate: statedIrr != null ? latest.asOfDate || null : null,
@@ -16584,6 +16585,9 @@ RULES:
         asOfDate: latestSnapshot?.asOfDate || null,
         reportedAsOfDate,
         reportedXirrSource,
+        ...(portfolio.type === "ALTERNATIVES"
+          ? (await import("./alternative-statement-review")).alternativeReturnDisclosure(latestSnapshot?.rSI)
+          : {}),
       });
     } catch (err: any) {
       console.error("[real-irr] Error:", err);

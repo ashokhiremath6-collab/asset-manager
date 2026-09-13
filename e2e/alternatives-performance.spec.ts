@@ -58,3 +58,28 @@ test("saved purchases and reported XIRR remain visible without an opening cash-f
   await expect(page.getByTestId("text-alternative-reported-xirr-saved-alt")).toContainText("8.75%");
   await expect(page.getByTestId("text-alternative-purchase-date-saved-alt")).toHaveText("—");
 });
+
+test("annualized yield is labelled separately and calculated history remains unverified", async ({ page }) => {
+  await page.route("**/api/**", route => route.fulfill({ json: [] }));
+  await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
+  await page.route("**/api/portfolios/alternatives-list", route => route.fulfill({ json: [{
+    id: "review-alt", name: "Review fund", category: "Invits", currency: "INR",
+    latestValue: 21101718, purchaseValue: 19999000, purchaseDate: "2026-06-16", statedIrr: 34,
+    asOfDate: "2026-08-31", performance: {
+      calculationStatus: "ok", calculatedPostTaxXirr: 0.3889, calculatedXirr: 0.3889,
+      reportedXirr: 0.34, rateUnit: "fraction", asOfDate: "2026-08-31",
+      reportedReturnLabel: "Statement-reported annualized yield", reportedReturnComparable: false,
+      historyReviewNote: "Complete payout history and payment dates have not been independently verified.",
+    },
+  }] }));
+  await page.goto("/alternatives-performance-test.html");
+  const row = page.getByTestId("row-alt-holding-review-alt");
+  await expect(row).toContainText("Statement-reported annualized yield: 34.00%");
+  await expect(row).toContainText("Calculated XIRR: recorded history, not independently verified.");
+  await row.click();
+  const comparison = page.getByTestId("asset-performance-comparison");
+  await expect(comparison).toContainText("Statement-reported annualized yield");
+  await expect(comparison).toContainText("Different return methods; not directly comparable");
+  await expect(page.getByTestId("performance-history-review")).toBeVisible();
+  await expect(comparison).not.toContainText("Complete dated history was used");
+});

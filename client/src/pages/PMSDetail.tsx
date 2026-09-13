@@ -432,6 +432,9 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
             performance={{
               rateUnit: "fraction",
               reportedXirr: irrData.reportedXirr,
+              reportedReturnLabel: irrData.reportedReturnLabel,
+              reportedReturnComparable: irrData.reportedReturnComparable,
+              historyReviewNote: irrData.historyReviewNote,
               reportedAsOfDate: irrData.reportedAsOfDate,
               calculatedXirr: irrData.calculatedXirr,
               calculatedPostTaxXirr: irrData.calculatedPostTaxXirr,

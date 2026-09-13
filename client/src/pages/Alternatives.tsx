@@ -547,7 +547,7 @@ export default function Alternatives() {
         XIRRs use recorded net payouts and the remaining investment value at its statement date.
         {" "}Where disclosed, a single saved dated purchase supplies the opening investment without creating another ledger entry.
         Later payouts wait for a newer valuation. Missing payouts are not inferred.
-        Statement-reported XIRR is labelled separately on each holding, never substituted for calculated XIRR.
+        Statement-reported returns are labelled separately on each holding, never substituted for calculated XIRR.
         Purchase values come from saved statements; unrealized gains exclude payouts.
       </p>
       {isLoading ? (
@@ -593,7 +593,10 @@ export default function Alternatives() {
               rows={filtered.map((alt): ChevronRow => ({
                 id: alt.id,
                 name: alt.name,
-                nameCaption: alt.statedIrr != null ? `Statement-reported XIRR: ${alt.statedIrr.toFixed(2)}% (not independently verified)` : null,
+                nameCaption: [
+                  alt.statedIrr != null ? `${alt.performance?.reportedReturnLabel || "Statement-reported XIRR"}: ${alt.statedIrr.toFixed(2)}% (not independently verified)` : null,
+                  alt.performance?.historyReviewNote ? "Calculated XIRR: recorded history, not independently verified." : null,
+                ].filter(Boolean).join(" · ") || null,
                 subLabel: alt.entityName || null,
                 groupId: alt.category || "Other",
                 groupLabel: alt.category || "Other",
@@ -661,8 +664,9 @@ export default function Alternatives() {
                           <div className="min-w-0">
                             <div className="font-semibold text-sm truncate max-w-[240px]">{alt.name}</div>
                             {alt.statedIrr != null && <div className="text-xs text-muted-foreground" data-testid={`text-alternative-reported-xirr-${alt.id}`}>
-                              Statement-reported XIRR: {alt.statedIrr.toFixed(2)}% (not independently verified)
+                              {alt.performance?.reportedReturnLabel || "Statement-reported XIRR"}: {alt.statedIrr.toFixed(2)}% (not independently verified)
                             </div>}
+                            {alt.performance?.historyReviewNote && <p className="text-xs text-amber-700">Calculated XIRR: recorded history, not independently verified.</p>}
                             {alt.description && (
                               <div className="text-xs text-muted-foreground truncate max-w-[240px]">{alt.description}</div>
                             )}

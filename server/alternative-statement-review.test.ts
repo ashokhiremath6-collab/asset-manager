@@ -1,6 +1,25 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { alternativeStatementReview } from "./alternative-statement-review";
+import { alternativeStatementReview, alternativeReturnDisclosure } from "./alternative-statement-review";
+import { calculatePmsXirrComparison } from "./pms-cash-flow-xirr";
+
+test("recorded payout reproduces the return without duplicating income or asserting verified coverage", () => {
+  const result = calculatePmsXirrComparison({
+    flows: [{ date: "2026-08-31", amount: 312999.71875, type: "DISTRIBUTION" }],
+    currentValue: 21101718, terminalDate: "2026-08-31",
+    expectedOpeningDate: "2026-06-16",
+    openingPurchase: { date: "2026-06-16", amount: 19999000 },
+    includeCashFlows: true,
+  });
+  assert.equal(result.totalReturned, 312999.71875);
+  assert.equal(result.totalInvested, 19999000);
+  assert.equal((result.calculatedPostTaxXirr! * 100).toFixed(2), "38.89");
+  const disclosure = alternativeReturnDisclosure(34);
+  assert.equal(disclosure.reportedReturnComparable, false);
+  assert.equal(disclosure.reportedReturnLabel, "Statement-reported annualized yield");
+  assert.match(disclosure.historyReviewNote, /not been independently verified/);
+  assert.equal(alternativeReturnDisclosure(null).reportedReturnComparable, true);
+});
 import type { PmsStatementParseResult } from "./screenshot-parser";
 
 const fixture = (): PmsStatementParseResult => ({

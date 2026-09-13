@@ -1,4 +1,7 @@
 export type AssetPerformanceComparison = {
+  reportedReturnLabel?: string;
+  reportedReturnComparable?: boolean;
+  historyReviewNote?: string;
   reportedXirr?: number | null;
   reportedAsOfDate?: string | null;
   calculatedXirr?: number | null;

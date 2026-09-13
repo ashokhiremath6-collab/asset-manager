@@ -60,8 +60,9 @@ export function AssetPerformanceComparisonCard({
     performance.calculatedPostTaxXirr,
     performance.rateUnit,
   );
-  const variance = performance.variancePercentagePoints
-    ?? (calculated != null && reported != null ? calculated - reported : null);
+  const variance = performance.reportedReturnComparable === false ? null
+    : performance.variancePercentagePoints
+      ?? (calculated != null && reported != null ? calculated - reported : null);
   const status = performance.calculationStatus
     ?? (calculated != null ? "ok" : "unavailable");
   const calculatedAsOf = performance.asOfDate
@@ -90,11 +91,11 @@ export function AssetPerformanceComparisonCard({
             : calculatedAsOf}
           emphasis
         />
-        <PerformanceMetric label="Reported XIRR" value={pct(reported)} sub={reportedAsOf} />
+        <PerformanceMetric label={performance.reportedReturnLabel || "Reported XIRR"} value={pct(reported)} sub={reportedAsOf} />
         <PerformanceMetric
           label="Variance"
           value={variance == null ? "—" : `${variance >= 0 ? "+" : ""}${variance.toFixed(2)} pp`}
-          sub="Calculated minus reported"
+          sub={performance.reportedReturnComparable === false ? "Different return methods; not directly comparable" : "Calculated minus reported"}
         />
         <PerformanceMetric
           label="After-tax XIRR"
@@ -103,7 +104,12 @@ export function AssetPerformanceComparisonCard({
         />
       </div>
 
-      {status === "ok" && calculated != null && (
+      {performance.historyReviewNote && (
+        <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs" data-testid="performance-history-review">
+          {performance.historyReviewNote}
+        </p>
+      )}
+      {status === "ok" && calculated != null && !performance.historyReviewNote && (
         <div className="flex items-start gap-2 rounded-md border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-xs">
           <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
           <span>
