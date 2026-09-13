@@ -3,6 +3,8 @@ export interface IntelligenceResult {
   answer: string;
   startDate: string;
   endDate: string;
+  requestedStartDate?: string;
+  requestedEndDate?: string;
   notes: string[];
   rows: Array<{
     name: string; currency: string; xirr: number | null;

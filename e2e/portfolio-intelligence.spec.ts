@@ -1,5 +1,27 @@
 import { test, expect } from "@playwright/test";
 
+test("shows the supported statement window separately from the requested six months", async ({ page }) => {
+  await page.route("**/api/portfolio-intelligence?**", route => route.fulfill({ json: {
+    question: "Wallfort PMS last 6 months", answer: "Here is the period XIRR calculated from your records.",
+    requestedStartDate: "2026-03-13", requestedEndDate: "2026-09-13",
+    startDate: "2026-05-31", endDate: "2026-09-02",
+    notes: ["Cash flows after 2026-09-02 are outside this calculation."],
+    rows: [{ name: "Wallfort PMS", currency: "INR", xirr: 45, opening: 100000, closing: 110000,
+      invested: 0, withdrawn: 0, status: "ok", reasons: [], href: "/pms/example" }],
+  } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/portfolio-intelligence-test.html");
+  await page.getByTestId("intelligence-question").fill("Wallfort PMS last 6 months");
+  await page.getByTestId("intelligence-submit").click();
+  const answer = page.getByTestId("intelligence-answer");
+  await expect(answer).toContainText("Requested: 2026-03-13 to 2026-09-13");
+  await expect(answer).toContainText("Measured window: 2026-05-31 to 2026-09-02");
+  await expect(answer).toContainText("not the full requested period");
+  await expect(answer).toContainText("45.00%");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: "/tmp/intelligence-statement-window-mobile.png", fullPage: true });
+});
+
 test("asks with the selected scope, shows source values and resets answers on scope change", async ({ page }) => {
   const calls: string[] = [];
   await page.route("**/api/portfolio-intelligence?**", route => {

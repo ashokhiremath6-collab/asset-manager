@@ -10210,18 +10210,24 @@ export async function registerRoutes(
         })),
       ))).flat();
 
-      const report = await buildPeriodPerformanceReport({
+      const performanceOptions = {
         startDate,
         endDate,
         portfolios: dbData.ports,
         snapshots: dbData.snaps,
-        getHoldings: async (snapshotId) => dbData.holdings.get(snapshotId) || [],
-        tradeTransactions: dbData.txns,
+        getHoldings: async (snapshotId: string) => dbData.holdings.get(snapshotId) || [],
+        // Stored text enum columns are wider than the report's literal unions.
+        tradeTransactions: dbData.txns as import("./period-performance").PeriodTradeTxn[],
         pmsCashFlows,
         matchesEntity,
         entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
         requireExactPmsBoundaries: !!intelligence || req.path.endsWith("/dashboard/bridge"),
-      });
+      };
+      let report = await buildPeriodPerformanceReport(performanceOptions);
+      if (intelligence) {
+        const { resolveIntelligenceStatementWindow } = await import("./portfolio-intelligence");
+        report = await resolveIntelligenceStatementWindow(intelligence.intent, report, performanceOptions);
+      }
 
       const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
         .filter((row) => matchesEntity(null, row.entityName));

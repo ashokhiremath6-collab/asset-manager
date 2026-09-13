@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { aggregatePeriodRows, type PeriodInvestmentRow } from "../shared/period-report";
 import type { IntelligenceResult } from "../shared/portfolio-intelligence";
-import type { PeriodPerformanceReport } from "./period-performance";
+import { buildPeriodPerformanceReport, type PeriodPerformanceOptions, type PeriodPerformanceReport } from "./period-performance";
+import { addDaysIso, parseSnapshotAsOf } from "./gains-statement";
 
 export const questionSchema = z.object({ question: z.string().trim().min(3).max(1000) });
 const intentSchema = z.object({
@@ -56,10 +57,62 @@ Use months for trailing periods (years * 12), default 12 months when omitted; da
 
 export const normalizeIntelligenceName = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+/** Named PMS answers may use a shorter, explicitly dated common statement window.
+ * Never compare rankings over different windows or drop owners to obtain an answer. */
+export async function resolveIntelligenceStatementWindow(
+  intent: IntelligenceIntent, report: PeriodPerformanceReport, options: PeriodPerformanceOptions,
+): Promise<PeriodPerformanceReport> {
+  if (intent.action !== "xirr" || !intent.target || !["ALL", "PMS"].includes(intent.assetClass)) return report;
+  const eligible = report.investments.filter(r => intent.assetClass === "ALL" || r.assetClass === intent.assetClass);
+  const target = normalizeIntelligenceName(intent.target);
+  const names = Array.from(new Set(eligible.flatMap(r => [r.name, r.accountName || ""]).filter(Boolean)));
+  const exact = names.filter(n => normalizeIntelligenceName(n) === target);
+  const matches = exact.length ? exact : names.filter(n => normalizeIntelligenceName(n).includes(target));
+  const identities = new Set(matches.map(normalizeIntelligenceName));
+  if (identities.size !== 1) return report;
+  const rows = eligible.filter(r => identities.has(normalizeIntelligenceName(r.name)) || identities.has(normalizeIntelligenceName(r.accountName || "")));
+  if (!rows.length || rows.some(r => r.assetClass !== "PMS")) return report;
+  if (rows.every(r => r.status === "ok")) return report;
+  const key = (name: string, entityId: string | null | undefined, currency: string | null | undefined) =>
+    JSON.stringify([normalizeIntelligenceName(name), entityId || "", (currency || "INR").toUpperCase()]);
+  const keys = new Set(rows.map(r => key(r.name, r.entityId, r.currency)));
+  const portfolios = options.portfolios.filter(p => p.type === "PMS" &&
+    keys.has(key(p.name, p.entityId, p.currency)) && options.matchesEntity(p.entityId, null));
+  // Each owner/currency must have a valuation on the SAME boundary dates.
+  const datesByGroup = Array.from(keys).map(group => {
+    const ids = new Set(portfolios.filter(p => key(p.name, p.entityId, p.currency) === group).map(p => p.id));
+    return new Set(options.snapshots.filter(s => s.portfolioId && ids.has(s.portfolioId) &&
+      s.totalValue != null && Number.isFinite(s.totalValue) && s.totalValue >= 0)
+      .map(s => parseSnapshotAsOf(s.asOfDate)).filter((d): d is string => !!d));
+  });
+  const common = Array.from(datesByGroup[0]).filter(d => datesByGroup.every(dates => dates.has(d)) &&
+    d >= report.openingDate && d <= report.endDate).sort();
+  const end = common[common.length - 1];
+  if (!end) return report;
+  // First change only the end date, preserving supported inception contributions.
+  let start = report.openingDate;
+  let adjusted = await buildPeriodPerformanceReport({
+    ...options, portfolios, endDate: end, requireExactPmsBoundaries: true,
+  });
+  if (adjusted.investments.length !== rows.length || adjusted.investments.some(r => r.status !== "ok")) {
+    start = common[0];
+    if (start >= end) return report;
+    adjusted = await buildPeriodPerformanceReport({
+      ...options, portfolios, startDate: addDaysIso(start, 1), endDate: end, requireExactPmsBoundaries: true,
+    });
+  }
+  if (start === report.openingDate && end === report.endDate) return report;
+  // Keep failures visible; never return a partial family XIRR.
+  adjusted.warnings.unshift(`Requested window: ${report.openingDate} to ${report.endDate}. Using available statement history: ${start} to ${end}; this is not the full requested-period return.`);
+  if (end < report.endDate) adjusted.warnings.push(`Valuation coverage ends on ${end}. Cash flows after that date are outside this calculation.`);
+  return adjusted;
+}
+
 export function answerPortfolioQuestion(
   question: string, intent: IntelligenceIntent, report: PeriodPerformanceReport, equityNames?: Set<string>,
 ): IntelligenceResult {
-  const result: IntelligenceResult = { question, startDate: report.openingDate, endDate: report.endDate, rows: [],
+  const result: IntelligenceResult = { question, startDate: report.openingDate, endDate: report.endDate,
+    requestedStartDate: addDaysIso(intent.start, -1), requestedEndDate: intent.end, rows: [],
     answer: "", notes: [
       "XIRR is annualized and uses opening value, recorded cash flows and closing value. It is not a statement-reported return.",
       ...(intent.defaultPeriod ? ["Period used: trailing 12 months unless explicit dates were supplied."] : []),
