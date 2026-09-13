@@ -6500,7 +6500,10 @@ export async function registerRoutes(
       const { parsePmsStatement } = await import("./screenshot-parser");
       const expectedFundName = typeof req.body?.expectedFundName === "string" ? req.body.expectedFundName : undefined;
       const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname, expectedFundName);
-      res.json({ ...result, statementReceipt: result.capitalEvidence
+      const reviewed = portfolio.type === "ALTERNATIVES"
+        ? (await import("./alternative-statement-review")).alternativeStatementReview(result)
+        : result;
+      res.json({ ...reviewed, statementReceipt: result.capitalEvidence
         ? issuePmsStatementReceipt(result.capitalEvidence, file.buffer, tenantId, getUserId(req)) : null });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to parse statement" });

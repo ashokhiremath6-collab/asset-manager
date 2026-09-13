@@ -308,13 +308,13 @@ const PMS_STATEMENT_PROMPT = `You are a financial data extraction expert. Extrac
 
 Extract the following fields. If this does NOT appear to be a PMS / portfolio statement (e.g. it is a bank statement, email, invoice, salary slip, CAS statement, or any non-portfolio document), set "isPmsDocument" to false and all other fields to null.
 
-- isPmsDocument: true if this is a PMS account statement, performance report, equity register, or portfolio valuation from a PMS fund manager. false for everything else.
+- isPmsDocument: true if this is a PMS account statement, performance report, equity register, or an investment portfolio valuation (including AIF / InvIT holdings such as Neo Wealth Portfolio Position Analysis). false for non-investment documents.
 - fundName: The PMS scheme / strategy name (e.g. "Girik Multicap Growth PMS"). null if not clear.
 - asOfDate: The valuation / "as on" date. Format "YYYY-MM-DD". null if not found.
 - statementKind: "holdings", "account_performance", "capital_statement", "mixed", or "unknown". A Holding Statement listing stocks, average cost, Total Cost and Current Market Value is "holdings", NOT a capital contribution statement.
 - initialInvestment: ONLY an explicitly labelled Initial Investment / Initial Capital / Initial Contribution / Initial Corpus. Copy its exact amount. Never use current securities cost, net contributions, cumulative additions, market value or opening market balance. A holdings-only statement must return null.
 - initialInvestmentLabel: exact printed label supporting initialInvestment, or null.
-- holdingsCost: complete portfolio's securities/cash total COST, from the Total Strategy Value row under Total Cost. Not invested capital. null if not shown.
+- holdingsCost: complete portfolio's securities/cash total COST, from the Total Strategy Value row under Total Cost, or the portfolio Total Cost in a Portfolio Position Analysis. Not initial contributed capital. null if not shown.
 - unrealizedGain: complete total unrealised gain/loss from the SAME Total Strategy Value row. Keep its sign. null if not shown.
 - currentValueLabel: exact heading for the extracted market value (e.g. Current Market Value or Current Strategy Value).
 - currentValue: Current portfolio market value = "portfolio value" / "market value" / "current value" / "valuation" / "closing value". Plain number. null if not found.
@@ -326,7 +326,7 @@ PERFORMANCE TABLE — Most PMS statements include a returns table comparing Port
 - r1y: 1-year portfolio return % — labels: "1Y" / "1 Year" / "12M" / "12 Months" / "Last 1 Year" / "Last Year". null if not shown.
 - r3y: 3-year CAGR % — labels: "3Y" / "3 Year" / "3 Years" / "Last 3 Years". null if not shown.
 - r5y: 5-year CAGR % — labels: "5Y" / "5 Year" / "5 Years" / "Last 5 Years". null if not shown.
-- rSI: Since inception CAGR % — labels: "SI" / "Since Inception" / "Inception" / "Inception to Date" / "ITD" / "From Inception". Same as irrPct if only one inception figure.
+- rSI: Reported inception/annualized return % — labels: "SI" / "Since Inception" / "Inception" / "Inception to Date" / "ITD" / "From Inception" / "Annualized Yield %" / "Annualised Yield". For a Portfolio Position Analysis, copy the portfolio total's Annualized Yield here, even if there is no separate performance table. Do not substitute Absolute Yield. Same as irrPct if only one inception figure.
 
 IMPORTANT: When a PDF table is flattened into text, rows appear concatenated. Pattern: [period label] [portfolio %] [benchmark %] [alpha %] — always take the FIRST % value (portfolio), not the second (benchmark).
 
@@ -344,6 +344,7 @@ CAPITAL FLOWS — Many PMS statements include a capital account / capital moveme
 Rules:
 - All return values are percentage numbers (e.g. 18.42, NOT 0.1842).
 - Amounts are absolute rupees; if stated in Lakhs/Crores, convert to absolute rupees.
+- Commas alone are digit-grouping separators, not a scale. Preserve every digit: 19,999,000 = 19999000 (Indian grouping 1,99,99,000); 21,101,718 = 21101718. Never divide such amounts by ten or treat average holding days as a purchase date. "Annualized Yield %" is a reported return (rSI), not XIRR (irrPct).
 - Read column HEADINGS and keep their alignment across pages. Never infer column order from numeric size. Holdings COST + unrealised GAIN = MARKET VALUE. Include cash and cash-equivalent liabilities in the final total. Do not treat an equity subtotal or a partial screenshot as the whole account.
 - Do not invent a dated opening contribution from an activation date plus initial investment; extract a cash-flow date only from explicit contribution evidence.
 - Return STRICT JSON with every field listed above, including statementKind, initialInvestment, initialInvestmentLabel, holdingsCost, unrealizedGain, currentValueLabel, the period returns and capitalFlows. No commentary.`;

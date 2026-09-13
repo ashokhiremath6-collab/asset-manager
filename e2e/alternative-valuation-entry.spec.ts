@@ -58,3 +58,34 @@ test("Alternatives detail keeps its navigation and offers upload with review", a
   await expect(page.getByTestId("button-save-alt-stmt")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("Neo-scale review preserves exact rupees and keeps annualized yield out of XIRR", async ({ page }) => {
+  let saved = "";
+  await page.route("**/api/pms/test-alt/statement/parse", route => route.fulfill({ json: {
+    asOfDate: "2026-08-31", invested: 19999000, currentValue: 21101718, irrPct: null, rSI: 34,
+    capitalFlows: [], errors: [],
+  } }));
+  await page.route("**/api/pms/test-alt/statement", route => {
+    saved = route.request().postData() || "";
+    return route.fulfill({ json: { id: "reviewed-statement" } });
+  });
+  await page.getByTestId("fixture-asset").selectOption("alternativeDetail");
+  await page.getByTestId("button-asset-entry-menu").click();
+  await page.getByRole("button", { name: "Upload statement / enter valuation", exact: true }).click();
+  await page.getByTestId("input-alternative-statement-file").setInputFiles({
+    name: "valuation.png", mimeType: "image/png", buffer: Buffer.from("synthetic review"),
+  });
+  await expect(page.getByTestId("input-alt-stmt-invested")).toHaveValue("19999000");
+  await expect(page.getByTestId("input-alt-stmt-current")).toHaveValue("21101718");
+  await expect(page.getByTestId("alt-stmt-invested-formatted")).toHaveText("₹1,99,99,000");
+  await expect(page.getByTestId("alt-stmt-current-formatted")).toHaveText("₹2,11,01,718");
+  await expect(page.getByTestId("input-alt-stmt-irr")).toHaveValue("");
+  await expect(page.getByTestId("input-alt-stmt-reported-return")).toHaveValue("34");
+  expect(saved).toBe("");
+  await page.getByTestId("button-save-alt-stmt").click();
+  await expect.poll(() => saved).toContain("21101718");
+  expect(saved).toContain("19999000");
+  expect(saved).toMatch(/name="rSI"\r?\n\r?\n34/);
+  expect(saved).not.toContain('name="irrPct"');
+  expect(saved).not.toContain('name="capitalFlows"');
+});

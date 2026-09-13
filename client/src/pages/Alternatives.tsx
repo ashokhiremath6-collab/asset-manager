@@ -1232,7 +1232,7 @@ export function UploadStatementDialog({ alt, onClose }: { alt: Pick<AltItem, "id
   const [parsing, setParsing] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
-  const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+  const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "", rSI: "" });
 
   const sym = !alt ? "₹" : alt.currency === "USD" ? "$" : alt.currency === "EUR" ? "€" : alt.currency === "GBP" ? "£" : "₹";
 
@@ -1240,7 +1240,7 @@ export function UploadStatementDialog({ alt, onClose }: { alt: Pick<AltItem, "id
     setFileName(null);
     setUploadedFile(null);
     setParsing(false);
-    setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+    setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "", rSI: "" });
   };
 
   const handleClose = () => { onClose(); reset(); };
@@ -1257,6 +1257,7 @@ export function UploadStatementDialog({ alt, onClose }: { alt: Pick<AltItem, "id
         invested: r.invested != null ? String(r.invested) : "",
         currentValue: r.currentValue != null ? String(r.currentValue) : "",
         irrPct: r.irrPct != null ? String(r.irrPct) : "",
+        rSI: r.rSI != null ? String(r.rSI) : "",
       });
       if (r.errors?.length) {
         toast({ title: "Review needed", description: r.errors.join(" "), variant: "destructive" });
@@ -1276,6 +1277,7 @@ export function UploadStatementDialog({ alt, onClose }: { alt: Pick<AltItem, "id
       invested: form.invested === "" ? null : Number(form.invested),
       currentValue: Number(form.currentValue),
       irrPct: form.irrPct === "" ? null : Number(form.irrPct),
+      rSI: form.rSI === "" ? null : Number(form.rSI),
       file: uploadedFile,
     }),
     onSuccess: () => {
@@ -1340,15 +1342,18 @@ export function UploadStatementDialog({ alt, onClose }: { alt: Pick<AltItem, "id
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs" htmlFor="alt-stmt-invested">Invested ({sym})</Label>
+              <Label className="text-xs" htmlFor="alt-stmt-invested">Invested / purchase cost ({sym})</Label>
               <Input
                 id="alt-stmt-invested"
                 inputMode="decimal"
-                placeholder="0"
+                placeholder="Not extracted"
                 value={form.invested}
                 onChange={(e) => setForm({ ...form, invested: e.target.value })}
                 data-testid="input-alt-stmt-invested"
               />
+              {form.invested !== "" && Number.isFinite(Number(form.invested)) && (
+                <p className="text-xs text-muted-foreground" data-testid="alt-stmt-invested-formatted">{sym}{Number(form.invested).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</p>
+              )}
             </div>
             <div className="space-y-1">
               <Label className="text-xs" htmlFor="alt-stmt-current">Current value ({sym})</Label>
@@ -1360,9 +1365,12 @@ export function UploadStatementDialog({ alt, onClose }: { alt: Pick<AltItem, "id
                 onChange={(e) => setForm({ ...form, currentValue: e.target.value })}
                 data-testid="input-alt-stmt-current"
               />
+              {form.currentValue !== "" && Number.isFinite(Number(form.currentValue)) && (
+                <p className="text-xs text-muted-foreground" data-testid="alt-stmt-current-formatted">{sym}{Number(form.currentValue).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</p>
+              )}
             </div>
             <div className="space-y-1 col-span-2">
-              <Label className="text-xs" htmlFor="alt-stmt-irr">Stated XIRR / CAGR (%)</Label>
+              <Label className="text-xs" htmlFor="alt-stmt-irr">Stated XIRR (%)</Label>
               <Input
                 id="alt-stmt-irr"
                 inputMode="decimal"
@@ -1371,6 +1379,13 @@ export function UploadStatementDialog({ alt, onClose }: { alt: Pick<AltItem, "id
                 onChange={(e) => setForm({ ...form, irrPct: e.target.value })}
                 data-testid="input-alt-stmt-irr"
               />
+            </div>
+            <div className="space-y-1 col-span-2">
+              <Label className="text-xs" htmlFor="alt-stmt-reported-return">Statement-reported annualized return / CAGR (%)</Label>
+              <Input id="alt-stmt-reported-return" inputMode="decimal" placeholder="Not reported"
+                value={form.rSI} onChange={(e) => setForm({ ...form, rSI: e.target.value })}
+                data-testid="input-alt-stmt-reported-return" />
+              <p className="text-xs text-muted-foreground">Kept separately from XIRR. Summary income does not create dated payouts.</p>
             </div>
           </div>
 

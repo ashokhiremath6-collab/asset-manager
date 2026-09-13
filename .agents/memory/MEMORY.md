@@ -75,3 +75,4 @@
 - [Equity ETF classification](equity-etf-classification.md) — equity ETFs are separate from direct stocks; preserve one source record and distinguish display classification from pricing identity.
 - [Purchase date persistence](purchase-date-persistence.md) — separate source dates, correction dates and display gaps; verify stored saves and never infer deletion from a blank cell.
 - [Official benchmark data](benchmark-data-integrity.md) — use genuine TRI with matched cash flows; legacy endpoint docs and index-fund proxies are not verified history.
+- [Alternatives statement cost](alternative-statement-cost.md) — holding purchase cost is not PMS initial capital; preserve full digits and separate reported annualized yield from XIRR.
