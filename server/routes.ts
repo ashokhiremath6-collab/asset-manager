@@ -10120,26 +10120,21 @@ export async function registerRoutes(
   // Period performance report: money-weighted IRR (XIRR) between two dates,
   // per investment, per asset class, and combined — with explicit
   // unavailability instead of guessed values.
-  const periodPerformanceHandler = async (req: Request, res: Response, intelligence?: {
+  const computePeriodPerformance = async (req: Request, tenantId: string, intelligence?: {
     question: string; intent: import("./portfolio-intelligence").IntelligenceIntent;
   }) => {
-    try {
-      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
       const currentFy = currentIndianFy(todayIst);
       const startDate = intelligence?.intent.start ?? (typeof req.query.startDate === "string" ? req.query.startDate : currentFy.start);
       const endDate = intelligence?.intent.end ?? (typeof req.query.endDate === "string" ? req.query.endDate : todayIst);
       if (!isValidIso(startDate) || !isValidIso(endDate)) {
-        res.status(400).json({ message: "startDate and endDate must be valid YYYY-MM-DD dates" });
-        return;
+        throw Object.assign(new Error("startDate and endDate must be valid YYYY-MM-DD dates"), { status: 400 });
       }
       if (startDate > endDate) {
-        res.status(400).json({ message: "startDate cannot be after endDate" });
-        return;
+        throw Object.assign(new Error("startDate cannot be after endDate"), { status: 400 });
       }
       if (endDate > todayIst) {
-        res.status(400).json({ message: "endDate cannot be in the future" });
-        return;
+        throw Object.assign(new Error("endDate cannot be in the future"), { status: 400 });
       }
       const openingDate = addDaysIso(startDate, -1);
       const rawEntityIds = typeof req.query.entityIds === "string"
@@ -10175,8 +10170,7 @@ export async function registerRoutes(
 
       const validEntityIds = new Set(dbData.entities.map((entity) => entity.id));
       if (rawEntityIds?.some((id) => !validEntityIds.has(id))) {
-        res.status(400).json({ message: "One or more selected entities are not in this workspace" });
-        return;
+        throw Object.assign(new Error("One or more selected entities are not in this workspace"), { status: 400 });
       }
       const selectedEntityIds = rawEntityIds ? new Set(rawEntityIds) : null;
       const entityNameCounts = new Map<string, number>();
@@ -10237,9 +10231,9 @@ export async function registerRoutes(
           reason: `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,
         });
       }
+      let equityNames: Set<string> | undefined;
       if (intelligence) {
-        const { answerPortfolioQuestion, normalizeIntelligenceName } = await import("./portfolio-intelligence");
-        let equityNames: Set<string> | undefined;
+        const { normalizeIntelligenceName } = await import("./portfolio-intelligence");
         if (intelligence.intent.equityFundsOnly) {
           const { fetchAmfiSchemeMaster } = await import("./mf-data");
           const master = await fetchAmfiSchemeMaster();
@@ -10259,28 +10253,32 @@ export async function registerRoutes(
             }
           }
         }
-        res.json(answerPortfolioQuestion(intelligence.question, intelligence.intent, report, equityNames));
-        return;
       }
+      return { report, equityNames };
+  };
+  const periodPerformanceHandler = async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const { report } = await computePeriodPerformance(req, tenantId);
       res.json(req.path.endsWith("/dashboard/bridge") ? buildDashboardBridge(report) : report);
     } catch (err: any) {
       console.error("[period-performance] Error:", err);
-      res.status(500).json({ message: err.message || "Failed to build period performance report" });
+      res.status(err.status === 400 ? 400 : 500).json({ message: err.message || "Failed to build period performance report" });
     }
   };
   app.get("/api/period-performance", (req, res) => periodPerformanceHandler(req, res));
   app.get("/api/dashboard/bridge", (req, res) => periodPerformanceHandler(req, res));
 
-  // Natural-language interpretation is isolated from financial calculations.
-  // The model receives the question only; no SQL, write tools or account data.
+  // Read-only conversational tools: tenant and entity scope come from the server,
+  // never model arguments. Financial figures remain owned by the report engine.
   const intelligenceRequests = new Map<string, number>();
   const intelligenceInFlight = new Set<string>();
   app.post("/api/portfolio-intelligence", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const key = `${tenantId}:${getUserId(req)}`;
-    const { questionSchema, interpretPortfolioQuestion } = await import("./portfolio-intelligence");
-    const parsed = questionSchema.safeParse(req.body);
-    if (!parsed.success) { res.status(400).json({ message: "Enter a question between 3 and 1,000 characters." }); return; }
+    const { chatRequestSchema, runPortfolioConversation, PortfolioConversationStore } = await import("./portfolio-intelligence-chat");
+    const parsed = chatRequestSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ message: "Enter a question between 3 and 4,000 characters with a valid conversation ID." }); return; }
     const now = Date.now();
     for (const [entry, time] of Array.from(intelligenceRequests)) if (now - time > 60000) intelligenceRequests.delete(entry);
     if (intelligenceInFlight.has(key) || now - (intelligenceRequests.get(key) || 0) < 5000) {
@@ -10290,15 +10288,33 @@ export async function registerRoutes(
     intelligenceInFlight.add(key);
     try {
       const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-      const intent = await interpretPortfolioQuestion(parsed.data.question, today);
-      if (intent.action === "unsupported") {
-        res.json({ question: parsed.data.question, answer: "I can calculate period XIRR and rank PMS, direct stocks, mutual funds and foreign-stock holdings from your records. Please ask for an investment or account, a period, or a best/worst ranking. I cannot change records, predict returns or establish reasons for underperformance.", startDate: intent.start, endDate: intent.end, notes: [], rows: [] });
-        return;
-      }
-      await periodPerformanceHandler(req, res, { question: parsed.data.question, intent });
+      const { loadIntelligenceRecords } = await import("./portfolio-intelligence-records");
+      const scopeIds = typeof req.query.entityIds === "string"
+        ? Array.from(new Set(req.query.entityIds.split(",").map(id => id.trim()).filter(Boolean))).sort() : null;
+      const includeUnassigned = req.query.includeUnassigned === "1";
+      const records = await loadIntelligenceRecords(getUserId(req), tenantId, scopeIds, includeUnassigned);
+      // Reuse the authenticated PostgreSQL-backed session, so conversation context
+      // survives autoscale worker changes without new tables or portfolio writes.
+      const conversationStore = new PortfolioConversationStore(Date.now, (req.session as any).portfolioIntelligence || []);
+      const answer = await runPortfolioConversation({
+        ...parsed.data, today, scopeKey: JSON.stringify([tenantId, getUserId(req), scopeIds, includeUnassigned]),
+        records,
+        calculate: async (intent) => {
+          const { answerPortfolioQuestion } = await import("./portfolio-intelligence");
+          const { report, equityNames } = await computePeriodPerformance(req, tenantId, { question: parsed.data.question, intent });
+          return answerPortfolioQuestion(parsed.data.question, intent, report, equityNames);
+        },
+      }, { store: conversationStore });
+      (req.session as any).portfolioIntelligence = conversationStore.snapshot();
+      await new Promise<void>((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
+      res.json(answer);
     } catch (error: any) {
       console.error("[portfolio-intelligence] Request failed:", error?.name);
-      res.status(503).json({ message: "Portfolio Intelligence could not complete this question. Please try a clear investment name and period, or use Period Performance directly. No records were changed." });
+      res.status(error?.status === 409 ? 409 : error?.status === 400 ? 400 : 503).json({
+        message: error?.status === 409 ? "This conversation expired or its scope changed. Start a new conversation to continue."
+          : error?.status === 400 ? "The selected scope or question is invalid. Select a valid scope and try again."
+          : "Portfolio Intelligence could not finish this answer. Your conversation is unchanged; please retry. No records were changed.",
+      });
     } finally {
       intelligenceInFlight.delete(key);
     }

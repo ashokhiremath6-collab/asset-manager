@@ -1,7 +1,10 @@
 export interface IntelligenceResult {
   question: string;
   answer: string;
-  responseKind?: "coverage" | "calculation";
+  responseKind?: "coverage" | "calculation" | "conversation";
+  conversationId?: string;
+  calculations?: IntelligenceResult[];
+  sources?: Array<{ id: string; label: string; href: string }>;
   startDate: string;
   endDate: string;
   requestedStartDate?: string;

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "wouter";
 import { Brain, ArrowUpRight, Loader2, Send, ShieldCheck } from "lucide-react";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import type { IntelligenceResult } from "@shared/portfolio-intelligence";
+import { IntelligenceAnswer } from "@/components/IntelligenceAnswer";
 
 const examples = [
   "What was Wallfort PMS's XIRR for the last 6 months?",
@@ -24,13 +24,15 @@ export function IntelligenceWorkspace({ entityIds, includeUnassigned, label }: {
 }) {
   const [question, setQuestion] = useState("");
   const [result, setResult] = useState<IntelligenceResult | null>(null);
+  const [history, setHistory] = useState<IntelligenceResult[]>([]);
+  const [conversationId, setConversationId] = useState<string>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const submit = async () => {
     if (pending || question.trim().length < 3) return;
-    setPending(true); setError(""); setResult(null);
+    setPending(true); setError("");
     controller.current = new AbortController();
     const query = new URLSearchParams();
     if (entityIds !== null) query.set("entityIds", entityIds.join(","));
@@ -38,32 +40,37 @@ export function IntelligenceWorkspace({ entityIds, includeUnassigned, label }: {
     try {
       const response = await fetch(`/api/portfolio-intelligence?${query}`, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: question.trim() }), signal: controller.current.signal,
+        body: JSON.stringify({ question: question.trim(), conversationId }), signal: controller.current.signal,
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.message || "The question could not be completed.");
+      if (result) setHistory(previous => [...previous, result]);
       setResult(body);
+      setConversationId(body.conversationId);
+      if (body.conversationId) setQuestion("");
     } catch (err: any) {
       if (err.name !== "AbortError") setError(err.message || "Unable to reach Portfolio Intelligence.");
     } finally { setPending(false); }
   };
-  const money = (value: number | null, currency: string) => value == null ? "Unavailable" :
-    `${currency} ${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
   return <div className="mx-auto max-w-6xl space-y-6 pb-12">
     <header className="space-y-2">
       <div className="flex items-center gap-2 text-primary"><Brain className="size-6" /><h1 className="text-2xl font-bold tracking-tight">Portfolio Intelligence</h1></div>
-      <p className="text-muted-foreground">Ask about your portfolio. Get calculations backed by your investment records.</p>
+      <p className="text-muted-foreground">Discuss your portfolio, ask follow-up questions, and get answers grounded in your records.</p>
       <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
         <span className="rounded-full border px-3 py-1">Scope: {label}</span>
         <span className="flex items-center gap-1"><ShieldCheck className="size-3.5" />Read-only · no trades or record changes</span>
       </div>
+      <p className="text-xs text-muted-foreground">Relevant records from this scope may be shared with the AI to answer you. Calculations come from the app. Conversations are temporary and reset when you change scope or refresh.</p>
+      {(result || history.length > 0 || error) && <Button variant="outline" size="sm" disabled={pending} onClick={() => {
+        setHistory([]); setResult(null); setConversationId(undefined); setQuestion(""); setError("");
+      }}>New conversation</Button>}
     </header>
     <Card><CardContent className="space-y-4 pt-6">
       <form onSubmit={e => { e.preventDefault(); void submit(); }} className="space-y-3">
         <label htmlFor="intelligence-question" className="font-medium">What would you like to know?</label>
-        <Textarea id="intelligence-question" data-testid="intelligence-question" value={question} maxLength={1000}
+        <Textarea id="intelligence-question" data-testid="intelligence-question" value={question} maxLength={4000}
           onChange={e => setQuestion(e.target.value)} className="min-h-28 text-base"
-          placeholder="Ask about an investment’s period XIRR or compare your best and worst performers…" />
+          placeholder={conversationId ? "Ask a follow-up, compare another period, or explore what the records mean…" : "Ask about an investment, compare periods, or ask what history is needed…"} />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">No period specified? We use the last 12 months. Rankings use annualized XIRR.</p>
           <Button type="submit" disabled={pending || question.trim().length < 3} data-testid="intelligence-submit">
@@ -78,34 +85,17 @@ export function IntelligenceWorkspace({ entityIds, includeUnassigned, label }: {
         {example}<ArrowUpRight className="mt-2 size-3.5" />
       </button>)}</div>
     </CardContent></Card>
-    {pending && <p role="status" className="text-sm text-muted-foreground">Interpreting your question and checking dated values and cash flows. Historical pricing can take a little longer.</p>}
+    {history.length > 0 && <section aria-label="Earlier conversation" className="space-y-3">
+      {history.map((answer, i) => <details key={i} className="rounded-lg border p-4">
+        <summary className="cursor-pointer text-sm font-medium">{answer.question}</summary>
+        <div className="mt-4"><IntelligenceAnswer result={answer} /></div>
+      </details>)}
+    </section>}
+    {pending && <p role="status" className="text-sm text-muted-foreground">Thinking through your question and consulting relevant records or calculations. Historical pricing can take a little longer.</p>}
     {error && <div role="alert" className="rounded-lg border border-destructive/30 p-4 text-sm text-destructive">{error}</div>}
     {result && <section aria-live="polite" data-testid="intelligence-answer" className="space-y-4">
-      <Card><CardContent className="space-y-3 pt-6">
-        <p className="text-sm text-muted-foreground">{result.question}</p>
-        <h2 className="text-lg font-semibold">{result.answer}</h2>
-        {result.requestedStartDate && (result.requestedStartDate !== result.startDate || result.requestedEndDate !== result.endDate) &&
-          <p className="text-sm text-muted-foreground">Requested: {result.requestedStartDate} to {result.requestedEndDate}. Showing the period supported by available statements, not the full requested period.</p>}
-        <p className="text-sm">{result.responseKind === "coverage" ? "Requested window" : "Measured window"}: <strong>{result.startDate}</strong> to <strong>{result.endDate}</strong></p>
-        <Link href="/period-performance" className="inline-flex items-center gap-1 text-sm text-primary underline">Open Period Performance<ArrowUpRight className="size-3.5" /></Link>
-      </CardContent></Card>
-      <div className="grid gap-4 md:grid-cols-2">{result.rows.map((row, i) => <Card key={`${row.name}-${row.currency}-${i}`}><CardContent className="space-y-3 pt-5">
-        {row.rank && <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{row.rank} · {row.currency}</p>}
-        <div className="flex justify-between gap-3"><h3 className="font-semibold">{row.name}</h3>
-          <p className="shrink-0 text-lg font-semibold">{row.xirr == null ? "Unavailable" : `${row.xirr.toFixed(2)}%`}</p></div>
-        <p className="text-xs text-muted-foreground">Annualized period XIRR · recorded cash flows and dated valuations</p>
-        <dl className="grid grid-cols-2 gap-3 text-sm">{[
-          ["Opening value", row.opening], ["Closing value", row.closing],
-          ["Invested in period", row.invested], ["Withdrawn in period", row.withdrawn],
-        ].map(([name, value]) => <div key={String(name)}><dt className="text-xs text-muted-foreground">{name}</dt><dd>{money(value as number | null, row.currency)}</dd></div>)}</dl>
-        {row.reasons.length > 0 && <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">{row.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>}
-        <Link href={row.href} className="text-sm text-primary underline">View source investment</Link>
-      </CardContent></Card>)}</div>
-      {result.notes.length > 0 && <Card><CardContent className="pt-5">
-        <h3 className="mb-2 text-sm font-semibold">Calculation basis & coverage</h3>
-        <ul className="list-disc space-y-2 pl-4 text-sm text-muted-foreground">{result.notes.map((note, i) => <li key={i}>{note}</li>)}</ul>
-      </CardContent></Card>}
+      <IntelligenceAnswer result={result} />
     </section>}
-    {!result && !pending && <p className="text-sm text-muted-foreground">AI interprets the question; the app calculates the figures. Missing history is reported—not guessed. Supports PMS, direct stocks, mutual funds and foreign stocks. Questions do not share your portfolio records with the language model.</p>}
+    {!result && !pending && <p className="text-sm text-muted-foreground">Ask naturally: “Would earlier statements help?”, “What does annualized mean?”, or “Compare that with the previous period.” The assistant can read saved portfolio records and use XIRR tools for PMS, direct stocks, mutual funds and foreign stocks. It cannot open original PDFs, browse the web, or change your records.</p>}
   </div>;
 }

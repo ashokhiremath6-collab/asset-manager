@@ -1,5 +1,46 @@
 import { test, expect } from "@playwright/test";
 
+test("conversation sends only the server session ID, remembers history, resets, and renders sources safely", async ({ page }) => {
+  const bodies: any[] = [];
+  const conversationId = "00000000-0000-4000-8000-000000000001";
+  await page.route("**/api/portfolio-intelligence?**", route => {
+    bodies.push(route.request().postDataJSON());
+    return route.fulfill({ json: {
+      conversationId, responseKind: "conversation", question: bodies[bodies.length - 1].question,
+      answer: bodies.length === 1 ? "Your saved records end on 2 September. [S1]"
+        : "Yes, earlier statements can extend that same fund's history. <script>alert('unsafe')</script> [S2]",
+      startDate: "", endDate: "", rows: [], notes: [], calculations: [],
+      sources: [{ id: bodies.length === 1 ? "S1" : "S2", label: "Wallfort statement history", href: "/period-performance" }],
+    } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/portfolio-intelligence-test.html");
+  await page.getByTestId("intelligence-question").fill("When is Wallfort's latest statement?");
+  await page.getByTestId("intelligence-submit").click();
+  await expect(page.getByTestId("intelligence-answer")).toContainText("2 September");
+  await expect(page.getByTestId("intelligence-question")).toHaveValue("");
+  await page.getByTestId("intelligence-question").fill("Would earlier statements help for that fund?");
+  await page.getByTestId("intelligence-submit").click();
+  await expect(page.getByTestId("intelligence-answer")).toContainText("Yes, earlier statements");
+  expect(bodies[1].conversationId).toBe(conversationId);
+  expect(Object.keys(bodies[1]).sort()).toEqual(["conversationId", "question"]);
+  await expect(page.getByRole("region", { name: "Earlier conversation" })).toContainText("When is Wallfort");
+  await expect(page.getByTestId("intelligence-answer").locator("script")).toHaveCount(0);
+  await expect(page.getByTestId("intelligence-answer")).not.toContainText("Measured window");
+  await expect(page.getByRole("link", { name: "[S2] Wallfort statement history" })).toHaveAttribute("href", "/period-performance");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: "/tmp/portfolio-conversation-mobile.png", fullPage: true });
+  await page.getByRole("button", { name: "New conversation" }).click();
+  await expect(page.getByTestId("intelligence-answer")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Earlier conversation" })).toHaveCount(0);
+  await page.getByTestId("intelligence-question").fill("What is XIRR?");
+  await page.getByTestId("intelligence-submit").click();
+  await expect(page.getByTestId("intelligence-answer")).toBeVisible();
+  expect(bodies[2].conversationId).toBeUndefined();
+  await page.getByRole("combobox", { name: "Scope" }).selectOption("two");
+  await expect(page.getByTestId("intelligence-answer")).toHaveCount(0);
+});
+
 test("a statement-help question replaces the previous return with an explanation", async ({ page }) => {
   let calls = 0;
   await page.route("**/api/portfolio-intelligence?**", route => route.fulfill({ json: ++calls === 1 ? {
