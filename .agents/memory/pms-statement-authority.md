@@ -38,3 +38,9 @@ Adding calculated XIRR must preserve independently reported returns for other PM
 **Why:** A calculated-only display hid every other fund's existing statement XIRR while addressing one fund's history. The user explicitly requires item-specific fixes not to suppress other items.
 
 **How to apply:** Prefer a usable calculation, otherwise show the dated statement return with its original label. Keep indicative value-weighted summaries distinct from a cash-flow-calculated portfolio XIRR, disclose missing coverage, and test mixed-coverage portfolios together.
+
+Treat absent saved PMS cash flows as an extraction or retention gap to investigate, not evidence that the manager's statement lacks history.
+
+**Why:** The user clarified that their fund-manager statements always provide cash-flow history. This is a user-supplied source expectation, not an independent verification of every document.
+
+**How to apply:** Check the complete original statement and retained earlier reports before attributing missing history to the source. Distinguish history available in documents from history successfully extracted and saved; never invent transactions to bridge that gap.
