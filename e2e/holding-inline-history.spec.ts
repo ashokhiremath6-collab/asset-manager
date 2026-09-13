@@ -88,6 +88,28 @@ test("inline units/price edit validates, supports cancellation and keeps drafts 
   await expect(page.getByTestId("history-transaction-corrected")).toContainText("100");
 });
 
+test("fund detail opens history and entry without writing or changing displayed values", async ({ page }) => {
+  const state = await setup(page);
+  const writes: string[] = [];
+  page.on("request", req => { if (["POST", "PATCH", "PUT", "DELETE"].includes(req.method())) writes.push(req.url()); });
+  await page.goto("/mutual-funds-cas-import-test.html");
+  await page.getByTestId("row-mf-holding-holding-meta").click();
+  const detail = page.getByTestId("dialog-holding-detail");
+  const before = await detail.innerText();
+  await expect(detail.getByTestId("button-detail-reconstruct-history")).toBeInViewport();
+  await detail.getByTestId("button-detail-reconstruct-history").click();
+  const history = page.getByTestId("dialog-investment-history");
+  await expect(history.getByTestId("history-transaction-trade-a")).toBeVisible();
+  await history.getByTestId("button-trade-open").click();
+  await expect(page.getByRole("heading", { name: "Record transactions", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(detail).toBeVisible();
+  expect(await detail.innerText()).toBe(before);
+  expect(writes).toEqual([]);
+  expect(state.writes).toEqual([]);
+});
+
 test("old stock-history links open fund history without stock labels or reconstruction", async ({ page }) => {
   await setup(page);
   await page.goto("/stock-position-test.html");

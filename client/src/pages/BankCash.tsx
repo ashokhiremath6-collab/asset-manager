@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
+import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -132,7 +133,17 @@ function AccountRow({ account, privacyMode, onDetail, onEdit, onImport, onDelete
   </Card>;
 }
 
-function AccountDetail({ account, privacyMode, onEdit, onImport }: { account: BankCashAccount; privacyMode: boolean; onEdit: () => void; onImport: () => void }) {
+function AccountDetail(props: React.ComponentProps<typeof AccountDetailBody>) {
+  return <>
+    <InvestmentHistoryAccess name={props.account.bankName}>
+      <p className="text-sm text-muted-foreground">Bank cash uses dated balance history, not investment XIRR. Review a statement or explicitly save a dated balance correction using the existing controls.</p>
+      <AccountDetailBody {...props} />
+    </InvestmentHistoryAccess>
+    <AccountDetailBody {...props} />
+  </>;
+}
+
+function AccountDetailBody({ account, privacyMode, onEdit, onImport }: { account: BankCashAccount; privacyMode: boolean; onEdit: () => void; onImport: () => void }) {
   const { data: detailed } = useQuery<BankCashAccount>({
     queryKey: ["/api/bank-cash", account.id],
     queryFn: () => api.getBankCashAccount(account.id),

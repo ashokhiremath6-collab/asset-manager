@@ -615,6 +615,7 @@ export default function Alternatives() {
                   "XIRR unavailable reason": alt.performance?.unavailableReason,
                 },
                 detailActions: [
+                  { label: "Reconstruct history", onClick: () => { window.location.href = `/alternatives/${alt.id}`; } },
                   { label: "Upload statement / enter valuation", onClick: () => setStatementAlt(alt) },
                   { label: "Record cash flow", onClick: () => setCashFlowTargetId(alt.id) },
                   { label: "Open fund page", onClick: () => { window.location.href = `/alternatives/${alt.id}`; } },

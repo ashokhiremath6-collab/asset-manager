@@ -21,6 +21,7 @@ import {
 } from "@/components/AssetPerformanceComparison";
 import { ManualCashFlowDialog, type ManualCashFlowTarget } from "@/components/ManualCashFlowDialog";
 import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
+import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -91,6 +92,8 @@ export interface ChevronRow {
   performanceEndpoint?: string;
   /** Manual-ledger record that can receive an atomic batch of dated cash flows. */
   manualCashFlowTarget?: ManualCashFlowTarget;
+  /** Existing asset-specific entry/import controls; no new accounting path. */
+  historyTools?: React.ReactNode;
   /** Display-only position in the currently filtered and sorted table. */
   serialNumber?: number;
 }
@@ -200,12 +203,21 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </div>
           )}
         </DialogHeader>
-        {historyAction && (
+        {(
           <div className="rounded-md border bg-muted/30 p-3">
-            <Button onClick={() => { onClose(); historyAction.onClick(); }} data-testid="button-detail-reconstruct-history">
-              {historyAction.label}
-            </Button>
-            <p className="mt-2 text-xs text-muted-foreground">Review and update this investment’s dated transaction history.</p>
+            <InvestmentHistoryAccess name={row.name} onOpen={historyAction ? () => { onClose(); historyAction.onClick(); } : undefined}>
+              {row.manualCashFlowTarget ? (
+                <ManualCashFlowDialog target={row.manualCashFlowTarget}
+                  trigger={<Button variant="outline">Open cash-flow history / record entries</Button>} />
+              ) : <>
+                {row.historyTools}
+                {(row.detailActions || []).filter(a => /statement|portfolio|fund page|cash flow/i.test(a.label)).map(a => (
+                  <Button key={a.label} variant="outline" onClick={() => { onClose(); a.onClick(); }}>{a.label}</Button>
+                ))}
+                <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />
+              </>}
+            </InvestmentHistoryAccess>
+            <p className="mt-2 text-xs text-muted-foreground">Review this investment’s history. No data changes until you explicitly save or confirm.</p>
           </div>
         )}
         {(row.provenance || row.editDisabledReason) && (

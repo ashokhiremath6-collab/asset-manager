@@ -40,6 +40,7 @@ import {
 } from "@shared/insurance-policy";
 import { AssetPerformanceComparisonCard } from "@/components/AssetPerformanceComparison";
 import { ManualCashFlowDialog, type ManualCashFlowTarget } from "@/components/ManualCashFlowDialog";
+import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
 import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 
@@ -510,7 +511,7 @@ function PolicyTableRow(props: PolicyDisplayProps) {
       <td className="whitespace-nowrap px-4 py-4 text-right font-semibold" data-private>{fmtINR(policyCover(policy))}</td>
       {showInvestmentValue && <td className="whitespace-nowrap px-4 py-4 text-right font-semibold text-blue-700 dark:text-blue-300" data-private>{fmtINR(insuranceInvestmentValue(policy))}</td>}
       {showInvestmentValue && <td className="px-4 py-4"><InsurancePerformanceDialog policy={policy} readOnly={readOnly} /></td>}
-      <td className="px-4 py-4"><PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged, readOnly }} /></td>
+      <td className="px-4 py-4"><PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged, readOnly }} /><PolicyHistoryAccess {...props} /></td>
       <td className="px-4 py-4">
         {!readOnly && <div className="flex justify-end gap-1">
           {onRenew && <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onRenew} aria-label={`Renew ${policy.policyName}`} data-testid={`button-renew-${policy.id}`}><RefreshCw className="h-4 w-4" /></Button>}
@@ -565,8 +566,23 @@ function PolicyCard(props: PolicyDisplayProps) {
       </div>
       {showInvestmentValue && <InsurancePerformanceDialog policy={policy} readOnly={readOnly} />}
       <PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged, readOnly }} />
+      <PolicyHistoryAccess {...props} />
     </div>
   );
+}
+
+function PolicyHistoryAccess({ policy, readOnly, onEdit, onRenew, onRemoveDocument, onDocumentChanged }: {
+  policy: RegisterPolicy; readOnly?: boolean; onEdit: () => void; onRenew?: () => void;
+  onRemoveDocument: () => void; onDocumentChanged: () => void;
+}) {
+  return <InvestmentHistoryAccess name={policy.policyName}>
+    {resolvedInsurancePurpose(policy) === "INVESTMENT" ? (
+      readOnly ? <p className="text-sm">This policy is read-only. Ask a workspace editor to review its cash-flow history.</p> :
+      <ManualCashFlowDialog target={{ assetClass: "INSURANCE_INVESTMENT", id: policy.id, name: policy.policyName, currency: (policy as any).currency || "INR" }} />
+    ) : <p className="text-sm text-muted-foreground">Protection-policy history is recorded through policy documents and renewals. Protection cover remains excluded from investment value and XIRR.</p>}
+    <PolicyDocument {...{ policy, readOnly, onRemoveDocument, onDocumentChanged }} />
+    {!readOnly && <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={onEdit}>Review policy record</Button>{onRenew && <Button variant="outline" onClick={onRenew}>Record renewal</Button>}</div>}
+  </InvestmentHistoryAccess>;
 }
 
 function InsurancePerformanceDialog({ policy, readOnly = false }: { policy: RegisterPolicy; readOnly?: boolean }) {
@@ -598,6 +614,7 @@ function InsurancePerformanceDialog({ policy, readOnly = false }: { policy: Regi
         <DialogHeader>
           <DialogTitle>{policy.policyName} — Performance</DialogTitle>
         </DialogHeader>
+        {!readOnly && <ManualCashFlowDialog target={target} trigger={<Button data-testid="button-detail-reconstruct-history">Reconstruct history</Button>} />}
         <AssetPerformanceComparisonCard
           isLoading={isLoading}
           performance={performance || {

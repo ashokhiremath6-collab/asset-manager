@@ -323,6 +323,8 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                 id: h.id,
                 name: h.name,
                 manualCashFlowTarget: isIifl ? { assetClass: "IIFL", id: h.id, name: h.name, currency: "INR" } : undefined,
+                historyTools: config.bucket === "STF" ? <EquityLineTradeDialog apiBase={config.apiBase} queryKey={config.queryKey} holdings={allLineHoldings} /> : undefined,
+                detailActions: config.bucket === "PROMOTER" ? [{ label: "Review / import statement", onClick: () => setShowImport(true) }] : undefined,
                 subLabel: config.sectionLabel ? (h.entityName || null) : null,
                 groupId: config.sectionLabel || h.entityName || "Unassigned",
                 groupLabel: config.sectionLabel || h.entityName || "Unassigned",
