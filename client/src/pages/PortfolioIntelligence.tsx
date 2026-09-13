@@ -86,7 +86,7 @@ export function IntelligenceWorkspace({ entityIds, includeUnassigned, label }: {
         <h2 className="text-lg font-semibold">{result.answer}</h2>
         {result.requestedStartDate && (result.requestedStartDate !== result.startDate || result.requestedEndDate !== result.endDate) &&
           <p className="text-sm text-muted-foreground">Requested: {result.requestedStartDate} to {result.requestedEndDate}. Showing the period supported by available statements, not the full requested period.</p>}
-        <p className="text-sm">Measured window: <strong>{result.startDate}</strong> to <strong>{result.endDate}</strong></p>
+        <p className="text-sm">{result.responseKind === "coverage" ? "Requested window" : "Measured window"}: <strong>{result.startDate}</strong> to <strong>{result.endDate}</strong></p>
         <Link href="/period-performance" className="inline-flex items-center gap-1 text-sm text-primary underline">Open Period Performance<ArrowUpRight className="size-3.5" /></Link>
       </CardContent></Card>
       <div className="grid gap-4 md:grid-cols-2">{result.rows.map((row, i) => <Card key={`${row.name}-${row.currency}-${i}`}><CardContent className="space-y-3 pt-5">

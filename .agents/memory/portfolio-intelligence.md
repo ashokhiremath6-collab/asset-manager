@@ -14,3 +14,9 @@ For named PMS questions, automatically offer the supported statement window rath
 **Why:** The user explicitly wants answers through the latest statement date without another prompt. Exact-date rejection prevented usable saved statements from answering the question.
 
 **How to apply:** Preserve all scoped owners and use common valuation boundaries; never discard an owner to obtain a number, mix ranking windows, extrapolate a value, or include flows after the measured closing date. Distinguish absent structured history from information that may still exist inside original PDFs.
+
+Treat questions about whether earlier statements would help as coverage questions, not calculation requests. Permit conservative spelling correction only against scoped investment names, disclose the match, and ask when several names are plausible. Never fuzzy-correct account numbers.
+
+**Why:** The user found that a misspelled name failed to resolve and a hypothetical upload question simply repeated a previous XIRR rather than answering the question.
+
+**How to apply:** Keep question-purpose classification separate from financial calculations; use the same name resolution for supported-window selection and final answers.

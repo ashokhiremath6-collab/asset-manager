@@ -1,5 +1,30 @@
 import { test, expect } from "@playwright/test";
 
+test("a statement-help question replaces the previous return with an explanation", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/portfolio-intelligence?**", route => route.fulfill({ json: ++calls === 1 ? {
+    question: "Wallfort XIRR", answer: "Calculated from your records.", startDate: "2026-05-31", endDate: "2026-09-02",
+    notes: [], rows: [{ name: "Wallfort", currency: "INR", xirr: 127.87, opening: 100, closing: 125,
+      invested: 0, withdrawn: 0, status: "ok", reasons: [], href: "/pms/example" }],
+  } : {
+    question: route.request().postDataJSON().question, responseKind: "coverage",
+    answer: "Yes—earlier statements can help calculate the requested XIRR, provided they supply the missing dated values and all intervening cash flows.",
+    startDate: "2026-03-13", endDate: "2026-09-13",
+    notes: ["Matched “Walfort” to “Wallfort PMS” in your selected scope.", "Closing value is available through 2026-09-02."], rows: [],
+  } }));
+  await page.goto("/portfolio-intelligence-test.html");
+  await page.getByTestId("intelligence-question").fill("Wallfort XIRR");
+  await page.getByTestId("intelligence-submit").click();
+  await expect(page.getByTestId("intelligence-answer")).toContainText("127.87%");
+  await page.getByTestId("intelligence-question").fill("If I uploaded earlier statements of Walfort could you tell me XIRR for six months?");
+  await page.getByTestId("intelligence-submit").click();
+  await expect(page.getByTestId("intelligence-answer")).toContainText("Yes—earlier statements can help");
+  await expect(page.getByTestId("intelligence-answer")).toContainText("Requested window");
+  await expect(page.getByTestId("intelligence-answer")).toContainText("Matched “Walfort”");
+  await expect(page.getByTestId("intelligence-answer")).not.toContainText("127.87%");
+  await page.screenshot({ path: "/tmp/intelligence-coverage.png", fullPage: true });
+});
+
 test("shows the supported statement window separately from the requested six months", async ({ page }) => {
   await page.route("**/api/portfolio-intelligence?**", route => route.fulfill({ json: {
     question: "Wallfort PMS last 6 months", answer: "Here is the period XIRR calculated from your records.",

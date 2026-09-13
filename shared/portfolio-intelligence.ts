@@ -1,6 +1,7 @@
 export interface IntelligenceResult {
   question: string;
   answer: string;
+  responseKind?: "coverage" | "calculation";
   startDate: string;
   endDate: string;
   requestedStartDate?: string;

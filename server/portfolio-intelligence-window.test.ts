@@ -90,3 +90,38 @@ test("single statement without inception evidence cannot manufacture a return", 
   const { initial, result } = await resolve(input);
   assert.equal(result, initial);
 });
+
+test("typos resolve consistently for fallback dates and the final calculation", async () => {
+  const query = { ...intent, target: "Walfort" };
+  const { result } = await resolve(options(), query);
+  assert.equal(result.endDate, "2026-09-02");
+  const answer = answerPortfolioQuestion("Walfort six months", query, result);
+  assert.equal(answer.rows[0].name, "Wallfort PMS");
+  assert.notEqual(answer.rows[0].xirr, null);
+  assert.match(answer.notes.join(" "), /Matched “Walfort” to “Wallfort PMS”/);
+});
+
+test("earlier-statement questions answer coverage without repeating the previous XIRR", async () => {
+  const query = validateIntelligenceIntent({ action: "coverage", target: "Walfort", assetClass: "PMS", months: 6 }, "2026-09-13");
+  const { initial, result } = await resolve(options(), query);
+  assert.equal(result, initial, "coverage must not substitute a shorter calculation");
+  const answer = answerPortfolioQuestion("If I uploaded earlier statements of Walfort could you tell me six month XIRR?", query, result);
+  assert.equal(answer.responseKind, "coverage");
+  assert.match(answer.answer, /^Yes—earlier statements can help/);
+  assert.equal(answer.rows.length, 0);
+  assert.match(answer.notes.join(" "), /2026-03-13/);
+  assert.match(answer.notes.join(" "), /2026-09-02/);
+  assert.match(answer.notes.join(" "), /extracted and saved/);
+  assert.match(answer.notes.join(" "), /Matched “Walfort”/);
+});
+
+test("ambiguous fuzzy names ask for clarification rather than calculating", async () => {
+  const input = options();
+  input.portfolios.push({ id: "another", name: "Walford PMS", entityId: "a", type: "PMS" });
+  const query = { ...intent, target: "Walfort" };
+  const { initial, result } = await resolve(input, query);
+  assert.equal(initial, result);
+  const answer = answerPortfolioQuestion("Walfort XIRR", query, result);
+  assert.match(answer.answer, /Please specify/);
+  assert.equal(answer.rows.length, 0);
+});
