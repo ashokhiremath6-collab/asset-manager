@@ -29,6 +29,8 @@ import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/as
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
 import { selectPmsDisplayReturn, summarizePmsReturns } from "@shared/pms-xirr";
 import { PmsStatementVault } from "@/components/PmsStatementVault";
+import { PmsXirrReview } from "@/components/PmsXirrReview";
+import type { PmsXirrEvidence } from "@shared/pms-xirr-review";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface PmsItem {
@@ -45,6 +47,7 @@ interface PmsItem {
   asOfDate: string | null;
   irr: number | null;
   calculatedXirrPct?: number | null;
+  xirrReview?: PmsXirrEvidence[];
   calculationStatus?: string;
   calculationCurrency?: string;
   calculationAsOfDate?: string | null;
@@ -467,6 +470,8 @@ export default function PMS() {
           </Card>
         </div>
       )}
+
+      {!isLoading && globalBase.length > 0 && <PmsXirrReview rows={globalBase} />}
 
       {/* Filter bar */}
       {(pmsList?.length ?? 0) > 0 && (

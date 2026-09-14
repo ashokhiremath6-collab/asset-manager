@@ -12,3 +12,9 @@ Importing a PMS/AIF statement (confirm-wealth-register, and each new statement u
 **Why:** re-imports scatter one mandate's history across portfolio rows, while same-named mandates in different currencies must remain separate. This grouping is the only way period returns build without cross-currency contamination.
 
 **How to apply:** buildPmsBucket in server/scorecard.ts already does this. If you touch dashboard/scorecard PMS valuation, keep this grouping + tie-break consistent so both surfaces agree.
+
+Historical XIRR reviews must retain evidence from statements issued after the chosen closing date.
+
+**Why:** A later statement can disclose an earlier contribution missing from the ledger. Discarding that statement wholesale would falsely make the historical ledger appear complete.
+
+**How to apply:** Select an exact supported terminal valuation, but scan all saved statement evidence for missing movements dated on or before that terminal. Exclude later money movements, not later documents.

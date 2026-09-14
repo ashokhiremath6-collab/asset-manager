@@ -1,5 +1,23 @@
 import { assetDateToIso } from "@shared/asset-date";
 import { activeCashFlows, calculatePmsXirrComparison, selectReportedPmsXirrPct, type PmsCashFlowForXirr } from "./pms-cash-flow-xirr";
+import type { PmsXirrEvidence } from "@shared/pms-xirr-review";
+
+/** Reuse the same deterministic calculator at each saved statement boundary. */
+export function buildPmsXirrReview(input: Parameters<typeof calculatePmsStatementPerformance>[0]): PmsXirrEvidence[] {
+  const dates = Array.from(new Set(input.entries
+    .filter(e => ["PMS Statement", "Wealth Register Report"].includes(e.latest.sourceName))
+    .map(e => assetDateToIso(e.latest.asOfDate)).filter((date): date is string => !!date))).sort().reverse();
+  return dates.map(date => {
+    const result = calculatePmsStatementPerformance({ ...input, closingDate: date });
+    return { date, calculationStatus: result.calculationStatus,
+      calculationCurrency: result.calculationCurrency, calculationAsOfDate: result.asOfDate,
+      unavailableReason: result.unavailableReason, xirrCashFlows: result.xirrCashFlows || [],
+      currentValue: result.currentValue, includedFlowCount: result.includedFlowCount,
+      afterValuationFlowCount: result.afterValuationFlowCount,
+      missingExtractedFlows: result.missingExtractedFlows, unreadableFlowRows: result.unreadableFlowRows,
+      invalidFlowCount: result.invalidFlowCount, missingOpeningInvestment: result.missingOpeningInvestment };
+  });
+}
 
 const key = (flow: { date: string; type: string; amount: number }) => `${flow.date}:${flow.type}:${Number(flow.amount).toFixed(2)}`;
 /** Read-time join: historical dated money movements + newest independent valuation.
@@ -10,11 +28,13 @@ export function calculatePmsStatementPerformance(input: {
   flows: PmsCashFlowForXirr[];
   purchaseDate?: string | null;
   currency: string;
+  closingDate?: string;
 }) {
   const ordered = [...input.entries].sort((a, b) =>
     (assetDateToIso(b.latest.asOfDate) || "").localeCompare(assetDateToIso(a.latest.asOfDate) || "")
     || new Date(b.latest.createdAt || 0).getTime() - new Date(a.latest.createdAt || 0).getTime());
-  const terminal = ordered.find(entry => ["PMS Statement", "Wealth Register Report"].includes(entry.latest.sourceName));
+  const terminal = ordered.find(entry => ["PMS Statement", "Wealth Register Report"].includes(entry.latest.sourceName)
+    && (!input.closingDate || assetDateToIso(entry.latest.asOfDate) === input.closingDate));
   const terminalDate = assetDateToIso(terminal?.latest.asOfDate);
   const value = terminal?.latest.totalValue;
   const active = activeCashFlows(input.flows);
@@ -39,7 +59,9 @@ export function calculatePmsStatementPerformance(input: {
   let explicitOpening: string | null = null;
   for (const entry of ordered) {
     const date = assetDateToIso(entry.latest.asOfDate);
-    if (!date || !terminalDate || date > terminalDate) continue;
+    // A later statement may document an earlier missing contribution. Keep that
+    // evidence, but include only money movements through the chosen terminal.
+    if (!date || !terminalDate) continue;
     const evidence = entry.holdings.map(row => row.rawRowJson?.capitalEvidence?.cashFlowEvidence)
       .find(proof => proof && (proof.flows?.length || proof.droppedRows));
     if (!evidence || reviewedDates.has(date)) continue;

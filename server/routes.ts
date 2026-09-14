@@ -2,7 +2,7 @@ import { activeCashFlows } from "./pms-cash-flow-xirr";
 import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, validatePmsFlowSelection, PmsStatementValidationError } from "./pms-statement-semantics";
 import { reviewPmsContinuity } from "./pms-continuity-review";
 import { PmsContinuityReviewRequired } from "./pms-continuity";
-import { calculatePmsStatementPerformance } from "./pms-statement-performance";
+import { calculatePmsStatementPerformance, buildPmsXirrReview } from "./pms-statement-performance";
 import { buildPmsFundGroupKey } from "./pms-cash-flow-xirr";
 import { preservePmsInitialCapital } from "./pms-initial-capital";
 import { investorApiBoundary } from "./investor-access-policy";
@@ -4414,6 +4414,11 @@ export async function registerRoutes(
           flows: pmsLedger.filter(row => groupIds.has(row.portfolioId) && (!row.entityId || row.entityId === pms.entityId)),
           purchaseDate, currency: pms.currency || "INR",
         });
+        const xirrReview = buildPmsXirrReview({
+          entries: selectionEntriesByKey.get(pmsKey(pms)) || [],
+          flows: pmsLedger.filter(row => groupIds.has(row.portfolioId) && (!row.entityId || row.entityId === pms.entityId)),
+          purchaseDate, currency: pms.currency || "INR",
+        });
         return {
           id: pms.id,
           name: pms.name,
@@ -4436,6 +4441,7 @@ export async function registerRoutes(
           calculationCurrency: performance.calculationCurrency,
           calculationAsOfDate: performance.asOfDate,
           xirrCashFlows: performance.xirrCashFlows,
+          xirrReview,
           latestReported: performance.latestReported,
           investedValue,
           gainValue: investedValue != null ? latestValue - investedValue : null,
