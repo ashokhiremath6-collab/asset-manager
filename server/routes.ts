@@ -10287,7 +10287,7 @@ export async function registerRoutes(
   app.post("/api/portfolio-intelligence", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const key = `${tenantId}:${getUserId(req)}`;
-    const { chatRequestSchema, runPortfolioConversation, PortfolioConversationStore, intelligenceFailureCode } = await import("./portfolio-intelligence-chat");
+    const { chatRequestSchema, runPortfolioConversation, PortfolioConversationStore, intelligenceFailureCode, intelligenceFailureLocation } = await import("./portfolio-intelligence-chat");
     const parsed = chatRequestSchema.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ message: "Enter a question between 3 and 4,000 characters with a valid conversation ID." }); return; }
     const now = Date.now();
@@ -10325,6 +10325,7 @@ export async function registerRoutes(
     } catch (error: any) {
       console.error("[portfolio-intelligence] Request failed:", {
         stage: failureStage, code: intelligenceFailureCode(error), elapsedMs: Date.now() - now,
+        location: intelligenceFailureLocation(error),
       });
       res.status(error?.status === 409 ? 409 : error?.status === 400 ? 400 : 503).json({
         message: error?.status === 409 ? "This conversation expired or its scope changed. Start a new conversation to continue."

@@ -1,8 +1,9 @@
 import { test } from "node:test";
+import { APIConnectionError, APIConnectionTimeoutError } from "openai";
 import { calculateScopedFundPerformance } from "./intelligence-mf-performance";
 import assert from "node:assert/strict";
 import type { ChatCompletionMessage, ChatCompletionMessageParam } from "openai/resources/chat/completions";
-import { PortfolioConversationStore, runPortfolioConversation, chatRequestSchema, intelligenceFailureCode } from "./portfolio-intelligence-chat";
+import { PortfolioConversationStore, runPortfolioConversation, chatRequestSchema, intelligenceFailureCode, intelligenceFailureLocation } from "./portfolio-intelligence-chat";
 import type { IntelligenceResult } from "../shared/portfolio-intelligence";
 
 const answer = (text: string): ChatCompletionMessage => ({ role: "assistant", content: text, refusal: null });
@@ -284,4 +285,82 @@ test("safe failure codes identify internal limits without logging sensitive upst
   assert.equal(intelligenceFailureCode(new Error("Conversation limit reached")), "history_size");
   assert.equal(intelligenceFailureCode(new Error("private upstream response secret")), "unclassified_failure");
   assert.equal(intelligenceFailureCode({ name: "APIConnectionTimeoutError" }), "upstream_timeout");
+});
+
+test("a late lookup failure preserves prior evidence and discloses the missing result", async () => {
+  const { options, store } = setup();
+  let round = 0;
+  const result = await runPortfolioConversation({ ...options,
+    calculate: async () => { throw Object.assign(new Error("private SQL details"), { cause: { code: "57014" } }); },
+  }, { store, complete: async (messages, tools) => {
+    if (++round === 1) return tool("search_records", { name: "", offset: 0, includeHoldings: true });
+    if (round === 2) return tool("calculate_performance", query);
+    assert.equal(tools.length, 0);
+    assert.match(JSON.stringify(messages), /lookup failed/);
+    assert.doesNotMatch(JSON.stringify(messages), /private SQL details/);
+    return answer("Review the recorded mandate. Its calculated return could not be retrieved. [S1]");
+  } });
+  assert.match(result.answer, /Coverage limitation: A calculate performance lookup failed/);
+  assert.equal(result.calculations?.length, 0);
+  assert.equal(result.sources?.length, 1);
+});
+
+test("transient model service failure gets one final-answer retry using already gathered evidence", async () => {
+  const { options, store } = setup();
+  let round = 0;
+  const result = await runPortfolioConversation(options, { store, complete: async (messages, tools) => {
+    if (++round === 1) return tool("search_records", { name: "", offset: 0, includeHoldings: true });
+    if (round === 2) throw Object.assign(new Error("private provider response"), { status: 502 });
+    assert.equal(tools.length, 0);
+    assert.match(JSON.stringify(messages), /Wallfort/);
+    assert.doesNotMatch(JSON.stringify(messages), /private provider response/);
+    return answer("Here is the assessment supported by the saved evidence. [S1]");
+  } });
+  assert.match(result.answer, /AI service interrupted further analysis/);
+  assert.equal(round, 3);
+});
+
+test("repeated model service failures stop after one retry and do not commit a phantom answer", async () => {
+  const { options, store } = setup();
+  let attempts = 0;
+  await assert.rejects(runPortfolioConversation(options, { store, complete: async () => {
+    attempts++;
+    throw Object.assign(new Error("service unavailable"), { status: 503 });
+  } }), /service unavailable/);
+  assert.equal(attempts, 2);
+  assert.equal(store.snapshot().length, 0);
+});
+
+test("model-generated invalid dates remain correctable tool errors, not whole-request failures", async () => {
+  const { options, store } = setup();
+  let round = 0;
+  await runPortfolioConversation(options, { store, complete: async messages => {
+    if (++round === 1) return tool("calculate_performance", { ...query, endDate: "latest" });
+    assert.match(JSON.stringify(messages.at(-1)), /Invalid tool arguments/);
+    return answer("I will use the available dated records, without a guessed calculation.");
+  } });
+});
+
+test("diagnostic locations exclude private error messages and filesystem directory names", () => {
+  const error = { status: 502, stack: "Error: secret response\n    at fn (/private/customer/server/index.cjs:12:34)\n    at nested (/private/data/module.js:56:78)" };
+  assert.equal(intelligenceFailureCode(error), "upstream_service_error");
+  assert.deepEqual(intelligenceFailureLocation(error), ["index.cjs:12:34", "module.js:56:78"]);
+  assert.equal(intelligenceFailureCode({ cause: { code: "42703" } }), "database_schema_error");
+});
+
+test("real SDK timeout errors inherit the generic Error name and still receive bounded recovery", async () => {
+  const timeout = new APIConnectionTimeoutError();
+  assert.equal(timeout.name, "Error");
+  assert.equal(intelligenceFailureCode(timeout), "upstream_timeout");
+  assert.equal(intelligenceFailureCode(new APIConnectionError({ message: "private upstream detail" })), "upstream_connection");
+  const { options, store } = setup();
+  let calls = 0;
+  const result = await runPortfolioConversation(options, { store, complete: async (_messages, tools) => {
+    if (++calls === 1) return tool("search_records", { name: "", offset: 0, includeHoldings: true });
+    if (calls === 2) throw timeout;
+    assert.equal(tools.length, 0);
+    return answer("Assessment from the retrieved records. [S1]");
+  } });
+  assert.equal(calls, 3);
+  assert.match(result.answer, /Coverage limitation/);
 });

@@ -55,4 +55,10 @@ Lookup budgets must reserve a tools-disabled final-answer phase; transcript rete
 
 **Why:** Broad reviews can consume every lookup or accumulate large evidence payloads. A bounded analysis should return an honestly scoped assessment, not lose all useful evidence at the final limit.
 
-**How to apply:** Stop new lookups before the deadline, preserve room for synthesis, explicitly identify unreviewed scope, and omit oversized historical tool payloads with a refresh-required marker. Actual database/provider failures remain failures. Log safe stage and failure categories, never raw upstream messages or financial records.
+**How to apply:** Stop new lookups before the deadline, preserve room for synthesis, explicitly identify unreviewed scope, and omit oversized historical tool payloads with a refresh-required marker. Failed lookups remain explicitly failed: if other sources succeeded, synthesize only those and append a coverage warning; with no evidence, fail rather than invent an assessment. Retry transient model failures at most once. Log safe stage, failure categories and code-location frames, never raw upstream messages or financial records.
+
+Use SDK error classes, not just error.name, to recognize OpenAI transport failures.
+
+**Why:** The installed SDK's connection and timeout subclasses retain the inherited name "Error", so name-based detection incorrectly classified them as unknown and bypassed recovery.
+
+**How to apply:** Test with real SDK exception instances. Classify the timeout subclass before its connection-error parent; preserve bounded retries and the no-private-error-text logging boundary.

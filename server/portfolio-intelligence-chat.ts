@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { APIConnectionError, APIConnectionTimeoutError } from "openai";
 import type { ChatCompletionMessage, ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions";
 import type { IntelligenceResult } from "../shared/portfolio-intelligence";
 import type { IntelligenceRecordTools } from "./portfolio-intelligence-records";
@@ -108,7 +109,7 @@ const conversations = new PortfolioConversationStore();
 
 /** Log categories only, never upstream messages which may contain private data. */
 export function intelligenceFailureCode(error: unknown): string {
-  const e = error as { message?: string; name?: string; code?: string; status?: number };
+  const e = error as { message?: string; name?: string; code?: string; status?: number; cause?: unknown };
   const known: Record<string, string> = {
     "Conversation deadline exceeded": "analysis_deadline",
     "Too many tool calls": "lookup_limit",
@@ -120,10 +121,31 @@ export function intelligenceFailureCode(error: unknown): string {
     "Conversation expired": "conversation_expired",
   };
   if (typeof e?.message === "string" && Object.hasOwn(known, e.message)) return known[e.message];
-  if (e?.name === "APIConnectionTimeoutError" || e?.code === "ETIMEDOUT") return "upstream_timeout";
+  if (error instanceof APIConnectionTimeoutError || e?.name === "APIConnectionTimeoutError" || e?.code === "ETIMEDOUT") return "upstream_timeout";
   if (e?.status === 429) return "upstream_rate_limit";
-  if (e?.name === "APIConnectionError") return "upstream_connection";
+  if (typeof e?.status === "number" && e.status >= 500) return "upstream_service_error";
+  if (e?.status === 401 || e?.status === 403) return "upstream_access_error";
+  if (e?.status === 400) return "upstream_request_error";
+  if (error instanceof APIConnectionError || e?.name === "APIConnectionError") return "upstream_connection";
+  if (e?.code === "57014") return "database_query_timeout";
+  if (e?.code === "42703" || e?.code === "42P01") return "database_schema_error";
+  if (e?.code === "42501") return "database_access_error";
+  if (e?.cause && e.cause !== error) {
+    const cause = e.cause as { code?: string };
+    if (cause?.code === "57014") return "database_query_timeout";
+    if (cause?.code === "42703" || cause?.code === "42P01") return "database_schema_error";
+    if (cause?.code === "42501") return "database_access_error";
+  }
   return "unclassified_failure";
+}
+
+/** Only code-location frames, never the error message or provider response. */
+export function intelligenceFailureLocation(error: unknown) {
+  const stack = (error as { stack?: string })?.stack;
+  return typeof stack === "string" ? stack.split("\n").slice(1).flatMap(line => {
+    const frame = line.match(/(?:\/)([a-zA-Z0-9_.-]+\.(?:ts|js|cjs)):(\d+):(\d+)\)?$/);
+    return frame ? [`${frame[1]}:${frame[2]}:${frame[3]}`] : [];
+  }).slice(0, 3) : [];
 }
 
 /** Keep transcripts bounded without failing an already-generated answer.
@@ -200,12 +222,33 @@ export async function runPortfolioConversation(options: {
   const sources: NonNullable<IntelligenceResult["sources"]> = [];
   let calls = 0;
   let finishNow = false;
+  let modelRetryUsed = false;
+  const partialFailures: string[] = [];
   for (let round = 0; round < 12; round++) {
     if (now() >= deadline) throw new Error("Conversation deadline exceeded");
     const finalizing = finishNow || calls >= 10 || deadline - now() <= 35000;
-    const message = await complete(finalizing ? [...messages, {
+    let message: ChatCompletionMessage;
+    try {
+      message = await complete(finalizing ? [...messages, {
       role: "system", content: "The lookup budget is now closed. Give the best useful answer supported by the evidence already retrieved. No further tools are available. Clearly identify any unreviewed holdings, periods or unavailable metrics; do not invent missing evidence or imply complete portfolio coverage. Lead with justified conclusions, not requests to retry.",
-    }] : messages, finalizing ? [] : portfolioConversationTools);
+      }] : messages, finalizing ? [] : portfolioConversationTools);
+    } catch (error) {
+      const code = intelligenceFailureCode(error);
+      console.error("[portfolio-intelligence] Model request failed:", { code, calls, finalizing,
+        location: intelligenceFailureLocation(error) });
+      // Retry only transient model transport/service failures, once. If evidence
+      // exists, skip further research and synthesize it; never replay data writes.
+      if (!modelRetryUsed && deadline - now() > 10000 &&
+          ["upstream_timeout", "upstream_connection", "upstream_service_error", "upstream_rate_limit"].includes(code)) {
+        modelRetryUsed = true;
+        if (sources.length) {
+          finishNow = true;
+          partialFailures.push("The AI service interrupted further analysis; this answer uses only the evidence already retrieved.");
+        }
+        continue;
+      }
+      throw error;
+    }
     if (!message) throw new Error("Empty model response");
     if (message.tool_calls?.length) {
       if (finalizing) throw new Error("Model requested tools during final answer");
@@ -265,11 +308,25 @@ export async function runPortfolioConversation(options: {
             result = { error: "Unknown tool. Only read-only records and performance tools are available." };
           }
         } catch (error) {
-          if (error instanceof z.ZodError || error instanceof SyntaxError) {
+          if (error instanceof z.ZodError || error instanceof SyntaxError ||
+              (error instanceof Error && [
+                "Please choose an end date no later than today.",
+                "Please provide a valid date range with the start before the end.",
+                "Please limit a question to ten years.",
+              ].includes(error.message))) {
             result = { error: "Invalid tool arguments. Use the declared schema and a valid period; do not guess a result." };
           } else {
-            // A failed financial/database operation must not be silently turned into success.
-            throw error;
+            const code = intelligenceFailureCode(error);
+            console.error("[portfolio-intelligence] Evidence lookup failed:", {
+              tool: portfolioConversationTools.some(t => t.type === "function" && t.function.name === call.function.name)
+                ? call.function.name : "unknown", code, location: intelligenceFailureLocation(error),
+            });
+            // With no successful evidence, do not manufacture a portfolio answer.
+            if (!sources.length) throw error;
+            result = { status: "failed", error: "This evidence lookup failed. No result or financial figure is available from it.",
+              failureCode: code, instruction: "Do not retry this lookup or infer a value. Answer only from other successful sources and explicitly disclose this gap." };
+            partialFailures.push(`A ${call.function.name.replaceAll("_", " ")} lookup failed; its result is excluded from this assessment.`);
+            finishNow = true;
           }
         }
         const serialized = JSON.stringify({ sourceId, data: result, remainingToolCalls: 10 - calls,
@@ -283,6 +340,7 @@ export async function runPortfolioConversation(options: {
     if (message.refusal) throw new Error("No usable answer");
     if (!answer && !finalizing) { finishNow = true; continue; }
     if (!answer) throw new Error("No usable answer");
+    if (partialFailures.length) answer += `\n\nCoverage limitation: ${Array.from(new Set(partialFailures)).join(" ")}`;
     const availableSources = [...session.sources, ...sources];
     const knownIds = new Set(availableSources.map(s => s.id));
     answer = answer.replace(/\[(S\d+)\]/g, (citation, sourceId) => knownIds.has(sourceId) ? citation : "[source unavailable]");
