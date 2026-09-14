@@ -216,6 +216,7 @@ import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMa
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
+import { calculateStockHoldingPerformance } from "./stock-holding-performance";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import {
   applyEffectiveLrsHistoryToTerminal,
@@ -7555,7 +7556,7 @@ export async function registerRoutes(
     // Live repricing for listed equities: same Yahoo batch-quote overlay the
     // dashboard uses (24h cache). Only approved database identities price;
     // unresolved rows retain their stored statement values.
-    let liveQuotes: Record<string, { price: number; currency: string | null }> = {};
+    let liveQuotes: Record<string, DailyQuote> = {};
     const holdingSymbol = new Map<string, string>();
     if (portfolio && ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)) {
       for (const h of holdings as any[]) {
@@ -7690,11 +7691,16 @@ export async function registerRoutes(
         legacy: !assignment.ownerKey,
       }));
       const categoryAssignment = categoryAllocations.length === 1 ? categoryAllocations[0] : null;
+      const stockPerformance = portfolio.type === "DIRECT_EQUITY"
+        ? calculateStockHoldingPerformance({
+            ...ledgerOptions, holding: h, quote, snapshotDate: snap.asOfDate, currency: investmentCurrency,
+          }) : null;
       return {
         ...h,
         ...liveValuation,
         purchaseDate,
-        irr: ledgerMetrics?.irr ?? displayMetrics?.irr ?? irr,
+        irr: stockPerformance ? stockPerformance.calculatedXirr : ledgerMetrics?.irr ?? displayMetrics?.irr ?? irr,
+        ...(stockPerformance ? { performance: stockPerformance } : {}),
         marketPrice: liveValuation.marketPrice ?? h.marketPrice,
         currentValue,
         gainValue: displayMetrics ? displayMetrics.gainValue : h.gainValue,
@@ -7923,6 +7929,18 @@ export async function registerRoutes(
         withTenantDbContext(getUserId(req), tenantId, (tx) =>
           storage.getTradeTransactions(tenantId, tx)),
       ]);
+      if (portfolio.type === "DIRECT_EQUITY") {
+        const resolver = await loadSecurityQuoteResolver();
+        const symbol = isLiveQuoteEligibleHolding(holding, portfolio.type)
+          ? resolveDatabaseFirstQuoteSymbol(holding, resolver, portfolio.market) : null;
+        const quote = symbol ? (await getLiveQuotes([symbol]))[symbol] : undefined;
+        return res.json(calculateStockHoldingPerformance({
+          holding: { ...holding, id: sourceHolding.id }, portfolioId: portfolio.id, transactions, quote, snapshotDate: snapshot.asOfDate,
+          currency: resolveInvestmentCurrency(holding, portfolio),
+          allowIdentityMatch: snapshotHoldings.filter(candidate =>
+            holdingCashFlowIdentityKey(candidate) === holdingCashFlowIdentityKey({ ...holding, id: sourceHolding.id })).length === 1,
+        }));
+      }
       const identityKey = holdingCashFlowIdentityKey(holding);
       const allowIdentityMatch = snapshotHoldings
         .filter((candidate: any) => holdingCashFlowIdentityKey(candidate) === identityKey)

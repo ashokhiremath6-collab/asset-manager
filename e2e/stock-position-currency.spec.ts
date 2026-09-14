@@ -93,6 +93,19 @@ test("uses native USD history amounts and the dated close for INR reporting", as
   expect(state.confirmation()).not.toHaveProperty("confirmCurrencyChange");
 });
 
+test("position XIRR stays paired with its displayed quote, not a stale separate calculation", async ({ page }) => {
+  await setup(page, { investmentCurrency: "INR", holdingCurrency: "INR", tradeCurrency: "INR",
+    holdingOverrides: { irr: 0, performance: { calculatedXirr: 45.7, asOfDate: "2026-09-11",
+      calculationBasis: "Calculated from the currently saved investment history and the displayed dated valuation." } } });
+  await expect(page.getByTestId("text-stock-position-xirr")).toHaveText("45.70%");
+  await expect(page.getByTestId("stock-xirr-basis")).toContainText("11-09-26");
+});
+
+test("an unavailable calculated stock return never falls back to an imported percentage", async ({ page }) => {
+  await setup(page, { holdingOverrides: { irr: 18.5 } });
+  await expect(page.getByTestId("text-stock-position-xirr")).toHaveText("—");
+});
+
 test("shows unavailable dated FX without inventing an INR amount", async ({ page }) => {
   await setup(page, { fxAvailable: false });
   await expect(page.getByTestId("stock-draft-equivalent-0")).toContainText("INR unavailable");

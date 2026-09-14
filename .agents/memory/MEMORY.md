@@ -79,3 +79,4 @@
 - [Portfolio Intelligence](portfolio-intelligence.md) — user-approved scoped record reasoning; trusted conversation context, read-only tools and engine-owned financial calculations.
 - [Diagnostic logging](diagnostic-logging.md) — correlate requests without raw bodies or upstream messages; preserve SDK classes and server source maps.
 - [Imported return provenance](imported-return-provenance.md) — snapshot dates are not document dates; imported percentages do not establish verified XIRR or vault files.
+- [Stock XIRR valuation parity](stock-xirr-valuation-parity.md) — bundle returns with displayed dated values; separate stale performance responses must not override them.
