@@ -29,6 +29,32 @@ function setup() {
   return { store, options };
 }
 
+test("PMS mean teaching separates metrics and does not impose a trailing-year calculation", async () => {
+  const { store, options } = setup();
+  let rounds = 0;
+  await runPortfolioConversation({
+    ...options, question: "Tell me what the mean XIRR of our PMS portfolio is",
+    calculate: async () => { throw new Error("An unspecified mean must not become a period calculation"); },
+  }, { store, complete: async (messages, tools) => {
+    const prompt = String(messages[0].content);
+    assert.match(prompt, /do not assume trailing 12 months/);
+    assert.match(prompt, /descriptive average, NOT the return earned by the combined money/);
+    assert.match(prompt, /financial engine to pool actual dated external contributions/);
+    assert.match(prompt, /Since-inception XIRR does NOT inherently require/);
+    assert.match(prompt, /Girik time-weighted performance must not be relabelled/);
+    assert.match(prompt, /Financial engines own all numerical return calculations, including a simple mean/);
+    assert.match(prompt, /do NOT misdiagnose that as missing investor history/);
+    assert.match(prompt, /previously assumed period in an assistant answer is NOT user confirmation/);
+    const period = tools.find(t => t.type === "function" && t.function.name === "calculate_performance");
+    assert.ok(period && period.type === "function");
+    assert.match(period.function.description!, /not a since-inception or mean-XIRR tool/);
+    assert.doesNotMatch(period.function.description!, /default 12/);
+    if (++rounds === 1) return tool("search_records", { name: "", offset: 0, includeHoldings: false });
+    return answer("A simple mean and combined PMS XIRR are distinct. The saved record is dated 2026-09-02. [S1]");
+  } });
+  assert.equal(rounds, 2);
+});
+
 test("NAV tool returns supporting evidence without invoking personal XIRR and rejects model scope injection", async () => {
   const { store, options } = setup();
   let calls = 0;

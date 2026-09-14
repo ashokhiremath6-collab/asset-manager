@@ -51,6 +51,12 @@ Broad improvement requests require evidence-backed investment judgment now, not 
 
 **How to apply:** Lead with prioritized, conditional actions tied to retrieved records; use dated statement-reported returns without relabelling them XIRR. Missing flows still block unsupported personal calculations, not qualitative review. Retrieve remaining pages before claiming portfolio coverage. Do not infer actual overlap from similar fund mandates or recommend switching solely on one-year returns. Keep decision-specific gaps secondary.
 
+Unspecified PMS mean-XIRR questions must not become trailing-year combined-XIRR audits.
+
+**Why:** The user explicitly approved distinguishing a descriptive mean of valid individual XIRRs from the return on combined money, and inspecting existing since-inception evidence before requesting uploads.
+
+**How to apply:** Preserve the distinction and let financial engines own arithmetic. Different periods need comparability caveats. An unavailable tool capability is not evidence of missing investor records; prior assistant assumptions do not establish a user-requested period. Statement-reported time-weighted returns remain separate from personal XIRR.
+
 Lookup budgets must reserve a tools-disabled final-answer phase; transcript retention must not reject an already-generated answer.
 
 **Why:** Broad reviews can consume every lookup or accumulate large evidence payloads. A bounded analysis should return an honestly scoped assessment, not lose all useful evidence at the final limit.
