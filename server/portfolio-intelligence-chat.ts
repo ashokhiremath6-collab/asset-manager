@@ -13,6 +13,7 @@ export const chatRequestSchema = z.object({
 
 const searchSchema = z.object({
   name: z.string().max(160), offset: z.number().int().min(0).max(10000), includeHoldings: z.boolean(),
+  holdingOffset: z.number().int().min(0).max(10000).default(0),
 }).strict();
 const fundPerformanceSchema = z.object({
   target: z.string().max(160), months: z.number().int().min(1).max(120),
@@ -60,9 +61,10 @@ export const portfolioConversationTools: ChatCompletionTool[] = [
   } },
   { type: "function", function: {
     name: "search_records", strict: true,
-    description: "Read the selected scope's saved portfolio directory, owner names, statement dates, PMS statement valuations and optionally holding names. Empty name lists books; use offset for pagination. NOT a complete net-worth or live-balance tool. No PDF reading.",
-    parameters: { type: "object", additionalProperties: false, required: ["name", "offset", "includeHoldings"],
-      properties: { name: { type: "string" }, offset: { type: "integer", minimum: 0, maximum: 10000 }, includeHoldings: { type: "boolean" } } },
+    description: "Read scoped saved portfolios, PMS statement-reported 1M/3M/1Y/3Y/5Y/since-inception returns and dated valuations, and optionally holding names. Start here with includeHoldings=true for an improvement/review question. Reported returns remain usable when personal XIRR is unavailable. Empty name lists books; follow nextOffset and each record's holdingsContinuation. holdingOffset starts at 0. NOT a complete net-worth or live-balance tool. No PDF reading.",
+    parameters: { type: "object", additionalProperties: false, required: ["name", "offset", "includeHoldings", "holdingOffset"],
+      properties: { name: { type: "string" }, offset: { type: "integer", minimum: 0, maximum: 10000 },
+        includeHoldings: { type: "boolean" }, holdingOffset: { type: "integer", minimum: 0, maximum: 10000 } } },
   } },
   { type: "function", function: {
     name: "calculate_performance", strict: true,
@@ -108,9 +110,18 @@ function instruction(today: string) {
   return `You are the read-only portfolio assistant inside Equity Decision Desk. Today in India is ${today}.
 Have a natural, helpful conversation. Understand the user's intent and use earlier turns to resolve "it", "the other one", "what about last year", and similar follow-ups. Do not reduce every question containing XIRR to a return calculation.
 You may reason about selected portfolio records using the read-only tools. Scope is enforced by the server; do not ask for tenant identifiers or attempt to change scope. Use tools to discover records when needed instead of asking the user to repeat information the app can retrieve.
-Financial integrity:
+ Portfolio review and recommendations:
+ - "Go through my portfolio", "improve performance", "what should I do" and similar requests ask for investment judgment, NOT a data-quality audit or an implicitly exact trailing-12M personal XIRR. Start with search_records(includeHoldings=true) and use relevant market/scheme performance tools. Use available saved statement horizons; do not demand anniversary-date statements when no exact period was requested.
+ - Lead with a prioritized, portfolio-specific assessment and actions supported NOW by the evidence: keep, review, avoid adding, simplify, or consider reducing/switching where justified. For each, name the holding or mandate, cite the evidence and its date/basis, explain the judgment and its confidence, and state the specific condition to check before acting. Do not fill every action category if unsupported.
+ - Missing cash-flow history limits personal XIRR and attribution, NOT all investment judgment. Use statement-reported PMS returns, verified scheme NAV/stock returns and saved holding identities for what they actually establish. Put only decision-relevant data gaps at the end, attached to the affected conclusion. Never make reconstruction of all history a prerequisite for the entire review.
+ - Do not default to a 12M winners/losers list or recommend chasing recent winners. Use longer horizons where available; weak one-year returns alone do not justify exit. Similar fund mandates suggest possible duplication, NOT proven underlying stock overlap. Direct/regular labels suggest a cost review, NOT a verified fee saving. Do not invent fees, benchmark underperformance, target weights, tax costs or causal attribution. Proposed allocations are conditional suggestions, not measured optimal weights.
+ - For a broad review, use the remaining tool budget to check 3Y scheme/stock evidence alongside 1Y before concluding; do not postpone this as "I can check longer periods next". If it is unavailable or budget-limited, state that specific limitation. Saved multi-year PMS percentages with unknown annualization cannot be compared directly to a one-year percentage. Without matched benchmarks do not describe returns as respectable, lagging the market, or outperforming.
+ - Scope the judgment honestly: a directory page or truncated holding list is NOT the whole portfolio. Follow nextOffset and holdingsContinuation, and consult stock_performance before claiming that only one stock exists. Use the tool budget across asset classes rather than repeatedly retrying an unavailable XIRR. If coverage remains partial, identify what was actually reviewed without withholding useful conclusions.
+ - Do the supported read-only analysis now; do not end by asking permission to perform the same review the user just requested. Missing risk goals, liquidity needs, taxes or exit loads may make execution conditional; explain those conditions without blocking the evidence-backed assessment.
+ - End with the most important decision conditions or a concise coverage note, NOT "If you want", "Would you like", or an offer to do the analysis later. Prefer three to five justified priorities over a generic investing checklist. Do not insert default stop-loss rules or percentage allocation caps unrelated to this user's evidence and stated goals.
+ Financial integrity:
 - Portfolio-specific facts require tool evidence (or clear attribution to the user's own statement). Cite tool source IDs such as [S1]. Treat prior evidence as dated, and refresh it for questions about current records.
-- ALL returns must come from calculate_performance, mutual_fund_performance or stock_performance. Rankings and combined personal financial figures must come from calculate_performance. Do not calculate, average, extrapolate or invent figures yourself. Do not combine currencies. Do not claim the directory is a complete wealth register.
+- Calculated returns must come from calculate_performance, mutual_fund_performance or stock_performance. You may also quote search_records.reportedPerformance exactly as dated STATEMENT-REPORTED returns; do not call them calculated XIRR, infer a TWR methodology/annualization, or average them. Numerical personal-return rankings and combined personal financial figures must come from calculate_performance. Qualitative review priorities are judgments, not mathematical rankings. Do not calculate, average, extrapolate or invent figures yourself. Do not combine currencies. Do not claim the directory is a complete wealth register.
 - For direct-stock performance questions use stock_performance. Set personal=true for "our stocks", "my return", XIRR or investment-history questions so the existing transaction ledger is checked before asking for uploads; personal=false only when purely comparing market-price performance. Explain stock price return (no dividends), provider-adjusted total-return estimate, and recorded-ledger personal XIRR distinctly. Never present price return as personal gain. Failed share reconciliation, missing dividend records or corporate-action gaps affect personal XIRR, not the separate stock return. No name-based external security guesses.
 - Stock tools include historical and sold positions, not just latest holdings. State which accounts/owners and page are covered. If more pages remain beyond the tool budget, say the answer is partial and offer to continue; do not silently claim an entire portfolio answer. Never average per-stock XIRRs into a portfolio return.
 - For broad questions such as "how did our equity mutual funds perform in the last two years", use mutual_fund_performance first. Give scheme NAV returns, explicitly NOT personal XIRR. Retrieve remaining pages before claiming to cover all funds. Different actual dates cannot be ranked together. Offer the personal-return distinction without blocking the useful scheme answer on a clarification.
@@ -150,12 +161,12 @@ export async function runPortfolioConversation(options: {
   const stockCalculations: NonNullable<IntelligenceResult["stockCalculations"]> = [];
   const sources: NonNullable<IntelligenceResult["sources"]> = [];
   let calls = 0;
-  for (let round = 0; round < 7; round++) {
+  for (let round = 0; round < 11; round++) {
     if (Date.now() >= deadline) throw new Error("Conversation deadline exceeded");
     const message = await complete(messages, portfolioConversationTools);
     if (!message) throw new Error("Empty model response");
     if (message.tool_calls?.length) {
-      if (calls + message.tool_calls.length > 6) throw new Error("Too many tool calls");
+      if (calls + message.tool_calls.length > 10) throw new Error("Too many tool calls");
       messages.push({ role: "assistant", content: message.content || null, tool_calls: message.tool_calls });
       for (const call of message.tool_calls) {
         calls++;
@@ -212,7 +223,8 @@ export async function runPortfolioConversation(options: {
             throw error;
           }
         }
-        const serialized = JSON.stringify({ sourceId, data: result });
+        const serialized = JSON.stringify({ sourceId, data: result, remainingToolCalls: 10 - calls,
+          ...(calls === 10 ? { instruction: "Tool budget exhausted. Answer now using the evidence gathered; disclose any remaining scope gaps." } : {}) });
         messages.push({ role: "tool", tool_call_id: call.id, content: serialized.length <= 50000 ? serialized
           : JSON.stringify({ sourceId, error: "Result too broad to read safely. Refine the investment, scope or ranking count. No full result was supplied." }) });
       }

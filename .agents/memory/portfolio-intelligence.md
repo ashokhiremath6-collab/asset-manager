@@ -44,3 +44,9 @@ Direct-stock questions should consult recorded purchases, sales and dividends as
 **Why:** The user confirmed that stock purchase history should already be in the system. Snapshot-only analysis overlooks useful transaction history, while market-price returns alone do not measure their investment experience.
 
 **How to apply:** Separate split-adjusted price returns, provider-adjusted total-return estimates and recorded-ledger personal XIRR. Reconcile share movements to saved quantities, retain sold positions, and disclose that reconciliation is not independent certification of ledger completeness. Never mix split-adjusted historical prices with unadjusted investor share quantities; leave personal XIRR unavailable when corporate actions cannot be reconciled. Use approved exact identities, not external company-name searches.
+
+Broad improvement requests require evidence-backed investment judgment now, not an automatic trailing-12M XIRR audit.
+
+**Why:** The user rejected a reply that postponed nearly all decisions until history reconstruction despite available holdings, reported returns and market data. Completeness requirements belong to the metric they protect, not to every possible conclusion.
+
+**How to apply:** Lead with prioritized, conditional actions tied to retrieved records; use dated statement-reported returns without relabelling them XIRR. Missing flows still block unsupported personal calculations, not qualitative review. Retrieve remaining pages before claiming portfolio coverage. Do not infer actual overlap from similar fund mandates or recommend switching solely on one-year returns. Keep decision-specific gaps secondary.

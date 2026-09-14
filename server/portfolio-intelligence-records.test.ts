@@ -68,3 +68,42 @@ test("mixed books with no matching holding are not exposed", async () => {
   const result: any = await tools.search({ name: "Mixed book", offset: 0, includeHoldings: false });
   assert.deepEqual(result.records, []);
 });
+
+test("PMS reported horizons are available without cash-flow history, dated and never relabelled XIRR", async () => {
+  const fixture = data();
+  Object.assign(fixture.snapshots[0], { r1m: 0, r1y: -3.5, r3y: 14.5, rSI: 18, r5y: Infinity });
+  Object.assign(fixture.snapshots[1], { r1y: 99.99 });
+  const tools = createIntelligenceRecordTools(fixture, ["a"], false, holdings);
+  const result: any = await tools.search({ name: "", offset: 0, includeHoldings: true });
+  const pms = result.records.find((r: any) => r.name === "Wallfort PMS");
+  assert.deepEqual(pms.reportedPerformance.returnsPct, { "1M": 0, "1Y": -3.5, "3Y": 14.5, sinceInception: 18 });
+  assert.equal(pms.reportedPerformance.asOfDate, "2026-09-02");
+  assert.match(pms.reportedPerformance.basis, /not independently calculated personal XIRR/);
+  assert.equal(pms.transactionHistory.recordedRows, 0);
+  assert.doesNotMatch(JSON.stringify(result), /99.99/);
+});
+
+test("an older statement's reported return is not silently carried to a newer date", async () => {
+  const fixture = data();
+  Object.assign(fixture.snapshots[0], { r1y: 25 });
+  fixture.snapshots.push({ id: "newer", portfolioId: "pa", asOfDate: "2026-09-10", totalValue: 105, createdAt: "2026-09-11" });
+  const tools = createIntelligenceRecordTools(fixture, ["a"], false, holdings);
+  const result: any = await tools.search({ name: "Wallfort", offset: 0, includeHoldings: false });
+  assert.equal(result.records[0].reportedPerformance, null);
+});
+
+test("truncated holdings can be retrieved without leaking another owner's holdings", async () => {
+  const tools = createIntelligenceRecordTools(data(), ["a"], false, async snapshotId => snapshotId !== "sm" ? [] : [
+    ...Array.from({ length: 135 }, (_, i) => ({ companyName: `Allowed stock ${i}`, entityId: "a" })),
+    { companyName: "Secret stock", entityId: "b" },
+  ]);
+  const first: any = await tools.search({ name: "Mixed book", offset: 0, includeHoldings: true });
+  assert.equal(first.records[0].holdings.length, 100);
+  assert.equal(first.records[0].holdingsOmitted, 35);
+  assert.equal(first.records[0].holdingsNextOffset, 100);
+  const second: any = await tools.search(first.records[0].holdingsContinuation);
+  assert.equal(second.records[0].holdings.length, 35);
+  assert.equal(second.records[0].holdings[0].name, "Allowed stock 100");
+  assert.equal(second.records[0].holdingsNextOffset, null);
+  assert.doesNotMatch(JSON.stringify(second), /Secret stock|Owner B|987654321/);
+});

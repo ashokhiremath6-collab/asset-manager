@@ -19,10 +19,14 @@ export interface IntelligenceRecord {
   statementDates: string[];
   /** Only whole-owner PMS statement totals are exposed as valuations here. */
   valuations: Array<{ date: string; value: number }>;
+  reportedPerformance: {
+    asOfDate: string; returnsPct: Partial<Record<"1M" | "3M" | "1Y" | "3Y" | "5Y" | "sinceInception", number>>;
+    basis: string;
+  } | null;
   href: string;
 }
 export interface IntelligenceRecordTools {
-  search: (query: { name: string; offset: number; includeHoldings: boolean }) => Promise<unknown>;
+  search: (query: { name: string; offset: number; includeHoldings: boolean; holdingOffset?: number }) => Promise<unknown>;
   fundPerformance?: (query: FundPerformanceQuery, today: string) => Promise<Awaited<ReturnType<typeof calculateScopedFundPerformance>>>;
   stockPerformance?: (query: StockPerformanceQuery, today: string) => Promise<Awaited<ReturnType<typeof calculateScopedStockPerformance>>>;
 }
@@ -52,7 +56,8 @@ export async function loadIntelligenceRecords(
 }
 
 export function createIntelligenceRecordTools(
-  data: { entities: Array<{ id: string; name: string }>; portfolios: GainsPortfolio[]; snapshots: PeriodSnapshot[];
+   data: { entities: Array<{ id: string; name: string }>; portfolios: GainsPortfolio[];
+     snapshots: Array<PeriodSnapshot & Partial<Record<"r1m" | "r3m" | "r1y" | "r3y" | "r5y" | "rSI", number | null>>>;
     schemeLinks?: Array<{ name: string; schemeCode: string | null }>;
     transactions?: StockTrade[]; stockLinks?: StockIdentityLink[] },
   entityIds: string[] | null, includeUnassigned: boolean,
@@ -85,6 +90,18 @@ export function createIntelligenceRecordTools(
       if (!prior || new Date(s.createdAt).getTime() > new Date(prior.createdAt).getTime()) byDate.set(date, s);
     }
     const dates = Array.from(byDate.keys()).sort();
+    const latest = dates.length ? byDate.get(dates.at(-1)!) : undefined;
+    const reportedReturns: NonNullable<IntelligenceRecord["reportedPerformance"]>["returnsPct"] = {};
+    // Saved percentages are evidence, not a cash-flow calculation. Never relabel
+    // rSI as XIRR or infer annualization/methodology from a column name.
+    if (p.type === "PMS" && matches(p.entityId) && latest) {
+      for (const [field, label] of [
+        ["r1m", "1M"], ["r3m", "3M"], ["r1y", "1Y"], ["r3y", "3Y"], ["r5y", "5Y"], ["rSI", "sinceInception"],
+      ] as const) {
+        const value = latest[field];
+        if (typeof value === "number" && Number.isFinite(value)) reportedReturns[label] = value;
+      }
+    }
     const routes: Record<string, string> = { PMS: "/pms", MUTUAL_FUND: "/mutual-funds", FOREIGN_STOCKS: "/foreign-stocks" };
     const record: IntelligenceRecord = {
       name: p.name, assetClass: p.type, currency: p.currency || "INR",
@@ -94,6 +111,10 @@ export function createIntelligenceRecordTools(
         const s = byDate.get(date)!;
         return s.totalValue != null && Number.isFinite(s.totalValue) ? [{ date, value: s.totalValue }] : [];
       }) : [],
+      reportedPerformance: Object.keys(reportedReturns).length ? {
+        asOfDate: dates.at(-1)!, returnsPct: reportedReturns,
+        basis: "Statement-reported percentages as saved, not independently calculated personal XIRR. Methodology, annualization and fee treatment are not established by these fields. Use for a provisional review, not a combined return or unmatched ranking.",
+      } : null,
       href: routes[p.type] ? `${routes[p.type]}/${encodeURIComponent(p.id)}` : "/period-performance",
     };
     return { record, ports, byDate };
@@ -125,7 +146,7 @@ export function createIntelligenceRecordTools(
       }
       return calculateFunds(funds, query, today);
     },
-    search: async ({ name, offset, includeHoldings }) => {
+    search: async ({ name, offset, includeHoldings, holdingOffset = 0 }) => {
       const candidates = directory.map(d => d.record.name);
       const match = name ? matchIntelligenceName(name, candidates) : null;
       const matchedNames = new Set(match?.names.map(normalizeIntelligenceName));
@@ -143,8 +164,8 @@ export function createIntelligenceRecordTools(
           ? await loadHoldings(snap.id) : [];
         const scopedHoldings = holdings.filter(h => matches(h.entityId ?? item.ports[0].entityId));
         if (mixedBook && scopedHoldings.length === 0) continue;
-        const count = Math.min(holdingsBudget, scopedHoldings.length);
-        const details = includeHoldings ? scopedHoldings.slice(0, count).map(h => ({
+        const count = Math.min(holdingsBudget, Math.max(0, scopedHoldings.length - holdingOffset));
+        const details = includeHoldings ? scopedHoldings.slice(holdingOffset, holdingOffset + count).map(h => ({
           name: h.companyName, currency: h.currency || item.record.currency,
           owner: h.entityId ? entityNames.get(h.entityId) || "Selected owner" : item.record.owner,
           purchaseDate: h.purchaseDate || null,
@@ -155,16 +176,21 @@ export function createIntelligenceRecordTools(
         holdingsBudget -= details?.length || 0;
         records.push({
           ...item.record, statementDates: mixedBook ? (latestDate ? [latestDate] : []) : item.record.statementDates,
-          holdings: details, holdingsOmitted: includeHoldings ? Math.max(0, scopedHoldings.length - count) : undefined,
+          holdings: details,
+          holdingsOffset: includeHoldings ? holdingOffset : undefined,
+          holdingsOmitted: includeHoldings ? Math.max(0, scopedHoldings.length - holdingOffset - count) : undefined,
+          holdingsNextOffset: includeHoldings && holdingOffset + count < scopedHoldings.length ? holdingOffset + count : null,
+          holdingsContinuation: includeHoldings && holdingOffset + count < scopedHoldings.length
+            ? { name: item.record.name, offset: 0, includeHoldings: true, holdingOffset: holdingOffset + count } : null,
           transactionHistory: { recordedRows: transactionDates.length, earliest: transactionDates[0] || null,
-            latest: transactionDates.at(-1) || null, completeness: "Not certified. Purchase dates and a few ledger rows alone do not establish complete opening units or all cash flows." },
+            latest: transactionDates.at(-1) || null, completeness: "Completeness has not been independently verified for personal XIRR. This does not invalidate saved holdings, statement-reported performance or separate public market returns. This count covers the trade ledger, not all PMS contribution records." },
         });
       }
       return {
         records, matchedSpelling: match?.fuzzy ? match.names : undefined,
         nextOffset: offset + 20 < filtered.length ? offset + 20 : null,
         basis: "Saved portfolio/statement directory, not a current net-worth report. PMS values are statement valuations, not live quotes. Holding names are source-statement names, not corrected balances.",
-        limitations: "This directory does not cover separate bank, real-estate, insurance or private-investment registers. PDFs are not read by this tool. Ask the performance tool for calculated returns; do not calculate from this directory or assume no cash flows.",
+        limitations: "This directory does not cover separate bank, real-estate, insurance or private-investment registers. PDFs are not read by this tool. Quote reportedPerformance with its date and reported basis; use performance tools for calculated returns. Do not calculate returns from valuation changes or assume no cash flows. Follow nextOffset and holdingsContinuation before describing complete coverage.",
       };
     },
   };

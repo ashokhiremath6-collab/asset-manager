@@ -210,3 +210,27 @@ test("authenticated-session snapshots restore context and references on another 
   });
   assert.equal(second.sources?.[0].id, "S1");
 });
+
+test("review instructions permit reported evidence and prioritize judgment rather than demanding history", async () => {
+  const { store, options } = setup();
+  let round = 0;
+  await runPortfolioConversation({ ...options, question: "Go through my portfolio and tell me what I need to do to improve performance",
+    records: { search: async args => {
+      assert.equal(args.includeHoldings, true);
+      assert.equal(args.holdingOffset, 100);
+      return { records: [{ name: "Example PMS", reportedPerformance: {
+        asOfDate: "2026-09-02", returnsPct: { "1Y": 3.84, "3Y": 14.51 }, basis: "Statement-reported" },
+        transactionHistory: { recordedRows: 0 } }] };
+    } },
+    calculate: async () => { throw new Error("Review does not require personal XIRR"); },
+  }, { store, complete: async messages => {
+    const prompt = String(messages[0].content);
+    assert.match(prompt, /Missing cash-flow history limits personal XIRR and attribution, NOT all investment judgment/);
+    assert.match(prompt, /Quote|quote search_records.reportedPerformance/);
+    assert.match(prompt, /weak one-year returns alone do not justify exit/);
+    assert.match(prompt, /holdingsContinuation/);
+    if (++round === 1) return tool("search_records", { name: "Example", offset: 0, includeHoldings: true, holdingOffset: 100 });
+    assert.match(JSON.stringify(messages.at(-1)), /14.51/);
+    return answer("Review the PMS using its reported multi-year record before switching. [S1]");
+  } });
+});
