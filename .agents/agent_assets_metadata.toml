@@ -49,3 +49,17 @@ mtime_ms = 1788773854903
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/15749b9c-4e8d-4442-b17a-a9cd963a8f2f/ae91ba62-39f4-4cfe-950b-cc1e351a199c"
 storage_version_token = "1788773922986675"
 content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "75Nn5XYuFYSd7DnZIyEIG"
+uri = "file://.local/reports/incomplete-positions-2026-09-14.csv"
+type = "table"
+title = "Positions with unavailable portfolio XIRR"
+description = "Read-only review: 45 current-position records and 36 additional ledger-only flags, with owner, quantities and reason."
+logical_id = "085a5076-880c-4224-8772-7bc881301a18"
+content_hash = "sha256:0f0e4c30794bc5ff54a9058a5049d77d8dace1a42a2b7b25c9098c4f76874593"
+size = 11160
+mtime_ms = 1789404843529
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/085a5076-880c-4224-8772-7bc881301a18/489f0bc6-5d95-4111-9456-a658e7647b24"
+storage_version_token = "1789404845948018"
+content_type = "text/csv"
