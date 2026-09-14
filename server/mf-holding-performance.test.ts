@@ -21,7 +21,8 @@ test("September dates and negative calculated returns are supported; statement X
   assert.equal(result.reportedAsOfDate, null);
   assert.match(result.reportedSourceDetail!, /Import snapshot: 02-08-26/);
   assert.equal(result.asOfDate, "2026-09-10");
-  assert.match(result.calculationBasis, /assumes no intervening/);
+  assert.match(result.calculationBasis, /saved purchase date and purchase value/);
+  assert.match(result.calculationBasis, /Updates when you add or change transactions/);
 });
 test("Excel return provenance uses source row valuation, not the import snapshot date", () => {
   const result = calculateMfHoldingPerformance({ ...options, sourceName: "MF Excel Import",
@@ -54,10 +55,26 @@ const buy = { id: "buy", portfolioId: "portfolio", entityId: "owner", appliedHol
 test("reconciled ledger takes precedence; partial or wrong-currency history cannot use the purchase fallback", () => {
   const result = calculateMfHoldingPerformance({ ...options, transactions: [buy] });
   assert.ok(result.calculatedXirr! > 0);
-  assert.match(result.calculationBasis, /Recorded cash flows/);
+  assert.match(result.calculationBasis, /currently saved transactions/);
   for (const row of [{ ...buy, quantity: 50 }, { ...buy, currency: "USD" }, { ...buy, tradeDate: "invalid" }]) {
     assert.equal(calculateMfHoldingPerformance({ ...options, transactions: [row] }).calculatedXirr, null);
   }
+});
+test("XIRR follows added, corrected and removed current transactions without history certification", () => {
+  const baseline = calculateMfHoldingPerformance(options);
+  const added = calculateMfHoldingPerformance({ ...options, transactions: [buy] });
+  assert.notEqual(added.calculatedXirr, baseline.calculatedXirr);
+  const replacement = { ...buy, id: "corrected", correctionOfTransactionId: buy.id, amount: 850 };
+  const corrected = calculateMfHoldingPerformance({ ...options, transactions: [buy, replacement] });
+  const replacementOnly = calculateMfHoldingPerformance({ ...options, transactions: [replacement] });
+  assert.equal(corrected.calculatedXirr, replacementOnly.calculatedXirr);
+  assert.notEqual(corrected.calculatedXirr, added.calculatedXirr);
+  const removed = calculateMfHoldingPerformance({ ...options,
+    transactions: [buy, { ...buy, id: "reversed", reversalOfTransactionId: buy.id }] });
+  assert.equal(removed.calculatedXirr, baseline.calculatedXirr);
+  const changedPurchase = calculateMfHoldingPerformance({ ...options,
+    holding: { ...options.holding, purchaseValue: 950, purchaseDate: "2025-01-01" } });
+  assert.notEqual(changedPurchase.calculatedXirr, baseline.calculatedXirr);
 });
 test("foreign portfolio records cannot affect the holding; terminal date cuts off later payouts", () => {
   assert.ok(calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, portfolioId: "other" }] }).calculatedXirr! < 0);

@@ -8,7 +8,7 @@ test("MF performance shows app-calculated XIRR and NAV date, never imported retu
     reportedReturnLabel: "Imported return (unverified)", reportedReturnComparable: false,
     reportedSourceDetail: "Source: MF Excel Import · Original column: IRR %. Source row valuation: 31-07-26. Import snapshot: 02-08-26 (not a document date). Not a verified personal XIRR. This figure does not establish that an original document is stored in the vault.",
     includedFlowCount: 2,
-    calculationBasis: "Dated purchase value and latest valuation; assumes no intervening cash flows because none are recorded.",
+    calculationBasis: "Calculated from the saved purchase date and purchase value, plus the dated NAV valuation. Updates when you add or change transactions.",
   };
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
   await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
@@ -35,7 +35,7 @@ test("MF performance shows app-calculated XIRR and NAV date, never imported retu
   await expect(row).toContainText("30-09-24");
   await expect(row).not.toContainText("8.20%");
   await row.getByText("Nippon India Large Cap Fund-Direct Growth", { exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("assumes no intervening cash flows");
+  await expect(page.getByRole("dialog")).toContainText("Updates when you add or change transactions");
   await expect(page.getByRole("dialog")).not.toContainText("8.20%");
   await expect(page.getByRole("dialog")).toContainText("-1.45%");
   await expect(page.getByRole("dialog")).toContainText("Investment XIRR");

@@ -47,7 +47,7 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
     ].filter(Boolean).join(" "),
     calculatedXirr: null, calculatedPostTaxXirr: null,
     calculationStatus: "incomplete", includedFlowCount: 0, afterValuationFlowCount: 0,
-    asOfDate: terminalDate, calculationBasis: "",
+    asOfDate: terminalDate, calculationBasis: "Calculated from the currently saved investment history and dated NAV valuation. Updates when you change the saved history.",
     benchmark: {
       name: /^nippon india large cap fund\b/i.test(holding.companyName || "") ? "BSE 100 TRI" : "Official fund benchmark",
       xirr: null, asOfDate: terminalDate, matchedCashFlows: false,
@@ -69,9 +69,9 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
   });
   result.afterValuationFlowCount = active.length - eligible.length;
   let flows: XirrCashFlow[] | null = null;
-  if (matched.length) {
-    result.calculationBasis = "Recorded cash flows reconciled to the holding’s units, plus the dated terminal valuation.";
-    result.unavailableReason = "Recorded cash flows do not fully reconcile to this holding’s units, currency and valuation date.";
+  if (active.length) {
+    result.calculationBasis = "Calculated from the currently saved transactions and dated NAV valuation. Updates when you change the saved history.";
+    result.unavailableReason = "The saved transactions contain a units, currency or date inconsistency. Correct the affected records to calculate XIRR.";
     if (eligible.every(trade => trade.currency?.toUpperCase() === holding.currency?.toUpperCase())) {
       flows = buildHoldingLedgerCashFlows({ ...options, transactions: eligible });
     }
@@ -81,7 +81,7 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
     if (purchaseDate && purchaseDate < terminalDate && purchaseValue != null
       && Number.isFinite(purchaseValue) && purchaseValue > 0) {
       flows = [{ date: new Date(`${purchaseDate}T00:00:00Z`), amount: -purchaseValue }];
-      result.calculationBasis = "Dated purchase value and latest valuation; assumes no intervening cash flows because none are recorded.";
+      result.calculationBasis = "Calculated from the saved purchase date and purchase value, plus the dated NAV valuation. Updates when you add or change transactions.";
     }
   }
   if (!flows?.length) return result;

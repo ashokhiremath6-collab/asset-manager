@@ -124,7 +124,7 @@ export function AssetPerformanceComparisonCard({
         <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
           <div>
-            <p className="font-medium text-amber-700 dark:text-amber-400">Calculated XIRR unavailable—complete history required.</p>
+            <p className="font-medium text-amber-700 dark:text-amber-400">{calculatedOnly ? "XIRR cannot be calculated from the current records." : "Calculated XIRR unavailable—complete history required."}</p>
             <p className="mt-0.5 text-muted-foreground">
               {performance.unavailableReason || "Record every dated investment and investor receipt before calculating XIRR. Purchase value alone is not treated as transaction history."}
             </p>
