@@ -76,6 +76,20 @@ test("XIRR follows added, corrected and removed current transactions without his
     holding: { ...options.holding, purchaseValue: 950, purchaseDate: "2025-01-01" } });
   assert.notEqual(changedPurchase.calculatedXirr, baseline.calculatedXirr);
 });
+
+test("equity ETFs use the same calculated-only saved-history policy as mutual funds", () => {
+  const result = calculateMfHoldingPerformance({ ...options,
+    holding: { ...options.holding, companyName: "Nippon India ETF Nifty BEES",
+      purchaseDate: "22-01-2026", purchaseValue: 5022513.5, quantity: 17500, irr: -6.25 },
+    currentValue: 4670429.75, valuationDate: "11-09-2026" });
+  assert.equal(result.presentation, "calculated-only");
+  assert.equal(result.calculationStatus, "ok");
+  assert.ok(result.calculatedXirr! < 0);
+  assert.notEqual(result.calculatedXirr, -6.25);
+  assert.equal(result.variancePercentagePoints, null);
+  assert.match(result.calculationBasis, /saved purchase date and purchase value/);
+  assert.doesNotMatch(result.calculationBasis, /assumes|complete history/);
+});
 test("foreign portfolio records cannot affect the holding; terminal date cuts off later payouts", () => {
   assert.ok(calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, portfolioId: "other" }] }).calculatedXirr! < 0);
   const result = calculateMfHoldingPerformance({ ...options, transactions: [buy,

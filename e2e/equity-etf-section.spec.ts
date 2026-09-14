@@ -93,3 +93,29 @@ test("ETF owner scope, mobile ISIN editing, and empty state preserve the source 
   await expect(page.getByTestId("fund-section-empty")).toContainText("No equity etfs match this filter");
   await expect(page.getByTestId("text-mf-family-total")).toHaveCount(0);
 });
+
+test("ETF details use saved-history XIRR without imported return or statement comparison", async ({ page }) => {
+  const state = await setup(page);
+  const performance = {
+    presentation: "calculated-only", rateUnit: "percentage-points",
+    calculatedXirr: -10.8, reportedXirr: -6.25, variancePercentagePoints: -4.55,
+    reportedAsOfDate: "2026-08-02", asOfDate: "2026-09-11",
+    calculationStatus: "ok", includedFlowCount: 2,
+    calculationBasis: "Calculated from the saved purchase date and purchase value, plus the dated NAV valuation. Updates when you add or change transactions.",
+  };
+  state.holdings[0].performance = performance;
+  state.holdings[0].irr = -10.8;
+  await page.route("**/api/holdings/nifty/performance", route => route.fulfill(json(performance)));
+  await page.goto(`${fixtureUrl}?view=equity-etfs`);
+  await page.getByTestId("row-mf-holding-nifty").getByText("Nippon India ETF Nifty BEES", { exact: true }).click();
+  const comparison = page.getByRole("dialog").getByTestId("asset-performance-comparison");
+  await expect(comparison).toContainText("Investment XIRR");
+  await expect(comparison).toContainText("-10.80%");
+  await expect(comparison).toContainText("NAV valuation 11-09-26");
+  await expect(comparison).toContainText("Updates when you add or change transactions");
+  await expect(comparison).not.toContainText("Reported XIRR");
+  await expect(comparison).not.toContainText("Statement 02-08-26");
+  await expect(comparison).not.toContainText("-6.25%");
+  await expect(comparison).not.toContainText("Variance");
+  await expect(comparison).not.toContainText("assumes no intervening");
+});

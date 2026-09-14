@@ -8,7 +8,7 @@ An import snapshot date is not a source document's valuation date, and a stored 
 
 **How to apply:** Label imported returns as unverified, preserve original column terminology when quoting source evidence, and distinguish source-row valuation dates from import snapshot dates. Do not show comparative return variance until methodology and periods are established as comparable.
 
-For mutual-fund performance screens, show NAV and app-calculated investment XIRR only; do not display an imported/reported return comparison.
+For mutual-fund and equity-ETF performance screens, show dated valuation and app-calculated investment XIRR only; do not display an imported/reported return comparison.
 
 **Why:** The user explicitly clarified that MF performance should represent declared NAV and the app's calculation, not an imported return as if it were a fund-provided personal XIRR.
 
