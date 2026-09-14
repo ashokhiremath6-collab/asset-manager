@@ -1,4 +1,5 @@
 import express, { type Request, Response, NextFunction } from "express";
+import { diagnostic, diagnosticRequests } from "./diagnostic-log";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import passport from "passport";
@@ -10,6 +11,7 @@ import { warmupBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } 
 import { storage } from "./storage";
 
 const app = express();
+process.setSourceMapsEnabled(true);
 const httpServer = createServer(app);
 
 declare module "http" {
@@ -30,6 +32,7 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use(diagnosticRequests);
 app.use(
   express.json({
     limit: "50mb",
@@ -54,33 +57,6 @@ export function log(message: string, source = "express") {
   console.log(`${formattedTime} [${source}] ${message}`);
 }
 
-app.use((req, res, next) => {
-  const start = Date.now();
-  const path = req.path;
-  let capturedJsonResponse: Record<string, any> | undefined = undefined;
-
-  const originalResJson = res.json;
-  res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
-    return originalResJson.apply(res, [bodyJson, ...args]);
-  };
-
-  res.on("finish", () => {
-    const duration = Date.now() - start;
-    if (path.startsWith("/api")) {
-      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse && path.startsWith("/api/bank-cash")) {
-        logLine += " :: [bank response redacted]";
-      } else if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
-      }
-
-      log(logLine);
-    }
-  });
-
-  next();
-});
 
 const port = parseInt(process.env.PORT || "5000", 10);
 httpServer.listen({ port, host: "0.0.0.0" }, () => {
@@ -194,7 +170,7 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
       const status = err.status || err.statusCode || 500;
       const message = err.message || "Internal Server Error";
 
-      console.error("Internal Server Error:", err);
+      diagnostic("request.error", { status }, err);
 
       if (res.headersSent) {
         return next(err);
@@ -258,7 +234,7 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
     };
     loadPersistedAmfiNavs().catch(() => {});
   } catch (err) {
-    console.error("FATAL: Server startup failed:", err);
+    diagnostic("startup.failed", {}, err);
     process.exit(1);
   }
 })();

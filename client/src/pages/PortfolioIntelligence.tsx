@@ -43,7 +43,12 @@ export function IntelligenceWorkspace({ entityIds, includeUnassigned, label }: {
         body: JSON.stringify({ question: question.trim(), conversationId }), signal: controller.current.signal,
       });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.message || "The question could not be completed.");
+      if (!response.ok) {
+        const requestId = body.requestId || response.headers.get("X-Request-ID");
+        const reference = typeof requestId === "string" && /^[a-f0-9-]{36}$/.test(requestId)
+          ? ` Reference: ${requestId}` : "";
+        throw new Error((body.message || "The question could not be completed.") + reference);
+      }
       if (result) setHistory(previous => [...previous, result]);
       setResult(body);
       setConversationId(body.conversationId);

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { diagnostic, startDiagnostic } from "./diagnostic-log";
 import { APIConnectionError, APIConnectionTimeoutError } from "openai";
 import type { ChatCompletionMessage, ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions";
 import type { IntelligenceResult } from "../shared/portfolio-intelligence";
@@ -228,19 +229,22 @@ export async function runPortfolioConversation(options: {
     if (now() >= deadline) throw new Error("Conversation deadline exceeded");
     const finalizing = finishNow || calls >= 10 || deadline - now() <= 35000;
     let message: ChatCompletionMessage;
+    const endModel = startDiagnostic("model", { calls, finalizing, remainingMs: deadline - now() });
     try {
       message = await complete(finalizing ? [...messages, {
       role: "system", content: "The lookup budget is now closed. Give the best useful answer supported by the evidence already retrieved. No further tools are available. Clearly identify any unreviewed holdings, periods or unavailable metrics; do not invent missing evidence or imply complete portfolio coverage. Lead with justified conclusions, not requests to retry.",
       }] : messages, finalizing ? [] : portfolioConversationTools);
+      endModel();
     } catch (error) {
+      endModel(error);
       const code = intelligenceFailureCode(error);
-      console.error("[portfolio-intelligence] Model request failed:", { code, calls, finalizing,
-        location: intelligenceFailureLocation(error) });
+      diagnostic("intelligence.model_failed", { code, calls, finalizing }, error);
       // Retry only transient model transport/service failures, once. If evidence
       // exists, skip further research and synthesize it; never replay data writes.
       if (!modelRetryUsed && deadline - now() > 10000 &&
           ["upstream_timeout", "upstream_connection", "upstream_service_error", "upstream_rate_limit"].includes(code)) {
         modelRetryUsed = true;
+        diagnostic("intelligence.retry", { calls, finalizing: sources.length > 0, remainingMs: deadline - now() });
         if (sources.length) {
           finishNow = true;
           partialFailures.push("The AI service interrupted further analysis; this answer uses only the evidence already retrieved.");
@@ -265,6 +269,9 @@ export async function runPortfolioConversation(options: {
         if (call.type !== "function") throw new Error("Unsupported tool");
         const sourceId = `S${++session.sourceSequence}`;
         let result: unknown;
+        const toolName = portfolioConversationTools.some(t => t.type === "function" && t.function.name === call.function.name)
+          ? call.function.name : "unknown_tool";
+        const endTool = startDiagnostic(toolName, { calls, remainingMs: deadline - now() });
         try {
           const args = JSON.parse(call.function.arguments);
           if (call.function.name === "search_records") {
@@ -308,6 +315,7 @@ export async function runPortfolioConversation(options: {
             result = { error: "Unknown tool. Only read-only records and performance tools are available." };
           }
         } catch (error) {
+          endTool(error);
           if (error instanceof z.ZodError || error instanceof SyntaxError ||
               (error instanceof Error && [
                 "Please choose an end date no later than today.",
@@ -317,10 +325,7 @@ export async function runPortfolioConversation(options: {
             result = { error: "Invalid tool arguments. Use the declared schema and a valid period; do not guess a result." };
           } else {
             const code = intelligenceFailureCode(error);
-            console.error("[portfolio-intelligence] Evidence lookup failed:", {
-              tool: portfolioConversationTools.some(t => t.type === "function" && t.function.name === call.function.name)
-                ? call.function.name : "unknown", code, location: intelligenceFailureLocation(error),
-            });
+            diagnostic("intelligence.lookup_failed", { stage: toolName, code, calls }, error);
             // With no successful evidence, do not manufacture a portfolio answer.
             if (!sources.length) throw error;
             result = { status: "failed", error: "This evidence lookup failed. No result or financial figure is available from it.",
@@ -329,6 +334,7 @@ export async function runPortfolioConversation(options: {
             finishNow = true;
           }
         }
+        endTool();
         const serialized = JSON.stringify({ sourceId, data: result, remainingToolCalls: 10 - calls,
           ...(calls === 10 ? { instruction: "Tool budget exhausted. Answer now using the evidence gathered; disclose any remaining scope gaps." } : {}) });
         messages.push({ role: "tool", tool_call_id: call.id, content: serialized.length <= 50000 ? serialized

@@ -162,14 +162,14 @@ test("asks with the selected scope, shows source values and resets answers on sc
 test("failure retains the question and missing history never displays a guessed return", async ({ page }) => {
   let fail = true;
   await page.route("**/api/portfolio-intelligence?**", route => route.fulfill(fail
-    ? { status: 503, json: { message: "Question service unavailable" } }
+    ? { status: 503, json: { message: "Question service unavailable", requestId: "12345678-1234-1234-1234-123456789abc" } }
     : { json: { question: "Wallfort PMS last 6 months", answer: "Period XIRR unavailable.", startDate: "2026-03-13", endDate: "2026-09-13",
       notes: ["Opening valuation is missing."], rows: [] } }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/portfolio-intelligence-test.html");
   await page.getByTestId("intelligence-question").fill("Wallfort PMS last 6 months");
   await page.getByTestId("intelligence-submit").click();
-  await expect(page.getByRole("alert")).toHaveText("Question service unavailable");
+  await expect(page.getByRole("alert")).toHaveText("Question service unavailable Reference: 12345678-1234-1234-1234-123456789abc");
   await expect(page.getByTestId("intelligence-question")).toHaveValue("Wallfort PMS last 6 months");
   fail = false;
   await page.getByTestId("intelligence-submit").click();

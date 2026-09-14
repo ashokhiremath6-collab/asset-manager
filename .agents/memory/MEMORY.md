@@ -77,3 +77,4 @@
 - [Official benchmark data](benchmark-data-integrity.md) — use genuine TRI with matched cash flows; legacy endpoint docs and index-fund proxies are not verified history.
 - [Alternatives statement cost](alternative-statement-cost.md) — holding purchase cost is not PMS initial capital; preserve full digits and separate reported annualized yield from XIRR.
 - [Portfolio Intelligence](portfolio-intelligence.md) — user-approved scoped record reasoning; trusted conversation context, read-only tools and engine-owned financial calculations.
+- [Diagnostic logging](diagnostic-logging.md) — correlate requests without raw bodies or upstream messages; preserve SDK classes and server source maps.

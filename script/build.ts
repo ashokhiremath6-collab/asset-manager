@@ -59,6 +59,7 @@ async function buildAll() {
       "process.env.NODE_ENV": '"production"',
     },
     minify: true,
+    sourcemap: "linked",
     external: externals,
     logLevel: "info",
   });
