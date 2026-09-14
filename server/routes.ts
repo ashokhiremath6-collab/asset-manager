@@ -1,4 +1,5 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
+import { pmsHistorySchema, reconcilePmsHistory } from "@shared/pms-history-entry";
 import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, validatePmsFlowSelection, PmsStatementValidationError } from "./pms-statement-semantics";
 import { reviewPmsContinuity } from "./pms-continuity-review";
 import { PmsContinuityReviewRequired } from "./pms-continuity";
@@ -16459,6 +16460,50 @@ RULES:
     }
   });
 
+  app.post("/api/portfolios/:id/cash-flows/history", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const input = pmsHistorySchema.parse(req.body);
+      const portfolio = await storage.getPortfolio(param(req, "id"));
+      if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      if (portfolio.type !== "PMS") return res.status(400).json({ message: "History setup is for PMS portfolios only." });
+      const { snapshotDateToIso } = await import("@shared/snapshot-date");
+      const savedOpening = snapshotDateToIso(portfolio.purchaseDate);
+      if (savedOpening && input.initialDate !== savedOpening)
+        return res.status(400).json({ message: "Opening date differs from the saved PMS inception date. Correct the portfolio inception date first, then review the history." });
+      const groupKey = buildPmsFundGroupKey(portfolio);
+      const result = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${tenantId}:pms-initial:${groupKey}`}, 0))`);
+        const group = (await tx.select().from(portfolios).where(eq(portfolios.tenantId, tenantId)))
+          .filter(p => p.type === "PMS" && buildPmsFundGroupKey(p) === groupKey);
+        // Lock the existing ledger as well: historical corrections cannot race this review.
+        const stored = await tx.select().from(pmsCashFlows).where(and(
+          eq(pmsCashFlows.tenantId, tenantId), inArray(pmsCashFlows.portfolioId, group.map(p => p.id)),
+        )).for("update");
+        const active = activeCashFlows(stored);
+        if (active.some(row => row.currency !== (portfolio.currency || "INR") || (row.entityId && row.entityId !== portfolio.entityId)))
+          throw new Error("Existing cash-flow ownership or currency conflicts with this PMS. Review the ledger first.");
+        const review = reconcilePmsHistory(input, active, new Date().toISOString().slice(0, 10));
+        if (review.gaps.length) throw new Error(review.gaps.join(" "));
+        const normalized = await Promise.all(review.fresh.map(entry => buildPmsCashFlowInsert(portfolio, {
+          ...entry, financialYear: `FY${Number(entry.date.slice(0, 4)) - (Number(entry.date.slice(5, 7)) < 4 ? 1 : 0)}-${String(Number(entry.date.slice(0, 4)) + (Number(entry.date.slice(5, 7)) < 4 ? 0 : 1)).slice(-2)}`,
+        }, tenantId, getUserId(req))));
+        for (const row of normalized) await storage.createPmsCashFlow({
+          ...row, evidenceMetadata: { historySetup: true, statementDate: input.statementDate,
+            initialDate: input.initialDate, initialAmount: input.initialAmount,
+            additionalAmount: input.additionalAmount, withdrawalsAmount: input.withdrawalsAmount,
+            userConfirmed: true },
+        }, tx);
+        return { saved: normalized.length, skipped: review.skipped };
+      });
+      res.json(result);
+    } catch (error: any) {
+      res.status(400).json({ message: error.issues?.[0]?.message || error.message || "Could not save history" });
+    }
+  });
+
   app.post("/api/portfolios/:id/cash-flows/batch", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -16608,11 +16653,20 @@ RULES:
             latest: entry.latest, holdings, partial: holdings.length !== entry.holdings.length,
           }) }, holdings };
         });
-        return res.json(calculatePmsStatementPerformance({
+        const performance = calculatePmsStatementPerformance({
           entries: effectiveEntries,
           flows: flows.filter((row: any) => !row.entityId || row.entityId === portfolio.entityId),
           purchaseDate: portfolio.purchaseDate, currency: portfolio.currency || "INR",
-        }));
+        });
+        const initialAmounts = Array.from(new Set(effectiveEntries.flatMap(entry => entry.holdings)
+          .map((row: any) => row.rawRowJson?.pmsCapital?.basis === "confirmed_initial"
+            ? row.rawRowJson.pmsCapital.initialInvestment : row.rawRowJson?.capitalEvidence?.initialInvestment)
+          .filter((value: any) => typeof value === "number" && Number.isFinite(value) && value > 0)));
+        return res.json({ ...performance, historySetup: {
+          initialDate: portfolio.purchaseDate,
+          initialAmount: initialAmounts.length === 1 ? initialAmounts[0] : null,
+          statementDate: performance.asOfDate,
+        } });
       }
       const orderedSnapshots = [...snaps].sort((a: any, b: any) => {
         const byDate = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);

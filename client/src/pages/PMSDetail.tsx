@@ -22,6 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { AssetPerformanceComparisonCard } from "@/components/AssetPerformanceComparison";
+import { PmsHistoryEntry } from "@/components/PmsHistoryEntry";
 
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
@@ -251,6 +252,7 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", portfolioId] });
       queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
+      queryClient.invalidateQueries({ queryKey: ["pms-list"] });
       setShowAdd(false);
       setNewFlow({ date: new Date().toISOString().split("T")[0], amount: "", type: "INVESTMENT", financialYear: "", description: "" });
       if (assetLabel === "Alternatives") queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
@@ -329,7 +331,7 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button size="sm" variant="outline" className="gap-1" data-testid="button-add-cash-flow">
-                <Plus className="size-3.5" /> Add inflow / outflow
+                <Plus className="size-3.5" /> Add new event
               </Button>
             </DialogTrigger>
             <DialogContent>
@@ -417,6 +419,8 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {assetLabel === "PMS" && !flowsLoading && !irrLoading && <PmsHistoryEntry portfolioId={portfolioId}
+          currency={currency} existing={cashFlows} suggested={irrData?.historySetup} />}
         {irrData && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <MetricTile label="Total Inflows" value={fmtAmt(irrData.totalInvested)} sub={`Invested into ${assetLabel}`} />

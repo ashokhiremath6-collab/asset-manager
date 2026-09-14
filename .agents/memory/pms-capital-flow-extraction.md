@@ -24,3 +24,9 @@ valuation or in the future, and let the next imported manager statement replace
 the temporary one-for-one display valuation. Never use that temporary snapshot
 as the independent XIRR terminal value: the new flow remains visibly excluded
 until a later complete statement supplies the post-contribution valuation.
+
+One-time manual history setup must reconcile dated initial investment, subsequent contributions and withdrawals against separately entered statement totals before saving.
+
+**Why:** The user has cumulative amounts in fund statements but needs to supply the dates of individual transfers once, then record only new events. Totals alone do not establish dates or justify invented flows.
+
+**How to apply:** Include active existing events in the tally, preserve paise, skip repeated date/type/amount entries across the mandate group, save atomically, and retain the user's confirmation as manual evidence—not independent statement verification. Do not change historical valuations as a side effect.
