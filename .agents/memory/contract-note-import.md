@@ -9,6 +9,12 @@ The browser may select row IDs and confirm review, but it must never submit auth
 
 **How to apply:** Resolve selected rows and parsed header metadata from the server session at import time. Preserve one ledger row per source fill, including raw evidence and broker IDs.
 
+A broker trade ID alone is not a proven unique fill identity in saved imports.
+
+**Why:** Production evidence contains distinct order IDs and quantities sharing the same broker trade ID within one note. Treating file hash plus that trade ID as unique discarded genuine fills in portfolio reconciliation.
+
+**How to apply:** Check source/order identity and preserved fill evidence before declaring rows duplicates. Never collapse distinct orders merely because their parsed broker trade ID repeats.
+
 The import mode is also server-session authority. Direct-stock contract-note review accepts only `HISTORY_ONLY`; neither import nor reversal may write holdings or snapshots. Manual current holdings remain the sole authority for open quantity, cost, and terminal value.
 
 **Why:** Applying any note after the manual current register is established can double-count positions or overwrite the user's authoritative present-day record; a browser-controlled mode could bypass the intended accounting treatment.
