@@ -4741,7 +4741,7 @@ export async function registerRoutes(
             portfolioId: p.id, transactions: portfolioTransactions,
             allowIdentityMatch: identityCounts.get(holdingCashFlowIdentityKey({ ...h, id: h.id })) === 1,
             currentValue, valuationDate: liveNav ? liveNav.date : latest.asOfDate,
-            statementDate: latest.asOfDate,
+            statementDate: latest.asOfDate, sourceName: latest.sourceName,
           });
           allHoldings.push({
             ...h,
@@ -7756,6 +7756,7 @@ export async function registerRoutes(
             holdingCashFlowIdentityKey({ ...candidate, id: candidate.id }) === holdingCashFlowIdentityKey({ ...holding, id: holding.id })).length === 1,
           currentValue: live ? holding.quantity * live.nav : holding.currentValue,
           valuationDate: live ? live.date : snapshot.asOfDate, statementDate: snapshot.asOfDate,
+          sourceName: snapshot.sourceName,
         }));
       }
 

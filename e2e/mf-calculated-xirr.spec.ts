@@ -1,9 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-test("MF table displays calculated return and keeps reported return separate in details", async ({ page }) => {
+test("MF performance shows app-calculated XIRR and NAV date, never imported return comparisons", async ({ page }) => {
   const performance = {
+    presentation: "calculated-only",
     rateUnit: "percentage-points", calculatedXirr: -1.45, reportedXirr: 8.2,
     reportedAsOfDate: "2026-08-02", asOfDate: "2026-09-10", calculationStatus: "ok",
+    reportedReturnLabel: "Imported return (unverified)", reportedReturnComparable: false,
+    reportedSourceDetail: "Source: MF Excel Import · Original column: IRR %. Source row valuation: 31-07-26. Import snapshot: 02-08-26 (not a document date). Not a verified personal XIRR. This figure does not establish that an original document is stored in the vault.",
     includedFlowCount: 2,
     calculationBasis: "Dated purchase value and latest valuation; assumes no intervening cash flows because none are recorded.",
   };
@@ -33,6 +36,12 @@ test("MF table displays calculated return and keeps reported return separate in 
   await expect(row).not.toContainText("8.20%");
   await row.getByText("Nippon India Large Cap Fund-Direct Growth", { exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("assumes no intervening cash flows");
-  await expect(page.getByRole("dialog")).toContainText("8.20%");
+  await expect(page.getByRole("dialog")).not.toContainText("8.20%");
   await expect(page.getByRole("dialog")).toContainText("-1.45%");
+  await expect(page.getByRole("dialog")).toContainText("Investment XIRR");
+  await expect(page.getByRole("dialog")).toContainText("NAV valuation 10-09-26");
+  await expect(page.getByRole("dialog")).not.toContainText("Imported return (unverified)");
+  await expect(page.getByRole("dialog")).not.toContainText("Variance");
+  await expect(page.getByRole("dialog")).not.toContainText("Statement 02-08-26");
+  await expect(page.getByRole("dialog")).not.toContainText("percentage points below");
 });

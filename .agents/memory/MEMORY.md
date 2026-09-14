@@ -78,3 +78,4 @@
 - [Alternatives statement cost](alternative-statement-cost.md) — holding purchase cost is not PMS initial capital; preserve full digits and separate reported annualized yield from XIRR.
 - [Portfolio Intelligence](portfolio-intelligence.md) — user-approved scoped record reasoning; trusted conversation context, read-only tools and engine-owned financial calculations.
 - [Diagnostic logging](diagnostic-logging.md) — correlate requests without raw bodies or upstream messages; preserve SDK classes and server source maps.
+- [Imported return provenance](imported-return-provenance.md) — snapshot dates are not document dates; imported percentages do not establish verified XIRR or vault files.

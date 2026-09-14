@@ -52,7 +52,8 @@ export function AssetPerformanceComparisonCard({
     performance.calculatedXirr,
     performance.rateUnit,
   );
-  const reported = performanceRateToPercentagePoints(
+  const calculatedOnly = performance.presentation === "calculated-only";
+  const reported = calculatedOnly ? null : performanceRateToPercentagePoints(
     performance.reportedXirr,
     performance.rateUnit,
   );
@@ -60,29 +61,29 @@ export function AssetPerformanceComparisonCard({
     performance.calculatedPostTaxXirr,
     performance.rateUnit,
   );
-  const variance = performance.reportedReturnComparable === false ? null
+  const variance = calculatedOnly || performance.reportedReturnComparable === false ? null
     : performance.variancePercentagePoints
       ?? (calculated != null && reported != null ? calculated - reported : null);
   const status = performance.calculationStatus
     ?? (calculated != null ? "ok" : "unavailable");
   const calculatedAsOf = performance.asOfDate
-    ? `Terminal value ${formatAssetDate(performance.asOfDate)}`
+    ? `${calculatedOnly ? "NAV valuation" : "Terminal value"} ${formatAssetDate(performance.asOfDate)}`
     : null;
-  const reportedAsOf = performance.reportedAsOfDate
+  const reportedAsOf = performance.reportedSourceDetail || (performance.reportedAsOfDate
     ? `Statement ${formatAssetDate(performance.reportedAsOfDate)}`
-    : performance.reportedSource || "Not reported";
+    : performance.reportedSource || "Not reported");
 
   return (
-    <section className="space-y-3" aria-label="Calculated and reported XIRR comparison" data-testid="asset-performance-comparison">
+    <section className="space-y-3" aria-label={calculatedOnly ? "Investment XIRR" : "Calculated and reported XIRR comparison"} data-testid="asset-performance-comparison">
       <div className="flex items-center gap-2">
         <Calculator className="size-4 text-muted-foreground" />
         <div>
-          <h3 className="text-sm font-semibold">Independent XIRR check</h3>
+          <h3 className="text-sm font-semibold">{calculatedOnly ? "Investment XIRR" : "Independent XIRR check"}</h3>
           <p className="text-[11px] text-muted-foreground">{performance.calculationBasis || "Calculated from dated ledger cash flows, not blended holding returns."}</p>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className={`grid grid-cols-2 gap-2 ${calculatedOnly ? "" : "sm:grid-cols-4"}`}>
         <PerformanceMetric
           label="Calculated XIRR"
           value={pct(calculated)}
@@ -91,12 +92,12 @@ export function AssetPerformanceComparisonCard({
             : calculatedAsOf}
           emphasis
         />
-        <PerformanceMetric label={performance.reportedReturnLabel || "Reported XIRR"} value={pct(reported)} sub={reportedAsOf} />
-        <PerformanceMetric
+        {!calculatedOnly && <PerformanceMetric label={performance.reportedReturnLabel || "Reported XIRR"} value={pct(reported)} sub={reportedAsOf} />}
+        {!calculatedOnly && <PerformanceMetric
           label="Variance"
           value={variance == null ? "—" : `${variance >= 0 ? "+" : ""}${variance.toFixed(2)} pp`}
           sub={performance.reportedReturnComparable === false ? "Different return methods; not directly comparable" : "Calculated minus reported"}
-        />
+        />}
         <PerformanceMetric
           label="After-tax XIRR"
           value={pct(calculatedPostTax)}

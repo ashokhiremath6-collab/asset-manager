@@ -14,12 +14,27 @@ test("September dates and negative calculated returns are supported; statement X
   assert.equal(assetDateToIso("31-Sept-2024"), null);
   assert.equal(assetDateToIso("30-Jann-2024"), null);
   const result = calculateMfHoldingPerformance(options);
+  assert.equal(result.presentation, "calculated-only");
   const years = (Date.parse("2026-09-10") - Date.parse("2024-09-30")) / 86400000 / 365;
   assert.ok(Math.abs(result.calculatedXirr! - ((.9 ** (1 / years)) - 1) * 100) < 1e-7);
   assert.equal(result.reportedXirr, 9);
-  assert.equal(result.reportedAsOfDate, "2026-08-02");
+  assert.equal(result.reportedAsOfDate, null);
+  assert.match(result.reportedSourceDetail!, /Import snapshot: 02-08-26/);
   assert.equal(result.asOfDate, "2026-09-10");
   assert.match(result.calculationBasis, /assumes no intervening/);
+});
+test("Excel return provenance uses source row valuation, not the import snapshot date", () => {
+  const result = calculateMfHoldingPerformance({ ...options, sourceName: "MF Excel Import",
+    holding: { ...options.holding, irr: null, rawRowJson: { "IRR %": "11.16", "Valuation Date": "31-Jul-2026" } } });
+  assert.equal(result.reportedXirr, 11.16);
+  assert.equal(result.reportedAsOfDate, "2026-07-31");
+  assert.equal(result.reportedReturnLabel, "Imported return (unverified)");
+  assert.equal(result.reportedReturnComparable, false);
+  assert.equal(result.variancePercentagePoints, null);
+  assert.match(result.reportedSourceDetail!, /Source: MF Excel Import · Original column: IRR %/);
+  assert.match(result.reportedSourceDetail!, /Source row valuation: 31-07-26/);
+  assert.match(result.reportedSourceDetail!, /not a document date/);
+  assert.doesNotMatch(result.reportedSourceDetail!, /Statement 02/);
 });
 test("the reported Nippon holding inputs produce a calculated negative XIRR", () => {
   const result = calculateMfHoldingPerformance({

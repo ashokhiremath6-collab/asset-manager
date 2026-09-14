@@ -1,4 +1,5 @@
 export type AssetPerformanceComparison = {
+  presentation?: "calculated-only";
   reportedReturnLabel?: string;
   reportedReturnComparable?: boolean;
   historyReviewNote?: string;
@@ -13,6 +14,7 @@ export type AssetPerformanceComparison = {
   calculationStatus?: "ok" | "incomplete" | "unavailable" | "not-applicable";
   unavailableReason?: string | null;
   reportedSource?: string | null;
+  reportedSourceDetail?: string | null;
   calculationBasis?: string | null;
   /** Percentage points, calculated from official TRI using identical investor cash flows. */
   benchmark?: {

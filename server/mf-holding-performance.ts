@@ -1,4 +1,4 @@
-import { assetDateToIso } from "@shared/asset-date";
+import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import type { AssetPerformanceComparison } from "@shared/asset-performance";
 import { calculateXIRR, type XirrCashFlow } from "@shared/xirr";
 import { parseLenientNumber } from "./excel-parser";
@@ -13,9 +13,16 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
   currentValue: number | null;
   valuationDate: string | null;
   statementDate: string | null;
+  sourceName?: string | null;
 }): AssetPerformanceComparison & { calculationBasis: string } {
   const { holding } = options;
   const terminalDate = assetDateToIso(options.valuationDate);
+  const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
+    ? Object.entries(holding.rawRowJson) : [];
+  const rowValuationDate = raw.find(([key]) => /^\s*valuation\s+date\s*$/i.test(key))?.[1];
+  const sourceDate = typeof rowValuationDate === "string" ? assetDateToIso(rowValuationDate) : null;
+  const sourceName = options.sourceName || "Imported holding data";
+  const returnColumn = raw.find(([key]) => /^\s*x?irr\b/i.test(key))?.[0];
   let reported = typeof holding.irr === "number" && Number.isFinite(holding.irr) ? holding.irr : null;
   if (reported == null && holding.rawRowJson && typeof holding.rawRowJson === "object") {
     for (const [key, value] of Object.entries(holding.rawRowJson)) {
@@ -26,9 +33,19 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
     }
   }
   const result: AssetPerformanceComparison & { calculationBasis: string } = {
+    presentation: "calculated-only",
     rateUnit: "percentage-points", reportedXirr: reported,
-    reportedAsOfDate: reported == null ? null : assetDateToIso(options.statementDate),
-    reportedSource: "Imported statement", calculatedXirr: null, calculatedPostTaxXirr: null,
+    reportedAsOfDate: reported == null ? null : sourceDate,
+    reportedSource: sourceName,
+    reportedReturnLabel: "Imported return (unverified)",
+    reportedReturnComparable: false,
+    reportedSourceDetail: reported == null ? "No imported return recorded." : [
+      `Source: ${sourceName}${holding.irr == null && returnColumn ? ` · Original column: ${returnColumn}` : ""}.`,
+      sourceDate ? `Source row valuation: ${formatAssetDate(sourceDate)}.` : "Source row valuation date not recorded.",
+      options.statementDate ? `Import snapshot: ${formatAssetDate(options.statementDate)} (not a document date).` : "",
+      "Not a verified personal XIRR. This figure does not establish that an original document is stored in the vault.",
+    ].filter(Boolean).join(" "),
+    calculatedXirr: null, calculatedPostTaxXirr: null,
     calculationStatus: "incomplete", includedFlowCount: 0, afterValuationFlowCount: 0,
     asOfDate: terminalDate, calculationBasis: "",
     benchmark: {
@@ -74,6 +91,6 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
   return {
     ...result, calculatedXirr: rate * 100, calculationStatus: "ok", unavailableReason: null,
     includedFlowCount: withTerminal.length,
-    variancePercentagePoints: reported == null ? null : rate * 100 - reported,
+    variancePercentagePoints: null,
   };
 }
