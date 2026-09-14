@@ -13,3 +13,9 @@ The Direct Stocks portfolio report covers Direct Equity books, not the separate 
 **Why:** Including those other registers made AIFs and a bank-labelled row block the Direct Stocks XIRR; a generic “Needs Review” filter then misleadingly said there were no issues.
 
 **How to apply:** Preserve each module's records and accounting, but use the displayed module's scope for its report. Show explicit calculation reasons rather than describing every unavailable return as missing history.
+
+Working-history parity requires the same import-version selection, saved-purchase fallback, dated distributions and chronology checks—not only the same price. Historical checkpoint comparisons remain separate audit evidence.
+
+**Why:** Sharing prices alone left the detail page accepting an earlier oversell that the portfolio report rejected, and saved-purchase baselines differed between consumers. A fresh read-only audit also exposed conflicting current ISINs that per-position fixtures missed.
+
+**How to apply:** Exercise whole-current-book parity on scoped read-only extracts as well as synthetic lifecycle tests. Fail closed on conflicting security identities. Never interpret zero parity mismatches as proof that source records or snapshot-only valuations are correct, and never auto-merge legacy owners by name and quantity.

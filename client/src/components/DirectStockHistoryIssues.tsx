@@ -4,12 +4,15 @@ type SecurityIssue = {
   securityKey: string;
   xirrPct: number | null;
   terminalValue: number;
+  historyBasis?: "SAVED_PURCHASE" | "TRANSACTIONS";
   quantityReconciliation: { ledgerQuantity: number; currentQuantity: number; status: string };
   reconciliation: { warnings: string[] };
 };
 
 function reason(row: SecurityIssue): string {
   const warnings = row.reconciliation?.warnings || [];
+  const identityIssue = warnings.find(w => /Conflicting security identity|Legacy unassigned record/i.test(w));
+  if (identityIssue) return identityIssue;
   if (warnings.some(w => /exceeds acquired/i.test(w))) return row.quantityReconciliation.status === "MATCHED"
     ? "Ending quantities reconcile, but an earlier sale exceeds the shares acquired by that date. Check the dated sequence."
     : "A sale exceeds the quantity acquired before that sale.";
@@ -38,7 +41,7 @@ export function DirectStockHistoryIssues({ currencies }: {
         <thead><tr className="border-b"><th className="p-2">Owner / position</th><th className="p-2">Ledger units</th><th className="p-2">Holding units</th><th className="p-2">Reason</th></tr></thead>
         <tbody>{issues.map((row, i) => <tr key={`${row.currency}:${row.securityKey}:${i}`} className="border-b last:border-0">
           <td className="p-2"><p className="font-medium">{row.name}</p><p className="text-muted-foreground">{row.entityName} · {row.currency}</p></td>
-          <td className="p-2 tabular-nums">{row.quantityReconciliation.ledgerQuantity.toLocaleString("en-IN")}</td>
+          <td className="p-2 tabular-nums">{row.historyBasis === "SAVED_PURCHASE" ? "Saved purchase basis" : row.quantityReconciliation.ledgerQuantity.toLocaleString("en-IN")}</td>
           <td className="p-2 tabular-nums">{row.quantityReconciliation.currentQuantity.toLocaleString("en-IN")}</td>
           <td className="min-w-56 p-2">{reason(row)}</td>
         </tr>)}</tbody>

@@ -35,6 +35,7 @@ import {
   equityHoldings,
   equityLineHoldings,
   tradeTransactions,
+  contractNoteImports as directStockNoteImports,
   dbsStatementDocuments,
   manualAssetCashFlows,
   assetValuationObservations,
@@ -217,6 +218,8 @@ import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
+import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
+import { selectEffectiveDirectEquityLedgerRows as selectWorkingDirectStockVersions } from "./direct-equity-complete-history";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import {
   applyEffectiveLrsHistoryToTerminal,
@@ -7521,7 +7524,7 @@ export async function registerRoutes(
       (req.user as any).id,
       tenantId,
       async tx => {
-        const [overlaid, ledger, assignments] = await Promise.all([
+        const [overlaid, ledger, assignments, noteVersions] = await Promise.all([
           overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings),
           ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)
             ? tx.select().from(tradeTransactions).where(and(
@@ -7545,8 +7548,15 @@ export async function registerRoutes(
                 eq(stockCategoryAssignments.portfolioId, portfolio.id),
               ))
             : Promise.resolve([]),
+          portfolio.type === "DIRECT_EQUITY"
+            ? tx.select().from(directStockNoteImports).where(eq(directStockNoteImports.tenantId, tenantId))
+            : Promise.resolve([]),
         ]);
-        return { holdings: overlaid, ledgerTransactions: ledger, categoryAssignments: assignments };
+        return { holdings: portfolio.type === "DIRECT_EQUITY" ? markDirectStockIdentityConflicts(overlaid.map(h => ({
+          ...h, id: String(h.id), portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null, currency: h.currency || portfolio.currency || "INR",
+        }))) : overlaid, ledgerTransactions: portfolio.type === "DIRECT_EQUITY"
+          ? selectWorkingDirectStockVersions({ ledgerRows: ledger, contractNoteImports: noteVersions }) : ledger,
+          categoryAssignments: assignments };
       },
     );
     const [securityResolver, allCompanies] = await Promise.all([
@@ -7560,6 +7570,7 @@ export async function registerRoutes(
     const holdingSymbol = new Map<string, string>();
     if (portfolio && ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)) {
       for (const h of holdings as any[]) {
+        if (h.workingHistoryIssue) continue;
         if (!isLiveQuoteEligibleHolding(h, portfolio.type)) continue;
         const sym = resolveDatabaseFirstQuoteSymbol(h, securityResolver, portfolio.market);
         if (sym) holdingSymbol.set(h.id, sym);
@@ -7926,18 +7937,34 @@ export async function registerRoutes(
 
       const [snapshotHoldings, transactions] = await Promise.all([
         storage.getHoldingsBySnapshot(snapshot.id),
-        withTenantDbContext(getUserId(req), tenantId, (tx) =>
-          storage.getTradeTransactions(tenantId, tx)),
+        withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+          const [rows, imports] = await Promise.all([
+            storage.getTradeTransactions(tenantId, tx),
+            portfolio.type === "DIRECT_EQUITY"
+              ? tx.select().from(directStockNoteImports).where(eq(directStockNoteImports.tenantId, tenantId))
+              : Promise.resolve([]),
+          ]);
+          return portfolio.type === "DIRECT_EQUITY"
+            ? selectWorkingDirectStockVersions({ ledgerRows: rows, contractNoteImports: imports }) : rows;
+        }),
       ]);
       if (portfolio.type === "DIRECT_EQUITY") {
+        const effectiveSnapshot = await withTenantDbContext(getUserId(req), tenantId, tx =>
+          overlayHoldingRows(tx, tenantId, "equity_holding", snapshotHoldings));
+        const guarded = markDirectStockIdentityConflicts(effectiveSnapshot.map(h => ({
+          ...h, id: String(h.id), portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null,
+          currency: h.currency || portfolio.currency || "INR",
+        })));
+        const guard = guarded.find(h => h.id === sourceHolding.id);
+        const workingHolding = { ...holding, workingHistoryIssue: guard?.workingHistoryIssue };
         const resolver = await loadSecurityQuoteResolver();
-        const symbol = isLiveQuoteEligibleHolding(holding, portfolio.type)
+        const symbol = !workingHolding.workingHistoryIssue && isLiveQuoteEligibleHolding(holding, portfolio.type)
           ? resolveDatabaseFirstQuoteSymbol(holding, resolver, portfolio.market) : null;
         const quote = symbol ? (await getLiveQuotes([symbol]))[symbol] : undefined;
         return res.json(calculateStockHoldingPerformance({
-          holding: { ...holding, id: sourceHolding.id }, portfolioId: portfolio.id, transactions, quote, snapshotDate: snapshot.asOfDate,
+          holding: { ...workingHolding, id: sourceHolding.id }, portfolioId: portfolio.id, transactions, quote, snapshotDate: snapshot.asOfDate,
           currency: resolveInvestmentCurrency(holding, portfolio),
-          allowIdentityMatch: snapshotHoldings.filter(candidate =>
+          allowIdentityMatch: guarded.filter(candidate =>
             holdingCashFlowIdentityKey(candidate) === holdingCashFlowIdentityKey({ ...holding, id: sourceHolding.id })).length === 1,
         }));
       }
@@ -9218,13 +9245,14 @@ export async function registerRoutes(
       }));
       // Direct Stocks is not the Promoter or IIFL register. Those positions
       // keep their own accounting and must not block this report.
-      const currentHoldings = snapshotHoldings
+      const currentHoldings = markDirectStockIdentityConflicts(snapshotHoldings)
         .filter((holding: any) => matchesIdentitySafeEntityScope(holding, scope));
       // Use precisely the same quote observation date and native value as
       // the position page; never relabel a stored snapshot value as today's.
       const quoteResolver = await loadSecurityQuoteResolver();
       const symbolsByHolding = new Map<string, string>();
       for (const holding of currentHoldings) {
+        if (holding.workingHistoryIssue) continue;
         if (!isLiveQuoteEligibleHolding(holding, "DIRECT_EQUITY")) continue;
         const symbol = resolveDatabaseFirstQuoteSymbol(holding, quoteResolver, holding.quoteMarket);
         if (symbol) symbolsByHolding.set(holding.id, symbol);
@@ -9264,11 +9292,13 @@ export async function registerRoutes(
         terminalDate: currentIstIsoDate(),
       });
       const report = buildDirectEquityCompleteHistory({
-        ledgerRows,
+        ledgerRows: prepareDirectStockWorkingHistory(currentHoldings, ledgerRows),
         holdings: currentHoldings,
         entityNames,
         terminalDate: currentIstIsoDate(),
-        snapshotQuantityChecks,
+        // Historical statement bridges remain audit evidence in the response;
+        // they must not override the currently saved working history used by
+        // the position page.
       });
       res.json({
         ...report,

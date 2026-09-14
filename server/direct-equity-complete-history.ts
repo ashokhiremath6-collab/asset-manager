@@ -51,6 +51,8 @@ export type DirectEquityContractNoteImport = {
 
 export type DirectEquityHoldingRow = {
   id: string;
+  workingHistoryKey?: string;
+  workingHistoryIssue?: string;
   terminalDate?: string | null;
   entityId?: string | null;
   entityName?: string | null;
@@ -88,6 +90,7 @@ export type CompleteHistorySecurity = {
   securityKey: string;
   name: string;
   currency: string;
+  historyBasis?: "SAVED_PURCHASE" | "TRANSACTIONS";
   xirrPct: number | null;
   realizedGain: number | null;
   unrealizedGain: number | null;
@@ -188,7 +191,7 @@ export type DirectEquityImportClassification = {
   importAmount: number;
 };
 
-const TRADE_ACTIONS = new Set(["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT"]);
+const TRADE_ACTIONS = new Set(["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "DIVIDEND", "INTEREST", "FEE"]);
 const BUY_ACTIONS = new Set(["BUY", "SUBSCRIPTION"]);
 const norm = (value?: string | null) => (value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 const currencyOf = (value?: string | null) => (value || "INR").trim().toUpperCase() || "INR";
@@ -417,7 +420,7 @@ export function buildDirectEquitySnapshotQuantityChecks(input: {
         quantity: 0,
       });
     }
-    for (const item of latestBySecurity.values()) {
+    for (const item of Array.from(latestBySecurity.values())) {
       output.push({
         portfolioId,
         entityId: item.entityId,
@@ -496,9 +499,10 @@ export function buildDirectEquityCompleteHistory(input: {
 
   // Seed holdings, so an open position with no ledger history remains visible.
   for (const holding of input.holdings) {
-    const identity = canonicalIdentity(holding) || `holding:${holding.id}`;
+    const identity = holding.workingHistoryKey ? `holding:${holding.workingHistoryKey}` : canonicalIdentity(holding) || `holding:${holding.id}`;
     const bucket = bucketFor(owner(holding.entityId), currencyOf(holding.currency), identity, holding.companyName || holding.name || holding.ticker || "Unknown security");
     bucket.holdings.push(holding);
+    if (holding.workingHistoryIssue) bucket.warnings.push(holding.workingHistoryIssue);
   }
   const seenImportedSources = new Set<string>();
   for (const row of input.ledgerRows) {
@@ -513,7 +517,8 @@ export function buildDirectEquityCompleteHistory(input: {
     let identity = canonicalIdentity(row);
     const linkedHolding = row.appliedHoldingId ? holdingById.get(row.appliedHoldingId) : undefined;
     // Explicit appliedHoldingId is allowed, but only within its owner boundary.
-    if (linkedHolding && owner(linkedHolding.entityId) === rowOwner) identity = canonicalIdentity(linkedHolding) || `holding:${linkedHolding.id}`;
+    if (linkedHolding && owner(linkedHolding.entityId) === rowOwner) identity = linkedHolding.workingHistoryKey
+      ? `holding:${linkedHolding.workingHistoryKey}` : canonicalIdentity(linkedHolding) || `holding:${linkedHolding.id}`;
     if (!identity) {
       // Names can only collect manual history that has already been explicitly
       // linked to precisely one applied holding; imports without a strong id are
@@ -549,6 +554,10 @@ export function buildDirectEquityCompleteHistory(input: {
     const hasSplit = events.some(row => row.action === "SPLIT");
     for (const row of events) {
       if (row.action === "SPLIT") continue;
+      if (["DIVIDEND", "INTEREST", "FEE"].includes(row.action)) {
+        flows.push({ date: row.tradeDate!, amount: cashAmount(row)! * (row.action === "FEE" ? -1 : 1), id: row.id });
+        continue;
+      }
       const q = Math.abs(Number(row.quantity));
       const amount = cashAmount(row)!;
       if (!Number.isFinite(q) || q <= 0) { bucket.warnings.push(`Invalid quantity on ${row.id}; excluded.`); continue; }
@@ -578,7 +587,8 @@ export function buildDirectEquityCompleteHistory(input: {
         invalidValuation = true;
         continue;
       }
-      if (events.some(event => event.tradeDate! > date)) afterValuation = true;
+      if (events.some(event => TRADE_ACTIONS.has(event.action) &&
+        !["DIVIDEND", "INTEREST", "FEE"].includes(event.action) && event.tradeDate! > date)) afterValuation = true;
       flows.push({ date, amount: Number(holding.currentValue), id: `terminal:${bucket.key}:${holding.id}` });
     }
     if (afterValuation) bucket.warnings.push("A saved transaction date is after the dated ending valuation. Check the purchase/sale date; do not replace it with the entry date.");
@@ -598,12 +608,13 @@ export function buildDirectEquityCompleteHistory(input: {
         `Statement quantity bridge ${incompleteCheckpoint.fromDate} to ${incompleteCheckpoint.toDate} is ${incompleteCheckpoint.status.toLowerCase()}; gains and XIRR are unavailable.`,
       );
     }
-    const performanceUnavailable = oversold || quantityReconciliation.status !== "MATCHED" || !!incompleteCheckpoint || invalidValuation || afterValuation;
+    const performanceUnavailable = oversold || quantityReconciliation.status !== "MATCHED" || !!incompleteCheckpoint || invalidValuation || afterValuation || status === "DISCREPANCY" || bucket.holdings.some(h => !!h.workingHistoryIssue);
     const xirr = performanceUnavailable ? null
       : calculateXIRR(reportFlows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
     securities.push({
       entityId: bucket.entityId, entityName: input.entityNames?.[bucket.entityId || ""] || bucket.holdings[0]?.entityName || bucket.rows[0]?.entityName || bucket.entityId || "Unassigned",
       securityKey, name: bucket.name, currency: bucket.currency,
+      historyBasis: events.length && events.every(row => row.id.startsWith("saved-purchase:")) ? "SAVED_PURCHASE" : "TRANSACTIONS",
       xirrPct: xirr == null ? null : xirr * 100, realizedGain: performanceUnavailable ? null : realized,
       unrealizedGain: performanceUnavailable ? null : purchaseValue != null ? terminalValue - purchaseValue : terminalValue - cost, terminalValue,
       flowCount: reportFlows.length, flows: reportFlows,
