@@ -51,6 +51,7 @@ export type DirectEquityContractNoteImport = {
 
 export type DirectEquityHoldingRow = {
   id: string;
+  terminalDate?: string | null;
   entityId?: string | null;
   entityName?: string | null;
   companyName?: string | null;
@@ -560,13 +561,27 @@ export function buildDirectEquityCompleteHistory(input: {
         const average = quantity > 0 ? cost / quantity : 0;
         const basis = Math.min(q, quantity) * average;
         realized += amount - basis;
-        quantity = Math.max(0, quantity - q); cost = Math.max(0, cost - basis);
+        // Keep the actual net quantity, even when chronology is invalid.
+        // Clamping hid an earlier shortfall and misreported the ending balance.
+        quantity -= q; cost = Math.max(0, cost - basis);
         flows.push({ date: row.tradeDate!, amount, id: row.id });
       }
     }
     const currentQuantity = bucket.holdings.reduce((sum, holding) => sum + (Number.isFinite(Number(holding.quantity)) ? Number(holding.quantity) : 0), 0);
     const terminalValue = bucket.holdings.reduce((sum, holding) => sum + (Number(holding.quantity || 0) > 0 && Number.isFinite(Number(holding.currentValue)) ? Number(holding.currentValue) : 0), 0);
-    if (terminalValue > 0) flows.push({ date: input.terminalDate, amount: terminalValue, id: `terminal:${bucket.key}` });
+    let invalidValuation = false;
+    let afterValuation = false;
+    for (const holding of bucket.holdings) {
+      if (!(Number(holding.quantity) > 0)) continue;
+      const date = holding.terminalDate === undefined ? input.terminalDate : holding.terminalDate;
+      if (!dateOk(date) || !(Number(holding.currentValue) > 0)) {
+        invalidValuation = true;
+        continue;
+      }
+      if (events.some(event => event.tradeDate! > date)) afterValuation = true;
+      flows.push({ date, amount: Number(holding.currentValue), id: `terminal:${bucket.key}:${holding.id}` });
+    }
+    if (afterValuation) bucket.warnings.push("A saved transaction date is after the dated ending valuation. Check the purchase/sale date; do not replace it with the entry date.");
     const reportFlows = aggregateFlows(flows);
     const quantityReconciliation = hasSplit
       ? (bucket.warnings.push("SPLIT history is unsupported; quantity reconciliation is unavailable."), { ledgerQuantity: quantity, currentQuantity, difference: currentQuantity - quantity, status: "UNAVAILABLE" as const })
@@ -583,7 +598,7 @@ export function buildDirectEquityCompleteHistory(input: {
         `Statement quantity bridge ${incompleteCheckpoint.fromDate} to ${incompleteCheckpoint.toDate} is ${incompleteCheckpoint.status.toLowerCase()}; gains and XIRR are unavailable.`,
       );
     }
-    const performanceUnavailable = oversold || quantityReconciliation.status !== "MATCHED" || !!incompleteCheckpoint;
+    const performanceUnavailable = oversold || quantityReconciliation.status !== "MATCHED" || !!incompleteCheckpoint || invalidValuation || afterValuation;
     const xirr = performanceUnavailable ? null
       : calculateXIRR(reportFlows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
     securities.push({

@@ -5,17 +5,26 @@ import type { DailyQuote } from "./daily-quote";
 import { buildHoldingLedgerCashFlows, selectCurrentLedgerVersions, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 
 type LedgerOptions = Parameters<typeof buildHoldingLedgerCashFlows>[0];
+export function stockHoldingValuation(options: {
+  holding: { quantity?: number | null; currentValue?: number | null };
+  quote?: DailyQuote; snapshotDate: string; currency: string | null;
+}) {
+  const { holding, quote, currency } = options;
+  const priced = !!quote && quote.currency === currency && Number.isFinite(quote.price) && quote.price > 0;
+  const observed = quote?.observedAt ? new Date(quote.observedAt) : null;
+  return {
+    date: priced
+      ? observed && Number.isFinite(observed.getTime()) ? observed.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : null
+      : assetDateToIso(options.snapshotDate),
+    value: priced ? Math.round(Number(holding.quantity) * quote!.price * 100) / 100 : holding.currentValue ?? null,
+  };
+}
 export function calculateStockHoldingPerformance(options: LedgerOptions & {
   holding: LedgerOptions["holding"] & { purchaseDate?: string | null; purchaseValue?: number | null; currentValue?: number | null };
   quote?: DailyQuote; snapshotDate: string; currency: string | null;
 }): AssetPerformanceComparison & { terminalValue: number | null } {
   const { holding, quote, currency } = options;
-  const priced = !!quote && quote.currency === currency && Number.isFinite(quote.price) && quote.price > 0;
-  const observed = quote?.observedAt ? new Date(quote.observedAt) : null;
-  const date = priced
-    ? observed && Number.isFinite(observed.getTime()) ? observed.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : null
-    : assetDateToIso(options.snapshotDate);
-  const value = priced ? Math.round(Number(holding.quantity) * quote!.price * 100) / 100 : holding.currentValue ?? null;
+  const { date, value } = stockHoldingValuation(options);
   const result: AssetPerformanceComparison & { terminalValue: number | null } = {
     rateUnit: "percentage-points", calculatedXirr: null, reportedXirr: null,
     asOfDate: date, terminalValue: value, calculationStatus: "unavailable",

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { dedupeCurrentPortfolioEntries } from "./current-value-aggregation";
+import { stockHoldingValuation } from "./stock-holding-performance";
 import {
   buildDirectEquityCompleteHistory,
   buildDirectEquitySnapshotQuantityChecks,
@@ -18,6 +19,52 @@ const report = (ledgerRows: any[], holdings: any[] = [], snapshotQuantityChecks?
     snapshotQuantityChecks,
   });
 const one = (r: ReturnType<typeof report>) => r.currencies[0].securities[0];
+
+test("portfolio terminal cash flow uses the position's quoted value and observation date", () => {
+  const holding = { id: "h", entityId: "e1", isin: "INE000A", quantity: 10, currentValue: null };
+  const valuation = stockHoldingValuation({
+    holding, snapshotDate: "2024-08-20", currency: "INR",
+    quote: { price: 120, currency: "INR", observedAt: "2024-09-11T10:00:00Z" } as any,
+  });
+  const result = one(report([row("buy", "BUY", "2024-07-27", 10, 1000)], [
+    { ...holding, currentValue: valuation.value, terminalDate: valuation.date },
+  ]));
+  assert.equal(result.terminalValue, 1200);
+  assert.equal(result.flows.at(-1)?.date, "2024-09-11");
+  assert.notEqual(result.xirrPct, null);
+});
+
+test("a purchase after the quote reconciles units but flags the actual date problem", () => {
+  const result = one(report([row("buy", "BUY", "2024-09-14", 10, 1000)], [
+    { id: "h", entityId: "e1", isin: "INE000A", quantity: 10, currentValue: 1200, terminalDate: "2024-09-07" },
+  ]));
+  assert.equal(result.quantityReconciliation.status, "MATCHED");
+  assert.equal(result.xirrPct, null);
+  assert.ok(result.reconciliation.warnings.some(w => w.includes("after the dated ending valuation")));
+});
+
+test("an earlier oversell does not inflate the net ledger quantity after a later purchase", () => {
+  const result = one(report([
+    row("buy1", "BUY", "2023-07-04", 5200, 52000),
+    row("buy2", "BUY", "2023-08-02", 18477, 184770),
+    row("sale1", "SELL", "2024-01-31", 10000, 110000),
+    row("sale2", "SELL", "2024-02-06", 10000, 110000),
+    row("sale3", "SELL", "2024-03-14", 4800, 52800),
+    row("buy3", "BUY", "2024-08-03", 18300, 183000),
+  ], [{ id: "h", entityId: "e1", isin: "INE000A", quantity: 17177, currentValue: 200000 }]));
+  assert.equal(result.quantityReconciliation.ledgerQuantity, 17177);
+  assert.equal(result.quantityReconciliation.status, "MATCHED");
+  assert.equal(result.xirrPct, null);
+  assert.ok(result.reconciliation.warnings.some(w => w.includes("exceeds acquired")));
+});
+
+test("an undated quote never produces an apparently valid portfolio XIRR", () => {
+  const result = one(report([row("buy", "BUY", "2024-07-27", 10, 1000)], [
+    { id: "h", entityId: "e1", isin: "INE000A", quantity: 10, currentValue: 1200, terminalDate: null },
+  ]));
+  assert.equal(result.xirrPct, null);
+  assert.equal(result.flows.length, 1);
+});
 
 test("current-book selection does not label a reconciled holding's old import as missing history", () => {
   const owner = "e1";

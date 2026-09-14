@@ -181,10 +181,13 @@ export default function StockPosition() {
         withholdingTax: trade.withholdingTax == null ? "" : String(trade.withholdingTax),
         notes: trade.notes || "",
       }));
-    setDrafts(rows.length ? rows : [newDraft(investmentCurrency || "")]);
+    setDrafts(rows.length ? rows : [{
+      ...newDraft(investmentCurrency || ""),
+      tradeDate: assetDateToIso(holding?.purchaseDate) || "",
+    }]);
     setExpectedActiveIds(activeHistoryTrades.map(trade => trade.id));
     setCurrencyChangeReviewed(false);
-  }, [activeHistoryVersion, tradesQuery.isSuccess, historyDirty, investmentCurrency]);
+  }, [activeHistoryVersion, tradesQuery.isSuccess, historyDirty, investmentCurrency, holding?.purchaseDate]);
   const hasLegacyCurrencyRows = !!investmentCurrency && drafts.some(draft =>
     draft.currency !== investmentCurrency
   );

@@ -10,7 +10,10 @@ type SecurityIssue = {
 
 function reason(row: SecurityIssue): string {
   const warnings = row.reconciliation?.warnings || [];
-  if (warnings.some(w => /exceeds acquired/i.test(w))) return "A sale exceeds the quantity acquired before that sale.";
+  if (warnings.some(w => /exceeds acquired/i.test(w))) return row.quantityReconciliation.status === "MATCHED"
+    ? "Ending quantities reconcile, but an earlier sale exceeds the shares acquired by that date. Check the dated sequence."
+    : "A sale exceeds the quantity acquired before that sale.";
+  if (warnings.some(w => /after the dated ending valuation/i.test(w))) return "A purchase/sale is dated after the displayed valuation. Check the actual transaction date, not the date the history was entered.";
   if (warnings.some(w => /SPLIT/i.test(w))) return "Corporate-action history needs review.";
   if (warnings.length) return "Transaction or historical-statement reconciliation needs review.";
   const q = row.quantityReconciliation;
@@ -29,7 +32,7 @@ export function DirectStockHistoryIssues({ currencies }: {
   if (!issues.length) return null;
   return <details className="border-t px-5 py-3 text-sm" data-testid="direct-stock-history-issues">
     <summary className="cursor-pointer font-medium">Review {issues.length} XIRR calculation issues</summary>
-    <p className="my-3 text-xs text-muted-foreground">These are calculation or matching issues, not a statement that your saved histories are missing. Review the reason before entering transactions again.</p>
+    <p className="my-3 text-xs text-muted-foreground">These are calculation or matching issues, not a statement that your saved histories are missing. Strategy allocations are not reconciliation issues and are not included here. Review the owner and reason before entering transactions again.</p>
     <div className="overflow-x-auto">
       <table className="w-full text-left text-xs" data-private>
         <thead><tr className="border-b"><th className="p-2">Owner / position</th><th className="p-2">Ledger units</th><th className="p-2">Holding units</th><th className="p-2">Reason</th></tr></thead>

@@ -216,7 +216,7 @@ import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMa
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
-import { calculateStockHoldingPerformance } from "./stock-holding-performance";
+import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import {
   applyEffectiveLrsHistoryToTerminal,
@@ -9116,8 +9116,13 @@ export async function registerRoutes(
             entry.holdings = entry.holdings.map(row => effectiveById.get(row.id) || row);
           }
           const selected = selectDashboardSnapshotForScope(portfolio, entries, null, false);
+          const sourceDates = new Map(entries.flatMap(entry =>
+            entry.holdings.map(holding => [holding.id, entry.latest.asOfDate] as const)));
           const normalizeHolding = (holding: any) => ({
             ...holding,
+            portfolioId: portfolio.id,
+            quoteMarket: portfolio.market,
+            snapshotDate: sourceDates.get(holding.id) || selected?.latest?.asOfDate,
             entityId: holding.entityId || portfolio.entityId || null,
             entityName: null,
             currency: holding.currency || portfolio.currency || "INR",
@@ -9215,6 +9220,26 @@ export async function registerRoutes(
       // keep their own accounting and must not block this report.
       const currentHoldings = snapshotHoldings
         .filter((holding: any) => matchesIdentitySafeEntityScope(holding, scope));
+      // Use precisely the same quote observation date and native value as
+      // the position page; never relabel a stored snapshot value as today's.
+      const quoteResolver = await loadSecurityQuoteResolver();
+      const symbolsByHolding = new Map<string, string>();
+      for (const holding of currentHoldings) {
+        if (!isLiveQuoteEligibleHolding(holding, "DIRECT_EQUITY")) continue;
+        const symbol = resolveDatabaseFirstQuoteSymbol(holding, quoteResolver, holding.quoteMarket);
+        if (symbol) symbolsByHolding.set(holding.id, symbol);
+      }
+      const symbols = Array.from(new Set(symbolsByHolding.values()));
+      const quotes = symbols.length ? await getLiveQuotes(symbols) : {};
+      for (const holding of currentHoldings) {
+        const symbol = symbolsByHolding.get(holding.id);
+        const valuation = stockHoldingValuation({
+          holding, quote: symbol ? quotes[symbol] : undefined,
+          currency: holding.currency, snapshotDate: holding.snapshotDate,
+        });
+        holding.currentValue = valuation.value;
+        holding.terminalDate = valuation.date;
+      }
       const rawLedgerRows = data.transactions
         .filter((row: any) => row.portfolioType === "DIRECT_EQUITY" && row.assetType === "equity")
         .filter((row: any) => matchesIdentitySafeEntityScope(row, scope));
