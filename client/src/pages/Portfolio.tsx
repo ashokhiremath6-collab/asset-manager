@@ -8,6 +8,7 @@ import { trackEvent } from "@/lib/analytics";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
+import { DirectStockHistoryIssues } from "@/components/DirectStockHistoryIssues";
 import { AssetEntryMenu, AssetEntryAction } from "@/components/AssetEntryMenu";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -775,7 +776,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   const unavailablePositions = (currencyReport.securities || []).filter(
                     (security: any) => security.xirrPct == null,
                   ).length;
-                  const firstReconciliationWarning = currencyReport.consolidated?.reconciliation?.warnings?.[0];
                   return (
                     <div key={currencyReport.currency} className="text-right">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -791,8 +791,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       </p>
                       {xirr == null && unavailablePositions > 0 && (
                         <p className="mt-1 max-w-64 text-xs text-muted-foreground">
-                          {unavailablePositions} position{unavailablePositions === 1 ? "" : "s"} need complete reconciled trade history
-                          {firstReconciliationWarning ? ` · ${firstReconciliationWarning}` : ""}
+                          {unavailablePositions} record{unavailablePositions === 1 ? "" : "s"} need calculation review. See the issues below.
                         </p>
                       )}
                     </div>
@@ -801,6 +800,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </div>
             )}
           </CardContent>
+          <DirectStockHistoryIssues currencies={directHistory?.currencies || []} />
         </Card>
       )}
 

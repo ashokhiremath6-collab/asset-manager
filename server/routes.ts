@@ -9108,6 +9108,15 @@ export async function registerRoutes(
             latest: snapshot,
             holdings: await storage.getHoldingsBySnapshot(snapshot.id, tx),
           })));
+          // The position page reads effective corrections, not raw imported
+          // identities/quantities. Apply the same overlay before selection.
+          const effectiveRows = await overlayHoldingRows(
+            tx, tenantId, "equity_holding", entries.flatMap(entry => entry.holdings),
+          );
+          const effectiveById = new Map(effectiveRows.map(row => [row.id, row]));
+          for (const entry of entries) {
+            entry.holdings = entry.holdings.map(row => effectiveById.get(row.id) || row);
+          }
           const selected = selectDashboardSnapshotForScope(portfolio, entries, null, false);
           const normalizeHolding = (holding: any) => ({
             ...holding,
@@ -9153,18 +9162,23 @@ export async function registerRoutes(
             });
           }
           return {
+            portfolio,
+            latest: selected?.latest || null,
             portfolioId: portfolio.id,
             currentHoldings,
             quantitySnapshots,
             hasAuthoritativeCurrent: !!selected?.latest && selected.latest.evidenceKind !== "HISTORY_ONLY",
           };
         }));
+        // Re-imported copies of the same book are historical evidence, not
+        // additional current positions. Match Dashboard/Family Summary policy.
+        const currentPortfolioEvidence = dedupeCurrentPortfolioEntries(portfolioEvidence);
         return {
           transactions,
           workspaceEntities,
-          currentPortfolioHoldings: portfolioEvidence.flatMap((item) => item.currentHoldings),
-          quantitySnapshots: portfolioEvidence.flatMap((item) => item.quantitySnapshots),
-          missingAuthoritativeCurrentPortfolioIds: portfolioEvidence
+          currentPortfolioHoldings: currentPortfolioEvidence.flatMap((item) => item.currentHoldings),
+          quantitySnapshots: currentPortfolioEvidence.flatMap((item) => item.quantitySnapshots),
+          missingAuthoritativeCurrentPortfolioIds: currentPortfolioEvidence
             .filter((item) => !item.hasAuthoritativeCurrent)
             .map((item) => item.portfolioId),
           equityLineRows: [...promoterRows, ...iiflRows],

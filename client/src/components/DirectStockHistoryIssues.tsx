@@ -1,0 +1,45 @@
+type SecurityIssue = {
+  entityName: string;
+  name: string;
+  securityKey: string;
+  xirrPct: number | null;
+  terminalValue: number;
+  quantityReconciliation: { ledgerQuantity: number; currentQuantity: number; status: string };
+  reconciliation: { warnings: string[] };
+};
+
+function reason(row: SecurityIssue): string {
+  const warnings = row.reconciliation?.warnings || [];
+  if (warnings.some(w => /exceeds acquired/i.test(w))) return "A sale exceeds the quantity acquired before that sale.";
+  if (warnings.some(w => /SPLIT/i.test(w))) return "Corporate-action history needs review.";
+  if (warnings.length) return "Transaction or historical-statement reconciliation needs review.";
+  const q = row.quantityReconciliation;
+  if (q.currentQuantity === 0 && q.ledgerQuantity !== 0) return "Ledger-only record: no matching current holding. Check ownership and identity.";
+  if (q.ledgerQuantity === 0 && q.currentQuantity > 0) return "No qualifying transactions linked to this current record. Saved history may belong to another record.";
+  if (q.status !== "MATCHED") return "Net transaction quantity differs from the current holding.";
+  if (q.currentQuantity > 0 && !(row.terminalValue > 0)) return "Quantities reconcile, but the report has no positive ending valuation.";
+  return "Quantities reconcile; dated cash flows and ending valuation do not yield a valid XIRR.";
+}
+
+export function DirectStockHistoryIssues({ currencies }: {
+  currencies: { currency: string; securities: SecurityIssue[] }[];
+}) {
+  const issues = currencies.flatMap(c => (c.securities || [])
+    .filter(s => s.xirrPct == null).map(s => ({ ...s, currency: c.currency })));
+  if (!issues.length) return null;
+  return <details className="border-t px-5 py-3 text-sm" data-testid="direct-stock-history-issues">
+    <summary className="cursor-pointer font-medium">Review {issues.length} XIRR calculation issues</summary>
+    <p className="my-3 text-xs text-muted-foreground">These are calculation or matching issues, not a statement that your saved histories are missing. Review the reason before entering transactions again.</p>
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-xs" data-private>
+        <thead><tr className="border-b"><th className="p-2">Owner / position</th><th className="p-2">Ledger units</th><th className="p-2">Holding units</th><th className="p-2">Reason</th></tr></thead>
+        <tbody>{issues.map((row, i) => <tr key={`${row.currency}:${row.securityKey}:${i}`} className="border-b last:border-0">
+          <td className="p-2"><p className="font-medium">{row.name}</p><p className="text-muted-foreground">{row.entityName} · {row.currency}</p></td>
+          <td className="p-2 tabular-nums">{row.quantityReconciliation.ledgerQuantity.toLocaleString("en-IN")}</td>
+          <td className="p-2 tabular-nums">{row.quantityReconciliation.currentQuantity.toLocaleString("en-IN")}</td>
+          <td className="min-w-56 p-2">{reason(row)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </details>;
+}

@@ -20,6 +20,13 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
     { id: "a", snapshotId: "snapshot", companyName: "Astec owned stock", entityId: "astec", entityName: "Astec Crop Care Pvt Ltd", quantity: 10, currentValue: 1000, purchaseValue: 900, currency: "INR" },
     { id: "b", snapshotId: "snapshot", companyName: "Other owned stock", entityId: "other", entityName: "Other Owner", quantity: 20, currentValue: 2000, purchaseValue: 1800, currency: "INR" },
   ])));
+  await page.route("**/api/trade-transactions/direct-equity-complete-history?*", route => route.fulfill(json({
+    currencies: [{ currency: "INR", consolidated: { xirrPct: null }, securities: [
+      { entityName: "Astec Crop Care Pvt Ltd", name: "Valuation missing example", securityKey: "example", xirrPct: null,
+        terminalValue: 0, quantityReconciliation: { ledgerQuantity: 10, currentQuantity: 10, status: "MATCHED" },
+        reconciliation: { warnings: [] } },
+    ] }],
+  })));
   const historyScopes: string[] = [];
   page.on("request", request => {
     if (request.url().includes("complete-history")) historyScopes.push(request.url());
@@ -30,6 +37,9 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await expect(page.getByText("Other owned stock", { exact: true })).toHaveCount(0);
   await expect(page.getByTestId("direct-stocks-snapshot-total")).toContainText("1,000");
   await expect.poll(() => historyScopes.some(url => url.includes("entityIds=astec"))).toBe(true);
+  await expect(page.getByTestId("card-direct-stocks-portfolio-xirr")).not.toContainText("need complete reconciled trade history");
+  await page.getByText("Review 1 XIRR calculation issues", { exact: true }).click();
+  await expect(page.getByTestId("direct-stock-history-issues")).toContainText("Quantities reconcile, but the report has no positive ending valuation");
 
   // An explicit page selection still works, but a later sidebar change wins.
   await page.getByTestId("select-direct-stocks-scope").click();

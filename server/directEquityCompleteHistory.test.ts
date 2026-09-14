@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { dedupeCurrentPortfolioEntries } from "./current-value-aggregation";
 import {
   buildDirectEquityCompleteHistory,
   buildDirectEquitySnapshotQuantityChecks,
@@ -17,6 +18,42 @@ const report = (ledgerRows: any[], holdings: any[] = [], snapshotQuantityChecks?
     snapshotQuantityChecks,
   });
 const one = (r: ReturnType<typeof report>) => r.currencies[0].securities[0];
+
+test("current-book selection does not label a reconciled holding's old import as missing history", () => {
+  const owner = "e1";
+  const current = { id: "current-holding", entityId: owner, companyName: "Example Glass", quantity: 54813, currentValue: 14113251 };
+  const entries = [
+    { portfolio: { id: "old-book", type: "DIRECT_EQUITY", name: "Direct Equity", entityId: null },
+      latest: { asOfDate: "08-Mar-2026" }, holdings: [{ ...current, id: "old-holding" }] },
+    { portfolio: { id: "current-book", type: "DIRECT_EQUITY", name: "Direct Equity", entityId: null },
+      latest: { asOfDate: "2026-08-20" }, holdings: [current] },
+  ];
+  const selected = dedupeCurrentPortfolioEntries(entries);
+  assert.equal(selected.length, 1);
+  const ledgerRows = [
+    row("b1", "BUY", "2024-07-31", 20948, 7893415.88),
+    row("b2", "BUY", "2024-08-21", 23000, 9899890),
+    row("b3", "BUY", "2024-08-23", 18200, 7852754),
+    row("s1", "SELL", "2026-09-04", 7335, 3083780.7),
+  ].map(r => ({ ...r, isin: null, appliedHoldingId: current.id, entryMode: "HISTORY_ONLY", portfolioId: "current-book" }));
+  const result = buildDirectEquityCompleteHistory({
+    ledgerRows, holdings: selected.flatMap(e => e.holdings), terminalDate: "2026-09-14",
+  }).currencies[0];
+  assert.equal(result.securities.length, 1);
+  assert.equal(result.securities[0].quantityReconciliation.status, "MATCHED");
+  assert.equal(result.securities[0].quantityReconciliation.ledgerQuantity, 54813);
+  assert.notEqual(result.consolidated.xirrPct, null);
+  assert.equal(entries[0].holdings[0].id, "old-holding", "historical evidence remains untouched");
+});
+
+test("current-book selection preserves separately owned portfolios and unrelated custodians", () => {
+  const entries = [
+    { portfolio: { id: "a", name: "Direct Equity", type: "DIRECT_EQUITY", entityId: "e1" }, latest: { asOfDate: "2026-08-20" } },
+    { portfolio: { id: "b", name: "Direct Equity", type: "DIRECT_EQUITY", entityId: "e2" }, latest: { asOfDate: "2026-08-20" } },
+    { portfolio: { id: "c", name: "Other Custodian", type: "DIRECT_EQUITY", entityId: "e1" }, latest: { asOfDate: "2026-08-20" } },
+  ];
+  assert.equal(dedupeCurrentPortfolioEntries(entries).length, 3);
+});
 
 test("unclassified same-day manual/import rows remain additive", () => {
   const s = one(report(
