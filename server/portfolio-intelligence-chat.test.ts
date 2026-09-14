@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { calculateScopedFundPerformance } from "./intelligence-mf-performance";
 import assert from "node:assert/strict";
 import type { ChatCompletionMessage, ChatCompletionMessageParam } from "openai/resources/chat/completions";
-import { PortfolioConversationStore, runPortfolioConversation, chatRequestSchema } from "./portfolio-intelligence-chat";
+import { PortfolioConversationStore, runPortfolioConversation, chatRequestSchema, intelligenceFailureCode } from "./portfolio-intelligence-chat";
 import type { IntelligenceResult } from "../shared/portfolio-intelligence";
 
 const answer = (text: string): ChatCompletionMessage => ({ role: "assistant", content: text, refusal: null });
@@ -168,7 +168,7 @@ test("limits tool loops and expires idle conversations", async () => {
   }), (e: any) => e.status === 409);
   await assert.rejects(runPortfolioConversation(options, {
     store, complete: async () => tool("search_records", { name: "", offset: 0, includeHoldings: false }),
-  }), /Too many tool calls/);
+  }), /Model requested tools during final answer/);
 });
 
 test("comparisons can return multiple separate engine calculations, not blended model arithmetic", async () => {
@@ -233,4 +233,55 @@ test("review instructions permit reported evidence and prioritize judgment rathe
     assert.match(JSON.stringify(messages.at(-1)), /14.51/);
     return answer("Review the PMS using its reported multi-year record before switching. [S1]");
   } });
+});
+
+test("ten lookups finish with a tools-disabled answer instead of discarding collected evidence", async () => {
+  const { options, store } = setup();
+  let lookups = 0;
+  const result = await runPortfolioConversation({ ...options,
+    records: { search: async () => { lookups++; return { records: [{ name: "Example", reportedReturn: 12 }] }; } },
+  }, { store, complete: async (messages, tools) => {
+    if (tools.length) return tool("search_records", { name: "", offset: 0, includeHoldings: true });
+    assert.match(JSON.stringify(messages), /reportedReturn/);
+    assert.match(String(messages.at(-1)?.content), /lookup budget is now closed/);
+    return answer("Here is a scoped assessment; other holdings remain unreviewed. [S1]");
+  } });
+  assert.equal(lookups, 10);
+  assert.match(result.answer, /scoped assessment/);
+  assert.ok(result.conversationId);
+});
+
+test("slow evidence lookups reserve time for the answer rather than starting more analysis", async () => {
+  const { options, store } = setup();
+  let clock = 0, lookups = 0;
+  await runPortfolioConversation({ ...options,
+    records: { search: async () => { lookups++; clock = 66000; return { records: ["Example"] }; } },
+  }, { store, now: () => clock, complete: async (messages, tools) => tools.length
+    ? tool("search_records", { name: "", offset: 0, includeHoldings: true })
+    : answer("The available records support this limited assessment. [S1]") });
+  assert.equal(lookups, 1);
+});
+
+test("oversized collected evidence does not prevent saving a completed answer and safe follow-up", async () => {
+  const { options, store } = setup();
+  const first = await runPortfolioConversation({ ...options,
+    records: { search: async () => ({ records: ["x".repeat(25000)] }) },
+  }, { store, complete: async (_messages, tools) => tools.length
+    ? tool("search_records", { name: "", offset: 0, includeHoldings: true })
+    : answer("Reviewed the retrieved records, with scope limitations. [S1]") });
+  assert.ok(JSON.stringify(store.snapshot()).length < 180000);
+  await runPortfolioConversation({ ...options, question: "Explain that", conversationId: first.conversationId }, {
+    store, complete: async messages => {
+      assert.match(JSON.stringify(messages), /prior_evidence_not_retained/);
+      assert.match(JSON.stringify(messages), /Reviewed the retrieved records/);
+      return answer("I need to retrieve the detailed evidence again before quoting it.");
+    },
+  });
+});
+
+test("safe failure codes identify internal limits without logging sensitive upstream text", () => {
+  assert.equal(intelligenceFailureCode(new Error("Too many tool calls")), "lookup_limit");
+  assert.equal(intelligenceFailureCode(new Error("Conversation limit reached")), "history_size");
+  assert.equal(intelligenceFailureCode(new Error("private upstream response secret")), "unclassified_failure");
+  assert.equal(intelligenceFailureCode({ name: "APIConnectionTimeoutError" }), "upstream_timeout");
 });

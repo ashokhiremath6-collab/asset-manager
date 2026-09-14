@@ -106,6 +106,42 @@ export class PortfolioConversationStore {
 }
 const conversations = new PortfolioConversationStore();
 
+/** Log categories only, never upstream messages which may contain private data. */
+export function intelligenceFailureCode(error: unknown): string {
+  const e = error as { message?: string; name?: string; code?: string; status?: number };
+  const known: Record<string, string> = {
+    "Conversation deadline exceeded": "analysis_deadline",
+    "Too many tool calls": "lookup_limit",
+    "Conversation did not finish": "unfinished_analysis",
+    "Conversation limit reached": "history_size",
+    "No usable answer": "empty_or_refused_answer",
+    "Empty model response": "empty_model_response",
+    "Model requested tools during final answer": "final_answer_tool_request",
+    "Conversation expired": "conversation_expired",
+  };
+  if (typeof e?.message === "string" && Object.hasOwn(known, e.message)) return known[e.message];
+  if (e?.name === "APIConnectionTimeoutError" || e?.code === "ETIMEDOUT") return "upstream_timeout";
+  if (e?.status === 429) return "upstream_rate_limit";
+  if (e?.name === "APIConnectionError") return "upstream_connection";
+  return "unclassified_failure";
+}
+
+/** Keep transcripts bounded without failing an already-generated answer.
+ * Large tool evidence is explicitly omitted, never represented as complete. */
+function retainedMessages(messages: ChatCompletionMessageParam[]): ChatCompletionMessageParam[] {
+  const retained = messages.map(message => message.role === "tool" && typeof message.content === "string"
+    && message.content.length > 12000 ? {
+      ...message, content: JSON.stringify({ status: "prior_evidence_not_retained",
+        reason: "This earlier tool response exceeded the conversation retention budget. Retrieve fresh scoped records before relying on its details. This does not mean the records are missing." }),
+    } : message);
+  while (JSON.stringify(retained).length > 160000) {
+    const nextTurn = retained.findIndex((message, index) => index > 0 && message.role === "user");
+    if (nextTurn < 0) break;
+    retained.splice(0, nextTurn);
+  }
+  return retained;
+}
+
 function instruction(today: string) {
   return `You are the read-only portfolio assistant inside Equity Decision Desk. Today in India is ${today}.
 Have a natural, helpful conversation. Understand the user's intent and use earlier turns to resolve "it", "the other one", "what about last year", and similar follow-ups. Do not reduce every question containing XIRR to a return calculation.
@@ -140,20 +176,22 @@ You may need several tool calls for a comparison. If a tool fails or coverage is
 export async function runPortfolioConversation(options: {
   question: string; conversationId?: string; scopeKey: string; today: string;
   records: IntelligenceRecordTools; calculate: (intent: IntelligenceIntent) => Promise<IntelligenceResult>;
-}, dependencies: { complete?: Complete; store?: PortfolioConversationStore } = {}): Promise<IntelligenceResult> {
+}, dependencies: { complete?: Complete; store?: PortfolioConversationStore; now?: () => number } = {}): Promise<IntelligenceResult> {
   const store = dependencies.store || conversations;
   const { id, session } = store.get(options.conversationId, options.scopeKey);
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: instruction(options.today) }, ...session.messages,
     { role: "user", content: options.question },
   ];
-  const deadline = Date.now() + 100000;
+  const now = dependencies.now || Date.now;
+  const deadline = now() + 100000;
   const complete: Complete = dependencies.complete || (async (history, tools) => {
     const { openai } = await import("./replit_integrations/image/client");
     const response = await openai.chat.completions.create({
-      model: "gpt-5", messages: history, tools, tool_choice: "auto",
-      parallel_tool_calls: false, max_completion_tokens: 3500, reasoning_effort: "low",
-    }, { timeout: Math.max(1, Math.min(35000, deadline - Date.now())), maxRetries: 0 });
+      model: "gpt-5", messages: history,
+      ...(tools.length ? { tools, tool_choice: "auto" as const, parallel_tool_calls: false } : {}),
+      max_completion_tokens: tools.length ? 3500 : 6000, reasoning_effort: "low",
+    }, { timeout: Math.max(1, Math.min(35000, deadline - now())), maxRetries: 0 });
     return response.choices[0]?.message;
   });
   const calculations: IntelligenceResult[] = [];
@@ -161,14 +199,25 @@ export async function runPortfolioConversation(options: {
   const stockCalculations: NonNullable<IntelligenceResult["stockCalculations"]> = [];
   const sources: NonNullable<IntelligenceResult["sources"]> = [];
   let calls = 0;
-  for (let round = 0; round < 11; round++) {
-    if (Date.now() >= deadline) throw new Error("Conversation deadline exceeded");
-    const message = await complete(messages, portfolioConversationTools);
+  let finishNow = false;
+  for (let round = 0; round < 12; round++) {
+    if (now() >= deadline) throw new Error("Conversation deadline exceeded");
+    const finalizing = finishNow || calls >= 10 || deadline - now() <= 35000;
+    const message = await complete(finalizing ? [...messages, {
+      role: "system", content: "The lookup budget is now closed. Give the best useful answer supported by the evidence already retrieved. No further tools are available. Clearly identify any unreviewed holdings, periods or unavailable metrics; do not invent missing evidence or imply complete portfolio coverage. Lead with justified conclusions, not requests to retry.",
+    }] : messages, finalizing ? [] : portfolioConversationTools);
     if (!message) throw new Error("Empty model response");
     if (message.tool_calls?.length) {
-      if (calls + message.tool_calls.length > 10) throw new Error("Too many tool calls");
+      if (finalizing) throw new Error("Model requested tools during final answer");
       messages.push({ role: "assistant", content: message.content || null, tool_calls: message.tool_calls });
       for (const call of message.tool_calls) {
+        if (calls >= 10 || deadline - now() <= 35000) {
+          finishNow = true;
+          messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({
+            status: "not_run", reason: "Lookup budget closed to reserve time for the answer. No evidence was retrieved by this call.",
+          }) });
+          continue;
+        }
         calls++;
         if (call.type !== "function") throw new Error("Unsupported tool");
         const sourceId = `S${++session.sourceSequence}`;
@@ -231,13 +280,15 @@ export async function runPortfolioConversation(options: {
       continue;
     }
     let answer = message.content?.trim();
-    if (!answer || message.refusal) throw new Error("No usable answer");
+    if (message.refusal) throw new Error("No usable answer");
+    if (!answer && !finalizing) { finishNow = true; continue; }
+    if (!answer) throw new Error("No usable answer");
     const availableSources = [...session.sources, ...sources];
     const knownIds = new Set(availableSources.map(s => s.id));
     answer = answer.replace(/\[(S\d+)\]/g, (citation, sourceId) => knownIds.has(sourceId) ? citation : "[source unavailable]");
     const citedPriorSources = session.sources.filter(s => answer!.includes(`[${s.id}]`));
     messages.push({ role: "assistant", content: answer });
-    store.commit(id, { ...session, turns: session.turns + 1, messages: messages.slice(1), sources: availableSources });
+    store.commit(id, { ...session, turns: session.turns + 1, messages: retainedMessages(messages.slice(1)), sources: availableSources });
     return {
       conversationId: id, question: options.question, answer, responseKind: "conversation",
       startDate: "", endDate: "", rows: [], notes: [], calculations, schemeCalculations, stockCalculations, sources: [...citedPriorSources, ...sources],

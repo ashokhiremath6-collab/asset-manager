@@ -10287,7 +10287,7 @@ export async function registerRoutes(
   app.post("/api/portfolio-intelligence", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const key = `${tenantId}:${getUserId(req)}`;
-    const { chatRequestSchema, runPortfolioConversation, PortfolioConversationStore } = await import("./portfolio-intelligence-chat");
+    const { chatRequestSchema, runPortfolioConversation, PortfolioConversationStore, intelligenceFailureCode } = await import("./portfolio-intelligence-chat");
     const parsed = chatRequestSchema.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ message: "Enter a question between 3 and 4,000 characters with a valid conversation ID." }); return; }
     const now = Date.now();
@@ -10297,6 +10297,7 @@ export async function registerRoutes(
     }
     intelligenceRequests.set(key, now);
     intelligenceInFlight.add(key);
+    let failureStage = "load_records";
     try {
       const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
       const { loadIntelligenceRecords } = await import("./portfolio-intelligence-records");
@@ -10307,6 +10308,7 @@ export async function registerRoutes(
       // Reuse the authenticated PostgreSQL-backed session, so conversation context
       // survives autoscale worker changes without new tables or portfolio writes.
       const conversationStore = new PortfolioConversationStore(Date.now, (req.session as any).portfolioIntelligence || []);
+      failureStage = "analysis";
       const answer = await runPortfolioConversation({
         ...parsed.data, today, scopeKey: JSON.stringify([tenantId, getUserId(req), scopeIds, includeUnassigned]),
         records,
@@ -10316,11 +10318,14 @@ export async function registerRoutes(
           return answerPortfolioQuestion(parsed.data.question, intent, report, equityNames);
         },
       }, { store: conversationStore });
+      failureStage = "save_conversation";
       (req.session as any).portfolioIntelligence = conversationStore.snapshot();
       await new Promise<void>((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
       res.json(answer);
     } catch (error: any) {
-      console.error("[portfolio-intelligence] Request failed:", error?.name);
+      console.error("[portfolio-intelligence] Request failed:", {
+        stage: failureStage, code: intelligenceFailureCode(error), elapsedMs: Date.now() - now,
+      });
       res.status(error?.status === 409 ? 409 : error?.status === 400 ? 400 : 503).json({
         message: error?.status === 409 ? "This conversation expired or its scope changed. Start a new conversation to continue."
           : error?.status === 400 ? "The selected scope or question is invalid. Select a valid scope and try again."

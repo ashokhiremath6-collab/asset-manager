@@ -50,3 +50,9 @@ Broad improvement requests require evidence-backed investment judgment now, not 
 **Why:** The user rejected a reply that postponed nearly all decisions until history reconstruction despite available holdings, reported returns and market data. Completeness requirements belong to the metric they protect, not to every possible conclusion.
 
 **How to apply:** Lead with prioritized, conditional actions tied to retrieved records; use dated statement-reported returns without relabelling them XIRR. Missing flows still block unsupported personal calculations, not qualitative review. Retrieve remaining pages before claiming portfolio coverage. Do not infer actual overlap from similar fund mandates or recommend switching solely on one-year returns. Keep decision-specific gaps secondary.
+
+Lookup budgets must reserve a tools-disabled final-answer phase; transcript retention must not reject an already-generated answer.
+
+**Why:** Broad reviews can consume every lookup or accumulate large evidence payloads. A bounded analysis should return an honestly scoped assessment, not lose all useful evidence at the final limit.
+
+**How to apply:** Stop new lookups before the deadline, preserve room for synthesis, explicitly identify unreviewed scope, and omit oversized historical tool payloads with a refresh-required marker. Actual database/provider failures remain failures. Log safe stage and failure categories, never raw upstream messages or financial records.
