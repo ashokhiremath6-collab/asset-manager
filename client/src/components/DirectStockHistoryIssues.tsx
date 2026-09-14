@@ -11,6 +11,8 @@ type SecurityIssue = {
 
 function reason(row: SecurityIssue): string {
   const warnings = row.reconciliation?.warnings || [];
+  const groupIssue = warnings.find(w => /Allocation-specific|uniquely linked cash-flow|different quantities or valuations/i.test(w));
+  if (groupIssue) return groupIssue;
   const identityIssue = warnings.find(w => /Conflicting security identity|Legacy unassigned record/i.test(w));
   if (identityIssue) return identityIssue;
   if (warnings.some(w => /exceeds acquired/i.test(w))) return row.quantityReconciliation.status === "MATCHED"
@@ -35,7 +37,7 @@ export function DirectStockHistoryIssues({ currencies }: {
   if (!issues.length) return null;
   return <details className="border-t px-5 py-3 text-sm" data-testid="direct-stock-history-issues">
     <summary className="cursor-pointer font-medium">Review {issues.length} XIRR calculation issues</summary>
-    <p className="my-3 text-xs text-muted-foreground">These are calculation or matching issues, not a statement that your saved histories are missing. Strategy allocations are not reconciliation issues and are not included here. Review the owner and reason before entering transactions again.</p>
+    <p className="my-3 text-xs text-muted-foreground">These are calculation or matching limitations, not a statement that your saved histories are missing. A partial strategy allocation may lack its own dated history even when the full holding's history is complete. Review the owner and reason before entering transactions again.</p>
     <div className="overflow-x-auto">
       <table className="w-full text-left text-xs" data-private>
         <thead><tr className="border-b"><th className="p-2">Owner / position</th><th className="p-2">Ledger units</th><th className="p-2">Holding units</th><th className="p-2">Reason</th></tr></thead>

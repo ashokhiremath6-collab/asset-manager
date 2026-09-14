@@ -16,3 +16,9 @@ Legacy assignments created before owner allocation are safe only when the securi
 **Why:** Ownerless compatibility rows otherwise leak Ashok's category into Varun's same-security holding and duplicate that stock across owner views.
 
 **How to apply:** Project assignments onto current holdings at read time. New purchases may assign a subcategory in the same transaction as the single holding mutation; assigning or changing a subcategory on an existing holding must never alter its authoritative quantity. Validate replacements atomically against the correction-overlaid current quantity.
+
+Group XIRR is a current-holdings view, not a reconstructed lifetime strategy return. Combine actual dated cash flows for fully selected positions; do not average their returns or assume a present-day partial allocation applied throughout history.
+
+**Why:** Current allocation quantities do not establish which historical purchases and sales belonged to a strategy. Scaling the full holding's history would silently invent that attribution.
+
+**How to apply:** Combining categories may restore the full position and permit its existing history to be used once. Partial positions without allocation-specific history remain explicitly unavailable. Keep currencies separate and require the report's owner, quantity and ending value to match the displayed holding.

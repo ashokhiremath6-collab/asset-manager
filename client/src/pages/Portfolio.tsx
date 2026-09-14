@@ -39,6 +39,7 @@ import {
   suppressAmbiguousLegacyStockCategoryAllocations,
 } from "@/lib/direct-equity-consolidation";
 import { selectHoldingXirr } from "@/lib/holding-xirr-display";
+import { COMBINED_STOCK_GROUP, sliceStockGroup, stockGroupHistory } from "@/lib/stock-group-view";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
@@ -57,31 +58,6 @@ function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number
   // Under a day held → annualizing intraday moves is meaningless noise.
   if (years < 1 / 365.25) return null;
   return (Math.pow(currentValue / purchaseValue, 1 / years) - 1) * 100;
-}
-
-function sliceHoldingForStockCategory(holding: any, categoryId: string): any | null {
-  const allocations = Array.isArray(holding.stockCategoryAllocations)
-    ? holding.stockCategoryAllocations
-    : holding.stockCategory
-      ? [{ ...holding.stockCategory, quantity: holding.quantity }]
-      : [];
-  const allocation = allocations.find((row: any) => row.id === categoryId);
-  if (!allocation) return null;
-  const totalQuantity = Number(holding.quantity) || 0;
-  const allocatedQuantity = Math.min(totalQuantity, Number(allocation.quantity) || 0);
-  if (allocatedQuantity <= 0 || totalQuantity <= 0) return null;
-  const ratio = allocatedQuantity / totalQuantity;
-  const scaled = (value: unknown) => typeof value === "number" ? value * ratio : value;
-  return {
-    ...holding,
-    quantity: allocatedQuantity,
-    totalQuantity,
-    purchaseValue: scaled(holding.purchaseValue),
-    currentValue: scaled(holding.currentValue),
-    gainValue: scaled(holding.gainValue),
-    allocationPct: scaled(holding.allocationPct),
-    stockCategory: { id: allocation.id, name: allocation.name },
-  };
 }
 
 const CAP_COLORS: Record<string, string> = {
@@ -158,6 +134,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   useEffect(() => {
     if (
       stockCategoryFilter !== "all" &&
+      stockCategoryFilter !== COMBINED_STOCK_GROUP &&
       stockCategories &&
       !stockCategories.some((category: any) => category.id === stockCategoryFilter)
     ) {
@@ -204,8 +181,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const localScopeActive = isDirectEquity && effectiveLocalScope !== "all";
   const directHistoryScope = localScopeActive ? localEntityFilter : globalEntityFilter;
   const {
-    data: directHistory,
-    isLoading: loadingDirectHistory,
+    data: allDirectHistory,
+    isLoading: loadingDirectHistoryQuery,
     isError: directHistoryError,
   } = useQuery<any>({
     queryKey: [
@@ -508,7 +485,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     if (applyOwnerScope && !matchesSelectedHolding(h)) return [];
     const categoryHolding = stockCategoryFilter === "all"
       ? h
-      : sliceHoldingForStockCategory(h, stockCategoryFilter);
+      : sliceStockGroup(h, stockCategoryFilter);
     if (!categoryHolding) return [];
     if (searchQuery && !categoryHolding.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return [];
     if (sectorFilter !== "all" && (categoryHolding.sector || "Other") !== sectorFilter) return [];
@@ -520,6 +497,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const displayedHoldings = isDirectEquity && !isSubPortfolio
     ? consolidatedFilteredHoldings
     : filteredHoldings;
+  const selectedStockGroupName = stockCategoryFilter === COMBINED_STOCK_GROUP
+    ? "Stocks 1 + 2 + 3"
+    : stockCategories?.find(category => category.id === stockCategoryFilter)?.name || "Selected group";
+  const directHistory = stockCategoryFilter === "all" ? allDirectHistory
+    : allDirectHistory ? stockGroupHistory(allDirectHistory, displayedHoldings) : undefined;
+  const loadingDirectHistory = loadingDirectHistoryQuery || (stockCategoryFilter !== "all" && loadingConsolidatedHoldings);
   const directPortfolioCards = Array.from(
     filterAndSliceHoldings(consolidatedHoldings || [], false)
       .reduce((groups: Map<string, any>, holding: any) => {
@@ -725,6 +708,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All stocks</SelectItem>
+              <SelectItem value={COMBINED_STOCK_GROUP}>Stocks 1 + 2 + 3</SelectItem>
               {(stockCategories || []).map((category: any) => (
                 <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>
               ))}
@@ -757,9 +741,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <TrendingUp className="size-5" />
               </div>
               <div>
-                <p className="text-sm font-semibold">Direct Stocks Portfolio XIRR</p>
+                <p className="text-sm font-semibold">{stockCategoryFilter === "all" ? "Direct Stocks Portfolio XIRR" : `${selectedStockGroupName} XIRR`}</p>
                 <p className="text-xs text-muted-foreground">
-                  Since inception · reconciled cash flows · {directHistoryScope.label}
+                  {stockCategoryFilter === "all" ? "Since inception" : "Visible current holdings"} · reconciled cash flows · {directHistoryScope.label}
                 </p>
               </div>
             </div>
