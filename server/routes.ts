@@ -9093,12 +9093,10 @@ export async function registerRoutes(
       const userId = getUserId(req);
       const { contractNoteImports } = await import("@shared/schema");
       const data = await withTenantDbContext(userId, tenantId, async (tx) => {
-        const [transactions, workspaceEntities, tenantPortfolios, promoterRows, iiflRows, contractNoteImportRows] = await Promise.all([
+        const [transactions, workspaceEntities, tenantPortfolios, contractNoteImportRows] = await Promise.all([
           storage.getTradeTransactions(tenantId, tx),
           storage.getEntities(undefined, tenantId, tx),
           storage.getPortfolios(undefined, tenantId, tx),
-          storage.getEquityLineHoldings("PROMOTER", undefined, tenantId, tx),
-          storage.getEquityLineHoldings("IIFL", undefined, tenantId, tx),
           tx.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId)),
         ]);
         const directPortfolios = tenantPortfolios.filter((portfolio: any) => portfolio.type === "DIRECT_EQUITY");
@@ -9181,7 +9179,6 @@ export async function registerRoutes(
           missingAuthoritativeCurrentPortfolioIds: currentPortfolioEvidence
             .filter((item) => !item.hasAuthoritativeCurrent)
             .map((item) => item.portfolioId),
-          equityLineRows: [...promoterRows, ...iiflRows],
           contractNoteImportRows,
         };
       });
@@ -9194,11 +9191,6 @@ export async function registerRoutes(
       for (const entity of data.workspaceEntities) {
         const key = entity.name.trim().toUpperCase();
         entityNameCounts.set(key, (entityNameCounts.get(key) || 0) + 1);
-      }
-      const uniqueEntityByName = new Map<string, any>();
-      for (const entity of data.workspaceEntities) {
-        const key = entity.name.trim().toUpperCase();
-        if (entityNameCounts.get(key) === 1) uniqueEntityByName.set(key, entity);
       }
       const uniqueSelectedNames = new Set<string>();
       for (const entity of data.workspaceEntities) {
@@ -9219,26 +9211,9 @@ export async function registerRoutes(
         ...holding,
         entityName: holding.entityId ? entityNames[holding.entityId] || null : null,
       }));
-      const lineHoldings = data.equityLineRows.map((holding: any) => {
-        const exactEntity = holding.entityName
-          ? uniqueEntityByName.get(holding.entityName.trim().toUpperCase())
-          : null;
-        return {
-          id: holding.id,
-          entityId: exactEntity?.id || null,
-          entityName: exactEntity?.name || holding.entityName || null,
-          companyName: holding.name,
-          ticker: holding.ticker,
-          isin: holding.isin,
-          exchange: holding.exchange,
-          series: holding.series,
-          quantity: holding.quantity,
-          purchaseValue: holding.purchaseValue,
-          currentValue: holding.currentValue,
-          currency: "INR",
-        };
-      });
-      const currentHoldings = [...snapshotHoldings, ...lineHoldings]
+      // Direct Stocks is not the Promoter or IIFL register. Those positions
+      // keep their own accounting and must not block this report.
+      const currentHoldings = snapshotHoldings
         .filter((holding: any) => matchesIdentitySafeEntityScope(holding, scope));
       const rawLedgerRows = data.transactions
         .filter((row: any) => row.portfolioType === "DIRECT_EQUITY" && row.assetType === "equity")

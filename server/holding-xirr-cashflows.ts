@@ -1,4 +1,5 @@
 import type { XirrCashFlow } from "@shared/xirr";
+import { brokerFillSourceKey } from "./broker-fill-source-key";
 
 type HoldingIdentity = {
   id: string;
@@ -75,14 +76,7 @@ function matchesHolding(
 }
 
 function strongSourceKey(trade: LedgerTrade): string | null {
-  const source = normalize(trade.sourceFileHash);
-  const fill = normalize(trade.brokerTradeId);
-  if (source && fill) return `file-fill:${source}:${fill}`;
-  const order = normalize(trade.brokerOrderId);
-  if (source && order && trade.tradeDate && trade.action && trade.quantity != null && trade.price != null) {
-    return `file-order:${source}:${order}:${trade.tradeDate}:${trade.action}:${trade.quantity}:${trade.price}`;
-  }
-  return null;
+  return brokerFillSourceKey(trade);
 }
 
 export function preferNativeCurrencyUnitRows<T extends CurrencyUnitRow>(

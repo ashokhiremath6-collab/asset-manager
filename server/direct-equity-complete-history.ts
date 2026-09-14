@@ -1,4 +1,5 @@
 import { calculateXIRR } from "@shared/xirr";
+import { brokerFillSourceKey } from "./broker-fill-source-key";
 
 /**
  * The report deliberately operates on small, schema-shaped objects.  Keeping it
@@ -216,8 +217,7 @@ function destinationBook(row: Pick<DirectEquityLedgerRow, "portfolioId" | "portf
 
 function sourceKey(row: DirectEquityLedgerRow): string | null {
   if (row.linkedEventId) return `event:${norm(row.sourceFileHash)}:${row.linkedEventId}:${currencyOf(row.currency)}`;
-  if (row.sourceFileHash && row.brokerTradeId) return `fill:${norm(row.sourceFileHash)}:${norm(row.brokerTradeId)}`;
-  return null;
+  return brokerFillSourceKey(row);
 }
 
 function cashAmount(row: DirectEquityLedgerRow): number | null {

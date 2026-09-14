@@ -40,6 +40,10 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await expect(page.getByTestId("card-direct-stocks-portfolio-xirr")).not.toContainText("need complete reconciled trade history");
   await page.getByText("Review 1 XIRR calculation issues", { exact: true }).click();
   await expect(page.getByTestId("direct-stock-history-issues")).toContainText("Quantities reconcile, but the report has no positive ending valuation");
+  await expect(page.getByTestId("card-direct-stocks-portfolio-xirr")).toContainText("Direct Stocks Portfolio XIRR");
+  await page.getByRole("button", { name: "Import review", exact: true }).click();
+  await expect(page.getByText("No holdings are flagged for import review. XIRR calculation issues are listed separately above.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Import review", exact: true }).click();
 
   // An explicit page selection still works, but a later sidebar change wins.
   await page.getByTestId("select-direct-stocks-scope").click();

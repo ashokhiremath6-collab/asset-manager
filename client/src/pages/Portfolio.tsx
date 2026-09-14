@@ -757,7 +757,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <TrendingUp className="size-5" />
               </div>
               <div>
-                <p className="text-sm font-semibold">Entire Portfolio XIRR</p>
+                <p className="text-sm font-semibold">Direct Stocks Portfolio XIRR</p>
                 <p className="text-xs text-muted-foreground">
                   Since inception · reconciled cash flows · {directHistoryScope.label}
                 </p>
@@ -913,7 +913,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </Select>
               {!isSubPortfolio && (
                 <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
-                  <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
+                  <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Import review
                 </Button>
               )}
             </div>
@@ -1211,7 +1211,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             ) : (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
-                  {showNeedsReview ? "No holdings need review." : searchQuery ? "No holdings match your search." : "No holdings in this snapshot."}
+                  {showNeedsReview ? "No holdings are flagged for import review. XIRR calculation issues are listed separately above." : searchQuery ? "No holdings match your search." : "No holdings in this snapshot."}
                 </CardContent>
               </Card>
             )}
