@@ -54,10 +54,10 @@ export async function buildPortfolioContext(tenantId: string, userId: string): P
       portfolioSummaries.push(`  Holdings (${holdings.length} total, showing top ${topHoldings.length}):`);
       for (const h of topHoldings) {
         const cv = (h.currentValue || 0) * fx;
-        const pv = (h.purchaseValue || (h.quantity * h.avgCost)) * fx;
-        const gain = cv - pv;
-        const gainPct = pv > 0 ? ((gain / pv) * 100).toFixed(1) : "N/A";
-        portfolioSummaries.push(`  * ${h.companyName}: ${fmt(cv)} (${gain >= 0 ? "+" : ""}${gainPct}%)`);
+        const pv = h.purchaseValue != null ? h.purchaseValue * fx : h.avgCost != null ? h.quantity * h.avgCost * fx : null;
+        const gain = pv != null ? cv - pv : null;
+        const gainPct = pv != null && pv > 0 && gain != null ? ((gain / pv) * 100).toFixed(1) : "N/A";
+        portfolioSummaries.push(`  * ${h.companyName}: ${fmt(cv)} (${gain != null && gain >= 0 ? "+" : ""}${gainPct}%)`);
       }
     }
   }
@@ -94,7 +94,7 @@ export async function buildPortfolioContext(tenantId: string, userId: string): P
     }
     const val = (pe.nav || 0) * (fxRates[cur] || 1);
     peTotal += val;
-    portfolioSummaries.push(`- PE Fund: ${pe.fundName} (TVPI: ${pe.tvpiX || "N/A"}x): ₹${(val / 10000000).toFixed(2)} Cr`);
+    portfolioSummaries.push(`- PE Fund: ${pe.fundName} (TVPI: ${pe.tvpi ?? "N/A"}x): ₹${(val / 10000000).toFixed(2)} Cr`);
   }
   totalValueInr += peTotal;
 
@@ -106,7 +106,7 @@ export async function buildPortfolioContext(tenantId: string, userId: string): P
     sections.push("\n=== RECENT DECISIONS (Last 20) ===");
     const recentDecisions = decisions.slice(0, 20);
     for (const d of recentDecisions) {
-      sections.push(`- ${d.companyName}: ${d.action} at ₹${d.targetPrice || "N/A"} (${d.rationale || "No rationale"}) [${d.status}] ${d.createdAt ? new Date(d.createdAt).toLocaleDateString() : ""}`);
+      sections.push(`- ${d.companyName}: ${d.decisionType} (${d.rationale || "No rationale"}), confidence: ${d.confidence}, sizing: ${d.sizing || "N/A"} ${d.createdAt ? new Date(d.createdAt).toLocaleDateString() : ""}`);
     }
   }
 
@@ -114,8 +114,8 @@ export async function buildPortfolioContext(tenantId: string, userId: string): P
   if (goals.length > 0) {
     sections.push("\n=== FINANCIAL GOALS ===");
     for (const g of goals) {
-      const progress = g.targetAmount > 0 ? ((g.currentAmount / g.targetAmount) * 100).toFixed(0) : "0";
-      sections.push(`- ${g.name} (${g.category}): ₹${(g.currentAmount / 10000000).toFixed(2)} / ₹${(g.targetAmount / 10000000).toFixed(2)} Cr (${progress}% complete, target: ${g.targetDate || "N/A"}) [${g.priority}]`);
+      const progress = g.targetAmount > 0 && g.currentAmount != null ? ((g.currentAmount / g.targetAmount) * 100).toFixed(0) : "N/A";
+      sections.push(`- ${g.name} (${g.category}): ${g.currentAmount == null ? "Unavailable" : `₹${(g.currentAmount / 10000000).toFixed(2)} Cr`} / ₹${(g.targetAmount / 10000000).toFixed(2)} Cr (${progress}% complete, target: ${g.targetDate || "N/A"}) [${g.priority}]`);
     }
   }
 
@@ -123,7 +123,7 @@ export async function buildPortfolioContext(tenantId: string, userId: string): P
   if (watchlistItems.length > 0) {
     sections.push("\n=== WATCHLIST ===");
     for (const w of watchlistItems.slice(0, 15)) {
-      sections.push(`- ${w.companyName} (${w.ticker || "N/A"}): Target ₹${w.targetPrice || "N/A"}, Thesis: ${w.thesis || "N/A"}`);
+      sections.push(`- ${w.companyName} (${w.ticker || "N/A"}): ${w.tags || "No tags"}`);
     }
   }
 

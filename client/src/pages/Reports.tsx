@@ -84,12 +84,12 @@ export default function Reports() {
 
   const { data: dashboardData, isLoading: dashLoading } = useQuery({
     queryKey: ["dashboard"],
-    queryFn: api.getDashboard,
+    queryFn: () => api.getDashboard(),
   });
 
   const { data: classData } = useQuery({
     queryKey: ["dashboard-classification"],
-    queryFn: api.getDashboardClassification,
+    queryFn: () => api.getDashboardClassification(),
     enabled: !!dashboardData?.hasSnapshot,
     staleTime: 5 * 60 * 1000,
   });

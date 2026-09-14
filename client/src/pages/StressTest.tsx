@@ -318,7 +318,7 @@ export default function StressTest() {
 
   const { data: dashboardData, isLoading: dashLoading } = useQuery({
     queryKey: ["dashboard"],
-    queryFn: api.getDashboard,
+    queryFn: () => api.getDashboard(),
   });
 
   const { data: portfolios, isLoading: portLoading } = useQuery({
@@ -328,7 +328,7 @@ export default function StressTest() {
 
   const { data: classData } = useQuery({
     queryKey: ["dashboard-classification"],
-    queryFn: api.getDashboardClassification,
+    queryFn: () => api.getDashboardClassification(),
     staleTime: 5 * 60 * 1000,
   });
 

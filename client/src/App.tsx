@@ -141,7 +141,7 @@ function Router() {
         <Route path="/insurance-policies" component={InsurancePolicies} />
         <Route path="/real-estate" component={RealEstate} />
         <Route path="/manual-portfolio" component={ManualPortfolio} />
-        <Route path="/cas-import" component={CasImport} />
+        <Route path="/cas-import"><CasImport /></Route>
         <Route path="/family-summary" component={FamilySummary} />
         <Route path="/groups" component={GroupsPage} />
         <Route path="/sharing" component={SharingPage} />

@@ -2,7 +2,7 @@ import { db } from "./db";
 // Union of the global pool and a drizzle transaction handle. Methods that
 // accept an optional tx can participate in withTenantDbContext transactions.
 export type DbClient = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
-import { eq, desc, and, or, ilike, sql, isNull, inArray } from "drizzle-orm";
+import { eq, desc, and, or, ilike, sql, isNull, inArray, getTableColumns } from "drizzle-orm";
 import {
   users, type User, type InsertUser,
   passwordResetTokens, type PasswordResetToken,
@@ -327,7 +327,7 @@ export interface IStorage {
   getTradeTransactions(tenantId: string, tx?: DbClient): Promise<TradeTransaction[]>;
   getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]>;
   getTradeTransaction(id: string, tx?: DbClient): Promise<TradeTransaction | undefined>;
-  createTradeTransaction(data: InsertTradeTransaction, tx?: DbClient): Promise<TradeTransaction>;
+  createTradeTransaction(data: InsertTradeTransaction & { id?: string; createdAt?: Date }, tx?: DbClient): Promise<TradeTransaction>;
   deleteTradeTransaction(id: string, tx?: DbClient): Promise<void>;
   migrateNullUserIds(userId: string): Promise<void>;
   getSystemCache(key: string): Promise<{ value: string; updatedAt: Date } | undefined>;
@@ -1089,12 +1089,11 @@ export class DatabaseStorage implements IStorage {
     return rows.map(r => r.companyId);
   }
   async addResearchedEquity(companyId: string, userId?: string, tenantId?: string): Promise<void> {
-    const conditions = userId
-      ? and(eq(researchedEquities.companyId, companyId), eq(researchedEquities.userId, userId))
-      : eq(researchedEquities.companyId, companyId);
+    if (!tenantId) throw new Error("A tenant is required to add a researched equity");
+    const conditions = and(eq(researchedEquities.companyId, companyId), eq(researchedEquities.tenantId, tenantId));
     const existing = await db.select().from(researchedEquities).where(conditions);
     if (existing.length === 0) {
-      await db.insert(researchedEquities).values({ companyId, userId: userId || null, tenantId: tenantId || null });
+      await db.insert(researchedEquities).values({ companyId, userId: userId || null, tenantId });
     }
   }
   async removeResearchedEquity(companyId: string, userId?: string, tenantId?: string): Promise<void> {
@@ -1858,7 +1857,7 @@ export class DatabaseStorage implements IStorage {
     const [row] = await (tx ?? db).select().from(tradeTransactions).where(eq(tradeTransactions.id, id));
     return row;
   }
-  async createTradeTransaction(data: InsertTradeTransaction, tx?: DbClient): Promise<TradeTransaction> {
+  async createTradeTransaction(data: InsertTradeTransaction & { id?: string; createdAt?: Date }, tx?: DbClient): Promise<TradeTransaction> {
     const [row] = await (tx ?? db).insert(tradeTransactions).values(data).returning();
     return row;
   }
@@ -1988,12 +1987,12 @@ export class DatabaseStorage implements IStorage {
 
   async getTenantMembers(tenantId: string): Promise<(TenantMember & { username: string })[]> {
     const rows = await db
-      .select({ ...tenantMembers, username: users.username })
+      .select({ ...getTableColumns(tenantMembers), username: users.username })
       .from(tenantMembers)
       .innerJoin(users, eq(tenantMembers.userId, users.id))
       .where(eq(tenantMembers.tenantId, tenantId))
       .orderBy(tenantMembers.createdAt);
-    return rows as (TenantMember & { username: string })[];
+    return rows;
   }
 
   async updateTenantMember(id: string, data: Partial<InsertTenantMember>): Promise<TenantMember | undefined> {

@@ -285,7 +285,7 @@ export default function StockPosition() {
       <Link href="/mutual-funds" className="text-sm text-primary">← Mutual Funds</Link>
       <h1 className="text-2xl font-semibold">{holding.companyName}</h1>
       <p className="text-sm text-muted-foreground">Fund transaction history — edit individual transactions below. No stock-history reconstruction is required.</p>
-      <HoldingTransactionHistory trades={trades} allTrades={tradesQuery.data || []} loading={tradesQuery.isLoading} error={tradesQuery.isError} money={money} />
+      <HoldingTransactionHistory trades={trades} allTrades={tradesQuery.data || []} loading={tradesQuery.isLoading} error={tradesQuery.isError} money={(amount, currency) => money(amount, currency ?? undefined)} />
     </main>;
   }
   const gain = Number(holding.gainValue ?? Number(holding.currentValue || 0) - Number(holding.purchaseValue || 0));

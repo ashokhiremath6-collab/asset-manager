@@ -9,7 +9,7 @@
     "build": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
     "start:security": "npm run db:rls && npm run db:bank-cash-security",
-    "check": "tsc",
+    "check": "tsc --incremental false",
     "test": "npm run test:unit && npm run test:browser",
     "test:unit": "tsx --test server/**/*.test.ts",
     "test:browser": "playwright test",

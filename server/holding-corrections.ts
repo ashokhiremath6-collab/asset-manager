@@ -227,12 +227,12 @@ async function correctionsFor(tx: any, tenantId: string, family: HoldingFamily, 
     .orderBy(holdingCorrections.version);
 }
 
-export async function overlayHoldingRows(
+export async function overlayHoldingRows<T extends Record<string, any>>(
   tx: any,
   tenantId: string,
   family: HoldingFamily,
-  rows: Array<Record<string, any>>,
-): Promise<Array<Record<string, any>>> {
+  rows: T[],
+): Promise<Array<T & Record<string, any>>> {
   if (!rows.length) return rows;
   const history = await tx.select().from(holdingCorrections)
     .where(and(
@@ -251,11 +251,12 @@ export async function overlayHoldingRows(
     const corrections = byHolding.get(sourceValues.id) || [];
     if (!corrections.length) {
       return family === "private_investment"
-        ? normalizePrivateInvestmentPricing(sourceValues)
+        ? { ...sourceValues, ...normalizePrivateInvestmentPricing(sourceValues) }
         : sourceValues;
     }
     const latest = corrections[corrections.length - 1];
     return {
+      ...sourceValues,
       ...applyHoldingCorrectionOverlay(sourceValues, corrections, family),
       correction: {
         version: latest.version,

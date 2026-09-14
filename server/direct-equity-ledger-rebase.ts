@@ -42,16 +42,16 @@ export function compareDirectEquityLedgerRows(
     a.id.localeCompare(b.id);
 }
 
-export function activeDirectEquityScopeHeads(
-  rows: DirectEquityLedgerRow[],
+export function activeDirectEquityScopeHeads<T extends DirectEquityLedgerRow>(
+  rows: T[],
   target: DirectEquityLedgerRow,
-): DirectEquityLedgerRow[] {
+): Array<T & { portfolioId: string; appliedSnapshotId: string }> {
   const superseded = new Set(rows.flatMap((row) => [
     row.reversalOfTransactionId,
     row.correctionOfTransactionId,
   ]).filter((id): id is string => !!id));
   const identity = directEquityLedgerIdentityKey(target);
-  return rows.filter((row) =>
+  return rows.filter((row): row is T & { portfolioId: string; appliedSnapshotId: string } =>
     isRebasableDirectEquityRow(row) &&
     row.portfolioId === target.portfolioId &&
     row.appliedSnapshotId === target.appliedSnapshotId &&

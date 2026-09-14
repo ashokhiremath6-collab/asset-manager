@@ -941,7 +941,9 @@ export const pmsCashFlows = pgTable("pms_cash_flows", {
   check("pms_flows_type_check", sql`${t.type} IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT','INVESTMENT','DISTRIBUTION','INTEREST','DIVIDEND','PRINCIPAL_REPAYMENT')`),
 ]);
 
-export const insertPmsCashFlowSchema = createInsertSchema(pmsCashFlows).omit({ id: true, createdAt: true });
+export const insertPmsCashFlowSchema = createInsertSchema(pmsCashFlows, {
+  evidenceMetadata: z.record(z.unknown()).nullable().optional(),
+}).omit({ id: true, createdAt: true });
 export type PmsCashFlow = typeof pmsCashFlows.$inferSelect;
 export type InsertPmsCashFlow = z.infer<typeof insertPmsCashFlowSchema>;
 
@@ -1931,7 +1933,18 @@ export const tradeTransactions = pgTable("trade_transactions", {
   uniqueIndex("uq_trade_transactions_destination_row").on(t.tenantId, t.destinationKey, t.rowFingerprint),
 ]);
 
-export const insertTradeTransactionSchema = createInsertSchema(tradeTransactions).omit({ id: true, createdAt: true });
+export const insertTradeTransactionSchema = createInsertSchema(tradeTransactions, {
+  rawIdentifiers: z.record(z.union([z.string(), z.number(), z.null()])).nullable().optional(),
+  reviewReasons: z.array(z.string()).nullable().optional(),
+  reconciliationJson: z.object({
+    matchedTransactionIds: z.array(z.string()).optional(),
+    reason: z.string().optional(),
+    manualQuantity: z.number().optional(),
+    importedQuantity: z.number().optional(),
+    manualAmount: z.number().optional(),
+    importedAmount: z.number().optional(),
+  }).passthrough().nullable().optional(),
+}).omit({ id: true, createdAt: true });
 export type TradeTransaction = typeof tradeTransactions.$inferSelect;
 export type InsertTradeTransaction = z.infer<typeof insertTradeTransactionSchema>;
 

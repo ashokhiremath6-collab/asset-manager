@@ -450,7 +450,7 @@ export function parseMfCentralSummaryHoldings(
         !nav ? "NAV" : null,
         !currentValue ? "current value" : null,
       ].filter((value): value is string => !!value);
-      if (missingFields.length) {
+      if (missingFields.length || !units || !invested || !nav || !currentValue) {
         malformedRows++;
         malformedHoldings.push({
           schemeName: schemeName || null,

@@ -1,4 +1,5 @@
-import express, { type Express, type Request, type Response } from "express";
+import express, { type Express, type Request as ExpressRequest, type Response } from "express";
+type Request = ExpressRequest<{ id: string }>;
 import { chatStorage } from "../chat/storage";
 import { openai, speechToText, ensureCompatibleFormat } from "./client";
 

@@ -134,8 +134,8 @@ function contractNoteCreatedAtMillis(value?: string | Date | null) {
  * destination and trade date. Re-imports replace earlier parser versions; they
  * are not additive ledgers. Unknown imports and append-only reversals remain.
  */
-export function selectEffectiveDirectEquityLedgerRows(input: {
-  ledgerRows: DirectEquityLedgerRow[];
+export function selectEffectiveDirectEquityLedgerRows<T extends DirectEquityLedgerRow>(input: {
+  ledgerRows: T[];
   contractNoteImports: DirectEquityContractNoteImport[];
 }) {
   const importById = new Map(input.contractNoteImports.map((row) => [row.id, row]));

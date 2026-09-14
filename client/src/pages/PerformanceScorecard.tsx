@@ -222,7 +222,7 @@ export default function PerformanceScorecard() {
     const universeRow = (data?.buckets ?? []).find((b) => b.key === "pms_universe");
     const base: ChartEntry[] = (data?.buckets ?? [])
       .filter((b) => b.key !== "pms_universe")
-      .flatMap((b) => {
+      .flatMap<ChartEntry>((b) => {
         const v = toDisplay(b.returns[chartPeriod] as number | null);
         if (v != null) return [{ name: b.label, value: v, isGross: false, isUniverse: false, isXirr: false }];
         // Fallback: use stated XIRR only on the SI tab.

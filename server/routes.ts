@@ -9,7 +9,10 @@ import { buildPmsFundGroupKey } from "./pms-cash-flow-xirr";
 import { preservePmsInitialCapital } from "./pms-initial-capital";
 import { investorApiBoundary } from "./investor-access-policy";
 import { registerInvestorAccessRoutes } from "./investor-access";
-import type { Express, Request, Response, NextFunction } from "express";
+import type { Express, Request as ExpressRequest, Response, NextFunction } from "express";
+// Explicitly annotated handlers below use named, single-segment parameters,
+// never Express 5 wildcard parameters (which are arrays).
+type Request = ExpressRequest<Record<string, string>>;
 import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToTenant, withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import { bootstrapCanonicalData } from "./canonical-bootstrap";
@@ -262,7 +265,7 @@ const yahooFinanceRoutes = new YahooFinanceRoutes();
 // Corrections are tenant-owned overlays. Keep source reads separate so imported
 // rows remain evidence, while every page consumer receives effective values.
 async function overlayHoldingRead(
-  req: Request,
+  req: ExpressRequest,
   tenantId: string,
   family: Parameters<typeof overlayHoldingRows>[2],
   rows: any[],
@@ -702,7 +705,7 @@ function resolveDatabaseFirstQuoteSymbol(
   market?: string | null,
 ): string | undefined {
   const security = resolveSecurityFromDatabase(holding, resolver);
-  return resolveApprovedQuoteSymbol(holding, security, market);
+  return resolveApprovedQuoteSymbol(holding, security ?? null, market);
 }
 
 async function loadPersistedLiveQuotes(): Promise<void> {
@@ -1065,7 +1068,7 @@ const dedupePortfolioEntries = dedupeCurrentPortfolioEntries;
  * trying the explicit `password` field first, then stored entity PANs.
  * Returns false (after sending a 400) when the PDF could not be unlocked.
  */
-async function unlockReqPdfs(req: Request, res: Response, tenantId: string): Promise<boolean> {
+async function unlockReqPdfs(req: ExpressRequest, res: Response, tenantId: string): Promise<boolean> {
   const list: Express.Multer.File[] = [
     ...(req.file ? [req.file] : []),
     ...(Array.isArray(req.files) ? (req.files as Express.Multer.File[]) : []),
@@ -1487,7 +1490,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       if (inputs.length === 0) return res.status(400).json({ message: "No holdings to save" });
       if (inputs.length > 100) return res.status(400).json({ message: "A maximum of 100 holdings can be saved at once" });
 
-      const parsedHoldings = [];
+      const parsedHoldings: ReturnType<typeof equityLineBodySchema.parse>[] = [];
       for (let index = 0; index < inputs.length; index++) {
         const parsed = equityLineBodySchema.safeParse(inputs[index]);
         if (!parsed.success) {
@@ -2003,7 +2006,9 @@ async function buildMfFundInputs(userId?: string | string[], tenantId?: string):
 
     for (const h of holdings) {
       // Skip REITs, InvITs and other non-MF instruments held in MF portfolio accounts
-      const hIsin: string | undefined = h.rawRowJson?.isin || h.ticker || undefined;
+      const raw = h.rawRowJson;
+      const rawIsin = raw && typeof raw === "object" && "isin" in raw && typeof raw.isin === "string" ? raw.isin : undefined;
+      const hIsin = rawIsin || h.isin || h.ticker || undefined;
       if (hIsin && !hIsin.startsWith("INF")) {
         console.log(`[mf-decision] Skipping non-MF holding "${h.companyName}" (ISIN: ${hIsin}) — REIT/InvIT/equity`);
         continue;
@@ -2174,7 +2179,7 @@ function parseNseDate(dateStr: string): string {
   return dateStr;
 }
 
-function param(req: Request, name: string): string {
+function param(req: ExpressRequest, name: string): string {
   const val = req.params[name];
   return Array.isArray(val) ? val[0] : val;
 }
@@ -2224,7 +2229,7 @@ async function resolveEntityId(entityName: string, userId?: string, tenantId?: s
     const client = tx ?? db;
     const unassigned = await client.select().from(_entities).where(_isNull(_entities.tenantId));
     const seedNameMatch = unassigned.find(
-      (e) => e.name.toLowerCase() === entityName.toLowerCase()
+      (e: { name: string }) => e.name.toLowerCase() === entityName.toLowerCase()
     );
     if (seedNameMatch) {
       await client.update(_entities).set({ tenantId }).where(_eq(_entities.id, seedNameMatch.id));
@@ -2431,12 +2436,12 @@ export async function registerRoutes(
     console.error("[scheme-fix] Startup validation error:", err.message);
   });
 
-  function requireAuth(req: Request, res: Response, next: NextFunction) {
+  function requireAuth(req: ExpressRequest, res: Response, next: NextFunction) {
     if (req.isAuthenticated()) return next();
     res.status(401).json({ message: "Not authenticated" });
   }
 
-  function getUserId(req: Request): string {
+  function getUserId(req: ExpressRequest): string {
     return (req.user as any)?.id || "";
   }
 
@@ -2555,7 +2560,7 @@ export async function registerRoutes(
     };
   }
 
-  async function getVisibleUserIds(req: Request): Promise<string[]> {
+  async function getVisibleUserIds(req: ExpressRequest): Promise<string[]> {
     const userId = getUserId(req);
     return storage.getVisibleUserIds(userId);
   }
@@ -3109,7 +3114,7 @@ export async function registerRoutes(
       const bootstrap = await bootstrapCanonicalData();
       const discovery = await discoverAndPersistUnresolvedIndianSecurities();
       const result = await refreshClosingQuoteSnapshot();
-      await saveClosingQuoteSnapshot(getMarketClock().dateKey, result.fetched === result.expected, false);
+      await saveClosingQuoteSnapshot(getMarketClock(new Date()).dateKey, result.fetched === result.expected, false);
       res.json({ message: "Canonical identities and closing quote snapshot refreshed", bootstrap, discovery, ...result });
     } catch (err: any) {
       console.error("[admin] Closing quote refresh error:", err);
@@ -7440,7 +7445,7 @@ export async function registerRoutes(
     if (!identity.securityId && !identity.normalizedIsin && !identity.normalizedTicker) {
       res.status(400).json({ message: "Holding needs an exact securityId, ISIN, or ticker before it can be allocated" }); return;
     }
-    const allocations = Array.isArray(req.body?.allocations)
+    const allocations: Array<{ categoryId: string; quantity: number }> = Array.isArray(req.body?.allocations)
       ? req.body.allocations.map((row: any) => ({
           categoryId: String(row?.categoryId || ""),
           quantity: Number(row?.quantity),
@@ -7752,7 +7757,7 @@ export async function registerRoutes(
       const sourceHolding = await storage.getHolding(param(req, "id"));
       if (!sourceHolding) return res.status(404).json({ message: "Holding not found" });
       const snapshot = await storage.getSnapshot(sourceHolding.snapshotId);
-      if (!snapshot) return res.status(404).json({ message: "Snapshot not found" });
+      if (!snapshot?.portfolioId) return res.status(404).json({ message: "Snapshot or portfolio not found" });
       const portfolio = await storage.getPortfolio(snapshot.portfolioId);
       if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
@@ -8199,7 +8204,9 @@ export async function registerRoutes(
     if (!holding) { res.status(404).json({ message: "Holding not found" }); return; }
     const snap = await storage.getSnapshot(holding.snapshotId);
     if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
+    if (!snap.portfolioId) { res.status(404).json({ message: "Portfolio not found" }); return; }
     const portfolio = await storage.getPortfolio(snap.portfolioId);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     // Snapshot rows are source evidence (or projections affected by the trade
     // ledger). They must never be changed in place. The correction endpoint
@@ -8208,87 +8215,9 @@ export async function registerRoutes(
       message: "Snapshot-backed holdings cannot be overwritten; create a holding correction",
       correctionEndpoint: `/api/holding-corrections/equity_holding/${id}`,
     });
-    return;
-    const update: Record<string, any> = {};
-    if ("entityId" in req.body) {
-      const entityId = req.body.entityId || null;
-      if (entityId) {
-        const tenantEntities = await storage.getEntities(undefined, tenantId);
-        if (!tenantEntities.some((e) => e.id === entityId)) {
-          res.status(400).json({ message: "Invalid entity for this workspace" });
-          return;
-        }
-      }
-      update.entityId = entityId;
-    }
-    if ("purchaseDate" in req.body) {
-      const pd = req.body.purchaseDate;
-      if (pd != null && typeof pd !== "string") {
-        res.status(400).json({ message: "purchaseDate must be a string or null" });
-        return;
-      }
-      const trimmed = typeof pd === "string" ? pd.trim() : null;
-      if (trimmed && trimmed.length > 40) {
-        res.status(400).json({ message: "purchaseDate too long" });
-        return;
-      }
-      const dateError = purchaseDateValidationError(trimmed);
-      if (dateError) {
-        res.status(400).json({ message: dateError });
-        return;
-      }
-      update.purchaseDate = trimmed || null;
-    }
-    if ("accountId" in req.body) {
-      const fol = req.body.accountId;
-      if (fol != null && typeof fol !== "string") {
-        res.status(400).json({ message: "accountId must be a string or null" });
-        return;
-      }
-      const trimmedFol = typeof fol === "string" ? fol.trim() : null;
-      if (trimmedFol && trimmedFol.length > 60) {
-        res.status(400).json({ message: "folio number too long" });
-        return;
-      }
-      update.accountId = trimmedFol || null;
-    }
-    // Row-edit dialog fields (shared chevron table "⋮ → Edit entry").
-    if ("companyName" in req.body) {
-      const nm = typeof req.body.companyName === "string" ? req.body.companyName.trim() : "";
-      if (!nm) { res.status(400).json({ message: "name cannot be empty" }); return; }
-      if (nm.length > 200) { res.status(400).json({ message: "name too long" }); return; }
-      update.companyName = nm;
-    }
-    for (const numKey of ["quantity", "purchaseValue", "currentValue", "irr"] as const) {
-      if (numKey in req.body) {
-        const v = req.body[numKey];
-        if (v == null || v === "") { update[numKey] = null; continue; }
-        const n = Number(v);
-        if (!isFinite(n)) { res.status(400).json({ message: `${numKey} must be a number` }); return; }
-        update[numKey] = n;
-      }
-    }
-    if ("currentValue" in update) {
-      // Keep the snapshot's stored total in sync with its rows, atomically.
-      const { db } = await import("./db");
-      const updated = await db.transaction(async (tx: any) => {
-        const row = await storage.updateHolding(id, update, tx);
-        const all = await storage.getHoldingsBySnapshot(snap.id, tx);
-        const newTotal = all.reduce((s, h) => s + (typeof h.currentValue === "number" ? h.currentValue : 0), 0);
-        await storage.updateSnapshotTotalValue(snap.id, newTotal, tx);
-        return row;
-      });
-      invalidateScorecardCache(tenantId);
-      res.json(updated);
-      return;
-    }
-    const updated = await storage.updateHolding(id, update);
-    res.json(updated);
   });
 
-  // Delete a single holding row (used by the row "⋮ → Delete" menus to remove
-  // extra/duplicate imported entries). Keeps the snapshot's stored total in
-  // sync by subtracting the deleted row's current value.
+  // Snapshot evidence is immutable; direct deletion remains blocked.
   app.delete("/api/holdings/:id", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -8305,18 +8234,6 @@ export async function registerRoutes(
       message: "Snapshot-backed holding evidence cannot be deleted; correct the holding or reverse its ledger transaction",
       correctionEndpoint: `/api/holding-corrections/equity_holding/${id}`,
     });
-    return;
-    // Delete + total recompute in one transaction so the stored snapshot total
-    // always matches the remaining rows (concurrent deletes recompute from live data).
-    const { db } = await import("./db");
-    await db.transaction(async (tx: any) => {
-      await storage.deleteHolding(id, tx);
-      const remaining = await storage.getHoldingsBySnapshot(snap.id, tx);
-      const newTotal = remaining.reduce((s, h) => s + (typeof h.currentValue === "number" ? h.currentValue : 0), 0);
-      await storage.updateSnapshotTotalValue(snap.id, newTotal, tx);
-    });
-    invalidateScorecardCache(tenantId);
-    res.json({ ok: true });
   });
 
   // Manual buy/sell entry for statement-backed portfolios (direct equity, MFs, LRS).
@@ -9087,7 +9004,6 @@ export async function registerRoutes(
             linkedEventId: source?.linkedEventId || null,
             legKind: source?.legKind || null,
             valueDate: source?.valueDate || null,
-            transactionClassification: source?.transactionClassification || null,
           }, tx));
         }
         return created;
@@ -11043,7 +10959,11 @@ export async function registerRoutes(
           const snaps = await storage.getSnapshotsByPortfolio(pid);
           for (const snap of snaps) {
             const holdings = await storage.getHoldingsBySnapshot(snap.id);
-            for (const h of holdings) { foreignCompanyIds.add(h.companyId); }
+            for (const h of holdings) {
+              if (!h.ticker) continue;
+              const company = allCompanies.find(c => c.ticker?.toUpperCase() === h.ticker?.toUpperCase());
+              if (company) foreignCompanyIds.add(company.id);
+            }
           }
         }
       }
@@ -12197,7 +12117,6 @@ export async function registerRoutes(
         if (dbCompany && !dbCompany.sector) {
           storage.updateCompany(dbCompany.id, {
             sector,
-            industry: industry !== sector ? industry : dbCompany.industry || null
           }).catch(() => {});
         }
       }
@@ -13334,7 +13253,7 @@ export async function registerRoutes(
       if (!perf) { res.status(404).json({ message: "No NAV data found for this scheme." }); return; }
 
       // Fetch top holdings if we have Groww search ID
-      let holdings: any = null;
+      let holdings: Awaited<ReturnType<typeof fetchMfHoldings>> = null;
       if (growwDetails?.searchId) {
         try { holdings = await fetchMfHoldings(growwDetails.searchId); } catch {}
       }
@@ -13826,8 +13745,8 @@ export async function registerRoutes(
         const settled = await Promise.allSettled(
           batch.map(async (scheme) => {
             const [perf, growwDetails] = await Promise.allSettled([
-              calculateMfPerformance(scheme.schemeCode),
-              fetchGrowwFundDetails(scheme.schemeName, scheme.schemeCode).catch(() => null),
+              calculateMfPerformance(String(scheme.schemeCode)),
+              fetchGrowwFundDetails(scheme.schemeName, String(scheme.schemeCode)).catch(() => null),
             ]);
             const p = perf.status === "fulfilled" ? perf.value : null;
             const g = growwDetails.status === "fulfilled" ? growwDetails.value : null;
@@ -14650,7 +14569,7 @@ export async function registerRoutes(
       const file = files[0];
       let buffer = file.buffer;
       if (file.originalname.toLowerCase().endsWith(".pdf")) {
-        buffer = await convertPdfToExcelBuffer(buffer);
+        buffer = (await convertPdfToExcelBuffer(buffer)).excelBuffer;
       }
       const XLSX = await import("xlsx");
       const workbook = XLSX.read(buffer, { type: "buffer" });
@@ -15984,6 +15903,7 @@ RULES:
       const holding = await storage.getSimulationHolding(param(req, "holdingId"));
       if (!holding) { res.status(404).json({ message: "Holding not found" }); return; }
       const parentPortfolio = await storage.getSimulationPortfolio(holding.simulationPortfolioId);
+      if (!parentPortfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
       if (!assertRecordBelongsToTenant(parentPortfolio, tenantId, res)) return;
       const { companyName, ticker, quantity, buyPrice, buyDate, notes } = req.body;
       const updateData: any = {};
@@ -16034,6 +15954,7 @@ RULES:
       const holding = await storage.getSimulationHolding(holdingId);
       if (!holding) { res.status(404).json({ message: "Holding not found" }); return; }
       const parentPortfolio = await storage.getSimulationPortfolio(holding.simulationPortfolioId);
+      if (!parentPortfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
       if (!assertRecordBelongsToTenant(parentPortfolio, tenantId, res)) return;
       await storage.deleteSimulationHolding(holdingId);
       res.json({ ok: true });
@@ -17105,7 +17026,11 @@ RULES:
         }
       }
 
-      const results = [];
+      const results: Array<{
+        ticker: string; name: string; currentPrice: number | null;
+        promoterPct: null; institutionalPct: null; floatPct: null;
+        insiderCount: null; institutionCount: null; dayChange: null;
+      }> = [];
 
       const dbCompanyMarkets: Record<string, string> = {};
       for (const c of allCompanies) {
@@ -17234,7 +17159,7 @@ RULES:
         };
         const sessionRes = await Promise.race([
           fetch("https://www.nseindia.com", { headers: nseHeaders, redirect: "follow" }),
-          new Promise<Response>((_, reject) => setTimeout(() => reject(new Error("NSE session timeout")), 10000)),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("NSE session timeout")), 10000)),
         ]);
         const setCookie = sessionRes.headers.get("set-cookie");
         if (setCookie) {
@@ -17246,7 +17171,7 @@ RULES:
           fetch("https://www.nseindia.com/api/corporate-board-meetings?index=equities", {
             headers: nseHeaders,
           }),
-          new Promise<Response>((_, reject) => setTimeout(() => reject(new Error("NSE timeout")), 15000)),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("NSE timeout")), 15000)),
         ]);
         if (nseResponse.ok) {
           nseBoardMeetings = await nseResponse.json() as any[];
@@ -17819,6 +17744,7 @@ RULES:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const insight = await storage.getAiInsight(param(req, "id"));
+      if (!insight) { res.status(404).json({ message: "Insight not found" }); return; }
       if (!assertRecordBelongsToTenant(insight, tenantId, res)) return;
       await storage.deleteAiInsight(param(req, "id"));
       res.json({ ok: true });
@@ -19332,6 +19258,9 @@ Respond with ONLY valid JSON:
         }
         fraction = Math.min(fraction, 1);
 
+        if (proceeds == null || !Number.isFinite(proceeds) || proceeds < 0) {
+          res.status(400).json({ message: "A valid redemption value is required" }); return null;
+        }
         const costOfRedeemed = fund.investedAmount * fraction;
         const avgCostPerUnit = fundUnits ? fund.investedAmount / fundUnits : null;
         const realizedGain = proceeds - costOfRedeemed;
@@ -20799,7 +20728,7 @@ Respond with ONLY valid JSON:
             if (!fiFaceValuePerUnit) {
               const fiNums = fiInstrumentName.replace(/Not\s+Available/gi, " ").match(/[\d,]+(?:\.\d+)?/g);
               if (fiNums && fiNums.length >= 2) {
-                const parsed = fiNums.map((n: string) => parseFloat(n.replace(/,/g, "")));
+                const parsed: number[] = fiNums.map((n: string) => parseFloat(n.replace(/,/g, "")));
                 const maxVal = Math.max(...parsed);
                 const faceCandidate = parsed.find(n => n > 0 && n !== maxVal && n < maxVal * 0.5 && n >= 10);
                 if (faceCandidate) fiFaceValuePerUnit = faceCandidate;
@@ -21138,7 +21067,7 @@ Respond with ONLY valid JSON:
 
   // Concall transcripts/presentations list from Screener.in (Indian stocks only).
   // Public/global reference data — readable by all logged-in users.
-  app.get("/api/concalls/:ticker", requireAuth, async (req, res) => {
+  app.get("/api/concalls/:ticker", requireAuth, async (req: Request, res: Response) => {
     try {
       const { ticker } = req.params;
       if (!ticker || ticker.length < 1) return res.status(400).json({ error: "Invalid ticker" });
@@ -22626,7 +22555,7 @@ Respond with ONLY valid JSON:
         return;
       }
       const { parseScreenshot } = await import("./screenshot-parser");
-      const parsed = await parseScreenshot(req.file.body ?? req.file.buffer, mime);
+      const parsed = await parseScreenshot(req.file.buffer, mime);
       res.json({ preview: parsed, note: "Phase 2 returns parsed JSON only. No data was written. Admin must commit fields via the SIF admin routes." });
     } catch (e: any) {
       res.status(500).json({ message: e.message });
@@ -23731,7 +23660,7 @@ Respond with ONLY valid JSON:
     } catch (e: any) { console.error("[family-summary]", e); res.status(500).json({ error: e.message }); }
   });
 
-  app.patch("/api/family-groups/:id", requireAuth, async (req, res) => {
+  app.patch("/api/family-groups/:id", requireAuth, async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -23742,7 +23671,7 @@ Respond with ONLY valid JSON:
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.delete("/api/family-groups/:id", requireAuth, async (req, res) => {
+  app.delete("/api/family-groups/:id", requireAuth, async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -23758,7 +23687,7 @@ Respond with ONLY valid JSON:
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.post("/api/family-groups/:id/members", requireAuth, async (req, res) => {
+  app.post("/api/family-groups/:id/members", requireAuth, async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -23771,7 +23700,7 @@ Respond with ONLY valid JSON:
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.delete("/api/family-groups/:id/members/:entityName", requireAuth, async (req, res) => {
+  app.delete("/api/family-groups/:id/members/:entityName", requireAuth, async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -23782,7 +23711,7 @@ Respond with ONLY valid JSON:
   });
 
   // PATCH /api/portfolios/:id/family-group — override which family group a portfolio belongs to
-  app.patch("/api/portfolios/:id/family-group", requireAuth, async (req, res) => {
+  app.patch("/api/portfolios/:id/family-group", requireAuth, async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -23908,7 +23837,7 @@ Respond with ONLY valid JSON:
           `[eod-market-data] Closing refresh complete: ${quoteResult.fetched}/${quoteResult.expected} quotes, ${navCount} NAVs, ${tenantIds.length} tenant classifications`,
         );
       } finally {
-        let releaseFailure = lockClientFailure;
+        let releaseFailure: Error | null = lockClientFailure;
         if (lockHeld && !lockClientFailure) {
           try {
             await lockClient.query(
