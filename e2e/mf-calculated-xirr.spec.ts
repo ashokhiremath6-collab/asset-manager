@@ -1,4 +1,39 @@
 import { expect, test } from "@playwright/test";
+import { calculateMfPortfolioXirr, type MfPortfolioPosition } from "../shared/mf-portfolio-xirr";
+
+test("MF headline and owner subtotals use combined flows and follow the owner filter", async ({ page }) => {
+  const positions: MfPortfolioPosition[] = [
+    { id: "old", companyName: "Older Equity Fund", entityId: "a", entityName: "Owner A", portfolioId: "p", currency: "INR",
+      valuationDate: "2025-01-01", ledgerIds: [], reason: null,
+      flows: [{ date: "2020-01-01", amount: -1000 }, { date: "2025-01-01", amount: 2000 }] },
+    { id: "new", companyName: "Recent Equity Fund", entityId: "a", entityName: "Owner A", portfolioId: "p", currency: "INR",
+      valuationDate: "2025-01-01", ledgerIds: [], reason: null,
+      flows: [{ date: "2024-01-01", amount: -10000 }, { date: "2025-01-01", amount: 11000 }] },
+    { id: "other", companyName: "Other Equity Fund", entityId: "b", entityName: "Owner B", portfolioId: "p", currency: "INR",
+      valuationDate: "2025-01-01", ledgerIds: [], reason: null,
+      flows: [{ date: "2024-01-01", amount: -5000 }, { date: "2025-01-01", amount: 7000 }] },
+  ];
+  const holdings = positions.map(p => ({ ...p, currentValue: p.flows![1].amount, purchaseValue: -p.flows![0].amount,
+    quantity: 100, irr: 99, asOfDate: "2025-01-01" }));
+  await page.route("**/api/**", route => route.fulfill({ json: [] }));
+  await page.route("**/api/entities", route => route.fulfill({ json: [{ id: "a", name: "Owner A" }, { id: "b", name: "Owner B" }] }));
+  await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
+  await page.route("**/api/portfolios", route => route.fulfill({ json: [{ id: "p", name: "Funds", type: "MUTUAL_FUND", currency: "INR" }] }));
+  await page.route("**/api/mf-reconciliations", route => route.fulfill({ json: { runs: [], openExceptions: [], entityCoverage: [] } }));
+  await page.route("**/api/portfolios/mf-consolidated", route => route.fulfill({ json: {
+    holdings, performancePositions: positions, totalValue: 20000, entityBreakdown: {}, portfolioCount: 1,
+  } }));
+  await page.goto("/asset-entry-menu-test.html");
+  await page.getByTestId("fixture-asset").selectOption("funds");
+  const headline = page.getByTestId("text-mf-portfolio-xirr");
+  await expect(headline).toHaveText(`${calculateMfPortfolioXirr(positions).value!.toFixed(2)}%`);
+  await expect(page.getByTestId("row-mf-group-Owner A")).toContainText(`${calculateMfPortfolioXirr(positions.slice(0, 2)).value!.toFixed(2)}%`);
+  await page.getByTestId("select-mf-scope").click();
+  await page.getByRole("option", { name: "Owner A", exact: true }).click();
+  await expect(headline).toHaveText(`${calculateMfPortfolioXirr(positions.slice(0, 2)).value!.toFixed(2)}%`);
+  await expect(page.getByTestId("row-mf-group-Owner B")).toHaveCount(0);
+  await page.screenshot({ path: "/tmp/mf-portfolio-xirr.png" });
+});
 
 test("MF performance shows app-calculated XIRR and NAV date, never imported return comparisons", async ({ page }) => {
   const performance = {

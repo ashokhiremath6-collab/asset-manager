@@ -14,7 +14,7 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
   valuationDate: string | null;
   statementDate: string | null;
   sourceName?: string | null;
-}): AssetPerformanceComparison & { calculationBasis: string } {
+}): AssetPerformanceComparison & { calculationBasis: string; aggregateFlows: Array<{ date: string; amount: number }> | null; ledgerIds: string[] } {
   const { holding } = options;
   const terminalDate = assetDateToIso(options.valuationDate);
   const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
@@ -32,7 +32,8 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
       }
     }
   }
-  const result: AssetPerformanceComparison & { calculationBasis: string } = {
+  const result: AssetPerformanceComparison & { calculationBasis: string; aggregateFlows: Array<{ date: string; amount: number }> | null; ledgerIds: string[] } = {
+    aggregateFlows: null, ledgerIds: [],
     presentation: "calculated-only",
     rateUnit: "percentage-points", reportedXirr: reported,
     reportedAsOfDate: reported == null ? null : sourceDate,
@@ -56,13 +57,14 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
     unavailableReason: "A valid purchase date, purchase value and dated valuation are required.",
   };
   if (!terminalDate || options.currentValue == null || !Number.isFinite(options.currentValue)
-    || options.currentValue <= 0 || !holding.currency) return result;
+    || options.currentValue < 0 || !holding.currency) return result;
   const matched = options.transactions.filter(trade =>
     trade.portfolioId === options.portfolioId &&
     (trade.appliedHoldingId === holding.id ||
       (options.allowIdentityMatch && (trade.entityId || null) === (holding.entityId || null)
         && tradeCashFlowIdentityKey(trade) === holdingCashFlowIdentityKey(holding))));
   const active = selectCurrentLedgerVersions(matched);
+  result.ledgerIds = matched.flatMap(trade => trade.id ? [trade.id] : []);
   const eligible = active.filter(trade => {
     const date = assetDateToIso(trade.valueDate || trade.tradeDate);
     return !date || date <= terminalDate;
@@ -86,6 +88,7 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
   }
   if (!flows?.length) return result;
   const withTerminal = [...flows, { date: new Date(`${terminalDate}T00:00:00Z`), amount: options.currentValue }];
+  result.aggregateFlows = withTerminal.map(flow => ({ date: flow.date.toISOString().slice(0, 10), amount: flow.amount }));
   const rate = calculateXIRR(withTerminal);
   if (rate == null || !Number.isFinite(rate)) return result;
   return {

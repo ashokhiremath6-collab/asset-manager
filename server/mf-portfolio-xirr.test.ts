@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { calculateMfPortfolioXirr, type MfPortfolioPosition } from "../shared/mf-portfolio-xirr";
+import { calculateXIRR } from "../shared/xirr";
+import { calculateMfHoldingPerformance } from "./mf-holding-performance";
+import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
+
+const position = (id: string, date: string, amount: number, value: number): MfPortfolioPosition => ({
+  id, companyName: id, entityName: "Owner", portfolioId: "p", currency: "INR",
+  valuationDate: "2025-01-01", ledgerIds: [],
+  flows: [{ date, amount: -amount }, { date: "2025-01-01", amount: value }], reason: null,
+});
+test("headline solves combined dated flows, not a weighted average of holding rates", () => {
+  const rows = [position("old", "2020-01-01", 1000, 2000), position("new", "2024-01-01", 10000, 11000)];
+  const result = calculateMfPortfolioXirr(rows);
+  const expected = calculateXIRR(rows.flatMap(p => p.flows!.map(f => ({ ...f, date: new Date(f.date) }))))! * 100;
+  assert.equal(result.value, expected);
+  const weighted = rows.reduce((sum, row) => sum +
+    calculateMfPortfolioXirr([row]).value! * row.flows!.at(-1)!.amount, 0) / 13000;
+  assert.ok(Math.abs(result.value! - weighted) > 0.5);
+});
+test("scope, mixed currency, inconsistent dates, duplicate ledger allocation and missing coverage", () => {
+  const row = position("ok", "2024-01-01", 1000, 1200);
+  assert.equal(calculateMfPortfolioXirr([row]).status, "calculated");
+  for (const bad of [
+    { ...row, id: "bad", flows: null, reason: "Invalid saved purchase date" },
+    { ...row, id: "bad", currency: "USD" },
+    { ...row, id: "bad", valuationDate: "2024-12-31" },
+  ]) assert.equal(calculateMfPortfolioXirr([row, bad]).status, "unavailable");
+  assert.equal(calculateMfPortfolioXirr([{ ...row, ledgerIds: ["trade"] }, { ...row, id: "other", ledgerIds: ["trade"] }]).status, "unavailable");
+});
+const portfolios = [{ id: "p", currency: "INR" }];
+const owners = [{ id: "owner", name: "Owner" }];
+const buy = { id: "buy", portfolioId: "p", entityId: "owner", name: "Exited", isin: "INF000000001",
+  action: "BUY", quantity: 100, amount: 1000, currency: "INR", tradeDate: "2023-01-01" };
+const sell = { ...buy, id: "sell", action: "SELL", amount: 1300, tradeDate: "2024-01-01" };
+test("exited investments retain purchase and redemption cash flows; unmatched balances block the aggregate", () => {
+  const positions = buildMfPortfolioPositions([], [buy, sell], portfolios, owners);
+  assert.equal(positions.length, 1);
+  assert.equal(positions[0].closed, true);
+  assert.equal(calculateMfPortfolioXirr(positions).status, "calculated");
+  assert.equal(calculateMfPortfolioXirr(buildMfPortfolioPositions([], [buy], portfolios, owners)).status, "unavailable");
+});
+test("saved purchase fallback, ledger correction and distribution changes feed the same aggregate inputs", () => {
+  const holding = { id: "h", companyName: "Open", entityId: "owner", currency: "INR", quantity: 100,
+    purchaseValue: 1000, purchaseDate: "2023-01-01" };
+  const opts = { holding, portfolioId: "p", allowIdentityMatch: true, transactions: [] as any[],
+    currentValue: 1200, valuationDate: "2025-01-01", statementDate: "2025-01-01" };
+  const input = (transactions: any[]) => {
+    const performance = calculateMfHoldingPerformance({ ...opts, transactions });
+    return buildMfPortfolioPositions([{ ...holding, entityName: "Owner", portfolioId: "p", performance }], transactions, portfolios, owners);
+  };
+  const baseline = calculateMfPortfolioXirr(input([]));
+  const purchase = { ...buy, isin: null, name: "Open", appliedHoldingId: "h" };
+  assert.equal(calculateMfPortfolioXirr(input([purchase])).value, baseline.value);
+  const corrected = { ...purchase, id: "correction", correctionOfTransactionId: purchase.id, amount: 900 };
+  assert.ok(calculateMfPortfolioXirr(input([purchase, corrected])).value! > baseline.value!);
+  const dividend = { ...purchase, id: "dividend", action: "DIVIDEND", quantity: 0, amount: 100, tradeDate: "2024-01-01" };
+  assert.ok(calculateMfPortfolioXirr(input([purchase, dividend])).value! > baseline.value!);
+  assert.equal(calculateMfPortfolioXirr(input([])).value, baseline.value);
+});
+test("same-day internal switch cash flows cancel in the portfolio calculation", () => {
+  const first = position("sold", "2023-01-01", 1000, 0);
+  first.closed = true;
+  first.flows!.splice(1, 0, { date: "2024-01-01", amount: 1100 });
+  const second = position("bought", "2024-01-01", 1100, 1250);
+  assert.equal(calculateMfPortfolioXirr([first, second]).value,
+    calculateMfPortfolioXirr([position("combined", "2023-01-01", 1000, 1250)]).value);
+});

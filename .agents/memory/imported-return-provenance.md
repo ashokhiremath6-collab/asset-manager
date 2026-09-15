@@ -14,6 +14,12 @@ For mutual-fund and equity-ETF performance screens, show dated valuation and app
 
 **How to apply:** Keep historical imported figures as source evidence, not a performance metric. Show dated valuation and cash-flow calculation basis; missing history must remain visible rather than being replaced by an imported percentage. This does not remove CAS documents or transaction evidence from the vault.
 
+Portfolio reporting must calculate one XIRR from combined dated cash flows, including exited investments; owner subtotals follow the same method and scope. Never label value-weighted holding rates as portfolio XIRR.
+
+**Why:** The user explicitly rejected the blended headline as an incorrect portfolio reporting method.
+
+**How to apply:** Keep closing valuations aligned, disclose incompatible dates/currencies or unresolved history instead of reporting a partial average, and reuse the current-history/saved-purchase policy below.
+
 Treat currently saved MF history as the working record, not a history-certification exercise.
 
 **Why:** The user explicitly wants calculations to accept saved history as it stands and adapt when they add, edit or remove transactions.

@@ -26,7 +26,7 @@ import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { assetDateToIso, formatAssetDate, formatAssetTimestamp } from "@shared/asset-date";
 import { formatCurrency } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
-import { calculateBlendedMfXirr } from "@shared/mf-xirr";
+import { calculateMfPortfolioXirr, type MfPortfolioPosition } from "@shared/mf-portfolio-xirr";
 import { isEquityEtfHolding } from "@shared/equity-etf";
 
 export function ReconciliationWorkspace({ data, entities, loading, pending, resolutionVersion, onResolve, onCreate }: { data: any; entities: any[]; loading: boolean; pending: boolean; resolutionVersion: number; onResolve: (item: any, body: any) => void; onCreate: (item: any) => void }) {
@@ -366,6 +366,25 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
       (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
   }, [mfConsolidated, globalEntityFilter, localFilter, equityEtfs]);
+
+  const performancePositions = useMemo(() => {
+    const visibleIds = new Set(filteredHoldings.map((h: any) => h.id));
+    return ((mfConsolidated as any)?.performancePositions || []).filter((position: MfPortfolioPosition) =>
+      position.closed
+        ? isEquityEtfHolding(position) === equityEtfs &&
+          (globalEntityFilter.matchesId(position.entityId) || globalEntityFilter.matchesName(position.entityName)) &&
+          (localFilter.matchesId(position.entityId) || localFilter.matchesName(position.entityName))
+        : visibleIds.has(position.id)) as MfPortfolioPosition[];
+  }, [mfConsolidated, filteredHoldings, globalEntityFilter, localFilter, equityEtfs]);
+  const portfolioXirr = useMemo(() => calculateMfPortfolioXirr(performancePositions), [performancePositions]);
+  const ownerXirr = useMemo(() => {
+    const grouped = new Map<string, MfPortfolioPosition[]>();
+    for (const position of performancePositions) {
+      const key = position.entityName && position.entityName !== "Unknown" ? position.entityName : "Unassigned";
+      grouped.set(key, [...(grouped.get(key) || []), position]);
+    }
+    return Object.fromEntries([...grouped].map(([owner, positions]) => [owner, calculateMfPortfolioXirr(positions)]));
+  }, [performancePositions]);
 
   const visibleMfPortfolios = useMemo(() => {
     const portfolioIdsInScope = new Set(filteredHoldings.map((h: any) => h.portfolioId).filter(Boolean));
@@ -808,11 +827,10 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         </div>
       )}
 
-      {!holdingsLoading && filteredHoldings.length > 0 && (() => {
+      {!holdingsLoading && (filteredHoldings.length > 0 || performancePositions.length > 0) && (() => {
         const total = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.currentValue) || 0), 0);
         const invested = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.purchaseValue) || 0), 0);
         const gain = total - invested;
-        const blendedXirr = calculateBlendedMfXirr(filteredHoldings);
         const liveRows = filteredHoldings.filter((h: any) => h.livePriced);
         const liveHoldings = liveRows.length;
         const statementFallbackHoldings = filteredHoldings.length - liveHoldings;
@@ -851,22 +869,23 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
               </Card>
               <Card className="border-border/60">
                 <CardContent className="px-5 py-4">
-                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Blended XIRR</p>
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Portfolio XIRR</p>
                   <p
                     className={`mt-1.5 text-2xl font-bold font-mono tracking-tight ${
-                      blendedXirr.xirr == null
+                      portfolioXirr.value == null
                         ? "text-muted-foreground"
-                        : blendedXirr.xirr >= 0
+                        : portfolioXirr.value >= 0
                           ? "text-emerald-600 dark:text-emerald-400"
                           : "text-red-600 dark:text-red-400"
                     }`}
-                    data-testid="text-mf-blended-xirr"
+                    data-testid="text-mf-portfolio-xirr"
                   >
-                    {blendedXirr.xirr == null ? "—" : `${blendedXirr.xirr.toFixed(2)}%`}
+                    {portfolioXirr.value == null ? "Unavailable" : `${portfolioXirr.value.toFixed(2)}%`}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Weighted across {blendedXirr.includedHoldings} of {filteredHoldings.length} holdings
+                    {portfolioXirr.reason || `Combined dated cash flows · ${portfolioXirr.positionCount} investments, including exited positions`}
                   </p>
+                  {portfolioXirr.value != null && <p className="mt-1 text-xs text-muted-foreground">Uses saved transactions, or saved purchase details where no transactions exist.</p>}
                 </CardContent>
               </Card>
               <Card className="border-border/60">
@@ -943,7 +962,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                 <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
               ) : (
                 chevronRows.length === 0 ? <div className="px-4 py-12 text-center text-sm text-muted-foreground" data-testid="fund-section-empty">No {sectionTitle.toLowerCase()} match this filter.{equityEtfs && " Nifty BeES and other recognized equity ETFs appear here after import. Liquid, debt and commodity ETFs are excluded."}</div> :
-                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="mf" showBenchmark rowSort="name" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. Saving records an audited correction overlay." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "folio", apiKey: "accountId" }, { key: "isin", apiKey: "isin" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
+                <ChevronHoldingsTable rows={chevronRows} groupXirr={ownerXirr} testIdPrefix="mf" showBenchmark rowSort="name" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. Saving records an audited correction overlay." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "folio", apiKey: "accountId" }, { key: "isin", apiKey: "isin" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
               )}
             </CardContent>
           </Card>

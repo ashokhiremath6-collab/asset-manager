@@ -18,6 +18,7 @@ import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import { bootstrapCanonicalData } from "./canonical-bootstrap";
 import { alternativePurchaseSummary } from "./alternative-purchase-summary";
 import { calculateMfHoldingPerformance } from "./mf-holding-performance";
+import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
 import { retainDailyQuoteProvenance, type DailyQuote } from "./daily-quote";
 import {
   insertSifMasterSchema,
@@ -4785,6 +4786,7 @@ export async function registerRoutes(
         totalSchemes: allHoldings.length,
         entityBreakdown,
         portfolioCount: mfPortfolios.length,
+        performancePositions: buildMfPortfolioPositions(allHoldings, mfTransactions, mfPortfolios, allEntities),
         asOfDate: liveNavDate || latestDate,
         pricedLive,
         navFreshness: {
