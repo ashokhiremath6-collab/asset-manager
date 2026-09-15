@@ -225,6 +225,7 @@ import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { selectEffectiveDirectEquityLedgerRows as selectWorkingDirectStockVersions } from "./direct-equity-complete-history";
+import { retireMissingStockHistory } from "./stock-history-retirement";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import {
   applyEffectiveLrsHistoryToTerminal,
@@ -9589,7 +9590,14 @@ export async function registerRoutes(
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     try {
-      await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      const removalOptions = sifZ.object({
+        historyOnly: sifZ.boolean().optional(),
+        reason: sifZ.string().trim().min(10).max(500).optional(),
+      }).strict().safeParse(req.body || {});
+      if (!removalOptions.success || (removalOptions.data.historyOnly && !removalOptions.data.reason)) {
+        res.status(400).json({ message: "Review the correction and provide a reason (10–500 characters)." }); return;
+      }
+      const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
       const row = await storage.getTradeTransaction(param(req, "id"), tx);
       if (!row) { res.status(404).json({ message: "Transaction not found" }); return; }
       if (!assertRecordBelongsToTenant(row, tenantId, res)) return;
@@ -9609,6 +9617,14 @@ export async function registerRoutes(
         : [row];
       const portfolioIds = Array.from(new Set(affected.map(candidate => candidate.portfolioId).filter(Boolean))).sort() as string[];
       for (const portfolioId of portfolioIds) await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
+      if (removalOptions.data.historyOnly) {
+        try {
+          await retireMissingStockHistory(tx, tenantId, getUserId(req), row, removalOptions.data.reason!);
+        } catch (error) {
+          throw new LedgerCorrectionError(409, error instanceof Error ? error.message : "Could not correct history.");
+        }
+        return { ok: true, historyOnly: true, reversedTransactionIds: [row.id] };
+      }
       const stfKeys = affected
         .filter(candidate => candidate.portfolioType === "SHORT_TERM_FUNDS" || candidate.assetType === "short_term_fund")
         .map(candidate => stfTradeIdentityLockKey({
@@ -9624,8 +9640,11 @@ export async function registerRoutes(
           await appendLedgerReversal(tx, candidate, getUserId(req), "Deleted by analyst");
         }
       }
-      res.json({ ok: true, reversedTransactionIds: affected.map(candidate => candidate.id) });
+      return { ok: true, reversedTransactionIds: affected.map(candidate => candidate.id) };
       });
+      dashboardResponseCache.invalidateTenant(tenantId);
+      classificationCacheByTenant.delete(tenantId);
+      if (result && !res.headersSent) res.json(result);
     } catch (error) {
       if (error instanceof LedgerCorrectionError) {
         res.status(error.status).json({ message: error.message, fields: error.fields });

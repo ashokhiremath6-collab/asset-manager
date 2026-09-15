@@ -19,4 +19,8 @@ Resolve whole correction/reversal components before judging cross-position links
 
 **Why:** Legacy reversals can reference a different holding than their original purchase. Treating every historical link as active prevents safe deletion; stripping only part of that chain can revive a superseded purchase.
 
+Mistaken trades pointing to a physically removed original holding require explicit, reasoned history-only retirement—not the normal balance-changing reversal. Keep the original record and append its reversal without finding a replacement holding by name. Reject this mode while the original holding still exists.
+
+**Why:** Reversing a cleanup sale normally recreates shares; reversing an obsolete purchase can reduce a newly re-entered position. Removing working history must not change the replacement position or another owner's holding.
+
 **How to apply:** Keep these properties intact when changing deletion, re-entry/import matching, snapshot selection, or consolidated-view caching. Removal is scoped to a selected record and must not remove another owner's same-security holding.

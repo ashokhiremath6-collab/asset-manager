@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Search, Pencil, ArrowLeftRight, ChevronDown, AlertTriangle, Database, CalendarRange, CalendarPlus } from "lucide-react";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { TransactionRemovalDialog } from "@/components/TransactionRemovalDialog";
 import { currencySymbol, type CurrencyCode } from "@/lib/utils";
 import {
   matchesIdentitySafeEntityScope,
@@ -202,8 +203,16 @@ export default function Transactions() {
     ),
   )).sort().reverse(), [summary, scopedTransactions]);
   const deleteMut = useMutation({
-    mutationFn: (id: string) => api.deleteTradeTransaction(id),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["trade-transactions"] }); queryClient.invalidateQueries({ queryKey: ["gains-summary"] }); toast({ title: "Transaction reversed", description: "The audited reversal updated the affected holding balance." }); },
+    mutationFn: ({ id, options }: { id: string; options?: { historyOnly: boolean; reason: string } }) => api.deleteTradeTransaction(id, options),
+    onSuccess: async (_data, variables) => {
+      await queryClient.invalidateQueries({ predicate: query =>
+        ["trade-transactions", "gains-summary", "direct-equity-complete-history", "direct-equity-consolidated-holdings",
+          "holdings", "dashboard", "/api/dashboard", "/api/portfolios", "performance", "stock-holding-performance"].some(key => query.queryKey.includes(key)),
+      });
+      setConfirmDeleteId(null);
+      toast({ title: variables.options?.historyOnly ? "History corrected" : "Transaction reversed",
+        description: variables.options?.historyOnly ? "The mistaken record was reversed. Holdings were not changed." : "The audited reversal updated the affected holding balance." });
+    },
     onError: (e: any) => toast({ title: "Could not delete", description: e?.message, variant: "destructive" }),
   });
   const linkSwitchMut = useMutation({
@@ -392,6 +401,9 @@ export default function Transactions() {
     </Card>}
     <Card><CardHeader className="pb-3"><CardTitle className="text-sm flex items-center gap-2"><ArrowLeftRight className="size-4 text-primary" /> Transaction history</CardTitle><div className="flex flex-wrap gap-3 items-center pt-2"><div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input placeholder="Search holding, ticker, ISIN or notes" value={search} onChange={e => setSearch(e.target.value)} className="pl-10 w-[260px]" data-testid="input-txn-search" /></div><Select value={actionFilter} onValueChange={setActionFilter}><SelectTrigger className="w-[180px]" data-testid="select-txn-action"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All types</SelectItem>{Object.entries(transactionLabel).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select><Select value={entityFilter} onValueChange={setEntityFilter}><SelectTrigger className="w-[200px]" data-testid="select-txn-entity"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All page entities</SelectItem>{entityOptions.map(e => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select></div></CardHeader><CardContent className="p-0">{isLoading ? <div className="p-4"><Skeleton className="h-[220px] w-full rounded-lg" /></div> : !grouped.length ? <p className="text-sm text-muted-foreground text-center py-10">No transactions match this view. The permanent ledger retains full exits and imported records.</p> : <div className="overflow-auto"><Table><TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Type</TableHead><TableHead>Fund / holding</TableHead><TableHead>Entity</TableHead><TableHead>Portfolio</TableHead><TableHead className="text-right">Units</TableHead><TableHead className="text-right">NAV / price</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Notes / link</TableHead><TableHead /></TableRow></TableHeader><TableBody data-private>{grouped.map(([fy, rows]) => <Fragment key={fy}><TableRow className="bg-muted/40 hover:bg-muted/40"><TableCell colSpan={10} className="py-2 text-xs font-semibold tracking-wide text-muted-foreground">{fy} · Indian financial year (Apr–Mar) <span className="font-normal">· {rows.length} entries</span></TableCell></TableRow>{rows.map(t => <TableRow key={t.id} data-testid={`row-txn-${t.id}`} className="transition-colors hover:bg-accent/40"><TableCell className="whitespace-nowrap text-sm">{fmtDate(t.tradeDate)}</TableCell><TableCell><Badge variant={t.action === "BUY" ? "secondary" : "outline"}>{formatTransactionLabel(t)}</Badge></TableCell><TableCell className="font-medium">{t.name}<span className="block text-[11px] text-muted-foreground">{t.ticker || t.isin || ""}</span></TableCell><TableCell className="text-sm text-muted-foreground">{t.entityName || "Unassigned"}</TableCell><TableCell className="text-sm text-muted-foreground">{t.portfolioName || "—"}</TableCell><TableCell className="text-right tabular-nums">{t.quantity?.toLocaleString("en-IN") || "—"}</TableCell><TableCell className="text-right tabular-nums">{t.price != null ? `${currencySymbol((t.currency || "INR") as CurrencyCode)}${t.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "—"}</TableCell><TableCell className="text-right tabular-nums">{fmtMoney(t.amount, t.currency)}</TableCell><TableCell className="max-w-[220px] text-xs text-muted-foreground"><span className="line-clamp-2">{t.notes || ""}</span>{(t.switchPairId || t.rawIdentifiers?.switchPairId) && <span className="block whitespace-nowrap text-primary">Linked: {t.switchPairId || t.rawIdentifiers.switchPairId}</span>}</TableCell><TableCell>{t.contractNoteImportId ? <span className="text-[10px] text-muted-foreground whitespace-nowrap" title="Undo the import to reverse this entry.">from import</span> : <div className="flex items-center gap-1"><Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-${t.id}`}><Pencil className="size-3.5" /></Button><DeleteActionMenu itemLabel="transaction record" onDelete={() => setConfirmDeleteId(t.id)} triggerLabel="Transaction record actions" triggerTestId={`button-delete-txn-${t.id}`} className="h-7 w-7" /></div>}</TableCell></TableRow>)}</Fragment>)}</TableBody></Table></div>}</CardContent></Card>
     <EditTradeTransactionDialog txn={editTxn} open={!!editTxn} onOpenChange={o => { if (!o) setEditTxn(null); }} />
-    <ConfirmDialog open={!!confirmDeleteId} onOpenChange={o => { if (!o) setConfirmDeleteId(null); }} title="Reverse this transaction?" description="This creates an audited reversal and updates the affected holding balance. The original evidence remains in the ledger." onConfirm={() => { if (confirmDeleteId) deleteMut.mutate(confirmDeleteId); setConfirmDeleteId(null); }} />
+    {confirmDeleteId && txns?.find(row => row.id === confirmDeleteId) && <TransactionRemovalDialog
+      key={confirmDeleteId} row={txns.find(row => row.id === confirmDeleteId)} pending={deleteMut.isPending}
+      onClose={() => setConfirmDeleteId(null)}
+      onConfirm={options => deleteMut.mutate({ id: confirmDeleteId, options })} />}
   </div>;
 }

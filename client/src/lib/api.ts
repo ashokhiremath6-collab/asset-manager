@@ -283,7 +283,9 @@ export const api = {
     const suffix = query.toString();
     return fetchAPI(`/trade-transactions/direct-equity-complete-history${suffix ? `?${suffix}` : ""}`);
   },
-  deleteTradeTransaction: (id: string) => fetchAPI(`/trade-transactions/${id}`, { method: "DELETE" }),
+  deleteTradeTransaction: (id: string, options?: { historyOnly: boolean; reason: string }) => fetchAPI(`/trade-transactions/${id}`, {
+    method: "DELETE", ...(options ? { body: JSON.stringify(options) } : {}),
+  }),
   updateTradeTransaction: (id: string, body: {
     action?: TradeTransactionAction;
     name?: string;
