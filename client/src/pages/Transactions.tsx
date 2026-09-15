@@ -18,6 +18,7 @@ import { Search, Pencil, ArrowLeftRight, ChevronDown, AlertTriangle, Database, C
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { TransactionRemovalDialog } from "@/components/TransactionRemovalDialog";
+import { MissingStockSaleCorrection } from "@/components/MissingStockSaleCorrection";
 import { currencySymbol, type CurrencyCode } from "@/lib/utils";
 import {
   matchesIdentitySafeEntityScope,
@@ -302,6 +303,10 @@ export default function Transactions() {
                       </Badge>
                       {security.reconciliation?.status === "MATCHED" && <Badge variant="outline">Source matched</Badge>}
                       {security.reconciliation?.status === "DISCREPANCY" && <Badge variant="outline" className="border-amber-300 text-amber-700 dark:text-amber-400">Source conflict</Badge>}
+                      <MissingStockSaleCorrection security={security} currency={currencyReport.currency}
+                        transactions={(txns || []).filter(row => currentTransactionIds.has(row.id))}
+                        pending={deleteMut.isPending}
+                        onConfirm={(id, options) => deleteMut.mutateAsync({ id, options })} />
                     </div>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{security.quantityReconciliation?.ledgerQuantity?.toLocaleString("en-IN")} / {security.quantityReconciliation?.currentQuantity?.toLocaleString("en-IN")}</TableCell>
