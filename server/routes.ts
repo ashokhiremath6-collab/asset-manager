@@ -1190,12 +1190,7 @@ export async function fetchClosingQuotes(
   return prices;
 }
 
-async function refreshClosingQuoteSnapshot(context: RefreshRunContext): Promise<{
-  ok: true;
-  fetched: number;
-  expected: number;
-  equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }>;
-}> {
+async function collectClosingQuoteSymbols(context: RefreshRunContext): Promise<string[]> {
   // All mutable progress belongs to this immutable invocation context. A
   // timed-out promise must never infer authorization from the successor's
   // process-global owner token.
@@ -1239,7 +1234,6 @@ async function refreshClosingQuoteSnapshot(context: RefreshRunContext): Promise<
     context,
   );
   const equityRows = [...promoterRows, ...iiflRows];
-  const equityRowSymbols = new Map<string, string>();
   for (const row of equityRows) {
     if (!row.quantity || row.quantity <= 0) continue;
     const symbol = resolveDatabaseFirstQuoteSymbol(
@@ -1249,12 +1243,26 @@ async function refreshClosingQuoteSnapshot(context: RefreshRunContext): Promise<
     );
     if (symbol) {
       symbolSet.add(symbol);
-      equityRowSymbols.set(row.id, symbol);
     }
   }
 
   assertRefreshOwner(context);
-  const collectedSymbols = Array.from(symbolSet);
+  return Array.from(symbolSet);
+}
+
+async function refreshClosingQuoteSnapshot(context: RefreshRunContext): Promise<{
+  ok: true;
+  fetched: number;
+  expected: number;
+  equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }>;
+}> {
+  assertRefreshOwner(context);
+  // A known quote must not wait for tenant portfolio/holding reads. In
+  // production those reads can exhaust the run before providers are contacted.
+  const collectedSymbols = context.expectedSymbols.length
+    ? [...context.expectedSymbols]
+    : await collectClosingQuoteSymbols(context);
+  assertRefreshOwner(context);
   context.expectedSymbols = collectedSymbols;
   // Resume unresolved symbols first after a restart. Existing current quotes
   // still go through the normal providers, but a stale/missing tail must not
@@ -1306,24 +1314,11 @@ async function refreshClosingQuoteSnapshot(context: RefreshRunContext): Promise<
       context.quotes.set(symbol, { ...quote, ts: fetchedAt });
   }
 
-  const equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }> = [];
-  for (const row of equityRows) {
-    const symbol = equityRowSymbols.get(row.id);
-    const quote = symbol ? fetched[symbol] : undefined;
-    const price = usableQuotePrice(quote, "INR");
-    if (!price || !row.quantity) continue;
-    equityUpdates.push({
-      id: row.id,
-      marketPrice: price,
-      currentValue: Math.round(price * row.quantity * 100) / 100,
-    });
-  }
-
   return {
     ok: true,
     fetched: collectedSymbols.filter(symbol => isQuoteCurrent(context.quotes.get(symbol), symbol)).length,
-    expected: symbolSet.size,
-    equityUpdates,
+    expected: collectedSymbols.length,
+    equityUpdates: [],
   };
 }
 
@@ -1685,7 +1680,9 @@ async function writeClosingQuoteSnapshot(
       : LIVE_QUOTE_RESOLVER_VERSION,
     revision: liveQuoteCacheRevision + 1,
     attemptedMarketDate: marketDate,
-    completedMarketDate: quoteCompleted ? marketDate : lastCompletedQuoteDate,
+    completedMarketDate: quoteCompleted ? marketDate
+      : quoteProgress.current < quoteProgress.expected && lastCompletedQuoteDate === marketDate
+        ? null : lastCompletedQuoteDate,
     navCompletedMarketDate: navCompleted ? marketDate : lastCompletedNavDate,
     navCompletedObservationDate: navCompleted
       ? context.navProgress?.latestDate || lastCompletedNavObservationDate
@@ -25848,7 +25845,7 @@ Respond with ONLY valid JSON:
           console.error("[eod-market-data] Quote refresh failed:", err?.message || err);
           quoteResult = { ok: false as const, fetched: 0, expected: 0, equityUpdates: [] };
         }
-        const quotesComplete = quoteResult.ok && (
+        let quotesComplete = quoteResult.ok && (
           quoteResult.expected === 0 || quoteResult.fetched === quoteResult.expected
         );
         // Commit fetched prices before slower NAV/classification work so a
@@ -25859,6 +25856,36 @@ Respond with ONLY valid JSON:
         // A quote refresh must not overwrite imported holdings or corrections.
         dashboardResponseCache.clear();
         snapPerfCache.clear();
+
+        // Discover newly added holdings only AFTER known prices are saved.
+        // If this scan fails, keep the durable feed and retry on the next run.
+        try {
+          const latestSymbols = await withRefreshBudget(
+            collectClosingQuoteSymbols(refreshContext),
+            "next quote universe scan",
+            10_000,
+            refreshContext,
+          );
+          assertRefreshOwner(refreshContext);
+          const previousSymbols = new Set(refreshContext.expectedSymbols);
+          refreshContext.expectedSymbols = latestSymbols;
+          quotesComplete = latestSymbols.every(symbol =>
+            isQuoteCurrent(refreshContext.quotes.get(symbol), symbol));
+          const addedSymbols = latestSymbols.filter(symbol => !previousSymbols.has(symbol));
+          if (addedSymbols.length) {
+            // Leave completion pending so the next run prices new additions.
+            quoteResult.fetched = latestSymbols.filter(symbol =>
+              isQuoteCurrent(refreshContext.quotes.get(symbol), symbol)).length;
+            quoteResult.expected = latestSymbols.length;
+          }
+          await saveClosingQuoteSnapshot(
+            marketDate,
+            quotesComplete,
+            false, true, false, refreshContext,
+          );
+        } catch (err: any) {
+          console.warn("[eod-market-data] Next quote universe scan deferred:", err?.message || err);
+        }
 
         // Known, approved holdings are priced and persisted before slower
         // unresolved-name discovery. This prevents one difficult issuer search

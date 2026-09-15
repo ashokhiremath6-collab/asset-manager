@@ -8,7 +8,7 @@ import { normalizeYahooCurrency, orderRefreshSymbols } from "./market-data-refre
 
 const routes = fs.readFileSync(new URL("./routes.ts", import.meta.url), "utf8");
 const refreshSource = routes.slice(
-  routes.indexOf("async function refreshClosingQuoteSnapshot("),
+  routes.indexOf("async function collectClosingQuoteSymbols("),
   routes.indexOf("type RefreshLeaseRecord ="),
 );
 const ownerSource = routes.slice(
@@ -54,7 +54,7 @@ for (const stage of ["portfolio", "holdings"] as const) {
     vm.runInContext(ts.transpileModule(`${ownerSource}\n${refreshSource}`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText, sandbox);
-    const pending = sandbox.refreshClosingQuoteSnapshot(old);
+    const pending = sandbox.collectClosingQuoteSymbols(old);
     await started;
     sandbox.activeRefreshContext = successor;
     old.deadline = Date.now() - 1;
@@ -78,7 +78,7 @@ test("NAV starts independently of quote delays and uses fenced persistence", () 
 test("full-universe Yahoo failure reaches the stale tail and skips current cached prices", async () => {
   const collector = routes.slice(
     routes.indexOf("export async function fetchClosingQuotes("),
-    routes.indexOf("async function refreshClosingQuoteSnapshot("),
+    routes.indexOf("async function collectClosingQuoteSymbols("),
   ).replace("export async", "async");
   const attempted: string[] = [];
   const persisted = new Map<string, any>();
@@ -120,4 +120,37 @@ test("full-universe Yahoo failure reaches the stale tail and skips current cache
   assert.equal(prices["ASTEC.NS"].source, "screener");
   assert.equal(persisted.get("ASTEC.NS").price, 674);
   assert.equal(persisted.size, 48);
+});
+
+test("known Astec price is saved without reading any portfolio data", async () => {
+  const observedAt = new Date().toISOString();
+  const context = {
+    ownerToken: "known-feed", deadline: Date.now() + 60_000,
+    expectedSymbols: ["ASTEC.NS"], quotes: new Map(),
+    attemptedAtBySymbol: {}, screenerCursor: 0, verifiedQuoteUnitSymbols: new Set(),
+  };
+  let saved = false;
+  const sandbox: any = {
+    activeRefreshContext: context, isQuoteCurrent, shouldReplaceQuote,
+    expectedQuoteDate: () => observedAt.slice(0, 10),
+    currentQuoteProgress: () => ({ expected: 1, current: 1 }),
+    storage: {
+      getPortfolios: () => { throw new Error("Portfolio scan must not block known prices"); },
+    },
+    fetchClosingQuotes: async (symbols: string[], options: any) => {
+      assert.deepEqual(Array.from(symbols), ["ASTEC.NS"]);
+      const quotes = { "ASTEC.NS": { price: 674, currency: "INR", source: "screener", observedAt } };
+      await options.onProgress(quotes);
+      return quotes;
+    },
+    saveClosingQuoteSnapshot: async () => { saved = true; },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(ts.transpileModule(`${ownerSource}\n${refreshSource}`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText, sandbox);
+  const result = await sandbox.refreshClosingQuoteSnapshot(context);
+  assert.equal(saved, true);
+  assert.equal(result.fetched, 1);
+  assert.equal(context.quotes.get("ASTEC.NS").price, 674);
 });

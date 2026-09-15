@@ -26,4 +26,4 @@ Validate price fallback with a full-sized stock universe and the affected stock 
 
 **Why:** A real Astec-only Screener call succeeded quickly while production never reached Astec. Queue capacity and database checkpoints, rather than provider availability, kept the stale tail unattempted.
 
-**How to apply:** Include Yahoo failure, already-current cached quotes, stale tail positions, and persistence callbacks in the same regression. Provider success alone does not establish production refresh success.
+**How to apply:** Include Yahoo failure, already-current cached quotes, stale tail positions, and persistence callbacks in the same regression. Also test the worker entry point with portfolio reads unavailable: even a full-universe collector test misses database preflight failures before the collector starts. Provider success alone does not establish production refresh success.

@@ -109,7 +109,7 @@ test("normal holdings endpoints do not call external market-data providers", () 
     "async function refreshClosingQuoteSnapshot",
   );
   const quoteSnapshotRefresh = between(
-    "async function refreshClosingQuoteSnapshot",
+    "async function collectClosingQuoteSymbols",
     "async function saveClosingQuoteSnapshot",
   );
 
