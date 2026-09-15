@@ -1,4 +1,5 @@
 import { calculateXIRR } from "./xirr";
+import { navWorkingDayAge } from "./india-nav-working-days";
 
 export type MfPortfolioPosition = {
   id: string;
@@ -22,16 +23,18 @@ export function calculateMfPortfolioXirr(positions: MfPortfolioPosition[], now =
   if (new Set(positions.map(p => p.currency.toUpperCase())).size !== 1 || positions.some(p => !p.currency))
     return unavailable("A combined XIRR requires one reporting currency.");
   const openDates = new Set(positions.filter(p => !p.closed).map(p => p.valuationDate));
-  // User-approved tolerance: today or yesterday in India, not an arbitrary
-  // pair of adjacent historical dates. Never redate terminal cash flows.
+  // User-approved tolerance: at most one Indian working day old.
+  // Weekends and published holidays do not age a NAV; never redate flows.
   const today = new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
   for (const date of openDates) {
     const parsed = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
     if (!date || !Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== date)
       return unavailable("A valid NAV valuation date is required for every open holding.");
-    const ageDays = (Date.parse(`${today}T00:00:00Z`) - parsed) / 86_400_000;
-    if (ageDays < 0 || ageDays > 1)
-      return unavailable("Portfolio XIRR requires NAVs dated today or yesterday. At least one holding is outside this one-day limit.");
+    if (date > today) return unavailable("A holding has a future NAV valuation date.");
+    const ageDays = navWorkingDayAge(date, today);
+    if (ageDays == null) return unavailable("The Indian holiday calendar needs updating before NAV working-day freshness can be verified.");
+    if (ageDays > 1)
+      return unavailable("Portfolio XIRR requires NAVs no more than one working day old, excluding weekends and Indian market holidays. At least one holding is outside this limit.");
   }
   const estimated = openDates.size > 1;
   const dates = new Map<string, number>();
@@ -56,7 +59,7 @@ export function calculateMfPortfolioXirr(positions: MfPortfolioPosition[], now =
   return { status: "calculated" as const, value: value * 100, reason: null,
     estimated,
     description: estimated
-      ? "Estimated XIRR using today's and yesterday's NAVs, retaining their actual dates."
+      ? "Estimated XIRR using NAVs within one working day, excluding weekends and Indian market holidays; actual NAV dates are retained."
       : "One XIRR from combined saved dated cash flows and closing valuations; includes exited investments. Saved purchase details are used where no transactions exist.",
     positionCount: positions.length };
 }

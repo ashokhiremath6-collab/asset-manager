@@ -37,13 +37,22 @@ test("MF headline and owner subtotals use combined flows and follow the owner fi
   positions[0].flows![1].date = "2024-12-31";
   await page.reload();
   await page.getByTestId("fixture-asset").selectOption("funds");
-  await expect(page.getByTestId("text-mf-xirr-estimate")).toContainText("today's and yesterday's NAVs");
+  await expect(page.getByTestId("text-mf-xirr-estimate")).toContainText("within one working day");
   await expect(headline).not.toHaveText("Unavailable");
   positions[0].valuationDate = "2024-12-30";
   await page.reload();
   await page.getByTestId("fixture-asset").selectOption("funds");
   await expect(headline).toHaveText("Unavailable");
-  await expect(page.getByText(/At least one holding is outside this one-day limit/).first()).toBeVisible();
+  await expect(page.getByText(/At least one holding is outside this limit|holiday calendar needs updating/).first()).toBeVisible();
+  await page.clock.setFixedTime(new Date("2026-09-15T12:00:00Z"));
+  positions.forEach((p, index) => {
+    p.valuationDate = index === 0 ? "2026-09-11" : "2026-09-15";
+    p.flows![1].date = p.valuationDate;
+  });
+  await page.reload();
+  await page.getByTestId("fixture-asset").selectOption("funds");
+  await expect(headline).not.toHaveText("Unavailable");
+  await expect(page.getByTestId("text-mf-xirr-estimate")).toContainText("excluding weekends and Indian market holidays");
   await page.screenshot({ path: "/tmp/mf-portfolio-xirr.png" });
 });
 

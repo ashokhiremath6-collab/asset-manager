@@ -96,3 +96,34 @@ test("one-day limit uses India's calendar and excludes missing, invalid, future 
   assert.equal(calculateAtDate([{ ...row, valuationDate: "2024-12-31" }],
     new Date("2025-01-01T18:30:00Z")).status, "unavailable");
 });
+
+test("weekends and the September 14 holiday do not make Friday's NAV too old", () => {
+  const row = position("fund", "2023-01-01", 1000, 1300);
+  row.valuationDate = "2026-09-11";
+  row.flows![1].date = row.valuationDate;
+  for (const date of ["2026-09-12", "2026-09-13", "2026-09-14", "2026-09-15"]) {
+    assert.equal(calculateAtDate([row], new Date(`${date}T12:00:00Z`)).status, "calculated", date);
+  }
+  assert.equal(calculateAtDate([row], new Date("2026-09-16T12:00:00Z")).status, "unavailable");
+});
+
+test("consecutive holidays, holiday weekends and an extra election holiday are excluded", () => {
+  for (const [navDate, accepted, rejected] of [
+    ["2025-10-20", "2025-10-23", "2025-10-24"],
+    ["2026-04-02", "2026-04-06", "2026-04-07"],
+    ["2026-01-14", "2026-01-16", "2026-01-19"],
+    ["2025-12-31", "2026-01-01", "2026-01-02"],
+  ]) {
+    const row = position("fund", "2023-01-01", 1000, 1300);
+    row.valuationDate = navDate;
+    row.flows![1].date = navDate;
+    assert.equal(calculateAtDate([row], new Date(`${accepted}T12:00:00Z`)).status, "calculated", accepted);
+    assert.equal(calculateAtDate([row], new Date(`${rejected}T12:00:00Z`)).status, "unavailable", rejected);
+  }
+});
+
+test("unpublished holiday years are not silently treated as normal weekdays", () => {
+  const row = position("fund", "2023-01-01", 1000, 1300);
+  row.valuationDate = "2026-12-31";
+  assert.match(calculateAtDate([row], new Date("2027-01-01T12:00:00Z")).reason || "", /holiday calendar/);
+});
