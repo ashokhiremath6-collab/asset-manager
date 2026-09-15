@@ -124,6 +124,8 @@ export function CasImport({ embedded = false }: { embedded?: boolean }) {
   const [casResult, setCasResult] = useState<CasResult | null>(null);
   const [assignments, setAssignments] = useState<Record<number, string>>({});
   const [statementEntityId, setStatementEntityId] = useState("");
+  const [statementDate, setStatementDate] = useState("");
+  const [sourceRetained, setSourceRetained] = useState(false);
   const [startingReconciliation, setStartingReconciliation] = useState(false);
   const { data: entities } = useQuery({ queryKey: ["entities"], queryFn: api.getEntities });
   const { data: workspace } = useQuery<{ myRole?: string }>({ queryKey: ["/api/workspace/members"] });
@@ -155,11 +157,11 @@ export function CasImport({ embedded = false }: { embedded?: boolean }) {
 
   const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
-    if (f) setFile(f);
+    if (f) { setFile(f); setSourceRetained(false); }
   }, []);
 
   const handleParse = useCallback(async () => {
-    if (!file) return;
+    if (!file || !statementDate) return;
 
     setParsing(true);
     setParseStep("parsing");
@@ -167,12 +169,20 @@ export function CasImport({ embedded = false }: { embedded?: boolean }) {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("password", password);
+      formData.append("statementDate", statementDate);
       if (statementEntityId) formData.append("entityId", statementEntityId);
 
       const parseResponse = await fetch("/api/cas/parse", {
         method: "POST",
         body: formData,
       });
+      if (parseResponse.headers.get("X-CAS-Source-Retained") === "true") {
+        setSourceRetained(true);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["/api/cas/statements"] }),
+          queryClient.invalidateQueries({ queryKey: ["mf-reconciliations"] }),
+        ]);
+      }
 
       if (!parseResponse.ok) {
         const err = await parseResponse.json();
@@ -194,7 +204,7 @@ export function CasImport({ embedded = false }: { embedded?: boolean }) {
        setParsing(false);
        setParseStep(null);
      }
-   }, [file, password, statementEntityId, toast]);
+   }, [file, password, statementEntityId, statementDate, toast, queryClient]);
 
   const handleFullImport = useCallback(async () => {
     if (!casResult) return;
@@ -379,11 +389,16 @@ export function CasImport({ embedded = false }: { embedded?: boolean }) {
             Upload CAS PDF
           </CardTitle>
           <CardDescription>
-             Upload your CAS PDF. The password is typically the primary holder PAN.
+             The original PDF is saved to Statement Vault before parsing, even if parsing fails. This does not change holdings.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="cas-statement-date">Statement date</Label>
+              <Input id="cas-statement-date" type="date" value={statementDate} onChange={e => setStatementDate(e.target.value)} data-testid="input-cas-statement-date" />
+              <p className="text-xs text-muted-foreground">Use the date on the statement, not today’s upload date.</p>
+            </div>
             <div className="space-y-2">
               <Label htmlFor="cas-file">CAS PDF File</Label>
               <Input
@@ -414,7 +429,7 @@ export function CasImport({ embedded = false }: { embedded?: boolean }) {
           <div className="flex justify-end">
             <Button
                onClick={handleParse}
-              disabled={!file || parsing}
+              disabled={!file || !statementDate || parsing || !writable}
               data-testid="button-parse-cas"
             >
               {parsing ? (
@@ -430,6 +445,7 @@ export function CasImport({ embedded = false }: { embedded?: boolean }) {
               )}
             </Button>
           </div>
+          {sourceRetained && <p role="status" data-testid="cas-source-retained" className="text-sm text-emerald-700">Original PDF saved in Statement Vault. Parsing or reconciliation errors will not remove it. Holdings remain unchanged until you explicitly import or apply changes.</p>}
 
           {file && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">

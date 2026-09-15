@@ -93,6 +93,12 @@ Capture original encrypted PDF bytes before unlocking, and base new source ident
 
 **How to apply:** Parse a separate decrypted copy. Restore historical evidence only on a genuinely equal source hash; otherwise retain the new original independently and leave the historical missing-file state explicit. Never substitute filename, date, holder name, or a guessed normalized hash for proof.
 
+Archive a structurally valid CAS original before password unlocking or parsing, independently of reconciliation success; require a user-supplied statement date rather than inventing one.
+
+**Why:** A successful upload/preview previously kept bytes only temporarily, leaving users' re-uploaded statements unavailable when parsing blocked later steps.
+
+**How to apply:** Keep archive writes idempotent and tenant-private, acknowledge retention only after commit, and retain failed-preview evidence without importing holdings. When restoring an exactly matched legacy parsed hash, an original-hash archive alone does not link the old run.
+
 MF Central parser exceptions are part of source accounting, not disposable warnings: retain positive rows with uncertain AMFI identity for review, and block reconciliation only when scheme, units, or current value cannot be recovered.
 
 **Why:** Warning-only exclusions understate the statement total and can make an incomplete reconciliation appear complete; an empty ISIN can also falsely match another empty identity unless rejected before comparison.

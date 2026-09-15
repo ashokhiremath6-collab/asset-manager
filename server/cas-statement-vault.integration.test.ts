@@ -263,6 +263,39 @@ test("private CAS archive persists, lists, downloads, files, deduplicates, and l
   })).status, 404);
 });
 
+test("parse archives original bytes before password failure, idempotently and without changing holdings", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "cas-parse-retention-"));
+  try {
+    const plain = path.join(dir, "plain.pdf"), encrypted = path.join(dir, "encrypted.pdf");
+    writeFileSync(plain, validPdf("parse-retention"));
+    assert.equal(spawnSync("qpdf", ["--encrypt", "unknown-fixture-password", "unknown-fixture-password", "256", "--", plain, encrypted]).status, 0);
+    const bytes = readFileSync(encrypted);
+    for (let i = 0; i < 2; i++) {
+      const result = await api("/api/cas/parse", { method: "POST",
+        form: statementForm(bytes, "retained-before-parse.pdf", entityA, "2026-09-04") });
+      assert.equal(result.status, 400);
+      assert.equal(result.headers.get("X-CAS-Source-Retained"), "true");
+    }
+    const saved = await db.select().from(casStatementDocuments).where(and(
+      eq(casStatementDocuments.tenantId, tenantA),
+      eq(casStatementDocuments.fileSha256, computeFileHash(bytes)),
+    ));
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0].fileData, bytes);
+    assert.equal(saved[0].statementDate, "2026-09-04");
+    assert.equal(saved[0].entityId, entityA);
+    const file = await api(`/api/cas/statements/${saved[0].id}/file`, { raw: true });
+    assert.equal(file.status, 200);
+    assert.deepEqual(file.bytes, bytes);
+    assert.equal((await api(`/api/cas/statements/${saved[0].id}/file`, { user: "b" })).status, 404);
+    const viewer = await api("/api/cas/parse", { user: "viewer", method: "POST",
+      form: statementForm(bytes, "denied.pdf", entityA, "2026-09-04") });
+    assert.equal(viewer.status, 403);
+    const [holding] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingId));
+    assert.equal(holding.currentValue, 123);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("an encrypted original with no reproducible legacy hash is archived without guessed linkage", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "cas-vault-encrypted-test-"));
   try {
@@ -371,6 +404,27 @@ test("archive-first reconciliation exposes one run-owned vault row and reuses ar
     tx.select().from(casStatementDocuments).where(eq(casStatementDocuments.fileSha256, computeFileHash(source))))).length, 1);
   assert.equal((await withTenantDbContext(userA, tenantA, tx =>
     tx.select().from(mfReconciliationDocuments).where(eq(mfReconciliationDocuments.runId, runId)))).length, 0);
+});
+
+test("an archived original also attaches to a legacy run matched by the exact parsed hash", async () => {
+  const source = validPdf("archived-original-legacy-run");
+  const legacyHash = computeFileHash(Buffer.from("legacy-parsed-fixture"));
+  const [run] = await db.insert(mfReconciliationRuns).values({
+    tenantId: tenantA, createdByUserId: userA, sessionId: `${TAG}-legacy-archive`,
+    sourceFileHash: legacyHash, sourceFileName: "legacy.pdf", totalSourceRows: 0,
+  }).returning();
+  await api("/api/cas/statements", { method: "POST",
+    form: statementForm(source, "legacy-original.pdf", entityA, "2026-09-04") });
+  const sessionId = cacheCasSession(tenantA, userA, {
+    statementDate: "04-Sep-2026", holderName: "Fixture", panNumber: null,
+    dpAccounts: [], dematMutualFunds: [], fixedIncomeHoldings: [],
+    mutualFunds: { folios: [], totalValue: 0 }, errors: [],
+  } as any, computeFileHash(source), "legacy-original.pdf", "application/pdf", source, legacyHash);
+  const result = await api("/api/mf-reconciliations/start", { method: "POST", json: { sessionId, assignments: [] } });
+  assert.equal(result.status, 409);
+  assert.equal(result.body.sourceDocumentRestored, true);
+  const [document] = await db.select().from(mfReconciliationDocuments).where(eq(mfReconciliationDocuments.runId, run.id));
+  assert.deepEqual(document.fileData, source);
 });
 
 test("a holdings conflict leaves pre-archived CAS evidence as ARCHIVED_ONLY", async () => {

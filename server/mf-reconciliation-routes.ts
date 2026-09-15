@@ -1089,12 +1089,16 @@ export function registerMfReconciliationRoutes(
           await withTenantDbContext(userId, tenantId, async tx => {
             await acquireReconciliationRunLock(tx, tenantId, err.existingRunId);
             await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`cas-source:${tenantId}:${fileHash}`}))`);
+            const [existingRun] = await tx.select().from(mfReconciliationRuns).where(and(
+              eq(mfReconciliationRuns.id, err.existingRunId),
+              eq(mfReconciliationRuns.tenantId, tenantId),
+            ));
             const [existingArchive] = await tx.select({ id: casStatementDocuments.id })
               .from(casStatementDocuments).where(and(
                 eq(casStatementDocuments.tenantId, tenantId),
                 eq(casStatementDocuments.fileSha256, fileHash),
               )).limit(1);
-            if (existingArchive) {
+            if (existingArchive && existingRun?.sourceFileHash === fileHash) {
               sourceDocumentRestored = true;
             } else {
               const inserted = await tx.insert(mfReconciliationDocuments).values({
@@ -1109,10 +1113,6 @@ export function registerMfReconciliationRoutes(
               sourceDocumentRestored = inserted.length > 0;
             }
 
-            const [existingRun] = await tx.select().from(mfReconciliationRuns).where(and(
-              eq(mfReconciliationRuns.id, err.existingRunId),
-              eq(mfReconciliationRuns.tenantId, tenantId),
-            ));
             const existingItems = await tx.select().from(mfReconciliationItems).where(and(
               eq(mfReconciliationItems.runId, err.existingRunId),
               eq(mfReconciliationItems.tenantId, tenantId),

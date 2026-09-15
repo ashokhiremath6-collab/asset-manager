@@ -20297,6 +20297,7 @@ Respond with ONLY valid JSON:
   app.post("/api/cas/parse", upload.single("file"), async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const file = req.file;
       if (!file) {
         res.status(400).json({ message: "No file uploaded" });
@@ -20310,6 +20311,33 @@ Respond with ONLY valid JSON:
         res.status(400).json({ message: "MF Central source must be a complete, valid PDF within the allowed size" });
         return;
       }
+      // Archive the unchanged original before unlocking or parsing. A failed
+      // preview must never discard the only uploaded copy of the statement.
+      const archiveDate = casStatementDateToIso(req.body?.statementDate);
+      const archiveEntityId = typeof req.body?.entityId === "string" && req.body.entityId.trim()
+        ? req.body.entityId.trim() : null;
+      if (!archiveDate) {
+        res.status(400).json({ message: "Choose the statement date so the original PDF can be saved before parsing." });
+        return;
+      }
+      await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        if (archiveEntityId && !await tenantEntity(archiveEntityId, tenantId, tx))
+          throw new LedgerCorrectionError(404, "Entity not found in the active workspace");
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`cas-source:${tenantId}:${originalPdfHash}`}))`);
+        const [retained] = await tx.select({ id: mfReconciliationDocuments.id })
+          .from(mfReconciliationDocuments).where(and(
+            eq(mfReconciliationDocuments.tenantId, tenantId),
+            eq(mfReconciliationDocuments.fileHash, originalPdfHash),
+          )).limit(1);
+        if (!retained) await tx.insert(casStatementDocuments).values({
+          tenantId, entityId: archiveEntityId, uploadedByUserId: getUserId(req),
+          statementDate: archiveDate, fileName: safeCasFileName(file.originalname),
+          mimeType: "application/pdf", fileSize: originalPdf.length,
+          fileSha256: originalPdfHash, fileData: originalPdf,
+          source: "CAS_IMPORT", importStatus: "ARCHIVED_ONLY",
+        }).onConflictDoNothing();
+      });
+      res.setHeader("X-CAS-Source-Retained", "true");
 
       // Decrypt in place — tries the provided password, then stored entity PANs.
       if (!await unlockReqPdfs(req, res, tenantId)) return;

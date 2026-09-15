@@ -271,9 +271,17 @@ test("Mutual Funds embeds the full CAS import workflow without leaving the page"
   await clickEntryAction(page, "button-open-cas-import");
   await expect(page.getByTestId("mutual-funds-cas-import")).toBeVisible();
   await expect(page.getByTestId("input-cas-file")).toBeVisible();
+  await page.route("**/api/cas/parse", route => route.fulfill({
+    ...json({ message: "PDF password is required" }, 400),
+    headers: { "X-CAS-Source-Retained": "true" },
+  }), { times: 1 });
   await page.getByTestId("select-cas-existing-entity").click();
   await page.getByRole("option", { name: "Elena Shah", exact: true }).click();
   await page.getByTestId("input-cas-file").setInputFiles({ name: "cas.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF") });
+  await page.getByTestId("input-cas-statement-date").fill("2025-08-31");
+  await page.getByTestId("button-parse-cas").click();
+  await expect(page.getByTestId("cas-source-retained")).toContainText("Original PDF saved in Statement Vault");
+  await expect(page.getByText("PDF password is required", { exact: true })).toBeVisible();
   await page.getByTestId("button-parse-cas").click();
   await expect(page.getByTestId("button-start-mf-reconciliation")).toBeEnabled();
   await page.getByRole("button", { name: "Import all CAS assets", exact: true }).click();
