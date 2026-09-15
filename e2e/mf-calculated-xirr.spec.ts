@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { calculateMfPortfolioXirr, type MfPortfolioPosition } from "../shared/mf-portfolio-xirr";
 
 test("MF headline and owner subtotals use combined flows and follow the owner filter", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2025-01-01T12:00:00Z"));
   const positions: MfPortfolioPosition[] = [
     { id: "old", companyName: "Older Equity Fund", entityId: "a", entityName: "Owner A", portfolioId: "p", currency: "INR",
       valuationDate: "2025-01-01", ledgerIds: [], reason: null,
@@ -26,12 +27,23 @@ test("MF headline and owner subtotals use combined flows and follow the owner fi
   await page.goto("/asset-entry-menu-test.html");
   await page.getByTestId("fixture-asset").selectOption("funds");
   const headline = page.getByTestId("text-mf-portfolio-xirr");
-  await expect(headline).toHaveText(`${calculateMfPortfolioXirr(positions).value!.toFixed(2)}%`);
-  await expect(page.getByTestId("row-mf-group-Owner A")).toContainText(`${calculateMfPortfolioXirr(positions.slice(0, 2)).value!.toFixed(2)}%`);
+  await expect(headline).toHaveText(`${calculateMfPortfolioXirr(positions, new Date("2025-01-01T12:00:00Z")).value!.toFixed(2)}%`);
+  await expect(page.getByTestId("row-mf-group-Owner A")).toContainText(`${calculateMfPortfolioXirr(positions.slice(0, 2), new Date("2025-01-01T12:00:00Z")).value!.toFixed(2)}%`);
   await page.getByTestId("select-mf-scope").click();
   await page.getByRole("option", { name: "Owner A", exact: true }).click();
-  await expect(headline).toHaveText(`${calculateMfPortfolioXirr(positions.slice(0, 2)).value!.toFixed(2)}%`);
+  await expect(headline).toHaveText(`${calculateMfPortfolioXirr(positions.slice(0, 2), new Date("2025-01-01T12:00:00Z")).value!.toFixed(2)}%`);
   await expect(page.getByTestId("row-mf-group-Owner B")).toHaveCount(0);
+  positions[0].valuationDate = "2024-12-31";
+  positions[0].flows![1].date = "2024-12-31";
+  await page.reload();
+  await page.getByTestId("fixture-asset").selectOption("funds");
+  await expect(page.getByTestId("text-mf-xirr-estimate")).toContainText("today's and yesterday's NAVs");
+  await expect(headline).not.toHaveText("Unavailable");
+  positions[0].valuationDate = "2024-12-30";
+  await page.reload();
+  await page.getByTestId("fixture-asset").selectOption("funds");
+  await expect(headline).toHaveText("Unavailable");
+  await expect(page.getByText(/At least one holding is outside this one-day limit/).first()).toBeVisible();
   await page.screenshot({ path: "/tmp/mf-portfolio-xirr.png" });
 });
 

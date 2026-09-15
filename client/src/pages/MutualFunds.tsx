@@ -382,15 +382,21 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
           (localFilter.matchesId(position.entityId) || localFilter.matchesName(position.entityName))
         : visibleIds.has(position.id)) as MfPortfolioPosition[];
   }, [mfConsolidated, filteredHoldings, globalEntityFilter, localFilter, equityEtfs]);
-  const portfolioXirr = useMemo(() => calculateMfPortfolioXirr(performancePositions), [performancePositions]);
+  // Recheck age even if the feed has not changed across midnight in India.
+  const [xirrNow, setXirrNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setXirrNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const portfolioXirr = useMemo(() => calculateMfPortfolioXirr(performancePositions, xirrNow), [performancePositions, xirrNow]);
   const ownerXirr = useMemo(() => {
     const grouped = new Map<string, MfPortfolioPosition[]>();
     for (const position of performancePositions) {
       const key = position.entityName && position.entityName !== "Unknown" ? position.entityName : "Unassigned";
       grouped.set(key, [...(grouped.get(key) || []), position]);
     }
-    return Object.fromEntries([...grouped].map(([owner, positions]) => [owner, calculateMfPortfolioXirr(positions)]));
-  }, [performancePositions]);
+    return Object.fromEntries([...grouped].map(([owner, positions]) => [owner, calculateMfPortfolioXirr(positions, xirrNow)]));
+  }, [performancePositions, xirrNow]);
 
   const visibleMfPortfolios = useMemo(() => {
     const portfolioIdsInScope = new Set(filteredHoldings.map((h: any) => h.portfolioId).filter(Boolean));
@@ -897,6 +903,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                     {portfolioXirr.reason || `Combined dated cash flows · ${portfolioXirr.positionCount} investments, including exited positions`}
                   </p>
                   {portfolioXirr.value != null && <p className="mt-1 text-xs text-muted-foreground">Uses saved transactions, or saved purchase details where no transactions exist.</p>}
+                  {portfolioXirr.estimated && <p className="mt-1 text-xs text-muted-foreground" data-testid="text-mf-xirr-estimate">{portfolioXirr.description}</p>}
                 </CardContent>
               </Card>
               <Card className="border-border/60">

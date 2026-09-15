@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateMfPortfolioXirr, type MfPortfolioPosition } from "../shared/mf-portfolio-xirr";
+import { calculateMfPortfolioXirr as calculateAtDate, type MfPortfolioPosition } from "../shared/mf-portfolio-xirr";
 import { calculateXIRR } from "../shared/xirr";
 import { calculateMfHoldingPerformance } from "./mf-holding-performance";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
+const calculateMfPortfolioXirr = (rows: MfPortfolioPosition[]) => calculateAtDate(rows, new Date("2025-01-01T12:00:00Z"));
 
 const position = (id: string, date: string, amount: number, value: number): MfPortfolioPosition => ({
   id, companyName: id, entityName: "Owner", portfolioId: "p", currency: "INR",
@@ -25,7 +26,7 @@ test("scope, mixed currency, inconsistent dates, duplicate ledger allocation and
   for (const bad of [
     { ...row, id: "bad", flows: null, reason: "Invalid saved purchase date" },
     { ...row, id: "bad", currency: "USD" },
-    { ...row, id: "bad", valuationDate: "2024-12-31" },
+    { ...row, id: "bad", valuationDate: "2024-12-30" },
   ]) assert.equal(calculateMfPortfolioXirr([row, bad]).status, "unavailable");
   assert.equal(calculateMfPortfolioXirr([{ ...row, ledgerIds: ["trade"] }, { ...row, id: "other", ledgerIds: ["trade"] }]).status, "unavailable");
 });
@@ -66,4 +67,32 @@ test("same-day internal switch cash flows cancel in the portfolio calculation", 
   const second = position("bought", "2024-01-01", 1100, 1250);
   assert.equal(calculateMfPortfolioXirr([first, second]).value,
     calculateMfPortfolioXirr([position("combined", "2023-01-01", 1000, 1250)]).value);
+});
+
+test("today and yesterday NAVs permit an estimated combined XIRR without changing cash-flow dates", () => {
+  const today = position("today", "2023-01-01", 1000, 1300);
+  const yesterday = position("yesterday", "2023-01-01", 2000, 2500);
+  yesterday.valuationDate = "2024-12-31";
+  yesterday.flows![1].date = "2024-12-31";
+  const before = JSON.stringify([today, yesterday]);
+  const result = calculateMfPortfolioXirr([today, yesterday]);
+  assert.equal(result.status, "calculated");
+  assert.equal(result.estimated, true);
+  assert.equal(result.value, calculateXIRR([today, yesterday].flatMap(p =>
+    p.flows!.map(f => ({ ...f, date: new Date(f.date) }))))! * 100);
+  assert.equal(JSON.stringify([today, yesterday]), before);
+  assert.equal(calculateMfPortfolioXirr([yesterday]).status, "calculated");
+  assert.equal(calculateMfPortfolioXirr([yesterday]).estimated, false);
+});
+
+test("one-day limit uses India's calendar and excludes missing, invalid, future and older NAV dates", () => {
+  const row = position("fund", "2023-01-01", 1000, 1300);
+  for (const date of [null, "invalid", "2024-02-30", "2024-12-30", "2025-01-02"]) {
+    assert.equal(calculateMfPortfolioXirr([{ ...row, valuationDate: date }]).status, "unavailable", String(date));
+  }
+  // 18:30 UTC is midnight in India. Dec 31 becomes two days old.
+  assert.equal(calculateAtDate([{ ...row, valuationDate: "2024-12-31" }],
+    new Date("2025-01-01T18:29:59Z")).status, "calculated");
+  assert.equal(calculateAtDate([{ ...row, valuationDate: "2024-12-31" }],
+    new Date("2025-01-01T18:30:00Z")).status, "unavailable");
 });
