@@ -7,6 +7,7 @@ import { applyHoldingCorrectionOverlay } from "./holding-corrections";
 import { holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 import type { DbClient } from "./storage";
 import { assignmentIdentity, stockCategoryOwnerKey } from "./stock-categories";
+import { resolveStockRemovalHistory } from "./stock-removal-history";
 
 export class StockRemovalError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -74,25 +75,14 @@ export async function removeDirectStockHolding(
   if (ambiguous && linked.some(trade => !trade.appliedHoldingId)) {
     throw new StockRemovalError(409, "Unlinked transactions match multiple holdings. Link or correct that history before deleting.");
   }
-  const ids = new Set(linked.map(trade => trade.id));
-  // Include corrective ancestors and descendants, never half of a reversal.
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const trade of ledger) {
-      const parent = trade.reversalOfTransactionId || trade.correctionOfTransactionId;
-      if (parent && (ids.has(parent) || ids.has(trade.id))) {
-        for (const value of [parent, trade.id]) {
-          if (!ids.has(value)) { ids.add(value); changed = true; }
-        }
-      }
-    }
+  let resolved: ReturnType<typeof resolveStockRemovalHistory>;
+  try {
+    resolved = resolveStockRemovalHistory(ledger, id, owner, identity);
+  } catch (error) {
+    throw new StockRemovalError(409, error instanceof Error ? error.message : "Could not resolve linked history.");
   }
-  const archived = ledger.filter(trade => ids.has(trade.id));
-  if (ids.size !== archived.length || archived.some(trade => trade.switchPairId ||
-      (trade.appliedHoldingId && trade.appliedHoldingId !== id) || (trade.entityId || null) !== owner)) {
-    throw new StockRemovalError(409, "This history is linked to another position. Correct the linked transactions before deleting.");
-  }
+  const { archived, retainedRetiredIds } = resolved;
+  const ids = archived.map(trade => trade.id);
   const categoryIdentity = assignmentIdentity(effective);
   const categoryRows = ambiguous ? [] : await tx.select().from(stockCategoryAssignments).where(and(
     eq(stockCategoryAssignments.tenantId, tenantId), eq(stockCategoryAssignments.portfolioId, row.portfolio.id),
@@ -110,7 +100,7 @@ export async function removeDirectStockHolding(
     tenantId, holdingFamily: "equity_holding", holdingId: id, correctionMode: "REMOVAL",
     version: version + 1, actorUserId,
     beforeValues: { sourceHolding: row.holding, sourceSnapshot: row.snapshot, effectiveHolding: effective, transactions: archived, categoryAssignments: categoryRows },
-    afterValues: { ...cleared, archivedTransactionIds: [...ids] },
+    afterValues: { ...cleared, archivedTransactionIds: ids, retainedRetiredTransactionIds: retainedRetiredIds },
     reason: "User removed this stock entry and its working transaction history to allow fresh entry. Original evidence retained.",
   });
   if (categoryRows.length) await tx.delete(stockCategoryAssignments).where(and(

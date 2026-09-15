@@ -8,6 +8,7 @@ import { removeDirectStockHolding } from "./direct-stock-removal";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
 import { selectNewestDirectEquityHoldings } from "../client/src/lib/direct-equity-consolidation";
+import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 
 after(() => pool.end());
 
@@ -66,6 +67,44 @@ test("stock removal is owner-scoped, archives exact evidence, excludes old flows
     }).returning();
     const working = await storage.getTradeTransactions(tenant.id, tx);
     assert.deepEqual(new Set(working.map(row => row.id)), new Set([otherTrade.id, freshTrade.id]));
+    throw rollback;
+  }), error => error === rollback);
+});
+
+test("removal retains a retired cross-position chain and protects a live other-owner trade", async () => {
+  const rollback = new Error("rollback linked-history fixture");
+  await assert.rejects(db.transaction(async tx => {
+    const tag = `removal-lineage-${crypto.randomUUID()}`;
+    const [user] = await tx.insert(users).values({ username: tag, password: "fixture-only" }).returning();
+    const [tenant] = await tx.insert(tenants).values({ name: tag, slug: tag }).returning();
+    await tx.execute(sql`SELECT set_config('app.active_tenant_id', ${tenant.id}, true), set_config('app.current_user_id', ${user.id}, true)`);
+    const [owner] = await tx.insert(entities).values({ tenantId: tenant.id, userId: user.id, name: "Other owner" }).returning();
+    const [portfolio] = await tx.insert(portfolios).values({ tenantId: tenant.id, userId: user.id, name: tag, type: "DIRECT_EQUITY" }).returning();
+    const [snapshot] = await tx.insert(snapshots).values({ portfolioId: portfolio.id, asOfDate: "2026-09-15", totalValue: 3600 }).returning();
+    const [selected, other] = await tx.insert(equityHoldings).values([
+      { snapshotId: snapshot.id, companyName: "Sealmatic", quantity: 1800, currentValue: 1800 },
+      { snapshotId: snapshot.id, companyName: "Sealmatic", entityId: owner.id, quantity: 1800, currentValue: 1800 },
+    ]).returning();
+    const base = { tenantId: tenant.id, portfolioId: portfolio.id, name: "Sealmatic", action: "BUY", quantity: 1800, amount: 1800, tradeDate: "2026-08-25" };
+    const [original] = await tx.insert(tradeTransactions).values(base).returning();
+    const [undo, foreign] = await tx.insert(tradeTransactions).values([
+      { ...base, action: "SELL", appliedHoldingId: other.id, reversalOfTransactionId: original.id },
+      { ...base, entityId: owner.id, appliedHoldingId: selected.id },
+    ]).returning();
+    const expected = { expectedVersion: 0, expectedQuantity: 1800, expectedEntityId: null, expectedName: "Sealmatic" };
+    await assert.rejects(removeDirectStockHolding(tx, tenant.id, user.id, selected.id, expected), /another position or owner/);
+    assert.equal((await tx.select().from(holdingCorrections).where(eq(holdingCorrections.holdingId, selected.id))).length, 0);
+    assert.equal((await tx.select().from(equityHoldings).where(eq(equityHoldings.id, selected.id)))[0].quantity, 1800);
+    // Correctly linked foreign position is independent of the retired chain.
+    await tx.update(tradeTransactions).set({ appliedHoldingId: other.id }).where(eq(tradeTransactions.id, foreign.id));
+    const result = await removeDirectStockHolding(tx, tenant.id, user.id, selected.id, expected);
+    assert.equal(result.archivedTransactionCount, 0);
+    const [audit] = await tx.select().from(holdingCorrections).where(eq(holdingCorrections.holdingId, selected.id));
+    assert.deepEqual(new Set(audit.afterValues.retainedRetiredTransactionIds as string[]), new Set([original.id, undo.id]));
+    const working = await storage.getTradeTransactions(tenant.id, tx);
+    assert.equal(working.length, 3, "retired evidence remains intact");
+    assert.deepEqual(selectCurrentLedgerVersions(working).map(row => row.id), [foreign.id], "no canceled purchase revives");
+    assert.deepEqual((await tx.select().from(equityHoldings).where(eq(equityHoldings.id, other.id)))[0], other);
     throw rollback;
   }), error => error === rollback);
 });

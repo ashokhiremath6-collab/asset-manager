@@ -15,4 +15,8 @@ Refresh source holdings before recomputing consolidated queries after a mutation
 
 **Why:** Parallel invalidation can finish the consolidated query using stale source rows, leaving a successfully deleted position visible until another refresh.
 
+Resolve whole correction/reversal components before judging cross-position links. Fully retired cross-position components can remain untouched; never archive only their reversal or replacement. Active foreign-owner or foreign-position history still blocks removal.
+
+**Why:** Legacy reversals can reference a different holding than their original purchase. Treating every historical link as active prevents safe deletion; stripping only part of that chain can revive a superseded purchase.
+
 **How to apply:** Keep these properties intact when changing deletion, re-entry/import matching, snapshot selection, or consolidated-view caching. Removal is scoped to a selected record and must not remove another owner's same-security holding.
