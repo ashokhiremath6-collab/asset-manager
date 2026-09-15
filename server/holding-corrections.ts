@@ -247,7 +247,12 @@ export async function overlayHoldingRows<T extends Record<string, any>>(
     list.push(correction);
     byHolding.set(correction.holdingId, list);
   }
-  return rows.map(sourceValues => {
+  return rows.map(originalSourceValues => {
+    // Reconciled STF rows retain statement identity/date alongside source evidence.
+    const raw = originalSourceValues.rawRowJson;
+    const sourceValues = family === "equity_line" && originalSourceValues.bucket === "STF" && raw?.reconciliationRunId
+      ? { ...originalSourceValues, accountId: raw.accountId, asOfDate: raw.asOfDate }
+      : originalSourceValues;
     const corrections = byHolding.get(sourceValues.id) || [];
     if (!corrections.length) {
       return family === "private_investment"

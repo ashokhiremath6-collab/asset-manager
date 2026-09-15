@@ -32,6 +32,7 @@ import {
   snapshots,
   equityHoldings,
   debtFunds,
+  equityLineHoldings,
   type MfReconciliationRun,
   type MfReconciliationItem,
   type InsertMfReconciliationRun,
@@ -50,6 +51,7 @@ import {
   getLatestPortfolioSnapshot,
 } from "./portfolio-write-lock";
 import { storage } from "./storage";
+import { applyMfShortTermRegister } from "./mf-short-term-register";
 import {
   computeEntityMatch,
   toEntityMatchResult,
@@ -84,6 +86,15 @@ import {
 } from "./mf-data";
 
 export const MF_RECONCILIATION_PORTFOLIO_TYPES = ["MUTUAL_FUND", "EQUITY_MF", "ALTERNATIVES"] as const;
+
+async function acquireReconciliationInvestmentIdentityLock(tx: TenantDbTx, tenantId: string, item: MfReconciliationItem) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
+  const rows = await overlayHoldingRows(tx, tenantId, "equity_line", await tx.select().from(equityLineHoldings)
+    .where(and(eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, "STF"))));
+  if (rows.some(row => holdingKey(row.isin, row.accountId || (row.rawRowJson as any)?.accountId || (row.rawRowJson as any)?.folioNo) === holdingKey(item.sourceIsin, item.sourceFolio))) {
+    throw Object.assign(new Error("This ISIN and folio already exist in Short Term Funds. Select that register and link the existing fund."), { code: "APPLY_CONFLICT" });
+  }
+}
 
 // ─── In-memory CAS parse session cache ──────────────────────────────────────
 
@@ -788,6 +799,7 @@ async function assertRunTallyReadyTx(
   runId: string,
   targetItemId: string,
   requestedDestination: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES",
+  shortTermRegister = false,
 ): Promise<void> {
   const items = await tx.select().from(mfReconciliationItems).where(and(
     eq(mfReconciliationItems.runId, runId),
@@ -809,6 +821,9 @@ async function assertRunTallyReadyTx(
     throw Object.assign(new Error("The reconciliation item changed; reload and review"), { code: "APPLY_STALE" });
   }
   assertItemDestinationFromLookup(targetItem, requestedDestination, targetLookup);
+  if (((targetItem.sourceRawJson as any)?.publicIdentity?.register === "STF") !== shortTermRegister) {
+    throw Object.assign(new Error("The destination register changed. Refresh and confirm it again."), { code: "APPLY_CONFLICT" });
+  }
 }
 
 // ─── Entity advisory lock key (for MISSING target find/create serialization) ──
@@ -1541,6 +1556,18 @@ export function registerMfReconciliationRoutes(
           currentDate: fund.sourceAsOfDate ?? fund.updatedAt,
           matchReasons: candidateMatchReasons(item.sourceSchemeName, item.sourceUnits, fund.fundName, fund.units),
         });
+        const [owner] = await tx.select().from(entities).where(and(eq(entities.id, item.assignedEntityId), eq(entities.tenantId, tenantId)));
+        const shortTerms = owner ? await tx.select().from(equityLineHoldings).where(and(
+          eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, "STF"), eq(equityLineHoldings.entityName, owner.name),
+        )) : [];
+        for (const fund of shortTerms) candidates.push({
+          targetKind: "STF_HOLDING", targetId: fund.id, name: fund.name, entity: item.assignedEntityId,
+          units: fund.quantity, value: fund.currentValue, nav: fund.marketPrice, ISIN: fund.isin,
+          folio: (fund.rawRowJson as any)?.accountId || (fund.rawRowJson as any)?.folioNo,
+          currentDate: (fund.rawRowJson as any)?.asOfDate,
+          exactIdentity: holdingKey(fund.isin, (fund.rawRowJson as any)?.accountId || (fund.rawRowJson as any)?.folioNo) === holdingKey(item.sourceIsin, item.sourceFolio),
+          matchReasons: candidateMatchReasons(item.sourceSchemeName, item.sourceUnits, fund.name, fund.quantity),
+        });
         candidates.sort((a, b) => {
           const score = (c: any) => (c.exactIdentity ? 8 : 0) + (c.matchReasons.includes("normalized_scheme_name") ? 4 : 0) + (c.matchReasons.includes("close_units") ? 2 : 0);
           return score(b) - score(a) || String(a.name).localeCompare(String(b.name));
@@ -1582,11 +1609,13 @@ export function registerMfReconciliationRoutes(
         sourceIsin,
         sourceFolio,
         schemeCode,
+        register,
       } = req.body as {
         action: "ASSIGN" | "IGNORE" | "APPLY" | "LINK_EXISTING" | "ADD_NEW" | "UPDATE_EXISTING" | "CONFIRM_SOURCE";
         entityId?: string;
         entityName?: string;
-        targetKind?: "MF_HOLDING" | "SHORT_TERM_FUND" | "ALTERNATIVE_HOLDING";
+        targetKind?: "MF_HOLDING" | "SHORT_TERM_FUND" | "ALTERNATIVE_HOLDING" | "STF_HOLDING";
+        register?: "STF";
         targetId?: string;
         destination?: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES";
         sourceIsin?: string;
@@ -1598,6 +1627,9 @@ export function registerMfReconciliationRoutes(
         res.status(400).json({ message: "Invalid reconciliation action" }); return;
       }
       const requestedAction = action;
+      if (register !== undefined && (register !== "STF" || destination !== "SHORT_TERM_FUND")) {
+        res.status(400).json({ message: "Short Term Funds requires the debt-fund destination and STF register." }); return;
+      }
 
       const sourceKind = await withTenantDbContext(userId, tenantId, async tx => {
         const [item] = await tx.select({ sourceKind: mfReconciliationItems.sourceKind })
@@ -1625,7 +1657,7 @@ export function registerMfReconciliationRoutes(
       if (["APPLY", "LINK_EXISTING", "ADD_NEW", "UPDATE_EXISTING"].includes(action)) {
         const requestedDestination =
           action === "LINK_EXISTING"
-            ? (targetKind === "ALTERNATIVE_HOLDING" ? "ALTERNATIVES" : targetKind === "SHORT_TERM_FUND" ? "SHORT_TERM_FUND" : targetKind === "MF_HOLDING" ? "MUTUAL_FUND" : null)
+            ? (targetKind === "ALTERNATIVE_HOLDING" ? "ALTERNATIVES" : targetKind === "SHORT_TERM_FUND" || targetKind === "STF_HOLDING" ? "SHORT_TERM_FUND" : targetKind === "MF_HOLDING" ? "MUTUAL_FUND" : null)
             : action === "ADD_NEW"
               ? destination ?? null
               : destination ?? "MUTUAL_FUND";
@@ -1643,6 +1675,9 @@ export function registerMfReconciliationRoutes(
             return { item: row, runItems: rows };
           });
           if (!item) { res.status(404).json({ message: "Reconciliation item not found" }); return; }
+          if (((item.sourceRawJson as any)?.publicIdentity?.register === "STF") !== (register === "STF" || targetKind === "STF_HOLDING")) {
+            res.status(409).json({ message: "Confirm the selected destination register before applying." }); return;
+          }
           await assertItemReadyForDestination(item, requestedDestination);
           const lookups = await loadAmfiLookupsForItems(runItems);
           const tally = buildReconciliationTally(runItems, lookups) as { readyToConfirm: boolean };
@@ -1744,6 +1779,7 @@ export function registerMfReconciliationRoutes(
               isin: publicCandidate.isin,
               isinVariant: publicCandidate.isinVariant,
               destination,
+              ...(register === "STF" ? { register: "STF" } : {}),
               confidence: publicCandidate.confidence,
               confirmedByUserId: userId,
               confirmedAt: new Date().toISOString(),
@@ -1955,6 +1991,22 @@ export function registerMfReconciliationRoutes(
         return;
       }
 
+      if ((action === "ADD_NEW" && register === "STF") || (action === "LINK_EXISTING" && targetKind === "STF_HOLDING")) {
+        if (action === "LINK_EXISTING" && !targetId) { res.status(400).json({ message: "Select the Short Term Fund to link." }); return; }
+        const result = await withTenantDbContext(userId, tenantId, async tx => {
+          await acquireReconciliationRunLock(tx, tenantId, runId);
+          await assertRunTallyReadyTx(tx, tenantId, runId, itemId, "SHORT_TERM_FUND", true);
+          const [run] = await tx.select().from(mfReconciliationRuns).where(and(eq(mfReconciliationRuns.id, runId), eq(mfReconciliationRuns.tenantId, tenantId)));
+          const [item] = await tx.select().from(mfReconciliationItems).where(and(eq(mfReconciliationItems.id, itemId), eq(mfReconciliationItems.runId, runId), eq(mfReconciliationItems.tenantId, tenantId)));
+          if (!run || !item) throw new Error("Reconciliation item not found.");
+          await applyMfShortTermRegister(tx, tenantId, userId, run, item, action === "LINK_EXISTING" ? targetId : undefined,
+            () => loadCurrentMfHoldings(tx, tenantId));
+          await refreshRunStatusTx(tx, runId, tenantId);
+          return { ...item, resolution: "APPLIED" };
+        });
+        res.json(enrichItem(result, entityMap)); return;
+      }
+
       // Explicit candidate linking. This is intentionally separate from legacy
       // APPLY: a name/units suggestion never chooses a row implicitly.
       if (action === "LINK_EXISTING") {
@@ -1988,7 +2040,7 @@ export function registerMfReconciliationRoutes(
             const portfolioRows = await tx.select({ id: portfolios.id }).from(portfolios).where(and(eq(portfolios.tenantId, tenantId), inArray(portfolios.type, [...MF_RECONCILIATION_PORTFOLIO_TYPES])));
             for (const p of portfolioRows.map(x => x.id).sort()) await acquirePortfolioWriteLock(tx, tenantId, p);
             await acquireTenantMfSnapshotWriteLock(tx, tenantId);
-            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
+            await acquireReconciliationInvestmentIdentityLock(tx, tenantId, item);
             await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
             const live = await loadCurrentMfHoldings(tx, tenantId);
             const lockedTarget = live.find(h => h.id === targetId && h.entityId === item.assignedEntityId);
@@ -2017,7 +2069,7 @@ export function registerMfReconciliationRoutes(
           } else {
             const [fund] = await tx.select().from(debtFunds).where(and(eq(debtFunds.id, targetId), eq(debtFunds.tenantId, tenantId), eq(debtFunds.entityId, item.assignedEntityId)));
             if (!fund) throw Object.assign(new Error("Selected short-term fund does not belong to the assigned entity"), { code: "APPLY_CONFLICT" });
-            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
+            await acquireReconciliationInvestmentIdentityLock(tx, tenantId, item);
             await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
             await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`mf-recon-debt-fund:${tenantId}:${targetId}`}))`);
             const currentDates = await loadLatestMfSnapshotDatesForEntity(tx, tenantId, item.assignedEntityId);
@@ -2047,7 +2099,7 @@ export function registerMfReconciliationRoutes(
           if (!run || !item) throw Object.assign(new Error("Reconciliation run or item not found"), { code: "NOT_FOUND" });
           if (!item.assignedEntityId || item.matchStatus !== "MISSING") throw Object.assign(new Error("ADD_NEW requires a MISSING item with an assigned entity"), { code: "APPLY_CONFLICT" });
           if (item.resolution === "APPLIED" || item.resolution === "IGNORED") throw Object.assign(new Error("This reconciliation item has already been resolved"), { code: "ITEM_RESOLVED" });
-          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
+          await acquireReconciliationInvestmentIdentityLock(tx, tenantId, item);
           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
           assertSourceDateCanAdvanceCurrentState(run.sourceAsOfDate, await loadLatestMfSnapshotDatesForEntity(tx, tenantId, item.assignedEntityId));
           const exactMf = (await loadCurrentMfHoldings(tx, tenantId)).some(h => holdingKey(h.isin, h.accountId) === holdingKey(item.sourceIsin, item.sourceFolio));
@@ -2127,7 +2179,7 @@ export function registerMfReconciliationRoutes(
             await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
           }
           await acquireTenantMfSnapshotWriteLock(tx, tenantId);
-          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${investmentIdentityWriteLockKey(tenantId)}))`);
+          await acquireReconciliationInvestmentIdentityLock(tx, tenantId, item);
           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${positionIdentityLockKey(tenantId, item.sourceIsin, item.sourceFolio)}))`);
 
           if (item.matchStatus === "MISSING") {

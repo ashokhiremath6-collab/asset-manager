@@ -104,3 +104,9 @@ Demat mutual-fund rows use client ID + exact ISIN against one uniquely identifie
 **Why:** MF Central omits the DP ID for demat funds. A client ID alone can collide across DPs, while name matching or treating it as a folio can omit or double-count the same position.
 
 **How to apply:** Trust only custody accounts created from a user/tenant-bound server parse of a custody CAS, with canonical depository/DP/client identity and source hash. Require the latest non-history holding to match that account, ISIN, units, and value. Any collision, duplicate source row, missing identity, or difference remains a blocking exception. Re-uploading an identical MF Central source may append missing demat evidence to a legacy run under its run lock, with append-only audit events.
+
+Debt classification and destination register are separate decisions: retain both Debt Funds and Short Term Funds in reconciliation.
+
+**Why:** The user requested Short Term Funds as an additional destination, not a renamed Debt Funds option. AMFI classifies both as debt, but they are separate registers.
+
+**How to apply:** Bind confirmation to the selected register as well as the public identity; keep duplicate-identity checks shared across both registers and mutual funds.

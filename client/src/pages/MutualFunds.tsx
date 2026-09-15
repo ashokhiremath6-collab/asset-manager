@@ -42,6 +42,7 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
   const [sourceFolio, setSourceFolio] = useState("");
   const [destination, setDestination] = useState<"MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES" | "REVIEW">("REVIEW");
   const [identityConfirmed, setIdentityConfirmed] = useState(false);
+  const [shortTermRegister, setShortTermRegister] = useState(false);
   const [selectedPublicCandidate, setSelectedPublicCandidate] = useState<any>(null);
   const { data: candidateData, isLoading: candidatesLoading, isFetching: candidatesFetching, isError: candidatesError } = useQuery({
     queryKey: ["mf-reconciliation-candidates", reviewItem?.runId, reviewItem?.id],
@@ -57,6 +58,8 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
     candidate?.isin === sourceIsin.trim().toUpperCase()) || null;
   const requiredInputs: string[] = candidateData?.requiredInputs || [];
   const needsConfirmation = !!publicLookup?.requiresConfirmation || !!candidateData && (
+    shortTermRegister !== (candidateData.confirmedIdentity?.register === "STF")
+    ||
     sourceIsin.trim().toUpperCase() !== String(candidateData.item?.sourceIsin || "").trim().toUpperCase()
     || sourceFolio.trim() !== String(candidateData.item?.sourceFolio || "").trim()
     || destination !== (
@@ -70,6 +73,7 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
       sourceIsin: sourceIsin.trim(),
       sourceFolio: sourceFolio.trim(),
       destination: destination as "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES",
+      ...(shortTermRegister ? { register: "STF" as const } : {}),
       ...(chosenPublicCandidate?.schemeCode && chosenPublicCandidate.isin === sourceIsin.trim().toUpperCase()
         ? { schemeCode: chosenPublicCandidate.schemeCode }
         : {}),
@@ -91,6 +95,7 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
     setIdentityConfirmed(!!reviewItem.confirmedIdentity);
     setSelectedPublicCandidate(null);
     setDestination("REVIEW");
+    setShortTermRegister(false);
   }, [reviewItem]);
   useEffect(() => {
     if (!candidateData) return;
@@ -100,6 +105,7 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
     setIdentityConfirmed(!!candidateData.confirmedIdentity);
     setSelectedPublicCandidate(candidateData.publicLookup?.recommended || null);
     const suggested = candidateData.confirmedIdentity?.destination || candidateData.publicLookup?.recommended?.destination;
+    setShortTermRegister(candidateData.confirmedIdentity?.register === "STF");
     if (suggested === "MUTUAL_FUND" || suggested === "SHORT_TERM_FUND" || suggested === "ALTERNATIVES") setDestination(suggested);
   }, [candidateData, reviewItem]);
   // Keep the server's order within each group while placing candidates with
@@ -122,7 +128,7 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
   const statusLabel = (s: string) => ({ MATCHED: "Matched", MISSING: "Missing", DIFFERENT: "Different", DUPLICATE: "Duplicate holding", SOURCE_DUPLICATE: "Duplicate in statement", UNMATCHED_ENTITY: "Unmatched entity", ENTITY_CONFLICT: "Entity conflict" } as any)[s] || s;
   const statusClass = (s: string) => s === "MATCHED" ? "text-emerald-700 bg-emerald-50 border-emerald-200" : s === "MISSING" || s === "DIFFERENT" ? "text-amber-700 bg-amber-50 border-amber-200" : "text-rose-700 bg-rose-50 border-rose-200";
   const money = (value: any) => value == null ? "—" : formatCurrency(Number(value));
-  const destinationLabel = (value: string) => value === "ALTERNATIVES" || value === "ALTERNATIVE_HOLDING" ? "Alternatives" : value === "SHORT_TERM_FUND" ? "Debt Funds" : value === "MUTUAL_FUND" || value === "MF_HOLDING" ? "Equity Mutual Funds" : "Choose destination";
+  const destinationLabel = (value: string) => value === "STF" || value === "STF_HOLDING" ? "Short Term Funds" : value === "ALTERNATIVES" || value === "ALTERNATIVE_HOLDING" ? "Alternatives" : value === "SHORT_TERM_FUND" ? "Debt Funds" : value === "MUTUAL_FUND" || value === "MF_HOLDING" ? "Equity Mutual Funds" : "Choose destination";
   const identityReady = /^INF[A-Z0-9]{9}$/i.test(sourceIsin.trim()) && sourceFolio.trim().length > 0 && destination !== "REVIEW";
   const savedDestination = candidateData?.confirmedIdentity?.destination
     || (publicLookup?.status === "EXACT_ISIN" ? recommended?.destination : "REVIEW");
@@ -179,8 +185,9 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
               const id = candidate.targetId || candidate.id;
               const reasons = (candidate.matchReasons || []).map((reason: string) => reason === "normalized_scheme_name" ? "Scheme name is similar" : reason === "close_units" ? "Units are close" : reason.replace(/_/g, " "));
               const candidateDestination = destinationLabel(kind);
-              const wrongDestination = kind === "ALTERNATIVE_HOLDING" ? destination !== "ALTERNATIVES"
-                : kind === "SHORT_TERM_FUND" ? destination !== "SHORT_TERM_FUND" : destination !== "MUTUAL_FUND";
+              const wrongDestination = kind === "STF_HOLDING" ? !shortTermRegister
+                : shortTermRegister || (kind === "ALTERNATIVE_HOLDING" ? destination !== "ALTERNATIVES"
+                : kind === "SHORT_TERM_FUND" ? destination !== "SHORT_TERM_FUND" : destination !== "MUTUAL_FUND");
               return <Card key={`${kind}-${id}`} data-testid={`mf-candidate-${id}`}><CardContent className="p-4">
                 <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <div className="text-sm">
@@ -203,21 +210,22 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
         {!candidatesLoading && !candidatesError && (source?.matchStatus === "DIFFERENT" || source?.comparisonStatus === "DIFFERENT") && <Button disabled={pending || confirmSource.isPending || candidatesFetching || !runReadyToApply || sourceMustBeSaved || !currentRowReady || destination === "REVIEW"} variant="outline" data-testid="button-update-exact-mf" onClick={() => onResolve(reviewItem, { action: "UPDATE_EXISTING", ...(destination === "ALTERNATIVES" ? { destination } : {}) })}>Update exact {destination === "ALTERNATIVES" ? "Alternative investment" : "Mutual Fund"} comparison</Button>}
         {!candidatesLoading && !candidatesError && <div className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Destination</p>
-          <Select value={destination} onValueChange={(value: any) => { setDestination(value); setIdentityConfirmed(false); }}>
+          <Select value={shortTermRegister ? "STF" : destination} onValueChange={(value: any) => { setShortTermRegister(value === "STF"); setDestination(value === "STF" ? "SHORT_TERM_FUND" : value); setIdentityConfirmed(false); }}>
             <SelectTrigger data-testid="select-mf-destination" className="w-full sm:w-[260px]"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="MUTUAL_FUND">Equity Mutual Funds</SelectItem>
               <SelectItem value="SHORT_TERM_FUND">Debt Funds</SelectItem>
+              <SelectItem value="STF">Short Term Funds</SelectItem>
               <SelectItem value="ALTERNATIVES">Alternatives</SelectItem>
               <SelectItem value="REVIEW">Choose destination</SelectItem>
             </SelectContent>
           </Select>
           <div className="flex flex-wrap gap-2">
-            {(["MUTUAL_FUND", "SHORT_TERM_FUND", "ALTERNATIVES"] as const).map(value => <Button key={value}
-              disabled={pending || confirmSource.isPending || candidatesFetching || !runReadyToApply || sourceMustBeSaved || !currentRowReady || destination !== value}
+            {(["MUTUAL_FUND", "SHORT_TERM_FUND", "STF", "ALTERNATIVES"] as const).map(value => <Button key={value}
+              disabled={pending || confirmSource.isPending || candidatesFetching || !runReadyToApply || sourceMustBeSaved || !currentRowReady || (shortTermRegister ? value !== "STF" : destination !== value)}
               variant={value === "MUTUAL_FUND" ? "default" : "outline"}
-              data-testid={value === "ALTERNATIVES" ? "button-add-to-alternatives" : value === "MUTUAL_FUND" ? "button-add-to-mutual-funds" : "button-add-to-short-term-funds"}
-              onClick={() => onResolve(reviewItem, { action: "ADD_NEW", destination: value })}>
+              data-testid={value === "STF" ? "button-add-to-stf-register" : value === "ALTERNATIVES" ? "button-add-to-alternatives" : value === "MUTUAL_FUND" ? "button-add-to-mutual-funds" : "button-add-to-short-term-funds"}
+              onClick={() => onResolve(reviewItem, { action: "ADD_NEW", destination: value === "STF" ? "SHORT_TERM_FUND" : value, ...(value === "STF" ? { register: "STF" } : {}) })}>
               Add to {destinationLabel(value)}
             </Button>)}
           </div>

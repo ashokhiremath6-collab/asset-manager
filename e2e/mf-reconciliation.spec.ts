@@ -6,6 +6,39 @@ const json = (body: unknown, status = 200) => ({
   body: JSON.stringify(body),
 });
 
+test("Short Term Funds is separate from Debt Funds and requires its own confirmation", async ({ page }) => {
+  const payload = reconciliationPayload(true);
+  const item = { ...payload.openExceptions[0], matchStatus: "MISSING", comparisonStatus: "MISSING" };
+  let confirmed: any = { destination: "SHORT_TERM_FUND", isin: item.sourceIsin };
+  const patches: any[] = [];
+  await page.route("**/api/mf-reconciliations", route => route.fulfill(json({ ...payload, openExceptions: [item] })));
+  await page.route("**/api/mf-reconciliations/latest/items/hsbc/candidates", route => {
+    const lookup = publicLookup(item.sourceIsin);
+    lookup.recommended.destination = "SHORT_TERM_FUND";
+    lookup.candidates.forEach(candidate => candidate.destination = "SHORT_TERM_FUND");
+    return route.fulfill(json({ item, candidates: [], requiredInputs: [], publicLookup: lookup, confirmedIdentity: confirmed }));
+  });
+  await page.route("**/api/mf-reconciliations/latest/items/hsbc", async route => {
+    const body = route.request().postDataJSON();
+    patches.push(body);
+    if (body.action === "CONFIRM_SOURCE") confirmed = { ...body, isin: body.sourceIsin };
+    await route.fulfill(json({ ok: true }));
+  });
+  await page.goto("/mf-reconciliation-test.html");
+  await page.getByTestId("button-review-exception-hsbc").click();
+  await expect(page.getByTestId("select-mf-destination")).toContainText("Debt Funds");
+  await page.getByTestId("select-mf-destination").click();
+  await expect(page.getByRole("option", { name: "Debt Funds", exact: true })).toBeVisible();
+  await page.getByRole("option", { name: "Short Term Funds", exact: true }).click();
+  await expect(page.getByTestId("button-add-to-stf-register")).toBeDisabled();
+  await page.getByRole("button", { name: "Confirm identification", exact: true }).click();
+  await expect(page.getByTestId("button-add-to-stf-register")).toBeEnabled();
+  await expect(page.getByTestId("button-add-to-short-term-funds")).toBeDisabled();
+  await page.getByTestId("button-add-to-stf-register").click();
+  await expect.poll(() => patches.some(patch => patch.action === "ADD_NEW")).toBe(true);
+  expect(patches.find(patch => patch.action === "ADD_NEW")).toMatchObject({ destination: "SHORT_TERM_FUND", register: "STF" });
+});
+
 const publicLookup = (isin: string) => ({
   status: "EXACT_ISIN",
   source: "AMFI",

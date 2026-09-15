@@ -159,12 +159,18 @@ test("investment identity write lock shares the database guard namespace", () =>
 test("reconciliation identity writes take portfolio/snapshot locks before shared tenant and position locks", () => {
   const source = readFileSync("server/mf-reconciliation-routes.ts", "utf8");
   const link = source.slice(source.indexOf('if (action === "LINK_EXISTING")'), source.indexOf('if (action === "ADD_NEW" && destination === "SHORT_TERM_FUND")'));
-  assert.ok(link.indexOf("acquireTenantMfSnapshotWriteLock") < link.indexOf("investmentIdentityWriteLockKey"));
-  assert.ok(link.indexOf("investmentIdentityWriteLockKey") < link.indexOf("positionIdentityLockKey"));
+  const sharedLock = "acquireReconciliationInvestmentIdentityLock";
+  const helper = source.slice(source.indexOf(`async function ${sharedLock}`), source.indexOf("// ─── In-memory"));
+  assert.ok(helper.indexOf("investmentIdentityWriteLockKey") >= 0);
+  assert.ok(helper.indexOf("investmentIdentityWriteLockKey") < helper.indexOf("overlayHoldingRows"));
+  assert.ok(link.indexOf(sharedLock) >= 0);
+  assert.ok(link.indexOf("acquireTenantMfSnapshotWriteLock") < link.indexOf(sharedLock));
+  assert.ok(link.indexOf(sharedLock) < link.indexOf("positionIdentityLockKey"));
 
   const apply = source.slice(source.indexOf("// ── APPLY"), source.indexOf("// ── Error handling"));
-  assert.ok(apply.indexOf("acquireTenantMfSnapshotWriteLock") < apply.indexOf("investmentIdentityWriteLockKey"));
-  assert.ok(apply.indexOf("investmentIdentityWriteLockKey") < apply.indexOf("positionIdentityLockKey"));
+  assert.ok(apply.indexOf(sharedLock) >= 0);
+  assert.ok(apply.indexOf("acquireTenantMfSnapshotWriteLock") < apply.indexOf(sharedLock));
+  assert.ok(apply.indexOf(sharedLock) < apply.indexOf("positionIdentityLockKey"));
 });
 
 test("run allocation rejects public evidence bound to an older ISIN", () => {

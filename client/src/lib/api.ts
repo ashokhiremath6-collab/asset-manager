@@ -153,8 +153,9 @@ export type MfReconciliationAction =
   | { action: "IGNORE" }
   | { action: "LINK_EXISTING"; targetKind: string; targetId: string }
   | { action: "UPDATE_EXISTING"; destination?: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES" }
-  | { action: "ADD_NEW"; destination: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES" };
+  | { action: "ADD_NEW"; destination: "MUTUAL_FUND" | "SHORT_TERM_FUND" | "ALTERNATIVES"; register?: "STF" };
 export type MfReconciliationSourceConfirmation = {
+  register?: "STF";
   action: "CONFIRM_SOURCE";
   sourceIsin: string;
   sourceFolio: string;
