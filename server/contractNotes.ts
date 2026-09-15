@@ -1,3 +1,5 @@
+import { activeStockTransactionPredicate } from "./direct-stock-removal";
+import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 // Contract-note import + undo core, shared by the /api/contract-notes routes
 // and the integration tests. Both operations run inside a caller-provided
 // tenant transaction (withTenantDbContext) and serialize on a per-tenant+bucket
@@ -554,6 +556,7 @@ async function filterDuplicateRows(
       eq(tradeTransactions.tenantId, tenantId),
       eq(tradeTransactions.destinationKey, destinationKey),
       inArray(tradeTransactions.rowFingerprint, fingerprints),
+      activeStockTransactionPredicate(),
     ));
   const existingSet = new Set(existing.map((r: any) => r.rowFingerprint));
   const seenIncoming = new Set<string>();
@@ -980,7 +983,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
     : [];
 
   // Work on the cloned holdings array.
-  const held: any[] = [...clonedHoldings];
+  const held: any[] = clonedHoldings.filter(holding => !isRemovedStockHolding(holding));
   const clonedBySourceId = new Map(
     priorHeldRows.map((sourceHolding) => {
       const clonedId = clonedIdBySourceId.get(sourceHolding.id);
@@ -1358,6 +1361,11 @@ export async function undoContractNoteImport(tx: any, args: {
     eq(tradeTransactions.contractNoteImportId, noteId),
     // Only the original rows (not any prior reversals of this same import).
   ));
+  if (ledgerRows.some((row: { appliedHoldingId?: string | null }) => row.appliedHoldingId) && (await tx.select({ id: tradeTransactions.id })
+    .from(tradeTransactions).where(and(eq(tradeTransactions.tenantId, tenantId),
+      eq(tradeTransactions.contractNoteImportId, noteId), activeStockTransactionPredicate()))).length !== ledgerRows.length) {
+    throw httpError("This import contains a removed stock entry. Its original evidence is archived and cannot be restored by undoing the import.", 409);
+  }
 
   // Filter to only forward rows (not already-inserted reversal rows that
   // happen to reference this import — defensive).

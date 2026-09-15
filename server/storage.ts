@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { activeStockTransactionPredicate } from "./direct-stock-removal";
 // Union of the global pool and a drizzle transaction handle. Methods that
 // accept an optional tx can participate in withTenantDbContext transactions.
 export type DbClient = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -789,7 +790,8 @@ export class DatabaseStorage implements IStorage {
 
   // ─── Holdings ───────────────────────────────────────
   async getHolding(id: string): Promise<EquityHolding | undefined> {
-    const [holding] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, id));
+    const [holding] = await db.select().from(equityHoldings).where(and(eq(equityHoldings.id, id),
+      sql`coalesce(${equityHoldings.rawRowJson}->>'__removedDirectStock', 'false') <> 'true'`));
     return holding;
   }
 
@@ -1844,7 +1846,7 @@ export class DatabaseStorage implements IStorage {
   // which reads app.active_tenant_id set via SET LOCAL on that transaction.
   async getTradeTransactions(tenantId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions)
-      .where(eq(tradeTransactions.tenantId, tenantId))
+      .where(and(eq(tradeTransactions.tenantId, tenantId), activeStockTransactionPredicate()))
       .orderBy(desc(tradeTransactions.tradeDate), desc(tradeTransactions.createdAt));
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
@@ -1854,7 +1856,7 @@ export class DatabaseStorage implements IStorage {
     )).orderBy(tradeTransactions.createdAt);
   }
   async getTradeTransaction(id: string, tx?: DbClient): Promise<TradeTransaction | undefined> {
-    const [row] = await (tx ?? db).select().from(tradeTransactions).where(eq(tradeTransactions.id, id));
+    const [row] = await (tx ?? db).select().from(tradeTransactions).where(and(eq(tradeTransactions.id, id), activeStockTransactionPredicate()));
     return row;
   }
   async createTradeTransaction(data: InsertTradeTransaction & { id?: string; createdAt?: Date }, tx?: DbClient): Promise<TradeTransaction> {

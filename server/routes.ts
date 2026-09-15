@@ -67,6 +67,8 @@ import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
 import { storage } from "./storage";
+import { activeStockTransactionPredicate, removeDirectStockHolding, stockRemovalRequest, StockRemovalError } from "./direct-stock-removal";
+import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { db, pool } from "./db";
 import { isManualLedgerSource, selectLatestActiveManualValuation, strictManualLedgerIsoDate, toManualLedgerCents } from "./manual-asset-ledger";
 import { addDebtFundPerformance } from "./debt-fund-performance";
@@ -7535,6 +7537,7 @@ export async function registerRoutes(
             ? tx.select().from(tradeTransactions).where(and(
                 eq(tradeTransactions.tenantId, tenantId),
                 eq(tradeTransactions.portfolioId, portfolio.id),
+                activeStockTransactionPredicate(),
               ))
             : Promise.resolve([]),
           isStockCategoryPortfolio(portfolio.type)
@@ -7618,6 +7621,7 @@ export async function registerRoutes(
       ledgerByIdentity.set(tradeCashFlowIdentityKey(transaction), identityRows);
     }
     const enriched = holdings.map((h: any) => {
+      if (isRemovedStockHolding(h)) return { ...h, entityName: entityMap[h.entityId] || null };
       const match = companyMap[h.companyName.toLowerCase()] ||
         companyMap[h.companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim()];
       // Backfill IRR for holdings imported before the parser captured the "IRR %" column:
@@ -8221,19 +8225,19 @@ export async function registerRoutes(
   app.delete("/api/holdings/:id", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    const id = param(req, "id");
-    const holding = await storage.getHolding(id);
-    if (!holding || !holding.snapshotId) { res.status(404).json({ message: "Holding not found" }); return; }
-    const snap = await storage.getSnapshot(holding.snapshotId);
-    if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
-    if (!snap.portfolioId) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    const portfolio = await storage.getPortfolio(snap.portfolioId);
-    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-    res.status(409).json({
-      message: "Snapshot-backed holding evidence cannot be deleted; correct the holding or reverse its ledger transaction",
-      correctionEndpoint: `/api/holding-corrections/equity_holding/${id}`,
-    });
+    const parsed = stockRemovalRequest.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ message: "Refresh the holding and confirm its removal from the three-dot menu." }); return; }
+    try {
+      const result = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        removeDirectStockHolding(tx, tenantId, getUserId(req), param(req, "id"), parsed.data));
+      classificationCacheByTenant.delete(tenantId);
+      dashboardResponseCache.invalidateTenant(tenantId);
+      res.json(result);
+    } catch (error) {
+      res.status(error instanceof StockRemovalError ? error.status : 500).json({
+        message: error instanceof StockRemovalError ? error.message : "Could not remove the entry. No partial removal was saved.",
+      });
+    }
   });
 
   // Manual buy/sell entry for statement-backed portfolios (direct equity, MFs, LRS).
@@ -8423,8 +8427,14 @@ export async function registerRoutes(
       const asOf = todayStr;
       snapshot = await storage.createSnapshot({ portfolioId: portfolio!.id, asOfDate: asOf, sourceName: "Manual entry", totalValue: 0 }, tx);
     }
-    const holdings = holdingsBySnapshot.get(snapshot.id) ||
-      await storage.getHoldingsBySnapshot(snapshot.id, tx);
+    const holdings = (holdingsBySnapshot.get(snapshot.id) ||
+      await storage.getHoldingsBySnapshot(snapshot.id, tx)).filter(h => !isRemovedStockHolding(h));
+    if (holdingId && !holdings.some(h => h.id === holdingId)) {
+      throw new RowValidationError(index, 409, "The selected holding is no longer available. Refresh and add a new entry.");
+    }
+    const matchesRequestedOwner = (h: typeof holdings[number]) => portfolio.type === "DIRECT_EQUITY"
+      ? (h.entityId || portfolio.entityId || null) === (entityId || portfolio.entityId || null)
+      : !entityId || (h.entityId || portfolio.entityId || null) === entityId;
 
     // Recompute a holding's IRR after a manual trade. The imported statement
     // IRR is stale the moment quantities change, so we replace it with an
@@ -8441,7 +8451,7 @@ export async function registerRoutes(
       const existing = holdingId
         ? holdings.find(h => h.id === holdingId)
         : holdings.find(h =>
-            (!entityId || (h.entityId || portfolio!.entityId || null) === entityId) &&
+            matchesRequestedOwner(h) &&
             ((requestedName && h.companyName?.toLowerCase() === requestedName) ||
               (ticker && h.ticker?.toLowerCase() === String(ticker).toLowerCase())));
       if (!existing && !requestedName) throw new RowValidationError(index, 400, "name or holdingId is required for a dividend");
@@ -8471,7 +8481,7 @@ export async function registerRoutes(
         return candidate.companyName?.toLowerCase() === reference.companyName?.toLowerCase();
       };
       let existing = selectedHolding || holdings.find(h =>
-            (!entityId || (h.entityId || portfolio!.entityId || null) === entityId) &&
+            matchesRequestedOwner(h) &&
             ((requestedName && h.companyName?.toLowerCase() === requestedName.toLowerCase()) ||
               (ticker && h.ticker && h.ticker.toLowerCase() === String(ticker).toLowerCase())));
       if (

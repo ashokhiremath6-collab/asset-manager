@@ -1,3 +1,4 @@
+import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 
 export type DirectEquitySnapshotCandidate<THolding = any> = {
@@ -130,6 +131,7 @@ export function selectNewestDirectEquityHoldings<THolding extends {
       if (seenOwners.has(owner)) continue;
       seenOwners.add(owner);
       for (const holding of holdings) {
+        if (isRemovedStockHolding(holding as any)) continue;
         selected.push({
           ...holding,
           portfolioId: candidate.portfolioId,

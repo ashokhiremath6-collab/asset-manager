@@ -1,4 +1,5 @@
 import { assetDateToIso } from "@shared/asset-date";
+import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { selectCurrentLedgerVersions, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 import type { DirectEquityHoldingRow, DirectEquityLedgerRow } from "./direct-equity-complete-history";
 
@@ -7,11 +8,11 @@ type Holding = DirectEquityHoldingRow & { portfolioId?: string | null; purchaseD
 export function markDirectStockIdentityConflicts<T extends Holding>(holdings: T[]): Array<T & { workingHistoryKey: string; workingHistoryIssue?: string }> {
   const clean = (v?: string | null) => (v || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
   return holdings.map(h => {
-    const peers = holdings.filter(other => other.id !== h.id && other.portfolioId === h.portfolioId &&
+    const peers = holdings.filter(other => !isRemovedStockHolding(other as any) && other.id !== h.id && other.portfolioId === h.portfolioId &&
       (other.entityId || null) === (h.entityId || null) && other.currency === h.currency &&
       !!h.isin && clean(other.isin) === clean(h.isin));
     const collision = peers.some(other => clean(other.companyName) !== clean(h.companyName));
-    const shadow = !h.entityId && holdings.some(other => !!other.entityId &&
+    const shadow = !h.entityId && holdings.some(other => !isRemovedStockHolding(other as any) && !!other.entityId &&
       other.portfolioId === h.portfolioId && other.currency === h.currency &&
       clean(other.companyName) === clean(h.companyName) && Number(other.quantity) === Number(h.quantity));
     return { ...h, workingHistoryKey: h.id, workingHistoryIssue: collision

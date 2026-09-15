@@ -34,6 +34,9 @@ import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
  */
 export interface ChevronRow {
   id: string;
+  deleteDisabledReason?: string | null;
+  deleteRequestBody?: Record<string, unknown>;
+  deleteConfirmText?: string;
   /** Main description of the investment. */
   name: string;
   /** Optional investment-specific information directly below the name. */
@@ -609,9 +612,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const { toast } = useToast();
 
   const deleteMut = useMutation({
-    mutationFn: async (id: string) => {
-      await apiRequest("DELETE", deleteEndpoint!(id));
-      return id;
+    mutationFn: async (row: ChevronRow) => {
+      await apiRequest("DELETE", deleteEndpoint!(row.id), row.deleteRequestBody);
+      return row.id;
     },
     onSuccess: () => {
       setDeleteRow(null);
@@ -829,7 +832,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           onClose={() => setDetailRow(null)}
           purchaseDateLabel={purchaseDateLabel}
           onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}
-          onDelete={deletable ? (r) => setDeleteRow(r) : undefined}
+          onDelete={deletable && !detailRow?.deleteDisabledReason ? (r) => setDeleteRow(r) : undefined}
         />
         {editRow && editEndpoint && editFields && (
           <EditRowDialog
@@ -847,9 +850,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           open={!!deleteRow}
           onOpenChange={(open) => { if (!open) setDeleteRow(null); }}
           title={deleteRow ? `Delete "${deleteRow.name}"?` : "Delete entry?"}
-          description={deleteConfirmText || "This permanently removes this entry and its value from the totals. This action cannot be undone."}
+          description={deleteRow?.deleteConfirmText || deleteConfirmText || "This permanently removes this entry and its value from the totals. This action cannot be undone."}
           confirmLabel={deleteMut.isPending ? "Deleting…" : "Delete"}
-          onConfirm={() => { if (deleteRow && !deleteMut.isPending) deleteMut.mutate(deleteRow.id); }}
+          onConfirm={() => { if (deleteRow && !deleteMut.isPending) deleteMut.mutate(deleteRow); }}
         />
       </div>
     );
@@ -1140,6 +1143,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                                 {deletable && (
                                   <DropdownMenuItem
                                     className="text-red-600 focus:text-red-600"
+                                    disabled={!!h.deleteDisabledReason}
+                                    title={h.deleteDisabledReason || undefined}
                                     onClick={() => setDeleteRow(h)}
                                     data-testid={`menuitem-${testIdPrefix}-delete-${h.id}`}
                                   >
@@ -1190,7 +1195,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         onClose={() => setDetailRow(null)}
         purchaseDateLabel={purchaseDateLabel}
           onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}
-        onDelete={deletable ? (r) => setDeleteRow(r) : undefined}
+        onDelete={deletable && !detailRow?.deleteDisabledReason ? (r) => setDeleteRow(r) : undefined}
       />
       {editRow && editable && (
         <EditRowDialog
@@ -1222,9 +1227,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         open={!!deleteRow}
         onOpenChange={(open) => { if (!open) setDeleteRow(null); }}
         title={deleteRow ? `Delete "${deleteRow.name}"?` : "Delete entry?"}
-        description={deleteConfirmText || "This permanently removes this entry and its value from the totals. This action cannot be undone."}
+        description={deleteRow?.deleteConfirmText || deleteConfirmText || "This permanently removes this entry and its value from the totals. This action cannot be undone."}
         confirmLabel={deleteMut.isPending ? "Deleting…" : "Delete"}
-        onConfirm={() => { if (deleteRow && !deleteMut.isPending) deleteMut.mutate(deleteRow.id); }}
+        onConfirm={() => { if (deleteRow && !deleteMut.isPending) deleteMut.mutate(deleteRow); }}
       />
     </div>
   );

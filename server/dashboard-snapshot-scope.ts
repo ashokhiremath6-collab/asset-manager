@@ -1,3 +1,4 @@
+import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 
 type PortfolioScope = {
@@ -202,7 +203,7 @@ export function selectDashboardSnapshotForScope<
     for (const [owner, holdings] of holdingsByOwner) {
       if (seenOwners.has(owner)) continue;
       seenOwners.add(owner);
-      mergedHoldings.push(...holdings);
+      mergedHoldings.push(...holdings.filter(holding => !isRemovedStockHolding(holding as any)));
       contributed = true;
     }
     if (contributed) {
@@ -212,7 +213,7 @@ export function selectDashboardSnapshotForScope<
     }
   }
 
-  if (mergedHoldings.length > 0 && newestContributingSnapshot && newestContributingEntry) {
+  if (newestContributingSnapshot && newestContributingEntry) {
     if (
       contributingSnapshots === 1 &&
       mergedHoldings.length === newestContributingEntry.holdings.length

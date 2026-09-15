@@ -490,6 +490,9 @@ export function registerHoldingCorrectionRoutes(app: Express) {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"holding-correction:" + tenantId + ":" + family + ":" + String(req.params.id)}))`);
         const source = await adapters[family].tenantRecord(tx, String(req.params.id), tenantId);
         if (!source) return null;
+        if (family === "equity_holding" && (source.rawRowJson as any)?.__removedDirectStock) {
+          throw new CorrectionInputError("This holding was removed. Add a new entry instead.", 409);
+        }
         if (family === "equity_holding" || family === "equity_line") {
           const [ledgerRow] = await tx.select({ id: tradeTransactions.id }).from(tradeTransactions)
             .where(and(

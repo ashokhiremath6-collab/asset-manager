@@ -1,3 +1,4 @@
+import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { resolveEntitySelection, useEntityFilter } from "@/contexts/EntityFilterContext";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { useState, useRef, useEffect, useMemo } from "react";
@@ -246,9 +247,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             : await api.getPortfolioSnapshots(directPortfolio.id),
         );
         for (const snapshot of portfolioSnapshots) {
-          const snapshotHoldings = directPortfolio.id === portfolioId && snapshot.id === activeSnapshotId && holdings
-            ? queryClient.getQueryData<any[]>(["holdings", snapshot.id]) ?? holdings
-            : await api.getSnapshotHoldings(snapshot.id);
+          // Join the refreshed holdings request rather than copying the stale
+          // cache while deletion/correction invalidations run concurrently.
+          const snapshotHoldings = await queryClient.fetchQuery({
+            queryKey: ["holdings", snapshot.id],
+            queryFn: () => api.getSnapshotHoldings(snapshot.id),
+            staleTime: 0,
+          });
           candidates.push({
             snapshotId: snapshot.id,
             snapshotDate: snapshot.asOfDate,
@@ -482,6 +487,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   };
 
   const filterAndSliceHoldings = (source: any[], applyOwnerScope: boolean) => source.flatMap((h: any) => {
+    if (isRemovedStockHolding(h)) return [];
     if (applyOwnerScope && !matchesSelectedHolding(h)) return [];
     const categoryHolding = stockCategoryFilter === "all"
       ? h
@@ -909,6 +915,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <CardContent className="p-0">
                   <ChevronHoldingsTable
                     testIdPrefix="de"
+                    deleteEndpoint={isDirectEquity ? (id) => `/api/holdings/${id}` : undefined}
                     editEndpoint={(id) => `/api/holdings/${id}`}
                     correctionFamily="equity_holding"
                     editFields={isMutualFundPortfolio
@@ -920,6 +927,16 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     showSerialNumbers={isDirectEquity}
                     rows={displayedHoldings.map((h: any): ChevronRow => ({
                       id: h.id,
+                      deleteDisabledReason: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1 ||
+                        (h.totalQuantity != null && Math.abs(h.totalQuantity - Number(h.quantity)) > 1e-6)
+                        ? "Select All Stocks and open an individual holding to delete the complete entry." : null,
+                      deleteRequestBody: {
+                        expectedVersion: h.correction?.version || 0,
+                        expectedQuantity: Number(h.quantity || 0),
+                        expectedEntityId: h.entityId || allPortfolios?.find((p: any) => p.id === (h.portfolioId || portfolioId))?.entityId || null,
+                        expectedName: h.companyName,
+                      },
+                      deleteConfirmText: `Remove ${Number(h.quantity || 0).toLocaleString("en-IN")} shares of ${h.companyName} (${h.entityName || "Unassigned"}) from this snapshot and current totals? Its linked working transaction history will also be excluded, so you can enter fresh data using Add / update. Original evidence is retained for audit. Other owners' holdings are not removed. This is not a sale and creates no proceeds or realized gains.`,
                       name: h.companyName,
                       subLabel: [h.scopeLabel || h.entityName, h.portfolioName].filter(Boolean).join(" · ") || null,
                       groupId: holdingsListing === "alphabetical" ? "all-holdings" : (h.sector || "Other"),
