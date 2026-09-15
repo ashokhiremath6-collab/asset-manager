@@ -69,6 +69,18 @@ export function shouldRunQuoteRefresh(
 
 export { MARKET_REFRESH_COOLDOWN_MS, MARKET_REFRESH_LEASE_MS, MARKET_REFRESH_OVERALL_BUDGET_MS };
 
+/**
+ * AMFI publishes progressively, including late-evening/overnight updates.
+ * A successful download (or one scheme dated today) must not stop polling.
+ * Reuse the durable worker lease and cooldown, but not quote completion.
+ */
+export function shouldRunNavRefresh(
+  now: Date,
+  state: { lastAttemptAt: string | null; worker?: RefreshWorkerMetadata | null },
+): boolean {
+  return shouldRunQuoteRefresh(now, null, true, { ...state, completedDate: null });
+}
+
 export function startEndOfDayScheduler(
   tick: () => Promise<void>,
   intervalMs = 60_000,

@@ -132,9 +132,16 @@ test("normal holdings endpoints do not call external market-data providers", () 
   );
   assert.ok(
     scheduledRefresh.indexOf("saveClosingQuoteSnapshot(marketDate, quotesComplete, false, false, false, refreshContext)")
-      < scheduledRefresh.indexOf("await navWork"),
+      < scheduledRefresh.indexOf("await navWork", scheduledRefresh.indexOf("let quoteResult:")),
     "Fetched closing quotes must be persisted without waiting for NAV completion",
   );
+  const navOnlyBranch = scheduledRefresh.slice(
+    scheduledRefresh.indexOf("if (!lockedQuoteRefreshDue)"),
+    scheduledRefresh.indexOf("let quoteResult:"),
+  );
+  assert.match(navOnlyBranch, /await navWork/);
+  assert.match(navOnlyBranch, /saveClosingQuoteSnapshot/);
+  assert.doesNotMatch(navOnlyBranch, /refreshClosingQuoteSnapshot|discoverAndPersistUnresolvedIndianSecurities/);
   assert.ok(
     scheduledRefresh.indexOf("refreshClosingQuoteSnapshot(refreshContext)")
       < scheduledRefresh.indexOf("discoverAndPersistUnresolvedIndianSecurities()"),

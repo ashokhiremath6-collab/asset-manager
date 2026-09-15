@@ -138,7 +138,7 @@ import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-
 import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
 import { buildValuationMark } from "@shared/valuation-mark";
 import { aggregateValuationMarks, markStoredHolding, minimumValuationDate } from "./valuation-projection";
-import { getMarketClock, shouldRunQuoteRefresh, startEndOfDayScheduler } from "./eod-market-refresh";
+import { getMarketClock, shouldRunQuoteRefresh, shouldRunNavRefresh, startEndOfDayScheduler } from "./eod-market-refresh";
 import {
   advanceRefreshCursor,
   datedFeedProgress,
@@ -25698,9 +25698,8 @@ Respond with ONLY valid JSON:
           lastAttemptAt: lastQuoteAttemptAt,
           worker: persistedWorker,
         });
-      const navRefreshDue = shouldRunQuoteRefresh(now, lastMarketRefreshDate, false,
+      const navRefreshDue = shouldRunNavRefresh(now,
         {
-          completedDate: lastCompletedNavDate,
           lastAttemptAt: lastQuoteAttemptAt,
           worker: persistedWorker,
         });
@@ -25768,12 +25767,9 @@ Respond with ONLY valid JSON:
             worker: persistedWorker,
           },
         );
-        const lockedNavRefreshDue = shouldRunQuoteRefresh(
+        const lockedNavRefreshDue = shouldRunNavRefresh(
           lockedNow,
-          lastMarketRefreshDate,
-          false,
           {
-            completedDate: lastCompletedNavDate,
             lastAttemptAt: lastQuoteAttemptAt,
             worker: persistedWorker,
           },
@@ -25834,6 +25830,20 @@ Respond with ONLY valid JSON:
             return 0;
           })
           : Promise.resolve(0);
+
+        // NAV publication continues after stock quotes are complete. Do not
+        // make these lightweight refreshes wait for security discovery or
+        // classification work, which has an unrelated provider budget.
+        if (!lockedQuoteRefreshDue) {
+          const navCount = await navWork;
+          dashboardResponseCache.clear();
+          snapPerfCache.clear();
+          const quotesComplete = refreshContext.expectedSymbols.every(symbol =>
+            isQuoteCurrent(refreshContext.quotes.get(symbol), symbol, lockedNow));
+          await saveClosingQuoteSnapshot(marketDate, quotesComplete, navCompleted, false, true, refreshContext);
+          console.log(`[eod-market-data] NAV publication refresh complete: ${navCount} NAVs`);
+          return;
+        }
 
         let quoteResult: {
           ok: boolean;

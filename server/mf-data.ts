@@ -1922,6 +1922,9 @@ export function setAmfiNavPersistence(p: AmfiNavPersistence): void {
 
 let amfiNavCache: { data: Map<string, AmfiNavEntry>; ts: number } | null = null;
 let amfiNavFetchPromise: Promise<Map<string, AmfiNavEntry>> | null = null;
+let amfiNavReadPromise: Promise<Map<string, AmfiNavEntry>> | null = null;
+let amfiNavLastReadAt = 0;
+const AMFI_PERSISTED_RECHECK_MS = 30_000;
 let amfiMasterCache: { data: Map<string, AmfiScheme>; ts: number } | null = null;
 let amfiMasterFetchPromise: Promise<Map<string, AmfiScheme>> | null = null;
 
@@ -1997,21 +2000,27 @@ export async function fetchAmfiCurrentNavs(
   } = {},
 ): Promise<Map<string, AmfiNavEntry>> {
   if (!options.forceRefresh) {
-    if (amfiNavCache) return amfiNavCache.data;
-    if (amfiNavPersistence) {
+    if (amfiNavReadPromise) return amfiNavReadPromise;
+    if (!amfiNavPersistence || Date.now() - amfiNavLastReadAt < AMFI_PERSISTED_RECHECK_MS) {
+      return amfiNavCache?.data || new Map();
+    }
+    const cacheBeforeRead = amfiNavCache;
+    amfiNavLastReadAt = Date.now();
+    amfiNavReadPromise = (async () => {
       try {
-        const saved = await amfiNavPersistence.load();
-        if (saved && Object.keys(saved).length > 0) {
-          const persisted = new Map(Object.entries(saved));
-          amfiNavCache = { data: persisted, ts: Date.now() };
-          console.log(`[amfi] Serving ${persisted.size} persisted end-of-day NAVs`);
-          return persisted;
+        const saved = await amfiNavPersistence!.load();
+        // A provider refresh that finished during this read takes precedence.
+        if (amfiNavCache === cacheBeforeRead && saved && Object.keys(saved).length > 0) {
+          amfiNavCache = { data: new Map(Object.entries(saved)), ts: Date.now() };
         }
       } catch (err: any) {
         console.warn("[amfi] Failed to load persisted NAV cache:", err?.message || err);
       }
-    }
-    return new Map();
+      // Keep the last good snapshot on a failed/empty read, with its real dates.
+      return amfiNavCache?.data || new Map<string, AmfiNavEntry>();
+    })();
+    try { return await amfiNavReadPromise; }
+    finally { amfiNavReadPromise = null; }
   }
   if (amfiNavFetchPromise) return amfiNavFetchPromise;
 
@@ -2030,6 +2039,7 @@ export async function fetchAmfiCurrentNavs(
       options.assertCurrent?.();
 
       const navMap = parseAmfiNavAll(text);
+      if (!navMap.size) throw new Error("AMFI returned no usable NAVs; keeping the previous snapshot");
       // AMFI's new eight-column NAV feed has blank plan/option fields on many
       // legacy rows. The companion scheme master restores that metadata by
       // exact scheme code; if it is unavailable, parsed feed names still work.
