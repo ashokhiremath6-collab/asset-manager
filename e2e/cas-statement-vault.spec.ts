@@ -59,6 +59,7 @@ async function setup(page: Page) {
     requests: 0,
     uploads: [] as string[],
     patches: [] as any[],
+    deletes: [] as string[],
   };
   await page.route("**/api/user", (route) =>
     route.fulfill(
@@ -85,6 +86,8 @@ async function setup(page: Page) {
     state.requests += 1;
     if (route.request().method() === "POST") {
       state.uploads.push(route.request().postData() || "");
+      const replaced = (route.request().postData() || "").match(/name="replaceStatementId"\r\n\r\n([^\r]+)/)?.[1];
+      if (replaced) state.statements = state.statements.filter(s => s.id !== replaced);
       state.statements.unshift({
         id: "archived",
         entityId: "arjun",
@@ -101,6 +104,12 @@ async function setup(page: Page) {
     await route.fulfill(json({ statements: state.statements }));
   });
   await page.route(/\/api\/cas\/statements\/[^/]+$/, async (route) => {
+    if (route.request().method() === "DELETE") {
+      const id = decodeURIComponent(route.request().url().split("/").pop()!);
+      state.deletes.push(id);
+      state.statements = state.statements.filter(s => s.id !== id);
+      return route.fulfill(json({ removed: true }));
+    }
     state.patches.push(route.request().postDataJSON());
     const id = route.request().url().split("/").pop();
     state.statements = state.statements.map((row) =>
@@ -178,6 +187,7 @@ test("edit refreshes filing and missing files have no viewer", async ({
     "File unavailable",
   );
   await expect(page.getByTestId("button-vault-view-legacy")).toHaveCount(0);
+  await page.getByTestId("button-vault-actions-older").click();
   await page.getByTestId("button-vault-edit-older").click();
   await page.getByLabel("Family entity").click();
   await page.getByRole("option", { name: "Arjun Shah", exact: true }).click();
@@ -191,6 +201,39 @@ test("edit refreshes filing and missing files have no viewer", async ({
   await expect(page.getByTestId("vault-statement-older")).toContainText(
     "30 Dec 2025",
   );
+});
+
+test("missing-file rows offer confirmed deletion and replacement through their actions menu", async ({ page }) => {
+  const state = await setup(page);
+  await page.getByTestId("button-vault-actions-legacy").click();
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.getByRole("menuitem", { name: "Delete from vault" }).click();
+  expect(state.deletes).toHaveLength(0);
+  await expect(page.getByTestId("vault-statement-legacy")).toBeVisible();
+  await page.getByTestId("button-vault-actions-legacy").click();
+  await page.getByRole("menuitem", { name: "Upload replacement" }).click();
+  await page.getByLabel("Family entity").click();
+  await page.getByRole("option", { name: "Arjun Shah", exact: true }).click();
+  await page.getByLabel("Statement date").fill("2026-01-31");
+  await page.locator("#cas-vault-file").setInputFiles({ name: "proof.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF") });
+  await page.getByRole("button", { name: "Replace statement", exact: true }).click();
+  await expect(page.getByTestId("vault-statement-legacy")).toHaveCount(0);
+  await expect(page.getByTestId("vault-statement-archived")).toBeVisible();
+  expect(state.uploads[0]).toContain('name="replaceStatementId"');
+  await page.getByTestId("button-vault-actions-archived").click();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("menuitem", { name: "Delete from vault" }).click();
+  await expect(page.getByTestId("vault-statement-archived")).toHaveCount(0);
+  expect(state.deletes).toEqual(["archived"]);
+});
+
+test("read-only members do not see statement modification menus", async ({ page }) => {
+  await setup(page);
+  await page.route("**/api/workspace/members", route => route.fulfill(json({ myRole: "viewer" })));
+  await page.reload();
+  await expect(page.getByTestId("vault-statement-newest")).toBeVisible();
+  await expect(page.locator('[data-testid^="button-vault-actions-"]')).toHaveCount(0);
+  await expect(page.getByTestId("button-archive-cas")).toHaveCount(0);
 });
 
 test("viewer is read-only navigation and remains usable on mobile", async ({

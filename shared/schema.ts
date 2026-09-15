@@ -2450,6 +2450,7 @@ export const casStatementDocuments = pgTable("cas_statement_documents", {
   fileData: bytea("file_data").notNull(),
   source: text("source").notNull(), // ARCHIVE_UPLOAD | CAS_IMPORT
   importStatus: text("import_status").notNull(), // ARCHIVED_ONLY | IMPORTED
+  removedAt: timestamp("removed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [
   uniqueIndex("uq_cas_statement_documents_tenant_hash").on(t.tenantId, t.fileSha256),
@@ -2472,6 +2473,7 @@ export const casStatementFilings = pgTable("cas_statement_filings", {
     .references(() => mfReconciliationRuns.id, { onDelete: "cascade" }),
   entityId: varchar("entity_id").references(() => entities.id, { onDelete: "set null" }),
   statementDate: date("statement_date"),
+  removedAt: timestamp("removed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (t) => [

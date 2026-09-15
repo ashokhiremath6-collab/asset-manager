@@ -21328,6 +21328,48 @@ Respond with ONLY valid JSON:
   // Statement vault combines direct archives with immutable MF reconciliation
   // evidence. Reconciliation PDFs are never copied: filing is a separate
   // tenant-private overlay keyed by the durable run.
+  // Vault removal affects presentation/access only. Immutable import evidence
+  // and all investment history remain intact.
+  async function casVaultState(tx: any, tenantId: string, rawId: string) {
+    if (rawId.startsWith("mf:")) {
+      const [row] = await tx.select({ id: mfReconciliationRuns.id, removedAt: casStatementFilings.removedAt })
+        .from(mfReconciliationRuns).leftJoin(casStatementFilings, and(
+          eq(casStatementFilings.reconciliationRunId, mfReconciliationRuns.id),
+          eq(casStatementFilings.tenantId, tenantId),
+        )).where(and(eq(mfReconciliationRuns.id, rawId.slice(3)), eq(mfReconciliationRuns.tenantId, tenantId))).limit(1);
+      return row;
+    }
+    const [row] = await tx.select({ id: casStatementDocuments.id, removedAt: casStatementDocuments.removedAt })
+      .from(casStatementDocuments).where(and(eq(casStatementDocuments.id, rawId), eq(casStatementDocuments.tenantId, tenantId))).limit(1);
+    return row;
+  }
+  async function setCasVaultRemoved(tx: any, tenantId: string, rawId: string, removedAt: Date | null) {
+    if (rawId.startsWith("mf:")) {
+      await tx.insert(casStatementFilings).values({ tenantId, reconciliationRunId: rawId.slice(3), removedAt })
+        .onConflictDoUpdate({ target: [casStatementFilings.tenantId, casStatementFilings.reconciliationRunId],
+          set: { removedAt, updatedAt: new Date() } });
+    } else {
+      await tx.update(casStatementDocuments).set({ removedAt })
+        .where(and(eq(casStatementDocuments.id, rawId), eq(casStatementDocuments.tenantId, tenantId)));
+    }
+  }
+  app.delete("/api/cas/statements/:id", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const rawId = param(req, "id");
+      await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`cas-vault:${tenantId}`}))`);
+        const state = await casVaultState(tx, tenantId, rawId);
+        if (!state || state.removedAt) throw new LedgerCorrectionError(404, "Statement not found");
+        await setCasVaultRemoved(tx, tenantId, rawId, new Date());
+      });
+      res.json({ removed: true });
+    } catch (err: any) {
+      res.status(err?.status || 500).json({ message: err.message || "Could not remove statement" });
+    }
+  });
+
   app.get("/api/cas/statements", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const statements = await withTenantDbContext(getUserId(req), tenantId, async tx => {
@@ -21342,12 +21384,14 @@ Respond with ONLY valid JSON:
           fileSha256: casStatementDocuments.fileSha256,
           createdAt: casStatementDocuments.createdAt,
           source: casStatementDocuments.source,
+          removedAt: casStatementDocuments.removedAt,
         }).from(casStatementDocuments)
           .leftJoin(entities, eq(entities.id, casStatementDocuments.entityId))
           .where(eq(casStatementDocuments.tenantId, tenantId)),
         tx.select({
           runId: mfReconciliationRuns.id,
           filingId: casStatementFilings.id,
+          removedAt: casStatementFilings.removedAt,
           entityId: casStatementFilings.entityId,
           entityName: entities.name,
           filingDate: casStatementFilings.statementDate,
@@ -21391,9 +21435,9 @@ Respond with ONLY valid JSON:
       return [
         // If a source later became immutable reconciliation evidence, expose
         // one virtual record (the run) rather than two copies of the statement.
-        ...archives.filter(row => !reconciliationHashes.has(row.fileSha256))
+        ...archives.filter(row => !row.removedAt && !reconciliationHashes.has(row.fileSha256))
           .map(({ fileSha256: _hash, ...row }) => ({ ...row, source: row.source, hasFile: true })),
-        ...reconciliationDocuments.map(row => {
+        ...reconciliationDocuments.filter(row => !row.removedAt).map(row => {
           const inferred = assignedByRun.get(row.runId);
           const matchingArchive = archives.find(archive =>
             archive.fileSha256 === (row.fileHash || row.sourceFileHash));
@@ -21444,18 +21488,31 @@ Respond with ONLY valid JSON:
         // compatibility decrypt merely means no legacy decrypted-hash linkage.
       }
       const created = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`cas-vault:${tenantId}`}))`);
+        const replaceId = typeof req.body?.replaceStatementId === "string" ? req.body.replaceStatementId : null;
+        if (replaceId) {
+          const state = await casVaultState(tx, tenantId, replaceId);
+          if (!state || state.removedAt) throw new LedgerCorrectionError(404, "Statement to replace was not found");
+        }
+        const finishReplacement = async <T extends { id: string }>(record: T): Promise<T> => {
+          if (replaceId && replaceId !== record.id) await setCasVaultRemoved(tx, tenantId, replaceId, new Date());
+          return record;
+        };
         if (!statementDate) throw new LedgerCorrectionError(400, "statementDate must be a valid YYYY-MM-DD date");
         if (entityId && !await tenantEntity(entityId, tenantId, tx)) {
           throw new LedgerCorrectionError(404, "Entity not found in the active workspace");
         }
         const fileSha256 = computeFileHash(file.buffer);
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`cas-source:${tenantId}:${fileSha256}`}))`);
-        const [existingArchive] = await tx.select({ id: casStatementDocuments.id })
+        const [existingArchive] = await tx.select({
+          id: casStatementDocuments.id, removedAt: casStatementDocuments.removedAt,
+          fileName: casStatementDocuments.fileName, fileSize: casStatementDocuments.fileSize,
+          createdAt: casStatementDocuments.createdAt, source: casStatementDocuments.source,
+        })
           .from(casStatementDocuments).where(and(
             eq(casStatementDocuments.tenantId, tenantId),
             eq(casStatementDocuments.fileSha256, fileSha256),
           )).limit(1);
-        if (existingArchive) throw new LedgerCorrectionError(409, "This CAS statement is already archived in this workspace");
         // A legacy reconciliation run can lack bytes even though it retained an
         // exact source hash. Restore only on that cryptographic identity; never
         // infer a source PDF from snapshots, filenames, dates, or holdings.
@@ -21477,24 +21534,36 @@ Respond with ONLY valid JSON:
             ),
           )).limit(1);
         if (legacyRun) {
-          if (legacyRun.documentId) throw new LedgerCorrectionError(409, "This reconciliation source PDF is already archived");
-          await tx.insert(mfReconciliationDocuments).values({
+          const runState = await casVaultState(tx, tenantId, `mf:${legacyRun.id}`);
+          if ((legacyRun.documentId || (existingArchive && !existingArchive.removedAt))
+            && !runState?.removedAt && replaceId !== `mf:${legacyRun.id}`)
+            throw new LedgerCorrectionError(409, "This reconciliation source PDF is already archived");
+          if (!legacyRun.documentId) await tx.insert(mfReconciliationDocuments).values({
             runId: legacyRun.id, tenantId,
             fileName: safeCasFileName(file.originalname),
             mimeType: "application/pdf", fileSize: file.buffer.length,
             fileHash: fileSha256, fileData: file.buffer,
           });
           await tx.insert(casStatementFilings).values({
-            tenantId, reconciliationRunId: legacyRun.id, entityId, statementDate,
+            tenantId, reconciliationRunId: legacyRun.id, entityId, statementDate, removedAt: null,
           }).onConflictDoUpdate({
             target: [casStatementFilings.tenantId, casStatementFilings.reconciliationRunId],
-            set: { entityId, statementDate, updatedAt: new Date() },
+            set: { entityId, statementDate, removedAt: null, updatedAt: new Date() },
           });
-          return {
+          return finishReplacement({
             id: `mf:${legacyRun.id}`, entityId, statementDate,
             fileName: safeCasFileName(file.originalname), fileSize: file.buffer.length,
             createdAt: new Date(), source: "MF_RECONCILIATION",
-          };
+          });
+        }
+        if (existingArchive) {
+          if (!existingArchive.removedAt && replaceId !== existingArchive.id)
+            throw new LedgerCorrectionError(409, "This CAS statement is already archived in this workspace");
+          await tx.update(casStatementDocuments).set({ removedAt: null, entityId, statementDate })
+            .where(and(eq(casStatementDocuments.id, existingArchive.id), eq(casStatementDocuments.tenantId, tenantId)));
+          return finishReplacement({ id: existingArchive.id, entityId, statementDate,
+            fileName: existingArchive.fileName, fileSize: existingArchive.fileSize,
+            createdAt: existingArchive.createdAt, source: existingArchive.source });
         }
         const [document] = await tx.insert(casStatementDocuments).values({
           tenantId, entityId, uploadedByUserId: getUserId(req), statementDate,
@@ -21508,7 +21577,7 @@ Respond with ONLY valid JSON:
           source: casStatementDocuments.source,
         });
         if (!document) throw new LedgerCorrectionError(409, "This CAS statement is already archived in this workspace");
-        return document;
+        return finishReplacement(document);
       });
       res.status(201).json({ ...created, hasFile: true });
     } catch (err: any) {
@@ -21526,6 +21595,9 @@ Respond with ONLY valid JSON:
         : typeof req.body?.entityId === "string" && req.body.entityId.trim() ? req.body.entityId.trim() : undefined;
       if (!statementDate || entityId === undefined) return res.status(400).json({ message: "entityId (or null) and a valid statementDate are required" });
       const updated = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`cas-vault:${tenantId}`}))`);
+        const state = await casVaultState(tx, tenantId, rawId);
+        if (!state || state.removedAt) return null;
         if (entityId && !await tenantEntity(entityId, tenantId, tx)) throw new LedgerCorrectionError(404, "Entity not found in the active workspace");
         if (rawId.startsWith("mf:")) {
           const runId = rawId.slice(3);
@@ -21552,6 +21624,8 @@ Respond with ONLY valid JSON:
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const rawId = param(req, "id");
     const document = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+      const state = await casVaultState(tx, tenantId, rawId);
+      if (!state || state.removedAt) return undefined;
       if (rawId.startsWith("mf:")) {
         const [row] = await tx.select({
           fileName: mfReconciliationDocuments.fileName, mimeType: mfReconciliationDocuments.mimeType,

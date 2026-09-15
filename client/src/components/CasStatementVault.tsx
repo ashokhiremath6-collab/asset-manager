@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
+import { ActionsMenu } from "@/components/ActionsMenu";
 
 type Statement = {
   id: string;
@@ -92,6 +93,7 @@ export function CasStatementVault({ compact = false }: { compact?: boolean }) {
   const [to, setTo] = useState("");
   const [uploadOpen, setUploadOpen] = useState(false);
   const [edit, setEdit] = useState<Statement | null>(null);
+  const [replacement, setReplacement] = useState<Statement | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [form, setForm] = useState({ entityId: "", statementDate: "" });
   const { data: workspace } = useQuery<{ myRole?: string }>({
@@ -117,6 +119,7 @@ export function CasStatementVault({ compact = false }: { compact?: boolean }) {
       body.append("file", file);
       body.append("entityId", form.entityId);
       body.append("statementDate", form.statementDate);
+      if (replacement) body.append("replaceStatementId", replacement.id);
       const r = await fetch("/api/cas/statements", {
         method: "POST",
         credentials: "include",
@@ -128,16 +131,17 @@ export function CasStatementVault({ compact = false }: { compact?: boolean }) {
             "Could not archive statement",
         );
     },
-    onSuccess: () => {
-      invalidate();
+    onSuccess: async () => {
+      await invalidate();
       setUploadOpen(false);
       setFile(null);
       setForm({ entityId: "", statementDate: "" });
       toast({
-        title: "Statement archived",
+        title: replacement ? "Statement replaced" : "Statement archived",
         description:
           "The PDF was filed without importing or changing investments.",
       });
+      setReplacement(null);
     },
     onError: (error: Error) =>
       toast({
@@ -145,6 +149,19 @@ export function CasStatementVault({ compact = false }: { compact?: boolean }) {
         description: error.message,
         variant: "destructive",
       }),
+  });
+  const remove = useMutation({
+    mutationFn: async (statement: Statement) => {
+      const response = await fetch(`/api/cas/statements/${encodeURIComponent(statement.id)}`, {
+        method: "DELETE", credentials: "include",
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message || "Could not delete statement");
+    },
+    onSuccess: async () => {
+      await invalidate();
+      toast({ title: "Statement removed from vault", description: "Holdings and transactions are unchanged." });
+    },
+    onError: (error: Error) => toast({ title: "Delete not completed", description: error.message, variant: "destructive" }),
   });
   const update = useMutation({
     mutationFn: async () => {
@@ -455,21 +472,28 @@ export function CasStatementVault({ compact = false }: { compact?: boolean }) {
                         </span>
                       )}
                       {writable && (
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          aria-label={`Edit ${filingName(s)}`}
-                          data-testid={`button-vault-edit-${s.id}`}
-                          onClick={() => {
-                            setEdit(s);
-                            setForm({
-                              entityId: s.entityId || "",
-                              statementDate: dateValue(s.statementDate),
-                            });
-                          }}
-                        >
-                          <Pencil className="size-4" />
-                        </Button>
+                        <ActionsMenu
+                          triggerLabel={`Actions for ${filingName(s)}`}
+                          triggerTestId={`button-vault-actions-${s.id}`}
+                          items={[
+                            { label: "Edit filing", icon: <Pencil className="size-4" />,
+                              testId: `button-vault-edit-${s.id}`,
+                              onSelect: () => { setEdit(s); setForm({ entityId: s.entityId || "", statementDate: dateValue(s.statementDate) }); } },
+                            { label: "Upload replacement", icon: <Upload className="size-4" />,
+                              disabled: upload.isPending || remove.isPending,
+                              onSelect: () => {
+                                setReplacement(s); setFile(null);
+                                setForm({ entityId: s.entityId || "", statementDate: dateValue(s.statementDate) });
+                                setUploadOpen(true);
+                              } },
+                            { label: "Delete from vault", destructive: true, separatorBefore: true,
+                              disabled: remove.isPending || upload.isPending,
+                              onSelect: () => {
+                                if (window.confirm(`Remove “${filingName(s)}” from Statement Vault? Holdings and transactions will not change. Original import evidence is retained for audit. You can upload a new PDF afterward.`))
+                                  remove.mutate(s);
+                              } },
+                          ]}
+                        />
                       )}
                     </div>
                   </div>
@@ -479,13 +503,18 @@ export function CasStatementVault({ compact = false }: { compact?: boolean }) {
           ))}
         </div>
       )}
-      <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
+      <Dialog open={uploadOpen} onOpenChange={(open) => {
+        if (upload.isPending) return;
+        setUploadOpen(open);
+        if (!open) { setReplacement(null); setFile(null); setForm({ entityId: "", statementDate: "" }); }
+      }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Archive original CAS PDF</DialogTitle>
+            <DialogTitle>{replacement ? "Upload replacement statement" : "Archive original CAS PDF"}</DialogTitle>
             <DialogDescription>
-              Filing is evidence-only. Holdings and investments will not be
-              touched.
+              {replacement
+                ? `Replace “${filingName(replacement)}” in the vault. The current entry is removed only after the new PDF is safely saved. Holdings and transactions stay unchanged; original import evidence is retained for audit.`
+                : "Filing is evidence-only. Holdings and investments will not be touched."}
             </DialogDescription>
           </DialogHeader>
           {formFields("archive")}
@@ -504,11 +533,13 @@ export function CasStatementVault({ compact = false }: { compact?: boolean }) {
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setUploadOpen(false)}>
+            <Button variant="outline" disabled={upload.isPending} onClick={() => {
+              setUploadOpen(false); setReplacement(null); setFile(null); setForm({ entityId: "", statementDate: "" });
+            }}>
               Cancel
             </Button>
             <Button disabled={upload.isPending} onClick={() => upload.mutate()}>
-              {upload.isPending ? "Archiving..." : "Archive PDF"}
+              {upload.isPending ? "Saving..." : replacement ? "Replace statement" : "Archive PDF"}
             </Button>
           </DialogFooter>
         </DialogContent>

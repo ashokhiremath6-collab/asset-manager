@@ -504,6 +504,71 @@ test("an exact hash restores a missing immutable reconciliation PDF and filing o
   assert.deepEqual((await api(`/api/cas/statements/mf:${runId}/file`, { raw: true })).bytes, legacyPdf);
 });
 
+test("vault deletion is tenant-scoped, hides downloads, retains evidence and permits re-upload", async () => {
+  const pdf = validPdf("removable-evidence");
+  const form = () => statementForm(pdf, "removable.pdf", entityA, "2026-09-01");
+  const uploaded = await api("/api/cas/statements", { method: "POST", form: form() });
+  assert.equal(uploaded.status, 201);
+  const id = uploaded.body.id;
+  const holdingBefore = await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingId));
+  assert.equal((await api(`/api/cas/statements/${id}`, { user: "viewer", method: "DELETE" })).status, 403);
+  assert.equal((await api(`/api/cas/statements/${id}`, { user: "b", method: "DELETE" })).status, 404);
+  assert.equal((await api(`/api/cas/statements/${id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await api("/api/cas/statements")).body.statements.some((s: any) => s.id === id), false);
+  assert.equal((await api(`/api/cas/statements/${id}/file`, { raw: true })).status, 404);
+  assert.equal((await api(`/api/cas/statements/${id}`, { method: "PATCH",
+    json: { entityId: entityA, statementDate: "2026-09-02" } })).status, 404);
+  const [retained] = await withTenantDbContext(userA, tenantA, tx =>
+    tx.select().from(casStatementDocuments).where(eq(casStatementDocuments.id, id)));
+  assert.deepEqual(retained.fileData, pdf);
+  assert.ok(retained.removedAt);
+  assert.deepEqual(await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingId)), holdingBefore);
+  assert.equal((await api("/api/cas/statements", { method: "POST", form: form() })).status, 201);
+  assert.equal((await api(`/api/cas/statements/${id}/file`, { raw: true })).status, 200);
+});
+
+test("missing reconciliation PDFs can be atomically replaced without altering their source run", async () => {
+  const [run] = await withTenantDbContext(userA, tenantA, tx =>
+    tx.insert(mfReconciliationRuns).values({
+      tenantId: tenantA, createdByUserId: userA, sessionId: `${TAG}-replace-missing`,
+      sourceFileName: "missing.pdf", sourceFileHash: computeFileHash(validPdf("missing-original")),
+      sourceAsOfDate: "2026-09-01", totalSourceRows: 1, status: "PENDING",
+    }).returning());
+  const id = `mf:${run.id}`;
+  const replacementForm = (pdf: Buffer, replaceId = id, owner = entityA) => {
+    const form = statementForm(pdf, "replacement.pdf", owner, "2026-09-15");
+    form.append("replaceStatementId", replaceId);
+    return form;
+  };
+  const fresh = validPdf("replacement-fresh");
+  assert.equal((await api("/api/cas/statements", { user: "b", method: "POST",
+    form: replacementForm(fresh, id, entityB) })).status, 404);
+  assert.equal((await api("/api/cas/statements", { method: "POST",
+    form: replacementForm(Buffer.from("not a PDF")) })).status, 400);
+  assert.equal((await api("/api/cas/statements")).body.statements.some((s: any) => s.id === id), true);
+  const concurrent = await Promise.all([fresh, validPdf("replacement-competing")].map(pdf =>
+    api("/api/cas/statements", { method: "POST", form: replacementForm(pdf) })));
+  assert.deepEqual(concurrent.map(r => r.status).sort(), [201, 404]);
+  const saved = concurrent.find(r => r.status === 201)!;
+  const listed = (await api("/api/cas/statements")).body.statements;
+  assert.equal(listed.some((s: any) => s.id === id), false);
+  assert.equal(listed.some((s: any) => s.id === saved.body.id && s.hasFile), true);
+  assert.equal((await api(`/api/cas/statements/${saved.body.id}/file`, { raw: true })).status, 200);
+  const [unchanged] = await withTenantDbContext(userA, tenantA, tx =>
+    tx.select().from(mfReconciliationRuns).where(eq(mfReconciliationRuns.id, run.id)));
+  assert.deepEqual(unchanged, run);
+  // Restoring the exact original after removal must also work for virtual rows.
+  const restored = await api("/api/cas/statements", { method: "POST",
+    form: statementForm(validPdf("missing-original"), "missing.pdf", entityA, "2026-09-01") });
+  assert.equal(restored.status, 201);
+  assert.equal(restored.body.id, id);
+  assert.equal((await api(`/api/cas/statements/${id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await api(`/api/cas/statements/${id}/file`, { raw: true })).status, 404);
+  const [evidence] = await withTenantDbContext(userA, tenantA, tx =>
+    tx.select().from(mfReconciliationDocuments).where(eq(mfReconciliationDocuments.runId, run.id)));
+  assert.deepEqual(evidence.fileData, validPdf("missing-original"));
+});
+
 test("forced RLS hides cross-tenant rows and rejects a forged tenant insert", async () => {
   await withTenantDbContext(userA, tenantA, async tx => {
     await tx.execute(sql.raw(`SET LOCAL ROLE ${TEST_ROLE}`));

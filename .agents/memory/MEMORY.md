@@ -85,3 +85,4 @@
 - [Stock entry removal](stock-entry-removal.md) — archive instead of inventing a sale; preserve owner markers, use new replacement IDs, and await source refetches.
 - [Merger share accounting](stock-merger-accounting.md) — non-cash exchanges carry cost; undo both sides together; never synthesize purchase flows from transferred cost.
 - [Integration test global state](integration-test-global-state.md) — separate test processes and synthetic tenants still share database-backed market caches.
+- [CAS vault removal](cas-vault-removal.md) — vault removal retains import evidence; replacement is atomic and never relabels a historical source PDF.
