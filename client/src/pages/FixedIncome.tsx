@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { Scale, Plus, Pencil, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
@@ -130,6 +131,7 @@ export default function FixedIncome() {
       if (!res.ok) throw new Error("Failed to fetch");
       return res.json();
     },
+    staleTime: 60_000,
   });
   const holdings = allFiHoldings.filter((h) => globalEntityFilter.matchesId((h as any).entityId));
 
@@ -317,7 +319,10 @@ export default function FixedIncome() {
       quantity: h.quantity ?? null,
       avgCost: null,
       marketPrice: null,
-      priceDate: null,
+        valuation: (h as any).valuation ?? null,
+        valuationSource: (h as any).valuationSource || "statement",
+        priceDate: (h as any).valuation?.asOfDate || (h as any).asOfDate || null,
+        priceStatus: (h as any).valuation?.status,
       purchaseValue,
       currentValue: h.currentValue ?? null,
       gainValue,
@@ -548,6 +553,7 @@ export default function FixedIncome() {
           </CardContent>
         </Card>
       </div>
+      <ValuationCoverageNotice coverage={(allFiHoldings as any)?.valuationCoverage || (allFiHoldings as any)?.coverage} />
 
       {isLoading ? (
         <div className="text-center py-12 text-muted-foreground">Loading...</div>
@@ -656,7 +662,15 @@ export default function FixedIncome() {
                                 <Badge variant="outline" className="text-xs">{h.creditRating}</Badge>
                               ) : "—"}
                             </td>
-                            <td className="p-2 text-right font-semibold"><AmountWithTooltip value={h.currentValue} display={fmtINR(h.currentValue)} /></td>
+                            <td className="p-2 text-right font-semibold">
+                              <AmountWithTooltip value={h.currentValue} display={fmtINR(h.currentValue)} />
+                              <ValuationStatus
+                                valuation={(h as any).valuation}
+                                source={(h as any).valuationSource || "statement"}
+                                asOfDate={(h as any).valuation?.asOfDate || (h as any).asOfDate}
+                                compact
+                              />
+                            </td>
                             <td className="p-2">
                               <span className="text-[11px] text-muted-foreground">Use source correction</span>
                             </td>

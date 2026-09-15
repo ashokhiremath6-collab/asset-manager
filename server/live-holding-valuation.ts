@@ -1,6 +1,8 @@
-import type { DailyQuote } from "./daily-quote";
+import { expectedQuoteDate, quoteDate, type DailyQuote } from "./daily-quote";
 import type { DatedFxResult } from "./dated-fx";
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
+import { assetDateToIso } from "@shared/asset-date";
+import { buildValuationMark, type ValuationFxMark, type ValuationMark } from "@shared/valuation-mark";
 
 export type LiveHoldingValuation = Record<string, unknown> & {
   fxRateToInr: number | null;
@@ -10,6 +12,7 @@ export type LiveHoldingValuation = Record<string, unknown> & {
   nativeMarketPrice: number | null;
   nativeCurrentValue: number | null;
   currentValueInr: number | null;
+  valuation: ValuationMark;
   livePricingUnavailableReason?: string;
 };
 
@@ -19,6 +22,79 @@ const finiteNumber = (value: unknown): number | null => {
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 };
+
+export type ValueLiveHoldingOptions = {
+  /** Security symbol used to determine the market's expected closing date. */
+  quoteSymbol?: string;
+  /** Injectable clock for deterministic freshness metadata. */
+  now?: Date;
+};
+
+function latestEvidenceDate(holding: Record<string, any>): string | null {
+  const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
+    ? holding.rawRowJson as Record<string, unknown>
+    : {};
+  return [
+    holding.asOfDate,
+    holding.valuationDate,
+    raw.asOfDate,
+    raw.valuationDate,
+    raw["Valuation Date"],
+    raw["valuation date"],
+  ]
+    .map((value) => assetDateToIso(typeof value === "string" ? value : null))
+    .filter((value): value is string => !!value)
+    .sort()
+    .at(-1) ?? null;
+}
+
+function observedQuoteDate(
+  quote: DailyQuote | null | undefined,
+  quoteSymbol?: string,
+): string | null {
+  if (!quote?.observedAt) return null;
+  // Date-only observations already carry the provider's session date.  Do
+  // not reinterpret them in a local market timezone.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(quote.observedAt)) return assetDateToIso(quote.observedAt);
+  return quoteSymbol ? quoteDate(quote, quoteSymbol) : assetDateToIso(quote.observedAt);
+}
+
+function fxMark(
+  currency: string,
+  fx: DatedFxResult | null | undefined,
+  quoteDateValue: string | null,
+  expectedQuoteDateValue: string | null,
+): ValuationFxMark | undefined {
+  if (currency === "INR") {
+    return {
+      asOfDate: fx?.requestedDate || quoteDateValue,
+      status: "current",
+      source: "Indian rupee (identity rate)",
+    };
+  }
+  return {
+    asOfDate: fx?.date ?? null,
+    status: fx?.status === "available" ? (
+      fx.date && (expectedQuoteDateValue || quoteDateValue || fx.requestedDate)
+        && fx.date >= (expectedQuoteDateValue || quoteDateValue || fx.requestedDate)
+        ? "current"
+        : "stale"
+    ) : "unavailable",
+    source: fx?.source ?? null,
+  };
+}
+
+function statementSource(holding: Record<string, any>): "statement" | "manual" {
+  const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
+    ? holding.rawRowJson as Record<string, unknown>
+    : {};
+  return holding.valuationSource === "manual"
+    || holding.source === "manual"
+    || holding.sourceKind === "manual"
+    || raw.sourceKind === "manual"
+    ? "manual"
+    : "statement";
+}
 
 /**
  * Applies one verified close and one dated INR rate without ever touching
@@ -31,7 +107,11 @@ export function valueLiveHolding(
   portfolio: Record<string, any> | null | undefined,
   quote: DailyQuote | null | undefined,
   fx: DatedFxResult | null | undefined,
+  options: ValueLiveHoldingOptions = {},
 ): LiveHoldingValuation {
+  const now = options.now ?? new Date();
+  const quoteSymbol = options.quoteSymbol;
+  const expectedDate = quoteSymbol ? expectedQuoteDate(quoteSymbol, now) : null;
   const investmentCurrency = resolveInvestmentCurrency(holding, portfolio);
   const storedCurrency = String(holding.currency || portfolio?.currency || "").trim().toUpperCase();
   const wrappedInr = storedCurrency === "INR" && investmentCurrency !== null && investmentCurrency !== "INR";
@@ -39,9 +119,12 @@ export function valueLiveHolding(
     && storedCurrency !== "" && storedCurrency !== "INR" && storedCurrency !== investmentCurrency;
   const storedCurrentValue = finiteNumber(holding.currentValue);
   const storedInrValue = storedCurrency === "INR" ? storedCurrentValue : null;
+  const fxCurrency = String(fx?.currency || "").trim().toUpperCase();
+  const fxDateMs = fx?.date ? Date.parse(`${fx.date}T00:00:00.000Z`) : NaN;
+  const fxNotFuture = !fx?.date || (!Number.isFinite(now.getTime()) || fxDateMs <= now.getTime());
   const verifiedFx = investmentCurrency !== null && fx?.status === "available"
-    && fx.currency === investmentCurrency && fx.rateToInr != null
-    && Number.isFinite(fx.rateToInr) && fx.rateToInr > 0;
+    && fxCurrency === investmentCurrency && fx.rateToInr != null
+    && Number.isFinite(fx.rateToInr) && fx.rateToInr > 0 && fxNotFuture;
   const rateToInr = investmentCurrency === "INR" ? 1 : verifiedFx ? fx!.rateToInr! : null;
   // One calculation for every currency. The caller supplies the dated rate;
   // portfolio/reporting currency never participates in this multiplication.
@@ -51,6 +134,16 @@ export function valueLiveHolding(
     ?? (storedCurrency === investmentCurrency && !unsupportedWrapper
       ? toInr(storedCurrentValue)
       : null);
+  const sourceDate = latestEvidenceDate(holding);
+  const baseCurrency = investmentCurrency || storedCurrency || "INR";
+  const baseValuation = buildValuationMark({
+    value: storedCurrentValue,
+    currency: baseCurrency,
+    asOfDate: sourceDate,
+    source: statementSource(holding),
+    expectedDate,
+    reason: null,
+  }, now);
   const base = {
     ...holding,
     statementCurrentValue: storedCurrentValue,
@@ -65,6 +158,7 @@ export function valueLiveHolding(
     nativeMarketPrice: null,
     nativeCurrentValue: null,
     currentValueInr: fallbackCurrentValueInr,
+    valuation: baseValuation,
   };
   if (!investmentCurrency) {
     return { ...base, livePricingUnavailableReason: "Native investment currency is unavailable" };
@@ -88,6 +182,29 @@ export function valueLiveHolding(
         `Quote currency ${quoteCurrency || "unknown"} does not match native investment currency ${investmentCurrency}`,
     };
   }
+  const quoteAsOfDate = observedQuoteDate(quote, quoteSymbol);
+  if (!quoteAsOfDate && quote.observedAt != null) {
+    return {
+      ...base,
+      livePricingUnavailableReason: "Verified daily market quote has no trustworthy observation date",
+    };
+  }
+  const quoteAsOfMs = quoteAsOfDate ? Date.parse(`${quoteAsOfDate}T00:00:00.000Z`) : NaN;
+  if (quoteAsOfDate && (!Number.isFinite(quoteAsOfMs) || quoteAsOfMs > now.getTime())) {
+    return {
+      ...base,
+      livePricingUnavailableReason: "Verified daily market quote is dated in the future",
+    };
+  }
+  // A persisted close is an overlay, not a correction to newer statement
+  // evidence.  Keep the statement number visible until a close at least as
+  // new as that evidence is available.
+  if (sourceDate && (!quoteAsOfDate || quoteAsOfDate < sourceDate)) {
+    return {
+      ...base,
+      livePricingUnavailableReason: "Verified daily market quote is older than the dated statement value",
+    };
+  }
   const quantity = finiteNumber(holding.quantity);
   if (quantity == null || quantity < 0) {
     return { ...base, livePricingUnavailableReason: "Holding quantity is invalid" };
@@ -95,6 +212,17 @@ export function valueLiveHolding(
   const nativeMarketPrice = quote.price;
   const nativeCurrentValue = nativeMarketPrice * quantity;
   const currentValueInr = toInr(nativeCurrentValue);
+  const liveValuation = buildValuationMark({
+    value: nativeCurrentValue,
+    currency: investmentCurrency,
+    asOfDate: quoteAsOfDate,
+    source: "market-close",
+    expectedDate,
+    reason: currentValueInr == null && investmentCurrency !== "INR"
+      ? "Daily exchange-rate valuation is unavailable"
+      : null,
+    fx: fxMark(investmentCurrency, fx, quoteAsOfDate, expectedDate),
+  }, now);
   if (currentValueInr == null) {
     return {
       ...base,
@@ -102,6 +230,7 @@ export function valueLiveHolding(
       nativeMarketPrice,
       nativeCurrentValue,
       currentValueInr: wrappedInr ? storedInrValue : null,
+      valuation: liveValuation,
       livePricingUnavailableReason: `Daily ${investmentCurrency}/INR rate is unavailable`,
     };
   }
@@ -114,6 +243,7 @@ export function valueLiveHolding(
     nativeMarketPrice,
     nativeCurrentValue,
     currentValueInr,
+    valuation: liveValuation,
   };
 }
 

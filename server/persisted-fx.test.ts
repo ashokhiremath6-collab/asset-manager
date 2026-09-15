@@ -9,6 +9,8 @@ test("persisted FX reports its rate-specific observation date", () => {
   assert.equal(result.status, "available");
   assert.equal(result.date, "2025-06-09");
   assert.equal(result.rateToInr, 65);
+  assert.equal(result.valuation?.asOfDate, "2025-06-09");
+  assert.equal(result.valuation?.status, "stale");
 });
 
 test("partial refresh cannot relabel stale FX with a newer global date", () => {
@@ -18,6 +20,7 @@ test("partial refresh cannot relabel stale FX with a newer global date", () => {
   assert.equal(result.status, "unavailable");
   assert.equal(result.date, null);
   assert.equal(result.rateToInr, null);
+  assert.equal(result.valuation?.status, "unavailable");
 });
 
 test("missing or future persisted observation date is unavailable", () => {

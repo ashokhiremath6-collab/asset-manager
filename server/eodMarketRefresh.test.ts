@@ -47,6 +47,38 @@ test("persisted quotes retain provider provenance", () => {
   });
 });
 
+test("active refresh lease suppresses duplicate work", () => {
+  const now = new Date("2026-09-15T15:10:00.000Z");
+  assert.equal(shouldRunQuoteRefresh(now, null, true, {
+    completedDate: null,
+    lastAttemptAt: "2026-09-15T15:00:00.000Z",
+    worker: {
+      status: "in_progress",
+      heartbeatAt: "2026-09-15T15:09:59.000Z",
+    },
+  }), false);
+});
+
+test("an abandoned refresh remains cooldown-bounded", () => {
+  const now = new Date("2026-09-15T15:10:00.000Z");
+  assert.equal(shouldRunQuoteRefresh(now, null, true, {
+    completedDate: null,
+    lastAttemptAt: "2026-09-15T15:00:00.000Z",
+    worker: {
+      status: "in_progress",
+      heartbeatAt: "2026-09-15T14:00:00.000Z",
+    },
+  }), false);
+  assert.equal(shouldRunQuoteRefresh(new Date("2026-09-15T15:16:00.000Z"), null, true, {
+    completedDate: null,
+    lastAttemptAt: "2026-09-15T15:00:00.000Z",
+    worker: {
+      status: "in_progress",
+      heartbeatAt: "2026-09-15T14:00:00.000Z",
+    },
+  }), true);
+});
+
 test("normal holdings endpoints do not call external market-data providers", () => {
   const source = fs.readFileSync(new URL("./routes.ts", import.meta.url), "utf8");
   const between = (start: string, end: string) => {

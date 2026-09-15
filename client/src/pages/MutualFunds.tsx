@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { trackEvent } from "@/lib/analytics";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
@@ -315,7 +316,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
   const { data: mfConsolidated, isLoading: holdingsLoading } = useQuery({
     queryKey: ["mf-consolidated"],
     queryFn: () => api.getMfConsolidated(),
-    staleTime: 60000,
+    staleTime: 60_000,
     refetchInterval: (query) => query.state.data?.navFreshness?.refreshPending ? 3000 : false,
   });
   const { data: reconciliationData, isLoading: reconciliationLoading } = useQuery<any>({
@@ -415,7 +416,8 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       avgCost: h.avgCost ?? null,
       marketPrice: h.marketPrice ?? null,
       priceDate: h.asOfDate ?? null,
-      valuationSource: h.livePriced ? "live" : "statement",
+      valuation: h.valuation ?? null,
+      valuationSource: h.livePriced ? "nav" : "statement",
       purchaseDate: h.purchaseDate ?? null,
       purchaseValue: h.purchaseValue ?? null,
       currentValue: h.currentValue ?? null,
@@ -836,8 +838,12 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         const total = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.currentValue) || 0), 0);
         const invested = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.purchaseValue) || 0), 0);
         const gain = total - invested;
-        const liveRows = filteredHoldings.filter((h: any) => h.livePriced);
-        const liveHoldings = liveRows.length;
+        const liveRows = filteredHoldings.filter((h: any) => h.livePriced || h.valuation?.source === "nav");
+        const liveHoldings = liveRows.filter((h: any) =>
+          h.valuation
+            ? h.valuation.status === "current" && h.valuation.source === "nav"
+            : h.livePriced,
+        ).length;
         const statementFallbackHoldings = filteredHoldings.length - liveHoldings;
         const freshness = mfConsolidated?.navFreshness;
         const latestLiveRow = liveRows.reduce((latest: any, h: any) =>
@@ -919,6 +925,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                   </span>
               </div>
             )}
+            <ValuationCoverageNotice coverage={mfConsolidated?.valuationCoverage || mfConsolidated?.coverage} />
           </div>
         );
       })()}
@@ -1345,6 +1352,7 @@ function MFCard({ fund, holdings, sectionTitle, serialNumber }: { fund: any; hol
             {summary.totalValue != null
               ? <AmountWithTooltip value={summary.totalValue} className="text-sm font-semibold" testId={`text-mf-value-${fund.id}`} />
               : <p className="text-sm font-semibold" data-testid={`text-mf-value-${fund.id}`}>--</p>}
+            {holdings[0] && <ValuationStatus valuation={holdings[0].valuation} source={holdings[0].livePriced ? "nav" : "statement"} asOfDate={holdings[0].asOfDate} compact className="mt-1" />}
           </div>
           <div className="bg-muted/50 rounded-md p-2">
             <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Schemes</p>

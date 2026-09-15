@@ -23,6 +23,7 @@ import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { AlternativeCashFlowEntryPanel } from "@/components/AlternativeCashFlowEntryPanel";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
@@ -192,6 +193,14 @@ export default function Alternatives() {
   const globalBase = (altList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
   const totalValue = globalBase.reduce((s, p) => s + p.latestValue, 0);
   const combinedXirr = combineAlternativePerformance(globalBase);
+  const valuationCoverage = useMemo(() => {
+    const total = globalBase.length;
+    const current = globalBase.filter((p: any) => p.valuation?.status === "current").length;
+    const stale = globalBase.filter((p: any) => p.valuation?.status === "stale").length;
+    const undated = globalBase.filter((p: any) => !p.valuation?.status || p.valuation?.status === "undated").length;
+    const statement = globalBase.filter((p: any) => !p.valuation || p.valuation?.source === "statement" || p.valuationSource === "statement").length;
+    return { total, current, stale, undated, unavailable: 0, statement, manual: 0, complete: current === total };
+  }, [globalBase]);
 
   // Unique entities for filter pills
   const entityOptions = useMemo(() => {
@@ -474,6 +483,7 @@ export default function Alternatives() {
           </Card>
         </div>
       )}
+      {!isLoading && globalBase.length > 0 && <ValuationCoverageNotice coverage={valuationCoverage} />}
 
       {/* Filter bar */}
       {(altList?.length ?? 0) > 0 && (
@@ -605,7 +615,10 @@ export default function Alternatives() {
                 quantity: alt.quantity ?? null,
                 avgCost: alt.avgCost ?? null,
                 marketPrice: alt.marketPrice ?? null,
-                priceDate: alt.asOfDate || null,
+                 valuation: (alt as any).valuation ?? null,
+                 valuationSource: (alt as any).valuationSource || "statement",
+                 priceDate: (alt as any).valuation?.asOfDate || alt.asOfDate || null,
+                 priceStatus: (alt as any).valuation?.status,
                 purchaseValue: alt.purchaseValue ?? null,
                 currentValue: alt.latestValue ?? null,
                 gainValue: alt.gainValue ?? null,
@@ -719,7 +732,10 @@ export default function Alternatives() {
                       </td>
 
                       <td className="px-4 py-3 text-right text-xs text-muted-foreground whitespace-nowrap">
-                        {formatAssetDate(alt.asOfDate)}
+                        <span className="inline-flex flex-col items-end gap-0.5">
+                          {formatAssetDate((alt as any).valuation?.asOfDate || alt.asOfDate)}
+                          <ValuationStatus valuation={(alt as any).valuation} source={(alt as any).valuationSource || "statement"} asOfDate={alt.asOfDate} compact />
+                        </span>
                       </td>
 
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>

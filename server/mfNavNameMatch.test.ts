@@ -117,3 +117,28 @@ test("zero-unit MF rows do not make a fully cached portfolio look mixed", () => 
   assert.equal(result.pricedLive, 1);
   assert.equal(result.pricedLive >= result.eligibleHoldings, true);
 });
+
+test("an older NAV keeps a fresher dated statement value and emits statement metadata", () => {
+  const holding = {
+    quantity: 10,
+    currentValue: 500,
+    asOfDate: "2026-08-21",
+  };
+  const overlay: MfLiveNavOverlay = {
+    active: true,
+    cacheState: "fresh",
+    cacheUpdatedAt: null,
+    refreshPending: false,
+    lookup: () => ({ nav: 25, date: "20-Aug-2026" }),
+  };
+  const result = computeMfLiveDelta(overlay, [holding], {
+    mutateHoldings: true,
+    portfolioCurrency: "INR",
+    now: new Date("2026-08-24T12:00:00Z"),
+  });
+  assert.equal(result.pricedLive, 0);
+  assert.equal(result.delta, 0);
+  assert.equal(holding.currentValue, 500);
+  assert.equal(holding.valuation?.source, "statement");
+  assert.equal(holding.valuation?.asOfDate, "2026-08-21");
+});

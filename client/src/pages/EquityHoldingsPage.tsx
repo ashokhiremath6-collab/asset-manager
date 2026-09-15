@@ -19,6 +19,7 @@ import { EquityLineTradeDialog } from "@/components/EquityLineTradeDialog";
 import { Briefcase, Building2, Wallet, Clock, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid, Copy, Trash2 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
 import type { EquityLineHolding } from "@shared/schema";
 import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 import { calculateBlendedMfXirr } from "@shared/mf-xirr";
@@ -67,11 +68,16 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const Icon = config.icon;
 
-  const { data: allLineHoldings = [], isLoading } = useQuery<EquityLineHolding[]>({
+  const { data: holdingsPayload, isLoading } = useQuery<EquityLineHolding[] | { holdings?: EquityLineHolding[]; valuationCoverage?: unknown; coverage?: unknown }>({
     queryKey: [config.queryKey],
     queryFn: () => fetch(config.apiBase).then((r) => r.json()),
     refetchInterval: 60_000,
+    staleTime: 60_000,
   });
+  const allLineHoldings: EquityLineHolding[] = Array.isArray(holdingsPayload)
+    ? holdingsPayload
+    : holdingsPayload?.holdings || [];
+  const valuationCoverage = Array.isArray(holdingsPayload) ? undefined : holdingsPayload?.valuationCoverage || holdingsPayload?.coverage;
   const globalEntityFilter = useEntityFilter();
   const holdings = allLineHoldings.filter((h) => globalEntityFilter.matchesName((h as any).entityName));
   const isBankCash = config.bucket === "CASH";
@@ -201,6 +207,8 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           </Dialog>
         </AssetEntryMenu>
       </div>
+
+      <ValuationCoverageNotice coverage={valuationCoverage as any} />
 
       {isIifl && <ManualCashFlowEntryPanel
         title="IIFL distributions and cash flows"
@@ -348,9 +356,11 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                 quantity: h.quantity ?? null,
                 avgCost: h.avgCost ?? null,
                 marketPrice: h.marketPrice ?? null,
-                priceDate: (h as any).asOfDate || null,
+                 valuation: (h as any).valuation ?? null,
+                 valuationSource: (h as any).valuationSource || ((h as any).isManualEntry ? "manual" : "statement"),
+                 priceDate: (h as any).valuation?.asOfDate || (h as any).asOfDate || null,
                 priceNote: (h as any).priceMessage || null,
-                priceStatus: (h as any).priceStatus,
+                 priceStatus: (h as any).valuation?.status || (h as any).priceStatus,
                 purchaseDate: h.purchaseDate ?? null,
                 purchaseValue: h.purchaseValue ?? null,
                 currentValue: h.currentValue ?? null,
@@ -405,6 +415,13 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                         <div className="text-right">
                           <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current</div>
                           <div className="text-lg font-bold font-mono tabular-nums tracking-tight mt-0.5" data-testid={`text-holding-value-${h.id}`}>{fmtINR(h.currentValue)}</div>
+                          <ValuationStatus
+                            valuation={(h as any).valuation}
+                            source={(h as any).valuationSource || ((h as any).isManualEntry ? "manual" : "statement")}
+                            asOfDate={(h as any).valuation?.asOfDate || (h as any).asOfDate}
+                            stale={(h as any).valuation?.status === "stale" || (h as any).priceStatus === "stale"}
+                            compact
+                          />
                           {g != null && (
                             <div className={`text-xs font-mono tabular-nums flex items-center gap-1 justify-end mt-0.5 ${g >= 0 ? "text-emerald-600" : "text-red-600"}`} data-testid={`text-holding-gain-${h.id}`}>
                               {g >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}

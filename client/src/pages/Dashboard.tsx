@@ -7,6 +7,7 @@ import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { PriceFreshnessNotice, ValuationSourceLabel } from "@/components/PriceFreshness";
+import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -95,8 +96,10 @@ export default function Dashboard() {
   const { data, isLoading } = useQuery({
     queryKey: ["dashboard", idsKey],
     queryFn: () => api.getDashboard(entityIds, includeUnassigned),
-    staleTime: 24 * 60 * 60 * 1000,
-    refetchInterval: (query) => query.state.data?.priceFreshness?.refreshPending ? 3000 : 24 * 60 * 60 * 1000,
+    // Current totals are backed by market-close/NAV/FX workers. Keep this
+    // surface short-lived; historical evidence is queried separately below.
+    staleTime: 60_000,
+    refetchInterval: (query) => query.state.data?.priceFreshness?.refreshPending ? 3000 : false,
   });
 
   const { data: classData, isLoading: classLoading } = useQuery({
@@ -208,6 +211,7 @@ export default function Dashboard() {
     valuationSource: p.valuationSource,
     priceDate: p.priceDate,
     valuationStale: p.valuationStale,
+    valuation: p.valuation,
   }));
   const valuationIncomplete = data.valuationComplete === false;
   const bridgeAssetClasses: BridgeClass[] = bridgeQuery.data
@@ -268,6 +272,7 @@ export default function Dashboard() {
       </div>
 
       <PriceFreshnessNotice freshness={data.priceFreshness} />
+      <ValuationCoverageNotice coverage={data.valuationCoverage || data.coverage} />
       {valuationIncomplete && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-800 dark:text-amber-300" data-testid="dashboard-valuation-incomplete">
           <p className="font-semibold">Complete INR valuation unavailable</p>
@@ -544,7 +549,14 @@ export default function Dashboard() {
                     <div>
                       <p className="text-sm font-medium">{p.name}</p>
                       {p.date && <p className="text-xs text-muted-foreground">statement as of {p.date}</p>}
-                      <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} />
+                      <ValuationStatus
+                        valuation={p.valuation}
+                        source={p.valuationSource}
+                        asOfDate={p.priceDate}
+                        stale={p.valuationStale}
+                        compact
+                      />
+                      {!p.valuation && <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} />}
                     </div>
                   </div>
                   <div className="text-right" data-private>
@@ -651,6 +663,14 @@ export default function Dashboard() {
                   </div>
                   <div className="text-right" data-private>
                     <AmountWithTooltip value={h.currentValue} className="text-sm font-mono font-medium" />
+                      <ValuationStatus
+                        valuation={h.valuation}
+                        source={h.valuationSource}
+                        asOfDate={h.priceDate || h.asOfDate}
+                        stale={h.valuationStale}
+                        className="justify-end"
+                        compact
+                      />
                     {h.gainPct !== null && (
                       <p className={`text-xs font-mono flex items-center gap-0.5 justify-end ${h.gainPct >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
                         {h.gainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}

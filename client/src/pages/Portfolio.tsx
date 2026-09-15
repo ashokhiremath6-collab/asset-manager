@@ -23,6 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users, TrendingUp, Plus } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { ValuationCoverageNotice } from "@/components/ValuationStatus";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatCurrencyExact, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
@@ -228,6 +229,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     queryKey: ["holdings", activeSnapshotId],
     queryFn: () => api.getSnapshotHoldings(activeSnapshotId!),
     enabled: !!activeSnapshotId,
+    staleTime: activeSnapshotId && activeSnapshotId === selectableSnapshots[0]?.id ? 60_000 : Infinity,
   });
 
   const { data: consolidatedHoldings, isLoading: loadingConsolidatedHoldings } = useQuery({
@@ -797,6 +799,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           <DirectStockHistoryIssues currencies={directHistory?.currencies || []} />
         </Card>
       )}
+      <ValuationCoverageNotice
+        coverage={(activeSnapshot as any)?.valuationCoverage
+          || (activeSnapshot as any)?.coverage
+          || (holdings as any)?.valuationCoverage
+          || (holdings as any)?.coverage
+          || (consolidatedHoldings as any)?.valuationCoverage
+          || (consolidatedHoldings as any)?.coverage}
+      />
 
       {/* Snapshot Selector */}
       {(snapshots || []).length > 0 && (!isDirectEquity || isSubPortfolio || localScopeActive || globalEntityFilter.isActive) && (
@@ -823,7 +833,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   </Badge>
                   {(() => {
                     const liveRows = displayedHoldings;
-                    const live = liveRows.filter((h: any) => h.livePriced).length;
+                    const live = liveRows.filter((h: any) =>
+                      h.valuation
+                        ? h.valuation.status === "current" && h.valuation.source !== "statement" && h.valuation.source !== "manual"
+                        : h.livePriced,
+                    ).length;
                     return live > 0 ? (
                       <Badge variant="secondary" className="text-xs" data-testid="badge-live-prices">
                         Live prices · {live}/{liveRows.length}
@@ -953,7 +967,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       quantity: h.companyName?.toLowerCase() === "cash" ? null : h.quantity ?? null,
                       avgCost: h.avgCost ?? null,
                       marketPrice: h.marketPrice ?? null,
-                      priceDate: h.livePriced ? "Live" : (activeSnapshot?.asOfDate || null),
+                       valuation: h.valuation ?? null,
+                       valuationSource: h.livePriced ? "market-close" : "statement",
+                       priceDate: h.valuation?.asOfDate ?? (activeSnapshot?.asOfDate || null),
+                       priceStatus: h.valuation?.status,
                       purchaseDate: h.purchaseDate ?? null,
                       purchaseValue: h.purchaseValue ?? null,
                       currentValue: h.currentValue ?? null,

@@ -1,5 +1,6 @@
 import { currentIstIsoDate } from "@shared/ist-date";
 import { normalizeInvestmentCurrency } from "@shared/investment-currency";
+import type { ValuationMark } from "@shared/valuation-mark";
 
 export type DatedFxResult = {
   status: "available" | "unavailable";
@@ -9,6 +10,7 @@ export type DatedFxResult = {
   date: string | null;
   source: string;
   message?: string;
+  valuation?: ValuationMark;
 };
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<{

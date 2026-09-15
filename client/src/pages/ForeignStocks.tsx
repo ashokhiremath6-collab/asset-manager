@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { ValuationCoverageNotice } from "@/components/ValuationStatus";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
@@ -127,6 +128,10 @@ export default function ForeignStocks() {
     },
     staleTime: 60000,
   });
+  // Accept both the existing array response and the provenance-enriched
+  // `{ holdings, valuationCoverage }` response during backend rollout.
+  const lrsRows: any[] = Array.isArray(lrsHoldings) ? lrsHoldings : (lrsHoldings as any)?.holdings || [];
+  const lrsValuationCoverage = (lrsHoldings as any)?.valuationCoverage || (lrsHoldings as any)?.coverage;
   const { data: lrsAdvisors = [], isLoading: advisorsLoading, isError: advisorsError } = useQuery({ queryKey: ["lrs-advisors"], queryFn: lrsApi.advisors });
   const advisorMutation = useMutation({
     mutationFn: (payload: { action: "add" | "rename" | "delete"; id?: string; name?: string }) =>
@@ -204,7 +209,7 @@ export default function ForeignStocks() {
     .filter(lineage => lineage.status === "unavailable").length, [aggregateXirr]);
 
   const scopedHoldings = useMemo(() => {
-    return (lrsHoldings || [])
+    return lrsRows
       .map((h: any) => ({
         ...h,
         investmentType: toLrsDisplayInvestmentType(h.investmentType, h.name || h.companyName),
@@ -213,7 +218,7 @@ export default function ForeignStocks() {
         // Master sidebar filter still applies, then the page-local scope on top.
         (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
         (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
-  }, [lrsHoldings, globalEntityFilter, localFilter]);
+  }, [lrsRows, globalEntityFilter, localFilter]);
   const filteredHoldings = useMemo(() => scopedHoldings.filter((h: any) =>
     (advisorFilter === "all" || (advisorFilter === "unassigned" ? !h.advisorId : h.advisorId === advisorFilter)) &&
     (typeFilter === "all" || h.investmentType === typeFilter)), [scopedHoldings, advisorFilter, typeFilter]);
@@ -225,7 +230,7 @@ export default function ForeignStocks() {
     }>;
   }>({
     // Refresh after the authoritative list changes as well as after filter changes.
-    queryKey: ["lrs-category-xirr", aggregateQueryString, lrsHoldings],
+     queryKey: ["lrs-category-xirr", aggregateQueryString, lrsRows],
     queryFn: async () => {
       const response = await fetch(`/api/lrs/category-xirr${aggregateQueryString ? `?${aggregateQueryString}` : ""}`, {
         credentials: "include",
@@ -281,7 +286,9 @@ export default function ForeignStocks() {
       avgCostInr: h.avgCostInr ?? (validRate && nativeAvgCost != null ? Number(nativeAvgCost) * rateToInr : null),
       marketPrice: nativeMarketPrice,
       marketPriceInr: validRate && nativeMarketPrice != null ? Number(nativeMarketPrice) * rateToInr : null,
-      priceDate: h.isManualEntry ? (h.valuationDate ?? h.asOfDate ?? null) : (h.livePriced ? "Live" : (h.asOfDate ?? null)),
+      valuation: h.valuation ?? null,
+      valuationSource: h.isManualEntry ? "manual" : h.livePriced ? "market-close" : "statement",
+      priceDate: h.valuation?.asOfDate ?? h.valuationDate ?? h.asOfDate ?? null,
       purchaseDate: h.purchaseDate ?? null,
       purchaseValue: nativePurchaseValue,
       purchaseValueInr,
@@ -720,7 +727,8 @@ export default function ForeignStocks() {
       </Dialog>
       <LrsEntryDialog open={entryDialog.open} entry={entryDialog.entry} entities={entities || []} onOpenManageAdvisors={() => setAdvisorDialog(true)} onSaved={async (id) => {
         const response = await fetch("/api/portfolios/lrs-holdings", { credentials: "include" });
-        const current = response.ok ? await response.json() : lrsHoldings || [];
+        const currentPayload = response.ok ? await response.json() : lrsHoldings;
+        const current = Array.isArray(currentPayload) ? currentPayload : currentPayload?.holdings || lrsRows;
         const holding = current.find((item: any) => item.id === id) || (entryDialog.entry?.id === id ? entryDialog.entry : null);
         if (holding) {
           setHistoryHolding(holding);
@@ -738,9 +746,9 @@ export default function ForeignStocks() {
         refreshing={aggregateXirrFetching || lrsHeadlineFetching}
         error={aggregateXirrError as Error | null}
         onRefresh={() => { void refetchAggregateXirr(); void refetchLrsHeadline(); }}
-        editableHoldingIds={new Set((lrsHoldings || []).map((holding: any) => holding.id))}
+          editableHoldingIds={new Set(lrsRows.map((holding: any) => holding.id))}
         onEditHistory={(holdingId) => {
-          const holding = (lrsHoldings || []).find((item: any) => item.id === holdingId);
+          const holding = lrsRows.find((item: any) => item.id === holdingId);
           if (!holding) return;
           setDiagnosticsOpen(false);
           setHistoryHolding(holding);
@@ -1098,6 +1106,7 @@ export default function ForeignStocks() {
           ))}
         </div>
       )}
+      <ValuationCoverageNotice coverage={lrsValuationCoverage} />
       {diagnosticReviewLineages.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="lrs-diagnostics-review-notice" role="alert">
           <div>

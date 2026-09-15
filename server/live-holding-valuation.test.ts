@@ -170,3 +170,37 @@ test("null row values remain incomplete while reporting known subtotal", () => {
   assert.equal(result.knownValueInr, 850);
   assert.equal(result.totalValueInr, null);
 });
+
+test("quoteSymbol adds expected quote date and FX freshness without double conversion", () => {
+  const result = valueLiveHolding(
+    { currency: "USD", quantity: 10, currentValue: 90 },
+    { currency: "USD" },
+    { price: 10, currency: "USD", observedAt: "2026-09-15T10:00:00Z" },
+    {
+      ...fx("USD", 85),
+      date: "2026-09-14",
+    },
+    { quoteSymbol: "AAPL", now: new Date("2026-09-15T22:00:00Z") },
+  );
+  assert.equal(result.currentValue, 100);
+  assert.equal(result.currentValueInr, 8500);
+  assert.equal(result.valuation.asOfDate, "2026-09-15");
+  assert.equal(result.valuation.expectedDate, "2026-09-15");
+  assert.equal(result.valuation.status, "stale");
+  assert.equal(result.valuation.fx?.status, "stale");
+});
+
+test("undated or older quotes never displace dated statement evidence", () => {
+  const result = valueLiveHolding(
+    { currency: "USD", quantity: 10, currentValue: 950, asOfDate: "2026-09-15" },
+    { currency: "USD" },
+    { price: 10, currency: "USD", observedAt: "2026-09-14T10:00:00Z" },
+    fx("USD", 85),
+    { quoteSymbol: "AAPL", now: new Date("2026-09-15T22:00:00Z") },
+  );
+  assert.equal(result.currentValue, 950);
+  assert.equal(result.nativeCurrentValue, null);
+  assert.equal(result.valuation.source, "statement");
+  assert.equal(result.valuation.asOfDate, "2026-09-15");
+  assert.match(String(result.livePricingUnavailableReason), /older than/);
+});

@@ -22,6 +22,7 @@ import {
 import { ManualCashFlowDialog, type ManualCashFlowTarget } from "@/components/ManualCashFlowDialog";
 import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
 import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
+import { ValuationStatus, type ValuationLike } from "@/components/ValuationStatus";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -56,9 +57,11 @@ export interface ChevronRow {
   /** Shown in small text under the market price (e.g. valuation date). */
   priceDate?: string | null;
   priceNote?: string | null;
-  priceStatus?: "current" | "stale" | "statement";
-  /** Optional source marker for a valuation, such as a live NAV or statement fallback. */
-  valuationSource?: "live" | "statement";
+  priceStatus?: "current" | "stale" | "undated" | "unavailable" | "statement";
+  /** Authoritative current valuation provenance. */
+  valuation?: ValuationLike | null;
+  /** Legacy source marker retained while older endpoints roll out valuation. */
+  valuationSource?: "live" | "cached" | "nav" | "market-close" | "statement" | "manual";
   purchaseValue?: number | null;
   purchaseValueInr?: number | null;
   currentValue?: number | null;
@@ -189,7 +192,12 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
   const fields: Array<[string, React.ReactNode]> = [
     [purchaseDateLabel, formatAssetDate(row.purchaseDate)],
     ["Purchase Value", row.purchaseValue != null ? fmtMoneyFull(row.purchaseValue, cur) : "—"],
-    ["Current Value", row.currentValue != null ? `${fmtMoneyFull(row.currentValue, cur)}${row.priceDate ? ` (as on ${formatAssetDate(row.priceDate)})` : ""}` : "—"],
+    ["Current Value", row.currentValue != null ? (
+      <span className="inline-flex flex-col items-end gap-0.5">
+        <span>{fmtMoneyFull(row.currentValue, cur)}{row.priceDate ? ` (as on ${formatAssetDate(row.priceDate)})` : ""}</span>
+        <ValuationStatus valuation={row.valuation} source={row.valuationSource} asOfDate={row.priceDate} stale={row.priceStatus === "stale"} />
+      </span>
+    ) : "—"],
     ["Quantity / Units", row.quantity != null ? row.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"],
     ["Average Cost", row.avgCost != null ? fmtMoneyFull(row.avgCost, cur) : "—"],
     ["Current Market Price", row.marketPrice != null ? fmtMoneyFull(row.marketPrice, cur) : "—"],
@@ -813,7 +821,10 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                 <td className="px-4 py-3 font-medium">{showSerialNumbers && <span className="mr-2 font-mono text-xs text-muted-foreground" data-testid="asset-serial-number" aria-label={`Serial number ${serialIndex + 1}`}>{serialIndex + 1}.</span>}{h.name}</td>
                 <td className="px-4 py-3 text-right font-mono text-sm font-semibold tabular-nums whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-${h.id}`}>
                   {h.currentValue != null ? (
-                    <AmountWithTooltip value={h.currentValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.currentValue, h.currency)} />
+                    <span className="inline-flex flex-col items-end gap-0.5">
+                      <AmountWithTooltip value={h.currentValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.currentValue, h.currency)} />
+                      <ValuationStatus valuation={h.valuation} source={h.valuationSource} asOfDate={h.priceDate} stale={h.priceStatus === "stale"} />
+                    </span>
                   ) : "—"}
                 </td>
               </tr>
@@ -1064,10 +1075,14 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       {h.priceDate && h.currentValue != null && (
                         <div className="text-[10px] font-sans text-foreground leading-tight">as on {formatAssetDate(h.priceDate)}</div>
                       )}
-                      {h.valuationSource && h.currentValue != null && (
-                        <div className={`text-[10px] font-sans leading-tight ${h.valuationSource === "live" ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>
-                          {h.valuationSource === "live" ? "Live AMFI NAV" : "Statement value"}
-                        </div>
+                      {h.currentValue != null && (h.valuation || h.valuationSource || h.priceStatus) && (
+                        <ValuationStatus
+                          valuation={h.valuation}
+                          source={h.valuationSource}
+                          asOfDate={h.priceDate}
+                          stale={h.priceStatus === "stale"}
+                          className="justify-end font-sans"
+                        />
                       )}
                     </td>
                     {showInrColumns && <td className="px-1.5 py-1.5 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-inr-${h.id}`}>{h.currentValueInr != null ? fmtMoney(h.currentValueInr, "INR") : "—"}</td>}

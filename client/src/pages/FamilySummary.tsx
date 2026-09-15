@@ -12,6 +12,7 @@ import { cn, formatCurrency } from "@/lib/utils";
 import { ActionsMenu, DeleteActionMenu } from "@/components/ActionsMenu";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { PriceFreshnessNotice, ValuationSourceLabel, type PriceFreshness, type ValuationSource } from "@/components/PriceFreshness";
+import { ValuationCoverageNotice, ValuationStatus, type ValuationLike } from "@/components/ValuationStatus";
 
 // ── Formatting ────────────────────────────────────────────────────────────────
 
@@ -39,6 +40,7 @@ interface PortfolioRow {
   valuationSource?: ValuationSource;
   priceDate?: string | null;
   valuationStale?: boolean;
+  valuation?: ValuationLike | null;
 }
 
 interface GroupSummary {
@@ -54,6 +56,7 @@ interface UnassignedRow {
   valuationSource?: ValuationSource;
   priceDate?: string | null;
   valuationStale?: boolean;
+  valuation?: ValuationLike | null;
 }
 
 interface FamilySummaryData {
@@ -65,6 +68,11 @@ interface FamilySummaryData {
   valuationComplete?: boolean;
   knownValueInr?: number;
   valuationWarnings?: string[];
+  valuationCoverage?: {
+    current: number; stale: number; undated: number; unavailable: number;
+    statement: number; manual: number; total: number; complete: boolean;
+  };
+  coverage?: FamilySummaryData["valuationCoverage"];
 }
 
 interface FamilyGroupMember { id: string; groupId: string; entityName: string }
@@ -252,12 +260,19 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
                     {!hasSubs ? (
                       <div>
                         <div>{rows[0].snapshotDate ?? "—"}</div>
-                        <ValuationSourceLabel
+                           <ValuationStatus
+                             valuation={rows[0].valuation}
+                             source={rows[0].valuationSource}
+                             asOfDate={rows[0].priceDate}
+                             stale={rows[0].valuationStale}
+                             compact
+                           />
+                           {!rows[0].valuation && <ValuationSourceLabel
                           source={rows[0].valuationSource}
                           priceDate={rows[0].priceDate}
                           stale={rows[0].valuationStale}
                           className="mt-0.5"
-                        />
+                           />}
                       </div>
                     ) : ""}
                   </td>
@@ -276,7 +291,8 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
                     <td className="text-right px-4 py-2"><XirrCell xirr={p.irr} /></td>
                     <td className="text-right px-4 py-2 text-muted-foreground">
                       <div>{p.snapshotDate ?? "—"}</div>
-                      <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} className="mt-0.5" />
+                       <ValuationStatus valuation={p.valuation} source={p.valuationSource} asOfDate={p.priceDate} stale={p.valuationStale} compact />
+                       {!p.valuation && <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} className="mt-0.5" />}
                     </td>
                   </tr>
                 ))}
@@ -665,6 +681,7 @@ export default function FamilySummary() {
 
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
         <PriceFreshnessNotice freshness={data?.priceFreshness} />
+        <ValuationCoverageNotice coverage={data?.valuationCoverage || data?.coverage} />
         {valuationIncomplete && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-700 dark:text-amber-300" data-testid="family-valuation-incomplete">
             <p className="font-semibold">Complete INR valuation unavailable</p>
@@ -714,7 +731,8 @@ export default function FamilySummary() {
                       <td className="py-1.5 text-right font-mono"><AmountWithTooltip value={p.currentValue} /></td>
                       <td className="py-1.5 pl-3 text-right text-muted-foreground">
                         <div>{p.snapshotDate ?? "—"}</div>
-                        <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} className="mt-0.5" />
+                         <ValuationStatus valuation={p.valuation} source={p.valuationSource} asOfDate={p.priceDate} stale={p.valuationStale} compact />
+                         {!p.valuation && <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} className="mt-0.5" />}
                       </td>
                     </tr>
                   ))}

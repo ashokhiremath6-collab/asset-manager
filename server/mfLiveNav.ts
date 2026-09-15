@@ -9,6 +9,8 @@
  */
 import { fetchAmfiCurrentNavs } from "./mf-data";
 import { storage } from "./storage";
+import { assetDateToIso } from "@shared/asset-date";
+import { buildValuationMark, type ValuationMark } from "@shared/valuation-mark";
 
 export interface LiveNavHit {
   nav: number;
@@ -59,6 +61,66 @@ export function isAmfiNavDateStale(date: string | null, now = new Date()): boole
   const todayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   if (dateMs > todayMs) return true;
   return todayMs - dateMs > 3 * 24 * 60 * 60 * 1000;
+}
+
+function amfiDateToIso(date: string | null | undefined): string | null {
+  const time = date ? parseAmfiDate(date) : 0;
+  return time ? new Date(time).toISOString().slice(0, 10) : null;
+}
+
+function expectedAmfiDate(now: Date): string {
+  const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+function statementDate(holding: any): string | null {
+  const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
+    ? holding.rawRowJson as Record<string, unknown>
+    : {};
+  const priorStatementDate = holding.valuation
+    && (holding.valuation.source === "statement" || holding.valuation.source === "manual")
+    ? holding.valuation.asOfDate
+    : null;
+  return [
+    holding.asOfDate,
+    holding.valuationDate,
+    raw.asOfDate,
+    raw.valuationDate,
+    raw["Valuation Date"],
+    raw["valuation date"],
+    priorStatementDate,
+  ]
+    .map((value) => assetDateToIso(typeof value === "string" ? value : null))
+    .filter((value): value is string => !!value)
+    .sort()
+    .at(-1) ?? null;
+}
+
+function statementSource(holding: any): "statement" | "manual" {
+  const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
+    ? holding.rawRowJson as Record<string, unknown>
+    : {};
+  return holding.valuationSource === "manual"
+    || holding.source === "manual"
+    || holding.sourceKind === "manual"
+    || raw.sourceKind === "manual"
+    ? "manual"
+    : "statement";
+}
+
+function statementMark(holding: any, now: Date, expectedDate: string): ValuationMark {
+  const value = typeof holding.currentValue === "number" && Number.isFinite(holding.currentValue)
+    ? holding.currentValue
+    : null;
+  return buildValuationMark({
+    value,
+    currency: String(holding.currency || "INR").trim().toUpperCase() || "INR",
+    asOfDate: statementDate(holding),
+    source: statementSource(holding),
+    expectedDate,
+    reason: null,
+  }, now);
 }
 
 // ---------------------------------------------------------------------------
@@ -280,10 +342,17 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
     lookup(h) {
       const units = typeof h.quantity === "number" && h.quantity > 0 ? h.quantity : null;
       if (!units) return null;
+      const usableHit = (hit: LiveNavHit | null): LiveNavHit | null => {
+        if (!hit || !Number.isFinite(hit.nav) || hit.nav <= 0) return null;
+        const navDate = amfiDateToIso(hit.date);
+        if (!navDate || Date.parse(`${navDate}T00:00:00.000Z`) > Date.now()) return null;
+        const evidenceDate = statementDate(h);
+        return evidenceDate && navDate < evidenceDate ? null : hit;
+      };
       const isin: string | undefined = h.isin || (h.rawRowJson as any)?.isin || h.ticker || undefined;
       if (isin && /^INF/i.test(isin)) {
         const hit = isinIndex.get(isin.toUpperCase());
-        if (hit) return hit;
+        if (hit) return usableHit(hit);
       }
       if (!h.companyName) return null;
       const key = h.companyName.toLowerCase().trim();
@@ -301,7 +370,7 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
           // rules as name matching — a wrong mapping (e.g. "Equity Advantage"
           // code pointing at "Equity Savings", or Direct mapped to Regular)
           // must NOT reprice: a stale value beats a wrong fund's NAV.
-          if (named && named.code === curatedCode) return { nav: entry.nav, date: entry.date };
+           if (named && named.code === curatedCode) return usableHit({ nav: entry.nav, date: entry.date });
           const hTokens = normalizeMfName(applyMfAliases(h.companyName));
           const distinctive = hTokens.filter((t) => !PLAN_PAYOUT_TOKENS.includes(t));
           const sTokens = normalizeMfName(entry.schemeName || "");
@@ -313,12 +382,12 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
               planPayoutAgrees(hTokens, sEntry) &&
               tokensContained(distinctive, sTokens) &&
               schemeExtras.length === 0) {
-            return { nav: entry.nav, date: entry.date };
+             return usableHit({ nav: entry.nav, date: entry.date });
           }
         }
       }
       // Unambiguous scheme-name match against the AMFI feed.
-      return named ? { nav: named.nav, date: named.date } : null;
+       return named ? usableHit({ nav: named.nav, date: named.date }) : null;
     },
   };
 }
@@ -340,12 +409,17 @@ export interface LiveDeltaResult {
 export function computeMfLiveDelta(
   overlay: MfLiveNavOverlay,
   holdings: any[],
-  opts: { mutateHoldings?: boolean; portfolioCurrency?: string | null } = {},
+  opts: { mutateHoldings?: boolean; portfolioCurrency?: string | null; now?: Date } = {},
 ): LiveDeltaResult {
   let delta = 0;
   const eligibleHoldings = holdings.filter((h) => typeof h.quantity === "number" && h.quantity > 0).length;
   let pricedLive = 0;
   let latestNavDate: string | null = null;
+  const now = opts.now ?? new Date();
+  const expectedDate = expectedAmfiDate(now);
+  // Even an inactive feed gets an explicit statement/manual mark.  Consumers
+  // can then distinguish "no live NAV" from a zero or silently undated value.
+  for (const h of holdings) h.valuation = statementMark(h, now, expectedDate);
   if (!overlay.active) return { delta, eligibleHoldings, pricedLive, latestNavDate };
   // AMFI publishes Indian mutual-fund NAVs in INR. Never apply that price to
   // a foreign-currency portfolio and then run it through FX conversion.
@@ -355,10 +429,30 @@ export function computeMfLiveDelta(
   for (const h of holdings) {
     const hit = overlay.lookup(h);
     if (!hit) continue;
+    const navDate = amfiDateToIso(hit.date);
+    const navTime = navDate ? Date.parse(`${navDate}T00:00:00.000Z`) : NaN;
+    const statementAsOf = statementDate(h);
+    const validNav = Number.isFinite(hit.nav) && hit.nav > 0
+      && !!navDate && Number.isFinite(navTime) && navTime <= now.getTime();
+    // A NAV from before a dated statement is not an improvement.  In
+    // particular, never replace a corrected/fresher statement row with an
+    // older feed date.
+    if (!validNav || (statementAsOf != null && navDate < statementAsOf)) continue;
     const liveValue = h.quantity * hit.nav;
-    delta += liveValue - (h.currentValue || 0);
+    const storedValue = typeof h.currentValue === "number" && Number.isFinite(h.currentValue)
+      ? h.currentValue
+      : 0;
+    delta += liveValue - storedValue;
     pricedLive++;
     if (!latestNavDate || parseAmfiDate(hit.date) > parseAmfiDate(latestNavDate)) latestNavDate = hit.date;
+    h.valuation = buildValuationMark({
+      value: liveValue,
+      currency: "INR",
+      asOfDate: navDate,
+      source: "nav",
+      expectedDate,
+      reason: null,
+    }, now);
     if (opts.mutateHoldings) {
       h.currentValue = Math.round(liveValue * 100) / 100;
       h.marketPrice = hit.nav;

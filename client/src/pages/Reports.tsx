@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { FileText, Download, Printer, Calendar } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
+import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
 
 const REPORT_TYPES = [
   { value: "monthly", label: "Monthly Summary" },
@@ -85,6 +86,8 @@ export default function Reports() {
   const { data: dashboardData, isLoading: dashLoading } = useQuery({
     queryKey: ["dashboard"],
     queryFn: () => api.getDashboard(),
+    staleTime: 60_000,
+    refetchInterval: false,
   });
 
   const { data: classData } = useQuery({
@@ -164,6 +167,8 @@ export default function Reports() {
 
   const recentDecisions = (decisions as any[]).slice(0, 10);
   const reportTypeName = REPORT_TYPES.find((r) => r.value === reportType)?.label || "Report";
+  const valuationCoverage = dashboardData?.valuationCoverage || dashboardData?.coverage;
+  const valuationWarnings = dashboardData?.valuationWarnings || dashboardData?.warnings || [];
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -200,6 +205,7 @@ export default function Reports() {
           </p>
         </div>
       </div>
+      <ValuationCoverageNotice coverage={valuationCoverage} />
 
       <div className="grid gap-4 md:grid-cols-3">
         <Card data-testid="card-reports-generated">
@@ -342,6 +348,26 @@ export default function Reports() {
                 Generated on {new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}
               </Badge>
             </div>
+             <section data-testid="section-report-valuation-provenance" className="rounded-lg border p-4">
+               <h2 className="text-base font-bold">Valuation provenance</h2>
+               <p className="mt-1 text-xs text-muted-foreground">
+                 Report period: {dateRange.from} to {dateRange.to}. These historical dates are retained separately from each current valuation date.
+               </p>
+               <ValuationCoverageNotice coverage={valuationCoverage} className="mt-3" />
+               {valuationWarnings.length > 0 && (
+                 <ul className="mt-3 space-y-1 text-xs text-amber-800 dark:text-amber-300">
+                   {valuationWarnings.map((warning: string, index: number) => <li key={`${warning}-${index}`}>• {warning}</li>)}
+                 </ul>
+               )}
+               <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
+                 {portfolioBreakdown.map((p: any, index: number) => (
+                   <div key={`${p.name || "portfolio"}-${index}`} className="flex items-center justify-between gap-3 text-xs">
+                     <span className="truncate font-medium">{p.name}</span>
+                     <ValuationStatus valuation={p.valuation} source={p.valuationSource} asOfDate={p.priceDate || p.asOfDate} stale={p.valuationStale} compact />
+                   </div>
+                 ))}
+               </div>
+             </section>
 
             {selectedSections.includes("overview") && (
               <div data-testid="section-executive-summary">
@@ -392,6 +418,7 @@ export default function Reports() {
                         <TableHead>Type</TableHead>
                         <TableHead className="text-right">Value</TableHead>
                         <TableHead className="text-right">Allocation</TableHead>
+                         <TableHead className="text-right">Valuation</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -409,6 +436,9 @@ export default function Reports() {
                           <TableCell className="text-right font-mono">
                             {((( p.valueInr || p.value) / (totalValue || 1)) * 100).toFixed(2)}%
                           </TableCell>
+                           <TableCell className="text-right">
+                             <ValuationStatus valuation={p.valuation} source={p.valuationSource} asOfDate={p.priceDate || p.asOfDate} stale={p.valuationStale} compact />
+                           </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -428,6 +458,7 @@ export default function Reports() {
                       <TableHead>Portfolio</TableHead>
                       <TableHead className="text-right">Value</TableHead>
                       <TableHead className="text-right">Gain %</TableHead>
+                          <TableHead className="text-right">Valuation</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -445,6 +476,9 @@ export default function Reports() {
                           {h.gainPct !== null && h.gainPct !== undefined
                             ? `${h.gainPct >= 0 ? "+" : ""}${h.gainPct.toFixed(2)}%`
                             : "—"}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <ValuationStatus valuation={h.valuation} source={h.valuationSource} asOfDate={h.priceDate || h.asOfDate} stale={h.valuationStale} compact />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -465,7 +499,7 @@ export default function Reports() {
                       <TableRow>
                         <TableHead>Sector</TableHead>
                         <TableHead className="text-right">Value</TableHead>
-                        <TableHead className="text-right">Allocation</TableHead>
+                         <TableHead className="text-right">Allocation</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>

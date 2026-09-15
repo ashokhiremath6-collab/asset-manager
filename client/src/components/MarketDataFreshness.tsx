@@ -5,7 +5,27 @@ type FeedStatus = {
   status: "current" | "stale" | "unavailable";
   expected: number; current: number; stale: number; missing: number;
   lastAttemptAt: string | null; nextRetryAt: string | null; description: string;
+  /** Newer workers expose a monotonic revision instead of relying on timestamps. */
+  revision?: string | number | null;
+  marketRevision?: string | number | null;
+  quoteRevision?: string | number | null;
+  valuationRevision?: string | number | null;
+  navRevision?: string | number | null;
+  fxRevision?: string | number | null;
+  navUpdatedAt?: string | null;
+  fxUpdatedAt?: string | null;
+  navStatus?: "current" | "stale" | "unavailable" | null;
+  fxStatus?: "current" | "stale" | "unavailable" | null;
 };
+
+/** Only current valuation surfaces should be invalidated by a quote/NAV/FX revision. */
+export function isCurrentValuationQueryKey(queryKey: readonly unknown[]) {
+  const key = queryKey.map(String).join("/").toLowerCase();
+  if (/histor(y|ical)|report|bridge|activity|period-performance|performance|gains-summary|statement|transaction/.test(key)) {
+    return false;
+  }
+  return /dashboard|family|portfolio|holding|stock-position|promoter|iifl|equity|lrs|mf-consolidated|short-term-funds|debt|nav|fx|foreign-summary/.test(key);
+}
 
 export function MarketDataFreshness() {
   const client = useQueryClient();
@@ -19,14 +39,29 @@ export function MarketDataFreshness() {
     },
     staleTime: 30_000, refetchInterval: 60_000, retry: 1,
   });
+  const revision = data
+    ? [
+      data.revision ?? "",
+      data.marketRevision ?? "",
+      data.quoteRevision ?? "",
+      data.valuationRevision ?? "",
+      data.navRevision ?? "",
+      data.fxRevision ?? "",
+      data.navUpdatedAt ?? "",
+      data.fxUpdatedAt ?? "",
+      // Older workers have no monotonic revision; keep the attempt timestamp
+      // as a compatibility fallback without replacing newer feed revisions.
+      data.lastAttemptAt || "",
+    ].join("|")
+    : null;
   useEffect(() => {
-    if (!data?.lastAttemptAt) return;
-    if (lastVersion.current && lastVersion.current !== data.lastAttemptAt) {
+    if (!revision) return;
+    if (lastVersion.current && lastVersion.current !== revision) {
       void client.invalidateQueries({ predicate: query =>
-        /dashboard|family|portfolio|holding|promoter|iifl|performance|equity|lrs|mf-consolidated/i.test(String(query.queryKey[0])) });
+        isCurrentValuationQueryKey(query.queryKey) });
     }
-    lastVersion.current = data.lastAttemptAt;
-  }, [data?.lastAttemptAt, client]);
+    lastVersion.current = revision;
+  }, [revision, client]);
   const current = data?.status === "current" && !isError;
   return <details data-testid="market-data-freshness"
     className={`rounded-md border px-3 py-2 text-xs ${current ? "border-border text-muted-foreground" : "border-amber-300 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"}`}>

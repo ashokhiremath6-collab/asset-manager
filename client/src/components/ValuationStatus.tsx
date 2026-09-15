@@ -1,0 +1,231 @@
+import { AlertTriangle, CheckCircle2, CircleHelp, Database } from "lucide-react";
+import { cn } from "@/lib/utils";
+import type { ValuationMark } from "@shared/valuation-mark";
+
+/**
+ * The valuation mark is deliberately rendered independently from a value.
+ * A statement or manually entered value can be perfectly usable while still
+ * not being a live market valuation, and an unavailable mark must not become
+ * a misleading zero.
+ */
+export type ValuationLike = Partial<ValuationMark> & {
+  source?: ValuationMark["source"] | string | null;
+  status?: ValuationMark["status"] | string | null;
+};
+
+type LegacyValuationFields = {
+  valuation?: ValuationLike | null;
+  valuationSource?: string | null;
+  priceDate?: string | null;
+  asOfDate?: string | null;
+  valuationDate?: string | null;
+  priceStatus?: string | null;
+  stale?: boolean | null;
+  livePriced?: boolean | null;
+  reason?: string | null;
+};
+
+export interface ValuationCoverage {
+  current?: number;
+  stale?: number;
+  undated?: number;
+  unavailable?: number;
+  statement?: number;
+  manual?: number;
+  total?: number;
+  complete?: boolean;
+}
+
+const SOURCES = new Set(["market-close", "nav", "statement", "manual"]);
+const STATUSES = new Set(["current", "stale", "undated", "unavailable"]);
+
+function formatDate(value: string | null | undefined) {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return value;
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(parsed));
+}
+
+function sourceLabel(source: string | null | undefined) {
+  switch (source) {
+    case "market-close": return "Market close";
+    case "nav": return "NAV";
+    case "statement": return "Statement";
+    case "manual": return "Manual";
+    default: return source || "Valuation";
+  }
+}
+
+function statusLabel(status: string) {
+  switch (status) {
+    case "current": return "Current";
+    case "stale": return "Stale";
+    case "undated": return "Undated";
+    case "unavailable": return "Unavailable";
+    default: return status;
+  }
+}
+
+/**
+ * Converts the pre-provenance response fields still returned by older
+ * endpoints to the shared mark shape. This keeps a partially rolled-out
+ * backend readable without ever calling statement/manual values live.
+ */
+export function normalizeValuation(
+  fields?: LegacyValuationFields | null,
+): ValuationLike | null {
+  if (fields?.valuation) {
+    const mark = fields.valuation;
+    return {
+      ...mark,
+      source: SOURCES.has(String(mark.source)) ? mark.source : "statement",
+      status: STATUSES.has(String(mark.status))
+        ? mark.status
+        : mark.asOfDate
+          ? "undated"
+          : "unavailable",
+    };
+  }
+
+  const oldSource = String(fields?.valuationSource || "").toLowerCase();
+  const source = oldSource === "live" || oldSource === "cached" || oldSource === "market-close"
+    ? "market-close"
+    : oldSource === "nav" ? "nav"
+      : oldSource === "manual" ? "manual"
+        : oldSource === "statement" ? "statement"
+          : fields?.livePriced ? "market-close" : null;
+  const asOfDate = fields?.asOfDate || fields?.valuationDate || fields?.priceDate || null;
+  if (!source && !asOfDate && !fields?.priceStatus) return null;
+  const oldStatus = String(fields?.priceStatus || "").toLowerCase();
+  const status = (STATUSES.has(oldStatus)
+    ? oldStatus
+    : fields?.stale ? "stale"
+      : asOfDate ? "current"
+        : "undated") as ValuationLike["status"];
+  return {
+    value: null,
+    currency: "INR",
+    asOfDate,
+    source: source || "statement",
+    status,
+    expectedDate: null,
+    reason: fields?.reason || null,
+  };
+}
+
+function statusIcon(status: string) {
+  if (status === "current") return CheckCircle2;
+  if (status === "unavailable") return CircleHelp;
+  if (status === "undated") return Database;
+  return AlertTriangle;
+}
+
+export function ValuationStatus({
+  valuation,
+  source,
+  asOfDate,
+  stale,
+  className,
+  compact = false,
+}: {
+  valuation?: ValuationLike | null;
+  /** Legacy fields are accepted so this component can be adopted endpoint by endpoint. */
+  source?: string | null;
+  asOfDate?: string | null;
+  stale?: boolean | null;
+  className?: string;
+  compact?: boolean;
+}) {
+  const mark = valuation
+    ? normalizeValuation({ valuation })
+    : normalizeValuation({ valuationSource: source, asOfDate, priceDate: asOfDate, stale });
+  if (!mark) return null;
+
+  const status = String(mark.status || "unavailable");
+  const sourceName = sourceLabel(mark.source);
+  const date = formatDate(mark.asOfDate);
+  const StatusIcon = statusIcon(status);
+  const isSafeCurrent = status === "current" && mark.source !== "statement" && mark.source !== "manual";
+  const colour = isSafeCurrent
+    ? "text-emerald-700 dark:text-emerald-400"
+    : status === "unavailable" || status === "undated" || status === "stale"
+      ? "text-amber-700 dark:text-amber-400"
+      : "text-sky-700 dark:text-sky-400";
+  const details = [
+    statusLabel(status),
+    sourceName,
+    date ? `as of ${date}` : null,
+  ].filter(Boolean).join(" · ");
+
+  return (
+    <span
+      className={cn("inline-flex items-center gap-1 leading-tight", colour, compact ? "text-[10px]" : "text-[11px]", className)}
+      title={mark.reason || details}
+      aria-label={details}
+      data-testid="valuation-status"
+      data-valuation-status={status}
+      data-valuation-source={String(mark.source || "")}
+    >
+      <StatusIcon className={cn(compact ? "size-2.5" : "size-3", "shrink-0")} />
+      <span>{details}</span>
+    </span>
+  );
+}
+
+export function ValuationCoverageNotice({
+  coverage,
+  className,
+  compact = false,
+}: {
+  coverage?: ValuationCoverage | null;
+  className?: string;
+  compact?: boolean;
+}) {
+  if (!coverage) return null;
+  const current = Number(coverage.current || 0);
+  const stale = Number(coverage.stale || 0);
+  const undated = Number(coverage.undated || 0);
+  const unavailable = Number(coverage.unavailable || 0);
+  const statement = Number(coverage.statement || 0);
+  const manual = Number(coverage.manual || 0);
+  const total = Number(coverage.total || current + stale + undated + unavailable);
+  if (total === 0) return null;
+
+  const incomplete = coverage.complete === false || stale > 0 || undated > 0 || unavailable > 0;
+  const details = [
+    `${current}/${total} current`,
+    stale ? `${stale} stale` : null,
+    undated ? `${undated} undated` : null,
+    unavailable ? `${unavailable} unavailable` : null,
+  ].filter(Boolean).join(" · ");
+  const sources = [
+    statement ? `${statement} statement` : null,
+    manual ? `${manual} manual` : null,
+  ].filter(Boolean).join(" · ");
+
+  return (
+    <div
+      className={cn(
+        "flex items-start gap-2 rounded-md border px-3 py-2 text-xs",
+        incomplete
+          ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+          : "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200",
+        className,
+      )}
+      data-testid="valuation-coverage-notice"
+      data-valuation-complete={coverage.complete === false ? "false" : "true"}
+      role={incomplete ? "status" : undefined}
+    >
+      {incomplete ? <AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> : <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />}
+      <span>
+        <span className="font-medium">Valuation coverage: {details}.</span>
+        {sources && <span className="ml-1">Statement/manual values are not live ({sources}).</span>}
+        {!compact && incomplete && <span className="ml-1">Review each holding’s source and valuation date before treating totals as current.</span>}
+      </span>
+    </div>
+  );
+}

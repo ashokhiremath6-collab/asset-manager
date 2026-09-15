@@ -1,5 +1,6 @@
 import type { DailyQuote } from "./daily-quote";
 import type { DatedFxResult } from "./dated-fx";
+import { buildValuationMark } from "@shared/valuation-mark";
 
 function trustworthyDate(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -19,9 +20,18 @@ export function resolvePersistedFxQuote(
   const sourceCurrency = currency.trim().toUpperCase();
   const symbol = `${sourceCurrency}INR=X`;
   if (sourceCurrency === "INR") {
+    const valuation = buildValuationMark({
+      value: 1,
+      currency: "INR",
+      asOfDate: trustworthyDate(requestedDate),
+      source: "market-close",
+      expectedDate: trustworthyDate(requestedDate),
+      reason: null,
+    });
     return {
       status: "available", currency: "INR", rateToInr: 1,
-      requestedDate, date: requestedDate, source: "Indian rupee (identity rate)",
+      requestedDate, date: trustworthyDate(requestedDate), source: "Indian rupee (identity rate)",
+      valuation,
     };
   }
   const observedDate = trustworthyDate(quote?.observedAt);
@@ -35,17 +45,35 @@ export function resolvePersistedFxQuote(
     && Number.isFinite(requestedTime)
     && ageDays >= 0 && ageDays <= 7;
   if (valid) {
+    const valuation = buildValuationMark({
+      value: quote.price,
+      currency: sourceCurrency,
+      asOfDate: observedDate,
+      source: "market-close",
+      expectedDate: trustworthyDate(requestedDate),
+      reason: null,
+    });
     return {
       status: "available", currency: sourceCurrency, rateToInr: quote.price,
       requestedDate, date: observedDate,
       source: `Persisted EOD ${quote.source || "market"} ${symbol} close`,
+      valuation,
     };
   }
+  const message = observedDate == null
+    ? `Persisted ${symbol} quote has no trustworthy observation date`
+    : `No verified ${symbol} close is available within 7 days of ${requestedDate}`;
   return {
     status: "unavailable", currency: sourceCurrency, rateToInr: null,
     requestedDate, date: null, source: `Persisted EOD ${symbol} close`,
-    message: observedDate == null
-      ? `Persisted ${symbol} quote has no trustworthy observation date`
-      : `No verified ${symbol} close is available within 7 days of ${requestedDate}`,
+    message,
+    valuation: buildValuationMark({
+      value: null,
+      currency: sourceCurrency,
+      asOfDate: observedDate,
+      source: "market-close",
+      expectedDate: trustworthyDate(requestedDate),
+      reason: message,
+    }),
   };
 }

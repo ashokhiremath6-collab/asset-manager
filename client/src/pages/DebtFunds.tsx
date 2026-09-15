@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, purchaseDateToIso } from "@/lib/purchaseDate";
@@ -564,7 +565,10 @@ export default function DebtFunds() {
       quantity: f.units ?? null,
       avgCost: null,
       marketPrice: f.nav ?? null,
-      priceDate: f.performance?.asOfDate || (f.updatedAt ? formatAssetTimestamp(f.updatedAt) : null),
+      valuation: f.valuation ?? null,
+      valuationSource: f.valuation?.source || f.valuationSource || "statement",
+      priceDate: f.valuation?.asOfDate || f.performance?.asOfDate || (f.updatedAt ? formatAssetTimestamp(f.updatedAt) : null),
+      priceStatus: f.valuation?.status,
       purchaseDate: f.purchaseDate ?? null,
       purchaseValue: invested,
       currentValue: f.currentValue ?? null,
@@ -807,6 +811,7 @@ export default function DebtFunds() {
           </CardContent>
         </Card>
       </div>
+      <ValuationCoverageNotice coverage={(allDebtFunds as any)?.valuationCoverage || (allDebtFunds as any)?.coverage || (casHoldings as any)?.valuationCoverage || (casHoldings as any)?.coverage} />
 
       <Tabs defaultValue={funds.length === 0 && casHoldingsList.length > 0 ? "cas" : "holdings"} className="space-y-4">
         <TabsList data-testid="debt-funds-tabs">
@@ -866,7 +871,15 @@ export default function DebtFunds() {
                             <TableCell className="text-right font-mono text-sm">{h.quantity ? h.quantity.toLocaleString("en-IN", { maximumFractionDigits: 3 }) : "—"}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{h.avgCost ? <AmountWithTooltip value={h.avgCost} display={fmtAmt(h.avgCost)} /> : "—"}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{invested > 0 ? <AmountWithTooltip value={invested} display={fmtAmt(invested)} /> : "—"}</TableCell>
-                            <TableCell className="text-right font-mono text-sm font-semibold"><AmountWithTooltip value={current} display={fmtAmt(current)} /></TableCell>
+                            <TableCell className="text-right font-mono text-sm font-semibold">
+                              <AmountWithTooltip value={current} display={fmtAmt(current)} />
+                              <ValuationStatus
+                                valuation={h.valuation}
+                                source={h.valuationSource || (h.livePriced ? "nav" : "statement")}
+                                asOfDate={h.valuation?.asOfDate || h.asOfDate || casHoldings?.asOfDate}
+                                compact
+                              />
+                            </TableCell>
                             <TableCell className={`text-right font-mono text-sm ${gain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
                               <AmountWithTooltip value={gain} display={fmtAmt(gain)} />
                               <div className="text-xs">{gainPct >= 0 ? "+" : ""}{gainPct.toFixed(2)}%</div>

@@ -136,7 +136,16 @@ import {
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
+import { buildValuationMark } from "@shared/valuation-mark";
+import { aggregateValuationMarks, markStoredHolding, minimumValuationDate } from "./valuation-projection";
 import { getMarketClock, shouldRunQuoteRefresh, startEndOfDayScheduler } from "./eod-market-refresh";
+import {
+  advanceRefreshCursor,
+  datedFeedProgress,
+  orderRefreshSymbols,
+  refreshWorkerStatus,
+  type RefreshWorkerMetadata,
+} from "./market-data-refresh";
 import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, getCasSession, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { registerResearchReportRoutes } from "./research-reports-routes";
@@ -677,10 +686,30 @@ async function parseEquityBucketFile(
 type PersistedDailyQuotes = {
   expectedSymbols?: string[];
   resolverVersion?: number;
+  revision?: number;
   marketDate?: string | null;
   attemptedMarketDate?: string | null;
   completedMarketDate?: string | null;
   navCompletedMarketDate?: string | null;
+  attemptedAtBySymbol?: Record<string, string | null>;
+  screenerCursor?: number;
+  worker?: RefreshWorkerMetadata;
+  quoteProgress?: {
+    expected: number;
+    observed: number;
+    current: number;
+    missing: number;
+    stale: number;
+    latestDate: string | null;
+    expectedDate: string | null;
+  };
+  navProgress?: {
+    status: "unavailable" | "stale" | "current";
+    observed: number;
+    latestDate: string | null;
+    expectedDate: string | null;
+    completedAt: string | null;
+  };
   refreshedAt: string | null;
   quotes: Record<string, DailyQuote>;
 };
@@ -698,10 +727,65 @@ let lastCompletedNavDate: string | null = null;
 let liveQuoteResolverUpgradePending = false;
 let lastQuoteAttemptAt: string | null = null;
 let expectedQuoteSymbols: string[] = [];
+let liveQuoteCacheRevision = 0;
+let quoteAttemptedAtBySymbol: Record<string, string | null> = {};
+let screenerRefinementCursor = 0;
+let persistedWorker: RefreshWorkerMetadata = { status: "idle" };
+let activeRefreshRunId: string | null = null;
+let activeRefreshStartedAt: string | null = null;
+let lastNavProgress: PersistedDailyQuotes["navProgress"] = {
+  status: "unavailable",
+  observed: 0,
+  latestDate: null,
+  expectedDate: null,
+  completedAt: null,
+};
+
+function currentQuoteProgress(now = new Date()) {
+  return datedFeedProgress(
+    Object.fromEntries(Array.from(liveQuoteCache.entries())
+      .map(([symbol, quote]) => [symbol, quote])),
+    expectedQuoteSymbols,
+    (quote, symbol) => quoteDate(quote, symbol),
+    (symbol) => expectedQuoteDate(symbol, now),
+    (quote, symbol) => isQuoteCurrent(quote, symbol, now),
+  );
+}
+
+function currentNavProgress(
+  navs: Map<string, { date?: string }>,
+  now = new Date(),
+): NonNullable<PersistedDailyQuotes["navProgress"]> {
+  const dates = Array.from(navs.values())
+    .map((nav) => {
+      const time = nav?.date ? parseAmfiDate(nav.date) : 0;
+      return time ? new Date(time).toISOString().slice(0, 10) : null;
+    })
+    .filter((date): date is string => !!date);
+  const latestDate = dates.sort().at(-1) || null;
+  const expectedDate = expectedQuoteDate("NSE.NS", now);
+  const current = !!latestDate && latestDate >= expectedDate;
+  return {
+    status: !latestDate ? "unavailable" : current ? "current" : "stale",
+    observed: dates.length,
+    latestDate,
+    expectedDate,
+    completedAt: current ? lastNavProgress?.completedAt || null : null,
+  };
+}
 
 function applyPersistedLiveQuoteMetadata(parsed: PersistedDailyQuotes): void {
   lastQuoteAttemptAt = parsed.refreshedAt || null;
   expectedQuoteSymbols = parsed.expectedSymbols || Object.keys(parsed.quotes || {});
+  liveQuoteCacheRevision = Math.max(liveQuoteCacheRevision, Number(parsed.revision || 0));
+  quoteAttemptedAtBySymbol = {
+    ...quoteAttemptedAtBySymbol,
+    ...(parsed.attemptedAtBySymbol || {}),
+  };
+  screenerRefinementCursor = Number.isFinite(Number(parsed.screenerCursor))
+    ? Number(parsed.screenerCursor)
+    : screenerRefinementCursor;
+  persistedWorker = parsed.worker || { status: "idle" };
   const persistedVersion = Number(parsed.resolverVersion || 0);
   liveQuoteResolverUpgradePending = persistedVersion < LIVE_QUOTE_RESOLVER_VERSION;
   lastMarketRefreshDate = persistedVersion >= LIVE_QUOTE_RESOLVER_VERSION
@@ -709,6 +793,7 @@ function applyPersistedLiveQuoteMetadata(parsed: PersistedDailyQuotes): void {
     : null;
   lastCompletedQuoteDate = parsed.completedMarketDate || parsed.marketDate || null;
   lastCompletedNavDate = parsed.navCompletedMarketDate || null;
+  if (parsed.navProgress) lastNavProgress = parsed.navProgress;
 }
 
 function resolveDatabaseFirstQuoteSymbol(
@@ -729,6 +814,12 @@ async function loadPersistedLiveQuotes(): Promise<void> {
       if (!row) return;
       const parsed = JSON.parse(row.value) as PersistedDailyQuotes;
       applyPersistedLiveQuoteMetadata(parsed);
+      // Legacy snapshots did not always include refreshedAt. The DB row
+      // timestamp still represents the shared attempt and must participate in
+      // the retry cooldown.
+      if (!parsed.refreshedAt && row.updatedAt) {
+        lastQuoteAttemptAt = row.updatedAt.toISOString();
+      }
       const ts = parsed.refreshedAt ? Date.parse(parsed.refreshedAt) : row.updatedAt.getTime();
       for (const [symbol, quote] of Object.entries(parsed.quotes || {})) {
         if (quote?.price > 0) {
@@ -819,9 +910,30 @@ async function getClosingExchangeRate(from: string, to: string): Promise<number 
   return result.status === "available" ? result.rateToInr : null;
 }
 
-export async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, DailyQuote>> {
+type ClosingQuoteFetchOptions = {
+  onProgress?: (quotes: Record<string, DailyQuote>) => Promise<void> | void;
+  onScreenerAttempt?: (symbol: string) => Promise<void> | void;
+};
+
+export async function fetchClosingQuotes(
+  symbols: string[],
+  options: ClosingQuoteFetchOptions = {},
+): Promise<Record<string, DailyQuote>> {
   const prices: Record<string, DailyQuote> = {};
   const unique = Array.from(new Set(symbols));
+  // Provider requests remain concurrent, but durable cache writes are chained
+  // so two completed batches cannot overwrite each other's progress.
+  let progressChain = Promise.resolve();
+  const reportProgress = (quotes: Record<string, DailyQuote>): Promise<void> => {
+    if (!options.onProgress || !Object.keys(quotes).length) return progressChain;
+    progressChain = progressChain.then(() => options.onProgress!(quotes)).then(() => undefined);
+    return progressChain;
+  };
+  const reportScreenerAttempt = (symbol: string): Promise<void> => {
+    if (!options.onScreenerAttempt) return progressChain;
+    progressChain = progressChain.then(() => options.onScreenerAttempt!(symbol)).then(() => undefined);
+    return progressChain;
+  };
   const withProviderTimeout = async <T>(
     promise: Promise<T>,
     timeoutMs: number,
@@ -839,8 +951,9 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
       if (timer) clearTimeout(timer);
     }
   };
-  const recordYahooQuotes = (quotes: any): void => {
+  const recordYahooQuotes = (quotes: any): Record<string, DailyQuote> => {
     const list = Array.isArray(quotes) ? quotes : [quotes];
+    const accepted: Record<string, DailyQuote> = {};
     for (const q of list) {
       const price = q?.regularMarketPrice;
       const marketTime = q?.regularMarketTime instanceof Date
@@ -849,16 +962,21 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
       const isFresh = Number.isFinite(marketTime) && Date.now() - marketTime <= 7 * 24 * 60 * 60 * 1000;
       if (q?.symbol && price && price > 0 && isFresh) {
         const currency = typeof q.currency === "string" ? q.currency.toUpperCase() : null;
-        prices[q.symbol] = {
+        const candidate: DailyQuote = {
           price,
           currency,
           source: "yahoo",
           observedAt: Number.isFinite(marketTime) ? new Date(marketTime).toISOString() : undefined,
         };
+        if (shouldReplaceQuote(prices[q.symbol], candidate, q.symbol)) {
+          prices[q.symbol] = candidate;
+          accepted[q.symbol] = candidate;
+        }
       } else if (q?.symbol && price && price > 0 && !isFresh) {
         console.warn(`[eod-market-data] Ignoring stale quote for ${q.symbol}`);
       }
     }
+    return accepted;
   };
   const batchSize = 10;
   // Capture a complete, fresh fallback first. Screener refinements below may
@@ -875,7 +993,7 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
         12_000,
         "quote batch timeout",
       );
-      recordYahooQuotes(quotes);
+      await reportProgress(recordYahooQuotes(quotes));
     } catch (err: any) {
       console.error(`[eod-market-data] Yahoo quote batch failed (${batch.length} symbols): ${err?.message || err}`);
     }
@@ -892,7 +1010,7 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
         8_000,
         "individual quote timeout",
       );
-      recordYahooQuotes(quote);
+      await reportProgress(recordYahooQuotes(quote));
     } catch (err: any) {
       console.warn(`[eod-market-data] Yahoo individual quote failed for ${symbol}: ${err?.message || err}`);
     }
@@ -911,6 +1029,9 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
     try {
       const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
       for (let attempt = 0; attempt < maxAttempts && Date.now() < refinementDeadline; attempt++) {
+        // Persist the attempt before I/O. A killed worker therefore advances
+        // the fair queue on the next boot instead of retrying the same prefix.
+        await reportScreenerAttempt(symbol);
         const timeoutMs = Math.max(500, Math.min(4_000, refinementDeadline - Date.now()));
         const screener = await withProviderTimeout(
           getScreenerData(screenerTicker, {
@@ -927,7 +1048,10 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
             source: "screener",
             observedAt: screener.quoteObservedAt,
           };
-          if (shouldReplaceQuote(prices[symbol], candidate, symbol)) prices[symbol] = candidate;
+          if (shouldReplaceQuote(prices[symbol], candidate, symbol)) {
+            prices[symbol] = candidate;
+            await reportProgress({ [symbol]: candidate });
+          }
           break;
         }
         if (attempt + 1 < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 250));
@@ -936,13 +1060,21 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
       console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
     }
   };
+  const fairIndianSymbols = orderRefreshSymbols(
+    indianSymbols,
+    quoteAttemptedAtBySymbol,
+    screenerRefinementCursor,
+  );
   const missingIndianSymbols = indianSymbols.filter((symbol) => !prices[symbol]);
+  const fairOrderIndex = new Map(fairIndianSymbols.map((symbol, index) => [symbol, index]));
+  missingIndianSymbols.sort((left, right) =>
+    (fairOrderIndex.get(left) || 0) - (fairOrderIndex.get(right) || 0));
   for (let i = 0; i < missingIndianSymbols.length && Date.now() < refinementDeadline; i += 6) {
     await Promise.all(missingIndianSymbols.slice(i, i + 6).map(
       (symbol) => fetchScreenerQuote(symbol, 1),
     ));
   }
-  const refinementSymbols = indianSymbols.filter((symbol) => prices[symbol]?.source !== "screener");
+  const refinementSymbols = fairIndianSymbols.filter((symbol) => prices[symbol]?.source !== "screener");
   for (let i = 0; i < refinementSymbols.length && Date.now() < refinementDeadline; i += 6) {
     await Promise.all(refinementSymbols.slice(i, i + 6).map(async (symbol) => {
       try {
@@ -952,6 +1084,7 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
       }
     }));
   }
+  await progressChain;
   return prices;
 }
 
@@ -1013,7 +1146,40 @@ async function refreshClosingQuoteSnapshot(): Promise<{
 
   const collectedSymbols = Array.from(symbolSet);
   expectedQuoteSymbols = collectedSymbols;
-  const fetched = await fetchClosingQuotes(collectedSymbols);
+  // Resume unresolved symbols first after a restart. Existing current quotes
+  // still go through the normal providers, but a stale/missing tail must not
+  // wait behind the same fixed prefix on every 25-second run.
+  const collectionOrder = [
+    ...collectedSymbols.filter((symbol) => !isQuoteCurrent(liveQuoteCache.get(symbol), symbol)),
+    ...collectedSymbols.filter((symbol) => isQuoteCurrent(liveQuoteCache.get(symbol), symbol)),
+  ];
+  const marketDate = expectedQuoteDate("NSE.NS", new Date());
+  const persistQuoteProgress = async (batch: Record<string, DailyQuote>): Promise<void> => {
+    for (const [symbol, quote] of Object.entries(batch)) {
+      const previous = liveQuoteCache.get(symbol);
+      if (shouldReplaceQuote(previous, quote, symbol)) {
+        liveQuoteCache.set(symbol, { ...quote, ts: Date.now() });
+      }
+    }
+    // This is intentionally inside the caller's global advisory lock. A
+    // successful provider batch survives a killed/autoscaled instance.
+    await saveClosingQuoteSnapshot(marketDate, false, false, true);
+  };
+  const persistScreenerAttempt = async (symbol: string): Promise<void> => {
+    quoteAttemptedAtBySymbol[symbol] = new Date().toISOString();
+    screenerRefinementCursor = advanceRefreshCursor(
+      screenerRefinementCursor,
+      1,
+      expectedQuoteSymbols.filter((candidate) => /\.(?:NS|BO)$/i.test(candidate)).length,
+    );
+    // Persist the fair-queue advancement even when the provider returns no
+    // quote, so one unavailable issuer cannot monopolize future runs.
+    await saveClosingQuoteSnapshot(marketDate, false, false, true);
+  };
+  const fetched = await fetchClosingQuotes(collectionOrder, {
+    onProgress: persistQuoteProgress,
+    onScreenerAttempt: persistScreenerAttempt,
+  });
   expectedQuoteSymbols = collectedSymbols;
   const fetchedAt = Date.now();
   for (const [symbol, quote] of Object.entries(fetched)) {
@@ -1043,33 +1209,83 @@ async function refreshClosingQuoteSnapshot(): Promise<{
   };
 }
 
+let closingSnapshotSaveChain: Promise<void> = Promise.resolve();
+
 async function saveClosingQuoteSnapshot(
   marketDate: string,
   quoteCompleted: boolean,
   navCompleted: boolean,
   preservePendingResolverUpgrade = false,
+  completeWorker = false,
+): Promise<void> {
+  // Provider batches and the heartbeat can finish at the same time. Serialize
+  // durable writes so a heartbeat cannot clobber a just-persisted quote batch.
+  const write = closingSnapshotSaveChain.then(() => writeClosingQuoteSnapshot(
+    marketDate,
+    quoteCompleted,
+    navCompleted,
+    preservePendingResolverUpgrade,
+    completeWorker,
+  ));
+  closingSnapshotSaveChain = write.catch(() => {});
+  await write;
+}
+
+async function writeClosingQuoteSnapshot(
+  marketDate: string,
+  quoteCompleted: boolean,
+  navCompleted: boolean,
+  preservePendingResolverUpgrade = false,
+  completeWorker = false,
 ): Promise<void> {
   const quotes: Record<string, DailyQuote> = {};
   liveQuoteCache.forEach((quote, symbol) => {
     quotes[symbol] = retainDailyQuoteProvenance(quote);
   });
+  const now = new Date().toISOString();
+  const quoteProgress = currentQuoteProgress(new Date(now));
+  const previousNavProgress = lastNavProgress;
+  const keepResolverUpgradePending = liveQuoteResolverUpgradePending
+    && (preservePendingResolverUpgrade || !quoteCompleted);
+  const worker: RefreshWorkerMetadata = activeRefreshRunId
+    ? {
+        status: completeWorker ? "idle" : "in_progress",
+        runId: activeRefreshRunId,
+        startedAt: activeRefreshStartedAt || now,
+        heartbeatAt: now,
+        completedAt: completeWorker ? now : null,
+        abandonedAt: null,
+      }
+    : persistedWorker;
   const payload: PersistedDailyQuotes = {
     expectedSymbols: expectedQuoteSymbols,
-    resolverVersion: preservePendingResolverUpgrade && liveQuoteResolverUpgradePending
+    resolverVersion: keepResolverUpgradePending
       ? LIVE_QUOTE_RESOLVER_VERSION - 1
       : LIVE_QUOTE_RESOLVER_VERSION,
+    revision: liveQuoteCacheRevision + 1,
     attemptedMarketDate: marketDate,
     completedMarketDate: quoteCompleted ? marketDate : lastCompletedQuoteDate,
     navCompletedMarketDate: navCompleted ? marketDate : lastCompletedNavDate,
-    refreshedAt: new Date().toISOString(),
+    attemptedAtBySymbol: quoteAttemptedAtBySymbol,
+    screenerCursor: screenerRefinementCursor,
+    worker,
+    quoteProgress,
+    navProgress: previousNavProgress,
+    refreshedAt: now,
     quotes,
   };
   await storage.setSystemCache(LIVE_QUOTE_DB_CACHE_KEY, JSON.stringify(payload));
+  liveQuoteCacheRevision = payload.revision || liveQuoteCacheRevision + 1;
   lastQuoteAttemptAt = payload.refreshedAt;
-  if (!preservePendingResolverUpgrade) liveQuoteResolverUpgradePending = false;
+  if (!keepResolverUpgradePending) liveQuoteResolverUpgradePending = false;
   lastMarketRefreshDate = marketDate;
   if (quoteCompleted) lastCompletedQuoteDate = marketDate;
   if (navCompleted) lastCompletedNavDate = marketDate;
+  persistedWorker = worker;
+  if (completeWorker) {
+    activeRefreshRunId = null;
+    activeRefreshStartedAt = null;
+  }
 }
 // Quote is only safe to apply when its currency matches the portfolio's
 // display currency (unknown quote currency is rejected for non-INR portfolios;
@@ -3374,7 +3590,13 @@ export async function registerRoutes(
         ...candidate,
         holdings: candidate.holdings.map((holding: any) => correctedFsById.get(holding.id) || holding),
       }))) as any[];
-      const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
+      const fsData: Array<{
+        fp: any;
+        total: number;
+        holdings: any[];
+        symByHolding: Map<string, string>;
+        valuations: any[];
+      }> = [];
       for (const current of fsCurrent) {
         const fp = current.portfolio;
         const { latest } = current;
@@ -3388,7 +3610,13 @@ export async function registerRoutes(
           if (sym) symByHolding.set(h.id, sym);
         }
         const holdingTotal = holdings.reduce((sum: number, holding: any) => sum + (holding.currentValue || 0), 0);
-        fsData.push({ fp, total: current.partial || hadRemoval || hadCorrection ? holdingTotal : (latest.totalValue || holdingTotal), holdings, symByHolding });
+        fsData.push({
+          fp,
+          total: current.partial || hadRemoval || hadCorrection ? holdingTotal : (latest.totalValue || holdingTotal),
+          holdings,
+          symByHolding,
+          valuations: [],
+        });
       }
       const fsAllSymbols = Array.from(new Set(fsData.flatMap((d) => Array.from(d.symByHolding.values()))));
       const fsQuotes = fsAllSymbols.length > 0 ? await getLiveQuotes(fsAllSymbols) : {};
@@ -3412,17 +3640,24 @@ export async function registerRoutes(
       let portfolioCount = 0;
       const currencies = new Set<string>();
       const warnings: string[] = [];
-      for (const { fp, total, holdings, symByHolding } of fsData) {
+      for (const { fp, total, holdings, symByHolding, valuations } of fsData) {
         let val = 0;
         const valuedHoldings: any[] = [];
         for (const h of holdings as any[]) {
           const sym = symByHolding.get(h.id);
           const investmentCurrency = resolveInvestmentCurrency(h, fp);
           const valued = valueLiveHolding(
-            h, fp, sym ? fsQuotes[sym] : undefined,
+            {
+              ...h,
+              asOfDate: h.__snapshotAsOfDate || h.asOfDate || undefined,
+            },
+            fp,
+            sym ? fsQuotes[sym] : undefined,
             investmentCurrency ? fsFx.get(investmentCurrency) : undefined,
+            { quoteSymbol: sym },
           );
           valuedHoldings.push(valued);
+          valuations.push(valued.valuation);
           val += Number(valued.currentValue ?? h.currentValue ?? 0);
           if (valued.currentValueInr == null) {
             warnings.push(`${h.companyName}: ${valued.livePricingUnavailableReason || "INR valuation unavailable"}`);
@@ -3452,6 +3687,13 @@ export async function registerRoutes(
         knownValueInr,
         valuationComplete,
         totalStocks, portfolioCount,
+        portfolioValuations: fsData.map(({ fp, total, valuations }) => ({
+          portfolioId: fp.id,
+          portfolioName: fp.name,
+          value: total,
+          currency: String(fp.currency || "INR").toUpperCase(),
+          valuations,
+        })),
         currencies: Array.from(currencies), warnings: Array.from(new Set(warnings)),
       });
     } catch (err: any) {
@@ -3874,14 +4116,40 @@ export async function registerRoutes(
           // in the current LRS register.
           if (historyProjection?.quantity === 0) continue;
           const quote = !isEln && sym ? quotes[sym] : undefined;
+          const valuationHolding = {
+            ...displayHolding,
+            // The selected owner slice may come from a different statement
+            // than the newest raw snapshot. Preserve that slice's evidence
+            // date when deciding whether a close can overlay it.
+            asOfDate: metadata?.isManualEntry
+              ? metadata.valuationDate
+              : (h.__snapshotAsOfDate || latest.asOfDate || null),
+            valuationDate: metadata?.isManualEntry
+              ? metadata.valuationDate
+              : displayHolding.valuationDate,
+            ...(metadata?.isManualEntry ? { sourceKind: "manual" } : {}),
+          };
           const liveValuation = valueLiveHolding(
-            displayHolding, p, quote,
+            valuationHolding,
+            p,
+            quote,
             investmentCurrency ? lrsFx.get(investmentCurrency) : undefined,
+            { quoteSymbol: sym },
           );
           const livePrice = !liveValuation.livePricingUnavailableReason
             ? Number(liveValuation.marketPrice)
             : undefined;
           const currentValue = liveValuation.currentValue ?? displayHolding.currentValue ?? null;
+          const valuation = metadata?.isManualEntry
+            ? buildValuationMark({
+                value: currentValue == null ? null : Number(currentValue),
+                currency: investmentCurrency || String(h.currency || p.currency || "").toUpperCase(),
+                asOfDate: metadata.valuationDate || null,
+                source: "manual",
+                expectedDate: sym ? expectedQuoteDate(sym) : null,
+                reason: null,
+              })
+            : liveValuation.valuation;
           const raw = h.rawRowJson && typeof h.rawRowJson === "object"
             ? h.rawRowJson as Record<string, unknown>
             : {};
@@ -3921,11 +4189,10 @@ export async function registerRoutes(
               // A verified live quote is today's terminal valuation. Imported
               // snapshot dates may be display-formatted and are normalized
               // before entering the strict XIRR calculator.
-              valuationDate: quote && !liveValuation.livePricingUnavailableReason
-                ? currentIstIsoDate()
-                : normalizeDateToIso(
-                    metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
-                  ),
+              valuationDate: valuation.asOfDate
+                ?? normalizeDateToIso(
+                  metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
+                ),
               currency: investmentCurrency,
             },
           });
@@ -3947,15 +4214,17 @@ export async function registerRoutes(
                 livePrice,
                 purchaseValue: nativePurchaseValue,
                 purchaseDate: holdingLedgerRows.length === 0 ? purchaseDate : null,
-                terminalDate: currentIstIsoDate(),
+                terminalDate: (valuation.asOfDate
+                  ?? normalizeDateToIso(
+                    metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
+                  )) || undefined,
               })
             : null;
           const nativeQuotePrice = quote?.currency === investmentCurrency ? quote.price : undefined;
-          const ledgerTerminalDate = quote && !liveValuation.livePricingUnavailableReason
-            ? currentIstIsoDate()
-            : normalizeDateToIso(
-                metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
-              );
+          const ledgerTerminalDate = valuation.asOfDate
+            ?? normalizeDateToIso(
+              metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
+            );
           const ledgerTerminalPrice = nativeQuotePrice
             ?? (nativeCurrentValue != null && Number(displayHolding.quantity) > 0
               ? nativeCurrentValue / Number(displayHolding.quantity)
@@ -3989,10 +4258,6 @@ export async function registerRoutes(
                 ? new Date(liveQuoteCache.get(sym)!.ts).toISOString()
                 : null)
             : null;
-          const authoritativePriceDate = liveQuoteDate
-            ?? normalizeDateToIso(
-              metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
-            );
           rows.push({
             ...displayHolding,
             ...liveValuation,
@@ -4026,9 +4291,9 @@ export async function registerRoutes(
             nativeCurrentValue,
             currentValueInr,
             livePriced: !!quote && !liveValuation.livePricingUnavailableReason,
-            valuationSource: liveQuoteDate ? "cached" : "statement",
-            priceDate: authoritativePriceDate,
-            valuationStale: isValuationDateStale(authoritativePriceDate),
+            valuationSource: metadata?.isManualEntry ? "manual" : liveQuoteDate ? "cached" : "statement",
+            priceDate: valuation.asOfDate,
+            valuationStale: valuation.status === "stale",
             gainValue: displayMetrics?.gainValue ??
               ((currentValue != null && displayHolding.purchaseValue != null)
                 ? currentValue - displayHolding.purchaseValue
@@ -4047,7 +4312,7 @@ export async function registerRoutes(
             statementReportedXirr: statedIrr,
             xirrEvidence: lrsXirr,
             statedXirr: statedIrr,
-            asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
+            asOfDate: valuation.asOfDate || h.__snapshotAsOfDate || latest.asOfDate || null,
             rawRowJson: h.rawRowJson || null,
             investmentType,
             advisorId: metadata?.advisorId || null,
@@ -4056,7 +4321,9 @@ export async function registerRoutes(
             couponRate: metadata?.couponRate ?? null,
             maturityDate: metadata?.maturityDate ?? null,
             notes: metadata?.notes ?? null,
-            valuationDate: metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
+            valuationDate: valuation.asOfDate
+              ?? metadata?.valuationDate ?? (h.__snapshotAsOfDate || latest.asOfDate || null),
+            valuation,
             stockCategory: categoryAssignment
               ? { id: categoryAssignment.categoryId, name: categoryAssignment.categoryName }
               : null,
@@ -4131,6 +4398,9 @@ export async function registerRoutes(
           valuationSource: portfolio.valuationSource,
           priceDate: portfolio.priceDate,
           valuationStale: portfolio.valuationStale,
+          valuations: portfolio.rows
+            .map((row: any) => row.valuation)
+            .filter(Boolean),
         })),
       });
     } catch (err: any) {
@@ -4735,21 +5005,38 @@ export async function registerRoutes(
       let pricedLive = 0;
       let eligibleHoldings = 0;
       let liveNavDate: string | null = null;
+      const amfiDateToIso = (date: string | null | undefined): string | null => {
+        const parsed = date ? parseAmfiDate(date) : 0;
+        return parsed ? new Date(parsed).toISOString().slice(0, 10) : null;
+      };
+      const expectedNavDate = expectedQuoteDate("NSE.NS");
 
       for (const p of mfPortfolios) {
-        const snaps = await storage.getSnapshotsByPortfolio(p.id);
-        const latest = sortSnapshotsByStatementDate(snaps)[0];
-        if (!latest) continue;
+        // Select the newest statement slice for each owner. A raw latest
+        // snapshot can contain only one owner's rows and would otherwise
+        // silently drop the other owners from the consolidated view.
+        const current = await loadCurrentPortfolioHoldingsAcrossOwners(p);
+        if (!current) continue;
+        const latest = current.latest;
         if (!latestDate || latest.asOfDate > latestDate) latestDate = latest.asOfDate;
-        const sourceHoldings = await storage.getHoldingsBySnapshot(latest.id);
-        const holdings = await overlayHoldingRead(req, tenantId, "equity_holding", sourceHoldings);
+        const holdings = await overlayHoldingRead(
+          req,
+          tenantId,
+          "equity_holding",
+          current.holdings,
+        );
         const portfolioTransactions = mfTransactions.filter(transaction => transaction.portfolioId === p.id);
         const identityCounts = new Map<string, number>();
         for (const row of holdings) {
           const key = holdingCashFlowIdentityKey({ ...row, id: row.id });
           identityCounts.set(key, (identityCounts.get(key) || 0) + 1);
         }
-        totalValue += latest.totalValue || 0;
+        const statementTotal = current.partial
+          ? holdings.reduce((sum, row) => sum + Number(
+              (row.correction?.sourceValues?.currentValue ?? row.currentValue) || 0,
+            ), 0)
+          : (latest.totalValue || holdings.reduce((sum, row) => sum + Number(row.currentValue || 0), 0));
+        totalValue += statementTotal;
         for (const h of holdings) {
           // Keep the response total on the same effective baseline as the
           // rows before applying the independent live-NAV delta below.
@@ -4776,6 +5063,19 @@ export async function registerRoutes(
 
           const currentValue = liveNav ? h.quantity * liveNav.nav : (h.currentValue ?? null);
           const marketPrice = liveNav ? liveNav.nav : (h.marketPrice ?? null);
+          const statementDate = h.__snapshotAsOfDate || latest.asOfDate || null;
+          const valuation = buildValuationMark({
+            value: currentValue == null ? null : Number(currentValue),
+            currency: String(h.currency || p.currency || "INR").toUpperCase(),
+            asOfDate: liveNav ? amfiDateToIso(liveNav.date) : snapshotDateToIso(statementDate),
+            source: liveNav ? "nav" : (
+              h.valuationSource === "manual" || h.source === "manual" || h.sourceKind === "manual"
+                ? "manual"
+                : "statement"
+            ),
+            expectedDate: expectedNavDate,
+            reason: liveNav ? null : "No matching dated AMFI NAV available",
+          });
           if (liveNav) {
             pricedLive++;
             if (!liveNavDate || parseAmfiDate(liveNav.date) > parseAmfiDate(liveNavDate)) liveNavDate = liveNav.date;
@@ -4788,16 +5088,21 @@ export async function registerRoutes(
             holding: { ...h, id: h.id, currency: h.currency || p.currency },
             portfolioId: p.id, transactions: portfolioTransactions,
             allowIdentityMatch: identityCounts.get(holdingCashFlowIdentityKey({ ...h, id: h.id })) === 1,
-            currentValue, valuationDate: liveNav ? liveNav.date : latest.asOfDate,
-            statementDate: latest.asOfDate, sourceName: latest.sourceName,
+            currentValue, valuationDate: liveNav ? liveNav.date : statementDate,
+            statementDate, sourceName: latest.sourceName,
           });
           allHoldings.push({
             ...h,
             irr: performance.calculatedXirr,
             reportedXirr: irr,
-            performance,
+            performance: { ...performance, valuation },
             currentValue,
             marketPrice,
+            nativeMarketPrice: marketPrice,
+            nativeCurrentValue: currentValue,
+            currentValueInr: String(h.currency || p.currency || "INR").toUpperCase() === "INR"
+              ? currentValue
+              : null,
             entityName,
             portfolioName: p.name,
             portfolioId: p.id,
@@ -4806,7 +5111,9 @@ export async function registerRoutes(
               && h.purchaseValue != null && Number.isFinite(h.purchaseValue) && h.purchaseValue > 0
               ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
               : null,
-            asOfDate: liveNav ? liveNav.date : (latest.asOfDate || null),
+            asOfDate: valuation.asOfDate || (latest.asOfDate || null),
+            priceDate: valuation.asOfDate,
+            valuation,
             livePriced: !!liveNav,
             liveNavDateMs: liveNav ? parseAmfiDate(liveNav.date) : null,
             liveNavStale: liveNav ? isAmfiNavDateStale(liveNav.date) : null,
@@ -7564,6 +7871,12 @@ export async function registerRoutes(
     const portfolio = await storage.getPortfolio(snap.portfolioId);
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    // HISTORY_ONLY snapshots are document evidence. Never relabel them with
+    // today's quote/NAV; live overlays are reserved for the current view.
+    const allowLiveSnapshotValuation = snap.evidenceKind !== "HISTORY_ONLY";
+    const snapshotNavOverlay = portfolio.type === "MUTUAL_FUND" && allowLiveSnapshotValuation
+      ? await buildMfLiveNavOverlay()
+      : null;
     const sourceHoldings = await storage.getHoldingsBySnapshot(snapId);
     const { holdings, ledgerTransactions, categoryAssignments } = await withTenantDbContext(
       (req.user as any).id,
@@ -7614,7 +7927,7 @@ export async function registerRoutes(
     // unresolved rows retain their stored statement values.
     let liveQuotes: Record<string, DailyQuote> = {};
     const holdingSymbol = new Map<string, string>();
-    if (portfolio && ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)) {
+    if (portfolio && allowLiveSnapshotValuation && ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)) {
       for (const h of holdings as any[]) {
         if (h.workingHistoryIssue) continue;
         if (!isLiveQuoteEligibleHolding(h, portfolio.type)) continue;
@@ -7635,6 +7948,11 @@ export async function registerRoutes(
     const allEntities = portfolio?.tenantId ? await storage.getEntities(undefined, portfolio.tenantId) : [];
     const entityMap: Record<string, string> = {};
     for (const e of allEntities) entityMap[e.id] = e.name;
+    const amfiDateToIso = (date: string | null | undefined): string | null => {
+      const parsed = date ? parseAmfiDate(date) : 0;
+      return parsed ? new Date(parsed).toISOString().slice(0, 10) : null;
+    };
+    const expectedNavDate = expectedQuoteDate("NSE.NS");
     const companyMap: Record<string, any> = {};
     for (const c of allCompanies) {
       companyMap[c.name.toLowerCase()] = c;
@@ -7677,10 +7995,14 @@ export async function registerRoutes(
       const sym = holdingSymbol.get(h.id);
       const quote = sym ? liveQuotes[sym] : undefined;
       const investmentCurrency = resolveInvestmentCurrency(h, portfolio);
+      const liveNav = snapshotNavOverlay && (portfolio.currency || "INR").toUpperCase() === "INR"
+        ? snapshotNavOverlay.lookup(h)
+        : null;
+      const snapshotHoldingDate = h.__snapshotAsOfDate || snap.asOfDate || null;
       const liveValuation = valueLiveHolding(
-        h,
+        { ...h, asOfDate: snapshotHoldingDate },
         portfolio,
-        quote,
+        liveNav ? undefined : quote,
         investmentCurrency === "INR"
           ? {
               status: "available", currency: "INR", rateToInr: 1,
@@ -7688,6 +8010,7 @@ export async function registerRoutes(
               source: "Indian rupee (identity rate)",
             }
           : investmentCurrency ? liveFxByCurrency.get(investmentCurrency) : undefined,
+        { quoteSymbol: liveNav ? undefined : sym },
       );
       const livePrice = !liveValuation.livePricingUnavailableReason
         ? Number(liveValuation.marketPrice)
@@ -7716,13 +8039,27 @@ export async function registerRoutes(
       const purchaseDate = (supportsLedgerMetrics
         ? deriveHoldingLedgerPurchaseDate(ledgerOptions)
         : null) || h.purchaseDate;
+      const currentValue = liveNav
+        ? h.quantity * liveNav.nav
+        : liveValuation.currentValue ?? h.currentValue ?? null;
+      const valuation = liveNav
+        ? buildValuationMark({
+            value: currentValue == null ? null : Number(currentValue),
+            currency: String(h.currency || portfolio.currency || "INR").toUpperCase(),
+            asOfDate: amfiDateToIso(liveNav.date),
+            source: "nav",
+            expectedDate: expectedNavDate,
+            reason: null,
+          })
+        : liveValuation.valuation;
+      const valuationDate = valuation.asOfDate || snapshotHoldingDate;
       const displayMetrics = livePrice && (h.quantity || 0) > 0
         ? computeLiveHoldingMetrics({
             quantity: h.quantity,
             livePrice,
             purchaseValue: h.purchaseValue,
             purchaseDate: holdingLedgerRows.length === 0 ? purchaseDate : null,
-            terminalDate: currentIstIsoDate(),
+            terminalDate: valuationDate,
           })
         : null;
       const nativeQuotePrice = quote?.currency === investmentCurrency ? quote.price : undefined;
@@ -7732,10 +8069,9 @@ export async function registerRoutes(
             livePrice: nativeQuotePrice,
             purchaseValue: null,
             cashFlows: ledgerCashFlows,
-            terminalDate: currentIstIsoDate(),
+            terminalDate: valuationDate,
           })
         : null;
-      const currentValue = liveValuation.currentValue ?? h.currentValue ?? null;
       const categoryAllocations = findStockAssignments(
         { ...h, ticker: h.ticker || sym || null },
         categoryAssignments,
@@ -7758,12 +8094,20 @@ export async function registerRoutes(
         ...liveValuation,
         purchaseDate,
         irr: stockPerformance ? stockPerformance.calculatedXirr : ledgerMetrics?.irr ?? displayMetrics?.irr ?? irr,
-        ...(stockPerformance ? { performance: stockPerformance } : {}),
-        marketPrice: liveValuation.marketPrice ?? h.marketPrice,
+        ...(stockPerformance ? { performance: { ...stockPerformance, valuation } } : {}),
+        marketPrice: liveNav ? liveNav.nav : liveValuation.marketPrice ?? h.marketPrice,
         currentValue,
+        nativeMarketPrice: liveNav ? liveNav.nav : liveValuation.nativeMarketPrice,
+        nativeCurrentValue: liveNav ? currentValue : liveValuation.nativeCurrentValue,
+        currentValueInr: liveNav
+          ? currentValue
+          : liveValuation.currentValueInr,
+        asOfDate: valuationDate,
+        priceDate: valuation.asOfDate,
+        valuation,
         gainValue: displayMetrics ? displayMetrics.gainValue : h.gainValue,
         gainPct: displayMetrics ? displayMetrics.gainPct : h.gainPct,
-        livePriced: !!quote && !liveValuation.livePricingUnavailableReason,
+        livePriced: !!quote && !liveValuation.livePricingUnavailableReason || !!liveNav,
         sector: match?.sector || null,
         entityName: h.entityId ? (entityMap[h.entityId] || null) : null,
         stockCategory: categoryAssignment
@@ -7808,20 +8152,74 @@ export async function registerRoutes(
 
       if (portfolio.type === "MUTUAL_FUND") {
         const [overlay, transactions, siblings] = await Promise.all([
-          buildMfLiveNavOverlay(),
+          snapshot.evidenceKind === "HISTORY_ONLY"
+            ? Promise.resolve(null)
+            : buildMfLiveNavOverlay(),
           withTenantDbContext(getUserId(req), tenantId, tx => storage.getTradeTransactions(tenantId, tx)),
           storage.getHoldingsBySnapshot(snapshot.id).then(rows => overlayHoldingRead(req, tenantId, "equity_holding", rows)),
         ]);
-        const live = (portfolio.currency || "INR").toUpperCase() === "INR" ? overlay.lookup(holding) : null;
-        return res.json(calculateMfHoldingPerformance({
+        const live = overlay && (portfolio.currency || "INR").toUpperCase() === "INR"
+          ? overlay.lookup(holding)
+          : null;
+        const amfiDateToIso = (date: string | null | undefined): string | null => {
+          const parsed = date ? parseAmfiDate(date) : 0;
+          return parsed ? new Date(parsed).toISOString().slice(0, 10) : null;
+        };
+      const expectedNavDate = expectedQuoteDate("NSE.NS");
+        const currentValue = live ? holding.quantity * live.nav : holding.currentValue;
+        const valuation = buildValuationMark({
+          value: currentValue == null ? null : Number(currentValue),
+          currency: String(holding.currency || portfolio.currency || "INR").toUpperCase(),
+          asOfDate: live ? amfiDateToIso(live.date) : snapshotDateToIso(snapshot.asOfDate),
+          source: live ? "nav" : "statement",
+          expectedDate: expectedNavDate,
+          reason: live ? null : "No matching dated AMFI NAV available",
+        });
+        const performance = calculateMfHoldingPerformance({
           holding: { ...holding, id: holding.id, currency: holding.currency || portfolio.currency },
           portfolioId: portfolio.id, transactions,
           allowIdentityMatch: siblings.filter(candidate =>
             holdingCashFlowIdentityKey({ ...candidate, id: candidate.id }) === holdingCashFlowIdentityKey({ ...holding, id: holding.id })).length === 1,
-          currentValue: live ? holding.quantity * live.nav : holding.currentValue,
+          currentValue,
           valuationDate: live ? live.date : snapshot.asOfDate, statementDate: snapshot.asOfDate,
           sourceName: snapshot.sourceName,
-        }));
+        });
+        return res.json({ ...performance, valuation });
+      }
+
+      const lrsMetadata = portfolio.type === "FOREIGN_STOCKS"
+        ? (await withTenantDbContext(getUserId(req), tenantId, tx =>
+            tx.select().from(lrsEntryMetadata).where(and(
+              eq(lrsEntryMetadata.tenantId, tenantId),
+              eq(lrsEntryMetadata.holdingId, holding.id),
+            )).limit(1)))[0] || null
+        : null;
+      let lrsLiveValuation: Awaited<ReturnType<typeof valueLiveHolding>> | null = null;
+      if (portfolio.type === "FOREIGN_STOCKS") {
+        const resolver = await loadSecurityQuoteResolver();
+        const liveAllowed = snapshot.evidenceKind !== "HISTORY_ONLY";
+        const symbol = lrsMetadata?.isManualEntry
+          ? undefined
+          : liveAllowed
+            ? resolveDatabaseFirstQuoteSymbol(holding, resolver, portfolio.market)
+            : undefined;
+        const quote = symbol ? (await getLiveQuotes([symbol]))[symbol] : undefined;
+        const investmentCurrency = resolveInvestmentCurrency(holding, portfolio);
+        const fx = investmentCurrency && investmentCurrency !== "INR"
+          ? await getPersistedClosingFxRate(investmentCurrency)
+          : investmentCurrency === "INR"
+            ? {
+                status: "available" as const, currency: "INR", rateToInr: 1,
+                requestedDate: currentIstIsoDate(), date: currentIstIsoDate(),
+                source: "Indian rupee (identity rate)",
+              }
+            : undefined;
+        lrsLiveValuation = valueLiveHolding({
+          ...holding,
+          asOfDate: lrsMetadata?.valuationDate || snapshot.asOfDate,
+          valuationDate: lrsMetadata?.valuationDate || snapshot.asOfDate,
+          ...(lrsMetadata?.isManualEntry ? { sourceKind: "manual" } : {}),
+        }, portfolio, quote, fx, { quoteSymbol: symbol });
       }
 
       // An explicit LRS register is the authoritative performance ledger for
@@ -7837,8 +8235,24 @@ export async function registerRoutes(
         // must remain unavailable rather than falling through and reviving the
         // original trade ledger.
         if (!history || !terminal) return null;
+        // A verified close is the terminal valuation for live LRS returns.
+        // Manual LRS entries remain authoritative and intentionally bypass
+        // this overlay.
+        const effectiveTerminal = lrsLiveValuation
+          && !lrsMetadata?.isManualEntry
+          && lrsLiveValuation.nativeCurrentValue != null
+          && lrsLiveValuation.valuation.asOfDate
+          ? {
+              ...terminal,
+              currentValue: lrsLiveValuation.nativeCurrentValue
+                ?? lrsLiveValuation.valuation.value
+                ?? terminal.currentValue,
+              valuationDate: lrsLiveValuation.valuation.asOfDate,
+              currency: lrsLiveValuation.investmentCurrency || terminal.currency,
+            }
+          : terminal;
         const hasRecordHistoryRevision = history.some((row) => row.isRecordHistoryRevision);
-        if (!hasRecordHistoryRevision && !isLrsCouponInstrument(terminal.investmentType)) {
+        if (!hasRecordHistoryRevision && !isLrsCouponInstrument(effectiveTerminal.investmentType)) {
           const ledgerSourceRows = await tx.select().from(tradeTransactions).where(and(
             eq(tradeTransactions.tenantId, tenantId),
             eq(tradeTransactions.appliedHoldingId, holding.id),
@@ -7846,15 +8260,15 @@ export async function registerRoutes(
           const currentVersions = selectCurrentLedgerVersions(ledgerSourceRows);
           const eligibleRows = currentVersions.filter((row) => {
             const effectiveDate = row.valueDate || row.tradeDate;
-            return row.currency?.toUpperCase() === terminal.currency?.toUpperCase()
-              && (!terminal.valuationDate || effectiveDate <= terminal.valuationDate);
+            return row.currency?.toUpperCase() === effectiveTerminal.currency?.toUpperCase()
+              && (!effectiveTerminal.valuationDate || effectiveDate <= effectiveTerminal.valuationDate);
           });
           let ledgerProjectionDiagnostic: Record<string, unknown> | null = null;
           const ledgerCashFlows = buildHoldingLedgerCashFlows({
             holding: {
               ...holding,
-              quantity: terminal.quantity,
-              currency: terminal.currency,
+              quantity: effectiveTerminal.quantity,
+              currency: effectiveTerminal.currency,
             },
             portfolioId: portfolio.id,
             transactions: eligibleRows,
@@ -7868,16 +8282,16 @@ export async function registerRoutes(
           let bracketedRate: number | null = null;
           if (
             ledgerCashFlows
-            && terminal.valuationDate
-            && terminal.currentValue != null
-            && Number.isFinite(terminal.currentValue)
-            && terminal.currentValue > 0
+            && effectiveTerminal.valuationDate
+            && effectiveTerminal.currentValue != null
+            && Number.isFinite(effectiveTerminal.currentValue)
+            && effectiveTerminal.currentValue > 0
           ) {
             const flowsWithTerminal = [
               ...ledgerCashFlows,
               {
-                date: new Date(`${terminal.valuationDate}T00:00:00.000Z`),
-                amount: terminal.currentValue,
+                date: new Date(`${effectiveTerminal.valuationDate}T00:00:00.000Z`),
+                amount: effectiveTerminal.currentValue,
               },
             ];
             primaryRate = calculateXIRR(flowsWithTerminal);
@@ -7895,10 +8309,10 @@ export async function registerRoutes(
             currentVersionCount: currentVersions.length,
             eligibleNativeVersionCount: eligibleRows.length,
             cashFlowCount: ledgerCashFlows?.length || 0,
-            terminalQuantity: terminal.quantity,
-            terminalValue: terminal.currentValue,
-            terminalDate: terminal.valuationDate,
-            currency: terminal.currency,
+            terminalQuantity: effectiveTerminal.quantity,
+            terminalValue: effectiveTerminal.currentValue,
+            terminalDate: effectiveTerminal.valuationDate,
+            currency: effectiveTerminal.currency,
             cashFlows: ledgerCashFlows?.map((flow) => ({
               date: flow.date.toISOString().slice(0, 10),
               amount: flow.amount,
@@ -7940,19 +8354,19 @@ export async function registerRoutes(
               reason: value == null
                 ? `XIRR unavailable (${diagnostic.reasonCode}).`
                 : null,
-              valuationDate: terminal.valuationDate,
-              currency: terminal.currency || "",
+              valuationDate: effectiveTerminal.valuationDate,
+              currency: effectiveTerminal.currency || "",
               includedFlowCount,
               afterValuationFlowCount: currentVersions.length - eligibleRows.length,
             },
-            reportedXirr: terminal.irr,
+            reportedXirr: effectiveTerminal.irr,
             diagnostic,
           };
         }
-        const terminalWithHistory = applyEffectiveLrsHistoryToTerminal(history, terminal);
+        const terminalWithHistory = applyEffectiveLrsHistoryToTerminal(history, effectiveTerminal);
         return {
           result: calculateLrsHistoryXirr({ transactions: history, terminal: terminalWithHistory }),
-          reportedXirr: terminal.irr,
+          reportedXirr: effectiveTerminal.irr,
           diagnostic: {
             holdingId: holding.id,
             source: "record-history-revision",
@@ -7964,6 +8378,16 @@ export async function registerRoutes(
         const result = lrsPerformance.result;
         const reportedXirr = typeof lrsPerformance.reportedXirr === "number" &&
           Number.isFinite(lrsPerformance.reportedXirr) ? lrsPerformance.reportedXirr : null;
+        const valuation = lrsLiveValuation?.valuation || buildValuationMark({
+          value: result.valuationDate && (lrsPerformance.diagnostic as any)?.terminalValue != null
+            ? Number((lrsPerformance.diagnostic as any).terminalValue)
+            : null,
+          currency: String(result.currency || holding.currency || portfolio.currency || "").toUpperCase(),
+          asOfDate: result.valuationDate || null,
+          source: "statement",
+          expectedDate: null,
+          reason: null,
+        });
         return res.json({
           rateUnit: "percentage-points",
           reportedXirr,
@@ -7976,6 +8400,7 @@ export async function registerRoutes(
           coverageExplanation: "coverageExplanation" in result ? result.coverageExplanation : null,
           couponFlows: "couponFlows" in result ? result.couponFlows : [],
           asOfDate: result.valuationDate,
+          valuation,
           calculationStatus: result.status === "calculated" ? "ok" : "incomplete",
           unavailableReason: result.reason,
           diagnostic: lrsPerformance.diagnostic,
@@ -8007,21 +8432,46 @@ export async function registerRoutes(
         const resolver = await loadSecurityQuoteResolver();
         const symbol = !workingHolding.workingHistoryIssue && isLiveQuoteEligibleHolding(holding, portfolio.type)
           ? resolveDatabaseFirstQuoteSymbol(holding, resolver, portfolio.market) : null;
-        const quote = symbol ? (await getLiveQuotes([symbol]))[symbol] : undefined;
-        return res.json(calculateStockHoldingPerformance({
+        const liveAllowed = snapshot.evidenceKind !== "HISTORY_ONLY";
+        const quote = liveAllowed && symbol ? (await getLiveQuotes([symbol]))[symbol] : undefined;
+        const liveValuation = valueLiveHolding(
+          { ...workingHolding, asOfDate: snapshot.asOfDate },
+          portfolio,
+          quote,
+          { status: "available", currency: "INR", rateToInr: 1,
+            requestedDate: currentIstIsoDate(), date: currentIstIsoDate(),
+            source: "Indian rupee (identity rate)" },
+          { quoteSymbol: liveAllowed ? (symbol || undefined) : undefined },
+        );
+        const performance = calculateStockHoldingPerformance({
           holding: { ...workingHolding, id: sourceHolding.id }, portfolioId: portfolio.id, transactions, quote, snapshotDate: snapshot.asOfDate,
           currency: resolveInvestmentCurrency(holding, portfolio),
           allowIdentityMatch: guarded.filter(candidate =>
             holdingCashFlowIdentityKey(candidate) === holdingCashFlowIdentityKey({ ...holding, id: sourceHolding.id })).length === 1,
-        }));
+        });
+        return res.json({
+          ...performance,
+          asOfDate: liveValuation.valuation.asOfDate || performance.asOfDate,
+          valuation: liveValuation.valuation,
+        });
       }
       const identityKey = holdingCashFlowIdentityKey(holding);
       const allowIdentityMatch = snapshotHoldings
         .filter((candidate: any) => holdingCashFlowIdentityKey(candidate) === identityKey)
         .length === 1;
-      const { snapshotDateToIso } = await import("@shared/snapshot-date");
-      const terminalIso = snapshotDateToIso(snapshot.asOfDate);
+      const { snapshotDateToIso: snapshotDateToIsoFn } = await import("@shared/snapshot-date");
       const currency = resolveInvestmentCurrency(holding, portfolio);
+      const valuation = lrsLiveValuation?.valuation || buildValuationMark({
+        value: holding.currentValue == null ? null : Number(holding.currentValue),
+        currency: String(currency || holding.currency || portfolio.currency || "").toUpperCase(),
+        asOfDate: snapshotDateToIsoFn(snapshot.asOfDate),
+        source: "statement",
+        expectedDate: null,
+        reason: null,
+      });
+      const terminalIso = valuation.asOfDate || snapshotDateToIsoFn(snapshot.asOfDate);
+      const terminalValue = lrsLiveValuation?.nativeCurrentValue
+        ?? (holding.currentValue == null ? null : Number(holding.currentValue));
       if (!currency) {
         return res.json({
           rateUnit: "percentage-points",
@@ -8033,6 +8483,7 @@ export async function registerRoutes(
           includedFlowCount: 0,
           afterValuationFlowCount: 0,
           asOfDate: terminalIso,
+          valuation,
           calculationStatus: "incomplete",
           unavailableReason: "The holding has no valid native investment currency.",
         });
@@ -8067,13 +8518,13 @@ export async function registerRoutes(
             transactions: eligibleTransactions,
             allowIdentityMatch,
           });
-      const terminalValue = Number(holding.currentValue);
       const reportedXirr = typeof holding.irr === "number" && Number.isFinite(holding.irr)
         ? holding.irr
         : null;
       let calculatedXirr: number | null = null;
       let includedFlowCount = 0;
-      if (ledgerCashFlows && terminalIso && Number.isFinite(terminalValue) && terminalValue > 0) {
+      if (ledgerCashFlows && terminalIso && terminalValue != null
+        && Number.isFinite(terminalValue) && terminalValue > 0) {
         const flowsWithTerminal = [
           ...ledgerCashFlows,
           { date: new Date(`${terminalIso}T00:00:00.000Z`), amount: terminalValue },
@@ -8096,6 +8547,7 @@ export async function registerRoutes(
         includedFlowCount,
         afterValuationFlowCount: afterValuationTransactions.length,
         asOfDate: terminalIso,
+        valuation,
         calculationStatus: calculatedXirr == null ? "incomplete" : "ok",
         unavailableReason: calculatedXirr == null
           ? hasUnknownCurrency
@@ -8123,7 +8575,18 @@ export async function registerRoutes(
     const cached = snapPerfCache.get(cacheKey);
     if (cached) return res.json(cached.data);
     const holdings = await storage.getHoldingsBySnapshot(id);
-    const results: Record<string, { return1y: number | null; return3y: number | null; pe: number | null; theme: string | null }> = {};
+    const snapshotPerformanceNav = portfolio.type === "MUTUAL_FUND" && snapshot.evidenceKind !== "HISTORY_ONLY"
+      ? await buildMfLiveNavOverlay()
+      : null;
+    const expectedNavDate = (() => {
+      const date = new Date();
+      while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() - 1);
+      return date.toISOString().slice(0, 10);
+    })();
+    const results: Record<string, {
+      return1y: number | null; return3y: number | null; pe: number | null; theme: string | null;
+      valuation: ReturnType<typeof buildValuationMark>;
+    }> = {};
 
     // Normal navigation uses only performance already persisted by the daily
     // research refresh. It never waits for Yahoo, Groww, or mfapi.in.
@@ -8141,7 +8604,23 @@ export async function registerRoutes(
     }
 
     for (const h of holdings) {
-      const perf = { return1y: null as number | null, return3y: null as number | null, pe: null as number | null, theme: null as string | null };
+      const liveNav = snapshotPerformanceNav?.lookup(h) || null;
+      const navDateMs = liveNav ? parseAmfiDate(liveNav.date) : 0;
+      const valuation = buildValuationMark({
+        value: liveNav ? Number(h.quantity || 0) * liveNav.nav : (h.currentValue == null ? null : Number(h.currentValue)),
+        currency: String(h.currency || portfolio.currency || "INR").toUpperCase(),
+        asOfDate: liveNav && navDateMs ? new Date(navDateMs).toISOString().slice(0, 10) : snapshotDateToIso(snapshot.asOfDate),
+        source: liveNav ? "nav" : "statement",
+        expectedDate: expectedNavDate,
+        reason: liveNav ? null : "No matching dated AMFI NAV available",
+      });
+      const perf = {
+        return1y: null as number | null,
+        return3y: null as number | null,
+        pe: null as number | null,
+        theme: null as string | null,
+        valuation,
+      };
       const isin: string | undefined = (h.rawRowJson as any)?.isin;
       if (isin?.startsWith("INF")) {
         const companyId = companyNameToId[h.companyName.toLowerCase()];
@@ -9274,14 +9753,31 @@ export async function registerRoutes(
       }
       const symbols = Array.from(new Set(symbolsByHolding.values()));
       const quotes = symbols.length ? await getLiveQuotes(symbols) : {};
+      let currentValuationDate: string | null = null;
       for (const holding of currentHoldings) {
         const symbol = symbolsByHolding.get(holding.id);
         const valuation = stockHoldingValuation({
           holding, quote: symbol ? quotes[symbol] : undefined,
           currency: holding.currency, snapshotDate: holding.snapshotDate,
         });
-        holding.currentValue = valuation.value;
-        holding.terminalDate = valuation.date;
+        const hasMarketClose = !!symbol && !!quotes[symbol] && valuation.date != null
+          && valuation.value != null && Number.isFinite(valuation.value);
+        const mark = buildValuationMark({
+          value: valuation.value == null ? null : Number(valuation.value),
+          currency: String(holding.currency || "INR").toUpperCase(),
+          asOfDate: valuation.date,
+          source: hasMarketClose ? "market-close" : "statement",
+          expectedDate: symbol ? expectedQuoteDate(symbol) : null,
+          reason: hasMarketClose ? null : "Dated statement value — no suitable market close available",
+        });
+        holding.currentValue = mark.value;
+        holding.terminalDate = mark.asOfDate;
+        holding.asOfDate = mark.asOfDate;
+        holding.priceDate = mark.asOfDate;
+        holding.valuation = mark;
+        if (mark.asOfDate && (!currentValuationDate || mark.asOfDate > currentValuationDate)) {
+          currentValuationDate = mark.asOfDate;
+        }
       }
       const rawLedgerRows = data.transactions
         .filter((row: any) => row.portfolioType === "DIRECT_EQUITY" && row.assetType === "equity")
@@ -9304,13 +9800,13 @@ export async function registerRoutes(
         snapshots: quantitySnapshots,
         entityNames,
         requireAuthoritativeCurrentForPortfolioIds: data.missingAuthoritativeCurrentPortfolioIds,
-        terminalDate: currentIstIsoDate(),
+        terminalDate: currentValuationDate || currentIstIsoDate(),
       });
       const report = buildDirectEquityCompleteHistory({
         ledgerRows: prepareDirectStockWorkingHistory(currentHoldings, ledgerRows),
         holdings: currentHoldings,
         entityNames,
-        terminalDate: currentIstIsoDate(),
+        terminalDate: currentValuationDate || currentIstIsoDate(),
         // Historical statement bridges remain audit evidence in the response;
         // they must not override the currently saved working history used by
         // the position page.
@@ -9318,7 +9814,12 @@ export async function registerRoutes(
       res.json({
         ...report,
         snapshotQuantityChecks,
-        terminalDate: currentIstIsoDate(),
+        terminalDate: currentValuationDate || currentIstIsoDate(),
+        valuationDate: currentValuationDate,
+        valuations: currentHoldings.map((holding: any) => ({
+          holdingId: holding.id,
+          valuation: holding.valuation,
+        })),
         currentHoldingCount: currentHoldings.length,
         ledgerRowCount: ledgerRows.length,
       });
@@ -23875,14 +24376,67 @@ Respond with ONLY valid JSON:
     await loadPersistedLiveQuotes();
     const now = new Date();
     const symbols = expectedQuoteSymbols;
-    const current = symbols.filter(symbol => isQuoteCurrent(liveQuoteCache.get(symbol), symbol, now)).length;
-    const missing = symbols.filter(symbol => !quoteDate(liveQuoteCache.get(symbol), symbol)).length;
+    const quoteProgress = currentQuoteProgress(now);
+    const navMap = await fetchAmfiCurrentNavs().catch(() => new Map());
+    const navProgress = currentNavProgress(navMap, now);
+    const workerStatus = refreshWorkerStatus(persistedWorker, now);
+    const effectiveAttemptAt = lastQuoteAttemptAt || persistedWorker.startedAt || null;
+    const parsedAttemptAt = effectiveAttemptAt ? Date.parse(effectiveAttemptAt) : NaN;
+    const nextRetryMs = workerStatus === "in_progress"
+      ? null
+      : Number.isFinite(parsedAttemptAt)
+        ? Math.max(0, parsedAttemptAt + 15 * 60_000 - now.getTime())
+        : 0;
     res.json({
-      status: !symbols.length ? "unavailable" : current === symbols.length ? "current" : "stale",
-      expected: symbols.length, current, missing, stale: symbols.length - current - missing,
-      lastAttemptAt: lastQuoteAttemptAt,
-      nextRetryAt: lastQuoteAttemptAt ? new Date(Date.parse(lastQuoteAttemptAt) + 15 * 60_000).toISOString() : null,
-      description: "Shared stock and FX feed coverage, not a valuation certificate for every asset. Dates are checked against each market’s latest weekday close; exchange holidays may explain older prices. Statement-only assets and mutual-fund NAVs retain their own dates.",
+      // Preserve the original fields for existing clients. Additional
+      // feed-scoped fields make partial quote/NAV completion explicit.
+      status: !symbols.length ? "unavailable" : quoteProgress.current === symbols.length ? "current" : "stale",
+      expected: quoteProgress.expected,
+      current: quoteProgress.current,
+      missing: quoteProgress.missing,
+      stale: quoteProgress.stale,
+      lastAttemptAt: effectiveAttemptAt,
+      nextRetryAt: nextRetryMs == null
+        ? null
+        : new Date(now.getTime() + nextRetryMs).toISOString(),
+      revision: liveQuoteCacheRevision,
+      scope: "approved-feed",
+      certificate: false,
+      progress: {
+        quotes: quoteProgress,
+        nav: navProgress,
+      },
+      nav: {
+        status: navProgress.status,
+        observed: navProgress.observed,
+        latestDate: navProgress.latestDate,
+        expectedDate: navProgress.expectedDate,
+        completedAt: lastNavProgress?.completedAt || null,
+      },
+      navSummary: {
+        status: navProgress.status,
+        completed: navProgress.status === "current",
+        observed: navProgress.observed,
+        latestDate: navProgress.latestDate,
+        expectedDate: navProgress.expectedDate,
+        completedAt: lastNavProgress?.completedAt || null,
+      },
+      navStatus: navProgress.status,
+      navUpdatedAt: lastNavProgress?.completedAt || null,
+      worker: {
+        status: workerStatus,
+        runId: persistedWorker.runId || null,
+        startedAt: persistedWorker.startedAt || null,
+        heartbeatAt: persistedWorker.heartbeatAt || null,
+        abandoned: workerStatus === "abandoned",
+      },
+      scheduler: {
+        inProgress: workerStatus === "in_progress",
+        quoteCompletedDate: lastCompletedQuoteDate,
+        navCompletedDate: lastCompletedNavDate,
+        resolverUpgradePending: liveQuoteResolverUpgradePending,
+      },
+      description: "Shared approved stock and FX feed coverage, not a tenant holdings certificate. Dates use each market’s actual observation date and expected latest weekday close; exchange holidays may explain older prices. Statement-only assets and mutual-fund NAVs retain their own dates.",
     });
   });
 
@@ -23896,13 +24450,25 @@ Respond with ONLY valid JSON:
     startEndOfDayScheduler(async () => {
       await loadPersistedLiveQuotes();
       const now = new Date();
-      if (!shouldRunQuoteRefresh(now, lastMarketRefreshDate, liveQuoteResolverUpgradePending,
-        { completedDate: expectedQuoteSymbols.every(symbol => isQuoteCurrent(liveQuoteCache.get(symbol), symbol, now))
-          && lastCompletedNavDate === expectedQuoteDate("NSE.NS", now) ? lastCompletedQuoteDate : null,
-          lastAttemptAt: lastQuoteAttemptAt })) return;
+      const workerState = refreshWorkerStatus(persistedWorker, now);
+      if (workerState === "in_progress") return;
+      const quoteRefreshDue = shouldRunQuoteRefresh(now, lastMarketRefreshDate, liveQuoteResolverUpgradePending,
+        {
+          completedDate: lastCompletedQuoteDate,
+          lastAttemptAt: lastQuoteAttemptAt,
+          worker: persistedWorker,
+        });
+      const navRefreshDue = shouldRunQuoteRefresh(now, lastMarketRefreshDate, false,
+        {
+          completedDate: lastCompletedNavDate,
+          lastAttemptAt: lastQuoteAttemptAt,
+          worker: persistedWorker,
+        });
+      if (!quoteRefreshDue && !navRefreshDue) return;
       const lockClient = await pool.connect();
       let lockHeld = false;
       let lockClientFailure: Error | null = null;
+      let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
       // A checked-out pg client is temporarily no longer protected by the
       // pool-level error listener. The database may recycle that connection
       // while this scheduler is doing slower network work; consume the client
@@ -23927,6 +24493,9 @@ Respond with ONLY valid JSON:
           try {
             const parsed = JSON.parse(persisted.value) as PersistedDailyQuotes;
             applyPersistedLiveQuoteMetadata(parsed);
+            if (!parsed.refreshedAt && persisted.updatedAt) {
+              lastQuoteAttemptAt = persisted.updatedAt.toISOString();
+            }
             // A different instance may have saved quotes since our last read.
             // Merge those bytes before writing the attempt claim, not just dates.
             for (const [symbol, quote] of Object.entries(parsed.quotes || {})) {
@@ -23938,17 +24507,45 @@ Respond with ONLY valid JSON:
           } catch { /* malformed cache is replaced by this run */ }
         }
         const lockedNow = new Date();
-        if (!shouldRunQuoteRefresh(lockedNow, lastMarketRefreshDate, liveQuoteResolverUpgradePending,
-          { completedDate: expectedQuoteSymbols.every(symbol => isQuoteCurrent(liveQuoteCache.get(symbol), symbol, lockedNow))
-            && lastCompletedNavDate === expectedQuoteDate("NSE.NS", lockedNow) ? lastCompletedQuoteDate : null,
-            lastAttemptAt: lastQuoteAttemptAt })) return;
+        const lockedWorkerState = refreshWorkerStatus(persistedWorker, lockedNow);
+        if (lockedWorkerState === "in_progress") return;
+        const lockedQuoteRefreshDue = shouldRunQuoteRefresh(
+          lockedNow,
+          lastMarketRefreshDate,
+          liveQuoteResolverUpgradePending,
+          {
+            completedDate: lastCompletedQuoteDate,
+            lastAttemptAt: lastQuoteAttemptAt,
+            worker: persistedWorker,
+          },
+        );
+        const lockedNavRefreshDue = shouldRunQuoteRefresh(
+          lockedNow,
+          lastMarketRefreshDate,
+          false,
+          {
+            completedDate: lastCompletedNavDate,
+            lastAttemptAt: lastQuoteAttemptAt,
+            worker: persistedWorker,
+          },
+        );
+        if (!lockedQuoteRefreshDue && !lockedNavRefreshDue) return;
 
         const marketDate = expectedQuoteDate("NSE.NS", lockedNow);
         console.log(`[eod-market-data] Starting closing refresh for ${marketDate}`);
         // Claim today's one allowed attempt before any network call. During a
         // resolver upgrade, retain the old durable version until fetching
         // starts successfully so a process interruption can retry next boot.
+        activeRefreshRunId = crypto.randomUUID();
+        activeRefreshStartedAt = lockedNow.toISOString();
         await saveClosingQuoteSnapshot(marketDate, false, false, true);
+        heartbeatTimer = setInterval(() => {
+          if (!activeRefreshRunId) return;
+          void saveClosingQuoteSnapshot(marketDate, false, false, true).catch((error: any) => {
+            console.warn("[eod-market-data] Worker heartbeat failed:", error?.message || error);
+          });
+        }, 30_000);
+        heartbeatTimer.unref?.();
 
         const quoteResult = await refreshClosingQuoteSnapshot().catch((err: any) => {
           console.error("[eod-market-data] Quote refresh failed:", err?.message || err);
@@ -23979,8 +24576,11 @@ Respond with ONLY valid JSON:
 
         let navCompleted = false;
         const navCount = await fetchAmfiCurrentNavs({ forceRefresh: true }).then((navs) => {
-          navCompleted = Array.from(navs.values()).some(nav =>
-            parseAmfiDate(nav.date) >= Date.parse(`${marketDate}T00:00:00Z`));
+          lastNavProgress = currentNavProgress(navs, lockedNow);
+          navCompleted = lastNavProgress.status === "current";
+          if (navCompleted) {
+            lastNavProgress = { ...lastNavProgress, completedAt: new Date().toISOString() };
+          }
           return navs.size;
         }).catch((err: any) => {
             console.error("[eod-market-data] AMFI refresh failed:", err?.message || err);
@@ -24007,11 +24607,20 @@ Respond with ONLY valid JSON:
         }
 
         // The durable attempt timestamp bounds retries after provider failures.
-        await saveClosingQuoteSnapshot(marketDate, quotesComplete, navCompleted);
+        await saveClosingQuoteSnapshot(marketDate, quotesComplete, navCompleted, false, true);
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = undefined;
         console.log(
           `[eod-market-data] Closing refresh complete: ${quoteResult.fetched}/${quoteResult.expected} quotes, ${navCount} NAVs, ${tenantIds.length} tenant classifications`,
         );
       } finally {
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
+        // Leave the durable worker marker as in-progress when the process
+        // failed; the next scheduler will classify its stale heartbeat as
+        // abandoned after the bounded cooldown. Do not keep an in-process
+        // heartbeat alive after releasing the advisory lock.
+        activeRefreshRunId = null;
+        activeRefreshStartedAt = null;
         let releaseFailure: Error | null = lockClientFailure;
         if (lockHeld && !lockClientFailure) {
           try {

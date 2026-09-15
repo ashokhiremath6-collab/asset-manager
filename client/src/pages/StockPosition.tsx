@@ -22,6 +22,7 @@ import { isEditableStockHistoryRow, reconcileStockHistory } from "@shared/stock-
 import { normalizeInvestmentCurrency, resolveInvestmentCurrency } from "@shared/investment-currency";
 import type { DatedFxRate } from "@/lib/api";
 import { HoldingTransactionHistory } from "@/components/HoldingTransactionHistory";
+import { ValuationStatus } from "@/components/ValuationStatus";
 
 type Holding = any;
 type Trade = any;
@@ -138,6 +139,7 @@ export default function StockPosition() {
     queryKey: ["stock-position-holdings", snapshotId],
     queryFn: () => api.getSnapshotHoldings(snapshotId),
     enabled: !!snapshotId,
+    staleTime: 60_000,
   });
   const holding = holdingsQuery.data?.find((item) => item.id === holdingId);
   const performanceQuery = useQuery<any>({
@@ -314,7 +316,16 @@ export default function StockPosition() {
   return <div className="mx-auto max-w-[1500px] space-y-5 pb-10 animate-in fade-in duration-300">
     <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
         <div><Link href={isLrs ? "/foreign-stocks" : "/portfolio"} className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[.13em] text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> {isLrs ? "LRS" : "Direct stocks"}</Link>
-        <div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-semibold tracking-tight">{holding.companyName}</h1><Badge variant="outline" className="font-mono">{holding.ticker || (holding.livePriced ? "LISTED" : "UNLISTED")}</Badge>{holding.livePriced && <Badge className="bg-emerald-800 hover:bg-emerald-800">Live price</Badge>}</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-2xl font-semibold tracking-tight">{holding.companyName}</h1>
+          <Badge variant="outline" className="font-mono">{holding.ticker || (holding.livePriced ? "LISTED" : "UNLISTED")}</Badge>
+          <ValuationStatus
+            valuation={holding.valuation}
+            source={holding.valuationSource || (holding.livePriced ? "market-close" : "statement")}
+            asOfDate={holding.valuation?.asOfDate || holding.asOfDate}
+            stale={holding.valuationStale}
+          />
+        </div>
         <p className="mt-1 text-sm text-muted-foreground">{holding.entityName || "Unassigned entity"} <span className="px-1.5">/</span> {holding.portfolioName || "Direct Equity"} <span className="px-1.5">/</span> ISIN {holding.isin || holding.rawRowJson?.ISIN || "not recorded"}</p></div>
       <div className="flex items-center gap-2">
         {isLrs && (
@@ -329,7 +340,7 @@ export default function StockPosition() {
             <Search className="mr-1.5 size-3.5" /> Open research
           </Link>
         </Button>
-        <div className="rounded-md border border-border bg-muted/40 px-4 py-2 text-right"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-muted-foreground">Position value</p><p className="font-mono text-lg font-semibold" data-private>{positionValue}</p>{hasNativeProjection && hasNumber(holding.nativeCurrentValue) && <p className="mt-1 font-mono text-[11px]" data-private data-testid="stock-position-native-current">{money(holding.nativeCurrentValue, projectedInvestmentCurrency!)}</p>}{!hasProjectedInrValue && holdingCurrency && holdingCurrency !== "INR" && holdingCurrency === investmentCurrency && <p className="mt-1 font-mono text-[11px]" data-testid="stock-position-current-inr"><FxEquivalent amount={Number(holding.currentValue)} currency={holdingCurrency} result={currentFx} /></p>}</div>
+        <div className="rounded-md border border-border bg-muted/40 px-4 py-2 text-right"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-muted-foreground">Position value</p><p className="font-mono text-lg font-semibold" data-private>{positionValue}</p><ValuationStatus valuation={holding.valuation} source={holding.valuationSource || (holding.livePriced ? "market-close" : "statement")} asOfDate={holding.valuation?.asOfDate || holding.asOfDate} stale={holding.valuationStale} className="justify-end" compact />{hasNativeProjection && hasNumber(holding.nativeCurrentValue) && <p className="mt-1 font-mono text-[11px]" data-private data-testid="stock-position-native-current">{money(holding.nativeCurrentValue, projectedInvestmentCurrency!)}</p>}{!hasProjectedInrValue && holdingCurrency && holdingCurrency !== "INR" && holdingCurrency === investmentCurrency && <p className="mt-1 font-mono text-[11px]" data-testid="stock-position-current-inr"><FxEquivalent amount={Number(holding.currentValue)} currency={holdingCurrency} result={currentFx} /></p>}</div>
       </div>
     </div>
     <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-6">

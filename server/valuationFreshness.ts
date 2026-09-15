@@ -1,5 +1,18 @@
 export type PortfolioValuationSource = "cached" | "statement" | "mixed";
 
+// Keep the existing freshness helpers available to server callers while
+// exposing the app-wide dated valuation contract from one server import too.
+export {
+  buildValuationMark,
+  summarizeValuations,
+  type ValuationFxMark,
+  type ValuationMark,
+  type ValuationMarkInput,
+  type ValuationMarkSource,
+  type ValuationMarkStatus,
+  type ValuationSummary,
+} from "@shared/valuation-mark";
+
 export function classifyValuationSource(
   pricedHoldings: number,
   eligibleHoldings: number,
