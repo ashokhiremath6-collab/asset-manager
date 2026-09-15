@@ -1,4 +1,5 @@
 import { Link, useLocation } from "wouter";
+import { MarketDataFreshness } from "@/components/MarketDataFreshness";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { 
@@ -578,6 +579,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
 
       <main className="flex-1 h-full overflow-y-auto w-full min-w-0">
         <div className="min-h-full p-4 pt-16 md:p-6 md:pt-6 max-w-none mx-auto space-y-6">
+          <MarketDataFreshness />
           {children}
         </div>
       </main>

@@ -1,4 +1,5 @@
 import YahooFinanceDefault from "yahoo-finance2";
+import { screenerClosingDate } from "./daily-quote";
 import { parseStringPromise } from "xml2js";
 const YahooFinance = (YahooFinanceDefault as any).default || YahooFinanceDefault;
 const yahooFinance = new YahooFinance();
@@ -707,6 +708,7 @@ export function classifyMarketCap(marketCap: number | null, market?: string | nu
 }
 
 export interface ScreenerData {
+  quoteObservedAt?: string | null;
   stockPE: number | null;
   sectorPE: number | null;
   sectorName: string | null;
@@ -857,6 +859,7 @@ export async function getScreenerData(
     const salesGrowth = extractFinTableRow(html, 'Sales growth');
 
     const data: ScreenerData = {
+      quoteObservedAt: screenerClosingDate(html),
       stockPE: extractRatioValue(ratiosSection, 'Stock P/E'),
       sectorPE: null,
       sectorName,

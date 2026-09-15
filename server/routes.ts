@@ -19,7 +19,8 @@ import { bootstrapCanonicalData } from "./canonical-bootstrap";
 import { alternativePurchaseSummary } from "./alternative-purchase-summary";
 import { calculateMfHoldingPerformance } from "./mf-holding-performance";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
-import { retainDailyQuoteProvenance, type DailyQuote } from "./daily-quote";
+import { retainDailyQuoteProvenance, expectedQuoteDate, isQuoteCurrent, quoteDate, shouldReplaceQuote, type DailyQuote } from "./daily-quote";
+import { valueEquityLine } from "./equity-line-valuation";
 import {
   insertSifMasterSchema,
   insertSifNavHistorySchema,
@@ -284,8 +285,9 @@ async function overlayHoldingReadForUser(
   family: Parameters<typeof overlayHoldingRows>[2],
   rows: any[],
 ) {
-  return withTenantDbContext(userId, tenantId,
+  const corrected = await withTenantDbContext(userId, tenantId,
     tx => overlayHoldingRows(tx, tenantId, family, rows));
+  return family === "equity_line" ? priceEquityLines(corrected) : corrected;
 }
 
 const dashboardResponseCache = new DashboardResponseCache<any>();
@@ -673,6 +675,7 @@ async function parseEquityBucketFile(
 }
 
 type PersistedDailyQuotes = {
+  expectedSymbols?: string[];
   resolverVersion?: number;
   marketDate?: string | null;
   attemptedMarketDate?: string | null;
@@ -683,7 +686,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 14;
+const LIVE_QUOTE_RESOLVER_VERSION = 15;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -693,8 +696,12 @@ let lastMarketRefreshDate: string | null = null;
 let lastCompletedQuoteDate: string | null = null;
 let lastCompletedNavDate: string | null = null;
 let liveQuoteResolverUpgradePending = false;
+let lastQuoteAttemptAt: string | null = null;
+let expectedQuoteSymbols: string[] = [];
 
 function applyPersistedLiveQuoteMetadata(parsed: PersistedDailyQuotes): void {
+  lastQuoteAttemptAt = parsed.refreshedAt || null;
+  expectedQuoteSymbols = parsed.expectedSymbols || Object.keys(parsed.quotes || {});
   const persistedVersion = Number(parsed.resolverVersion || 0);
   liveQuoteResolverUpgradePending = persistedVersion < LIVE_QUOTE_RESOLVER_VERSION;
   lastMarketRefreshDate = persistedVersion >= LIVE_QUOTE_RESOLVER_VERSION
@@ -725,6 +732,8 @@ async function loadPersistedLiveQuotes(): Promise<void> {
       const ts = parsed.refreshedAt ? Date.parse(parsed.refreshedAt) : row.updatedAt.getTime();
       for (const [symbol, quote] of Object.entries(parsed.quotes || {})) {
         if (quote?.price > 0) {
+          const previous = liveQuoteCache.get(symbol);
+          if (!shouldReplaceQuote(previous, quote, symbol)) continue;
           liveQuoteCache.set(symbol, {
             ...retainDailyQuoteProvenance(quote),
             ts: Number.isFinite(ts) ? ts : row.updatedAt.getTime(),
@@ -755,20 +764,37 @@ async function getLiveQuotes(symbols: string[]): Promise<Record<string, DailyQuo
   return prices;
 }
 
+async function priceEquityLines(rows: any[]): Promise<any[]> {
+  if (!rows.some(row => ["PROMOTER", "IIFL"].includes(row.bucket))) return rows;
+  const resolver = await loadSecurityQuoteResolver();
+  const symbols = rows.map(row => ["PROMOTER", "IIFL"].includes(row.bucket)
+    ? resolveDatabaseFirstQuoteSymbol({ ...row, companyName: row.name, market: "India" }, resolver, "India") : undefined);
+  const quotes = await getLiveQuotes(symbols.filter((symbol): symbol is string => !!symbol));
+  return rows.map((row, index) => valueEquityLine(row, symbols[index], symbols[index] ? quotes[symbols[index]!] : undefined));
+}
+
 async function loadCurrentPortfolioHoldingsAcrossOwners(portfolio: any): Promise<{
   latest: any;
   holdings: any[];
   partial?: boolean;
 } | null> {
   const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
-  const entries = await Promise.all(portfolioSnapshots.map(async (snapshot: any) => ({
+  const entries = await mapMarketReads(portfolioSnapshots, async (snapshot: any) => ({
     latest: snapshot,
     holdings: (await storage.getHoldingsBySnapshot(snapshot.id)).map((holding: any) => ({
       ...holding,
       __snapshotAsOfDate: snapshot.asOfDate || null,
     })),
-  })));
+  }));
   return selectDashboardSnapshotForScope(portfolio, entries, null, false);
+}
+
+async function mapMarketReads<T, R>(rows: T[], read: (row: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
+  // Two portfolios × two snapshot reads leaves capacity for normal requests.
+  for (let index = 0; index < rows.length; index += 2)
+    results.push(...await Promise.all(rows.slice(index, index + 2).map(read)));
+  return results;
 }
 
 async function getPersistedClosingFxRate(from: string, to = "INR"): Promise<Awaited<ReturnType<typeof getDatedFxRate>>> {
@@ -894,13 +920,14 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
           timeoutMs,
           "Screener refinement timeout",
         );
-        if (screener.currentPrice && screener.currentPrice > 0) {
-          prices[symbol] = {
+        if (screener.currentPrice && screener.currentPrice > 0 && screener.quoteObservedAt) {
+          const candidate: DailyQuote = {
             price: screener.currentPrice,
             currency: "INR",
             source: "screener",
-            observedAt: new Date().toISOString(),
+            observedAt: screener.quoteObservedAt,
           };
+          if (shouldReplaceQuote(prices[symbol], candidate, symbol)) prices[symbol] = candidate;
           break;
         }
         if (attempt + 1 < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 250));
@@ -954,9 +981,9 @@ async function refreshClosingQuoteSnapshot(): Promise<{
     }
   }
 
-  await Promise.all(portfolios
-    .filter((portfolio: any) => ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type))
-    .map(async (portfolio: any) => {
+  await mapMarketReads(portfolios
+    .filter((portfolio: any) => ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)),
+    async (portfolio: any) => {
       // Quote availability is independent of ownership and display scope.
       // Only current positions need a current quote. Crawling every historical
       // snapshot can outlive an autoscale instance and leave the durable
@@ -967,7 +994,7 @@ async function refreshClosingQuoteSnapshot(): Promise<{
         const symbol = resolveDatabaseFirstQuoteSymbol(holding, securityResolver, portfolio.market);
         if (symbol) symbolSet.add(symbol);
       }
-    }));
+    });
 
   const equityRows = [...promoterRows, ...iiflRows];
   const equityRowSymbols = new Map<string, string>();
@@ -984,10 +1011,15 @@ async function refreshClosingQuoteSnapshot(): Promise<{
     }
   }
 
-  const fetched = await fetchClosingQuotes(Array.from(symbolSet));
+  const collectedSymbols = Array.from(symbolSet);
+  expectedQuoteSymbols = collectedSymbols;
+  const fetched = await fetchClosingQuotes(collectedSymbols);
+  expectedQuoteSymbols = collectedSymbols;
   const fetchedAt = Date.now();
   for (const [symbol, quote] of Object.entries(fetched)) {
-    liveQuoteCache.set(symbol, { ...quote, ts: fetchedAt });
+    const previous = liveQuoteCache.get(symbol);
+    if (shouldReplaceQuote(previous, quote, symbol))
+      liveQuoteCache.set(symbol, { ...quote, ts: fetchedAt });
   }
 
   const equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }> = [];
@@ -1005,7 +1037,7 @@ async function refreshClosingQuoteSnapshot(): Promise<{
 
   return {
     ok: true,
-    fetched: Object.keys(fetched).length,
+    fetched: collectedSymbols.filter(symbol => isQuoteCurrent(liveQuoteCache.get(symbol), symbol)).length,
     expected: symbolSet.size,
     equityUpdates,
   };
@@ -1022,6 +1054,7 @@ async function saveClosingQuoteSnapshot(
     quotes[symbol] = retainDailyQuoteProvenance(quote);
   });
   const payload: PersistedDailyQuotes = {
+    expectedSymbols: expectedQuoteSymbols,
     resolverVersion: preservePendingResolverUpgrade && liveQuoteResolverUpgradePending
       ? LIVE_QUOTE_RESOLVER_VERSION - 1
       : LIVE_QUOTE_RESOLVER_VERSION,
@@ -1032,6 +1065,7 @@ async function saveClosingQuoteSnapshot(
     quotes,
   };
   await storage.setSystemCache(LIVE_QUOTE_DB_CACHE_KEY, JSON.stringify(payload));
+  lastQuoteAttemptAt = payload.refreshedAt;
   if (!preservePendingResolverUpgrade) liveQuoteResolverUpgradePending = false;
   lastMarketRefreshDate = marketDate;
   if (quoteCompleted) lastCompletedQuoteDate = marketDate;
@@ -12476,8 +12510,10 @@ export async function registerRoutes(
     const debtFunds = correctedSets[correctedSetIndex++];
     const realEstateItems = correctedSets[correctedSetIndex++];
     const fixedIncomeItems = correctedSets[correctedSetIndex++];
-    const promoterHoldings = correctedSets[correctedSetIndex++];
-    const iiflHoldings = correctedSets[correctedSetIndex++];
+    const [promoterHoldings, iiflHoldings] = await Promise.all([
+      priceEquityLines(correctedSets[correctedSetIndex++]),
+      priceEquityLines(correctedSets[correctedSetIndex++]),
+    ]);
     const stfHoldings = correctedSets[correctedSetIndex++];
     phase("corrections");
     const holdingQuoteSymbol = (h: any, portfolio: any): string | undefined =>
@@ -23834,6 +23870,22 @@ Respond with ONLY valid JSON:
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
+  app.get("/api/market-data/freshness", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    await loadPersistedLiveQuotes();
+    const now = new Date();
+    const symbols = expectedQuoteSymbols;
+    const current = symbols.filter(symbol => isQuoteCurrent(liveQuoteCache.get(symbol), symbol, now)).length;
+    const missing = symbols.filter(symbol => !quoteDate(liveQuoteCache.get(symbol), symbol)).length;
+    res.json({
+      status: !symbols.length ? "unavailable" : current === symbols.length ? "current" : "stale",
+      expected: symbols.length, current, missing, stale: symbols.length - current - missing,
+      lastAttemptAt: lastQuoteAttemptAt,
+      nextRetryAt: lastQuoteAttemptAt ? new Date(Date.parse(lastQuoteAttemptAt) + 15 * 60_000).toISOString() : null,
+      description: "Shared stock and FX feed coverage, not a valuation certificate for every asset. Dates are checked against each market’s latest weekday close; exchange holidays may explain older prices. Statement-only assets and mutual-fund NAVs retain their own dates.",
+    });
+  });
+
   // ── MF Reconciliation routes (task #94) ──────────────────────────────────
   registerMfReconciliationRoutes(app, requireAuth, getUserId);
   registerResearchReportRoutes(app);
@@ -23844,7 +23896,10 @@ Respond with ONLY valid JSON:
     startEndOfDayScheduler(async () => {
       await loadPersistedLiveQuotes();
       const now = new Date();
-      if (!shouldRunQuoteRefresh(now, lastMarketRefreshDate, liveQuoteResolverUpgradePending)) return;
+      if (!shouldRunQuoteRefresh(now, lastMarketRefreshDate, liveQuoteResolverUpgradePending,
+        { completedDate: expectedQuoteSymbols.every(symbol => isQuoteCurrent(liveQuoteCache.get(symbol), symbol, now))
+          && lastCompletedNavDate === expectedQuoteDate("NSE.NS", now) ? lastCompletedQuoteDate : null,
+          lastAttemptAt: lastQuoteAttemptAt })) return;
       const lockClient = await pool.connect();
       let lockHeld = false;
       let lockClientFailure: Error | null = null;
@@ -23872,12 +23927,23 @@ Respond with ONLY valid JSON:
           try {
             const parsed = JSON.parse(persisted.value) as PersistedDailyQuotes;
             applyPersistedLiveQuoteMetadata(parsed);
+            // A different instance may have saved quotes since our last read.
+            // Merge those bytes before writing the attempt claim, not just dates.
+            for (const [symbol, quote] of Object.entries(parsed.quotes || {})) {
+              const previous = liveQuoteCache.get(symbol);
+              if (quote?.price > 0 && shouldReplaceQuote(previous, quote, symbol)) {
+                liveQuoteCache.set(symbol, { ...retainDailyQuoteProvenance(quote), ts: Date.now() });
+              }
+            }
           } catch { /* malformed cache is replaced by this run */ }
         }
         const lockedNow = new Date();
-        if (!shouldRunQuoteRefresh(lockedNow, lastMarketRefreshDate, liveQuoteResolverUpgradePending)) return;
+        if (!shouldRunQuoteRefresh(lockedNow, lastMarketRefreshDate, liveQuoteResolverUpgradePending,
+          { completedDate: expectedQuoteSymbols.every(symbol => isQuoteCurrent(liveQuoteCache.get(symbol), symbol, lockedNow))
+            && lastCompletedNavDate === expectedQuoteDate("NSE.NS", lockedNow) ? lastCompletedQuoteDate : null,
+            lastAttemptAt: lastQuoteAttemptAt })) return;
 
-        const marketDate = getMarketClock(lockedNow).dateKey;
+        const marketDate = expectedQuoteDate("NSE.NS", lockedNow);
         console.log(`[eod-market-data] Starting closing refresh for ${marketDate}`);
         // Claim today's one allowed attempt before any network call. During a
         // resolver upgrade, retain the old durable version until fetching
@@ -23895,14 +23961,10 @@ Respond with ONLY valid JSON:
         // restart cannot lose them after today's attempt was claimed.
         await saveClosingQuoteSnapshot(marketDate, quotesComplete, false);
 
-        await Promise.all(quoteResult.equityUpdates.map(async (update) => {
-          await storage.updateEquityLineHolding(update.id, {
-            marketPrice: update.marketPrice,
-            currentValue: update.currentValue,
-          }).catch((err: any) => {
-            console.error(`[eod-market-data] Equity bucket update failed for ${update.id}:`, err?.message || err);
-          });
-        }));
+        // Current values are read-time overlays shared by lists and summaries.
+        // A quote refresh must not overwrite imported holdings or corrections.
+        dashboardResponseCache.clear();
+        snapPerfCache.clear();
 
         // Known, approved holdings are priced and persisted before slower
         // unresolved-name discovery. This prevents one difficult issuer search
@@ -23917,7 +23979,8 @@ Respond with ONLY valid JSON:
 
         let navCompleted = false;
         const navCount = await fetchAmfiCurrentNavs({ forceRefresh: true }).then((navs) => {
-          navCompleted = navs.size > 0;
+          navCompleted = Array.from(navs.values()).some(nav =>
+            parseAmfiDate(nav.date) >= Date.parse(`${marketDate}T00:00:00Z`));
           return navs.size;
         }).catch((err: any) => {
             console.error("[eod-market-data] AMFI refresh failed:", err?.message || err);
@@ -23943,8 +24006,7 @@ Respond with ONLY valid JSON:
           }
         }
 
-        // attemptedMarketDate is durable even when a provider is unavailable:
-        // one closing attempt per business day, then statement/older values.
+        // The durable attempt timestamp bounds retries after provider failures.
         await saveClosingQuoteSnapshot(marketDate, quotesComplete, navCompleted);
         console.log(
           `[eod-market-data] Closing refresh complete: ${quoteResult.fetched}/${quoteResult.expected} quotes, ${navCount} NAVs, ${tenantIds.length} tenant classifications`,

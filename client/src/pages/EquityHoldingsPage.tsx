@@ -70,6 +70,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const { data: allLineHoldings = [], isLoading } = useQuery<EquityLineHolding[]>({
     queryKey: [config.queryKey],
     queryFn: () => fetch(config.apiBase).then((r) => r.json()),
+    refetchInterval: 60_000,
   });
   const globalEntityFilter = useEntityFilter();
   const holdings = allLineHoldings.filter((h) => globalEntityFilter.matchesName((h as any).entityName));
@@ -348,6 +349,8 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                 avgCost: h.avgCost ?? null,
                 marketPrice: h.marketPrice ?? null,
                 priceDate: (h as any).asOfDate || null,
+                priceNote: (h as any).priceMessage || null,
+                priceStatus: (h as any).priceStatus,
                 purchaseDate: h.purchaseDate ?? null,
                 purchaseValue: h.purchaseValue ?? null,
                 currentValue: h.currentValue ?? null,
@@ -379,6 +382,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                         {h.quantity != null && <span>Qty: {fmtQty(h.quantity)}</span>}
                         {h.avgCost != null && <span>Avg Cost: {fmtUnit(h.avgCost)}</span>}
                         {h.marketPrice != null && <span>Market Price: {fmtUnit(h.marketPrice)}</span>}
+                        {(h as any).priceMessage && <span className="text-amber-700">{(h as any).priceMessage}</span>}
                         {h.source && <span className="italic">Source: {h.source}</span>}
                       </div>
                       {h.notes && <p className="text-xs text-muted-foreground mt-1.5 italic">{h.notes}</p>}

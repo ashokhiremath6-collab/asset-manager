@@ -1,3 +1,4 @@
+import { expectedQuoteDate } from "./daily-quote";
 const MARKET_TIME_ZONE = "Asia/Kolkata";
 const REFRESH_HOUR = 16;
 const REFRESH_MINUTE = 15;
@@ -41,7 +42,14 @@ export function shouldRunQuoteRefresh(
   now: Date,
   lastRefreshDate: string | null,
   resolverUpgradePending: boolean,
+  state?: { completedDate: string | null; lastAttemptAt: string | null },
 ): boolean {
+  if (state) {
+    const lastAttempt = state.lastAttemptAt ? Date.parse(state.lastAttemptAt) : NaN;
+    // Shared durable cooldown also covers crashes after claiming an attempt.
+    if (Number.isFinite(lastAttempt) && now.getTime() - lastAttempt < 15 * 60_000) return false;
+    return resolverUpgradePending || state.completedDate !== expectedQuoteDate("NSE.NS", now);
+  }
   return resolverUpgradePending || shouldRunEndOfDayRefresh(now, lastRefreshDate);
 }
 

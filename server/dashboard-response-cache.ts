@@ -50,4 +50,9 @@ export class DashboardResponseCache<T> {
       if (key.startsWith(prefix)) this.entries.delete(key);
     });
   }
+
+  clear(): void {
+    this.revision++;
+    this.entries.clear();
+  }
 }

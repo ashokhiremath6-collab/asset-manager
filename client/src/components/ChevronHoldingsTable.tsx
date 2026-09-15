@@ -55,6 +55,8 @@ export interface ChevronRow {
   marketPriceInr?: number | null;
   /** Shown in small text under the market price (e.g. valuation date). */
   priceDate?: string | null;
+  priceNote?: string | null;
+  priceStatus?: "current" | "stale" | "statement";
   /** Optional source marker for a valuation, such as a live NAV or statement fallback. */
   valuationSource?: "live" | "statement";
   purchaseValue?: number | null;
@@ -1043,6 +1045,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         {h.marketPrice != null ? h.marketPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
                       </div>
                       {h.priceDate && <div className="text-[10px] text-foreground">({formatAssetDate(h.priceDate)})</div>}
+                      {h.priceNote && <div className={`text-[10px] whitespace-normal max-w-40 ${h.priceStatus === "current" ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400"}`}>{h.priceNote}</div>}
                     </td>
                     )}
                     {showInrColumns && !hide.has("marketPrice") && <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums whitespace-nowrap" data-private>{h.marketPriceInr != null ? fmtMoney(h.marketPriceInr, "INR") : "—"}</td>}

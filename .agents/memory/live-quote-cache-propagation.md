@@ -3,6 +3,16 @@ name: Quote cache propagation
 description: Durable rules for persisted market-price caches across autoscale instances and Indian security resolution.
 ---
 
+## Freshness is evidence, not an attempt timestamp
+
+A refresh attempt must not certify all prices as current. Keep provider observation dates separate from refresh timestamps, retain a visible stale/statement distinction, and never overwrite statement evidence merely to propagate a market quote.
+
+Provider preference applies only within the same dated close. An older Screener close must not displace a newer Yahoo fallback, either during collection or when reloading another instance's persisted cache.
+
+**Why:** A completed-looking daily cache still contained week-old prices while the Promoter register displayed copied prices without their dates. Claiming the day's attempt before network work then suppressed recovery for the remainder of the day.
+
+**How to apply:** Use a durable retry cooldown rather than a once-per-day failure lockout, assess completion from individual quote dates, and merge the latest persisted quotes after taking the refresh lock. Bound holdings-read concurrency so refreshing does not exhaust the database pool. Feed corrected quantities into a shared read-time valuation policy for lists and totals. Do not label a fetched Screener page as today's close unless the page supplies the close date. A shared stock/FX feed health indicator is not proof that every portfolio, NAV, or statement-only asset is current; disclose that scope and preserve each asset's own dated evidence.
+
 Treat quote collection and quote consumption as separate failure points. A successful durable refresh is not immediately visible on every autoscale instance if each process retains its own in-memory copy. Quote collection must also wait for holdings-derived company ticker seeding.
 
 **Why:** A production screenshot taken seconds after a cache rebuild showed a mixture of old and new pricing because the serving instance still held the previous cache. The refresh also raced ahead of company seeding, omitting valid Indian symbols whose holdings had no explicit ticker. DBS equity imports can retain the authoritative ISIN only in their evidence JSON, and a listed canonical record may exist without a provider ticker; stopping at either shape silently omits a valid quote. A resolver upgrade was once marked complete while merely claiming the attempt; the process stopped during the long fetch, leaving newly resolvable stocks unpriced with no retry. Even after limiting collection to current holdings, a Screener-first crawl could outlive the serving instance before any Yahoo fallbacks were persisted. A later refresh still stalled because a 25-symbol Yahoo batch timed out and a provider's advisory timeout did not guarantee its promise would settle. Yahoo can also return a successful batch response that silently omits valid symbols.
