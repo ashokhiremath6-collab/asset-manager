@@ -965,6 +965,7 @@ type ClosingQuoteFetchOptions = {
   onProgress?: (quotes: Record<string, DailyQuote>) => Promise<void> | void;
   onScreenerAttempt?: (symbol: string) => Promise<void> | void;
   refreshDeadline?: number;
+  cachedQuotes?: ReadonlyMap<string, DailyQuote>;
 };
 
 export async function fetchClosingQuotes(
@@ -978,13 +979,12 @@ export async function fetchClosingQuotes(
   let progressChain = Promise.resolve();
   const reportProgress = (quotes: Record<string, DailyQuote>): Promise<void> => {
     if (!options.onProgress || !Object.keys(quotes).length) return progressChain;
-    progressChain = progressChain.then(() => options.onProgress!(quotes)).then(() => undefined);
+    progressChain = progressChain.catch(() => {}).then(() => options.onProgress!(quotes)).then(() => undefined);
     return progressChain;
   };
   const reportScreenerAttempt = (symbol: string): Promise<void> => {
-    if (!options.onScreenerAttempt) return progressChain;
-    progressChain = progressChain.then(() => options.onScreenerAttempt!(symbol)).then(() => undefined);
-    return progressChain;
+    if (!options.onScreenerAttempt) return Promise.resolve();
+    return Promise.resolve(options.onScreenerAttempt(symbol));
   };
   const withProviderTimeout = async <T>(
     promise: Promise<T>,
@@ -1040,19 +1040,23 @@ export async function fetchClosingQuotes(
     // Screener remains authoritative for Indian securities when it responds,
     // but refinements have a global budget so partial provider outages cannot
     // outlive an autoscale instance or prevent Yahoo fallbacks being saved.
-    const SCREENER_REFINEMENT_BUDGET_MS = 25_000;
+    const SCREENER_REFINEMENT_BUDGET_MS = 60_000;
     const refinementDeadline = Math.min(
       Date.now() + SCREENER_REFINEMENT_BUDGET_MS,
       options.refreshDeadline || Number.POSITIVE_INFINITY,
     );
-    const indianSymbols = unique.filter((symbol) => /\.(?:NS|BO)$/i.test(symbol));
+    const needsFallback = (symbol: string) =>
+      !isQuoteCurrent(prices[symbol], symbol)
+      && !isQuoteCurrent(options.cachedQuotes?.get(symbol), symbol);
+    const indianSymbols = unique.filter((symbol) =>
+      /\.(?:NS|BO)$/i.test(symbol) && needsFallback(symbol));
     const fetchScreenerQuote = async (symbol: string, maxAttempts: number): Promise<void> => {
-      if (Date.now() >= refinementDeadline) return;
+      if (Date.now() >= refinementDeadline || !needsFallback(symbol)) return;
       try {
         const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
         for (let attempt = 0; attempt < maxAttempts && Date.now() < refinementDeadline; attempt++) {
-          // Persist the attempt before I/O. A killed worker therefore advances
-          // the fair queue on the next boot instead of retrying the same prefix.
+          // Stage fair-queue progress before I/O. The next quote batch or
+          // heartbeat checkpoints it, without a database round trip per stock.
           const progressTimeoutMs = Math.max(250, refinementDeadline - Date.now());
           await withProviderTimeout(
             reportScreenerAttempt(symbol),
@@ -1097,7 +1101,7 @@ export async function fetchClosingQuotes(
       quoteAttemptedAtBySymbol,
       screenerRefinementCursor,
     );
-    const missingIndianSymbols = indianSymbols.filter((symbol) => !prices[symbol]);
+    const missingIndianSymbols = indianSymbols.filter(needsFallback);
     const fairOrderIndex = new Map(fairIndianSymbols.map((symbol, index) => [symbol, index]));
     missingIndianSymbols.sort((left, right) =>
       (fairOrderIndex.get(left) || 0) - (fairOrderIndex.get(right) || 0));
@@ -1106,7 +1110,7 @@ export async function fetchClosingQuotes(
         (symbol) => fetchScreenerQuote(symbol, 1),
       ));
     }
-    const refinementSymbols = fairIndianSymbols.filter((symbol) => prices[symbol]?.source !== "screener");
+    const refinementSymbols = fairIndianSymbols.filter(needsFallback);
     for (let i = 0; i < refinementSymbols.length && Date.now() < refinementDeadline; i += 6) {
       await Promise.all(refinementSymbols.slice(i, i + 6).map(async (symbol) => {
         try {
@@ -1285,14 +1289,14 @@ async function refreshClosingQuoteSnapshot(context: RefreshRunContext): Promise<
       1,
       context.expectedSymbols.filter((candidate) => /\.(?:NS|BO)$/i.test(candidate)).length,
     );
-    // Persist the fair-queue advancement even when the provider returns no
-    // quote, so one unavailable issuer cannot monopolize future runs.
-    await saveClosingQuoteSnapshot(marketDate, false, false, true, false, context);
+    // The quote save, heartbeat, or final checkpoint persists these attempts.
+    // Do not serialize a full cache write before every provider request.
   };
   const fetched = await fetchClosingQuotes(collectionOrder, {
     onProgress: persistQuoteProgress,
     onScreenerAttempt: persistScreenerAttempt,
     refreshDeadline: context.deadline,
+    cachedQuotes: context.quotes,
   });
   assertRefreshOwner(context);
   const fetchedAt = Date.now();

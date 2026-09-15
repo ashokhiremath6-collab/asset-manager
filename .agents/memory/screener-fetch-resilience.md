@@ -21,3 +21,9 @@ For some BSE securities, alpha and numeric quote identifiers are not interchange
 **Why:** Treating provider aliases as equivalent can silently persist a plausible but wrong valuation.
 
 **How to apply:** Verify both identity and current price when selecting a BSE identifier. Prefer the exact Screener slug for Screener-primary collection, even when it is numeric, and retain the provider provenance.
+
+Validate price fallback with a full-sized stock universe and the affected stock at the end, not only a singleton provider probe.
+
+**Why:** A real Astec-only Screener call succeeded quickly while production never reached Astec. Queue capacity and database checkpoints, rather than provider availability, kept the stale tail unattempted.
+
+**How to apply:** Include Yahoo failure, already-current cached quotes, stale tail positions, and persistence callbacks in the same regression. Provider success alone does not establish production refresh success.

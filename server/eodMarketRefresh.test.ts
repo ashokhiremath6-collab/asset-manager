@@ -161,7 +161,7 @@ test("normal holdings endpoints do not call external market-data providers", () 
   assert.match(quoteCollector, /const missingYahooSymbols = unique\.filter/);
   assert.match(quoteCollector, /yahooFinanceRoutes\.quote\(symbol/);
   assert.match(quoteCollector, /Yahoo individual quote failed/);
-  assert.match(quoteCollector, /SCREENER_REFINEMENT_BUDGET_MS\s*=\s*25_000/);
+  assert.match(quoteCollector, /SCREENER_REFINEMENT_BUDGET_MS\s*=\s*60_000/);
   assert.match(quoteCollector, /forceRefresh:\s*true/);
   assert.match(quoteCollector, /withProviderTimeout\(\s*getScreenerData/);
   assert.match(quoteCollector, /shouldReplaceQuote\(prices\[symbol\], candidate, symbol\)/);
@@ -171,7 +171,7 @@ test("normal holdings endpoints do not call external market-data providers", () 
     "Quote fallback must receive the immutable per-run deadline",
   );
   assert.match(quoteCollector, /Math\.min\(4_000,\s*refinementDeadline - Date\.now\(\)\)/);
-  assert.match(quoteCollector, /const missingIndianSymbols = indianSymbols\.filter/);
+  assert.match(quoteCollector, /const missingIndianSymbols = indianSymbols\.filter\(needsFallback\)/);
   assert.match(quoteCollector, /missingIndianSymbols\.slice\(i, i \+ 6\)/);
   assert.match(quoteCollector, /fetchScreenerQuote\(symbol,\s*1\)/);
   assert.match(quoteCollector, /fetchScreenerQuote\(symbol,\s*2\)/);

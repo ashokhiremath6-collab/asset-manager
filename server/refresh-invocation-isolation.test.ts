@@ -3,6 +3,8 @@ import test from "node:test";
 import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import { isQuoteCurrent, shouldReplaceQuote } from "./daily-quote";
+import { normalizeYahooCurrency, orderRefreshSymbols } from "./market-data-refresh";
 
 const routes = fs.readFileSync(new URL("./routes.ts", import.meta.url), "utf8");
 const refreshSource = routes.slice(
@@ -71,4 +73,51 @@ test("NAV starts independently of quote delays and uses fenced persistence", () 
   assert.match(scheduler, /persist: \(data\) => persistRefreshNavs\(data, refreshContext\)/);
   assert.doesNotMatch(scheduler, /navBudget < 60_000/);
   assert.doesNotMatch(routes, /context\?\.deadline \?\? activeRefreshDeadline/);
+});
+
+test("full-universe Yahoo failure reaches the stale tail and skips current cached prices", async () => {
+  const collector = routes.slice(
+    routes.indexOf("export async function fetchClosingQuotes("),
+    routes.indexOf("async function refreshClosingQuoteSnapshot("),
+  ).replace("export async", "async");
+  const attempted: string[] = [];
+  const persisted = new Map<string, any>();
+  const observedAt = new Date().toISOString();
+  const symbols = [...Array.from({ length: 125 }, (_, i) => `STOCK${i}.NS`), "ASTEC.NS"];
+  const cachedQuotes = new Map(symbols.map((symbol, index) => [symbol, {
+    price: 552.35, currency: "INR", source: "yahoo" as const,
+    observedAt: index < 78 ? observedAt : "2026-09-07T09:59:59.000Z",
+  }]));
+  let yahooFailures = 0;
+  const sandbox: any = {
+    setTimeout, clearTimeout,
+    console: { warn() {}, error() {} },
+    isQuoteCurrent, shouldReplaceQuote, normalizeYahooCurrency, orderRefreshSymbols,
+    quoteAttemptedAtBySymbol: {}, screenerRefinementCursor: 0,
+    yahooFinanceRoutes: { quote: async () => {
+      yahooFailures++;
+      throw new Error("Yahoo unavailable");
+    } },
+    getScreenerData: async (ticker: string) => {
+      attempted.push(`${ticker}.NS`);
+      return { currentPrice: 674, quoteObservedAt: observedAt };
+    },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(ts.transpileModule(collector, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText, sandbox);
+  const prices = await sandbox.fetchClosingQuotes(symbols, {
+    cachedQuotes, refreshDeadline: Date.now() + 10_000,
+    onProgress: async (batch: Record<string, any>) => {
+      await new Promise(resolve => setTimeout(resolve, 2));
+      for (const [symbol, quote] of Object.entries(batch)) persisted.set(symbol, quote);
+    },
+  });
+  assert.ok(yahooFailures > 0);
+  assert.equal(attempted.length, 48);
+  assert.equal(attempted.some(symbol => Number(symbol.match(/\d+/)?.[0]) < 78), false);
+  assert.equal(prices["ASTEC.NS"].source, "screener");
+  assert.equal(persisted.get("ASTEC.NS").price, 674);
+  assert.equal(persisted.size, 48);
 });
