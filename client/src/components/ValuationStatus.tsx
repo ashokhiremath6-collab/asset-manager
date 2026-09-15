@@ -26,6 +26,8 @@ type LegacyValuationFields = {
 };
 
 export interface ValuationCoverage {
+  marketCurrent?: number;
+  marketTotal?: number;
   current?: number;
   stale?: number;
   undated?: number;
@@ -160,6 +162,8 @@ function rowHasFiniteValue(row: ValuationCoverageRow | null | undefined): boolea
  */
 export function summarizeValuations(rows: readonly unknown[] | null | undefined): ValuationCoverage {
   const summary: ValuationCoverage = {
+    marketCurrent: 0,
+    marketTotal: 0,
     current: 0,
     stale: 0,
     undated: 0,
@@ -189,6 +193,10 @@ export function summarizeValuations(rows: readonly unknown[] | null | undefined)
       ? "undated"
       : String(mark.status || "unavailable")) as keyof Pick<ValuationCoverage, "current" | "stale" | "undated" | "unavailable">;
     if (status in summary) summary[status] = Number(summary[status] || 0) + 1;
+    if (mark.source === "market-close" || mark.source === "nav") {
+      summary.marketTotal = Number(summary.marketTotal || 0) + 1;
+      if (status === "current") summary.marketCurrent = Number(summary.marketCurrent || 0) + 1;
+    }
     if (mark.source === "statement") summary.statement = Number(summary.statement || 0) + 1;
     if (mark.source === "manual") summary.manual = Number(summary.manual || 0) + 1;
   }
@@ -280,13 +288,19 @@ export function ValuationCoverageNotice({
   const total = Number(coverage.total || current + stale + undated + unavailable);
   if (total === 0) return null;
 
-  const currentLive = Math.max(0, current - statement - manual);
-  const incomplete = coverage.complete === false || stale > 0 || undated > 0 || unavailable > 0 || statement > 0 || manual > 0;
+  // Source totals overlap all statuses. Subtracting them from `current`
+  // incorrectly subtracts undated/stale statement values a second time.
+  const currentLive = coverage.marketCurrent == null
+    ? (statement + manual === 0 ? current : null)
+    : Number(coverage.marketCurrent);
+  const marketTotal = Number(coverage.marketTotal ?? Math.max(0, total - statement - manual));
+  const incomplete = stale > 0 || undated > 0 || unavailable > 0;
   const details = [
-    `${currentLive}/${total} current live`,
-    stale ? `${stale} stale` : null,
-    undated ? `${undated} undated` : null,
-    unavailable ? `${unavailable} unavailable` : null,
+    marketTotal > 0 && currentLive != null ? `${currentLive}/${marketTotal} market/NAV values up to date` : null,
+    stale ? `${stale} older valuations` : null,
+    undated ? `${undated} valuations need dates` : null,
+    unavailable ? `${unavailable} unavailable valuations` : null,
+    !marketTotal && !incomplete ? `${total} recorded valuations` : null,
   ].filter(Boolean).join(" · ");
   const sources = [
     statement ? `${statement} statement` : null,
@@ -312,8 +326,8 @@ export function ValuationCoverageNotice({
       {incomplete ? <AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> : <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />}
       <span>
         <span className="font-medium">Valuation coverage: {details}.</span>
-        {sources && <span className="ml-1">Statement/manual values are not live ({sources}).</span>}
-        {!compact && incomplete && <span className="ml-1">Review each holding’s source and valuation date before treating totals as current.</span>}
+        {sources && <span className="ml-1">Recorded values: {sources}. These use their recorded valuation dates, not daily market prices.</span>}
+        {!compact && incomplete && <span className="ml-1">Review older or undated entries in their asset sections; refreshing market prices cannot supply missing statement dates.</span>}
       </span>
     </div>
   );

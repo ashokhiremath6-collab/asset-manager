@@ -1068,6 +1068,7 @@ export async function fetchClosingQuotes(
           const screener = await withProviderTimeout(
             getScreenerData(screenerTicker, {
               forceRefresh: true,
+              quoteOnly: true,
               timeoutMs,
             }),
             timeoutMs,
@@ -25609,6 +25610,13 @@ Respond with ONLY valid JSON:
       current: quoteProgress.current,
       missing: quoteProgress.missing,
       stale: quoteProgress.stale,
+      quoteIssues: symbols.filter(symbol => !isQuoteCurrent(liveQuoteCache.get(symbol), symbol))
+        .map(symbol => ({
+          symbol,
+          date: quoteDate(liveQuoteCache.get(symbol), symbol),
+          source: liveQuoteCache.get(symbol)?.source || null,
+          status: quoteDate(liveQuoteCache.get(symbol), symbol) ? "stale" : "missing",
+        })),
       lastAttemptAt: effectiveAttemptAt,
       nextRetryAt: nextRetryMs == null
         ? null

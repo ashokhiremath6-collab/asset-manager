@@ -146,6 +146,8 @@ export function buildValuationMark(input: ValuationMarkInput, now = new Date()):
 }
 
 export type ValuationSummary = {
+  marketCurrent?: number;
+  marketTotal?: number;
   current: number;
   stale: number;
   undated: number;
@@ -163,6 +165,8 @@ export type ValuationSummary = {
  */
 export function summarizeValuations(marks: ValuationMark[]): ValuationSummary {
   const summary: ValuationSummary = {
+    marketCurrent: 0,
+    marketTotal: 0,
     current: 0,
     stale: 0,
     undated: 0,
@@ -174,6 +178,10 @@ export function summarizeValuations(marks: ValuationMark[]): ValuationSummary {
   };
   for (const mark of marks) {
     summary[mark.status]++;
+    if (mark.source === "market-close" || mark.source === "nav") {
+      summary.marketTotal!++;
+      if (mark.status === "current") summary.marketCurrent!++;
+    }
     if (mark.source === "statement") summary.statement++;
     if (mark.source === "manual") summary.manual++;
   }

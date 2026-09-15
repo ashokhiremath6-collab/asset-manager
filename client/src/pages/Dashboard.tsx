@@ -6,7 +6,7 @@ import { usePrivacy } from "@/contexts/PrivacyContext";
 import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
-import { PriceFreshnessNotice, ValuationSourceLabel } from "@/components/PriceFreshness";
+import { ValuationSourceLabel } from "@/components/PriceFreshness";
 import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -280,7 +280,6 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <PriceFreshnessNotice freshness={data.priceFreshness} />
       <ValuationCoverageNotice coverage={dashboardValuationCoverage} />
       {valuationIncomplete && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-800 dark:text-amber-300" data-testid="dashboard-valuation-incomplete">

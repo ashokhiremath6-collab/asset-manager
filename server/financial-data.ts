@@ -817,7 +817,7 @@ function extractListItems(html: string, sectionClass: string): string[] {
 
 export async function getScreenerData(
   screenerTicker: string,
-  options: { forceRefresh?: boolean; timeoutMs?: number } = {},
+  options: { forceRefresh?: boolean; timeoutMs?: number; quoteOnly?: boolean } = {},
 ): Promise<ScreenerData> {
   const cached = screenerCache[screenerTicker];
   if (!options.forceRefresh && cached && Date.now() - cached.ts < SCREENER_CACHE_TTL) {
@@ -845,9 +845,11 @@ export async function getScreenerData(
     };
 
     let html = await fetchPage(`https://www.screener.in/company/${screenerTicker}/consolidated/`);
-    if (!html || !html.includes('id="top-ratios"')) {
+    if (!html || !html.includes('id="top-ratios"')
+      || (options.quoteOnly && (!extractRatioValue(html.substring(html.indexOf('id="top-ratios"'), html.indexOf('id="top-ratios"') + 4000), 'Current Price')
+        || !screenerClosingDate(html)))) {
       html = await fetchPage(`https://www.screener.in/company/${screenerTicker}/`);
-    } else {
+    } else if (!options.quoteOnly) {
       const testRoce = extractRatioValue(html.substring(html.indexOf('id="top-ratios"'), html.indexOf('id="top-ratios"') + 4000), 'ROCE');
       if (!testRoce) {
         const standaloneHtml = await fetchPage(`https://www.screener.in/company/${screenerTicker}/`);

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 type FeedStatus = {
+  quoteIssues?: Array<{ symbol: string; date: string | null; source: string | null; status: string }>;
   status: "current" | "stale" | "unavailable";
   expected: number; current: number; stale: number; missing: number;
   lastAttemptAt: string | null; nextRetryAt: string | null; description: string;
@@ -73,13 +74,20 @@ export function MarketDataFreshness() {
         : isError || !data?.status ? "Market-price freshness could not be checked"
         : current ? `Market feed: ${data.current} quotes meet the dated-close check`
         : data.status === "unavailable" ? "Market feed unavailable — values may be from saved statements"
-        : `Market prices need attention: ${data.stale} older quotes · ${data.missing} missing or undated`}
+        : `Market feed: ${data.current}/${data.expected} quotes up to date · ${data.stale} older · ${data.missing} missing dates or prices`}
     </summary>
     <div className="mt-2 space-y-1">
       <p>{data?.description || "Prices must not be assumed current when the freshness check is unavailable. Check each holding’s valuation date."}</p>
+      {!!data?.quoteIssues?.length && <ul className="list-disc pl-4" aria-label="Quotes awaiting an update">
+        {data.quoteIssues.map(issue => <li key={issue.symbol}>
+          <span className="font-medium">{issue.symbol}</span>
+          {issue.date ? ` — last price dated ${issue.date}` : " — dated price unavailable"}
+          {issue.source ? ` (${issue.source})` : ""}
+        </li>)}
+      </ul>}
       {data?.lastAttemptAt && <p>Last refresh attempt: {new Date(data.lastAttemptAt).toLocaleString()}. An attempt is not proof that every quote refreshed.</p>}
       {!current && <p>Incomplete refreshes retry automatically with a 15-minute minimum interval while the app is running. Older prices remain visible rather than being replaced with zero.</p>}
-      {!current && <p>Returns and totals using older valuations should not be treated as current market performance.</p>}
+      {!current && <p>This is the shared market feed, not a count of affected holdings in the selected family. Statement-valued assets are assessed separately below.</p>}
     </div>
   </details>;
 }

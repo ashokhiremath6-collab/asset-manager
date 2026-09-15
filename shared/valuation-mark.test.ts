@@ -58,6 +58,8 @@ test("statement/manual marks remain separately counted and cannot complete live 
     }, now),
   ];
   assert.deepEqual(summarizeValuations(marks), {
+    marketCurrent: 1,
+    marketTotal: 1,
     current: 2,
     stale: 0,
     undated: 1,
