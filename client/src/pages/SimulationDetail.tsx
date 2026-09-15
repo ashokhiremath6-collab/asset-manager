@@ -18,6 +18,7 @@ import {
   FlaskConical, Search, Loader2, RefreshCw, BarChart3
 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { ValuationStatus } from "@/components/ValuationStatus";
 
 function fmtCurrency(val: number | null | undefined, currency: string = "INR") {
   if (val == null) return "—";
@@ -44,6 +45,12 @@ function fmtPct(val: number | null | undefined) {
 function fmtNum(val: number | null | undefined) {
   if (val == null) return "—";
   return val.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+}
+
+function normalizeQuoteDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? value : null;
 }
 
 const EMPTY_HOLDING_FORM = {
@@ -216,11 +223,12 @@ export default function SimulationDetail({ params }: { params: { id: string } })
           </h1>
           <div className="flex items-center gap-2 mt-1">
             {portfolio.theme && <Badge variant="secondary" className="text-xs">{portfolio.theme}</Badge>}
+            <Badge variant="outline" className="text-xs">Hypothetical · excluded from net worth</Badge>
             {portfolio.description && <span className="text-xs text-muted-foreground">{portfolio.description}</span>}
           </div>
         </div>
         <Button variant="outline" size="sm" onClick={() => refetch()} data-testid="button-refresh-simulation">
-          <RefreshCw className="size-3.5 mr-1" /> Refresh Prices
+          <RefreshCw className="size-3.5 mr-1" /> Refresh Quotes
         </Button>
         <Button size="sm" onClick={() => { setHoldingForm({ ...EMPTY_HOLDING_FORM, currency }); setShowAddHolding(true); }} data-testid="button-add-holding">
           <Plus className="size-4 mr-1" /> Add Stock
@@ -237,7 +245,7 @@ export default function SimulationDetail({ params }: { params: { id: string } })
           </Card>
           <Card>
             <CardContent className="p-4">
-              <p className="text-xs text-muted-foreground">Current Value</p>
+              <p className="text-xs text-muted-foreground">Simulated Value</p>
               <p data-testid="text-summary-current" className="text-lg font-bold font-mono">{fmtCurrency(summary.totalCurrentValue, currency)}</p>
             </CardContent>
           </Card>
@@ -286,8 +294,8 @@ export default function SimulationDetail({ params }: { params: { id: string } })
                     <TableHead className="text-right">Qty</TableHead>
                     <TableHead className="text-right">Buy Price ({currencySymbol(currency)})</TableHead>
                     <TableHead className="text-right">Invested ({currencySymbol(currency)})</TableHead>
-                    <TableHead className="text-right">Live Price ({currencySymbol(currency)})</TableHead>
-                    <TableHead className="text-right">Value ({currencySymbol(currency)})</TableHead>
+                    <TableHead className="text-right">Observed Quote ({currencySymbol(currency)})</TableHead>
+                    <TableHead className="text-right">Simulated Value ({currencySymbol(currency)})</TableHead>
                     <TableHead className="text-right">P&L ({currencySymbol(currency)})</TableHead>
                     <TableHead className="text-right">Return</TableHead>
                     <TableHead className="text-right">Day Chg</TableHead>
@@ -310,7 +318,17 @@ export default function SimulationDetail({ params }: { params: { id: string } })
                       <TableCell className="text-right font-mono text-sm">{fmtPrice(h.buyPrice, h.currency || currency)}</TableCell>
                       <TableCell className="text-right font-mono text-sm">{fmtAmt(h.invested, h.currency || currency)}</TableCell>
                       <TableCell className="text-right font-mono text-sm">
-                        {h.livePrice ? fmtPrice(h.livePrice, h.currency || currency) : <span className="text-muted-foreground text-xs">N/A</span>}
+                        <div className="flex flex-col items-end gap-0.5">
+                          {h.livePrice != null ? fmtPrice(h.livePrice, h.currency || currency) : <span className="text-muted-foreground text-xs">N/A</span>}
+                          <ValuationStatus
+                            source="market-close"
+                            asOfDate={normalizeQuoteDate(h.livePriceDate)}
+                            stale={normalizeQuoteDate(h.livePriceDate)
+                              ? Date.now() - Date.parse(normalizeQuoteDate(h.livePriceDate)!) > 3 * 24 * 60 * 60 * 1000
+                              : false}
+                            compact
+                          />
+                        </div>
                       </TableCell>
                       <TableCell className="text-right font-mono text-sm font-semibold">{fmtAmt(h.currentValue, h.currency || currency)}</TableCell>
                       <TableCell className={cn("text-right font-mono text-sm", h.gainValue >= 0 ? "text-emerald-700 font-semibold" : "text-red-600")}>

@@ -7,6 +7,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TrendingUp, TrendingDown, AlertCircle, BarChart3, ArrowUpRight, ArrowDownRight } from "lucide-react";
+import { ValuationStatus } from "@/components/ValuationStatus";
 
 interface SectorData {
   name: string;
@@ -15,6 +16,8 @@ interface SectorData {
   dayChange: number | null;
   weekChange: number | null;
   price: number | null;
+  quoteObservedAt?: string | null;
+  quoteSource?: string | null;
 }
 
 const STATIC_SECTORS: SectorData[] = [
@@ -60,6 +63,12 @@ function formatChange(change: number | null): string {
   return `${sign}${change.toFixed(2)}%`;
 }
 
+function normalizeSectorDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? value : null;
+}
+
 export default function SectorHeatmap() {
   const [view, setView] = useState<"day" | "week">("day");
   const [selectedSector, setSelectedSector] = useState<string | null>(null);
@@ -73,7 +82,8 @@ export default function SectorHeatmap() {
 
   const sectors: SectorData[] = data?.sectors || (isError ? STATIC_SECTORS : []);
   const holdingsBySector: Record<string, any[]> = data?.holdingsBySector || {};
-  const hasLiveData = !isError && sectors.some((s) => s.dayChange !== null);
+  const isStaticReference = isError && !data;
+  const hasDatedMarketData = !isStaticReference && sectors.some((s) => s.dayChange !== null && !!s.quoteObservedAt);
 
   const sectorsUp = sectors.filter((s) => {
     const val = view === "day" ? s.dayChange : s.weekChange;
@@ -126,14 +136,20 @@ export default function SectorHeatmap() {
           <h2 className="text-3xl font-bold tracking-tight" data-testid="text-sector-heatmap-title">Sector Heatmap</h2>
           <p className="text-muted-foreground">Market sector performance overview</p>
           <p className="text-xs text-muted-foreground mt-1">
-            <span className="font-medium text-foreground/70">Source:</span> Sector % changes from representative NSE sector ETF prices via <span className="font-medium">Yahoo Finance</span>. Prices are cached for 5 minutes; intraday data may lag by 15–20 minutes.
+             {isStaticReference ? (
+               <><span className="font-medium text-foreground/70">Reference only:</span> sector names and representative tickers are shown, but no market observations are available.</>
+             ) : hasDatedMarketData ? (
+               <><span className="font-medium text-foreground/70">Source:</span> Sector % changes from representative NSE sector ETF prices via <span className="font-medium">Yahoo Finance</span>. Prices are cached for 5 minutes; intraday data may lag by 15–20 minutes.</>
+             ) : (
+               <><span className="font-medium text-foreground/70">Unavailable:</span> provider observation dates are missing, so sector changes are not treated as current.</>
+             )}
           </p>
         </div>
         <div className="flex items-center gap-3">
-          {!hasLiveData && (
+           {!hasDatedMarketData && (
             <Badge variant="outline" className="gap-1 text-yellow-600 border-yellow-600/30" data-testid="badge-data-unavailable">
               <AlertCircle className="size-3" />
-              Data unavailable
+               {isStaticReference ? "Reference only" : "Data unavailable"}
             </Badge>
           )}
           <Tabs value={view} onValueChange={(v) => setView(v as "day" | "week")} data-testid="tabs-view-toggle">
@@ -236,6 +252,16 @@ export default function SectorHeatmap() {
                     <p className={`text-xs font-mono mt-0.5 ${change !== null ? "text-white/60" : "text-muted-foreground"}`} data-testid={`text-sector-other-change-${sector.name.toLowerCase().replace(/\s+/g, "-")}`}>
                       {view === "day" ? "1W" : "1D"}: {formatChange(otherChange)}
                     </p>
+                  )}
+                  {!isStaticReference && (change !== null || sector.price !== null) && (
+                    <ValuationStatus
+                      source="market-close"
+                      asOfDate={normalizeSectorDate(sector.quoteObservedAt)}
+                      stale={normalizeSectorDate(sector.quoteObservedAt)
+                        ? Date.now() - Date.parse(normalizeSectorDate(sector.quoteObservedAt)!) > 3 * 24 * 60 * 60 * 1000
+                        : false}
+                      compact
+                    />
                   )}
                 </div>
               </div>

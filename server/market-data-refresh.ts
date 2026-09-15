@@ -7,7 +7,9 @@
  */
 
 export const MARKET_REFRESH_COOLDOWN_MS = 15 * 60_000;
-export const MARKET_REFRESH_LEASE_MS = 2 * 60_000;
+/** The lease is intentionally shorter than the overall worker budget. */
+export const MARKET_REFRESH_LEASE_MS = 30_000;
+export const MARKET_REFRESH_OVERALL_BUDGET_MS = 90_000;
 
 export type RefreshWorkerStatus = "idle" | "in_progress" | "abandoned";
 
@@ -18,6 +20,68 @@ export interface RefreshWorkerMetadata {
   heartbeatAt?: string | null;
   completedAt?: string | null;
   abandonedAt?: string | null;
+}
+
+export interface RefreshLeaseMetadata {
+  ownerToken: string;
+  expiresAt: string;
+  generation?: number;
+}
+
+export function leaseIsActive(
+  lease: RefreshLeaseMetadata | null | undefined,
+  now = new Date(),
+): boolean {
+  if (!lease?.ownerToken || !lease.expiresAt) return false;
+  const expiresAt = Date.parse(lease.expiresAt);
+  return Number.isFinite(expiresAt) && expiresAt > now.getTime();
+}
+
+export function leaseCanWrite(
+  lease: RefreshLeaseMetadata | null | undefined,
+  ownerToken: string,
+  now = new Date(),
+): boolean {
+  return leaseIsActive(lease, now) && lease?.ownerToken === ownerToken;
+}
+
+export function nextLeaseExpiry(
+  now: Date,
+  deadline: Date,
+  leaseMs = MARKET_REFRESH_LEASE_MS,
+): string {
+  return new Date(Math.min(now.getTime() + leaseMs, deadline.getTime())).toISOString();
+}
+
+/**
+ * Yahoo labels London pence as GBp (lower-case p) or GBX. Preserve that raw
+ * spelling before upper-casing: GBP is pounds while GBp/GBX are pence.
+ */
+export function normalizeYahooCurrency(
+  price: number,
+  rawCurrency: unknown,
+): { price: number; currency: string | null } {
+  if (typeof rawCurrency !== "string" || !rawCurrency.trim()) {
+    return { price, currency: null };
+  }
+  const raw = rawCurrency.trim();
+  const upper = raw.toUpperCase();
+  const pence = raw === "GBp" || upper === "GBX";
+  return {
+    price: pence ? price / 100 : price,
+    currency: pence ? "GBP" : upper,
+  };
+}
+
+export function isUnverifiedLegacyLondonGbp(
+  symbol: string,
+  currency: unknown,
+  resolverVersion: number,
+  fixedRevision: number,
+): boolean {
+  return /\.L$/i.test(symbol)
+    && String(currency || "").toUpperCase() === "GBP"
+    && (!Number.isFinite(resolverVersion) || resolverVersion < fixedRevision);
 }
 
 export function refreshWorkerStatus(

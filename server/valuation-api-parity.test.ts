@@ -1,0 +1,704 @@
+// Requires the normal development test database schema.
+//
+// This is intentionally an API-consumer test rather than a pure valuation test.
+// It seeds one synthetic tenant, serves the real route handlers over HTTP, and
+// compares the values/date marks exposed by the current-holdings, dashboard,
+// family, LRS, foreign-summary, and MF-consolidated consumers.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { createServer, type Server } from "node:http";
+import express from "express";
+import { eq, inArray } from "drizzle-orm";
+import {
+  entities,
+  equityHoldings,
+  familyGroupMembers,
+  familyGroups,
+  bankCashAccounts,
+  bankCashBalances,
+  bankCashStatementImports,
+  holdingCorrections,
+  lrsEntryMetadata,
+  portfolios,
+  snapshots,
+  systemCache,
+  tenantMembers,
+  tenants,
+  users,
+} from "@shared/schema";
+import { currentIstIsoDate } from "@shared/ist-date";
+import { db } from "./db";
+import { registerRoutes } from "./routes";
+import { quoteDate } from "./daily-quote";
+import { setAmfiNavPersistence } from "./mf-data";
+
+const TAG = `valuation-api-parity-${process.pid}-${Date.now()}`;
+const USD_INR = 85;
+const AAPL_PRICE = 200;
+const GOOGL_PRICE = 150;
+const META_PRICE = 500;
+const AMZN_PRICE = 400;
+const MF_NAV = 42;
+const MF_ISIN = "INF123456789";
+
+let server: Server | undefined;
+let baseUrl = "";
+let userId = "";
+let tenantId = "";
+let ownerAId = "";
+let ownerBId = "";
+let familyGroupAId = "";
+let familyGroupBId = "";
+let directPortfolioId = "";
+let directSnapshotId = "";
+let directHoldingId = "";
+let ownerBPortfolioId = "";
+let ownerBSnapshotId = "";
+let mfPortfolioId = "";
+let mfSnapshotId = "";
+let foreignPortfolioId = "";
+let foreignSnapshotId = "";
+let historicalSnapshotId = "";
+let historicalHoldingId = "";
+let foreignHoldingIds: string[] = [];
+let previousQuoteCache: { key: string; value: string; updatedAt: Date } | undefined;
+let quoteMarketDateForTest = "";
+let usdBankAccountId = "";
+let cadBankAccountId = "";
+
+function isoDaysBefore(iso: string, days: number): string {
+  const date = new Date(`${iso}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() - days);
+  return date.toISOString().slice(0, 10);
+}
+
+function amfiDate(iso: string): string {
+  const date = new Date(`${iso}T00:00:00.000Z`);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${String(date.getUTCDate()).padStart(2, "0")}-${months[date.getUTCMonth()]}-${date.getUTCFullYear()}`;
+}
+
+function approx(actual: unknown, expected: number, label: string): void {
+  assert.equal(typeof actual, "number", `${label} should be numeric`);
+  assert.ok(Math.abs(Number(actual) - expected) < 1e-6, `${label}: expected ${expected}, got ${actual}`);
+}
+
+async function request(path: string): Promise<{ status: number; body: any }> {
+  const response = await fetch(`${baseUrl}${path}`);
+  const text = await response.text();
+  let body: any = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = text;
+    }
+  }
+  return {
+    status: response.status,
+    body,
+  };
+}
+
+before(async () => {
+  const now = new Date(Date.now() - 60_000);
+  const quoteObservedAt = now.toISOString();
+  const quoteMarketDate = quoteDate(
+    { price: 1, currency: "USD", observedAt: quoteObservedAt },
+    "AAPL",
+  );
+  assert.ok(quoteMarketDate, "synthetic quote must have a market date");
+  quoteMarketDateForTest = quoteMarketDate;
+  const utcDate = now.toISOString().slice(0, 10);
+  const istDate = currentIstIsoDate();
+  const staleObservedAt = new Date(now.getTime() - 10 * 86_400_000).toISOString();
+
+  [previousQuoteCache] = await db.select().from(systemCache)
+    .where(eq(systemCache.key, "daily_market_close_quotes")).limit(1);
+
+  const quoteSnapshot = {
+    resolverVersion: 14,
+    marketDate: istDate,
+    attemptedMarketDate: istDate,
+    completedMarketDate: istDate,
+    refreshedAt: quoteObservedAt,
+    expectedSymbols: ["AAPL", "GOOGL", "META", "AMZN", "USDINR=X"],
+    quotes: {
+      AAPL: {
+        price: AAPL_PRICE, currency: "USD", source: "yahoo",
+        observedAt: quoteObservedAt,
+      },
+      GOOGL: {
+        price: GOOGL_PRICE, currency: "USD", source: "yahoo",
+        observedAt: quoteObservedAt,
+      },
+      // The undated quote is deliberately present in the persisted cache. The
+      // dated current snapshot must retain its statement value instead.
+      META: {
+        price: META_PRICE, currency: "USD", source: "yahoo",
+      },
+      // This quote is older than the current statement evidence and must also
+      // fall back to the stored value.
+      AMZN: {
+        price: AMZN_PRICE, currency: "USD", source: "yahoo",
+        observedAt: staleObservedAt,
+      },
+      "USDINR=X": {
+        price: USD_INR, currency: "INR", source: "yahoo",
+        // Keep the dated INR close on the same market date as the equity
+        // close. The persisted FX resolver validates the date, not intraday
+        // timestamp, and this avoids a timezone-boundary false "stale" mark.
+        observedAt: `${quoteMarketDate}T12:00:00.000Z`,
+      },
+    },
+  };
+  await db.insert(systemCache).values({
+    key: "daily_market_close_quotes",
+    value: JSON.stringify(quoteSnapshot),
+  }).onConflictDoUpdate({
+    target: systemCache.key,
+    set: { value: JSON.stringify(quoteSnapshot), updatedAt: new Date() },
+  });
+
+  // MF page requests use persisted AMFI data and never contact AMFI. This
+  // synthetic entry matches by ISIN, which exercises the same route overlay as
+  // a real NAVAll.txt row without adding production data or making network I/O.
+  setAmfiNavPersistence({
+    load: async () => ({
+      "900001": {
+        nav: MF_NAV,
+        date: amfiDate(utcDate),
+        schemeName: `${TAG} Growth Fund - Regular Plan - Growth`,
+        isinGrowth: MF_ISIN,
+        isinDiv: null,
+      },
+    }),
+    save: async () => {},
+  });
+
+  const [user] = await db.insert(users).values({
+    username: `${TAG}-user`,
+    password: "test-only",
+  }).returning();
+  userId = user.id;
+  const [tenant] = await db.insert(tenants).values({
+    name: TAG,
+    slug: TAG,
+    status: "active",
+  }).returning();
+  tenantId = tenant.id;
+  await db.insert(tenantMembers).values({
+    tenantId,
+    userId,
+    role: "owner",
+    status: "active",
+  });
+
+  const [ownerA, ownerB] = await db.insert(entities).values([
+    { name: `${TAG}-owner-a`, tenantId, userId },
+    { name: `${TAG}-owner-b`, tenantId, userId },
+  ]).returning();
+  ownerAId = ownerA.id;
+  ownerBId = ownerB.id;
+  const [groupA, groupB] = await db.insert(familyGroups).values([
+    { tenantId, name: `${TAG}-family-a` },
+    { tenantId, name: `${TAG}-family-b` },
+  ]).returning();
+  familyGroupAId = groupA.id;
+  familyGroupBId = groupB.id;
+  await db.insert(familyGroupMembers).values([
+    { tenantId, groupId: familyGroupAId, entityName: ownerA.name },
+    { tenantId, groupId: familyGroupBId, entityName: ownerB.name },
+  ]);
+
+  // Keep one dated convertible foreign balance and one deliberately
+  // unconvertible balance under owner A. The latter must be excluded rather
+  // than converted with a fabricated/default rate, and must not make an
+  // unrelated owner scope incomplete.
+  const [usdBankAccount, cadBankAccount] = await db.insert(bankCashAccounts).values([
+    {
+      tenantId,
+      entityId: ownerAId,
+      bankName: `${TAG} USD Bank`,
+      accountType: "SAVINGS",
+      currency: "USD",
+      source: "synthetic_test",
+      createdBy: userId,
+    },
+    {
+      tenantId,
+      entityId: ownerAId,
+      bankName: `${TAG} CAD Bank Missing FX`,
+      accountType: "SAVINGS",
+      currency: "CAD",
+      source: "synthetic_test",
+      createdBy: userId,
+    },
+  ]).returning();
+  usdBankAccountId = usdBankAccount.id;
+  cadBankAccountId = cadBankAccount.id;
+  await db.insert(bankCashBalances).values([
+    {
+      tenantId,
+      accountId: usdBankAccountId,
+      balanceDate: quoteMarketDate,
+      latestBalance: "100.00",
+      source: "synthetic_test",
+    },
+    {
+      tenantId,
+      accountId: cadBankAccountId,
+      balanceDate: quoteMarketDate,
+      latestBalance: "50.00",
+      source: "synthetic_test",
+    },
+  ]);
+
+  const [directPortfolio] = await db.insert(portfolios).values({
+    name: `${TAG}-direct-a`,
+    type: "DIRECT_EQUITY",
+    currency: "USD",
+    market: "US",
+    tenantId,
+    userId,
+    entityId: ownerAId,
+    familyGroupId: familyGroupAId,
+  }).returning();
+  directPortfolioId = directPortfolio.id;
+  const [ownerBPortfolio] = await db.insert(portfolios).values({
+    name: `${TAG}-direct-b`,
+    type: "DIRECT_EQUITY",
+    currency: "USD",
+    market: "US",
+    tenantId,
+    userId,
+    entityId: ownerBId,
+    familyGroupId: familyGroupBId,
+  }).returning();
+  ownerBPortfolioId = ownerBPortfolio.id;
+  const [mfPortfolio] = await db.insert(portfolios).values({
+    name: `${TAG}-mutual-fund`,
+    type: "MUTUAL_FUND",
+    currency: "INR",
+    market: "India",
+    tenantId,
+    userId,
+    entityId: ownerAId,
+    familyGroupId: familyGroupAId,
+  }).returning();
+  mfPortfolioId = mfPortfolio.id;
+  const [foreignPortfolio] = await db.insert(portfolios).values({
+    name: `${TAG}-lrs`,
+    type: "FOREIGN_STOCKS",
+    currency: "USD",
+    market: "US",
+    tenantId,
+    userId,
+    entityId: ownerAId,
+    familyGroupId: familyGroupAId,
+  }).returning();
+  foreignPortfolioId = foreignPortfolio.id;
+
+  const [directSnapshot] = await db.insert(snapshots).values({
+    portfolioId: directPortfolioId,
+    asOfDate: quoteMarketDate,
+    evidenceKind: "CURRENT",
+    totalValue: 100,
+  }).returning();
+  directSnapshotId = directSnapshot.id;
+  const [ownerBSnapshot] = await db.insert(snapshots).values({
+    portfolioId: ownerBPortfolioId,
+    asOfDate: quoteMarketDate,
+    evidenceKind: "CURRENT",
+    totalValue: 20,
+  }).returning();
+  ownerBSnapshotId = ownerBSnapshot.id;
+  const [mfSnapshot] = await db.insert(snapshots).values({
+    portfolioId: mfPortfolioId,
+    asOfDate: utcDate,
+    evidenceKind: "CURRENT",
+    totalValue: 100,
+  }).returning();
+  mfSnapshotId = mfSnapshot.id;
+  const [foreignSnapshot] = await db.insert(snapshots).values({
+    portfolioId: foreignPortfolioId,
+    asOfDate: quoteMarketDate,
+    evidenceKind: "CURRENT",
+    totalValue: 1_432,
+  }).returning();
+  foreignSnapshotId = foreignSnapshot.id;
+
+  const [directHolding] = await db.insert(equityHoldings).values({
+    snapshotId: directSnapshotId,
+    entityId: ownerAId,
+    companyName: `${TAG} Apple`,
+    ticker: "AAPL",
+    market: "US",
+    currency: "USD",
+    quantity: 3,
+    avgCost: 30,
+    purchaseValue: 100,
+    marketPrice: 30,
+    currentValue: 100,
+  }).returning();
+  directHoldingId = directHolding.id;
+  await db.insert(equityHoldings).values({
+    snapshotId: ownerBSnapshotId,
+    entityId: ownerBId,
+    companyName: `${TAG} Apple B`,
+    ticker: "AAPL",
+    market: "US",
+    currency: "USD",
+    quantity: 1,
+    avgCost: 20,
+    purchaseValue: 20,
+    marketPrice: 20,
+    currentValue: 20,
+  });
+  await db.insert(equityHoldings).values({
+    snapshotId: mfSnapshotId,
+    entityId: ownerAId,
+    companyName: `${TAG} Growth Fund - Regular Plan - Growth`,
+    isin: MF_ISIN,
+    market: "India",
+    currency: "INR",
+    quantity: 10,
+    avgCost: 10,
+    purchaseValue: 100,
+    marketPrice: 10,
+    currentValue: 100,
+    rawRowJson: { isin: MF_ISIN },
+  });
+  const foreignHoldings = await db.insert(equityHoldings).values([
+    {
+      snapshotId: foreignSnapshotId,
+      entityId: ownerAId,
+      companyName: `${TAG} Google`,
+      ticker: "GOOGL",
+      market: "US",
+      currency: "USD",
+      quantity: 2,
+      avgCost: 50,
+      purchaseValue: 100,
+      marketPrice: 50,
+      currentValue: 100,
+    },
+    {
+      snapshotId: foreignSnapshotId,
+      entityId: ownerAId,
+      companyName: `${TAG} Meta undated`,
+      ticker: "META",
+      market: "US",
+      currency: "USD",
+      quantity: 1,
+      avgCost: 100,
+      purchaseValue: 222,
+      marketPrice: 222,
+      currentValue: 222,
+    },
+    {
+      snapshotId: foreignSnapshotId,
+      entityId: ownerAId,
+      companyName: `${TAG} Amazon stale`,
+      ticker: "AMZN",
+      market: "US",
+      currency: "USD",
+      quantity: 1,
+      avgCost: 100,
+      purchaseValue: 333,
+      marketPrice: 333,
+      currentValue: 333,
+    },
+    {
+      snapshotId: foreignSnapshotId,
+      entityId: ownerAId,
+      companyName: `${TAG} Manual LRS`,
+      market: "US",
+      currency: "USD",
+      quantity: 1,
+      avgCost: 777,
+      purchaseValue: 777,
+      marketPrice: 777,
+      currentValue: 777,
+      rawRowJson: { sourceKind: "manual" },
+    },
+  ]).returning();
+  foreignHoldingIds = foreignHoldings.map((holding) => holding.id);
+
+  // A quantity-only correction must flow through every current consumer while
+  // still allowing the verified quote to replace the stored market value.
+  await db.insert(holdingCorrections).values({
+    tenantId,
+    holdingFamily: "equity_holding",
+    holdingId: foreignHoldingIds[0],
+    correctionMode: "OVERLAY",
+    version: 1,
+    beforeValues: { quantity: 2 },
+    afterValues: { quantity: 3 },
+    reason: `${TAG} corrected units`,
+    actorUserId: userId,
+  });
+  await db.insert(lrsEntryMetadata).values({
+    tenantId,
+    holdingId: foreignHoldingIds[3],
+    investmentType: "PUBLIC STOCK",
+    isManualEntry: true,
+    valuationDate: utcDate,
+    notes: `${TAG} manual authority`,
+  });
+
+  // A historical source in the same portfolio is deliberately excluded from
+  // live overlays. It proves the report/current-holdings route respects source
+  // evidence rather than relabelling old evidence as today's market value.
+  const [historicalSnapshot] = await db.insert(snapshots).values({
+    portfolioId: directPortfolioId,
+    asOfDate: isoDaysBefore(quoteMarketDate, 1),
+    evidenceKind: "HISTORY_ONLY",
+    totalValue: 90,
+  }).returning();
+  historicalSnapshotId = historicalSnapshot.id;
+  const [historicalHolding] = await db.insert(equityHoldings).values({
+    snapshotId: historicalSnapshotId,
+    entityId: ownerAId,
+    companyName: `${TAG} historical Apple`,
+    ticker: "AAPL",
+    market: "US",
+    currency: "USD",
+    quantity: 9,
+    purchaseValue: 90,
+    marketPrice: 10,
+    currentValue: 90,
+  }).returning();
+  historicalHoldingId = historicalHolding.id;
+
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: userId, username: `${TAG}-user`, password: "test-only" };
+    req.isAuthenticated = () => true;
+    (req as any).session = {};
+    next();
+  });
+  server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>((resolve, reject) => {
+    server!.once("error", reject);
+    server!.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  baseUrl = `http://127.0.0.1:${address.port}`;
+});
+
+after(async () => {
+  try {
+    if (server?.listening) {
+      await new Promise<void>((resolve, reject) =>
+        server!.close(error => error ? reject(error) : resolve()));
+    }
+
+    // Restore the process-global test hooks as far as the public API permits.
+    // fetchAmfiCurrentNavs has no exported cache invalidator; test files run in
+    // isolated workers, while the persistence loader is reset for any later
+    // caller in this worker.
+    setAmfiNavPersistence({ load: async () => null, save: async () => {} });
+
+    if (tenantId) {
+      await db.delete(holdingCorrections).where(eq(holdingCorrections.tenantId, tenantId));
+      await db.delete(lrsEntryMetadata).where(eq(lrsEntryMetadata.tenantId, tenantId));
+      // Bank balances/imports are children of accounts and must be removed
+      // before accounts, entities, and the tenant.
+      await db.delete(bankCashStatementImports).where(eq(bankCashStatementImports.tenantId, tenantId));
+      await db.delete(bankCashBalances).where(eq(bankCashBalances.tenantId, tenantId));
+      await db.delete(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
+    }
+
+    // Do not rely on a hand-maintained holding-id list here. A failed setup or
+    // a later fixture addition must never leave a snapshot child behind and
+    // block snapshot deletion with an FK error.
+    const ownedPortfolioRows = tenantId
+      ? await db.select({ id: portfolios.id }).from(portfolios)
+        .where(eq(portfolios.tenantId, tenantId))
+      : [];
+    const ownedPortfolioIds = ownedPortfolioRows.map(row => row.id);
+    const ownedSnapshotRows = ownedPortfolioIds.length
+      ? await db.select({ id: snapshots.id }).from(snapshots)
+        .where(inArray(snapshots.portfolioId, ownedPortfolioIds))
+      : [];
+    const ownedSnapshotIds = ownedSnapshotRows.map(row => row.id);
+    if (ownedSnapshotIds.length) {
+      await db.delete(equityHoldings).where(inArray(equityHoldings.snapshotId, ownedSnapshotIds));
+      await db.delete(snapshots).where(inArray(snapshots.id, ownedSnapshotIds));
+    }
+    if (ownedPortfolioIds.length) {
+      await db.delete(portfolios).where(inArray(portfolios.id, ownedPortfolioIds));
+    }
+    if (tenantId) await db.delete(familyGroupMembers).where(eq(familyGroupMembers.tenantId, tenantId));
+    const groupIds = [familyGroupAId, familyGroupBId].filter(Boolean);
+    if (groupIds.length) await db.delete(familyGroups).where(inArray(familyGroups.id, groupIds));
+    if (tenantId) await db.delete(entities).where(eq(entities.tenantId, tenantId));
+    if (tenantId) await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, tenantId));
+    if (tenantId) await db.delete(tenants).where(eq(tenants.id, tenantId));
+    if (userId) await db.delete(users).where(eq(users.id, userId));
+  } finally {
+    // Cache restoration is independent of fixture cleanup: an assertion or FK
+    // cleanup failure must never leave synthetic market data in the dev DB.
+    if (previousQuoteCache) {
+      await db.insert(systemCache).values(previousQuoteCache).onConflictDoUpdate({
+        target: systemCache.key,
+        set: { value: previousQuoteCache.value, updatedAt: previousQuoteCache.updatedAt },
+      });
+    } else {
+      await db.delete(systemCache).where(eq(systemCache.key, "daily_market_close_quotes"));
+    }
+  }
+});
+
+test("current holdings, dashboard, family, and report consumers share dated stock/MF marks", async () => {
+  const currentHoldings = await request(`/api/snapshots/${directSnapshotId}/holdings`);
+  assert.equal(currentHoldings.status, 200);
+  const currentStock = currentHoldings.body.find((holding: any) => holding.id === directHoldingId);
+  assert.ok(currentStock);
+  approx(currentStock.currentValue, 3 * AAPL_PRICE, "current stock native value");
+  approx(currentStock.currentValueInr, 3 * AAPL_PRICE * USD_INR, "current stock INR value");
+  assert.equal(currentStock.valuation.source, "market-close");
+  assert.equal(currentStock.valuation.asOfDate, quoteMarketDateForTest);
+
+  const mf = await request("/api/portfolios/mf-consolidated");
+  assert.equal(mf.status, 200);
+  const mfHolding = mf.body.holdings.find((holding: any) => holding.isin === MF_ISIN);
+  assert.ok(mfHolding);
+  approx(mfHolding.currentValue, 10 * MF_NAV, "MF units multiplied by NAV");
+  assert.equal(mfHolding.marketPrice, MF_NAV);
+  assert.equal(mfHolding.performance.valuation.source, "nav");
+  assert.equal(mfHolding.performance.valuation.asOfDate, new Date(
+    `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`,
+  ).toISOString().slice(0, 10));
+  assert.equal(mf.body.navFreshness.liveHoldings, 1);
+  approx(mf.body.totalValue, 10 * MF_NAV, "MF consolidated total");
+
+  const bankCash = await request("/api/bank-cash");
+  assert.equal(bankCash.status, 200);
+  const usdBank = bankCash.body.find((row: any) => row.id === usdBankAccountId);
+  const cadBank = bankCash.body.find((row: any) => row.id === cadBankAccountId);
+  assert.ok(usdBank);
+  assert.ok(cadBank);
+  approx(Number(usdBank.latestBalance), 100, "dated USD bank balance");
+  assert.equal(usdBank.balanceDate, quoteMarketDateForTest);
+  approx(Number(cadBank.latestBalance), 50, "undated-FX CAD bank balance");
+  assert.equal(cadBank.balanceDate, quoteMarketDateForTest);
+
+  const dashboard = await request("/api/dashboard");
+  assert.equal(dashboard.status, 200);
+  approx(dashboard.body.totalValue, 51_000 + 17_000 + 420 + 151_470 + 8_500, "dashboard total INR");
+  approx(dashboard.body.typeBreakdown["Direct Equity"], 68_000, "dashboard direct equity subtotal");
+  approx(dashboard.body.typeBreakdown["Mutual Funds"], 420, "dashboard MF subtotal");
+  approx(dashboard.body.typeBreakdown.LRS, 151_470, "dashboard LRS subtotal");
+  approx(dashboard.body.typeBreakdown["Bank Cash"], 8_500, "dashboard dated USD bank cash");
+  assert.equal(dashboard.body.valuationComplete, false);
+  assert.ok(dashboard.body.valuationWarnings.some((warning: string) => /CAD/.test(warning)));
+  const bankBreakdown = dashboard.body.portfolioBreakdown.find(
+    (row: any) => row.name === "Bank Cash",
+  );
+  assert.ok(bankBreakdown);
+  approx(bankBreakdown.valueInr, 8_500, "dashboard bank cash INR value");
+  assert.equal(bankBreakdown.valuationCoverage.total, 2);
+  assert.equal(bankBreakdown.valuationCoverage.current, 1);
+  assert.equal(bankBreakdown.valuationCoverage.statement, 2);
+  assert.equal(bankBreakdown.valuationCoverage.unavailable, 1);
+  const directBreakdown = dashboard.body.portfolioBreakdown.find(
+    (row: any) => row.name === `${TAG}-direct-a — ${TAG}-owner-a`,
+  );
+  assert.ok(directBreakdown);
+  approx(directBreakdown.value, 3 * AAPL_PRICE, "dashboard direct native value");
+  approx(directBreakdown.valueInr, 3 * AAPL_PRICE * USD_INR, "dashboard direct INR value");
+  assert.equal(directBreakdown.valuationSource, "cached");
+  assert.equal(directBreakdown.priceDate, currentStock.valuation.asOfDate);
+
+  const family = await request("/api/family-groups/summary");
+  assert.equal(family.status, 200);
+  const groupA = family.body.groups.find((group: any) => group.id === familyGroupAId);
+  const groupB = family.body.groups.find((group: any) => group.id === familyGroupBId);
+  assert.ok(groupA);
+  assert.ok(groupB);
+  approx(groupA.totalCurrent, 211_390, "family owner A total");
+  approx(groupB.totalCurrent, 17_000, "family owner B total");
+  approx(family.body.knownValueInr, 228_390, "family consolidated total");
+  assert.equal(family.body.valuationComplete, false);
+  assert.ok(family.body.valuationWarnings.some((warning: string) => /CAD/.test(warning)));
+  const familyBankBreakdown = groupA.portfolios.find(
+    (portfolio: any) => portfolio.name === "Bank Cash",
+  );
+  assert.ok(familyBankBreakdown);
+  approx(familyBankBreakdown.currentValue, 8_500, "family dated USD bank cash");
+  assert.equal(familyBankBreakdown.valuationCoverage.total, 2);
+  assert.equal(familyBankBreakdown.valuationCoverage.current, 1);
+  assert.equal(familyBankBreakdown.valuationCoverage.statement, 2);
+  assert.equal(familyBankBreakdown.valuationCoverage.unavailable, 1);
+
+  const ownerADashboard = await request(`/api/dashboard?entityId=${encodeURIComponent(ownerAId)}`);
+  assert.equal(ownerADashboard.status, 200);
+  approx(ownerADashboard.body.totalValue, 211_390, "owner A dashboard scope");
+  assert.equal(ownerADashboard.body.valuationComplete, false);
+  assert.ok(ownerADashboard.body.valuationWarnings.some((warning: string) => /CAD/.test(warning)));
+  const ownerBDashboard = await request(`/api/dashboard?entityId=${encodeURIComponent(ownerBId)}`);
+  assert.equal(ownerBDashboard.status, 200);
+  approx(ownerBDashboard.body.totalValue, 17_000, "owner B dashboard scope");
+  assert.equal(ownerBDashboard.body.valuationComplete, true);
+  assert.deepEqual(ownerBDashboard.body.valuationWarnings, []);
+});
+
+test("authoritative LRS report preserves corrections, manual values, FX dates, and fallbacks", async () => {
+  const foreign = await request("/api/portfolios/foreign-summary");
+  assert.equal(foreign.status, 200);
+  approx(foreign.body.totalValue, 1_782, "foreign native total");
+  approx(foreign.body.knownValueInr, 151_470, "foreign dated FX total");
+  approx(foreign.body.totalValueInr, 151_470, "foreign complete INR total");
+  assert.equal(foreign.body.valuationComplete, true);
+  assert.deepEqual(foreign.body.warnings, []);
+
+  const lrsRows = await request("/api/portfolios/lrs-holdings");
+  assert.equal(lrsRows.status, 200);
+  const corrected = lrsRows.body.find((row: any) => row.id === foreignHoldingIds[0]);
+  const undated = lrsRows.body.find((row: any) => row.id === foreignHoldingIds[1]);
+  const stale = lrsRows.body.find((row: any) => row.id === foreignHoldingIds[2]);
+  const manual = lrsRows.body.find((row: any) => row.id === foreignHoldingIds[3]);
+  assert.ok(corrected);
+  assert.ok(undated);
+  assert.ok(stale);
+  assert.ok(manual);
+  assert.equal(corrected.quantity, 3, "quantity correction is authoritative");
+  approx(corrected.currentValue, 3 * GOOGL_PRICE, "corrected live LRS value");
+  approx(corrected.currentValueInr, 3 * GOOGL_PRICE * USD_INR, "corrected live LRS INR");
+  assert.equal(corrected.valuationSource, "cached");
+  assert.equal(corrected.valuation.source, "market-close");
+  assert.equal(corrected.valuation.fx.status, "current");
+  assert.equal(undated.currentValue, 222, "undated quote falls back to statement value");
+  assert.equal(undated.valuationSource, "statement");
+  assert.equal(stale.currentValue, 333, "stale quote falls back to statement value");
+  assert.equal(stale.valuationSource, "statement");
+  assert.equal(manual.currentValue, 777, "manual LRS value remains authoritative");
+  assert.equal(manual.valuationSource, "manual");
+  assert.equal(manual.valuation.source, "manual");
+
+  const headline = await request("/api/lrs/headline");
+  assert.equal(headline.status, 200);
+  approx(headline.body.totalValueInr, 151_470, "LRS headline INR total");
+  assert.equal(headline.body.holdingsCount, 4);
+  const ownerAHeadline = await request(`/api/lrs/headline?entityIds=${encodeURIComponent(ownerAId)}`);
+  assert.equal(ownerAHeadline.status, 200);
+  approx(ownerAHeadline.body.totalValueInr, 151_470, "owner-scoped LRS headline");
+});
+
+test("history-only report holdings remain statement-valued and do not consume current quotes", async () => {
+  const historical = await request(`/api/snapshots/${historicalSnapshotId}/holdings`);
+  assert.equal(historical.status, 200);
+  const row = historical.body.find((holding: any) => holding.id === historicalHoldingId);
+  assert.ok(row);
+  assert.equal(row.currentValue, 90);
+  assert.equal(row.currentValueInr, 90 * USD_INR);
+  assert.equal(row.valuation.source, "statement");
+  assert.equal(row.valuation.asOfDate, isoDaysBefore(quoteMarketDateForTest, 1));
+  assert.equal(row.livePriced, false);
+});

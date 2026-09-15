@@ -95,3 +95,43 @@ test("legacy complete payloads keep their original total labels", async ({ page 
   await expect(page.getByTestId("family-valuation-incomplete")).toHaveCount(0);
   await expect(page.getByText("Total Family Wealth", { exact: true })).toBeVisible();
 });
+
+test("array-backed visible rows still render valuation coverage", async ({ page }) => {
+  await commonRoutes(page);
+  await page.route("**/api/dashboard/classification*", route => route.fulfill(json({})));
+  await page.route("**/api/dashboard/bridge*", route => route.fulfill(json({ assetClasses: [], warnings: [] })));
+  await page.route("**/api/dashboard/activity*", route => route.fulfill(json({ items: [] })));
+  await page.route("**/api/dashboard*", route => route.fulfill(json({
+    hasSnapshot: true,
+    totalValue: 150,
+    portfolioCount: 1,
+    holdingsCount: 2,
+    privateInvestmentsCount: 0,
+    typeBreakdown: {},
+    entityBreakdown: {},
+    portfolioBreakdown: [],
+    topPositions: [
+      {
+        id: "dated",
+        name: "Dated stock",
+        currentValue: 100,
+        valuation: {
+          value: 100,
+          currency: "INR",
+          asOfDate: "2026-09-15",
+          source: "market-close",
+          status: "current",
+          expectedDate: "2026-09-15",
+          reason: null,
+        },
+      },
+      { id: "unknown", name: "Unknown valuation", currentValue: 50 },
+    ],
+  })));
+  await page.goto("/wealth-coverage-test.html?view=dashboard");
+  const notice = page.getByTestId("valuation-coverage-notice");
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveAttribute("data-valuation-current-live", "1");
+  await expect(notice).toContainText("1/2 current live");
+  await expect(notice).toContainText("undated");
+});

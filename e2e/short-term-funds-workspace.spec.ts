@@ -6,7 +6,7 @@ test.describe("short term funds transaction workspace", () => {
   test.beforeEach(async ({ page }) => {
     await page.route("**/api/short-term-funds", async (route) => {
       if (route.request().method() === "GET") {
-        await route.fulfill(json([{ id: "liquid-a", name: "Liquid Fund A", quantity: 40 }]));
+        await route.fulfill(json([{ id: "liquid-a", name: "Liquid Fund A", quantity: 40, currentValue: 4000 }]));
       }
     });
     await page.route("**/api/entities", (route) => route.fulfill(json([])));
@@ -60,5 +60,13 @@ test.describe("short term funds transaction workspace", () => {
     await expect(page.getByTestId("button-stf-trade-submit")).toBeVisible();
     await page.getByTestId("button-stf-trade-close").click();
     await expect(page.getByTestId("stf-trade-workspace")).toHaveCount(0);
+  });
+
+  test("shows coverage for an array-backed response with undated evidence", async ({ page }) => {
+    const notice = page.getByTestId("valuation-coverage-notice");
+    await expect(notice).toBeVisible();
+    await expect(notice).toHaveAttribute("data-valuation-current-live", "0");
+    await expect(notice).toContainText("0/1 current live");
+    await expect(notice).toContainText("undated");
   });
 });

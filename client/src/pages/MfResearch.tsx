@@ -15,6 +15,7 @@ import {
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { cn } from "@/lib/utils";
 import { isOldEnoughFor, isYoungFund, parseFundAgeString, ageYearsOldEnoughFor, isYoungFundAge } from "@/lib/fundAge";
+import { ValuationStatus } from "@/components/ValuationStatus";
 
 // ─── types ──────────────────────────────────────────────────────────────────
 interface SearchResult { schemeCode: string; schemeName: string; fundHouse: string }
@@ -29,6 +30,8 @@ interface FundResearch {
   fundAge: string | null;
   navLatest: number | null;
   navDate: string | null;
+  navObservationDate?: string | null;
+  navSource?: string | null;
   aum: number | null;
   expenseRatio: number | null;
   fundManager: string | null;
@@ -101,6 +104,25 @@ function fmtAum(v: number | null | undefined) {
   if (v == null) return "—";
   if (v >= 1000) return `₹${(v / 1000).toFixed(2)}k Cr`;
   return `₹${v.toFixed(2)} Cr`;
+}
+
+function parseResearchDate(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const text = String(value).trim();
+  const dmy = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  const time = dmy
+    ? Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]))
+    : Date.parse(text);
+  return Number.isFinite(time) ? time : null;
+}
+
+function isNavOlderThanYear(value: string | null | undefined): boolean {
+  const time = parseResearchDate(value);
+  return time != null && Date.now() - time > 365 * 24 * 60 * 60 * 1000;
+}
+
+function getResearchNavDate(value: string | null | undefined): string | null {
+  return parseResearchDate(value) == null ? null : value || null;
 }
 
 const DECISION_CONFIG: Record<string, { color: string; bg: string }> = {
@@ -502,9 +524,40 @@ export default function MfResearch() {
 
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-x-6 gap-y-3 mt-4 pt-4 border-t border-border/40">
                     <div>
-                      <p className="text-xs text-muted-foreground">Current NAV</p>
+                      {(() => {
+                        const navDate = getResearchNavDate(d.navObservationDate || d.navDate);
+                        const navIsStale = isNavOlderThanYear(navDate);
+                        return (
+                          <>
+                      <p className="text-xs text-muted-foreground">Reported NAV</p>
                       <p className="font-semibold">{d.navLatest != null ? `₹${d.navLatest.toFixed(2)}` : "—"}</p>
-                      {d.navDate && <p className="text-xs text-muted-foreground">{d.navDate}</p>}
+                      <ValuationStatus
+                        valuation={{
+                          value: d.navLatest,
+                          currency: "INR",
+                          asOfDate: navDate,
+                          source: "nav",
+                          status: d.navLatest == null
+                            ? "unavailable"
+                            : !navDate
+                              ? "undated"
+                              : navIsStale
+                                ? "stale"
+                                : "reported",
+                          reason: d.navLatest == null
+                            ? "No NAV value was returned"
+                            : !navDate
+                              ? "Provider observation date unavailable"
+                              : navIsStale
+                                ? "Latest NAV is more than one year old; returns are historical evidence"
+                                : "Reported NAV evidence; not a current portfolio valuation",
+                        }}
+                        compact
+                      />
+                      {d.navSource && <p className="text-[10px] text-muted-foreground">{d.navSource}</p>}
+                          </>
+                        );
+                      })()}
                     </div>
                     <div>
                       <p className="text-xs text-muted-foreground">AUM</p>
@@ -534,16 +587,17 @@ export default function MfResearch() {
                   </CardHeader>
                   <CardContent>
                     {(() => {
-                      if (!d.navDate) return null;
-                      const parts = d.navDate.split("-");
-                      const navMs = parts.length === 3 && parts[2].length === 4
-                        ? new Date(`${parts[2]}-${parts[1]}-${parts[0]}`).getTime()
-                        : new Date(d.navDate).getTime();
-                      const stale = (Date.now() - navMs) > 365 * 24 * 60 * 60 * 1000;
+                       const navDate = getResearchNavDate(d.navObservationDate || d.navDate);
+                       if (!navDate) return (
+                         <p className="text-xs text-amber-500/80 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1 mb-3">
+                           NAV observation date unavailable; returns shown are research evidence and cannot be treated as current.
+                         </p>
+                       );
+                       const stale = isNavOlderThanYear(navDate);
                       if (!stale) return null;
                       return (
                         <p className="text-xs text-amber-500/80 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1 mb-3">
-                          Discontinued / merged fund — returns shown are historical, computed to last available NAV ({d.navDate})
+                           NAV is more than one year old — returns shown are historical, computed to last available NAV ({navDate})
                         </p>
                       );
                     })()}

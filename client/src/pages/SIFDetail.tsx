@@ -12,6 +12,7 @@ import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "rec
 import { SifMasterEditDialog } from "@/components/SifAdminDialog";
 import { SifNavUploadDialog, SifHoldingsUploadDialog, SifEventDialog, SifManagerDialog } from "@/components/SifAdminDialog";
 import { useToast } from "@/hooks/use-toast";
+import { ValuationStatus } from "@/components/ValuationStatus";
 
 interface SifMaster {
   id: string;
@@ -42,7 +43,7 @@ interface SifMaster {
   aumAsOf: string | null;
   isActive: boolean;
 }
-interface NavRow { id: string; asOfDate: string; nav: number; source: string | null; }
+interface NavRow { id: string; asOfDate: string | null; nav: number | null; source: string | null; }
 interface Holding { id: string; asOfDate: string; instrumentName: string; isin: string | null; instrumentType: string | null; weightPct: number | null; notionalPct: number | null; }
 interface EventRow { id: string; eventDate: string; eventType: string | null; summary: string; sourceUrl: string | null; }
 interface ManagerRow { id: string; managerName: string; startDate: string | null; endDate: string | null; isCurrent: boolean; }
@@ -60,6 +61,25 @@ function fmtInr(n: number | null | undefined): string {
   if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
   if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
   return `₹${n.toLocaleString("en-IN")}`;
+}
+
+function parseStatementDate(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const text = String(value).trim();
+  const dmy = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  const time = dmy
+    ? Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]))
+    : Date.parse(text);
+  return Number.isFinite(time) ? time : null;
+}
+
+function isStatementNavStale(value: string | null | undefined): boolean {
+  const time = parseStatementDate(value);
+  return time != null && Date.now() - time > 365 * 24 * 60 * 60 * 1000;
+}
+
+function getStatementNavDate(value: string | null | undefined): string | null {
+  return parseStatementDate(value) == null ? null : value || null;
 }
 
 function FieldCard({ label, value, testId }: { label: string; value: React.ReactNode; testId?: string }) {
@@ -159,7 +179,14 @@ export default function SIFDetail() {
     );
   }
 
-  const navChartData = (navHistory ?? []).slice().reverse().map((r) => ({ date: r.asOfDate, nav: r.nav }));
+  const navChartData = (navHistory ?? [])
+    .slice()
+    .reverse()
+    .filter((r) => r.asOfDate && r.nav != null)
+    .map((r) => ({ date: r.asOfDate, nav: r.nav }));
+  const latestNav = (navHistory ?? [])
+    .slice()
+    .sort((a, b) => (parseStatementDate(b.asOfDate) ?? -Infinity) - (parseStatementDate(a.asOfDate) ?? -Infinity))[0] ?? null;
 
   return (
     <div className="p-6 space-y-6" data-testid={`page-sif-detail-${id}`}>
@@ -347,9 +374,34 @@ export default function SIFDetail() {
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
-                  <div className="mt-3 text-xs text-muted-foreground">
-                    Latest: {navHistory[0].asOfDate} → ₹{navHistory[0].nav.toFixed(4)}
-                  </div>
+                   {latestNav && (
+                     <div className="mt-3 space-y-1 text-xs text-muted-foreground">
+                       <div>
+                         Latest recorded NAV: {getStatementNavDate(latestNav.asOfDate) || "date unavailable"} → {latestNav.nav != null ? `₹${latestNav.nav.toFixed(4)}` : "value unavailable"}
+                       </div>
+                       <ValuationStatus
+                         valuation={{
+                           value: latestNav.nav,
+                           currency: "INR",
+                           asOfDate: getStatementNavDate(latestNav.asOfDate),
+                           source: "statement",
+                           status: latestNav.nav == null
+                             ? "unavailable"
+                             : !getStatementNavDate(latestNav.asOfDate)
+                               ? "undated"
+                               : isStatementNavStale(getStatementNavDate(latestNav.asOfDate))
+                                 ? "stale"
+                                 : "current",
+                           reason: "Uploaded SIF NAV statement/history; not a live market quote",
+                         }}
+                         compact
+                       />
+                       <div>
+                         Source: {latestNav.source || "Uploaded statement"}
+                         <span className="ml-1">· Uploaded NAV evidence is not used to create a newer price.</span>
+                       </div>
+                     </div>
+                   )}
                 </>
               )}
             </CardContent>

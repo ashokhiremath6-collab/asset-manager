@@ -5,6 +5,10 @@ import {
   MARKET_REFRESH_LEASE_MS,
   advanceRefreshCursor,
   datedFeedProgress,
+  isUnverifiedLegacyLondonGbp,
+  leaseCanWrite,
+  leaseIsActive,
+  normalizeYahooCurrency,
   orderRefreshSymbols,
   refreshCooldownRemaining,
   refreshWorkerStatus,
@@ -27,6 +31,21 @@ test("fair ordering rotates equal-age symbols with the durable cursor", () => {
   assert.equal(advanceRefreshCursor(1, 2, 3), 0);
 });
 
+test("bounded Screener runs carry the fair cursor to a deep tail", () => {
+  const symbols = Array.from({ length: 48 }, (_, index) => `S${index}.NS`);
+  const attempts: Record<string, string | null> = {};
+  let cursor = 0;
+  const visited: string[] = [];
+  for (let run = 0; run < 8; run++) {
+    const batch = orderRefreshSymbols(symbols, attempts, cursor).slice(0, 6);
+    visited.push(...batch);
+    batch.forEach((symbol) => { attempts[symbol] = `2026-09-15T15:00:0${run}.000Z`; });
+    cursor = advanceRefreshCursor(cursor, batch.length, symbols.length);
+  }
+  assert.ok(visited.includes("S39.NS"), "a bounded healthy fallback must reach the tail");
+  assert.equal(new Set(visited).size, visited.length, "fair batches must not repeat a prefix");
+});
+
 test("worker lease distinguishes active and abandoned attempts", () => {
   const now = new Date("2026-09-15T15:10:00.000Z");
   assert.equal(refreshWorkerStatus({
@@ -41,6 +60,35 @@ test("worker lease distinguishes active and abandoned attempts", () => {
     new Date(now.getTime() - MARKET_REFRESH_COOLDOWN_MS + 1).toISOString(),
     now,
   ) > 0, true);
+});
+
+test("expired owner is fenced after a replacement lease claims progress", () => {
+  const now = new Date("2026-09-15T15:10:00.000Z");
+  const oldLease = {
+    ownerToken: "old-worker",
+    expiresAt: new Date(now.getTime() - 1).toISOString(),
+  };
+  const newLease = {
+    ownerToken: "new-worker",
+    expiresAt: new Date(now.getTime() + MARKET_REFRESH_LEASE_MS).toISOString(),
+  };
+  assert.equal(leaseIsActive(oldLease, now), false);
+  assert.equal(leaseCanWrite(oldLease, "old-worker", now), false);
+  assert.equal(leaseCanWrite(newLease, "old-worker", now), false);
+  assert.equal(leaseCanWrite(newLease, "new-worker", now), true);
+});
+
+test("Yahoo London pence is normalized before currency upper-casing", () => {
+  assert.deepEqual(normalizeYahooCurrency(55235, "GBp"), { price: 552.35, currency: "GBP" });
+  assert.deepEqual(normalizeYahooCurrency(55235, "GBX"), { price: 552.35, currency: "GBP" });
+  assert.deepEqual(normalizeYahooCurrency(552.35, "GBP"), { price: 552.35, currency: "GBP" });
+});
+
+test("legacy London GBP is rejected until a post-fix revision proves its unit", () => {
+  assert.equal(isUnverifiedLegacyLondonGbp("VOD.L", "GBP", 15, 16), true);
+  assert.equal(isUnverifiedLegacyLondonGbp("VOD.L", "GBP", 16, 16), false);
+  assert.equal(isUnverifiedLegacyLondonGbp("VOD.L", "GBX", 15, 16), false);
+  assert.equal(isUnverifiedLegacyLondonGbp("RELIANCE.NS", "GBP", 15, 16), false);
 });
 
 test("dated feed progress separates missing and stale values", () => {

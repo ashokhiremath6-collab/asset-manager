@@ -83,3 +83,4 @@
 - [TypeScript release checks](typescript-release-check.md) — fresh checks avoid stale compiler diagnostics; preserve strictness and audit provenance.
 - [Stock entry removal](stock-entry-removal.md) — archive instead of inventing a sale; preserve owner markers, use new replacement IDs, and await source refetches.
 - [Merger share accounting](stock-merger-accounting.md) — non-cash exchanges carry cost; undo both sides together; never synthesize purchase flows from transferred cost.
+- [Integration test global state](integration-test-global-state.md) — separate test processes and synthetic tenants still share database-backed market caches.

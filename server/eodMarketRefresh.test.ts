@@ -121,42 +121,55 @@ test("normal holdings endpoints do not call external market-data providers", () 
     "Snapshot ownership must be checked before returning cached performance",
   );
   assert.ok(
-    scheduledRefresh.indexOf("saveClosingQuoteSnapshot(marketDate, false, false, true)")
-      < scheduledRefresh.indexOf("refreshClosingQuoteSnapshot()"),
+    scheduledRefresh.indexOf("saveClosingQuoteSnapshot(marketDate, false, false, true, false, refreshContext)")
+      < scheduledRefresh.indexOf("refreshClosingQuoteSnapshot(refreshContext)"),
     "The durable daily attempt must be claimed before contacting providers",
   );
   assert.match(
     scheduledRefresh,
-    /saveClosingQuoteSnapshot\(marketDate,\s*false,\s*false,\s*true\)/,
+    /saveClosingQuoteSnapshot\(marketDate,\s*false,\s*false,\s*true,\s*false,\s*refreshContext\)/,
     "An interrupted resolver upgrade must remain pending for the next instance",
   );
   assert.ok(
-    scheduledRefresh.indexOf("saveClosingQuoteSnapshot(marketDate, quotesComplete, false)")
-      < scheduledRefresh.indexOf("fetchAmfiCurrentNavs({ forceRefresh: true })"),
-    "Fetched closing quotes must be persisted before slower downstream refreshes",
+    scheduledRefresh.indexOf("saveClosingQuoteSnapshot(marketDate, quotesComplete, false, false, false, refreshContext)")
+      < scheduledRefresh.indexOf("await navWork"),
+    "Fetched closing quotes must be persisted without waiting for NAV completion",
   );
   assert.ok(
-    scheduledRefresh.indexOf("refreshClosingQuoteSnapshot()")
+    scheduledRefresh.indexOf("refreshClosingQuoteSnapshot(refreshContext)")
       < scheduledRefresh.indexOf("discoverAndPersistUnresolvedIndianSecurities()"),
     "Known approved holdings must be priced before slower unresolved-name discovery",
   );
   assert.match(scheduledRefresh, /quoteResult\.ok/);
-  assert.match(scheduledRefresh, /lockClient\.on\("error", onLockClientError\)/);
-  assert.match(scheduledRefresh, /releaseFailure = error instanceof Error/);
-  assert.match(scheduledRefresh, /lockClient\.release\(releaseFailure \|\| lockClientFailure \|\| undefined\)/);
+  assert.match(scheduledRefresh, /tryAcquireRefreshLease\(ownerToken, now\)/);
+  assert.match(scheduledRefresh, /MARKET_REFRESH_OVERALL_BUDGET_MS/);
+  assert.match(scheduledRefresh, /heartbeatRefreshLease\(refreshContext\)/);
+  assert.match(scheduledRefresh, /releaseRefreshLease\(ownerToken\)/);
+  assert.doesNotMatch(scheduledRefresh, /pool\.connect|pg_try_advisory_lock/);
   assert.ok(
-    quoteCollector.indexOf("yahooFinanceRoutes.quote") < quoteCollector.indexOf("getScreenerData"),
-    "Fresh Yahoo fallbacks must be captured before bounded Screener refinement",
+    quoteCollector.indexOf("const screenerPromise = runScreenerRefinement()")
+      < quoteCollector.indexOf("yahooFinanceRoutes.quote"),
+    "Indian Screener fallback must start before potentially stalled Yahoo batches",
   );
   assert.match(quoteCollector, /const batchSize = 10/);
   assert.match(quoteCollector, /Promise\.all\(yahooBatches\.map/);
   assert.match(quoteCollector, /withProviderTimeout\(\s*yahooFinanceRoutes\.quote/);
+  assert.match(quoteCollector, /normalizeYahooCurrency\(price, q\.currency\)/);
+  assert.match(source, /isUnverifiedLegacyLondonGbp/);
+  assert.match(source, /LIVE_QUOTE_RESOLVER_VERSION = 16/);
+  assert.match(source, /verifiedQuoteUnitSymbols/);
   assert.match(quoteCollector, /const missingYahooSymbols = unique\.filter/);
   assert.match(quoteCollector, /yahooFinanceRoutes\.quote\(symbol/);
   assert.match(quoteCollector, /Yahoo individual quote failed/);
   assert.match(quoteCollector, /SCREENER_REFINEMENT_BUDGET_MS\s*=\s*25_000/);
   assert.match(quoteCollector, /forceRefresh:\s*true/);
   assert.match(quoteCollector, /withProviderTimeout\(\s*getScreenerData/);
+  assert.match(quoteCollector, /shouldReplaceQuote\(prices\[symbol\], candidate, symbol\)/);
+  assert.match(
+    source,
+    /refreshDeadline:\s*(?:activeRefreshDeadline|refreshDeadline|runDeadline|context\.deadline)/,
+    "Quote fallback must receive the immutable per-run deadline",
+  );
   assert.match(quoteCollector, /Math\.min\(4_000,\s*refinementDeadline - Date\.now\(\)\)/);
   assert.match(quoteCollector, /const missingIndianSymbols = indianSymbols\.filter/);
   assert.match(quoteCollector, /missingIndianSymbols\.slice\(i, i \+ 6\)/);

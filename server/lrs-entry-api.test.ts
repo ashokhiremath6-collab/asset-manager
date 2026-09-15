@@ -1010,7 +1010,7 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
     (row: any) => row.name.includes(`${TAG}-headline-inr`),
   );
   assert.ok(inrDashboardPortfolio);
-  assert.equal(inrDashboardPortfolio.valuationSource, "statement");
+  assert.equal(inrDashboardPortfolio.valuationSource, "manual");
   assert.equal(inrDashboardPortfolio.priceDate, "2025-01-02");
   assert.equal(typeof inrDashboardPortfolio.valuationStale, "boolean");
   const family = await request("/api/family-groups/summary");

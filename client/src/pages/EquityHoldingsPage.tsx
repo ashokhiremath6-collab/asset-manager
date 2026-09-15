@@ -19,7 +19,7 @@ import { EquityLineTradeDialog } from "@/components/EquityLineTradeDialog";
 import { Briefcase, Building2, Wallet, Clock, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid, Copy, Trash2 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
+import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import type { EquityLineHolding } from "@shared/schema";
 import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 import { calculateBlendedMfXirr } from "@shared/mf-xirr";
@@ -77,9 +77,12 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const allLineHoldings: EquityLineHolding[] = Array.isArray(holdingsPayload)
     ? holdingsPayload
     : holdingsPayload?.holdings || [];
-  const valuationCoverage = Array.isArray(holdingsPayload) ? undefined : holdingsPayload?.valuationCoverage || holdingsPayload?.coverage;
+  const payloadValuationCoverage = Array.isArray(holdingsPayload) ? undefined : holdingsPayload?.valuationCoverage || holdingsPayload?.coverage;
   const globalEntityFilter = useEntityFilter();
   const holdings = allLineHoldings.filter((h) => globalEntityFilter.matchesName((h as any).entityName));
+  const valuationCoverage = holdings.length > 0
+    ? summarizeValuations(holdings)
+    : payloadValuationCoverage;
   const isBankCash = config.bucket === "CASH";
   const isIifl = config.bucket === "IIFL";
   const iiflBlendedXirr = calculateBlendedMfXirr(

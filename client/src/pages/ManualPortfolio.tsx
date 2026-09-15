@@ -78,6 +78,9 @@ interface HoldingSummary {
   pnl?: number;
   pnlPct?: number;
   xirr?: number | null;
+  valuation?: ValuationMark;
+  priceDate?: string | null;
+  terminalXirrAsOf?: string | null;
   transactions: ManualTransaction[];
 }
 
@@ -91,6 +94,9 @@ interface PortfolioSummary {
   totalUnrealizedPnl: number;
   totalPnl: number;
   holdings: HoldingSummary[];
+  valuationCoverage?: ValuationCoverage;
+  valuationDate?: string | null;
+  terminalXirrAsOf?: string | null;
 }
 
 interface MfFundResult {
@@ -111,6 +117,9 @@ interface MfHolding {
   pnl?: number;
   pnlPct?: number;
   xirr?: number | null;
+  valuation?: ValuationMark;
+  priceDate?: string | null;
+  terminalXirrAsOf?: string | null;
   transactions: ManualTransaction[];
 }
 
@@ -120,7 +129,29 @@ interface MfSummary {
   pnl: number;
   pnlPct: number;
   xirr?: number | null;
+  valuationCoverage?: ValuationCoverage;
+  valuationDate?: string | null;
+  terminalXirrAsOf?: string | null;
   holdings: MfHolding[];
+}
+
+interface ValuationMark {
+  value: number | null;
+  asOfDate: string | null;
+  source: "market-close" | "nav" | "statement" | "manual" | string;
+  status: "current" | "stale" | "undated" | "unavailable" | string;
+  reason: string | null;
+}
+
+interface ValuationCoverage {
+  current: number;
+  stale: number;
+  undated: number;
+  unavailable: number;
+  statement: number;
+  manual: number;
+  total: number;
+  complete: boolean;
 }
 
 interface TotalSummary {
@@ -129,8 +160,11 @@ interface TotalSummary {
   pnl: number;
   pnlPct: number;
   xirr?: number | null;
-  equity: { totalInvested: number; currentValue: number; pnl: number; pnlPct: number; xirr?: number | null };
-  mf: { totalInvested: number; currentValue: number; pnl: number; pnlPct: number; xirr?: number | null };
+  valuationCoverage?: ValuationCoverage;
+  valuationDate?: string | null;
+  terminalXirrAsOf?: string | null;
+  equity: { totalInvested: number; currentValue: number; pnl: number; pnlPct: number; xirr?: number | null; valuationCoverage?: ValuationCoverage };
+  mf: { totalInvested: number; currentValue: number; pnl: number; pnlPct: number; xirr?: number | null; valuationCoverage?: ValuationCoverage };
 }
 
 interface StockSearchResult {
@@ -213,6 +247,37 @@ function SummaryCard({ label, value, sub, color }: { label: string; value: strin
         {sub && <p className={cn("text-xs font-medium mt-0.5", color ?? "text-muted-foreground")}>{sub}</p>}
       </CardContent>
     </Card>
+  );
+}
+
+function ValuationStatus({ valuation, coverage, terminalXirrAsOf }: {
+  valuation?: ValuationMark;
+  coverage?: ValuationCoverage;
+  terminalXirrAsOf?: string | null;
+}) {
+  const coverageSource = coverage
+    ? coverage.statement > 0 && coverage.manual > 0 ? "Mixed"
+      : coverage.statement > 0 ? "Statement"
+        : coverage.manual > 0 ? "Manual"
+          : "Market/NAV"
+    : null;
+  const source = valuation?.source === "market-close" ? "Market close"
+    : valuation?.source === "nav" ? "NAV"
+      : valuation?.source === "statement" ? "Statement"
+        : valuation?.source === "manual" ? "Manual" : coverageSource;
+  const status = valuation?.status || (coverage?.complete ? "current" : null);
+  const label = status === "current" ? "Current"
+    : status === "stale" ? "Stale"
+      : status === "undated" ? "Undated"
+        : status === "unavailable" ? "Unavailable" : "Coverage unavailable";
+  const date = valuation?.asOfDate || terminalXirrAsOf || null;
+  const coverageText = coverage
+    ? `${coverage.current + coverage.stale}/${coverage.total} dated`
+    : null;
+  return (
+    <span className="block text-[10px] font-normal text-muted-foreground whitespace-nowrap" title={valuation?.reason || undefined}>
+      {coverageText ? `${coverageText} · ` : ""}{label}{source ? ` · ${source}` : ""}{date ? ` · ${date}` : ""}
+    </span>
   );
 }
 
@@ -667,8 +732,13 @@ export default function ManualPortfolio() {
                     <SummaryCard
                       label="Total Portfolio XIRR"
                       value={totalSummary.xirr != null ? `${(totalSummary.xirr * 100).toFixed(2)}%` : "—"}
+                      sub={totalSummary.terminalXirrAsOf ? `Terminal · ${totalSummary.terminalXirrAsOf}` : "Dated terminal unavailable"}
                       color={totalSummary.xirr != null ? (totalSummary.xirr >= 0 ? "text-emerald-500" : "text-red-500") : undefined}
                     />
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="valuation-coverage-total">
+                    <span className="font-semibold uppercase tracking-widest text-[10px]">Valuation coverage</span>
+                    <ValuationStatus coverage={totalSummary.valuationCoverage} terminalXirrAsOf={totalSummary.terminalXirrAsOf} />
                   </div>
 
                   {/* Per-class mini cards */}
@@ -692,6 +762,7 @@ export default function ManualPortfolio() {
                               <div>
                                 <p className="text-muted-foreground">Mkt Value</p>
                                 <p className="font-mono font-semibold text-foreground mt-0.5">{fmtCr(data.currentValue)}</p>
+                                <ValuationStatus coverage={data.valuationCoverage} terminalXirrAsOf={totalSummary.terminalXirrAsOf} />
                               </div>
                             </div>
                           </CardContent>
@@ -781,6 +852,7 @@ export default function ManualPortfolio() {
                                 <th className="text-right px-4 py-2.5 font-semibold">LTP</th>
                                 <th className="text-right px-4 py-2.5 font-semibold">Invested</th>
                                 <th className="text-right px-4 py-2.5 font-semibold">Mkt Value</th>
+                                 <th className="text-right px-4 py-2.5 font-semibold">Valuation</th>
                                 <th className="text-right px-4 py-2.5 font-semibold">Unrealised P&amp;L</th>
                                 <th className="text-right px-4 py-2.5 font-semibold">Realised P&amp;L</th>
                                 <th className="text-right px-4 py-2.5 font-semibold">XIRR</th>
@@ -823,6 +895,9 @@ export default function ManualPortfolio() {
                                       </td>
                                       <td className="px-4 py-3 text-right font-mono text-sm">{fmtCr(h.investedValue)}</td>
                                       <td className="px-4 py-3 text-right font-mono text-sm font-medium">{h.currentValue != null ? fmtCr(h.currentValue) : <span className="text-muted-foreground">—</span>}</td>
+                                       <td className="px-4 py-3 text-right">
+                                         <ValuationStatus valuation={h.valuation} terminalXirrAsOf={h.terminalXirrAsOf} />
+                                       </td>
                                       <td className="px-4 py-3 text-right">
                                         {h.currentValue != null ? (
                                           <div className={cn("font-mono", unrPos ? "text-emerald-500" : "text-red-500")}>
@@ -861,7 +936,7 @@ export default function ManualPortfolio() {
                                     </tr>
                                     {isExpanded && (
                                       <tr key={`${h.ticker}-expanded`} className="bg-muted/20 border-b border-border/40">
-                                        <td colSpan={10} className="px-10 py-4">
+                                        <td colSpan={11} className="px-10 py-4">
                                           <div className="grid grid-cols-2 md:grid-cols-5 gap-6 text-xs">
                                             {[
                                               { label: "Transactions", val: String(h.transactions.length), color: "" },
@@ -1024,6 +1099,7 @@ export default function ManualPortfolio() {
                             <th className="text-right px-4 py-2.5 font-semibold">Curr NAV</th>
                             <th className="text-right px-4 py-2.5 font-semibold">Invested</th>
                             <th className="text-right px-4 py-2.5 font-semibold">Mkt Value</th>
+                            <th className="text-right px-4 py-2.5 font-semibold">Valuation</th>
                             <th className="text-right px-4 py-2.5 font-semibold">P&amp;L</th>
                             <th className="text-right px-4 py-2.5 font-semibold">XIRR</th>
                             <th className="px-4 py-2.5"></th>
@@ -1065,6 +1141,9 @@ export default function ManualPortfolio() {
                                   <td className="px-4 py-3 text-right font-mono text-sm">{fmtCr(h.investedValue)}</td>
                                   <td className="px-4 py-3 text-right font-mono text-sm font-medium">{h.currentValue != null ? fmtCr(h.currentValue) : <span className="text-muted-foreground">—</span>}</td>
                                   <td className="px-4 py-3 text-right">
+                                    <ValuationStatus valuation={h.valuation} terminalXirrAsOf={h.terminalXirrAsOf} />
+                                  </td>
+                                  <td className="px-4 py-3 text-right">
                                     {h.pnl != null ? (
                                       <div className={cn("font-mono", pnlPos ? "text-emerald-500" : "text-red-500")}>
                                         <div className="text-sm font-semibold">{pnlPos ? "+" : ""}{fmtCr(h.pnl)}</div>
@@ -1081,7 +1160,7 @@ export default function ManualPortfolio() {
                                 </tr>
                                 {isExpanded && (
                                   <tr key={`${key}-expanded`} className="bg-muted/20 border-b border-border/40">
-                                    <td colSpan={9} className="px-10 py-4">
+                                    <td colSpan={10} className="px-10 py-4">
                                       <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-xs">
                                         {[
                                           { label: "Transactions", val: String(h.transactions.length), color: "" },

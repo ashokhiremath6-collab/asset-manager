@@ -27,6 +27,17 @@ import { useToast } from "@/hooks/use-toast";
 import { formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
 import MutualFundDossier from "@/components/MutualFundDossier";
 import ResearchReportsTab from "@/components/ResearchReportsTab";
+import { ValuationStatus } from "@/components/ValuationStatus";
+
+function parseResearchNavDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const text = String(value).trim();
+  const dmy = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  const timestamp = dmy
+    ? Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]))
+    : Date.parse(text);
+  return Number.isFinite(timestamp) ? value : null;
+}
 
 function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number; compact?: boolean; currency?: CurrencyCode }) {
   if (val === null || val === undefined || isNaN(val)) return "—";
@@ -818,7 +829,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                     <SortHeader k="name" className="min-w-[200px] sticky left-0 bg-muted/30 z-10">Fund Name</SortHeader>
                     <SortHeader k="category" className="min-w-[120px]">Category</SortHeader>
                     <SortHeader k="fundHouse" className="min-w-[120px]">Fund House</SortHeader>
-                    <SortHeader k="nav" className="text-right min-w-[70px]">NAV</SortHeader>
+                     <SortHeader k="nav" className="text-right min-w-[90px]">Reported NAV</SortHeader>
                     <SortHeader k="return1y" className="text-right min-w-[70px]">1Y</SortHeader>
                     <SortHeader k="return3y" className="text-right min-w-[70px]">3Y</SortHeader>
                     <SortHeader k="return5y" className="text-right min-w-[70px]">5Y</SortHeader>
@@ -847,7 +858,28 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                         <TableCell className="text-xs text-muted-foreground">{mf?.category || "—"}</TableCell>
                         <TableCell className="text-xs text-muted-foreground">{mf?.fundHouse || "—"}</TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {mf?.navLatest ? `₹${mf.navLatest.toFixed(2)}` : "—"}
+                           <div className="flex flex-col items-end">
+                             <span>{mf?.navLatest != null ? `₹${mf.navLatest.toFixed(2)}` : "—"}</span>
+                             <ValuationStatus
+                               valuation={{
+                                 value: mf?.navLatest ?? null,
+                                 currency: "INR",
+                                 asOfDate: parseResearchNavDate(mf?.navObservationDate || mf?.navDate),
+                                 source: "nav",
+                                 status: mf?.navLatest == null
+                                   ? "unavailable"
+                                   : !parseResearchNavDate(mf?.navObservationDate || mf?.navDate)
+                                     ? "undated"
+                                     : "reported",
+                                 reason: mf?.navLatest == null
+                                   ? "No NAV value was returned"
+                                   : !parseResearchNavDate(mf?.navObservationDate || mf?.navDate)
+                                     ? "Provider observation date unavailable"
+                                     : "Reported NAV evidence; not a current portfolio valuation",
+                               }}
+                               compact
+                             />
+                           </div>
                         </TableCell>
                         <TableCell className={`text-right font-mono text-sm ${retColor(mf?.return1y)}`}>
                           <div className="flex flex-col items-end">

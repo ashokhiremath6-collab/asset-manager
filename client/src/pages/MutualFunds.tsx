@@ -5,7 +5,7 @@ import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { trackEvent } from "@/lib/analytics";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
+import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
@@ -925,7 +925,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                   </span>
               </div>
             )}
-            <ValuationCoverageNotice coverage={mfConsolidated?.valuationCoverage || mfConsolidated?.coverage} />
+            <ValuationCoverageNotice coverage={summarizeValuations(filteredHoldings)} />
           </div>
         );
       })()}

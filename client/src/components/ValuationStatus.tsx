@@ -8,7 +8,7 @@ import type { ValuationMark } from "@shared/valuation-mark";
  * not being a live market valuation, and an unavailable mark must not become
  * a misleading zero.
  */
-export type ValuationLike = Partial<ValuationMark> & {
+export type ValuationLike = Omit<Partial<ValuationMark>, "source" | "status"> & {
   source?: ValuationMark["source"] | string | null;
   status?: ValuationMark["status"] | string | null;
 };
@@ -36,8 +36,28 @@ export interface ValuationCoverage {
   complete?: boolean;
 }
 
+type ValuationCoverageRow = {
+  valuation?: ValuationLike | null;
+  valuationSource?: string | null;
+  priceDate?: string | null;
+  asOfDate?: string | null;
+  valuationDate?: string | null;
+  priceStatus?: string | null;
+  stale?: boolean | null;
+  livePriced?: boolean | null;
+  reason?: string | null;
+  value?: unknown;
+  currentValue?: unknown;
+  marketValue?: unknown;
+  amount?: unknown;
+  latestValue?: unknown;
+  latestNav?: unknown;
+  navLatest?: unknown;
+  marketPrice?: unknown;
+};
+
 const SOURCES = new Set(["market-close", "nav", "statement", "manual"]);
-const STATUSES = new Set(["current", "stale", "undated", "unavailable"]);
+const STATUSES = new Set(["current", "stale", "reported", "undated", "unavailable"]);
 
 function formatDate(value: string | null | undefined) {
   if (!value) return null;
@@ -64,6 +84,7 @@ function statusLabel(status: string) {
   switch (status) {
     case "current": return "Current";
     case "stale": return "Stale";
+    case "reported": return "Reported";
     case "undated": return "Undated";
     case "unavailable": return "Unavailable";
     default: return status;
@@ -76,7 +97,7 @@ function statusLabel(status: string) {
  * backend readable without ever calling statement/manual values live.
  */
 export function normalizeValuation(
-  fields?: LegacyValuationFields | null,
+  fields?: LegacyValuationFields | ValuationCoverageRow | null,
 ): ValuationLike | null {
   if (fields?.valuation) {
     const mark = fields.valuation;
@@ -117,10 +138,74 @@ export function normalizeValuation(
   };
 }
 
+function rowHasFiniteValue(row: ValuationCoverageRow | null | undefined): boolean {
+  if (!row) return false;
+  const candidate = row.value
+    ?? row.currentValue
+    ?? row.marketValue
+    ?? row.amount
+    ?? row.latestValue
+    ?? row.latestNav
+    ?? row.navLatest
+    ?? row.marketPrice;
+  return candidate !== null && candidate !== undefined && candidate !== "" && Number.isFinite(Number(candidate));
+}
+
+/**
+ * Array endpoints predate the envelope-shaped coverage contract. Derive the
+ * same bounded summary from the rows actually rendered by a page so an
+ * array response cannot silently produce a blank coverage notice. A row
+ * without a usable mark is retained as undated/unavailable rather than being
+ * filtered out of the denominator.
+ */
+export function summarizeValuations(rows: readonly unknown[] | null | undefined): ValuationCoverage {
+  const summary: ValuationCoverage = {
+    current: 0,
+    stale: 0,
+    undated: 0,
+    unavailable: 0,
+    statement: 0,
+    manual: 0,
+    total: rows?.length || 0,
+    complete: false,
+  };
+  for (const item of rows || []) {
+    const row = (item && typeof item === "object" ? item : null) as ValuationCoverageRow | null;
+    const normalized = normalizeValuation(row);
+    const mark = normalized || {
+      value: rowHasFiniteValue(row)
+        ? Number(row?.value ?? row?.currentValue ?? row?.marketValue ?? row?.amount ?? row?.latestValue ?? row?.latestNav ?? row?.navLatest ?? row?.marketPrice)
+        : null,
+      currency: "INR",
+      asOfDate: null,
+      source: null,
+      status: rowHasFiniteValue(row) ? "undated" as const : "unavailable" as const,
+      expectedDate: null,
+      reason: rowHasFiniteValue(row)
+        ? "Valuation observation date is unavailable"
+        : "Valuation evidence is unavailable",
+    };
+    const status = (String(mark.status || "unavailable") === "reported"
+      ? "undated"
+      : String(mark.status || "unavailable")) as keyof Pick<ValuationCoverage, "current" | "stale" | "undated" | "unavailable">;
+    if (status in summary) summary[status] = Number(summary[status] || 0) + 1;
+    if (mark.source === "statement") summary.statement = Number(summary.statement || 0) + 1;
+    if (mark.source === "manual") summary.manual = Number(summary.manual || 0) + 1;
+  }
+  summary.complete = Number(summary.total || 0) > 0
+    && summary.current === summary.total
+    && summary.stale === 0
+    && summary.undated === 0
+    && summary.unavailable === 0
+    && summary.statement === 0
+    && summary.manual === 0;
+  return summary;
+}
+
 function statusIcon(status: string) {
   if (status === "current") return CheckCircle2;
   if (status === "unavailable") return CircleHelp;
-  if (status === "undated") return Database;
+  if (status === "undated" || status === "reported") return Database;
   return AlertTriangle;
 }
 
@@ -152,7 +237,7 @@ export function ValuationStatus({
   const isSafeCurrent = status === "current" && mark.source !== "statement" && mark.source !== "manual";
   const colour = isSafeCurrent
     ? "text-emerald-700 dark:text-emerald-400"
-    : status === "unavailable" || status === "undated" || status === "stale"
+     : status === "unavailable" || status === "undated" || status === "stale" || status === "reported"
       ? "text-amber-700 dark:text-amber-400"
       : "text-sky-700 dark:text-sky-400";
   const details = [
@@ -195,9 +280,10 @@ export function ValuationCoverageNotice({
   const total = Number(coverage.total || current + stale + undated + unavailable);
   if (total === 0) return null;
 
-  const incomplete = coverage.complete === false || stale > 0 || undated > 0 || unavailable > 0;
+  const currentLive = Math.max(0, current - statement - manual);
+  const incomplete = coverage.complete === false || stale > 0 || undated > 0 || unavailable > 0 || statement > 0 || manual > 0;
   const details = [
-    `${current}/${total} current`,
+    `${currentLive}/${total} current live`,
     stale ? `${stale} stale` : null,
     undated ? `${undated} undated` : null,
     unavailable ? `${unavailable} unavailable` : null,
@@ -206,6 +292,7 @@ export function ValuationCoverageNotice({
     statement ? `${statement} statement` : null,
     manual ? `${manual} manual` : null,
   ].filter(Boolean).join(" · ");
+  const isComplete = coverage.complete === true && !incomplete;
 
   return (
     <div
@@ -217,7 +304,9 @@ export function ValuationCoverageNotice({
         className,
       )}
       data-testid="valuation-coverage-notice"
-      data-valuation-complete={coverage.complete === false ? "false" : "true"}
+      data-valuation-complete={isComplete ? "true" : "false"}
+      data-valuation-current-raw={String(current)}
+      data-valuation-current-live={String(currentLive)}
       role={incomplete ? "status" : undefined}
     >
       {incomplete ? <AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> : <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />}

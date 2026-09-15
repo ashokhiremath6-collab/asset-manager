@@ -31,6 +31,22 @@ interface ChartFallbackData {
   fiftyTwoWeekHigh: number | null;
   fiftyTwoWeekLow: number | null;
   currency: string | null;
+  quoteObservedAt: string | null;
+}
+
+function normalizeQuoteObservation(value: unknown): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  }
+  const numeric = typeof value === "number" ? value : Number(value);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    const ms = numeric < 1e12 ? numeric * 1000 : numeric;
+    const date = new Date(ms);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+  }
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
 }
 
 async function fetchYahooChartFallback(ticker: string, market?: string | null): Promise<ChartFallbackData | null> {
@@ -53,6 +69,7 @@ async function fetchYahooChartFallback(ticker: string, market?: string | null): 
       fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh || null,
       fiftyTwoWeekLow: meta.fiftyTwoWeekLow || null,
       currency: meta.currency || null,
+      quoteObservedAt: normalizeQuoteObservation(meta.regularMarketTime),
     };
   } catch (err: any) {
     return null;
@@ -78,6 +95,9 @@ export interface StockMetrics {
   debtToEquity: number | null;
   revenueGrowth: number | null;
   currency: string | null;
+  /** Provider observation date for currentPrice; never a fetch timestamp. */
+  quoteObservedAt?: string | null;
+  quoteSource?: string | null;
 }
 
 export interface NewsItem {
@@ -342,6 +362,8 @@ export async function getStockMetrics(ticker: string, screenerTicker?: string, c
     debtToEquity: debtToEquity || null,
     revenueGrowth: (fd as any).revenueGrowth || null,
     currency: (pr as any).currency || (sd as any).currency || null,
+    quoteObservedAt: normalizeQuoteObservation((pr as any).regularMarketTime),
+    quoteSource: normalizeQuoteObservation((pr as any).regularMarketTime) ? "Yahoo Finance" : null,
   };
 
   if (screenerData) {
@@ -352,7 +374,11 @@ export async function getStockMetrics(ticker: string, screenerTicker?: string, c
     if (!metrics.dividendYield && screenerData.dividendYield != null) {
       metrics.dividendYield = screenerData.dividendYield / 100;
     }
-    if (!metrics.currentPrice && screenerData.currentPrice) metrics.currentPrice = screenerData.currentPrice;
+    if (!metrics.currentPrice && screenerData.currentPrice) {
+      metrics.currentPrice = screenerData.currentPrice;
+      metrics.quoteObservedAt = screenerData.quoteObservedAt || null;
+      metrics.quoteSource = screenerData.quoteObservedAt ? "Screener.in" : null;
+    }
     if (!metrics.fiftyTwoWeekHigh && screenerData.high) metrics.fiftyTwoWeekHigh = screenerData.high;
     if (!metrics.fiftyTwoWeekLow && screenerData.low) metrics.fiftyTwoWeekLow = screenerData.low;
     if (!metrics.marketCap && screenerData.marketCap) metrics.marketCap = screenerData.marketCap * 1e7;
@@ -364,7 +390,11 @@ export async function getStockMetrics(ticker: string, screenerTicker?: string, c
   }
 
   if (chartFallback) {
-    if (!metrics.currentPrice && chartFallback.currentPrice) metrics.currentPrice = chartFallback.currentPrice;
+    if (!metrics.currentPrice && chartFallback.currentPrice) {
+      metrics.currentPrice = chartFallback.currentPrice;
+      metrics.quoteObservedAt = chartFallback.quoteObservedAt;
+      metrics.quoteSource = chartFallback.quoteObservedAt ? "Yahoo Finance" : null;
+    }
     if (!metrics.fiftyTwoWeekHigh && chartFallback.fiftyTwoWeekHigh) metrics.fiftyTwoWeekHigh = chartFallback.fiftyTwoWeekHigh;
     if (!metrics.fiftyTwoWeekLow && chartFallback.fiftyTwoWeekLow) metrics.fiftyTwoWeekLow = chartFallback.fiftyTwoWeekLow;
     if (!metrics.currency && chartFallback.currency) metrics.currency = chartFallback.currency;
@@ -649,6 +679,7 @@ function emptyMetrics(): StockMetrics {
     netMargin: null, epsGrowth: null, currentPrice: null, fiftyTwoWeekHigh: null,
     fiftyTwoWeekLow: null, dividendYield: null, beta: null, debtToEquity: null,
     revenueGrowth: null, currency: null,
+    quoteObservedAt: null, quoteSource: null,
   };
 }
 

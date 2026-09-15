@@ -1,6 +1,7 @@
 import { expectedQuoteDate } from "./daily-quote";
 import {
   MARKET_REFRESH_COOLDOWN_MS,
+  MARKET_REFRESH_OVERALL_BUDGET_MS,
   MARKET_REFRESH_LEASE_MS,
   refreshCooldownRemaining,
   refreshWorkerStatus,
@@ -66,7 +67,7 @@ export function shouldRunQuoteRefresh(
   return resolverUpgradePending || shouldRunEndOfDayRefresh(now, lastRefreshDate);
 }
 
-export { MARKET_REFRESH_COOLDOWN_MS, MARKET_REFRESH_LEASE_MS };
+export { MARKET_REFRESH_COOLDOWN_MS, MARKET_REFRESH_LEASE_MS, MARKET_REFRESH_OVERALL_BUDGET_MS };
 
 export function startEndOfDayScheduler(
   tick: () => Promise<void>,

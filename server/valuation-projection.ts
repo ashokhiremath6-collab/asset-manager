@@ -11,6 +11,7 @@ export type StoredHoldingMarkOptions = {
   currency?: string | null;
   asOfDate?: string | null;
   expectedDate?: string | null;
+  fx?: ValuationMark["fx"];
   source?: ValuationMarkSource;
   reason?: string | null;
   now?: Date;
@@ -43,14 +44,20 @@ export function markStoredHolding(
   options: StoredHoldingMarkOptions = {},
 ): ValuationMark {
   const currency = String(options.currency || holding.currency || "INR").trim().toUpperCase() || "INR";
-  const value = finite(options.value ?? holding.currentValue);
+  const value = Object.prototype.hasOwnProperty.call(options, "value")
+    ? finite(options.value)
+    : finite(holding.currentValue);
+  const asOfDate = Object.prototype.hasOwnProperty.call(options, "asOfDate")
+    ? options.asOfDate
+    : holding.asOfDate ?? null;
   return buildValuationMark({
     value,
     currency,
-    asOfDate: options.asOfDate ?? holding.asOfDate ?? null,
+    asOfDate,
     source: options.source ?? sourceForHolding(holding),
     expectedDate: options.expectedDate ?? null,
     reason: options.reason ?? null,
+    fx: options.fx,
   }, options.now);
 }
 

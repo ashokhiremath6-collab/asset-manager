@@ -7,7 +7,7 @@ import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { PriceFreshnessNotice, ValuationSourceLabel } from "@/components/PriceFreshness";
-import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
+import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -134,6 +134,15 @@ export default function Dashboard() {
       </div>
     );
   }
+
+  const dashboardRows = Array.isArray((data as any)?.holdings)
+    ? (data as any).holdings
+    : Array.isArray((data as any)?.topPositions)
+      ? (data as any).topPositions
+      : [];
+  const dashboardValuationCoverage = data?.valuationCoverage
+    || data?.coverage
+    || (dashboardRows.length > 0 ? summarizeValuations(dashboardRows) : undefined);
 
   const entitySelect = (
     <Select value={selection} onValueChange={setSelection}>
@@ -272,7 +281,7 @@ export default function Dashboard() {
       </div>
 
       <PriceFreshnessNotice freshness={data.priceFreshness} />
-      <ValuationCoverageNotice coverage={data.valuationCoverage || data.coverage} />
+      <ValuationCoverageNotice coverage={dashboardValuationCoverage} />
       {valuationIncomplete && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-800 dark:text-amber-300" data-testid="dashboard-valuation-incomplete">
           <p className="font-semibold">Complete INR valuation unavailable</p>

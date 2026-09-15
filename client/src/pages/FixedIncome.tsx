@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
+import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { Scale, Plus, Pencil, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
@@ -553,7 +553,11 @@ export default function FixedIncome() {
           </CardContent>
         </Card>
       </div>
-      <ValuationCoverageNotice coverage={(allFiHoldings as any)?.valuationCoverage || (allFiHoldings as any)?.coverage} />
+      <ValuationCoverageNotice coverage={
+        holdings.length > 0
+          ? summarizeValuations(holdings)
+          : (allFiHoldings as any)?.valuationCoverage || (allFiHoldings as any)?.coverage
+      } />
 
       {isLoading ? (
         <div className="text-center py-12 text-muted-foreground">Loading...</div>

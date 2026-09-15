@@ -23,7 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users, TrendingUp, Plus } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { ValuationCoverageNotice } from "@/components/ValuationStatus";
+import { ValuationCoverageNotice, summarizeValuations } from "@/components/ValuationStatus";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatCurrencyExact, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
@@ -506,6 +506,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const displayedHoldings = isDirectEquity && !isSubPortfolio
     ? consolidatedFilteredHoldings
     : filteredHoldings;
+  const displayedValuationCoverage = useMemo(
+    () => summarizeValuations(displayedHoldings),
+    [displayedHoldings],
+  );
   const selectedStockGroupName = stockCategoryFilter === COMBINED_STOCK_GROUP
     ? "Stocks 1 + 2 + 3"
     : stockCategories?.find(category => category.id === stockCategoryFilter)?.name || "Selected group";
@@ -800,7 +804,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         </Card>
       )}
       <ValuationCoverageNotice
-        coverage={(activeSnapshot as any)?.valuationCoverage
+        coverage={displayedHoldings.length > 0
+          ? displayedValuationCoverage
+          : (activeSnapshot as any)?.valuationCoverage
           || (activeSnapshot as any)?.coverage
           || (holdings as any)?.valuationCoverage
           || (holdings as any)?.coverage

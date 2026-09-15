@@ -23,7 +23,7 @@ import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { ValuationCoverageNotice, ValuationStatus } from "@/components/ValuationStatus";
+import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { AlternativeCashFlowEntryPanel } from "@/components/AlternativeCashFlowEntryPanel";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
@@ -193,14 +193,7 @@ export default function Alternatives() {
   const globalBase = (altList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
   const totalValue = globalBase.reduce((s, p) => s + p.latestValue, 0);
   const combinedXirr = combineAlternativePerformance(globalBase);
-  const valuationCoverage = useMemo(() => {
-    const total = globalBase.length;
-    const current = globalBase.filter((p: any) => p.valuation?.status === "current").length;
-    const stale = globalBase.filter((p: any) => p.valuation?.status === "stale").length;
-    const undated = globalBase.filter((p: any) => !p.valuation?.status || p.valuation?.status === "undated").length;
-    const statement = globalBase.filter((p: any) => !p.valuation || p.valuation?.source === "statement" || p.valuationSource === "statement").length;
-    return { total, current, stale, undated, unavailable: 0, statement, manual: 0, complete: current === total };
-  }, [globalBase]);
+  const valuationCoverage = useMemo(() => summarizeValuations(globalBase), [globalBase]);
 
   // Unique entities for filter pills
   const entityOptions = useMemo(() => {

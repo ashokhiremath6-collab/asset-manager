@@ -1990,7 +1990,11 @@ export function enrichAmfiNavSchemeMetadata(
  * Supports both AMFI's legacy six-column and current eight-column formats.
  */
 export async function fetchAmfiCurrentNavs(
-  options: { forceRefresh?: boolean } = {},
+  options: {
+    forceRefresh?: boolean;
+    assertCurrent?: () => void;
+    persist?: (data: Record<string, AmfiNavEntry>) => Promise<void>;
+  } = {},
 ): Promise<Map<string, AmfiNavEntry>> {
   if (!options.forceRefresh) {
     if (amfiNavCache) return amfiNavCache.data;
@@ -2015,10 +2019,15 @@ export async function fetchAmfiCurrentNavs(
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 20000);
-      const res = await fetch(AMFI_NAV_ALL_URL, { signal: controller.signal });
-      clearTimeout(timeout);
-      if (!res.ok) throw new Error(`AMFI NAVAll HTTP ${res.status}`);
-      const text = await res.text();
+      let text: string;
+      try {
+        const res = await fetch(AMFI_NAV_ALL_URL, { signal: controller.signal });
+        if (!res.ok) throw new Error(`AMFI NAVAll HTTP ${res.status}`);
+        text = await res.text();
+      } finally {
+        clearTimeout(timeout);
+      }
+      options.assertCurrent?.();
 
       const navMap = parseAmfiNavAll(text);
       // AMFI's new eight-column NAV feed has blank plan/option fields on many
@@ -2026,13 +2035,16 @@ export async function fetchAmfiCurrentNavs(
       // exact scheme code; if it is unavailable, parsed feed names still work.
       const schemeMaster = await fetchAmfiSchemeMaster().catch(() => new Map<string, AmfiScheme>());
       enrichAmfiNavSchemeMetadata(navMap, schemeMaster);
-      amfiNavCache = { data: navMap, ts: Date.now() };
-      console.log(`[amfi] Loaded ${navMap.size} current NAVs from AMFI`);
-      if (navMap.size > 0 && amfiNavPersistence) {
+      options.assertCurrent?.();
+      if (navMap.size > 0 && (options.persist || amfiNavPersistence)) {
         const obj: Record<string, AmfiNavEntry> = {};
         navMap.forEach((v, k) => { obj[k] = v; });
-        await amfiNavPersistence.save(obj);
+        if (options.persist) await options.persist(obj);
+        else await amfiNavPersistence!.save(obj);
       }
+      options.assertCurrent?.();
+      amfiNavCache = { data: navMap, ts: Date.now() };
+      console.log(`[amfi] Loaded ${navMap.size} current NAVs from AMFI`);
       return navMap;
     } catch (err: any) {
       if (err.name === "AbortError") {

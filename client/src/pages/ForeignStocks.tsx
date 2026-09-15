@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { ValuationCoverageNotice } from "@/components/ValuationStatus";
+import { ValuationCoverageNotice, summarizeValuations } from "@/components/ValuationStatus";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
@@ -131,7 +131,7 @@ export default function ForeignStocks() {
   // Accept both the existing array response and the provenance-enriched
   // `{ holdings, valuationCoverage }` response during backend rollout.
   const lrsRows: any[] = Array.isArray(lrsHoldings) ? lrsHoldings : (lrsHoldings as any)?.holdings || [];
-  const lrsValuationCoverage = (lrsHoldings as any)?.valuationCoverage || (lrsHoldings as any)?.coverage;
+  const lrsPayloadCoverage = (lrsHoldings as any)?.valuationCoverage || (lrsHoldings as any)?.coverage;
   const { data: lrsAdvisors = [], isLoading: advisorsLoading, isError: advisorsError } = useQuery({ queryKey: ["lrs-advisors"], queryFn: lrsApi.advisors });
   const advisorMutation = useMutation({
     mutationFn: (payload: { action: "add" | "rename" | "delete"; id?: string; name?: string }) =>
@@ -222,6 +222,12 @@ export default function ForeignStocks() {
   const filteredHoldings = useMemo(() => scopedHoldings.filter((h: any) =>
     (advisorFilter === "all" || (advisorFilter === "unassigned" ? !h.advisorId : h.advisorId === advisorFilter)) &&
     (typeFilter === "all" || h.investmentType === typeFilter)), [scopedHoldings, advisorFilter, typeFilter]);
+  const lrsValuationCoverage = useMemo(
+    () => Array.isArray(lrsHoldings)
+      ? summarizeValuations(filteredHoldings)
+      : lrsPayloadCoverage || summarizeValuations(filteredHoldings),
+    [lrsHoldings, filteredHoldings, lrsPayloadCoverage],
+  );
   const { data: categoryXirr, isLoading: categoryXirrLoading, error: categoryXirrError } = useQuery<{
     holdingReturns: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; valuationDate: string | null; includedFlowCount: number }>;
     categories: Record<string, {

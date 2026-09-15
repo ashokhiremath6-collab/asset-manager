@@ -21,10 +21,13 @@ type FeedStatus = {
 /** Only current valuation surfaces should be invalidated by a quote/NAV/FX revision. */
 export function isCurrentValuationQueryKey(queryKey: readonly unknown[]) {
   const key = queryKey.map(String).join("/").toLowerCase();
-  if (/histor(y|ical)|report|bridge|activity|period-performance|performance|gains-summary|statement|transaction/.test(key)) {
+  // Historical/report-period evidence has its own clock. Do not use a broad
+  // `performance` exclusion here: current stock return/XIRR surfaces are
+  // valuation-dependent and must refresh with the new quote feed revision.
+  if (/histor(y|ical)|report|bridge|activity|period(?:-|_|\b)|gains-summary|statement|transaction|cash-?flow|realized|tax-lot|mf-performance|fund-return|benchmark|scorecard|research/.test(key)) {
     return false;
   }
-  return /dashboard|family|portfolio|holding|stock-position|promoter|iifl|equity|lrs|mf-consolidated|short-term-funds|debt|nav|fx|foreign-summary/.test(key);
+  return /dashboard|family|portfolio|holding|stock-position|promoter|iifl|equity|lrs|mf-consolidated|short-term-funds|debt|nav|fx|foreign-summary|performance|xirr|return/.test(key);
 }
 
 export function MarketDataFreshness() {

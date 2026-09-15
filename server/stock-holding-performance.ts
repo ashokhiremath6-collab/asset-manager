@@ -1,6 +1,7 @@
 import { assetDateToIso } from "@shared/asset-date";
 import type { AssetPerformanceComparison } from "@shared/asset-performance";
 import type { DailyQuote } from "./daily-quote";
+import { quoteDate } from "./daily-quote";
 import { buildHoldingLedgerCashFlows, selectCurrentLedgerVersions, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
 import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history";
@@ -9,13 +10,20 @@ type LedgerOptions = Parameters<typeof buildHoldingLedgerCashFlows>[0];
 export function stockHoldingValuation(options: {
   holding: { quantity?: number | null; currentValue?: number | null; rawRowJson?: unknown };
   quote?: DailyQuote; snapshotDate: string; currency: string | null;
+  quoteSymbol?: string | null;
 }) {
-  const { holding, quote, currency } = options;
-  const priced = !!quote && quote.currency === currency && Number.isFinite(quote.price) && quote.price > 0;
+  const { holding, quote, currency, quoteSymbol } = options;
+  const observedDate = quoteSymbol ? quoteDate(quote, quoteSymbol) : null;
   const observed = quote?.observedAt ? new Date(quote.observedAt) : null;
+  const fallbackObservedDate = observedDate || (observed && Number.isFinite(observed.getTime())
+    ? observed.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : null);
+  const statementDate = assetDateToIso(options.snapshotDate);
+  const quoteAtOrAfterStatement = !fallbackObservedDate || !statementDate || fallbackObservedDate >= statementDate;
+  const priced = !!quote && quote.currency === currency && Number.isFinite(quote.price)
+    && quote.price > 0 && quoteAtOrAfterStatement;
   return {
     date: priced
-      ? observed && Number.isFinite(observed.getTime()) ? observed.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : null
+      ? fallbackObservedDate
       : assetDateToIso((holding.rawRowJson as any)?.mergerValuationDate || options.snapshotDate),
     value: priced ? Math.round(Number(holding.quantity) * quote!.price * 100) / 100 : holding.currentValue ?? null,
   };
@@ -23,9 +31,17 @@ export function stockHoldingValuation(options: {
 export function calculateStockHoldingPerformance(options: LedgerOptions & {
   holding: LedgerOptions["holding"] & { purchaseDate?: string | null; purchaseValue?: number | null; currentValue?: number | null; workingHistoryIssue?: string };
   quote?: DailyQuote; snapshotDate: string; currency: string | null;
+  quoteSymbol?: string | null;
+  acceptedValuation?: { asOfDate?: string | null; value?: number | null };
+  terminalValue?: number | null;
 }): AssetPerformanceComparison & { terminalValue: number | null } {
   const { holding, quote, currency } = options;
-  const { date, value } = stockHoldingValuation(options);
+  const accepted = options.acceptedValuation;
+  const fallback = stockHoldingValuation(options);
+  const date = accepted ? accepted.asOfDate ?? null : fallback.date;
+  const value = accepted
+    ? (options.terminalValue ?? accepted.value ?? null)
+    : (options.terminalValue ?? fallback.value);
   const result: AssetPerformanceComparison & { terminalValue: number | null } = {
     rateUnit: "percentage-points", calculatedXirr: null, reportedXirr: null,
     asOfDate: date, terminalValue: value, calculationStatus: "unavailable",

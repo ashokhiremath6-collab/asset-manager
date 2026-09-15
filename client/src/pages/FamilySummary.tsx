@@ -12,7 +12,7 @@ import { cn, formatCurrency } from "@/lib/utils";
 import { ActionsMenu, DeleteActionMenu } from "@/components/ActionsMenu";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { PriceFreshnessNotice, ValuationSourceLabel, type PriceFreshness, type ValuationSource } from "@/components/PriceFreshness";
-import { ValuationCoverageNotice, ValuationStatus, type ValuationLike } from "@/components/ValuationStatus";
+import { ValuationCoverageNotice, ValuationStatus, summarizeValuations, type ValuationLike } from "@/components/ValuationStatus";
 
 // ── Formatting ────────────────────────────────────────────────────────────────
 
@@ -658,6 +658,13 @@ export default function FamilySummary() {
   const unassigned = data?.unassigned ?? [];
   const hasData = groups.length > 0 || consolidated;
   const valuationIncomplete = data?.valuationComplete === false;
+  const familyVisibleRows = [
+    ...groups.flatMap((group) => group.portfolios || []),
+    ...unassigned,
+  ];
+  const familyValuationCoverage = data?.valuationCoverage
+    || data?.coverage
+    || (familyVisibleRows.length > 0 ? summarizeValuations(familyVisibleRows) : undefined);
 
   // Tab list: Consolidated first, then individual groups sorted by displayOrder
   const tabs = [
@@ -681,7 +688,7 @@ export default function FamilySummary() {
 
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
         <PriceFreshnessNotice freshness={data?.priceFreshness} />
-        <ValuationCoverageNotice coverage={data?.valuationCoverage || data?.coverage} />
+        <ValuationCoverageNotice coverage={familyValuationCoverage} />
         {valuationIncomplete && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-700 dark:text-amber-300" data-testid="family-valuation-incomplete">
             <p className="font-semibold">Complete INR valuation unavailable</p>

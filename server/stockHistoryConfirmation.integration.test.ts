@@ -273,6 +273,7 @@ test("confirmation reconciles against the effective corrected stock position wit
       eq(holdingCorrections.tenantId, tenantA),
       eq(holdingCorrections.holdingId, holdingId),
     ));
+  correctionHistory.sort((a, b) => a.version - b.version);
   assert.deepEqual(correctionHistory.map(row => row.version), [1, 2, 3]);
   assert.equal((correctionHistory[2].afterValues as any).quantity, 0, "zero is a meaningful overlay");
 

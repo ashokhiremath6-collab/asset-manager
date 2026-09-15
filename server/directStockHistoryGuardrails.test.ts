@@ -30,7 +30,7 @@ test("reconciliation preview and complete-history reporting remain visible", () 
   assert.match(contractPanel, /Matches manual history/);
   assert.match(transactionsPage, /Complete Direct Stock History/);
   assert.match(transactionsPage, /Year-end quantity bridges/);
-  assert.match(routes, /missingAuthoritativeCurrentPortfolioIds: portfolioEvidence/);
+  assert.match(routes, /missingAuthoritativeCurrentPortfolioIds: currentPortfolioEvidence/);
   assert.match(routes, /requireAuthoritativeCurrentForPortfolioIds: data\.missingAuthoritativeCurrentPortfolioIds/);
 });
 

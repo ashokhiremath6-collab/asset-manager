@@ -114,7 +114,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedFamilyGroups } from "./seed-family-groups";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
 import { convertQuotePrice, isLiveQuoteEligibleHolding, resolveApprovedQuoteSymbol } from "./live-quote-symbol";
 import {
   loadSecurityQuoteResolver,
@@ -142,6 +142,11 @@ import { getMarketClock, shouldRunQuoteRefresh, startEndOfDayScheduler } from ".
 import {
   advanceRefreshCursor,
   datedFeedProgress,
+  MARKET_REFRESH_LEASE_MS,
+  MARKET_REFRESH_OVERALL_BUDGET_MS,
+  nextLeaseExpiry,
+  normalizeYahooCurrency,
+  isUnverifiedLegacyLondonGbp,
   orderRefreshSymbols,
   refreshWorkerStatus,
   type RefreshWorkerMetadata,
@@ -195,6 +200,7 @@ import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
 import { buildPeriodPerformanceReport, computePeriodCoverage } from "./period-performance";
 import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dashboard-bridge";
 import { currentIstIsoDate } from "@shared/ist-date";
+import { assetDateToIso } from "@shared/asset-date";
 import { normalizeInvestmentCurrency, resolveInvestmentCurrency } from "@shared/investment-currency";
 import { getDatedFxRate } from "./dated-fx";
 import { aggregateHoldingInrProjection, valueLiveHolding } from "./live-holding-valuation";
@@ -691,7 +697,10 @@ type PersistedDailyQuotes = {
   attemptedMarketDate?: string | null;
   completedMarketDate?: string | null;
   navCompletedMarketDate?: string | null;
+  navCompletedObservationDate?: string | null;
+  navObservationDate?: string | null;
   attemptedAtBySymbol?: Record<string, string | null>;
+  verifiedQuoteUnitSymbols?: string[];
   screenerCursor?: number;
   worker?: RefreshWorkerMetadata;
   quoteProgress?: {
@@ -715,7 +724,10 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 15;
+const LIVE_QUOTE_LEASE_CACHE_KEY = `${LIVE_QUOTE_DB_CACHE_KEY}:lease`;
+// Revision 16 includes raw Yahoo GBp/GBX handling. Older persisted London
+// GBP bytes are unit-ambiguous and must not be used for valuation.
+const LIVE_QUOTE_RESOLVER_VERSION = 16;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -724,15 +736,34 @@ let lastPersistedLiveQuoteLoadAt = 0;
 let lastMarketRefreshDate: string | null = null;
 let lastCompletedQuoteDate: string | null = null;
 let lastCompletedNavDate: string | null = null;
+let lastCompletedNavObservationDate: string | null = null;
 let liveQuoteResolverUpgradePending = false;
 let lastQuoteAttemptAt: string | null = null;
 let expectedQuoteSymbols: string[] = [];
 let liveQuoteCacheRevision = 0;
 let quoteAttemptedAtBySymbol: Record<string, string | null> = {};
+let verifiedQuoteUnitSymbols = new Set<string>();
 let screenerRefinementCursor = 0;
 let persistedWorker: RefreshWorkerMetadata = { status: "idle" };
 let activeRefreshRunId: string | null = null;
 let activeRefreshStartedAt: string | null = null;
+let activeRefreshOwnerToken: string | null = null;
+let activeRefreshDeadline = 0;
+type RefreshRunContext = {
+  readonly ownerToken: string;
+  readonly runId: string;
+  readonly deadline: number;
+  expectedSymbols: string[];
+  attemptedAtBySymbol: Record<string, string | null>;
+  screenerCursor: number;
+  quotes: Map<string, DailyQuote & { ts: number }>;
+  verifiedQuoteUnitSymbols: Set<string>;
+  navProgress: PersistedDailyQuotes["navProgress"];
+};
+let activeRefreshContext: RefreshRunContext | null = null;
+let lastLeaseFailure: string | null = null;
+let lastLeaseAttemptAt: string | null = null;
+let lastLeaseContentionAt: string | null = null;
 let lastNavProgress: PersistedDailyQuotes["navProgress"] = {
   status: "unavailable",
   observed: 0,
@@ -741,11 +772,15 @@ let lastNavProgress: PersistedDailyQuotes["navProgress"] = {
   completedAt: null,
 };
 
-function currentQuoteProgress(now = new Date()) {
+function currentQuoteProgress(
+  now = new Date(),
+  quoteSource = liveQuoteCache,
+  expectedSymbols = expectedQuoteSymbols,
+) {
   return datedFeedProgress(
-    Object.fromEntries(Array.from(liveQuoteCache.entries())
+    Object.fromEntries(Array.from(quoteSource.entries())
       .map(([symbol, quote]) => [symbol, quote])),
-    expectedQuoteSymbols,
+    expectedSymbols,
     (quote, symbol) => quoteDate(quote, symbol),
     (symbol) => expectedQuoteDate(symbol, now),
     (quote, symbol) => isQuoteCurrent(quote, symbol, now),
@@ -782,6 +817,7 @@ function applyPersistedLiveQuoteMetadata(parsed: PersistedDailyQuotes): void {
     ...quoteAttemptedAtBySymbol,
     ...(parsed.attemptedAtBySymbol || {}),
   };
+  verifiedQuoteUnitSymbols = new Set(parsed.verifiedQuoteUnitSymbols || []);
   screenerRefinementCursor = Number.isFinite(Number(parsed.screenerCursor))
     ? Number(parsed.screenerCursor)
     : screenerRefinementCursor;
@@ -793,6 +829,9 @@ function applyPersistedLiveQuoteMetadata(parsed: PersistedDailyQuotes): void {
     : null;
   lastCompletedQuoteDate = parsed.completedMarketDate || parsed.marketDate || null;
   lastCompletedNavDate = parsed.navCompletedMarketDate || null;
+  lastCompletedNavObservationDate = parsed.navCompletedObservationDate
+    || parsed.navObservationDate
+    || null;
   if (parsed.navProgress) lastNavProgress = parsed.navProgress;
 }
 
@@ -817,11 +856,23 @@ async function loadPersistedLiveQuotes(): Promise<void> {
       // Legacy snapshots did not always include refreshedAt. The DB row
       // timestamp still represents the shared attempt and must participate in
       // the retry cooldown.
-      if (!parsed.refreshedAt && row.updatedAt) {
+      if ((!parsed.refreshedAt || !Number.isFinite(Date.parse(parsed.refreshedAt))) && row.updatedAt) {
         lastQuoteAttemptAt = row.updatedAt.toISOString();
       }
       const ts = parsed.refreshedAt ? Date.parse(parsed.refreshedAt) : row.updatedAt.getTime();
       for (const [symbol, quote] of Object.entries(parsed.quotes || {})) {
+        if (isUnverifiedLegacyLondonGbp(
+          symbol,
+          quote?.currency,
+          Number(parsed.resolverVersion || 0),
+          LIVE_QUOTE_RESOLVER_VERSION,
+        ) && !parsed.verifiedQuoteUnitSymbols?.includes(symbol)) {
+          // Old snapshots may have treated Yahoo GBp/GBX as pounds. Remove
+          // only that unverified quote; valuation callers then retain their
+          // statement fallback until a post-fix observation is persisted.
+          liveQuoteCache.delete(symbol);
+          continue;
+        }
         if (quote?.price > 0) {
           const previous = liveQuoteCache.get(symbol);
           if (!shouldReplaceQuote(previous, quote, symbol)) continue;
@@ -913,6 +964,7 @@ async function getClosingExchangeRate(from: string, to: string): Promise<number 
 type ClosingQuoteFetchOptions = {
   onProgress?: (quotes: Record<string, DailyQuote>) => Promise<void> | void;
   onScreenerAttempt?: (symbol: string) => Promise<void> | void;
+  refreshDeadline?: number;
 };
 
 export async function fetchClosingQuotes(
@@ -961,10 +1013,12 @@ export async function fetchClosingQuotes(
         : Date.parse(q?.regularMarketTime || "");
       const isFresh = Number.isFinite(marketTime) && Date.now() - marketTime <= 7 * 24 * 60 * 60 * 1000;
       if (q?.symbol && price && price > 0 && isFresh) {
-        const currency = typeof q.currency === "string" ? q.currency.toUpperCase() : null;
+        // Inspect Yahoo's raw spelling before upper-casing: GBp/GBX are
+        // pence, while GBP is already pounds.
+        const normalizedCurrency = normalizeYahooCurrency(price, q.currency);
         const candidate: DailyQuote = {
-          price,
-          currency,
+          price: normalizedCurrency.price,
+          currency: normalizedCurrency.currency,
           source: "yahoo",
           observedAt: Number.isFinite(marketTime) ? new Date(marketTime).toISOString() : undefined,
         };
@@ -978,10 +1032,94 @@ export async function fetchClosingQuotes(
     }
     return accepted;
   };
+  // Start the Indian fallback immediately, rather than allowing a slow or
+  // silent Yahoo SDK batch to consume the whole worker budget first. The
+  // function declaration is hoisted; its invocation below occurs only after
+  // all quote callbacks it uses have been initialized.
+  async function runScreenerRefinement(): Promise<void> {
+    // Screener remains authoritative for Indian securities when it responds,
+    // but refinements have a global budget so partial provider outages cannot
+    // outlive an autoscale instance or prevent Yahoo fallbacks being saved.
+    const SCREENER_REFINEMENT_BUDGET_MS = 25_000;
+    const refinementDeadline = Math.min(
+      Date.now() + SCREENER_REFINEMENT_BUDGET_MS,
+      options.refreshDeadline || Number.POSITIVE_INFINITY,
+    );
+    const indianSymbols = unique.filter((symbol) => /\.(?:NS|BO)$/i.test(symbol));
+    const fetchScreenerQuote = async (symbol: string, maxAttempts: number): Promise<void> => {
+      if (Date.now() >= refinementDeadline) return;
+      try {
+        const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
+        for (let attempt = 0; attempt < maxAttempts && Date.now() < refinementDeadline; attempt++) {
+          // Persist the attempt before I/O. A killed worker therefore advances
+          // the fair queue on the next boot instead of retrying the same prefix.
+          const progressTimeoutMs = Math.max(250, refinementDeadline - Date.now());
+          await withProviderTimeout(
+            reportScreenerAttempt(symbol),
+            progressTimeoutMs,
+            "Screener progress persistence timeout",
+          );
+          if (Date.now() >= refinementDeadline) return;
+          const timeoutMs = Math.max(500, Math.min(4_000, refinementDeadline - Date.now()));
+          const screener = await withProviderTimeout(
+            getScreenerData(screenerTicker, {
+              forceRefresh: true,
+              timeoutMs,
+            }),
+            timeoutMs,
+            "Screener refinement timeout",
+          );
+          if (screener.currentPrice && screener.currentPrice > 0 && screener.quoteObservedAt) {
+            const candidate: DailyQuote = {
+              price: screener.currentPrice,
+              currency: "INR",
+              source: "screener",
+              observedAt: screener.quoteObservedAt,
+            };
+            if (shouldReplaceQuote(prices[symbol], candidate, symbol)) {
+              prices[symbol] = candidate;
+              await withProviderTimeout(
+                reportProgress({ [symbol]: candidate }),
+                Math.max(250, refinementDeadline - Date.now()),
+                "Screener quote persistence timeout",
+              );
+            }
+            break;
+          }
+          if (attempt + 1 < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+      } catch (err: any) {
+        console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
+      }
+    };
+    const fairIndianSymbols = orderRefreshSymbols(
+      indianSymbols,
+      quoteAttemptedAtBySymbol,
+      screenerRefinementCursor,
+    );
+    const missingIndianSymbols = indianSymbols.filter((symbol) => !prices[symbol]);
+    const fairOrderIndex = new Map(fairIndianSymbols.map((symbol, index) => [symbol, index]));
+    missingIndianSymbols.sort((left, right) =>
+      (fairOrderIndex.get(left) || 0) - (fairOrderIndex.get(right) || 0));
+    for (let i = 0; i < missingIndianSymbols.length && Date.now() < refinementDeadline; i += 6) {
+      await Promise.all(missingIndianSymbols.slice(i, i + 6).map(
+        (symbol) => fetchScreenerQuote(symbol, 1),
+      ));
+    }
+    const refinementSymbols = fairIndianSymbols.filter((symbol) => prices[symbol]?.source !== "screener");
+    for (let i = 0; i < refinementSymbols.length && Date.now() < refinementDeadline; i += 6) {
+      await Promise.all(refinementSymbols.slice(i, i + 6).map(async (symbol) => {
+        try {
+          await fetchScreenerQuote(symbol, 2);
+        } catch (err: any) {
+          console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
+        }
+      }));
+    }
+  }
+  const screenerPromise = runScreenerRefinement();
   const batchSize = 10;
-  // Capture a complete, fresh fallback first. Screener refinements below may
-  // replace Indian quotes, but a slow issuer page must never block every other
-  // current holding from being persisted.
+  // Capture a complete, fresh Yahoo fallback concurrently with Screener.
   const yahooBatches: string[][] = [];
   for (let i = 0; i < unique.length; i += batchSize) {
     yahooBatches.push(unique.slice(i, i + batchSize));
@@ -993,15 +1131,21 @@ export async function fetchClosingQuotes(
         12_000,
         "quote batch timeout",
       );
-      await reportProgress(recordYahooQuotes(quotes));
+      await withProviderTimeout(
+        reportProgress(recordYahooQuotes(quotes)),
+        options.refreshDeadline ? Math.max(250, options.refreshDeadline - Date.now()) : 30_000,
+        "Yahoo quote progress persistence timeout",
+      ).catch((err: any) => {
+        console.warn(`[eod-market-data] Yahoo quote progress bounded: ${err?.message || err}`);
+      });
     } catch (err: any) {
       console.error(`[eod-market-data] Yahoo quote batch failed (${batch.length} symbols): ${err?.message || err}`);
     }
   }));
 
   // Yahoo can resolve an HTTP batch successfully while silently omitting one
-  // or two valid symbols. Retry only those gaps individually before spending
-  // the Screener refinement budget.
+  // or two valid symbols. Retry those gaps individually while the concurrent
+  // Screener fallback continues its reserved budget.
   const missingYahooSymbols = unique.filter((symbol) => !prices[symbol]);
   await Promise.all(missingYahooSymbols.map(async (symbol) => {
     try {
@@ -1010,99 +1154,56 @@ export async function fetchClosingQuotes(
         8_000,
         "individual quote timeout",
       );
-      await reportProgress(recordYahooQuotes(quote));
+      await withProviderTimeout(
+        reportProgress(recordYahooQuotes(quote)),
+        options.refreshDeadline ? Math.max(250, options.refreshDeadline - Date.now()) : 30_000,
+        "Yahoo individual progress persistence timeout",
+      ).catch((err: any) => {
+        console.warn(`[eod-market-data] Yahoo individual progress bounded: ${err?.message || err}`);
+      });
     } catch (err: any) {
       console.warn(`[eod-market-data] Yahoo individual quote failed for ${symbol}: ${err?.message || err}`);
     }
   }));
 
-  // Screener remains authoritative for Indian securities when it responds,
-  // but refinements have a global budget so partial provider outages cannot
-  // outlive an autoscale instance or prevent Yahoo fallbacks being saved.
-  // Fill Yahoo gaps first: optional refinement of already-priced securities
-  // must never consume the deadline before an unpriced current holding.
-  const SCREENER_REFINEMENT_BUDGET_MS = 25_000;
-  const refinementDeadline = Date.now() + SCREENER_REFINEMENT_BUDGET_MS;
-  const indianSymbols = unique.filter((symbol) => /\.(?:NS|BO)$/i.test(symbol));
-  const fetchScreenerQuote = async (symbol: string, maxAttempts: number): Promise<void> => {
-    if (Date.now() >= refinementDeadline) return;
-    try {
-      const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
-      for (let attempt = 0; attempt < maxAttempts && Date.now() < refinementDeadline; attempt++) {
-        // Persist the attempt before I/O. A killed worker therefore advances
-        // the fair queue on the next boot instead of retrying the same prefix.
-        await reportScreenerAttempt(symbol);
-        const timeoutMs = Math.max(500, Math.min(4_000, refinementDeadline - Date.now()));
-        const screener = await withProviderTimeout(
-          getScreenerData(screenerTicker, {
-            forceRefresh: true,
-            timeoutMs,
-          }),
-          timeoutMs,
-          "Screener refinement timeout",
-        );
-        if (screener.currentPrice && screener.currentPrice > 0 && screener.quoteObservedAt) {
-          const candidate: DailyQuote = {
-            price: screener.currentPrice,
-            currency: "INR",
-            source: "screener",
-            observedAt: screener.quoteObservedAt,
-          };
-          if (shouldReplaceQuote(prices[symbol], candidate, symbol)) {
-            prices[symbol] = candidate;
-            await reportProgress({ [symbol]: candidate });
-          }
-          break;
-        }
-        if (attempt + 1 < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    } catch (err: any) {
-      console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
-    }
-  };
-  const fairIndianSymbols = orderRefreshSymbols(
-    indianSymbols,
-    quoteAttemptedAtBySymbol,
-    screenerRefinementCursor,
-  );
-  const missingIndianSymbols = indianSymbols.filter((symbol) => !prices[symbol]);
-  const fairOrderIndex = new Map(fairIndianSymbols.map((symbol, index) => [symbol, index]));
-  missingIndianSymbols.sort((left, right) =>
-    (fairOrderIndex.get(left) || 0) - (fairOrderIndex.get(right) || 0));
-  for (let i = 0; i < missingIndianSymbols.length && Date.now() < refinementDeadline; i += 6) {
-    await Promise.all(missingIndianSymbols.slice(i, i + 6).map(
-      (symbol) => fetchScreenerQuote(symbol, 1),
-    ));
+  // Wait for the concurrent fallback before returning so all callbacks and
+  // durable progress writes share one completion boundary.
+  await screenerPromise;
+  try {
+    const remainingProgressMs = options.refreshDeadline
+      ? Math.max(250, options.refreshDeadline - Date.now())
+      : 30_000;
+    await withProviderTimeout(
+      progressChain,
+      remainingProgressMs,
+      "quote progress persistence timeout",
+    );
+  } catch (err: any) {
+    // The owner fence still protects any queued late callback; do not let a
+    // slow DB write consume the next stage's reserved refresh budget.
+    console.warn(`[eod-market-data] Quote progress drain bounded: ${err?.message || err}`);
   }
-  const refinementSymbols = fairIndianSymbols.filter((symbol) => prices[symbol]?.source !== "screener");
-  for (let i = 0; i < refinementSymbols.length && Date.now() < refinementDeadline; i += 6) {
-    await Promise.all(refinementSymbols.slice(i, i + 6).map(async (symbol) => {
-      try {
-        await fetchScreenerQuote(symbol, 2);
-      } catch (err: any) {
-        console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
-      }
-    }));
-  }
-  await progressChain;
   return prices;
 }
 
-async function refreshClosingQuoteSnapshot(): Promise<{
+async function refreshClosingQuoteSnapshot(context: RefreshRunContext): Promise<{
   ok: true;
   fetched: number;
   expected: number;
   equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }>;
 }> {
-  await loadPersistedLiveQuotes();
+  // All mutable progress belongs to this immutable invocation context. A
+  // timed-out promise must never infer authorization from the successor's
+  // process-global owner token.
   // Holdings without an explicit ticker depend on the company directory.
   // Share the initial seed promise so quote collection cannot race ahead of it.
   const [portfolios, promoterRows, iiflRows, securityResolver] = await Promise.all([
-    storage.getPortfolios(),
-    storage.getEquityLineHoldings("PROMOTER"),
-    storage.getEquityLineHoldings("IIFL"),
-    loadSecurityQuoteResolver(),
+    withRefreshBudget(storage.getPortfolios(), "quote portfolio universe read", 5_000, context),
+    withRefreshBudget(storage.getEquityLineHoldings("PROMOTER"), "promoter quote universe read", 5_000, context),
+    withRefreshBudget(storage.getEquityLineHoldings("IIFL"), "IIFL quote universe read", 5_000, context),
+    withRefreshBudget(loadSecurityQuoteResolver(), "security resolver load", 10_000, context),
   ]);
+  assertRefreshOwner(context);
   const symbolSet = new Set<string>();
   for (const portfolio of portfolios) {
     const currency = (portfolio.currency || "INR").toUpperCase();
@@ -1114,7 +1215,8 @@ async function refreshClosingQuoteSnapshot(): Promise<{
     }
   }
 
-  await mapMarketReads(portfolios
+  await withRefreshBudget(
+    mapMarketReads(portfolios
     .filter((portfolio: any) => ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)),
     async (portfolio: any) => {
       // Quote availability is independent of ownership and display scope.
@@ -1127,8 +1229,11 @@ async function refreshClosingQuoteSnapshot(): Promise<{
         const symbol = resolveDatabaseFirstQuoteSymbol(holding, securityResolver, portfolio.market);
         if (symbol) symbolSet.add(symbol);
       }
-    });
-
+    }),
+    "quote holdings universe reads",
+    undefined,
+    context,
+  );
   const equityRows = [...promoterRows, ...iiflRows];
   const equityRowSymbols = new Map<string, string>();
   for (const row of equityRows) {
@@ -1144,48 +1249,57 @@ async function refreshClosingQuoteSnapshot(): Promise<{
     }
   }
 
+  assertRefreshOwner(context);
   const collectedSymbols = Array.from(symbolSet);
-  expectedQuoteSymbols = collectedSymbols;
+  context.expectedSymbols = collectedSymbols;
   // Resume unresolved symbols first after a restart. Existing current quotes
   // still go through the normal providers, but a stale/missing tail must not
   // wait behind the same fixed prefix on every 25-second run.
   const collectionOrder = [
-    ...collectedSymbols.filter((symbol) => !isQuoteCurrent(liveQuoteCache.get(symbol), symbol)),
-    ...collectedSymbols.filter((symbol) => isQuoteCurrent(liveQuoteCache.get(symbol), symbol)),
+    ...collectedSymbols.filter((symbol) => !isQuoteCurrent(context.quotes.get(symbol), symbol)),
+    ...collectedSymbols.filter((symbol) => isQuoteCurrent(context.quotes.get(symbol), symbol)),
   ];
   const marketDate = expectedQuoteDate("NSE.NS", new Date());
   const persistQuoteProgress = async (batch: Record<string, DailyQuote>): Promise<void> => {
+    if (!refreshContextIsCurrent(context)) return;
     for (const [symbol, quote] of Object.entries(batch)) {
-      const previous = liveQuoteCache.get(symbol);
+      const previous = context.quotes.get(symbol);
       if (shouldReplaceQuote(previous, quote, symbol)) {
-        liveQuoteCache.set(symbol, { ...quote, ts: Date.now() });
+        context.quotes.set(symbol, { ...quote, ts: Date.now() });
+        if (/\.(?:L)$/i.test(symbol) && quote.currency?.toUpperCase() === "GBP") {
+          context.verifiedQuoteUnitSymbols.add(symbol);
+        }
       }
     }
-    // This is intentionally inside the caller's global advisory lock. A
-    // successful provider batch survives a killed/autoscaled instance.
-    await saveClosingQuoteSnapshot(marketDate, false, false, true);
+    // This is fenced by the caller's expiring durable lease. A successful
+    // provider batch survives a killed/autoscaled instance.
+    const progress = currentQuoteProgress(new Date(), context.quotes, context.expectedSymbols);
+    const complete = progress.expected === 0 || progress.current === progress.expected;
+    await saveClosingQuoteSnapshot(marketDate, complete, false, true, false, context);
   };
   const persistScreenerAttempt = async (symbol: string): Promise<void> => {
-    quoteAttemptedAtBySymbol[symbol] = new Date().toISOString();
-    screenerRefinementCursor = advanceRefreshCursor(
-      screenerRefinementCursor,
+    if (!refreshContextIsCurrent(context)) return;
+    context.attemptedAtBySymbol[symbol] = new Date().toISOString();
+    context.screenerCursor = advanceRefreshCursor(
+      context.screenerCursor,
       1,
-      expectedQuoteSymbols.filter((candidate) => /\.(?:NS|BO)$/i.test(candidate)).length,
+      context.expectedSymbols.filter((candidate) => /\.(?:NS|BO)$/i.test(candidate)).length,
     );
     // Persist the fair-queue advancement even when the provider returns no
     // quote, so one unavailable issuer cannot monopolize future runs.
-    await saveClosingQuoteSnapshot(marketDate, false, false, true);
+    await saveClosingQuoteSnapshot(marketDate, false, false, true, false, context);
   };
   const fetched = await fetchClosingQuotes(collectionOrder, {
     onProgress: persistQuoteProgress,
     onScreenerAttempt: persistScreenerAttempt,
+    refreshDeadline: context.deadline,
   });
-  expectedQuoteSymbols = collectedSymbols;
+  assertRefreshOwner(context);
   const fetchedAt = Date.now();
   for (const [symbol, quote] of Object.entries(fetched)) {
-    const previous = liveQuoteCache.get(symbol);
+    const previous = context.quotes.get(symbol);
     if (shouldReplaceQuote(previous, quote, symbol))
-      liveQuoteCache.set(symbol, { ...quote, ts: fetchedAt });
+      context.quotes.set(symbol, { ...quote, ts: fetchedAt });
   }
 
   const equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }> = [];
@@ -1203,10 +1317,311 @@ async function refreshClosingQuoteSnapshot(): Promise<{
 
   return {
     ok: true,
-    fetched: collectedSymbols.filter(symbol => isQuoteCurrent(liveQuoteCache.get(symbol), symbol)).length,
+    fetched: collectedSymbols.filter(symbol => isQuoteCurrent(context.quotes.get(symbol), symbol)).length,
     expected: symbolSet.size,
     equityUpdates,
   };
+}
+
+type RefreshLeaseRecord = {
+  ownerToken: string;
+  expiresAt: string;
+  generation: number;
+};
+
+function refreshBudgetError(stage: string): Error {
+  return new Error(`[eod-market-data] ${stage} exceeded the bounded refresh budget`);
+}
+
+function refreshOwnerStillActive(ownerToken?: string): boolean {
+  return !!ownerToken
+    && !!activeRefreshContext
+    && activeRefreshContext.ownerToken === ownerToken
+    && Date.now() < activeRefreshContext.deadline;
+}
+
+function createRefreshRunContext(
+  ownerToken: string,
+  runId = crypto.randomUUID(),
+  deadline = Date.now() + MARKET_REFRESH_OVERALL_BUDGET_MS,
+): RefreshRunContext {
+  return {
+    ownerToken,
+    runId,
+    deadline,
+    expectedSymbols: [...expectedQuoteSymbols],
+    attemptedAtBySymbol: { ...quoteAttemptedAtBySymbol },
+    screenerCursor: screenerRefinementCursor,
+    quotes: new Map(liveQuoteCache),
+    verifiedQuoteUnitSymbols: new Set(verifiedQuoteUnitSymbols),
+    navProgress: lastNavProgress ? { ...lastNavProgress } : undefined,
+  };
+}
+
+function refreshContextIsCurrent(context: RefreshRunContext): boolean {
+  return activeRefreshContext === context
+    && context.ownerToken === activeRefreshContext.ownerToken
+    && Date.now() < context.deadline;
+}
+
+function assertRefreshOwner(context: RefreshRunContext): void {
+  if (!refreshContextIsCurrent(context)) {
+    throw new Error("[eod-market-data] Refresh lease expired before the next stage");
+  }
+}
+
+function refreshContextCaptureCurrentState(context: RefreshRunContext): void {
+  assertRefreshOwner(context);
+  context.expectedSymbols = [...expectedQuoteSymbols];
+  context.attemptedAtBySymbol = { ...quoteAttemptedAtBySymbol };
+  context.screenerCursor = screenerRefinementCursor;
+  context.quotes = new Map(liveQuoteCache);
+  context.verifiedQuoteUnitSymbols = new Set(verifiedQuoteUnitSymbols);
+  context.navProgress = lastNavProgress ? { ...lastNavProgress } : undefined;
+}
+
+function boundedRefreshDbQuery(
+  text: string,
+  values: unknown[],
+  timeoutMs = 5_000,
+): Promise<any> {
+  // pg's query_timeout cancels the backend query and returns the pooled
+  // connection, unlike a Promise.race around an unbounded pool query.
+  return (pool as any).query({ text, values, query_timeout: timeoutMs });
+}
+
+async function withRefreshBudget<T>(
+  operation: Promise<T>,
+  stage: string,
+  timeoutMs?: number,
+  context?: RefreshRunContext,
+): Promise<T> {
+  const deadline = context?.deadline ?? 0;
+  const remaining = deadline
+    ? Math.max(0, deadline - Date.now())
+    : timeoutMs ?? 30_000;
+  const timeout = timeoutMs == null ? remaining : Math.min(remaining, timeoutMs);
+  if (timeout <= 0) throw refreshBudgetError(stage);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(refreshBudgetError(stage)), timeout);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function tryAcquireRefreshLease(
+  ownerToken: string,
+  now = new Date(),
+): Promise<RefreshLeaseRecord | null> {
+  const expiresAt = new Date(now.getTime() + MARKET_REFRESH_LEASE_MS).toISOString();
+  const value = JSON.stringify({
+    ownerToken,
+    expiresAt,
+    generation: now.getTime(),
+  });
+  lastLeaseAttemptAt = now.toISOString();
+  try {
+    const result = await withRefreshBudget(
+      boundedRefreshDbQuery(`
+          INSERT INTO system_cache (key, value, updated_at)
+          VALUES ($1, $2, NOW())
+          ON CONFLICT (key) DO UPDATE
+            SET value = EXCLUDED.value, updated_at = NOW()
+          WHERE (
+            COALESCE((system_cache.value::jsonb ->> 'expiresAt')::timestamptz, TO_TIMESTAMP(0)) <= NOW()
+            OR system_cache.value::jsonb ->> 'ownerToken' = $3
+          )
+          RETURNING value
+        `, [LIVE_QUOTE_LEASE_CACHE_KEY, value, ownerToken]),
+      "refresh lease acquisition",
+      5_000,
+    );
+    if (!result.rows?.length) {
+      lastLeaseFailure = null;
+      lastLeaseContentionAt = now.toISOString();
+      return null;
+    }
+    lastLeaseFailure = null;
+    return JSON.parse(String(result.rows[0].value)) as RefreshLeaseRecord;
+  } catch (error: any) {
+    lastLeaseFailure = error?.message || String(error);
+    console.error("[eod-market-data] Durable refresh lease acquisition failed:", lastLeaseFailure);
+    return null;
+  }
+}
+
+async function heartbeatRefreshLease(
+  context: RefreshRunContext,
+): Promise<boolean> {
+  const ownerToken = context.ownerToken;
+  const deadline = context.deadline;
+  if (Date.now() >= deadline) return false;
+  const expiresAt = nextLeaseExpiry(new Date(), new Date(deadline));
+  try {
+    const result = await withRefreshBudget(
+      boundedRefreshDbQuery(`
+          UPDATE system_cache
+          SET value = $2, updated_at = NOW()
+          WHERE key = $1
+            AND system_cache.value::jsonb ->> 'ownerToken' = $3
+            AND (system_cache.value::jsonb ->> 'expiresAt')::timestamptz > NOW()
+        `, [
+          LIVE_QUOTE_LEASE_CACHE_KEY,
+          JSON.stringify({ ownerToken, expiresAt, generation: Date.now() }),
+          ownerToken,
+        ]),
+      "refresh lease heartbeat",
+      5_000,
+      context,
+    );
+    return Number(result.rowCount || 0) === 1;
+  } catch (error: any) {
+    lastLeaseFailure = error?.message || String(error);
+    console.warn("[eod-market-data] Durable refresh lease heartbeat failed:", lastLeaseFailure);
+    return false;
+  }
+}
+
+async function releaseRefreshLease(ownerToken: string): Promise<void> {
+  try {
+    await withRefreshBudget(
+      boundedRefreshDbQuery(`
+          UPDATE system_cache
+          SET value = $2, updated_at = NOW()
+          WHERE key = $1 AND system_cache.value::jsonb ->> 'ownerToken' = $3
+        `, [
+          LIVE_QUOTE_LEASE_CACHE_KEY,
+          JSON.stringify({ ownerToken, expiresAt: new Date(0).toISOString(), generation: Date.now() }),
+          ownerToken,
+        ]),
+      "refresh lease release",
+      5_000,
+    );
+  } catch (error: any) {
+    lastLeaseFailure = error?.message || String(error);
+    console.warn("[eod-market-data] Durable refresh lease release failed:", lastLeaseFailure);
+  }
+}
+
+/**
+ * A quote snapshot is fenced by the expiring lease. The lease row is locked
+ * for the duration of this statement, so a late write from an expired owner
+ * cannot race a new owner that has already claimed the lease.
+ */
+async function setFencedQuoteCache(
+  value: string,
+  revision: number,
+  context: RefreshRunContext,
+): Promise<void> {
+  // The context token is immutable. Never fall back to the mutable
+  // process-global owner after this invocation times out.
+  assertRefreshOwner(context);
+  const result = await withRefreshBudget(
+      boundedRefreshDbQuery(`
+        WITH valid_lease AS MATERIALIZED (
+          SELECT key
+          FROM system_cache
+          WHERE key = $1
+            AND system_cache.value::jsonb ->> 'ownerToken' = $3
+            AND (system_cache.value::jsonb ->> 'expiresAt')::timestamptz > NOW()
+          FOR UPDATE
+        ), updated AS (
+          UPDATE system_cache AS cache
+          SET value = $4, updated_at = NOW()
+          WHERE cache.key = $2
+            AND EXISTS (SELECT 1 FROM valid_lease)
+            AND COALESCE((cache.value::jsonb ->> 'revision')::bigint, 0) < $5
+          RETURNING cache.key
+        ), inserted AS (
+          INSERT INTO system_cache (key, value, updated_at)
+          SELECT $2, $4, NOW()
+          WHERE EXISTS (SELECT 1 FROM valid_lease)
+            AND NOT EXISTS (SELECT 1 FROM updated)
+          ON CONFLICT (key) DO NOTHING
+          RETURNING key
+        )
+        SELECT key FROM updated
+        UNION ALL
+        SELECT key FROM inserted
+        `, [LIVE_QUOTE_LEASE_CACHE_KEY, LIVE_QUOTE_DB_CACHE_KEY, context.ownerToken, value, revision]),
+      "fenced quote snapshot write",
+      5_000,
+      context,
+    );
+  if (!result.rows?.length) {
+    throw new Error("[eod-market-data] Refresh lease lost or a newer quote snapshot won the fence");
+  }
+}
+
+async function setFencedWorkerCache(
+  cacheKey: string,
+  value: string,
+  context: RefreshRunContext,
+): Promise<void> {
+  assertRefreshOwner(context);
+  const result = await withRefreshBudget(
+    boundedRefreshDbQuery(`
+      WITH valid_lease AS MATERIALIZED (
+        SELECT key
+        FROM system_cache
+        WHERE key = $1
+          AND system_cache.value::jsonb ->> 'ownerToken' = $3
+          AND (system_cache.value::jsonb ->> 'expiresAt')::timestamptz > NOW()
+        FOR UPDATE
+      ), updated AS (
+        UPDATE system_cache AS cache
+        SET value = $4, updated_at = NOW()
+        WHERE cache.key = $2 AND EXISTS (SELECT 1 FROM valid_lease)
+        RETURNING cache.key
+      ), inserted AS (
+        INSERT INTO system_cache (key, value, updated_at)
+        SELECT $2, $4, NOW()
+        WHERE EXISTS (SELECT 1 FROM valid_lease)
+          AND NOT EXISTS (SELECT 1 FROM updated)
+        ON CONFLICT (key) DO NOTHING
+        RETURNING key
+      )
+      SELECT key FROM updated
+      UNION ALL
+      SELECT key FROM inserted
+    `, [LIVE_QUOTE_LEASE_CACHE_KEY, cacheKey, context.ownerToken, value]),
+    `fenced worker cache write for ${cacheKey}`,
+    5_000,
+    context,
+  );
+  if (!result.rows?.length) {
+    throw new Error("[eod-market-data] Refresh lease lost before worker cache write");
+  }
+}
+
+async function persistRefreshNavs(
+  data: Record<string, unknown>,
+  context: RefreshRunContext,
+): Promise<void> {
+  assertRefreshOwner(context);
+  const result = await boundedRefreshDbQuery(`
+    WITH valid_lease AS MATERIALIZED (
+      SELECT key FROM system_cache
+      WHERE key = $1
+        AND value::jsonb ->> 'ownerToken' = $2
+        AND (value::jsonb ->> 'expiresAt')::timestamptz > NOW()
+      FOR UPDATE
+    )
+    INSERT INTO app_settings (key, value_json, updated_at)
+    SELECT 'amfi_nav_all_cache', $3, NOW()
+    WHERE EXISTS (SELECT 1 FROM valid_lease)
+    ON CONFLICT (key) DO UPDATE
+      SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at
+    RETURNING key
+  `, [LIVE_QUOTE_LEASE_CACHE_KEY, context.ownerToken, JSON.stringify(data)]);
+  if (!result.rows?.length) throw new Error("NAV refresh lease expired before save");
+  assertRefreshOwner(context);
 }
 
 let closingSnapshotSaveChain: Promise<void> = Promise.resolve();
@@ -1217,6 +1632,7 @@ async function saveClosingQuoteSnapshot(
   navCompleted: boolean,
   preservePendingResolverUpgrade = false,
   completeWorker = false,
+  context: RefreshRunContext,
 ): Promise<void> {
   // Provider batches and the heartbeat can finish at the same time. Serialize
   // durable writes so a heartbeat cannot clobber a just-persisted quote batch.
@@ -1226,6 +1642,7 @@ async function saveClosingQuoteSnapshot(
     navCompleted,
     preservePendingResolverUpgrade,
     completeWorker,
+    context,
   ));
   closingSnapshotSaveChain = write.catch(() => {});
   await write;
@@ -1237,28 +1654,28 @@ async function writeClosingQuoteSnapshot(
   navCompleted: boolean,
   preservePendingResolverUpgrade = false,
   completeWorker = false,
+  context: RefreshRunContext,
 ): Promise<void> {
+  assertRefreshOwner(context);
   const quotes: Record<string, DailyQuote> = {};
-  liveQuoteCache.forEach((quote, symbol) => {
+  context.quotes.forEach((quote, symbol) => {
     quotes[symbol] = retainDailyQuoteProvenance(quote);
   });
   const now = new Date().toISOString();
-  const quoteProgress = currentQuoteProgress(new Date(now));
-  const previousNavProgress = lastNavProgress;
+  const quoteProgress = currentQuoteProgress(new Date(now), context.quotes, context.expectedSymbols);
+  const previousNavProgress = context.navProgress;
   const keepResolverUpgradePending = liveQuoteResolverUpgradePending
     && (preservePendingResolverUpgrade || !quoteCompleted);
-  const worker: RefreshWorkerMetadata = activeRefreshRunId
-    ? {
-        status: completeWorker ? "idle" : "in_progress",
-        runId: activeRefreshRunId,
-        startedAt: activeRefreshStartedAt || now,
-        heartbeatAt: now,
-        completedAt: completeWorker ? now : null,
-        abandonedAt: null,
-      }
-    : persistedWorker;
+  const worker: RefreshWorkerMetadata = {
+    status: completeWorker ? "idle" : "in_progress",
+    runId: context.runId,
+    startedAt: activeRefreshStartedAt || now,
+    heartbeatAt: now,
+    completedAt: completeWorker ? now : null,
+    abandonedAt: null,
+  };
   const payload: PersistedDailyQuotes = {
-    expectedSymbols: expectedQuoteSymbols,
+    expectedSymbols: context.expectedSymbols,
     resolverVersion: keepResolverUpgradePending
       ? LIVE_QUOTE_RESOLVER_VERSION - 1
       : LIVE_QUOTE_RESOLVER_VERSION,
@@ -1266,25 +1683,49 @@ async function writeClosingQuoteSnapshot(
     attemptedMarketDate: marketDate,
     completedMarketDate: quoteCompleted ? marketDate : lastCompletedQuoteDate,
     navCompletedMarketDate: navCompleted ? marketDate : lastCompletedNavDate,
-    attemptedAtBySymbol: quoteAttemptedAtBySymbol,
-    screenerCursor: screenerRefinementCursor,
+    navCompletedObservationDate: navCompleted
+      ? context.navProgress?.latestDate || lastCompletedNavObservationDate
+      : lastCompletedNavObservationDate,
+    navObservationDate: navCompleted
+      ? context.navProgress?.latestDate || lastCompletedNavObservationDate
+      : lastCompletedNavObservationDate,
+    attemptedAtBySymbol: context.attemptedAtBySymbol,
+    verifiedQuoteUnitSymbols: Array.from(context.verifiedQuoteUnitSymbols),
+    screenerCursor: context.screenerCursor,
     worker,
     quoteProgress,
     navProgress: previousNavProgress,
     refreshedAt: now,
     quotes,
   };
-  await storage.setSystemCache(LIVE_QUOTE_DB_CACHE_KEY, JSON.stringify(payload));
+  await setFencedQuoteCache(
+    JSON.stringify(payload),
+    payload.revision || liveQuoteCacheRevision + 1,
+    context,
+  );
+  assertRefreshOwner(context);
+  liveQuoteCache.clear();
+  context.quotes.forEach((quote, symbol) => liveQuoteCache.set(symbol, quote));
+  expectedQuoteSymbols = [...context.expectedSymbols];
+  quoteAttemptedAtBySymbol = { ...context.attemptedAtBySymbol };
+  verifiedQuoteUnitSymbols = new Set(context.verifiedQuoteUnitSymbols);
+  screenerRefinementCursor = context.screenerCursor;
+  lastNavProgress = context.navProgress;
   liveQuoteCacheRevision = payload.revision || liveQuoteCacheRevision + 1;
   lastQuoteAttemptAt = payload.refreshedAt;
   if (!keepResolverUpgradePending) liveQuoteResolverUpgradePending = false;
   lastMarketRefreshDate = marketDate;
   if (quoteCompleted) lastCompletedQuoteDate = marketDate;
-  if (navCompleted) lastCompletedNavDate = marketDate;
+  if (navCompleted) {
+    lastCompletedNavDate = marketDate;
+    lastCompletedNavObservationDate = lastNavProgress?.latestDate || lastCompletedNavObservationDate;
+  }
   persistedWorker = worker;
   if (completeWorker) {
-    activeRefreshRunId = null;
-    activeRefreshStartedAt = null;
+    if (activeRefreshContext === context) {
+      activeRefreshRunId = null;
+      activeRefreshStartedAt = null;
+    }
   }
 }
 // Quote is only safe to apply when its currency matches the portfolio's
@@ -3365,15 +3806,78 @@ export async function registerRoutes(
   });
 
   app.post("/api/admin/refresh-closing-quotes", requireSystemAdmin, async (_req: Request, res: Response) => {
+    if (activeRefreshContext) {
+      res.status(409).json({ message: "A closing quote refresh is already in progress" });
+      return;
+    }
+    const ownerToken = crypto.randomUUID();
+    const lease = await tryAcquireRefreshLease(ownerToken);
+    if (!lease) {
+      res.status(409).json({ message: "A closing quote refresh is already in progress" });
+      return;
+    }
+    const refreshContext = createRefreshRunContext(
+      ownerToken,
+      crypto.randomUUID(),
+      Date.now() + MARKET_REFRESH_OVERALL_BUDGET_MS,
+    );
+    activeRefreshContext = refreshContext;
+    activeRefreshOwnerToken = ownerToken;
+    activeRefreshDeadline = refreshContext.deadline;
+    activeRefreshRunId = refreshContext.runId;
+    activeRefreshStartedAt = new Date().toISOString();
+    let adminHeartbeatTimer: ReturnType<typeof setInterval> | undefined;
+    let adminHeartbeatInFlight: Promise<boolean> | null = null;
+    adminHeartbeatTimer = setInterval(() => {
+      if (!refreshContextIsCurrent(refreshContext)) return;
+      adminHeartbeatInFlight = heartbeatRefreshLease(refreshContext).catch(() => false);
+    }, Math.min(10_000, Math.max(1_000, Math.floor(MARKET_REFRESH_LEASE_MS / 3))));
+    adminHeartbeatTimer.unref?.();
     try {
-      const bootstrap = await bootstrapCanonicalData();
-      const discovery = await discoverAndPersistUnresolvedIndianSecurities();
-      const result = await refreshClosingQuoteSnapshot();
-      await saveClosingQuoteSnapshot(getMarketClock(new Date()).dateKey, result.fetched === result.expected, false);
+      const bootstrap = await withRefreshBudget(
+        bootstrapCanonicalData(),
+        "admin canonical bootstrap",
+        undefined,
+        refreshContext,
+      );
+      const discovery = await withRefreshBudget(
+        discoverAndPersistUnresolvedIndianSecurities(),
+        "admin security discovery",
+        undefined,
+        refreshContext,
+      );
+      assertRefreshOwner(refreshContext);
+      const result = await withRefreshBudget(
+        refreshClosingQuoteSnapshot(refreshContext),
+        "admin quote refresh",
+        undefined,
+        refreshContext,
+      );
+      assertRefreshOwner(refreshContext);
+      await saveClosingQuoteSnapshot(
+        getMarketClock(new Date()).dateKey,
+        result.fetched === result.expected,
+        false,
+        false,
+        true,
+        refreshContext,
+      );
       res.json({ message: "Canonical identities and closing quote snapshot refreshed", bootstrap, discovery, ...result });
     } catch (err: any) {
       console.error("[admin] Closing quote refresh error:", err);
       res.status(500).json({ message: "Closing quote refresh failed", error: err.message });
+    } finally {
+      if (adminHeartbeatTimer) clearInterval(adminHeartbeatTimer);
+      const pendingAdminHeartbeat = adminHeartbeatInFlight;
+      if (pendingAdminHeartbeat) await (pendingAdminHeartbeat as Promise<boolean>).catch(() => false);
+      await releaseRefreshLease(ownerToken);
+      if (activeRefreshContext === refreshContext) {
+        activeRefreshContext = null;
+        activeRefreshOwnerToken = null;
+        activeRefreshDeadline = 0;
+        activeRefreshRunId = null;
+        activeRefreshStartedAt = null;
+      }
     }
   });
 
@@ -4924,28 +5428,76 @@ export async function registerRoutes(
       const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       const dfPortfolios = allPortfolios.filter((p: any) => p.type === "DEBT_FUND");
       if (dfPortfolios.length === 0) {
-        res.json({ holdings: [], totalValue: 0, totalSchemes: 0, entityBreakdown: {}, portfolioCount: 0 });
+        res.json({
+          holdings: [], totalValue: 0, totalSchemes: 0, entityBreakdown: {}, portfolioCount: 0,
+          valuationCoverage: aggregateValuationMarks([]),
+          valuationDate: null,
+          terminalXirrAsOf: null,
+        });
         return;
       }
 
       const allEntities = await storage.getEntities(undefined, tenantId);
+      const debtNavOverlay = await buildMfLiveNavOverlay();
       let allHoldings: any[] = [];
       let totalValue = 0;
       const entityBreakdown: Record<string, number> = {};
       let latestDate: string | null = null;
+      let latestValuationDate: string | null = null;
+      const valuationMarks: any[] = [];
 
       for (const p of dfPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
         const latest = snaps[0];
         if (!latest) continue;
-        if (!latestDate || latest.asOfDate > latestDate) latestDate = latest.asOfDate;
+        const statementDate = snapshotDateToIso(latest.asOfDate);
+        if (statementDate && (!latestDate || statementDate > latestDate)) latestDate = statementDate;
         const holdings = await storage.getHoldingsBySnapshot(latest.id);
         totalValue += latest.totalValue || 0;
         for (const h of holdings) {
           const entity = allEntities.find(e => e.id === h.entityId);
           const entityName = entity?.name || "Unknown";
-          entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (h.currentValue || 0);
-          allHoldings.push({ ...h, entityName, portfolioName: p.name });
+          // A debt CAS value remains a statement valuation unless the shared
+          // AMFI adapter can prove identity (ISIN/name), units, and a NAV date
+          // at least as new as the statement evidence.
+          const valuationHolding = { ...h, asOfDate: statementDate };
+          const liveNav = (p.currency || "INR").toUpperCase() === "INR"
+            ? debtNavOverlay.lookup(valuationHolding)
+            : null;
+          const currentValue = liveNav && typeof h.quantity === "number"
+            ? h.quantity * liveNav.nav
+            : (h.currentValue ?? null);
+          const valuation = buildValuationMark({
+            value: currentValue == null ? null : Number(currentValue),
+            currency: String(h.currency || p.currency || "INR").toUpperCase(),
+            asOfDate: liveNav
+              ? new Date(parseAmfiDate(liveNav.date)).toISOString().slice(0, 10)
+              : statementDate,
+            source: liveNav ? "nav" : "statement",
+            expectedDate: expectedQuoteDate("NSE.NS"),
+            reason: liveNav ? null : "Debt CAS statement value — no verified current NAV available",
+          });
+          if (liveNav) totalValue += (currentValue || 0) - (h.currentValue || 0);
+          entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (currentValue || 0);
+          valuationMarks.push(valuation);
+          if (valuation.asOfDate && (!latestValuationDate || valuation.asOfDate > latestValuationDate)) {
+            latestValuationDate = valuation.asOfDate;
+          }
+          allHoldings.push({
+            ...h,
+            currentValue,
+            marketPrice: liveNav ? liveNav.nav : h.marketPrice,
+            nativeCurrentValue: currentValue,
+            nativeMarketPrice: liveNav ? liveNav.nav : h.marketPrice,
+            currentValueInr: currentValue,
+            asOfDate: valuation.asOfDate,
+            priceDate: valuation.asOfDate,
+            valuationSource: valuation.source,
+            valuation,
+            livePriced: !!liveNav,
+            entityName,
+            portfolioName: p.name,
+          });
         }
       }
 
@@ -4955,7 +5507,10 @@ export async function registerRoutes(
         totalSchemes: allHoldings.length,
         entityBreakdown,
         portfolioCount: dfPortfolios.length,
-        asOfDate: latestDate,
+        asOfDate: latestValuationDate || latestDate,
+        valuationDate: latestValuationDate || latestDate,
+        terminalXirrAsOf: latestValuationDate || latestDate,
+        valuationCoverage: aggregateValuationMarks(valuationMarks),
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -4975,6 +5530,7 @@ export async function registerRoutes(
       if (mfPortfolios.length === 0) {
         res.json({
           holdings: [], totalValue: 0, totalSchemes: 0, entityBreakdown: {}, portfolioCount: 0,
+          valuationCoverage: aggregateValuationMarks([]),
           navFreshness: {
             liveHoldings: 0,
             statementFallbackHoldings: 0,
@@ -4984,6 +5540,8 @@ export async function registerRoutes(
             refreshPending: false,
             cacheState: "empty",
           },
+          valuationDate: null,
+          terminalXirrAsOf: null,
         });
         return;
       }
@@ -5004,6 +5562,7 @@ export async function registerRoutes(
         storage.getTradeTransactions(tenantId, tx));
       let pricedLive = 0;
       let eligibleHoldings = 0;
+      const valuationMarks: any[] = [];
       let liveNavDate: string | null = null;
       const amfiDateToIso = (date: string | null | undefined): string | null => {
         const parsed = date ? parseAmfiDate(date) : 0;
@@ -5076,6 +5635,7 @@ export async function registerRoutes(
             expectedDate: expectedNavDate,
             reason: liveNav ? null : "No matching dated AMFI NAV available",
           });
+          valuationMarks.push(valuation);
           if (liveNav) {
             pricedLive++;
             if (!liveNavDate || parseAmfiDate(liveNav.date) > parseAmfiDate(liveNavDate)) liveNavDate = liveNav.date;
@@ -5111,8 +5671,9 @@ export async function registerRoutes(
               && h.purchaseValue != null && Number.isFinite(h.purchaseValue) && h.purchaseValue > 0
               ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
               : null,
-            asOfDate: valuation.asOfDate || (latest.asOfDate || null),
+            asOfDate: valuation.asOfDate,
             priceDate: valuation.asOfDate,
+            terminalXirrAsOf: performance.calculatedXirr != null ? valuation.asOfDate : null,
             valuation,
             livePriced: !!liveNav,
             liveNavDateMs: liveNav ? parseAmfiDate(liveNav.date) : null,
@@ -5129,6 +5690,9 @@ export async function registerRoutes(
         portfolioCount: mfPortfolios.length,
         performancePositions: buildMfPortfolioPositions(allHoldings, mfTransactions, mfPortfolios, allEntities),
         asOfDate: liveNavDate || latestDate,
+        valuationDate: minimumValuationDate(valuationMarks),
+        terminalXirrAsOf: minimumValuationDate(valuationMarks),
+        valuationCoverage: aggregateValuationMarks(valuationMarks),
         pricedLive,
         navFreshness: {
           liveHoldings: pricedLive,
@@ -8088,6 +8652,9 @@ export async function registerRoutes(
       const stockPerformance = portfolio.type === "DIRECT_EQUITY"
         ? calculateStockHoldingPerformance({
             ...ledgerOptions, holding: h, quote, snapshotDate: snap.asOfDate, currency: investmentCurrency,
+            quoteSymbol: sym,
+            acceptedValuation: valuation,
+            terminalValue: currentValue,
           }) : null;
       return {
         ...h,
@@ -8446,6 +9013,11 @@ export async function registerRoutes(
         const performance = calculateStockHoldingPerformance({
           holding: { ...workingHolding, id: sourceHolding.id }, portfolioId: portfolio.id, transactions, quote, snapshotDate: snapshot.asOfDate,
           currency: resolveInvestmentCurrency(holding, portfolio),
+          quoteSymbol: symbol,
+          acceptedValuation: liveValuation.valuation,
+          terminalValue: liveValuation.nativeCurrentValue
+            ?? (typeof liveValuation.currentValue === "number" ? liveValuation.currentValue : null)
+            ?? (typeof holding.currentValue === "number" ? holding.currentValue : null),
           allowIdentityMatch: guarded.filter(candidate =>
             holdingCashFlowIdentityKey(candidate) === holdingCashFlowIdentityKey({ ...holding, id: sourceHolding.id })).length === 1,
         });
@@ -9756,11 +10328,18 @@ export async function registerRoutes(
       let currentValuationDate: string | null = null;
       for (const holding of currentHoldings) {
         const symbol = symbolsByHolding.get(holding.id);
+        const candidateQuote = symbol ? quotes[symbol] : undefined;
+        const candidateQuoteDate = symbol ? quoteDate(candidateQuote, symbol) : null;
+        const statementDate = assetDateToIso(holding.snapshotDate);
+        const acceptedQuote = candidateQuote && candidateQuoteDate
+          && (!statementDate || candidateQuoteDate >= statementDate)
+          ? candidateQuote
+          : undefined;
         const valuation = stockHoldingValuation({
-          holding, quote: symbol ? quotes[symbol] : undefined,
-          currency: holding.currency, snapshotDate: holding.snapshotDate,
+          holding, quote: acceptedQuote,
+          currency: holding.currency, snapshotDate: holding.snapshotDate, quoteSymbol: symbol,
         });
-        const hasMarketClose = !!symbol && !!quotes[symbol] && valuation.date != null
+        const hasMarketClose = !!symbol && !!acceptedQuote && valuation.date != null
           && valuation.value != null && Number.isFinite(valuation.value);
         const mark = buildValuationMark({
           value: valuation.value == null ? null : Number(valuation.value),
@@ -12911,8 +13490,12 @@ export async function registerRoutes(
       valuationSource?: PortfolioValuationSource;
       priceDate?: string | null;
       valuationStale?: boolean;
+      valuationCoverage?: ReturnType<typeof aggregateValuationMarks>;
+      aggregateValuation?: ReturnType<typeof aggregateValuationMarks>;
     }[] = [];
     const typeBreakdown: Record<string, number> = {};
+    const dashboardValuationMarks: any[] = [];
+    const valuationNow = new Date();
 
     const uniqueCurrencies = Array.from(new Set(dashboardPortfolios.map(p => (p.currency || "INR").toUpperCase())));
     const dashboardPortfolioFx = await resolveCanonicalInrRates(uniqueCurrencies, async (currency) =>
@@ -12935,7 +13518,7 @@ export async function registerRoutes(
       rawFixedIncomeItems,
       rawPromoterHoldings,
       rawIiflHoldings,
-      bankCashRows,
+      rawBankCashRows,
       rawStfHoldings,
       decisions,
       watchlistItems,
@@ -12963,20 +13546,62 @@ export async function registerRoutes(
     // Use the same canonical latest-account projection as Bank & Cash and
     // Family Summary. This excludes converted legacy CASH rows, retains only
     // genuinely unconverted legacy rows, and never treats foreign cash 1:1.
+    const bankCashRows = rawBankCashRows.filter((row: any) => rowMatches(row.entityId));
     const dashboardBankCashCurrencies: string[] = Array.from(new Set<string>(
       bankCashRows
         .map((row: any) => String(row.currency || "INR").trim().toUpperCase())
         .filter((currency: string) => currency !== "INR"),
     ));
-    const dashboardBankCashRates = new Map<string, number>();
+    const dashboardBankCashFx = new Map<string, Awaited<ReturnType<typeof getPersistedClosingFxRate>>>();
     await Promise.all(dashboardBankCashCurrencies.map(async (currency) => {
-      const rate = await getExchangeRate(currency, "INR");
-      if (Number.isFinite(rate) && rate > 0 && rate !== 1) dashboardBankCashRates.set(currency, rate);
+      dashboardBankCashFx.set(currency, await getPersistedClosingFxRate(currency));
     }));
+    dashboardBankCashFx.set("INR", await getPersistedClosingFxRate("INR"));
+    const dashboardBankCashRates = new Map<string, number>();
+    dashboardBankCashFx.forEach((fx, currency) => {
+      if (fx.status === "available" && fx.rateToInr != null
+          && Number.isFinite(fx.rateToInr) && fx.rateToInr > 0) {
+        dashboardBankCashRates.set(currency, fx.rateToInr);
+      }
+    });
     const {
       rows: cashHoldings,
       excludedCurrencies: dashboardExcludedBankCashCurrencies,
     } = convertBankCashRowsToInr(bankCashRows, dashboardBankCashRates);
+    for (const row of cashHoldings as any[]) {
+      const currency = String(row.currency || "INR").trim().toUpperCase();
+      const fx = dashboardBankCashFx.get(currency);
+      row.__fxValuation = fx
+        ? {
+            asOfDate: fx.date,
+            status: fx.valuation?.status
+              || (fx.status === "available" ? "current" as const : "unavailable" as const),
+            source: fx.source,
+          }
+        : undefined;
+    }
+    const dashboardBankCashUnavailableRows = bankCashRows
+      .filter((row: any) => dashboardExcludedBankCashCurrencies.includes(
+        String(row.currency || "INR").trim().toUpperCase(),
+      ) && row.latestBalance != null);
+    const dashboardBankCashUnavailableMarks = dashboardBankCashUnavailableRows.map((row: any) => {
+      const currency = String(row.currency || "INR").trim().toUpperCase();
+      const fx = dashboardBankCashFx.get(currency);
+      return markStoredHolding(row, {
+        value: null,
+        currency: "INR",
+        asOfDate: row.balanceDate || null,
+        source: "statement",
+        fx: {
+          asOfDate: fx?.date || null,
+          status: "unavailable",
+          source: fx?.source || `Persisted EOD ${currency}INR=X close`,
+        },
+        reason: fx?.message || `Persisted ${currency}/INR exchange rate is unavailable`,
+        now: valuationNow,
+      });
+    });
+    dashboardValuationMarks.push(...dashboardBankCashUnavailableMarks);
     if (dashboardExcludedBankCashCurrencies.length) {
       console.warn(`[dashboard] Excluded bank balances with unavailable INR rates: ${dashboardExcludedBankCashCurrencies.join(", ")}`);
     }
@@ -13108,6 +13733,16 @@ export async function registerRoutes(
         })
         .filter((e): e is NonNullable<typeof e> => e !== null);
     }
+    // The snapshot date is the dated evidence for every row in that snapshot.
+    // It is not a purchase/updated timestamp and is intentionally copied only
+    // into the read-time projection used for valuation metadata.
+    portfolioEntries = portfolioEntries.map((entry) => ({
+      ...entry,
+      holdings: entry.holdings.map((holding: any) => ({
+        ...holding,
+        __snapshotAsOfDate: holding.__snapshotAsOfDate || entry.latest?.asOfDate || null,
+      })),
+    }));
     // FOREIGN_STOCKS must not be valued a second time from dashboard snapshot
     // rows. The LRS register builder is the sole authority for supersession,
     // tombstones, append-only ledger corrections, persisted quotes and FX.
@@ -13153,7 +13788,17 @@ export async function registerRoutes(
 
     // One consolidated dashboard line per Alternatives subcategory (e.g. all
     // jewellery items roll up into "Alternatives — Jewellery").
-    const altBreakdownByCategory = new Map<string, { name: string; type: string; value: number; valueInr: number; snapshotDate: string | null; currency: string; market: string; fxRate: number }>();
+    const altBreakdownByCategory = new Map<string, {
+      name: string;
+      type: string;
+      value: number;
+      valueInr: number;
+      snapshotDate: string | null;
+      currency: string;
+      market: string;
+      fxRate: number;
+      valuationMarks: any[];
+    }>();
 
     // Phase 2: total each portfolio. Listed equity holdings use quantity ×
     // persisted close when available; anything unpriced falls back to the stored
@@ -13166,11 +13811,11 @@ export async function registerRoutes(
       let valuationSource: PortfolioValuationSource | undefined;
       let priceDate: string | null = null;
       let valuationStale = false;
+      let portfolioValuationMarks: any[] = [];
       const usesLivePricing = LIVE_PRICED_TYPES.has(portfolio.type) && holdings.length > 0;
       if (usesLivePricing) {
         let pricedHoldings = 0;
         let eligibleHoldings = 0;
-        const cachedDates: string[] = [];
         pValue = 0;
         for (const h of holdings) {
           if ((h.quantity || 0) > 0) eligibleHoldings++;
@@ -13178,17 +13823,21 @@ export async function registerRoutes(
           const quote = sym ? liveQuoteMap[sym] : undefined;
           const investmentCurrency = resolveInvestmentCurrency(h, portfolio);
           const valued = valueLiveHolding(
-            h, portfolio, quote,
+            {
+              ...h,
+              asOfDate: h.__snapshotAsOfDate || h.asOfDate || null,
+            },
+            portfolio, quote,
             investmentCurrency ? liveFxResults.get(investmentCurrency) : undefined,
+            { quoteSymbol: sym, now: valuationNow },
           );
           const liveValue = !valued.livePricingUnavailableReason
             ? Number(valued.currentValue)
             : null;
           Object.assign(h, valued);
+          if (valued.valuation) dashboardValuationMarks.push(valued.valuation);
           if (liveValue != null) {
             pricedHoldings++;
-            const cached = sym ? liveQuoteCache.get(sym) : undefined;
-            if (cached) cachedDates.push(new Date(cached.ts).toISOString());
           }
           if (valued.livePricingUnavailableReason) {
             livePricingWarnings.push(`${h.companyName}: ${valued.livePricingUnavailableReason}`);
@@ -13217,8 +13866,10 @@ export async function registerRoutes(
           );
         }
         if (valuationSource && valuationSource !== "statement") {
-          priceDate = lastCompletedQuoteDate || latestValuationDate(cachedDates);
-          valuationStale = isValuationDateStale(priceDate);
+          const marks = holdings.map((holding: any) => holding.valuation)
+            .filter((mark: any) => mark?.source === "market-close");
+          priceDate = minimumValuationDate(marks);
+          valuationStale = marks.some((mark: any) => mark.status === "stale");
         }
       } else if (portfolio.type === "MUTUAL_FUND" && mfOverlay) {
         // Snapshot base + persisted AMFI NAV delta; unmatched holdings keep
@@ -13228,16 +13879,38 @@ export async function registerRoutes(
         const { delta, eligibleHoldings, pricedLive, latestNavDate } = computeMfLiveDelta(mfOverlay, holdings, {
           mutateHoldings: true,
           portfolioCurrency: portfolio.currency,
+          now: valuationNow,
         });
         pValue = base + delta;
         valuationSource = classifyValuationSource(pricedLive, eligibleHoldings);
         if (valuationSource && valuationSource !== "statement") {
-          priceDate = latestNavDate;
-          valuationStale = isAmfiNavDateStale(latestNavDate);
+          const marks = holdings.map((holding: any) => holding.valuation)
+            .filter((mark: any) => mark?.source === "nav");
+          priceDate = minimumValuationDate(marks) || (latestNavDate ? snapshotDateToIso(latestNavDate) : null);
+          valuationStale = marks.some((mark: any) => mark.status === "stale");
         }
       } else {
         pValue = canonicalSnapshotBaseValue(entry);
       }
+      // Every current snapshot row gets an explicit mark.  Live helpers above
+      // already emitted their mark; this covers PMS, alternatives, manual
+      // portfolios, and feed fallbacks without changing their totals.
+      for (const holding of holdings) {
+        if (!holding.valuation) {
+          holding.valuation = markStoredHolding(holding, {
+            asOfDate: holding.__snapshotAsOfDate || latest.asOfDate || null,
+            currency: holding.currency || portfolio.currency || "INR",
+            now: valuationNow,
+          });
+        }
+      }
+      portfolioValuationMarks = holdings
+        .map((holding: any) => holding.valuation)
+        .filter(Boolean);
+      dashboardValuationMarks.push(
+        ...portfolioValuationMarks.filter((mark: any) => !dashboardValuationMarks.includes(mark)),
+      );
+      const portfolioValuationCoverage = aggregateValuationMarks(portfolioValuationMarks);
       const currency = (portfolio.currency || "INR").toUpperCase();
       const fxRate = fxRates[currency];
       if (!liveInrProjection && !fxRate) {
@@ -13257,11 +13930,22 @@ export async function registerRoutes(
         const catLabel = (portfolio.category || "").trim() || "Uncategorized";
         let agg = altBreakdownByCategory.get(catLabel);
         if (!agg) {
-          agg = { name: `Alternatives — ${catLabel}`, type: "ALTERNATIVES", value: 0, valueInr: 0, snapshotDate: latest.asOfDate || null, currency: portfolio.currency || "INR", market: portfolio.market || "India", fxRate: fxRate ?? 0 };
+          agg = {
+            name: `Alternatives — ${catLabel}`,
+            type: "ALTERNATIVES",
+            value: 0,
+            valueInr: 0,
+            snapshotDate: latest.asOfDate || null,
+            currency: portfolio.currency || "INR",
+            market: portfolio.market || "India",
+            fxRate: fxRate ?? 0,
+            valuationMarks: [],
+          };
           altBreakdownByCategory.set(catLabel, agg);
         }
         agg.value += pValue;
         agg.valueInr += valueInr;
+        agg.valuationMarks.push(...portfolioValuationMarks);
         if (!agg.snapshotDate && latest.asOfDate) agg.snapshotDate = latest.asOfDate;
       } else {
         portfolioBreakdown.push({
@@ -13278,6 +13962,8 @@ export async function registerRoutes(
           valuationSource,
           priceDate,
           valuationStale,
+          valuationCoverage: portfolioValuationCoverage,
+          aggregateValuation: portfolioValuationCoverage,
         });
       }
 
@@ -13308,6 +13994,20 @@ export async function registerRoutes(
       const fxRate = lrsPortfolio.value !== 0
         ? lrsPortfolio.valueInr / lrsPortfolio.value
         : null;
+      const lrsValuationMarks = lrsPortfolio.rows.map((row: any) => row.valuation || markStoredHolding(row, {
+        value: row.currentValue,
+        currency: row.currency || lrsPortfolio.currency,
+        asOfDate: row.valuationSource === "cached"
+          ? row.priceDate || row.asOfDate || lrsPortfolio.snapshotDate
+          : row.asOfDate || lrsPortfolio.snapshotDate,
+        source: row.valuationSource === "cached" ? "market-close" : "statement",
+        now: valuationNow,
+      }));
+      dashboardValuationMarks.push(...lrsValuationMarks);
+      const lrsValuationCoverage = aggregateValuationMarks(lrsValuationMarks);
+      const lrsPriceDate = minimumValuationDate(
+        lrsValuationMarks.filter((mark: any) => mark.source === "market-close"),
+      ) || lrsPortfolio.priceDate;
       portfolioBreakdown.push({
         name: lrsPortfolio.portfolioName,
         type: "FOREIGN_STOCKS",
@@ -13320,8 +14020,10 @@ export async function registerRoutes(
         valuationComplete: lrsPortfolio.valuationComplete,
         knownValueInr: lrsPortfolio.valueInr,
         valuationSource: lrsPortfolio.valuationSource,
-        priceDate: lrsPortfolio.priceDate,
-        valuationStale: lrsPortfolio.valuationStale,
+        priceDate: lrsPriceDate,
+        valuationStale: lrsPortfolio.valuationStale || lrsValuationMarks.some((mark: any) => mark.status === "stale"),
+        valuationCoverage: lrsValuationCoverage,
+        aggregateValuation: lrsValuationCoverage,
       });
       logInvestmentDiagnostic({
         requestId,
@@ -13351,7 +14053,13 @@ export async function registerRoutes(
     })));
 
     for (const agg of Array.from(altBreakdownByCategory.values())) {
-      portfolioBreakdown.push(agg);
+      const valuationCoverage = aggregateValuationMarks(agg.valuationMarks);
+      const { valuationMarks: _valuationMarks, ...altRow } = agg;
+      portfolioBreakdown.push({
+        ...altRow,
+        valuationCoverage,
+        aggregateValuation: valuationCoverage,
+      });
     }
 
     let entityBreakdown: Record<string, number> = {};
@@ -13378,6 +14086,19 @@ export async function registerRoutes(
       piByEntity[piKey] = (piByEntity[piKey] || 0) + valInr;
     }
     for (const [piName, piVal] of Object.entries(piByEntity)) {
+      const piMarks = activePi
+        .filter((pi: any) => {
+          const name = pi.entityId ? entityMap[pi.entityId] || "Unassigned" : "Unassigned";
+          return name === piName;
+        })
+        .map((pi: any) => pi.valuation || markStoredHolding(pi, {
+          value: pi.currentValue ?? pi.currentValuation,
+          currency: pi.currency || "INR",
+          asOfDate: null,
+          now: valuationNow,
+        }));
+      const valuationCoverage = aggregateValuationMarks(piMarks);
+      dashboardValuationMarks.push(...piMarks.filter((mark: any) => !dashboardValuationMarks.includes(mark)));
       portfolioBreakdown.push({
         name: `Private Investments — ${piName}`,
         type: "PRIVATE_INVESTMENT",
@@ -13387,6 +14108,8 @@ export async function registerRoutes(
         currency: "INR",
         market: "India",
         fxRate: 1,
+        valuationCoverage,
+        aggregateValuation: valuationCoverage,
       });
     }
 
@@ -13404,6 +14127,19 @@ export async function registerRoutes(
       peByEntity[peKey] = (peByEntity[peKey] || 0) + valInr;
     }
     for (const [peName, peVal] of Object.entries(peByEntity)) {
+      const peMarks = activePe
+        .filter((pe: any) => {
+          const name = pe.entityId ? entityMap[pe.entityId] || "Unassigned" : "Unassigned";
+          return name === peName;
+        })
+        .map((pe: any) => pe.valuation || markStoredHolding(pe, {
+          value: pe.currentValue ?? pe.nav,
+          currency: pe.currency || "INR",
+          asOfDate: null,
+          now: valuationNow,
+        }));
+      const valuationCoverage = aggregateValuationMarks(peMarks);
+      dashboardValuationMarks.push(...peMarks.filter((mark: any) => !dashboardValuationMarks.includes(mark)));
       portfolioBreakdown.push({
         name: `Private Equity — ${peName}`,
         type: "PRIVATE_EQUITY",
@@ -13413,6 +14149,8 @@ export async function registerRoutes(
         currency: "INR",
         market: "India",
         fxRate: 1,
+        valuationCoverage,
+        aggregateValuation: valuationCoverage,
       });
     }
 
@@ -13622,6 +14360,60 @@ export async function registerRoutes(
       });
     }
 
+    // Synthetic rows (cash/register/manual classes) do not have a single
+    // snapshot holding to carry the mark.  Reuse the owner-scoped source rows
+    // where available; otherwise expose one explicit undated statement mark.
+    const syntheticRowsByType: Record<string, any[]> = {
+      PRIVATE_INVESTMENT: activePi,
+      PRIVATE_EQUITY: activePe,
+      INSURANCE_INVESTMENT: insurancePolicies.filter((row: any) =>
+        canonicalRowValue.has(`INSURANCE_INVESTMENT:${row.id}`) && rowMatches(row.entityId)),
+      DEBT_FUND: debtFunds.filter((row: any) => rowMatches(row.entityId)),
+      REAL_ESTATE: realEstateItems.filter((row: any) =>
+        canonicalRowValue.has(`REAL_ESTATE:${row.id}`) && rowMatches(row.entityId)),
+      FIXED_INCOME: fixedIncomeItems.filter((row: any) => rowMatches(row.entityId)),
+      PROMOTER: promoterHoldings.filter((row: any) => rowNameMatches(row.entityName)),
+      IIFL: iiflHoldings.filter((row: any) => rowNameMatches(row.entityName)),
+      CASH: (cashHoldings as any[]).filter((row: any) =>
+        row.entityId ? rowMatches(row.entityId) : rowNameMatches(row.entityName)),
+      STF: stfHoldings.filter((row: any) => rowNameMatches(row.entityName)),
+      ALTERNATIVES: allHoldings.filter((row: any) => row.portfolioType === "ALTERNATIVES"),
+    };
+    const syntheticMarksByType = new Map<string, any[]>();
+    for (const [type, rows] of Object.entries(syntheticRowsByType)) {
+      const marks = rows.map((row: any) => row.valuation || markStoredHolding(row, {
+        value: row.currentValue ?? row.currentValuation ?? row.nav,
+        currency: type === "CASH" ? "INR" : row.currency || "INR",
+        asOfDate: row.balanceDate || row.__snapshotAsOfDate || null,
+        fx: row.__fxValuation,
+        now: valuationNow,
+      }));
+      if (type === "CASH") marks.push(...dashboardBankCashUnavailableMarks);
+      syntheticMarksByType.set(type, marks);
+    }
+    const marksForSyntheticType = (type: string, value: number, currency: string, snapshotDate: string | null) => {
+      const sourceMarks = syntheticMarksByType.get(type) || [];
+      if (sourceMarks.length > 0) return sourceMarks;
+      return [markStoredHolding({ currentValue: value }, {
+        currency,
+        asOfDate: snapshotDate,
+        now: valuationNow,
+      })];
+    };
+    for (const portfolio of portfolioBreakdown) {
+      if (portfolio.valuationCoverage) continue;
+      const marks = marksForSyntheticType(
+        portfolio.type,
+        portfolio.value,
+        portfolio.currency,
+        portfolio.snapshotDate,
+      );
+      const coverage = aggregateValuationMarks(marks);
+      portfolio.valuationCoverage = coverage;
+      portfolio.aggregateValuation = coverage;
+      dashboardValuationMarks.push(...marks.filter((mark: any) => !dashboardValuationMarks.includes(mark)));
+    }
+
     const pendingDecisions = decisions.filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
 
     const topPositions = [...allHoldings]
@@ -13633,6 +14425,7 @@ export async function registerRoutes(
       .sort((a, b) => Math.abs(b.gainPct || 0) - Math.abs(a.gainPct || 0))
       .slice(0, 5);
     const marketPricedRows = portfolioBreakdown.filter((p) => p.valuationSource);
+    const dashboardValuationCoverage = aggregateValuationMarks(dashboardValuationMarks);
 
     const responseBody = {
       hasSnapshot: entityFilter
@@ -13641,6 +14434,9 @@ export async function registerRoutes(
       totalValue: grandTotal,
       knownValueInr: grandTotal,
       valuationComplete: dashboardValuationComplete,
+      valuationCoverage: dashboardValuationCoverage,
+      coverage: dashboardValuationCoverage,
+      aggregateValuation: dashboardValuationCoverage,
       valuationWarnings: Array.from(new Set(dashboardValuationWarnings)),
       holdingsCount: allHoldings.length,
       lrsDiagnostics: {
@@ -16375,6 +17171,8 @@ RULES:
           ...h,
           invested,
           livePrice,
+           livePriceDate: metrics?.quoteObservedAt ?? null,
+           livePriceSource: metrics?.quoteSource ?? null,
           currentValue,
           gainValue,
           gainPct,
@@ -17562,9 +18360,21 @@ RULES:
         sectors.map(async (sector) => {
           try {
             const result: any = await yahooFinanceRoutes.quote(sector.ticker);
-            if (!result) return { ...sector, dayChange: null, weekChange: null, price: null };
+            if (!result) return { ...sector, dayChange: null, weekChange: null, price: null, quoteObservedAt: null, quoteSource: null };
             const dayChange = result.regularMarketChangePercent ?? null;
             const price = result.regularMarketPrice ?? null;
+            const quoteObservedAt = (() => {
+              const value = result.regularMarketTime;
+              if (value == null) return null;
+              if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+              const numeric = Number(value);
+              if (Number.isFinite(numeric) && numeric > 0) {
+                const date = new Date(numeric < 1e12 ? numeric * 1000 : numeric);
+                return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+              }
+              const parsed = Date.parse(String(value));
+              return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+            })();
             const prevClose = result.regularMarketPreviousClose ?? null;
             const fiftyDayAvg = result.fiftyDayAverage ?? null;
             let weekChange: number | null = null;
@@ -17583,9 +18393,9 @@ RULES:
                 }
               }
             }
-            return { ...sector, dayChange, weekChange, price, prevClose, fiftyDayAvg };
+            return { ...sector, dayChange, weekChange, price, prevClose, fiftyDayAvg, quoteObservedAt, quoteSource: quoteObservedAt ? "Yahoo Finance" : null };
           } catch {
-            return { ...sector, dayChange: null, weekChange: null, price: null };
+            return { ...sector, dayChange: null, weekChange: null, price: null, quoteObservedAt: null, quoteSource: null };
           }
         })
       );
@@ -22519,9 +23329,25 @@ Respond with ONLY valid JSON:
       if (!grouped[key]) grouped[key] = [];
       grouped[key].push(tx);
     }
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const manualSecurityResolver = await loadSecurityQuoteResolver();
+    const manualEquitySymbols = new Map<string, string>();
+    for (const [key, txs] of Object.entries(grouped)) {
+      const first = txs[0];
+      const symbol = resolveDatabaseFirstQuoteSymbol({
+        ticker: first.ticker,
+        companyName: first.name,
+        name: first.name,
+        currency: first.currency || portfolio.currency,
+      }, manualSecurityResolver, (first.currency || portfolio.currency || "INR").toUpperCase() === "INR" ? "India" : null);
+      if (symbol) manualEquitySymbols.set(key, symbol);
+    }
+    const manualEquityQuotes = await getLiveQuotes(Array.from(manualEquitySymbols.values()));
+    const manualCurrencies = new Set(Object.values(grouped).map((txs) =>
+      String(txs[0]?.currency || portfolio.currency || "INR").toUpperCase()));
+    const manualFx = new Map<string, Awaited<ReturnType<typeof getPersistedClosingFxRate>>>();
+    await Promise.all(Array.from(manualCurrencies).map(async currency => {
+      manualFx.set(currency, await getPersistedClosingFxRate(currency));
+    }));
 
     const holdingSummaries: any[] = [];
     let totalInvested = 0;
@@ -22566,19 +23392,38 @@ Respond with ONLY valid JSON:
 
       let currentPrice: number | undefined;
       let currentValue: number | undefined;
+      let valuation = markStoredHolding(sorted[0], {
+        value: null,
+        currency: sorted[0].currency || portfolio.currency || "INR",
+        asOfDate: null,
+        source: "manual",
+        reason: "No dated central market close is available for this manual position",
+      });
       let unrealizedPnl = 0;
       let pnlPct: number | undefined;
       let xirr: number | null = null;
 
       if (!isClosed && sorted[0].ticker) {
-        try {
-          const ticker = sorted[0].ticker;
-          const quote = await yahooFinanceRoutes.quote(ticker, { fields: ["regularMarketPrice"] } as any);
-          currentPrice = quote?.regularMarketPrice ?? undefined;
-        } catch { /* live price unavailable */ }
+        const symbol = manualEquitySymbols.get(key);
+        const quote = symbol ? manualEquityQuotes[symbol] : undefined;
+        const currency = String(sorted[0].currency || portfolio.currency || "INR").toUpperCase();
+        const live = valueLiveHolding(
+          {
+            ...sorted[0],
+            quantity: netQty,
+            currentValue: null,
+            currency,
+          },
+        { ...portfolio, type: "DIRECT_EQUITY", market: currency === "INR" ? "India" : (portfolio as any).market },
+          quote,
+          currency === "INR" ? { status: "available", currency: "INR", rateToInr: 1, requestedDate: currentIstIsoDate(), date: currentIstIsoDate(), source: "Indian rupee (identity rate)" } : manualFx.get(currency),
+          { quoteSymbol: symbol },
+        );
+        valuation = live.valuation;
+        currentPrice = live.nativeMarketPrice ?? undefined;
+        currentValue = live.nativeCurrentValue ?? undefined;
 
-        if (currentPrice != null) {
-          currentValue = netQty * currentPrice;
+        if (currentPrice != null && currentValue != null) {
           unrealizedPnl = currentValue - investedValue;
           pnlPct = investedValue > 0 ? unrealizedPnl / investedValue : 0;
           totalCurrentValue += currentValue;
@@ -22592,11 +23437,11 @@ Respond with ONLY valid JSON:
 
       // Build per-holding XIRR cashflows
       const holdingCfsForXirr = [...cashflows];
-      if (!isClosed && currentValue != null) {
-        holdingCfsForXirr.push({ date: today, amount: currentValue });
+      if (!isClosed && currentValue != null && valuation.asOfDate) {
+        holdingCfsForXirr.push({ date: new Date(`${valuation.asOfDate}T00:00:00.000Z`), amount: currentValue });
       }
       const { calculateXIRR } = await import("./xirr");
-      xirr = calculateXIRR(holdingCfsForXirr);
+      xirr = isClosed || valuation.asOfDate ? calculateXIRR(holdingCfsForXirr) : null;
 
       holdingCfsForXirr.forEach(cf => portfolioCashflows.push({ date: cf.date, amount: cf.amount }));
 
@@ -22614,6 +23459,9 @@ Respond with ONLY valid JSON:
         totalPnl: Math.round(totalPnl * 100) / 100,
         currentPrice: currentPrice != null ? Math.round(currentPrice * 100) / 100 : undefined,
         currentValue: currentValue != null ? Math.round(currentValue * 100) / 100 : undefined,
+        valuation,
+        priceDate: valuation.asOfDate,
+        terminalXirrAsOf: xirr != null ? valuation.asOfDate : null,
         pnl: unrealizedPnl !== 0 ? Math.round(unrealizedPnl * 100) / 100 : undefined,
         pnlPct,
         xirr,
@@ -22629,9 +23477,14 @@ Respond with ONLY valid JSON:
 
     const pnl = totalCurrentValue - totalInvested;
     const pnlPct = totalInvested > 0 ? pnl / totalInvested : 0;
+    const equityValuationMarks = holdingSummaries.map(holding => holding.valuation);
+    const valuationCoverage = aggregateValuationMarks(equityValuationMarks);
+    const terminalXirrAsOf = minimumValuationDate(equityValuationMarks);
 
     let portfolioXirr: number | null = null;
-    if (portfolioCashflows.length >= 2) {
+    const hasUndatedOpenPosition = holdingSummaries.some((holding) =>
+      !holding.isClosed && !holding.valuation?.asOfDate);
+    if (!hasUndatedOpenPosition && portfolioCashflows.length >= 2) {
       const deduped = portfolioCashflows.reduce((acc, cf) => {
         const key = cf.date.toISOString();
         const existing = acc.find(a => a.date.toISOString() === key);
@@ -22654,6 +23507,9 @@ Respond with ONLY valid JSON:
       totalUnrealizedPnl: Math.round(totalUnrealizedPnl * 100) / 100,
       totalPnl: Math.round((totalRealizedPnl + totalUnrealizedPnl) * 100) / 100,
       holdings: holdingSummaries,
+      valuationCoverage,
+      valuationDate: terminalXirrAsOf,
+      terminalXirrAsOf,
     });
   });
 
@@ -22768,9 +23624,8 @@ Respond with ONLY valid JSON:
       if (!grouped[key]) grouped[key] = [];
       grouped[key].push(tx);
     }
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const manualMfNavOverlay = await buildMfLiveNavOverlay();
+    const expectedNavDate = expectedQuoteDate("NSE.NS");
 
     const holdingSummaries: any[] = [];
     let totalInvested = 0;
@@ -22806,17 +23661,34 @@ Respond with ONLY valid JSON:
       const avgNav = netUnits > 0 ? investedAmount / netUnits : (sorted[sorted.length - 1]?.pricePerUnit ?? 0);
 
       let currentNav: number | undefined;
+      let navAsOfDate: string | null = null;
       let fundHouse: string | null = null;
       let schemeName: string | null = null;
-      if (schemeCode) {
-        try {
-          const navData = await fetchNavHistory(schemeCode);
-          if (navData?.data?.length) {
-            currentNav = parseFloat(navData.data[0].nav);
-            fundHouse = navData.meta?.fund_house ?? null;
-            schemeName = navData.meta?.scheme_name ?? null;
-          }
-        } catch { /* live NAV unavailable */ }
+      let valuation = markStoredHolding(sorted[0], {
+        value: null,
+        currency: sorted[0].currency || portfolio.currency || "INR",
+        asOfDate: null,
+        source: "manual",
+        expectedDate: expectedNavDate,
+        reason: "No dated central AMFI NAV is available for this manual position",
+      });
+      const liveNav = manualMfNavOverlay.lookup({
+        quantity: netUnits,
+        companyName: sorted[0].name,
+        ticker: schemeCode,
+      });
+      if (liveNav) {
+        currentNav = liveNav.nav;
+        const navMs = parseAmfiDate(liveNav.date);
+        navAsOfDate = navMs ? new Date(navMs).toISOString().slice(0, 10) : null;
+        valuation = buildValuationMark({
+          value: netUnits * liveNav.nav,
+          currency: String(sorted[0].currency || portfolio.currency || "INR").toUpperCase(),
+          asOfDate: navAsOfDate,
+          source: "nav",
+          expectedDate: expectedNavDate,
+          reason: null,
+        });
       }
 
       let currentValue: number | undefined;
@@ -22831,11 +23703,11 @@ Respond with ONLY valid JSON:
       totalInvested += investedAmount;
 
       const holdingCfs = [...cashflows];
-      if (netUnits > 0 && currentValue != null) {
-        holdingCfs.push({ date: today, amount: currentValue });
+      if (netUnits > 0 && currentValue != null && navAsOfDate) {
+        holdingCfs.push({ date: new Date(`${navAsOfDate}T00:00:00.000Z`), amount: currentValue });
       }
       const { calculateXIRR } = await import("./xirr");
-      const xirr = calculateXIRR(holdingCfs);
+      const xirr = netUnits <= 0 || navAsOfDate ? calculateXIRR(holdingCfs) : null;
       holdingCfs.forEach(cf => portfolioCashflows.push({ date: cf.date, amount: cf.amount }));
 
       holdingSummaries.push({
@@ -22843,10 +23715,14 @@ Respond with ONLY valid JSON:
         name: schemeName || sorted[0].name,
         fundHouse,
         netUnits: Math.round(netUnits * 1e6) / 1e6,
+        isClosed: netUnits <= 0,
         avgNav: Math.round(avgNav * 10000) / 10000,
         investedValue: Math.round(investedAmount * 100) / 100,
         currentNav: currentNav != null ? Math.round(currentNav * 100) / 100 : undefined,
         currentValue: currentValue != null ? Math.round(currentValue * 100) / 100 : undefined,
+        valuation,
+        priceDate: valuation.asOfDate,
+        terminalXirrAsOf: xirr != null ? valuation.asOfDate : null,
         pnl: pnl != null ? Math.round(pnl * 100) / 100 : undefined,
         pnlPct,
         xirr,
@@ -22857,9 +23733,14 @@ Respond with ONLY valid JSON:
     holdingSummaries.sort((a, b) => (b.investedValue ?? 0) - (a.investedValue ?? 0));
     const pnl = totalCurrentValue - totalInvested;
     const pnlPct = totalInvested > 0 ? pnl / totalInvested : 0;
+    const mfValuationMarks = holdingSummaries.map(holding => holding.valuation);
+    const valuationCoverage = aggregateValuationMarks(mfValuationMarks);
+    const terminalXirrAsOf = minimumValuationDate(mfValuationMarks);
 
     let mfXirr: number | null = null;
-    if (portfolioCashflows.length >= 2) {
+    const hasUndatedOpenPosition = holdingSummaries.some((holding) =>
+      !holding.isClosed && !holding.valuation?.asOfDate);
+    if (!hasUndatedOpenPosition && portfolioCashflows.length >= 2) {
       const { calculateXIRR } = await import("./xirr");
       mfXirr = calculateXIRR(portfolioCashflows);
     }
@@ -22871,6 +23752,9 @@ Respond with ONLY valid JSON:
       pnlPct,
       xirr: mfXirr,
       holdings: holdingSummaries,
+      valuationCoverage,
+      valuationDate: terminalXirrAsOf,
+      terminalXirrAsOf,
     });
   });
 
@@ -22881,8 +23765,6 @@ Respond with ONLY valid JSON:
     const portfolio = authorized.portfolio;
 
     const allTxs = await storage.getManualTransactions(portfolio.id);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
 
     // ── Equity ──
     const equityTxs = allTxs.filter(t => t.assetType === "equity");
@@ -22892,11 +23774,32 @@ Respond with ONLY valid JSON:
       if (!equityGrouped[k]) equityGrouped[k] = [];
       equityGrouped[k].push(tx);
     }
+    const totalSecurityResolver = await loadSecurityQuoteResolver();
+    const totalEquitySymbols = new Map<string, string>();
+    for (const [key, txs] of Object.entries(equityGrouped)) {
+      const first = txs[0];
+      const symbol = resolveDatabaseFirstQuoteSymbol({
+        ticker: first.ticker,
+        companyName: first.name,
+        name: first.name,
+        currency: first.currency || portfolio.currency,
+      }, totalSecurityResolver, (first.currency || portfolio.currency || "INR").toUpperCase() === "INR" ? "India" : null);
+      if (symbol) totalEquitySymbols.set(key, symbol);
+    }
+    const totalEquityQuotes = await getLiveQuotes(Array.from(totalEquitySymbols.values()));
+    const totalCurrencies = new Set(Object.values(equityGrouped).map((txs) =>
+      String(txs[0]?.currency || portfolio.currency || "INR").toUpperCase()));
+    const totalFx = new Map<string, Awaited<ReturnType<typeof getPersistedClosingFxRate>>>();
+    await Promise.all(Array.from(totalCurrencies).map(async currency => {
+      totalFx.set(currency, await getPersistedClosingFxRate(currency));
+    }));
     let equityInvested = 0;
     let equityCurrentValue = 0;
     const equityCfs: { date: Date; amount: number }[] = [];
+    const equityValuationMarks: any[] = [];
+    let equityHasUndatedOpen = false;
 
-    await Promise.all(Object.entries(equityGrouped).map(async ([, txs]) => {
+    await Promise.all(Object.entries(equityGrouped).map(async ([key, txs]) => {
       const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date));
       let netQty = 0; let costBasis = 0;
       const cfs: { date: Date; amount: number }[] = [];
@@ -22915,16 +23818,32 @@ Respond with ONLY valid JSON:
       netQty = Math.max(0, netQty);
       costBasis = Math.max(0, costBasis);
       equityInvested += costBasis;
-      if (netQty > 0 && sorted[0].ticker) {
-        try {
-          const q = await yahooFinanceRoutes.quote(sorted[0].ticker, { fields: ["regularMarketPrice"] } as any);
-          const p = q?.regularMarketPrice;
-          if (p != null) {
-            const cv = netQty * p;
-            equityCurrentValue += cv;
-            cfs.push({ date: today, amount: cv });
-          }
-        } catch { /* skip */ }
+      const currency = String(sorted[0].currency || portfolio.currency || "INR").toUpperCase();
+      const symbol = totalEquitySymbols.get(key);
+      const live = netQty > 0 && symbol
+        ? valueLiveHolding(
+            { ...sorted[0], quantity: netQty, currentValue: null, currency },
+            { ...portfolio, type: "DIRECT_EQUITY", market: currency === "INR" ? "India" : (portfolio as any).market },
+            totalEquityQuotes[symbol],
+            currency === "INR"
+              ? { status: "available", currency: "INR", rateToInr: 1, requestedDate: currentIstIsoDate(), date: currentIstIsoDate(), source: "Indian rupee (identity rate)" }
+              : totalFx.get(currency),
+            { quoteSymbol: symbol },
+          )
+        : null;
+      const valuation = live?.valuation || markStoredHolding(sorted[0], {
+        value: null,
+        currency,
+        asOfDate: null,
+        source: "manual",
+        reason: "No dated central market close is available for this manual position",
+      });
+      equityValuationMarks.push(valuation);
+      const currentValue = live?.nativeCurrentValue ?? null;
+      if (netQty > 0 && !valuation.asOfDate) equityHasUndatedOpen = true;
+      if (currentValue != null) {
+        equityCurrentValue += currentValue;
+        if (valuation.asOfDate) cfs.push({ date: new Date(`${valuation.asOfDate}T00:00:00.000Z`), amount: currentValue });
       }
       cfs.forEach(cf => equityCfs.push(cf));
     }));
@@ -22937,9 +23856,13 @@ Respond with ONLY valid JSON:
       if (!mfGrouped[k]) mfGrouped[k] = [];
       mfGrouped[k].push(tx);
     }
+    const totalMfNavOverlay = await buildMfLiveNavOverlay();
+    const totalExpectedNavDate = expectedQuoteDate("NSE.NS");
     let mfInvested = 0;
     let mfCurrentValue = 0;
     const mfCfs: { date: Date; amount: number }[] = [];
+    const mfValuationMarks: any[] = [];
+    let mfHasUndatedOpen = false;
 
     await Promise.all(Object.entries(mfGrouped).map(async ([, txs]) => {
       const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date));
@@ -22961,27 +23884,51 @@ Respond with ONLY valid JSON:
       netUnits = Math.max(0, netUnits);
       investedAmt = Math.max(0, investedAmt);
       mfInvested += investedAmt;
-      if (netUnits > 0 && schemeCode) {
-        try {
-          const navData = await fetchNavHistory(schemeCode);
-          if (navData?.data?.length) {
-            const nav = parseFloat(navData.data[0].nav);
-            const cv = netUnits * nav;
-            mfCurrentValue += cv;
-            cfs.push({ date: today, amount: cv });
-          }
-        } catch { /* skip */ }
+      const liveNav = totalMfNavOverlay.lookup({
+        quantity: netUnits,
+        companyName: sorted[0].name,
+        ticker: schemeCode,
+      });
+      const navAsOfDate = liveNav
+        ? (() => {
+            const navMs = parseAmfiDate(liveNav.date);
+            return navMs ? new Date(navMs).toISOString().slice(0, 10) : null;
+          })()
+        : null;
+      const valuation = liveNav
+        ? buildValuationMark({
+            value: netUnits * liveNav.nav,
+            currency: String(sorted[0].currency || portfolio.currency || "INR").toUpperCase(),
+            asOfDate: navAsOfDate,
+            source: "nav",
+            expectedDate: totalExpectedNavDate,
+            reason: null,
+          })
+        : markStoredHolding(sorted[0], {
+            value: null,
+            currency: sorted[0].currency || portfolio.currency || "INR",
+            asOfDate: null,
+            source: "manual",
+            expectedDate: totalExpectedNavDate,
+            reason: "No dated central AMFI NAV is available for this manual position",
+          });
+      mfValuationMarks.push(valuation);
+      if (netUnits > 0 && !valuation.asOfDate) mfHasUndatedOpen = true;
+      if (netUnits > 0 && liveNav) {
+        const cv = netUnits * liveNav.nav;
+        mfCurrentValue += cv;
+        if (navAsOfDate) cfs.push({ date: new Date(`${navAsOfDate}T00:00:00.000Z`), amount: cv });
       }
       cfs.forEach(cf => mfCfs.push(cf));
     }));
 
     const { calculateXIRR } = await import("./xirr");
-    const equityXirr = equityCfs.length >= 2 ? calculateXIRR(equityCfs) : null;
-    const mfXirr = mfCfs.length >= 2 ? calculateXIRR(mfCfs) : null;
+    const equityXirr = !equityHasUndatedOpen && equityCfs.length >= 2 ? calculateXIRR(equityCfs) : null;
+    const mfXirr = !mfHasUndatedOpen && mfCfs.length >= 2 ? calculateXIRR(mfCfs) : null;
 
     const allCfs = [...equityCfs, ...mfCfs];
     let totalXirr: number | null = null;
-    if (allCfs.length >= 2) {
+    if (!equityHasUndatedOpen && !mfHasUndatedOpen && allCfs.length >= 2) {
       const deduped = allCfs.reduce((acc, cf) => {
         const k = cf.date.toISOString();
         const existing = acc.find(a => a.date.toISOString() === k);
@@ -22996,6 +23943,9 @@ Respond with ONLY valid JSON:
     const totalInvested = equityInvested + mfInvested;
     const totalCurrentValue = equityCurrentValue + mfCurrentValue;
     const totalPnl = totalCurrentValue - totalInvested;
+    const valuationMarks = [...equityValuationMarks, ...mfValuationMarks];
+    const valuationCoverage = aggregateValuationMarks(valuationMarks);
+    const terminalXirrAsOf = minimumValuationDate(valuationMarks);
 
     res.json({
       totalInvested: Math.round(totalInvested * 100) / 100,
@@ -23003,6 +23953,13 @@ Respond with ONLY valid JSON:
       pnl: Math.round(totalPnl * 100) / 100,
       pnlPct: totalInvested > 0 ? totalPnl / totalInvested : 0,
       xirr: totalXirr,
+      equityXirr,
+      mfXirr,
+      valuationCoverage,
+      valuationDate: terminalXirrAsOf,
+      terminalXirrAsOf,
+      equityValuationCoverage: aggregateValuationMarks(equityValuationMarks),
+      mfValuationCoverage: aggregateValuationMarks(mfValuationMarks),
       equity: {
         totalInvested: Math.round(equityInvested * 100) / 100,
         currentValue: Math.round(equityCurrentValue * 100) / 100,
@@ -23533,8 +24490,14 @@ Respond with ONLY valid JSON:
         storage.getRealEstateProperties(undefined, tenantId),
         storage.getInsurancePolicies(undefined, tenantId),
       ]);
-      const allPortfolios = allPortfoliosRaw.filter(isCanonicalPortfolio);
-      const [dfs, fiItems, privInv, peFs, promoterHoldings, iiflHoldings,
+      // FOREIGN_STOCKS are represented by the authoritative corrected LRS
+      // register below.  Do not select/overlay their historical snapshots a
+      // second time in Family Summary.
+      const allPortfolios = allPortfoliosRaw
+        .filter(isCanonicalPortfolio)
+        .filter((portfolio) => portfolio.type !== "FOREIGN_STOCKS");
+      const familyAuthoritativeLrsRows = await loadAuthoritativeLrsHoldings(tenantId, getUserId(req));
+      const [dfs, fiItems, privInv, peFs, rawFamilyPromoterHoldings, rawFamilyIiflHoldings,
         stfHoldings, realEstate] = await Promise.all([
         overlayHoldingRead(req, tenantId, "debt_fund", rawDfs),
         overlayHoldingRead(req, tenantId, "fixed_income", rawFiItems),
@@ -23545,6 +24508,11 @@ Respond with ONLY valid JSON:
         overlayHoldingRead(req, tenantId, "equity_line", rawStfHoldings),
         overlayHoldingRead(req, tenantId, "real_estate", rawRealEstate),
       ]);
+      const [promoterHoldings, iiflHoldings] = await Promise.all([
+        priceEquityLines(rawFamilyPromoterHoldings),
+        priceEquityLines(rawFamilyIiflHoldings),
+      ]);
+      const valuationNow = new Date();
       // Family Summary uses the same canonical latest-account projection as the
       // Bank & Cash page. Converted legacy CASH rows are already excluded by
       // bankAccountSummaries; genuinely unconverted rows remain visible there
@@ -23554,17 +24522,38 @@ Respond with ONLY valid JSON:
           .map((row: any) => String(row.currency || "INR").trim().toUpperCase())
           .filter((currency: string) => currency !== "INR"),
       ));
-      const bankCashRates = new Map<string, number>();
+      const bankCashFx = new Map<string, Awaited<ReturnType<typeof getPersistedClosingFxRate>>>();
       await Promise.all(bankCashCurrencies.map(async (currency) => {
-        const rate = await getExchangeRate(currency, "INR");
-        // getExchangeRate returns 1 only as the final fallback for an unknown
-        // pair. Treat that as unavailable rather than relabelling native money.
-        if (Number.isFinite(rate) && rate > 0 && rate !== 1) bankCashRates.set(currency, rate);
+        bankCashFx.set(currency, await getPersistedClosingFxRate(currency));
       }));
+      bankCashFx.set("INR", await getPersistedClosingFxRate("INR"));
+      const bankCashRates = new Map<string, number>();
+      bankCashFx.forEach((fx, currency) => {
+        if (fx.status === "available" && fx.rateToInr != null
+            && Number.isFinite(fx.rateToInr) && fx.rateToInr > 0) {
+          bankCashRates.set(currency, fx.rateToInr);
+        }
+      });
       const {
         rows: cashHoldings,
         excludedCurrencies: excludedBankCashCurrencies,
       } = convertBankCashRowsToInr(bankCashRows, bankCashRates);
+      for (const row of cashHoldings as any[]) {
+        const currency = String(row.currency || "INR").trim().toUpperCase();
+        const fx = bankCashFx.get(currency);
+        row.__fxValuation = fx
+          ? {
+              asOfDate: fx.date,
+            status: fx.valuation?.status
+              || (fx.status === "available" ? "current" as const : "unavailable" as const),
+              source: fx.source,
+            }
+          : undefined;
+      }
+      const bankCashUnavailableRows = bankCashRows
+        .filter((row: any) => excludedBankCashCurrencies.includes(
+          String(row.currency || "INR").trim().toUpperCase(),
+        ) && row.latestBalance != null);
       const familyCurrencies = [
         ...allPortfolios, ...privInv, ...peFs, ...insurancePolicies, ...dfs,
         ...realEstate, ...fiItems, ...promoterHoldings, ...iiflHoldings, ...stfHoldings,
@@ -23614,6 +24603,8 @@ Respond with ONLY valid JSON:
         valuationSource?: PortfolioValuationSource;
         priceDate?: string | null;
         valuationStale?: boolean;
+        valuationCoverage?: ReturnType<typeof aggregateValuationMarks>;
+        aggregateValuation?: ReturnType<typeof aggregateValuationMarks>;
       };
       // Weighted-average IRR helper — skips items with null/zero value, null irr, or
       // outlier IRR (> ±300%) which arise from short-hold annualisation artifacts.
@@ -23640,10 +24631,16 @@ Respond with ONLY valid JSON:
         if (Math.abs(rSI) > 500) return null; // sanity cap — clearly not a percentage return
         return rSI;
       };
-      const groupData = new Map<string, { invested: number; current: number; assets: AssetEntry[]; portfolios: PortfolioRow[] }>();
+      const groupData = new Map<string, {
+        invested: number;
+        current: number;
+        assets: AssetEntry[];
+        portfolios: PortfolioRow[];
+        valuationMarks: any[];
+      }>();
       const nonConsolidatedGroups = groups.filter((g) => !g.isConsolidated);
       for (const g of nonConsolidatedGroups) {
-        groupData.set(g.id, { invested: 0, current: 0, assets: [], portfolios: [] });
+        groupData.set(g.id, { invested: 0, current: 0, assets: [], portfolios: [], valuationMarks: [] });
       }
 
       // Primary (non-Supriya/Varun) group used as fallback for untagged holdings
@@ -23655,7 +24652,7 @@ Respond with ONLY valid JSON:
       // Only listed-equity portfolios receive market quote overlays. Ownership
       // allocation is independent: every snapshot-backed portfolio can carry
       // holding-level entity tags and must respect them.
-      const LIVE_HOLDING_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
+      const LIVE_HOLDING_TYPES = new Set(["DIRECT_EQUITY"]);
 
       const TYPE_LABEL: Record<string, string> = {
         DIRECT_EQUITY: "Direct Equity", MUTUAL_FUND: "Equity MF", PMS: "PMS",
@@ -23686,8 +24683,31 @@ Respond with ONLY valid JSON:
         valuationSource?: PortfolioValuationSource;
         priceDate?: string | null;
         valuationStale?: boolean;
+        valuationCoverage?: ReturnType<typeof aggregateValuationMarks>;
+        aggregateValuation?: ReturnType<typeof aggregateValuationMarks>;
         note?: string;
       }> = [];
+      const familyValuationMarks: any[] = [];
+      const familyBankCashUnavailableMarks = bankCashUnavailableRows.map((row: any) => {
+        const currency = String(row.currency || "INR").trim().toUpperCase();
+        const fx = bankCashFx.get(currency);
+        const mark = markStoredHolding(row, {
+          value: null,
+          currency: "INR",
+          asOfDate: row.balanceDate || null,
+          source: "statement",
+          fx: {
+            asOfDate: fx?.date || null,
+            status: "unavailable",
+            source: fx?.source || `Persisted EOD ${currency}INR=X close`,
+          },
+          reason: fx?.message || `Persisted ${currency}/INR exchange rate is unavailable`,
+          now: valuationNow,
+        });
+        row.__unavailableFxValuation = mark;
+        return mark;
+      });
+      familyValuationMarks.push(...familyBankCashUnavailableMarks);
 
       // Live AMFI NAV overlay for MF portfolios — same repricing as the
       // Mutual Funds page and Dashboard so family totals stay in sync.
@@ -23736,7 +24756,13 @@ Respond with ONLY valid JSON:
           ...selected,
         });
       }
-      const canonicalFamilySelections = projectCanonicalPortfolios(familySelectedEntriesRaw);
+      const canonicalFamilySelections = projectCanonicalPortfolios(familySelectedEntriesRaw).map((entry) => ({
+        ...entry,
+        holdings: entry.holdings.map((holding: any) => ({
+          ...holding,
+          __snapshotAsOfDate: holding.__snapshotAsOfDate || entry.latest?.asOfDate || null,
+        })),
+      }));
       const familyLiveSymbolSet = new Set<string>();
       for (const selected of canonicalFamilySelections) {
         const p = selected.portfolio;
@@ -23780,6 +24806,7 @@ Respond with ONLY valid JSON:
         let valuationSource: PortfolioValuationSource | undefined;
         let priceDate: string | null = null;
         let valuationStale = false;
+        let portfolioValuationMarks: any[] = [];
         // Snapshot base + persisted NAV delta; unmatched holdings keep statement values.
         let mfHoldings: any[] | null = null;
         if (p.type === "MUTUAL_FUND" && mfOverlay) {
@@ -23787,6 +24814,7 @@ Respond with ONLY valid JSON:
           const navResult = computeMfLiveDelta(mfOverlay, mfHoldings, {
             mutateHoldings: true,
             portfolioCurrency: p.currency,
+            now: valuationNow,
           });
           // For a merged/partial selection the base must be the retained
           // holdings only; otherwise a different owner's snapshot residual
@@ -23794,8 +24822,11 @@ Respond with ONLY valid JSON:
           value += navResult.delta;
           valuationSource = classifyValuationSource(navResult.pricedLive, navResult.eligibleHoldings);
           if (valuationSource && valuationSource !== "statement") {
-            priceDate = navResult.latestNavDate;
-            valuationStale = isAmfiNavDateStale(navResult.latestNavDate);
+            const marks = selectedHoldings.map((holding: any) => holding.valuation)
+              .filter((mark: any) => mark?.source === "nav");
+            priceDate = minimumValuationDate(marks)
+              || (navResult.latestNavDate ? snapshotDateToIso(navResult.latestNavDate) : null);
+            valuationStale = marks.some((mark: any) => mark.status === "stale");
           }
         }
         // For live-priced types, don't skip on zero snapshot total — holdings
@@ -23817,7 +24848,6 @@ Respond with ONLY valid JSON:
           if (hlds.length > 0) {
             let eligibleHoldings = 0;
             let pricedHoldings = 0;
-            const cachedDates: string[] = [];
             for (const h of hlds) {
               const eligible = isLiveQuoteEligibleHolding(h, p.type);
               if (eligible) eligibleHoldings++;
@@ -23827,17 +24857,21 @@ Respond with ONLY valid JSON:
               const quote = sym ? familyQuoteMap[sym] : undefined;
               const investmentCurrency = resolveInvestmentCurrency(h, p);
               const valued = valueLiveHolding(
-                h, p, quote,
+                {
+                  ...h,
+                  asOfDate: h.__snapshotAsOfDate || h.asOfDate || null,
+                },
+                p, quote,
                 investmentCurrency ? familyLiveFx.get(investmentCurrency) : undefined,
+                { quoteSymbol: sym, now: valuationNow },
               );
               Object.assign(h, valued);
+              if (valued.valuation) familyValuationMarks.push(valued.valuation);
               if (valued.livePricingUnavailableReason) {
                 console.warn(`[family-summary] ${h.companyName}: ${valued.livePricingUnavailableReason}`);
               }
               if (!valued.livePricingUnavailableReason) {
                 pricedHoldings++;
-                const cached = sym ? liveQuoteCache.get(sym) : undefined;
-                if (cached) cachedDates.push(new Date(cached.ts).toISOString());
               }
               (h as any)._familyCurrentValueInr = valued.currentValueInr;
               const storedCurrency = String(h.currency || portfolioCurrency).toUpperCase();
@@ -23850,8 +24884,10 @@ Respond with ONLY valid JSON:
             }
             valuationSource = classifyValuationSource(pricedHoldings, eligibleHoldings);
             if (valuationSource && valuationSource !== "statement") {
-              priceDate = lastCompletedQuoteDate || latestValuationDate(cachedDates);
-              valuationStale = isValuationDateStale(priceDate);
+              const marks = hlds.map((holding: any) => holding.valuation)
+                .filter((mark: any) => mark?.source === "market-close");
+              priceDate = minimumValuationDate(marks);
+              valuationStale = marks.some((mark: any) => mark.status === "stale");
             }
             // Update value to the live-priced holdings sum so the residual
             // calculation below reflects the repriced portfolio total.
@@ -23871,6 +24907,20 @@ Respond with ONLY valid JSON:
             holdingsAlreadyInr = true;
           }
         }
+        for (const holding of selectedHoldings) {
+          if (!holding.valuation) {
+            holding.valuation = markStoredHolding(holding, {
+              asOfDate: holding.__snapshotAsOfDate || latest.asOfDate || null,
+              currency: holding.currency || p.currency || "INR",
+              now: valuationNow,
+            });
+          }
+        }
+        portfolioValuationMarks = selectedHoldings.map((holding: any) => holding.valuation).filter(Boolean);
+        familyValuationMarks.push(
+          ...portfolioValuationMarks.filter((mark: any) => !familyValuationMarks.includes(mark)),
+        );
+        const portfolioValuationCoverage = aggregateValuationMarks(portfolioValuationMarks);
         // Family buckets are always INR. Convert the authoritative total and
         // every owner slice once, after native-currency NAV/quote repricing.
         if (!holdingsAlreadyInr) {
@@ -23934,6 +24984,20 @@ Respond with ONLY valid JSON:
             }
             const sliceEntityName = chunk.holdings[0]?.entityId
               ? (entityNameMap.get(chunk.holdings[0].entityId) ?? null) : null;
+            const chunkValuationMarks = chunk.holdings.map((holding: any) => holding.valuation)
+              .filter(Boolean);
+            if (Math.abs(residual) > 1 && gId === fallbackGid) {
+              chunkValuationMarks.push(markStoredHolding({ currentValue: residual }, {
+                currency: "INR",
+                asOfDate: null,
+                now: valuationNow,
+              }));
+            }
+            const chunkValuationCoverage = aggregateValuationMarks(chunkValuationMarks);
+            familyValuationMarks.push(
+              ...chunkValuationMarks.filter((mark: any) => !familyValuationMarks.includes(mark)),
+            );
+            gd.valuationMarks.push(...chunkValuationMarks);
             gd.portfolios.push({
               id: p.id, name: p.name, type: p.type, typeLabel: label,
               currentValue: chunk.value, investedValue: chunk.cost, gain: chunk.value - chunk.cost,
@@ -23944,6 +25008,8 @@ Respond with ONLY valid JSON:
               valuationSource,
               priceDate,
               valuationStale,
+              valuationCoverage: chunkValuationCoverage,
+              aggregateValuation: chunkValuationCoverage,
             });
           }
           continue;
@@ -23955,6 +25021,8 @@ Respond with ONLY valid JSON:
             currentValue: value, snapshotDate: latest.asOfDate ?? null,
             entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
             valuationSource, priceDate, valuationStale,
+            valuationCoverage: portfolioValuationCoverage,
+            aggregateValuation: portfolioValuationCoverage,
           });
           // Keep the diagnostic row, but do not exclude its value from the
           // consolidated current-value aggregate. The primary group owns the
@@ -23975,6 +25043,8 @@ Respond with ONLY valid JSON:
             entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
             note: resolvedGroupName ? `linked to "${resolvedGroupName}" (consolidated — not a member group)` : `linked to unknown group ${targetGroupId}`,
             valuationSource, priceDate, valuationStale,
+            valuationCoverage: portfolioValuationCoverage,
+            aggregateValuation: portfolioValuationCoverage,
           });
           targetGroupId = primaryGroupId || null;
           if (!targetGroupId) continue;
@@ -23991,6 +25061,7 @@ Respond with ONLY valid JSON:
         seenPortfolioKey.add(dedupKey);
 
         gd.current += value;
+        gd.valuationMarks.push(...portfolioValuationMarks);
         // Alternatives are broken down by subcategory (portfolios.category) so
         // the Family Summary mirrors the Wealth Register report structure.
         // Portfolios without a category fall under "Alternatives (uncategorized)".
@@ -24076,6 +25147,8 @@ Respond with ONLY valid JSON:
           valuationSource,
           priceDate,
           valuationStale,
+          valuationCoverage: portfolioValuationCoverage,
+          aggregateValuation: portfolioValuationCoverage,
         });
       }
 
@@ -24087,6 +25160,64 @@ Respond with ONLY valid JSON:
       // Private investments: group by entity → group membership, fallback to Ashok
       const ashokGroup = nonConsolidatedGroups.find((g) => g.name.toLowerCase().includes("ashok")) ?? nonConsolidatedGroups[0];
       const ashokFallbackId = ashokGroup?.id ?? "";
+
+      // LRS rows are authoritative after ledger supersession/correction. Keep
+      // their native/INR values and existing valuation metadata unchanged; this
+      // only allocates the already-computed rows to family owners.
+      const lrsByGroup = new Map<string, any[]>();
+      for (const row of familyAuthoritativeLrsRows as any[]) {
+        const gid = resolveGroupForEntity(row.entityId, ashokFallbackId);
+        if (!gid) continue;
+        const rows = lrsByGroup.get(gid) || [];
+        rows.push(row);
+        lrsByGroup.set(gid, rows);
+      }
+      for (const [gid, rows] of lrsByGroup) {
+        const gd = groupData.get(gid);
+        if (!gd) continue;
+        const value = rows.reduce((sum, row) => sum + Number(row.currentValueInr ?? 0), 0);
+        const marks = rows.map((row) => row.valuation || markStoredHolding(row, {
+          value: row.currentValue,
+          currency: row.currency || "INR",
+          asOfDate: row.valuationSource === "cached"
+            ? row.priceDate || row.asOfDate || null
+            : row.asOfDate || null,
+          source: row.valuationSource === "cached" ? "market-close" : "statement",
+          now: valuationNow,
+        }));
+        const coverage = aggregateValuationMarks(marks);
+        gd.current += value;
+        gd.valuationMarks.push(...marks);
+        familyValuationMarks.push(...marks);
+        const existingAsset = gd.assets.find((asset) => asset.type === "FOREIGN_STOCKS");
+        if (existingAsset) existingAsset.value += value;
+        else gd.assets.push({ type: "FOREIGN_STOCKS", label: "LRS / Foreign", value });
+        gd.portfolios.push({
+          id: `authoritative-lrs-${gid}`,
+          name: "LRS / Foreign",
+          type: "FOREIGN_STOCKS",
+          typeLabel: "LRS / Foreign",
+          currentValue: value,
+          investedValue: 0,
+          gain: 0,
+          gainPct: 0,
+          snapshotDate: rows.map((row) => row.asOfDate).filter(Boolean).sort().at(-1) || null,
+          entityName: null,
+          irr: null,
+          valuationSource: rows.some((row) => row.valuationSource === "cached")
+            ? rows.some((row) => row.valuationSource !== "cached") ? "mixed" : "cached"
+            : "statement",
+          priceDate: minimumValuationDate(marks.filter((mark) => mark.source === "market-close"))
+            || rows.map((row) => row.priceDate || row.asOfDate).filter(Boolean).sort()[0] || null,
+          valuationStale: marks.some((mark) => mark.status === "stale"),
+          valuationCoverage: coverage,
+          aggregateValuation: coverage,
+        });
+        if (rows.some((row) => row.currentValueInr == null && Number(row.currentValue ?? 0) !== 0)) {
+          familyValuationComplete = false;
+          familyValuationWarnings.push(`LRS / Foreign: INR valuation is unavailable for one or more current positions`);
+        }
+      }
 
       // Bucket private investments per group
       const piByGroup = new Map<string, number>();
@@ -24104,7 +25235,18 @@ Respond with ONLY valid JSON:
         const ex = gd.assets.find((a) => a.type === "PRIVATE_INVESTMENT");
         if (ex) ex.value += total; else gd.assets.push({ type: "PRIVATE_INVESTMENT", label: "Private Investments", value: total });
         const piIrr = weightedIrr(privInv.filter((pi) => resolveGroupForEntity(pi.entityId, ashokFallbackId) === gid).map((pi) => ({ irr: pi.irr, value: rowValue("PRIVATE_INVESTMENT", pi) })));
-        gd.portfolios.push({ id: `synthetic-priv-inv-${gid}`, name: "Private Investments", type: "PRIVATE_INVESTMENT", typeLabel: "Private Investments", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: piIrr });
+        const marks = privInv
+          .filter((pi) => resolveGroupForEntity(pi.entityId, ashokFallbackId) === gid)
+          .map((pi) => pi.valuation || markStoredHolding(pi, {
+            value: pi.currentValue ?? pi.currentValuation,
+            currency: pi.currency || "INR",
+            asOfDate: null,
+            now: valuationNow,
+          }));
+        const coverage = aggregateValuationMarks(marks);
+        gd.valuationMarks.push(...marks);
+        familyValuationMarks.push(...marks.filter((mark: any) => !familyValuationMarks.includes(mark)));
+        gd.portfolios.push({ id: `synthetic-priv-inv-${gid}`, name: "Private Investments", type: "PRIVATE_INVESTMENT", typeLabel: "Private Investments", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: piIrr, valuationCoverage: coverage, aggregateValuation: coverage });
       }
 
       // Bucket PE funds per group (by entityId of the fund LP)
@@ -24123,7 +25265,18 @@ Respond with ONLY valid JSON:
         const ex = gd.assets.find((a) => a.type === "PRIVATE_EQUITY");
         if (ex) ex.value += total; else gd.assets.push({ type: "PRIVATE_EQUITY", label: "Private Equity", value: total });
         const peIrr = weightedIrr(peFs.filter((pef) => resolveGroupForEntity(pef.entityId, ashokFallbackId) === gid).map((pef) => ({ irr: pef.irr, value: rowValue("PRIVATE_EQUITY", pef) })));
-        gd.portfolios.push({ id: `synthetic-pe-${gid}`, name: "Private Equity Funds", type: "PRIVATE_EQUITY", typeLabel: "Private Equity", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: peIrr });
+        const marks = peFs
+          .filter((pef) => resolveGroupForEntity(pef.entityId, ashokFallbackId) === gid)
+          .map((pef) => pef.valuation || markStoredHolding(pef, {
+            value: pef.currentValue ?? pef.nav,
+            currency: pef.currency || "INR",
+            asOfDate: null,
+            now: valuationNow,
+          }));
+        const coverage = aggregateValuationMarks(marks);
+        gd.valuationMarks.push(...marks);
+        familyValuationMarks.push(...marks.filter((mark: any) => !familyValuationMarks.includes(mark)));
+        gd.portfolios.push({ id: `synthetic-pe-${gid}`, name: "Private Equity Funds", type: "PRIVATE_EQUITY", typeLabel: "Private Equity", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: peIrr, valuationCoverage: coverage, aggregateValuation: coverage });
       }
 
       // Debt funds, insurance, fixed income, promoter/IIFL/cash/STF, real estate:
@@ -24155,7 +25308,41 @@ Respond with ONLY valid JSON:
             gd.current += total;
             const ex = gd.assets.find((a) => a.type === assetType);
             if (ex) ex.value += total; else gd.assets.push({ type: assetType, label, value: total });
-            gd.portfolios.push({ id: `synthetic-${assetType.toLowerCase()}-${gid}`, name: syntheticName, type: assetType, typeLabel: label, currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: irrOf(groupRows) });
+            const marks = groupRows.map((row: any) => row.valuation || markStoredHolding(row, {
+              value: getValue(row),
+              currency: assetType === "BANK_CASH" ? "INR" : row.currency || "INR",
+              asOfDate: row.balanceDate || null,
+              fx: row.__fxValuation,
+              now: valuationNow,
+            }));
+            if (assetType === "BANK_CASH") {
+              marks.push(...bankCashUnavailableRows
+                .filter((row: any) => {
+                  const rowGroup = row.entityId
+                    ? resolveGroupForEntity(row.entityId, ashokFallbackId)
+                    : resolveGroupForName(row.entityName);
+                  return rowGroup === gid;
+                })
+                .map((row: any) => row.__unavailableFxValuation));
+            }
+            const coverage = aggregateValuationMarks(marks);
+            gd.valuationMarks.push(...marks);
+            familyValuationMarks.push(...marks.filter((mark: any) => !familyValuationMarks.includes(mark)));
+            gd.portfolios.push({
+              id: `synthetic-${assetType.toLowerCase()}-${gid}`,
+              name: syntheticName,
+              type: assetType,
+              typeLabel: label,
+              currentValue: total,
+              investedValue: 0,
+              gain: 0,
+              gainPct: 0,
+              snapshotDate: null,
+              entityName: null,
+              irr: irrOf(groupRows),
+              valuationCoverage: coverage,
+              aggregateValuation: coverage,
+            });
           }
         };
         // entityName (free-text, equity_line_holdings) → groupId with fallback.
@@ -24270,10 +25457,21 @@ Respond with ONLY valid JSON:
       }
 
       const result = nonConsolidatedGroups.map((g) => {
-        const gd = groupData.get(g.id) ?? { invested: 0, current: 0, assets: [] as AssetEntry[], portfolios: [] as PortfolioRow[] };
+        const gd = groupData.get(g.id) ?? { invested: 0, current: 0, assets: [] as AssetEntry[], portfolios: [] as PortfolioRow[], valuationMarks: [] as any[] };
         const gain = gd.current - gd.invested;
         const gainPct = gd.invested > 0 ? (gain / gd.invested) * 100 : 0;
-        return { ...g, totalInvested: gd.invested, totalCurrent: gd.current, gain, gainPct, assets: gd.assets.sort((a, b) => b.value - a.value), portfolios: gd.portfolios.sort((a, b) => b.currentValue - a.currentValue) };
+        const valuationCoverage = aggregateValuationMarks(gd.valuationMarks || []);
+        return {
+          ...g,
+          totalInvested: gd.invested,
+          totalCurrent: gd.current,
+          gain,
+          gainPct,
+          valuationCoverage,
+          aggregateValuation: valuationCoverage,
+          assets: gd.assets.sort((a, b) => b.value - a.value),
+          portfolios: gd.portfolios.sort((a, b) => b.currentValue - a.currentValue),
+        };
       });
 
       const consolidatedAssetMap = new Map<string, AssetEntry>();
@@ -24283,6 +25481,8 @@ Respond with ONLY valid JSON:
       const consolidated = groups.find((g) => g.isConsolidated);
       const consolidatedTotal = result.reduce((s, r) => s + r.totalCurrent, 0);
       const consolidatedInvested = result.reduce((s, r) => s + r.totalInvested, 0);
+      const familyValuationCoverage = aggregateValuationMarks(familyValuationMarks);
+      const consolidatedCoverage = familyValuationCoverage;
       const marketPricedRows = [
         ...result.flatMap((group) => group.portfolios),
         ...unassignedPortfolios,
@@ -24292,7 +25492,20 @@ Respond with ONLY valid JSON:
         knownValueInr: consolidatedTotal + unassignedPortfolios.reduce((sum, portfolio) => sum + portfolio.currentValue, 0),
         valuationComplete: familyValuationComplete,
         valuationWarnings: Array.from(new Set(familyValuationWarnings)),
-        consolidated: consolidated ? { ...consolidated, totalInvested: consolidatedInvested, totalCurrent: consolidatedTotal, gain: consolidatedTotal - consolidatedInvested, gainPct: consolidatedInvested > 0 ? ((consolidatedTotal - consolidatedInvested) / consolidatedInvested) * 100 : 0, assets: consolidatedAssets, portfolios: [] } : null,
+        valuationCoverage: familyValuationCoverage,
+        coverage: familyValuationCoverage,
+        aggregateValuation: familyValuationCoverage,
+        consolidated: consolidated ? {
+          ...consolidated,
+          totalInvested: consolidatedInvested,
+          totalCurrent: consolidatedTotal,
+          gain: consolidatedTotal - consolidatedInvested,
+          gainPct: consolidatedInvested > 0 ? ((consolidatedTotal - consolidatedInvested) / consolidatedInvested) * 100 : 0,
+          valuationCoverage: consolidatedCoverage,
+          aggregateValuation: consolidatedCoverage,
+          assets: consolidatedAssets,
+          portfolios: [],
+        } : null,
         unassigned: unassignedPortfolios,
         priceFreshness: {
           eligiblePortfolios: marketPricedRows.length,
@@ -24434,7 +25647,21 @@ Respond with ONLY valid JSON:
         inProgress: workerStatus === "in_progress",
         quoteCompletedDate: lastCompletedQuoteDate,
         navCompletedDate: lastCompletedNavDate,
+        navObservationDate: lastCompletedNavObservationDate,
         resolverUpgradePending: liveQuoteResolverUpgradePending,
+      },
+      schedulerState: {
+        status: workerStatus,
+        inProgress: workerStatus === "in_progress",
+        quoteCompletedDate: lastCompletedQuoteDate,
+        navCompletedDate: lastCompletedNavDate,
+        navObservationDate: lastCompletedNavObservationDate,
+        lease: {
+          active: !!activeRefreshOwnerToken || workerStatus === "in_progress",
+          lastAttemptAt: lastLeaseAttemptAt,
+          contentionAt: lastLeaseContentionAt,
+          lastError: lastLeaseFailure,
+        },
       },
       description: "Shared approved stock and FX feed coverage, not a tenant holdings certificate. Dates use each market’s actual observation date and expected latest weekday close; exchange holidays may explain older prices. Statement-only assets and mutual-fund NAVs retain their own dates.",
     });
@@ -24448,7 +25675,11 @@ Respond with ONLY valid JSON:
   // 4:15 PM IST. Normal page requests only consume the persisted result.
   if (process.env.NODE_ENV === "production" || process.env.NODE_ENV === "development") {
     startEndOfDayScheduler(async () => {
-      await loadPersistedLiveQuotes();
+      await withRefreshBudget(
+        loadPersistedLiveQuotes(),
+        "scheduler quote cache load",
+        5_000,
+      );
       const now = new Date();
       const workerState = refreshWorkerStatus(persistedWorker, now);
       if (workerState === "in_progress") return;
@@ -24465,40 +25696,48 @@ Respond with ONLY valid JSON:
           worker: persistedWorker,
         });
       if (!quoteRefreshDue && !navRefreshDue) return;
-      const lockClient = await pool.connect();
-      let lockHeld = false;
-      let lockClientFailure: Error | null = null;
+      const ownerToken = crypto.randomUUID();
+      const lease = await tryAcquireRefreshLease(ownerToken, now);
+      if (!lease) return;
+      activeRefreshOwnerToken = ownerToken;
+      activeRefreshDeadline = Date.now() + MARKET_REFRESH_OVERALL_BUDGET_MS;
+      const refreshContext = createRefreshRunContext(
+        ownerToken,
+        crypto.randomUUID(),
+        activeRefreshDeadline,
+      );
+      activeRefreshContext = refreshContext;
       let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
-      // A checked-out pg client is temporarily no longer protected by the
-      // pool-level error listener. The database may recycle that connection
-      // while this scheduler is doing slower network work; consume the client
-      // error so it cannot become an unhandled EventEmitter exception.
-      const onLockClientError = (error: Error) => {
-        lockClientFailure = error;
-        console.error("[eod-market-data] Advisory-lock database connection was recycled:", error.message);
-      };
-      lockClient.on("error", onLockClientError);
+      let heartbeatInFlight: Promise<boolean> | null = null;
       try {
-        const lockResult = await lockClient.query(
-          "SELECT pg_try_advisory_lock(hashtext($1)) AS acquired",
-          [LIVE_QUOTE_DB_CACHE_KEY],
+        // Re-read durable state after acquiring the expiring lease. Another
+        // instance may have advanced the cache immediately before our claim.
+        const persisted = await withRefreshBudget(
+          storage.getSystemCache(LIVE_QUOTE_DB_CACHE_KEY),
+          "quote cache re-read",
+          5_000,
+          refreshContext,
         );
-        lockHeld = lockResult.rows[0]?.acquired === true;
-        if (!lockHeld) return;
-
-        // Re-read the durable state after acquiring the global lock. Another
-        // application instance may have completed today's run moments ago.
-        const persisted = await storage.getSystemCache(LIVE_QUOTE_DB_CACHE_KEY);
+        assertRefreshOwner(refreshContext);
         if (persisted) {
           try {
             const parsed = JSON.parse(persisted.value) as PersistedDailyQuotes;
             applyPersistedLiveQuoteMetadata(parsed);
-            if (!parsed.refreshedAt && persisted.updatedAt) {
+            if ((!parsed.refreshedAt || !Number.isFinite(Date.parse(parsed.refreshedAt))) && persisted.updatedAt) {
               lastQuoteAttemptAt = persisted.updatedAt.toISOString();
             }
             // A different instance may have saved quotes since our last read.
             // Merge those bytes before writing the attempt claim, not just dates.
             for (const [symbol, quote] of Object.entries(parsed.quotes || {})) {
+              if (isUnverifiedLegacyLondonGbp(
+                symbol,
+                quote?.currency,
+                Number(parsed.resolverVersion || 0),
+                LIVE_QUOTE_RESOLVER_VERSION,
+              ) && !parsed.verifiedQuoteUnitSymbols?.includes(symbol)) {
+                liveQuoteCache.delete(symbol);
+                continue;
+              }
               const previous = liveQuoteCache.get(symbol);
               if (quote?.price > 0 && shouldReplaceQuote(previous, quote, symbol)) {
                 liveQuoteCache.set(symbol, { ...retainDailyQuoteProvenance(quote), ts: Date.now() });
@@ -24506,6 +25745,7 @@ Respond with ONLY valid JSON:
             }
           } catch { /* malformed cache is replaced by this run */ }
         }
+        refreshContextCaptureCurrentState(refreshContext);
         const lockedNow = new Date();
         const lockedWorkerState = refreshWorkerStatus(persistedWorker, lockedNow);
         if (lockedWorkerState === "in_progress") return;
@@ -24536,27 +25776,80 @@ Respond with ONLY valid JSON:
         // Claim today's one allowed attempt before any network call. During a
         // resolver upgrade, retain the old durable version until fetching
         // starts successfully so a process interruption can retry next boot.
-        activeRefreshRunId = crypto.randomUUID();
+         activeRefreshRunId = refreshContext.runId;
         activeRefreshStartedAt = lockedNow.toISOString();
-        await saveClosingQuoteSnapshot(marketDate, false, false, true);
+         await saveClosingQuoteSnapshot(marketDate, false, false, true, false, refreshContext);
         heartbeatTimer = setInterval(() => {
-          if (!activeRefreshRunId) return;
-          void saveClosingQuoteSnapshot(marketDate, false, false, true).catch((error: any) => {
-            console.warn("[eod-market-data] Worker heartbeat failed:", error?.message || error);
-          });
-        }, 30_000);
+          if (!activeRefreshRunId || !refreshContextIsCurrent(refreshContext)) return;
+          heartbeatInFlight = heartbeatRefreshLease(refreshContext).then((alive) => {
+            if (!alive) {
+              return false;
+            }
+            void saveClosingQuoteSnapshot(
+              marketDate,
+              false,
+              false,
+              true,
+              false,
+              refreshContext,
+            ).catch((error: any) => {
+              console.warn("[eod-market-data] Worker heartbeat failed:", error?.message || error);
+            });
+            return alive;
+          }).catch(() => false);
+        }, Math.min(10_000, Math.max(1_000, Math.floor(MARKET_REFRESH_LEASE_MS / 3))));
         heartbeatTimer.unref?.();
 
-        const quoteResult = await refreshClosingQuoteSnapshot().catch((err: any) => {
+        // Start NAV independently: repeated Yahoo timeouts must not consume
+        // its entire budget on every retry.
+        let navCompleted = false;
+        const navWork = lockedNavRefreshDue
+          ? withRefreshBudget(
+            fetchAmfiCurrentNavs({
+              forceRefresh: true,
+              assertCurrent: () => assertRefreshOwner(refreshContext),
+              persist: (data) => persistRefreshNavs(data, refreshContext),
+            }),
+            "AMFI NAV refresh",
+            60_000,
+            refreshContext,
+          ).then(async (navs) => {
+            assertRefreshOwner(refreshContext);
+            refreshContext.navProgress = currentNavProgress(navs, lockedNow);
+            navCompleted = refreshContext.navProgress.status === "current";
+            if (navCompleted) refreshContext.navProgress.completedAt = new Date().toISOString();
+            await saveClosingQuoteSnapshot(marketDate, false, navCompleted, true, false, refreshContext);
+            return navs.size;
+          }).catch((err: any) => {
+            console.error("[eod-market-data] AMFI refresh failed:", err?.message || err);
+            return 0;
+          })
+          : Promise.resolve(0);
+
+        let quoteResult: {
+          ok: boolean;
+          fetched: number;
+          expected: number;
+          equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }>;
+        };
+        try {
+          quoteResult = await withRefreshBudget(
+            refreshClosingQuoteSnapshot(refreshContext),
+            "quote refresh",
+            undefined,
+            refreshContext,
+          );
+          assertRefreshOwner(refreshContext);
+        } catch (err: any) {
           console.error("[eod-market-data] Quote refresh failed:", err?.message || err);
-          return { ok: false as const, fetched: 0, expected: 0, equityUpdates: [] };
-        });
+          quoteResult = { ok: false as const, fetched: 0, expected: 0, equityUpdates: [] };
+        }
         const quotesComplete = quoteResult.ok && (
           quoteResult.expected === 0 || quoteResult.fetched === quoteResult.expected
         );
         // Commit fetched prices before slower NAV/classification work so a
         // restart cannot lose them after today's attempt was claimed.
-        await saveClosingQuoteSnapshot(marketDate, quotesComplete, false);
+        await saveClosingQuoteSnapshot(marketDate, quotesComplete, false, false, false, refreshContext);
 
         // Current values are read-time overlays shared by lists and summaries.
         // A quote refresh must not overwrite imported holdings or corrections.
@@ -24566,48 +25859,61 @@ Respond with ONLY valid JSON:
         // Known, approved holdings are priced and persisted before slower
         // unresolved-name discovery. This prevents one difficult issuer search
         // from delaying live prices for the rest of the portfolio.
-        const discovery = await discoverAndPersistUnresolvedIndianSecurities().catch((err: any) => {
-          console.error("[security-discovery] Automatic identity resolution failed:", err?.message || err);
-          return { attempted: 0, resolved: 0 };
-        });
+        const discovery = await withRefreshBudget(
+          discoverAndPersistUnresolvedIndianSecurities(),
+          "security discovery",
+          undefined,
+          refreshContext,
+        ).catch((err: any) => {
+            console.error("[security-discovery] Automatic identity resolution failed:", err?.message || err);
+            return { attempted: 0, resolved: 0 };
+          });
+        assertRefreshOwner(refreshContext);
         if (discovery.attempted) {
           console.log(`[security-discovery] resolved ${discovery.resolved}/${discovery.attempted} unresolved names`);
         }
 
-        let navCompleted = false;
-        const navCount = await fetchAmfiCurrentNavs({ forceRefresh: true }).then((navs) => {
-          lastNavProgress = currentNavProgress(navs, lockedNow);
-          navCompleted = lastNavProgress.status === "current";
-          if (navCompleted) {
-            lastNavProgress = { ...lastNavProgress, completedAt: new Date().toISOString() };
-          }
-          return navs.size;
-        }).catch((err: any) => {
-            console.error("[eod-market-data] AMFI refresh failed:", err?.message || err);
-            return 0;
-          });
+        const navCount = await navWork;
+        assertRefreshOwner(refreshContext);
 
-        const allPortfolios = await storage.getPortfolios();
+        const allPortfolios = await withRefreshBudget(
+          storage.getPortfolios(),
+          "classification universe read",
+          undefined,
+          refreshContext,
+        );
         const tenantIds = Array.from(new Set(
           allPortfolios.map((portfolio: any) => portfolio.tenantId).filter(Boolean),
         )) as string[];
         for (const tenantId of tenantIds) {
           try {
-            const activeMember = (await storage.getTenantMembers(tenantId)).find((member: any) => member.status === "active");
+            const activeMember = (await withRefreshBudget(
+              storage.getTenantMembers(tenantId),
+              `classification member read for ${tenantId}`,
+              5_000,
+              refreshContext,
+            )).find((member: any) => member.status === "active");
             if (!activeMember) continue;
-            const data = await runClassificationFetch(tenantId, activeMember.userId);
-            classificationCacheByTenant.set(tenantId, { data, timestamp: Date.now() });
-            await storage.setSystemCache(
+            const data = await withRefreshBudget(
+              runClassificationFetch(tenantId, activeMember.userId),
+              `classification refresh for ${tenantId}`,
+              undefined,
+              refreshContext,
+            );
+            assertRefreshOwner(refreshContext);
+            await setFencedWorkerCache(
               `${CLASSIFICATION_DB_CACHE_KEY}:${tenantId}`,
               JSON.stringify(data),
+              refreshContext,
             );
+            classificationCacheByTenant.set(tenantId, { data, timestamp: Date.now() });
           } catch (err: any) {
             console.error(`[eod-market-data] Classification refresh failed for tenant ${tenantId}:`, err?.message || err);
           }
         }
 
         // The durable attempt timestamp bounds retries after provider failures.
-        await saveClosingQuoteSnapshot(marketDate, quotesComplete, navCompleted, false, true);
+        await saveClosingQuoteSnapshot(marketDate, quotesComplete, navCompleted, false, true, refreshContext);
         clearInterval(heartbeatTimer);
         heartbeatTimer = undefined;
         console.log(
@@ -24615,25 +25921,19 @@ Respond with ONLY valid JSON:
         );
       } finally {
         if (heartbeatTimer) clearInterval(heartbeatTimer);
+        if (heartbeatInFlight) await heartbeatInFlight.catch(() => false);
+        await releaseRefreshLease(ownerToken);
         // Leave the durable worker marker as in-progress when the process
         // failed; the next scheduler will classify its stale heartbeat as
-        // abandoned after the bounded cooldown. Do not keep an in-process
-        // heartbeat alive after releasing the advisory lock.
-        activeRefreshRunId = null;
-        activeRefreshStartedAt = null;
-        let releaseFailure: Error | null = lockClientFailure;
-        if (lockHeld && !lockClientFailure) {
-          try {
-            await lockClient.query(
-              "SELECT pg_advisory_unlock(hashtext($1))",
-              [LIVE_QUOTE_DB_CACHE_KEY],
-            );
-          } catch (error) {
-            releaseFailure = error instanceof Error ? error : new Error(String(error));
-          }
+        // abandoned after the bounded cooldown. The lease itself expires or
+        // is released here, so a hung provider can never hold a DB session.
+        if (activeRefreshContext === refreshContext) {
+          activeRefreshRunId = null;
+          activeRefreshStartedAt = null;
+          activeRefreshOwnerToken = null;
+          activeRefreshDeadline = 0;
+          activeRefreshContext = null;
         }
-        lockClient.removeListener("error", onLockClientError);
-        lockClient.release(releaseFailure || lockClientFailure || undefined);
       }
     });
   }
