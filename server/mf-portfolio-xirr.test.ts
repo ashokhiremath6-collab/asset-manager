@@ -26,7 +26,7 @@ test("scope, mixed currency, inconsistent dates, duplicate ledger allocation and
   for (const bad of [
     { ...row, id: "bad", flows: null, reason: "Invalid saved purchase date" },
     { ...row, id: "bad", currency: "USD" },
-    { ...row, id: "bad", valuationDate: "2024-12-30" },
+    { ...row, id: "bad", valuationDate: null },
   ]) assert.equal(calculateMfPortfolioXirr([row, bad]).status, "unavailable");
   assert.equal(calculateMfPortfolioXirr([{ ...row, ledgerIds: ["trade"] }, { ...row, id: "other", ledgerIds: ["trade"] }]).status, "unavailable");
 });
@@ -85,16 +85,16 @@ test("today and yesterday NAVs permit an estimated combined XIRR without changin
   assert.equal(calculateMfPortfolioXirr([yesterday]).estimated, false);
 });
 
-test("one-day limit uses India's calendar and excludes missing, invalid, future and older NAV dates", () => {
+test("missing, invalid and future dates block calculation, but older valuations remain usable", () => {
   const row = position("fund", "2023-01-01", 1000, 1300);
-  for (const date of [null, "invalid", "2024-02-30", "2024-12-30", "2025-01-02"]) {
+  for (const date of [null, "invalid", "2024-02-30", "2025-01-02"]) {
     assert.equal(calculateMfPortfolioXirr([{ ...row, valuationDate: date }]).status, "unavailable", String(date));
   }
   // 18:30 UTC is midnight in India. Dec 31 becomes two days old.
   assert.equal(calculateAtDate([{ ...row, valuationDate: "2024-12-31" }],
     new Date("2025-01-01T18:29:59Z")).status, "calculated");
   assert.equal(calculateAtDate([{ ...row, valuationDate: "2024-12-31" }],
-    new Date("2025-01-01T18:30:00Z")).status, "unavailable");
+    new Date("2025-01-01T18:30:00Z")).estimated, true);
 });
 
 test("weekends and the September 14 holiday do not make Friday's NAV too old", () => {
@@ -104,7 +104,8 @@ test("weekends and the September 14 holiday do not make Friday's NAV too old", (
   for (const date of ["2026-09-12", "2026-09-13", "2026-09-14", "2026-09-15"]) {
     assert.equal(calculateAtDate([row], new Date(`${date}T12:00:00Z`)).status, "calculated", date);
   }
-  assert.equal(calculateAtDate([row], new Date("2026-09-16T12:00:00Z")).status, "unavailable");
+  assert.equal(calculateAtDate([row], new Date("2026-09-16T12:00:00Z")).status, "calculated");
+  assert.equal(calculateAtDate([row], new Date("2026-09-16T12:00:00Z")).estimated, true);
 });
 
 test("consecutive holidays, holiday weekends and an extra election holiday are excluded", () => {
@@ -118,12 +119,37 @@ test("consecutive holidays, holiday weekends and an extra election holiday are e
     row.valuationDate = navDate;
     row.flows![1].date = navDate;
     assert.equal(calculateAtDate([row], new Date(`${accepted}T12:00:00Z`)).status, "calculated", accepted);
-    assert.equal(calculateAtDate([row], new Date(`${rejected}T12:00:00Z`)).status, "unavailable", rejected);
+    assert.equal(calculateAtDate([row], new Date(`${rejected}T12:00:00Z`)).status, "calculated", rejected);
+    assert.equal(calculateAtDate([row], new Date(`${rejected}T12:00:00Z`)).estimated, true, rejected);
   }
 });
 
 test("unpublished holiday years are not silently treated as normal weekdays", () => {
   const row = position("fund", "2023-01-01", 1000, 1300);
   row.valuationDate = "2026-12-31";
-  assert.match(calculateAtDate([row], new Date("2027-01-01T12:00:00Z")).reason || "", /holiday calendar/);
+  assert.equal(calculateAtDate([row], new Date("2027-01-01T12:00:00Z")).status, "calculated");
+  assert.equal(calculateAtDate([row], new Date("2027-01-01T12:00:00Z")).estimated, true);
+});
+
+test("old statement and newer NAVs contribute their exact flows without changing dates or excluding positions", () => {
+  const rows = [
+    position("Statement-only fund", "2021-06-07", 1000, 1300),
+    position("NAV fund", "2020-01-01", 2000, 4000),
+  ];
+  rows.forEach((row, index) => {
+    row.valuationDate = index === 0 ? "2026-09-04" : "2026-09-15";
+    row.flows![1].date = row.valuationDate;
+  });
+  const before = JSON.stringify(rows);
+  const result = calculateAtDate(rows, new Date("2026-09-16T12:00:00Z"));
+  const expected = calculateXIRR(rows.flatMap(row => row.flows!.map(flow => ({
+    ...flow, date: new Date(flow.date),
+  }))))! * 100;
+  assert.equal(result.value, expected);
+  assert.equal(result.positionCount, 2);
+  assert.equal(result.estimated, true);
+  assert.match(result.description, /2026-09-04 to 2026-09-15/);
+  assert.equal(JSON.stringify(rows), before);
+  assert.equal(calculateAtDate(rows, new Date("2028-09-16T12:00:00Z")).value, expected,
+    "Neither elapsed time nor an unavailable holiday calendar suppresses the dated return");
 });

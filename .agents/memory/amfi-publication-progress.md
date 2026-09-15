@@ -8,13 +8,13 @@ Do not treat the maximum date in AMFI NAVAll as evidence that the entire NAV ref
 
 **How to apply:** Keep bounded refreshes available while publication progresses, assess held schemes individually, and preserve actual observation dates. Autoscale readers must also pick up newer persisted NAV snapshots rather than retaining an in-memory snapshot indefinitely.
 
-For the current mutual-fund portfolio and owner XIRRs, accept NAVs at most one Indian working day old, including mixed dates within that window.
+For mutual-fund portfolio and owner XIRRs, use all available valid dated valuations, including older statement-only values. Do not block the result based on valuation age.
 
-**Why:** The user explicitly approved a one-working-day NAV tolerance for portfolio XIRR instead of identical closing dates, and clarified that weekends and holidays must be excluded.
+**Why:** On 2026-09-16 the user replaced the earlier one-working-day eligibility rule with calculation from available data; statement-only investments do not publish daily AMFI NAVs.
 
-**How to apply:** Label mixed-date results as estimates and retain actual terminal-flow dates. Exclude weekends and published Indian market holidays when counting age. Reject older, future or missing dates; do not waive cash-flow, identity or currency checks.
+**How to apply:** Label older or mixed-date results as estimates and disclose the valuation date range. Keep actual terminal-flow dates. Still reject future, invalid or missing dates and incomplete cash-flow, identity or currency coverage. Holiday-calendar availability must not block calculation.
 
-Apply that working-day rule to NAV eligibility and valuation labels too, not just the final XIRR calculator.
+Keep the one-working-day rule for NAV freshness labels and overlay eligibility, separate from XIRR calculation eligibility.
 
 **Why:** The old three-calendar-day overlay rejected Friday NAVs after a Monday holiday, replacing them with old statement valuations and blocking XIRR despite its correct working-day check.
 
