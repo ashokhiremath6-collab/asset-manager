@@ -30,6 +30,7 @@
 - [Forex scope and live quotes](live-quote-overlay.md) — forex requests mean a narrow native value × dated rate conversion; no app-wide investigations or hypothetical scenarios unless explicitly requested.
 - [Quote cache propagation](live-quote-cache-propagation.md) — autoscale instances can briefly serve an older persisted cache; Indian ISIN mappings should not depend only on company-name aliases.
 - [MF live NAV overlay](mf-live-nav-overlay.md) — mf-consolidated reprices holdings units×AMFI NAV at read time; totals = snapshot base + live delta; other MF consumers still use stored values.
+- [AMFI publication progress](amfi-publication-progress.md) — one current scheme does not complete NAV publication; inactive historical rows cannot define completion either.
 - [PMS re-import history](pms-reimport-history.md) — each statement creates a new row; group by name+entityId+currency and union snapshots (createdAt tie-break).
 - [PMS inception dates](pms-inception-dates.md) — portfolio date is canonical; statement uploads carry corrected prior dates forward and promote them atomically.
 - [PMS capital-flow extraction](pms-capital-flow-extraction.md) — dedupe by date+type+amount across the name+entityId+currency group; preserve statement evidence.
