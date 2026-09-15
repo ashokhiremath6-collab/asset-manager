@@ -3,7 +3,7 @@ import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { selectCurrentLedgerVersions, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 import type { DirectEquityHoldingRow, DirectEquityLedgerRow } from "./direct-equity-complete-history";
 
-type Holding = DirectEquityHoldingRow & { portfolioId?: string | null; purchaseDate?: string | null };
+type Holding = DirectEquityHoldingRow & { portfolioId?: string | null; purchaseDate?: string | null; rawRowJson?: any };
 
 export function markDirectStockIdentityConflicts<T extends Holding>(holdings: T[]): Array<T & { workingHistoryKey: string; workingHistoryIssue?: string }> {
   const clean = (v?: string | null) => (v || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -59,7 +59,7 @@ export function prepareDirectStockWorkingHistory(
     return { ...row, appliedHoldingId: holding.id };
   }).filter((row): row is DirectEquityLedgerRow => row !== null);
   for (const h of holdings) {
-    if (matched.has(h.id) || h.workingHistoryIssue) continue;
+    if (matched.has(h.id) || h.workingHistoryIssue || h.rawRowJson?.mergerEventId) continue;
     const date = assetDateToIso(h.purchaseDate);
     if (!date || !(Number(h.purchaseValue) > 0) || !(Number(h.quantity) > 0)) continue;
     prepared.push({

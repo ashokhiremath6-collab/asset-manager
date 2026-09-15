@@ -1,0 +1,221 @@
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
+import { entities, equityHoldings, holdingCorrections, portfolios, snapshots, tradeTransactions, type EquityHolding } from "@shared/schema";
+import { stockMergerInput, mergerAmounts, type StockMergerInput } from "@shared/stock-merger";
+import { assetDateToIso } from "@shared/asset-date";
+import { applyHoldingCorrectionOverlay } from "./holding-corrections";
+import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
+import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
+import type { DbClient } from "./storage";
+
+export class StockMergerError extends Error {
+  constructor(message: string, public status = 409) { super(message); }
+}
+const fail = (message: string): never => { throw new StockMergerError(message); };
+const normalized = (value: unknown) => String(value || "").trim().toUpperCase();
+
+export async function stockMergerBook(tx: DbClient, tenantId: string, portfolioId: string) {
+  const [portfolio] = await tx.select().from(portfolios).where(and(eq(portfolios.id, portfolioId), eq(portfolios.tenantId, tenantId)));
+  if (!portfolio || portfolio.type !== "DIRECT_EQUITY") throw new StockMergerError("Direct Stocks portfolio not found.", 404);
+  const snapshotRows = await tx.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId));
+  const rawRows = snapshotRows.length ? await tx.select().from(equityHoldings).where(inArray(equityHoldings.snapshotId, snapshotRows.map(s => s.id))) : [];
+  const corrections = rawRows.length ? await tx.select().from(holdingCorrections).where(and(
+    eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "equity_holding"),
+    inArray(holdingCorrections.holdingId, rawRows.map(h => h.id)),
+  )).orderBy(holdingCorrections.version) : [];
+  const effective = rawRows.map(h => {
+    const history = corrections.filter(c => c.holdingId === h.id);
+    const overlaid = applyHoldingCorrectionOverlay(h, history, "equity_holding");
+    return { ...overlaid,
+      entityId: overlaid.entityId || portfolio.entityId || null, version: history.at(-1)?.version || 0 } as EquityHolding & { version: number };
+  });
+  const selected = selectDashboardSnapshotForScope(portfolio, snapshotRows.map(s => ({
+    latest: s, holdings: effective.filter(h => h.snapshotId === s.id),
+  })), null, false);
+  return { portfolio, snapshotRows, rawRows, effective, current: selected?.holdings || [], latest: selected?.latest };
+}
+
+async function writeHolding(tx: DbClient, tenantId: string, actor: string, raw: EquityHolding,
+  effective: EquityHolding & { version: number }, values: Partial<EquityHolding>, reason: string) {
+  await tx.insert(holdingCorrections).values({ tenantId, actorUserId: actor, holdingFamily: "equity_holding",
+    holdingId: raw.id, version: effective.version + 1, correctionMode: "DIRECT",
+    beforeValues: { ...effective }, afterValues: values, reason });
+  await tx.update(equityHoldings).set(values).where(eq(equityHoldings.id, raw.id));
+}
+async function refreshTotals(tx: DbClient, ids: string[]) {
+  for (const id of [...new Set(ids)]) {
+    const rows = await tx.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, id));
+    await tx.update(snapshots).set({ totalValue: rows.reduce((sum, h) => sum + Number(h.currentValue || 0), 0) }).where(eq(snapshots.id, id));
+  }
+}
+
+export async function saveStockMerger(tx: DbClient, tenantId: string, actor: string, portfolioId: string, body: unknown) {
+  const parsed = stockMergerInput.safeParse(body);
+  if (!parsed.success) throw new StockMergerError(parsed.error.issues.map(i => i.message).join(" "), 400);
+  const input = parsed.data;
+  await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
+  const previous = await tx.select().from(holdingCorrections).where(and(
+    eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "stock_merger"),
+    eq(holdingCorrections.holdingId, input.requestId),
+  )).orderBy(holdingCorrections.version);
+  if (previous.length) {
+    if (!isDeepStrictEqual(previous[0].beforeValues.input, input) || previous[0].afterValues.portfolioId !== portfolioId) fail("This submission ID was already used. Reopen the form.");
+    if (previous.length > 1) fail("This merger was undone. Reopen the form for a new entry.");
+    return previous[0].afterValues;
+  }
+  const otherEvents = await tx.select().from(holdingCorrections).where(and(
+    eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "stock_merger"),
+    sql`${holdingCorrections.afterValues}->>'portfolioId' = ${portfolioId}`,
+  ));
+  if (otherEvents.some(e => e.version === 1 &&
+      !otherEvents.some(undo => undo.holdingId === e.holdingId && undo.version > 1) &&
+      (e.beforeValues.input as StockMergerInput)?.entityId === input.entityId &&
+      (e.beforeValues.input as StockMergerInput)?.mergerDate === input.mergerDate &&
+      normalized((e.beforeValues.input as StockMergerInput)?.oldName) === normalized(input.oldName) &&
+      normalized((e.beforeValues.input as StockMergerInput)?.newName) === normalized(input.newName))) {
+    fail("This owner's merger is already recorded for that date. Undo the existing entry before replacing it.");
+  }
+  const book = await stockMergerBook(tx, tenantId, portfolioId);
+  if (book.portfolio.entityId && input.entityId !== book.portfolio.entityId) fail("Choose the owner of this portfolio.");
+  if (input.entityId) {
+    const [owner] = await tx.select({ id: entities.id }).from(entities).where(and(eq(entities.id, input.entityId), eq(entities.tenantId, tenantId)));
+    if (!owner) fail("The owner does not belong to this workspace.");
+  }
+  const source = input.mode === "EXISTING" ? book.current.find(h => h.id === input.sourceHoldingId) : null;
+  if (input.mode === "EXISTING" && !source) fail("The original holding is no longer current. Refresh the list.");
+  if (source) {
+    const sourceCost = source.purchaseValue ?? source.quantity * Number(source.avgCost || 0);
+    if (source.version !== input.expectedVersion || source.quantity !== input.oldQuantity ||
+        source.companyName !== input.oldName || sourceCost !== input.originalCost || source.entityId !== input.entityId ||
+        normalized(source.currency || book.portfolio.currency || "INR") !== input.currency) fail("The original holding changed. Refresh and review the quantity, cost and owner.");
+    const purchaseDate = assetDateToIso(source.purchaseDate);
+    if (purchaseDate && purchaseDate !== input.originalPurchaseDate) fail("Use the original holding's saved purchase date, or correct that date before recording the merger.");
+    if (source.quantity <= 0) fail("The original holding has no shares to exchange.");
+    if ((input.newIsin && normalized(source.isin) === input.newIsin) ||
+        (input.newTicker && normalized(source.ticker) === normalized(input.newTicker))) fail("The receiving security must differ from the original security. Use a split/bonus entry for the same security.");
+  } else if (book.current.some(h => h.entityId === input.entityId && h.quantity > 0 && normalized(h.companyName) === normalized(input.oldName))) {
+    fail("The original company already has a current holding for this owner. Choose Convert existing holding.");
+  }
+  const targets = book.current.filter(h => h.id !== source?.id && h.entityId === input.entityId &&
+    ((input.newIsin && normalized(h.isin) === input.newIsin) || (input.newTicker && normalized(h.ticker) === normalized(input.newTicker))));
+  if (targets.length > 1) fail("Multiple receiving holdings match. Resolve the duplicate positions before recording the merger.");
+  const target = targets[0];
+  if (target && ((input.newIsin && target.isin && normalized(target.isin) !== input.newIsin) ||
+      normalized(target.currency || book.portfolio.currency || "INR") !== input.currency)) fail("Receiving holding identity or currency conflicts with this entry.");
+  let snapshotId = target?.snapshotId || source?.snapshotId || book.current.find(h => h.entityId === input.entityId)?.snapshotId || book.latest?.id;
+  if (!snapshotId) {
+    const [created] = await tx.insert(snapshots).values({ portfolioId, asOfDate: input.valuationDate, totalValue: 0 }).returning();
+    snapshotId = created.id;
+  }
+  const amounts = mergerAmounts(input);
+  const targetQuantity = Number(target?.quantity || 0) + input.receivedQuantity;
+  const targetCost = Number(target?.purchaseValue ?? (target ? target.quantity * Number(target.avgCost || 0) : 0)) + amounts.carriedCost;
+  const targetValue = Number(target?.currentValue || 0) + input.receivedQuantity * input.marketPrice;
+  const values = {
+    quantity: targetQuantity, purchaseValue: targetCost, avgCost: targetCost / targetQuantity,
+    currentValue: targetValue, marketPrice: targetValue / targetQuantity,
+    gainValue: targetValue - targetCost, gainPct: targetCost ? (targetValue - targetCost) / targetCost * 100 : null,
+    irr: null, purchaseDate: target
+      ? (assetDateToIso(target.purchaseDate)
+        ? [assetDateToIso(target.purchaseDate)!, input.originalPurchaseDate].sort()[0] : target.purchaseDate)
+      : input.originalPurchaseDate,
+    rawRowJson: { ...(target?.rawRowJson as object || {}), mergerValuationDate: input.valuationDate, mergerEventId: input.requestId },
+  };
+  const sourceRaw = source ? book.rawRows.find(h => h.id === source.id)! : null;
+  const targetRaw = target ? book.rawRows.find(h => h.id === target.id)! : null;
+  const affectedIds = [source?.id, target?.id].filter((id): id is string => !!id);
+  const existingLinked = affectedIds.length ? await tx.select({ id: tradeTransactions.id }).from(tradeTransactions).where(and(
+    eq(tradeTransactions.tenantId, tenantId), inArray(tradeTransactions.appliedHoldingId, affectedIds),
+  )) : [];
+  if (source && sourceRaw) {
+    await writeHolding(tx, tenantId, actor, sourceRaw, source, {
+      quantity: 0, purchaseValue: 0, currentValue: 0, avgCost: 0, marketPrice: 0, gainValue: 0, gainPct: 0, irr: null,
+      rawRowJson: { ...(source.rawRowJson as object || {}), __removedDirectStock: true, mergerEventId: input.requestId },
+    }, "Merger: shares exchanged, not sold.");
+  }
+  let received: EquityHolding;
+  if (target && targetRaw) {
+    await writeHolding(tx, tenantId, actor, targetRaw, target, values, "Merger: non-cash shares added; original acquisition cost carried forward.");
+    [received] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, target.id));
+  } else {
+    [received] = await tx.insert(equityHoldings).values({ snapshotId, entityId: input.entityId,
+      companyName: input.newName, ticker: input.newTicker || null, isin: input.newIsin || null,
+      exchange: input.exchange, series: "EQ", currency: input.currency, ...values }).returning();
+  }
+  const base = { tenantId, portfolioId, portfolioName: book.portfolio.name, portfolioType: "DIRECT_EQUITY",
+    entityId: input.entityId, assetType: "equity", currency: input.currency, tradeDate: input.mergerDate,
+    linkedEventId: input.requestId, entryMode: "APPLIED", amount: 0, price: 0,
+    notes: input.notes || "Non-cash merger share exchange.", correctedByUserId: actor,
+    evidenceJson: { merger: input, carriedCost: amounts.carriedCost, fractionalCost: amounts.fractionalCost },
+  };
+  const legs = await tx.insert(tradeTransactions).values([
+    ...(source ? [{ ...base, action: "MERGER_OUT", quantity: input.oldQuantity,
+      name: source.companyName, ticker: source.ticker, isin: source.isin, exchange: source.exchange, series: source.series,
+      appliedHoldingId: source.id, appliedSnapshotId: source.snapshotId }] : []),
+    { ...base, action: "MERGER_IN", quantity: input.receivedQuantity, name: received.companyName,
+      ticker: received.ticker, isin: received.isin, exchange: received.exchange, series: received.series,
+      appliedHoldingId: received.id, appliedSnapshotId: received.snapshotId },
+    ...(input.fractionalCash > 0 ? [{ ...base, action: "MERGER_CASH", quantity: 0,
+      name: received.companyName, ticker: received.ticker, isin: received.isin, exchange: received.exchange, series: received.series,
+      amount: input.fractionalCash, realizedGain: input.fractionalCash - amounts.fractionalCost,
+      tradeDate: input.cashDate!, appliedHoldingId: received.id, appliedSnapshotId: received.snapshotId }] : []),
+  ]).returning();
+  const result = { portfolioId, eventId: input.requestId, status: "APPLIED", receivedHoldingId: received.id,
+    sourceHoldingId: source?.id || null, receivedQuantity: input.receivedQuantity, carriedCost: amounts.carriedCost,
+    transactionIds: legs.map(l => l.id), targetVersion: target ? target.version + 1 : 0,
+    existingLinkedTransactionIds: existingLinked.map(t => t.id),
+    sourceVersion: source ? source.version + 1 : null, received };
+  await tx.insert(holdingCorrections).values({ tenantId, actorUserId: actor, holdingFamily: "stock_merger",
+    holdingId: input.requestId, version: 1, correctionMode: "MERGER",
+    beforeValues: { input, sourceRaw, sourceEffective: source, targetRaw, targetEffective: target || null },
+    afterValues: result, reason: "User recorded a non-cash merger; audit evidence and acquisition cost retained." });
+  await refreshTotals(tx, [snapshotId, ...(source ? [source.snapshotId] : [])]);
+  return result;
+}
+
+export async function undoStockMerger(tx: DbClient, tenantId: string, actor: string, portfolioId: string, eventId: string) {
+  await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
+  const history = await tx.select().from(holdingCorrections).where(and(eq(holdingCorrections.tenantId, tenantId),
+    eq(holdingCorrections.holdingFamily, "stock_merger"), eq(holdingCorrections.holdingId, eventId))).orderBy(holdingCorrections.version);
+  const event = history[0];
+  if (!event || event.afterValues.portfolioId !== portfolioId) throw new StockMergerError("Merger not found.", 404);
+  if (history.length > 1) fail("This merger has already been undone.");
+  const saved = event.afterValues as any;
+  const before = event.beforeValues as any;
+  const book = await stockMergerBook(tx, tenantId, portfolioId);
+  const target = book.effective.find(h => h.id === saved.receivedHoldingId);
+  if (!target) throw new StockMergerError("The receiving holding no longer exists.");
+  const source = book.effective.find(h => h.id === saved.sourceHoldingId);
+  if (!target || target.version !== saved.targetVersion || (source && source.version !== saved.sourceVersion) ||
+      (saved.sourceHoldingId && !source) || !book.current.some(h => h.id === target.id)) fail("A holding changed or a newer statement was imported. Resolve later changes before undoing this merger.");
+  const targetRaw = book.rawRows.find(h => h.id === target.id)!;
+  if (!isDeepStrictEqual(targetRaw, saved.received)) fail("The receiving holding changed. Review later changes before undoing.");
+  const linkedIds = [target.id, ...(source ? [source.id] : [])];
+  const linked = await tx.select().from(tradeTransactions).where(and(eq(tradeTransactions.tenantId, tenantId),
+    inArray(tradeTransactions.appliedHoldingId, linkedIds)));
+  if (linked.some(t => !saved.transactionIds.includes(t.id) && !saved.existingLinkedTransactionIds.includes(t.id))) fail("Later transactions use these holdings. Undo or correct them first.");
+  const withoutIdentity = (h: any) => {
+    const { id, snapshotId, version, ...values } = h;
+    return values;
+  };
+  if (source) await writeHolding(tx, tenantId, actor, book.rawRows.find(h => h.id === source.id)!, source,
+    withoutIdentity(before.sourceEffective), "Undo merger: restore original position.");
+  await writeHolding(tx, tenantId, actor, targetRaw, target,
+    before.targetEffective ? withoutIdentity(before.targetEffective) : {
+      quantity: 0, purchaseValue: 0, currentValue: 0, avgCost: 0, marketPrice: 0, gainValue: 0, gainPct: 0, irr: null,
+      rawRowJson: { __removedDirectStock: true },
+    }, "Undo merger: restore receiving position without a sale.");
+  const legs = linked.filter(t => saved.transactionIds.includes(t.id));
+  if (legs.length !== saved.transactionIds.length) fail("Merger history is incomplete; nothing was changed.");
+  for (const leg of legs) await tx.insert(tradeTransactions).values({
+    ...leg, id: undefined, createdAt: undefined, reversalOfTransactionId: leg.id, correctionOfTransactionId: null,
+    entryMode: "HISTORY_ONLY", reversalReason: "User undid the merger; original positions restored.",
+    correctedByUserId: actor, amount: leg.amount == null ? null : -leg.amount,
+    realizedGain: leg.realizedGain == null ? null : -leg.realizedGain,
+  });
+  await tx.insert(holdingCorrections).values({ tenantId, actorUserId: actor, holdingFamily: "stock_merger",
+    holdingId: eventId, version: 2, correctionMode: "MERGER_UNDO", beforeValues: saved,
+    afterValues: { ...saved, status: "UNDONE" }, reason: "User undid the complete merger atomically." });
+  await refreshTotals(tx, [target.snapshotId, ...(source ? [source.snapshotId] : [])]);
+  return { ok: true };
+}

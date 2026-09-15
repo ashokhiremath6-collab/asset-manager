@@ -575,6 +575,7 @@ export async function buildPeriodPerformanceReport(
   const flowsByStateKey = new Map<string, PeriodCashFlow[]>();
   const flowStateByTxn = new Map<PeriodTradeTxn, IdentityState>();
   for (const txn of scopedTxns) {
+    if (txn.action === "MERGER_IN" || txn.action === "MERGER_OUT") continue;
     const assetClass = TRADE_ASSET_CLASS[(txn.assetType || "").toLowerCase()] || null;
     if (!assetClass) continue;
     const iso = isoTradeDate(txn.tradeDate);
@@ -583,7 +584,7 @@ export async function buildPeriodPerformanceReport(
     // Dividend undo keeps the DIVIDEND action on both rows. Exclude both sides
     // of an undone dividend rather than letting equal/opposite same-day flows
     // appear as a spurious contribution and withdrawal in period summaries.
-    if (txn.action === "DIVIDEND" && (txn.reversalOfTransactionId ||
+    if (["DIVIDEND", "MERGER_CASH"].includes(txn.action) && (txn.reversalOfTransactionId ||
       (!!txn.id && scopedTxns.some(candidate => candidate.reversalOfTransactionId === txn.id)))) {
       continue;
     }
@@ -598,7 +599,7 @@ export async function buildPeriodPerformanceReport(
     // charges. Undo rows carry the inverse action with a negated amount and
     // the original (positive) charges, so their cash flow is the exact
     // negation of the forward formula applied to their own fields.
-    const forward = txn.action === "SELL" || txn.action === "SWITCH_OUT" || txn.action === "DIVIDEND"
+    const forward = txn.action === "SELL" || txn.action === "SWITCH_OUT" || txn.action === "DIVIDEND" || txn.action === "MERGER_CASH"
       ? txn.amount - charges
       : -(txn.amount + charges);
     const amount = txn.reversalOfTransactionId ? -forward : forward;

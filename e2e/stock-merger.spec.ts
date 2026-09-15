@@ -1,0 +1,71 @@
+import { expect, test } from "@playwright/test";
+
+for (const mode of ["EXISTING", "RECEIVED"]) {
+  test(`merger entry ${mode} reviews non-cash cost, preserves a failed draft and supports undo`, async ({ page }) => {
+    const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
+    const holding = { id: "old", snapshotId: "snapshot", companyName: "Old Company", ticker: "OLDCO",
+      entityId: "owner", quantity: 100, currentValue: 1000, purchaseValue: 1000, purchaseDate: "2025-06-01", currency: "INR", version: 0 };
+    let events: any[] = [];
+    let attempts = 0;
+    const bodies: any[] = [];
+    await page.route("**/api/**", route => route.fulfill(json([])));
+    await page.route("**/api/entities", route => route.fulfill(json([{ id: "owner", name: "Owner A" }])));
+    await page.route("**/api/family-groups", route => route.fulfill(json({ groups: [], members: [] })));
+    await page.route("**/api/portfolios", route => route.fulfill(json([{ id: "direct", name: "Direct Stocks", type: "DIRECT_EQUITY" }])));
+    await page.route("**/api/portfolios/direct/snapshots", route => route.fulfill(json([{ id: "snapshot", asOfDate: "2026-07-31", totalValue: 1000 }])));
+    await page.route("**/api/snapshots/snapshot/holdings", route => route.fulfill(json([holding])));
+    await page.route("**/api/portfolios/direct/stock-mergers", async route => {
+      if (route.request().method() === "GET") return route.fulfill(json({ holdings: [holding], events, portfolioOwnerId: null }));
+      const body = route.request().postDataJSON();
+      bodies.push(body);
+      attempts++;
+      if (attempts === 1) return route.fulfill({ ...json({ message: "Temporary save failure; retry your reviewed entry." }), status: 409 });
+      events = [{ id: body.requestId, input: body, status: "APPLIED" }];
+      return route.fulfill(json({ eventId: body.requestId }));
+    });
+    await page.route("**/api/portfolios/direct/stock-mergers/*", route => {
+      expect(route.request().method()).toBe("DELETE");
+      events = events.map(e => ({ ...e, status: "UNDONE" }));
+      return route.fulfill(json({ ok: true }));
+    });
+    await page.goto("/direct-stocks-scope-test.html");
+    await page.locator("summary").filter({ hasText: "Add / update" }).click();
+    await page.getByTestId("button-merger-shares").click();
+    if (mode === "EXISTING") {
+      await page.getByRole("combobox", { name: "Original holding", exact: true }).click();
+      await page.getByRole("option", { name: /Old Company/ }).click();
+      await expect(page.getByLabel("Old shares surrendered", { exact: true })).toBeDisabled();
+    } else {
+      await page.getByRole("combobox", { name: "Merger entry type" }).click();
+      await page.getByRole("option", { name: "Old holding is not in the app" }).click();
+      await page.getByRole("combobox", { name: "Merger owner" }).click();
+      await page.getByRole("option", { name: "Owner A", exact: true }).click();
+      await page.getByLabel("Original company", { exact: true }).fill("Predecessor not recorded");
+      await page.getByLabel("Old shares surrendered", { exact: true }).fill("100");
+      await page.getByLabel("Original total acquisition cost", { exact: true }).fill("1000");
+      await page.getByLabel("Original purchase date", { exact: true }).fill("2025-06-01");
+    }
+    await page.getByLabel("Receiving company", { exact: true }).fill("Receiving Company");
+    await page.getByLabel("Receiving ticker", { exact: true }).fill("RECEIVE");
+    await page.getByLabel("Ratio: receive new shares", { exact: true }).fill("2");
+    await page.getByLabel("Actual new shares allotted", { exact: true }).fill("200");
+    await page.getByLabel("Merger / allotment date", { exact: true }).fill("2026-08-01");
+    await page.getByLabel("Valuation date", { exact: true }).fill("2026-08-02");
+    await page.getByLabel("Receiving share price at valuation date", { exact: true }).fill("20");
+    await page.getByRole("button", { name: "Review merger", exact: true }).click();
+    await expect(page.getByText(/Cost carried forward: INR 1,000/)).toBeVisible();
+    await expect(page.getByText(/Per-security XIRR is shown as unavailable/)).toBeVisible();
+    await page.getByTestId("button-confirm-merger").click();
+    await expect(page.getByRole("alert")).toContainText("Temporary save failure");
+    await page.getByTestId("button-confirm-merger").click();
+    await expect(page.getByText("Recorded mergers", { exact: true })).toBeVisible();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual(bodies[0]);
+    expect(bodies[0].mode).toBe(mode);
+    expect(bodies[0].sourceHoldingId).toBe(mode === "EXISTING" ? "old" : null);
+    await page.getByRole("button", { name: "Merger actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Undo merger", exact: true }).click();
+    await page.getByRole("button", { name: "Undo merger", exact: true }).click();
+    await expect(page.getByText(/Receiving Company.*Undone/)).toBeVisible();
+  });
+}

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { DirectStockHistoryIssues } from "@/components/DirectStockHistoryIssues";
 import { AssetEntryMenu, AssetEntryAction } from "@/components/AssetEntryMenu";
+import { StockMergerDialog } from "@/components/StockMergerDialog";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -592,6 +593,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         </div>
         <EntryContainer>
           <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
+          {portfolioId && isDirectEquity && (
+            <StockMergerDialog portfolioId={portfolioId} />
+          )}
           {portfolioId && isDirectEquity && (
             <Button variant="outline" onClick={() => setShowCategoryManager(true)} data-testid="button-create-stock-subcategory">
               <Plus className="mr-2 h-4 w-4" /> Create subcategory

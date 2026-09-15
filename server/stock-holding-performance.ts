@@ -7,7 +7,7 @@ import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history
 
 type LedgerOptions = Parameters<typeof buildHoldingLedgerCashFlows>[0];
 export function stockHoldingValuation(options: {
-  holding: { quantity?: number | null; currentValue?: number | null };
+  holding: { quantity?: number | null; currentValue?: number | null; rawRowJson?: unknown };
   quote?: DailyQuote; snapshotDate: string; currency: string | null;
 }) {
   const { holding, quote, currency } = options;
@@ -16,7 +16,7 @@ export function stockHoldingValuation(options: {
   return {
     date: priced
       ? observed && Number.isFinite(observed.getTime()) ? observed.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : null
-      : assetDateToIso(options.snapshotDate),
+      : assetDateToIso((holding.rawRowJson as any)?.mergerValuationDate || options.snapshotDate),
     value: priced ? Math.round(Number(holding.quantity) * quote!.price * 100) / 100 : holding.currentValue ?? null,
   };
 }

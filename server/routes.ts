@@ -226,6 +226,7 @@ import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { selectEffectiveDirectEquityLedgerRows as selectWorkingDirectStockVersions } from "./direct-equity-complete-history";
 import { retireMissingStockHistory } from "./stock-history-retirement";
+import { saveStockMerger, undoStockMerger, stockMergerBook, StockMergerError } from "./stock-mergers";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import {
   applyEffectiveLrsHistoryToTerminal,
@@ -8222,7 +8223,58 @@ export async function registerRoutes(
     });
   });
 
-  // Snapshot evidence is immutable; direct deletion remains blocked.
+  app.get("/api/portfolios/:id/stock-mergers", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const data = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const book = await stockMergerBook(tx, tenantId, param(req, "id"));
+        const events = await tx.select().from(holdingCorrections).where(and(
+          eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "stock_merger"),
+          sql`${holdingCorrections.afterValues}->>'portfolioId' = ${param(req, "id")}`,
+        )).orderBy(holdingCorrections.version);
+        const latest = new Map(events.map(event => [event.holdingId, event]));
+        return { holdings: book.current.filter(h => h.quantity > 0), portfolioOwnerId: book.portfolio.entityId,
+          events: [...latest.values()].map(event => ({
+            id: event.holdingId, status: event.afterValues.status,
+            input: events.find(e => e.holdingId === event.holdingId && e.version === 1)?.beforeValues.input,
+          })) };
+      });
+      res.json(data);
+    } catch (error) {
+      if (error instanceof StockMergerError) { res.status(error.status).json({ message: error.message }); return; }
+      throw error;
+    }
+  });
+  app.post("/api/portfolios/:id/stock-mergers", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    try {
+      const result = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        saveStockMerger(tx, tenantId, getUserId(req), param(req, "id"), req.body));
+      dashboardResponseCache.invalidateTenant(tenantId);
+      classificationCacheByTenant.delete(tenantId);
+      res.json(result);
+    } catch (error) {
+      if (error instanceof StockMergerError) { res.status(error.status).json({ message: error.message }); return; }
+      throw error;
+    }
+  });
+  app.delete("/api/portfolios/:id/stock-mergers/:eventId", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    try {
+      const result = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        undoStockMerger(tx, tenantId, getUserId(req), param(req, "id"), param(req, "eventId")));
+      dashboardResponseCache.invalidateTenant(tenantId);
+      classificationCacheByTenant.delete(tenantId);
+      res.json(result);
+    } catch (error) {
+      if (error instanceof StockMergerError) { res.status(error.status).json({ message: error.message }); return; }
+      throw error;
+    }
+  });
+
+  // Snapshot evidence is retained by audited removal.
   app.delete("/api/holdings/:id", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -9604,6 +9656,7 @@ export async function registerRoutes(
       const correctionLock = `trade-correction:${tenantId}:${row.switchPairId || row.id}`;
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${correctionLock}))`);
       if (row.reversalOfTransactionId) throw new LedgerCorrectionError(409, "A reversal row cannot be deleted again");
+      if (row.action.startsWith("MERGER_")) throw new LedgerCorrectionError(409, "Use Direct Stocks → Add / update → Merger shares to undo the complete merger.");
       const all = await storage.getTradeTransactions(tenantId, tx);
       if (all.some(candidate => candidate.reversalOfTransactionId === row.id) ||
           all.some(candidate => candidate.correctionOfTransactionId === row.id)) {
@@ -9666,6 +9719,7 @@ export async function registerRoutes(
       const correctionLock = `trade-correction:${tenantId}:${row.switchPairId || row.id}`;
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${correctionLock}))`);
       if (row.reversalOfTransactionId) throw new LedgerCorrectionError(409, "A reversal row cannot be edited");
+      if (row.action.startsWith("MERGER_")) throw new LedgerCorrectionError(409, "Undo the complete merger from Direct Stocks → Add / update → Merger shares, then enter the corrected details.");
       const { tradeDate, quantity, price, amount, entityId, notes, name, action: rawAction, switchPairId } = req.body || {};
       const patch: Record<string, any> = {};
       const fields: Record<string, string> = {};

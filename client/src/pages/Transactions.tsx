@@ -68,6 +68,9 @@ const transactionLabel: Record<string, string> = {
   SWITCH_OUT: "Switch Out",
   DIVIDEND: "Dividends",
   SPLIT: "Splits",
+  MERGER_IN: "Merger shares received",
+  MERGER_OUT: "Merger shares surrendered",
+  MERGER_CASH: "Fractional-share cash",
   INTEREST: "Interest / Coupon",
 };
 

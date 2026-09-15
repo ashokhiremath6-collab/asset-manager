@@ -37,6 +37,7 @@ export type DirectEquityLedgerRow = {
   reversalOfTransactionId?: string | null;
   correctionOfTransactionId?: string | null;
   reconciliationStatus?: string | null;
+  evidenceJson?: any;
 };
 
 export type DirectEquityContractNoteImport = {
@@ -191,7 +192,7 @@ export type DirectEquityImportClassification = {
   importAmount: number;
 };
 
-const TRADE_ACTIONS = new Set(["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "DIVIDEND", "INTEREST", "FEE"]);
+const TRADE_ACTIONS = new Set(["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "DIVIDEND", "INTEREST", "FEE", "MERGER_IN", "MERGER_OUT", "MERGER_CASH"]);
 const BUY_ACTIONS = new Set(["BUY", "SUBSCRIPTION"]);
 const norm = (value?: string | null) => (value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 const currencyOf = (value?: string | null) => (value || "INR").trim().toUpperCase() || "INR";
@@ -507,7 +508,7 @@ export function buildDirectEquityCompleteHistory(input: {
   const seenImportedSources = new Set<string>();
   for (const row of input.ledgerRows) {
     if (row.reversalOfTransactionId || superseded.has(row.id) || !TRADE_ACTIONS.has(row.action)) { addExcluded("global"); continue; }
-    if (!dateOk(row.tradeDate) || (row.action !== "SPLIT" && !cashAmount(row))) { addExcluded("global"); continue; }
+    if (!dateOk(row.tradeDate) || (row.action !== "SPLIT" && !row.action.startsWith("MERGER_") && !cashAmount(row))) { addExcluded("global"); continue; }
     if (row.legKind === "CASH" || row.legKind === "FX") { addExcluded("global"); continue; }
     const imported = !!row.contractNoteImportId;
     const source = imported ? sourceKey(row) : null;
@@ -552,7 +553,15 @@ export function buildDirectEquityCompleteHistory(input: {
     let quantity = 0, cost = 0, realized = 0, oversold = false;
     const flows: Array<{ date: string; amount: number; id: string }> = [];
     const hasSplit = events.some(row => row.action === "SPLIT");
+    const hasMerger = events.some(row => row.action.startsWith("MERGER_"));
+    if (hasMerger) bucket.warnings.push("Merger shares are a non-cash transfer. Per-security XIRR and realized gains require the predecessor's complete cash-flow history and are unavailable here.");
     for (const row of events) {
+      if (row.action.startsWith("MERGER_")) {
+        if (row.action === "MERGER_IN") { quantity += Number(row.quantity); cost += Number(row.evidenceJson?.carriedCost || 0); }
+        if (row.action === "MERGER_OUT") { quantity -= Number(row.quantity); cost = Math.max(0, cost - Number(row.evidenceJson?.merger?.originalCost || 0)); }
+        if (row.action === "MERGER_CASH" && cashAmount(row)) flows.push({ date: row.tradeDate!, amount: cashAmount(row)!, id: row.id });
+        continue;
+      }
       if (row.action === "SPLIT") continue;
       if (["DIVIDEND", "INTEREST", "FEE"].includes(row.action)) {
         flows.push({ date: row.tradeDate!, amount: cashAmount(row)! * (row.action === "FEE" ? -1 : 1), id: row.id });
@@ -608,7 +617,7 @@ export function buildDirectEquityCompleteHistory(input: {
         `Statement quantity bridge ${incompleteCheckpoint.fromDate} to ${incompleteCheckpoint.toDate} is ${incompleteCheckpoint.status.toLowerCase()}; gains and XIRR are unavailable.`,
       );
     }
-    const performanceUnavailable = oversold || quantityReconciliation.status !== "MATCHED" || !!incompleteCheckpoint || invalidValuation || afterValuation || status === "DISCREPANCY" || bucket.holdings.some(h => !!h.workingHistoryIssue);
+    const performanceUnavailable = hasMerger || oversold || quantityReconciliation.status !== "MATCHED" || !!incompleteCheckpoint || invalidValuation || afterValuation || status === "DISCREPANCY" || bucket.holdings.some(h => !!h.workingHistoryIssue);
     const xirr = performanceUnavailable ? null
       : calculateXIRR(reportFlows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
     securities.push({

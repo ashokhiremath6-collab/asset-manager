@@ -37,6 +37,29 @@ const equityPortfolio: GainsPortfolio = {
   id: "p1", name: "Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1",
 };
 
+test("merger shares are non-cash; fractional cash is a receipt and an undone receipt is excluded", async () => {
+  const base = { portfolioId: "p1", entityId: "e1", name: "Acme Ltd", isin: "INE000000001", assetType: "equity", currency: "INR", tradeDate: "2026-03-01" };
+  const cash = { ...base, id: "fractional-cash", action: "MERGER_CASH", quantity: 0, amount: 240 };
+  for (const undone of [false, true]) {
+    const report = await buildPeriodPerformanceReport(baseOptions({
+      portfolios: [equityPortfolio],
+      snapshots: [
+        { id: "s1", portfolioId: "p1", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+        { id: "s2", portfolioId: "p1", asOfDate: END, createdAt: new Date("2026-07-01") },
+      ],
+      getHoldings: async () => [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 100000 })],
+      tradeTransactions: [
+        { ...base, id: "merger-in", action: "MERGER_IN", quantity: 20, amount: 0 },
+        { ...base, id: "merger-out", action: "MERGER_OUT", quantity: 20, amount: 0 },
+        cash,
+        ...(undone ? [{ ...cash, id: "undo-cash", amount: -240, reversalOfTransactionId: cash.id }] : []),
+      ],
+    }));
+    assert.equal(report.investments[0].withdrawn, undone ? 0 : 240);
+    assert.equal(report.investments[0].invested, 0);
+  }
+});
+
 test("held position across the full period: IRR from boundary statement values", async () => {
   const report = await buildPeriodPerformanceReport(baseOptions({
     portfolios: [equityPortfolio],

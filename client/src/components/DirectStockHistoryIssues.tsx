@@ -11,6 +11,8 @@ type SecurityIssue = {
 
 function reason(row: SecurityIssue): string {
   const warnings = row.reconciliation?.warnings || [];
+  const mergerIssue = warnings.find(w => /Merger shares are a non-cash transfer/i.test(w));
+  if (mergerIssue) return mergerIssue;
   const groupIssue = warnings.find(w => /Allocation-specific|uniquely linked cash-flow|different quantities or valuations/i.test(w));
   if (groupIssue) return groupIssue;
   const identityIssue = warnings.find(w => /Conflicting security identity|Legacy unassigned record/i.test(w));

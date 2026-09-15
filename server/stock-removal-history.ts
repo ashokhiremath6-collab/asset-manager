@@ -22,6 +22,9 @@ export function resolveStockRemovalHistory(
   }
   const seeds = ledger.filter(trade => trade.appliedHoldingId === holdingId ||
     (!trade.appliedHoldingId && tradeCashFlowIdentityKey(trade) === identity));
+  if (selectCurrentLedgerVersions(ledger).some(trade => trade.appliedHoldingId === holdingId && trade.action.startsWith("MERGER_"))) {
+    throw new Error("This position includes a merger. Undo the complete merger from Add / update → Merger shares before removing it.");
+  }
   const visited = new Set<string>();
   const archived: TradeTransaction[] = [];
   const retainedRetiredIds: string[] = [];

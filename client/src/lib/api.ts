@@ -286,6 +286,9 @@ export const api = {
   deleteTradeTransaction: (id: string, options?: { historyOnly: boolean; reason: string }) => fetchAPI(`/trade-transactions/${id}`, {
     method: "DELETE", ...(options ? { body: JSON.stringify(options) } : {}),
   }),
+  getStockMergers: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/stock-mergers`),
+  saveStockMerger: (portfolioId: string, body: unknown) => fetchAPI(`/portfolios/${portfolioId}/stock-mergers`, { method: "POST", body: JSON.stringify(body) }),
+  undoStockMerger: (portfolioId: string, eventId: string) => fetchAPI(`/portfolios/${portfolioId}/stock-mergers/${eventId}`, { method: "DELETE" }),
   updateTradeTransaction: (id: string, body: {
     action?: TradeTransactionAction;
     name?: string;

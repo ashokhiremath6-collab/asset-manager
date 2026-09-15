@@ -231,9 +231,11 @@ export function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
   rows: LedgerTrade[];
 } {
   const activeTransactions = selectCurrentLedgerVersions(opts.transactions);
+  // Merger legs are non-cash security transfers. Do not fall back to treating
+  // the received shares' carried cost as a new dated purchase.
   const candidates = activeTransactions
     .filter((trade) => [
-      "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE", "SPLIT",
+      "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE", "SPLIT", "MERGER_IN", "MERGER_OUT", "MERGER_CASH",
     ].includes(trade.action || ""))
     .filter((trade) => matchesHolding(trade, opts.holding, opts.portfolioId, opts.allowIdentityMatch))
     .sort((a, b) => {
@@ -371,6 +373,7 @@ export function projectHoldingLedger(
     return null;
   };
   for (const row of rows) {
+    if (row.action?.startsWith("MERGER_")) return fail("merger_predecessor_history_required", row);
     const quantity = Number(row.quantity);
     if (!validIsoDate(row.tradeDate)) return fail("invalid_trade_date", row);
     const tradeDate = new Date(`${row.tradeDate}T00:00:00.000Z`);
