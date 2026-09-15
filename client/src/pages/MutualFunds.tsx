@@ -57,7 +57,9 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
   const chosenPublicCandidate = [selectedPublicCandidate, recommended].find(candidate =>
     candidate?.isin === sourceIsin.trim().toUpperCase()) || null;
   const requiredInputs: string[] = candidateData?.requiredInputs || [];
-  const needsConfirmation = !!publicLookup?.requiresConfirmation || !!candidateData && (
+  const hasSavedConfirmation = identityConfirmed
+    && String(candidateData?.confirmedIdentity?.isin || "").trim().toUpperCase() === sourceIsin.trim().toUpperCase();
+  const needsConfirmation = (!!publicLookup?.requiresConfirmation && !hasSavedConfirmation) || !!candidateData && (
     shortTermRegister !== (candidateData.confirmedIdentity?.register === "STF")
     ||
     sourceIsin.trim().toUpperCase() !== String(candidateData.item?.sourceIsin || "").trim().toUpperCase()
@@ -84,6 +86,9 @@ export function ReconciliationWorkspace({ data, entities, loading, pending, reso
         queryClient.invalidateQueries({ queryKey: ["mf-reconciliations"] }),
         queryClient.invalidateQueries({ queryKey: ["mf-reconciliation-candidates", reviewItem?.runId, reviewItem?.id] }),
       ]);
+      // An unchanged response is structurally shared by React Query, so the
+      // candidate-data effect may not run after reconfirming the same identity.
+      setIdentityConfirmed(true);
       toast({ title: "Identification confirmed", description: "The AMFI identity is now available for the next reconciliation action." });
     },
     onError: (err: any) => toast({ title: "Could not confirm identification", description: err.message, variant: "destructive" }),

@@ -110,3 +110,9 @@ Debt classification and destination register are separate decisions: retain both
 **Why:** The user requested Short Term Funds as an additional destination, not a renamed Debt Funds option. AMFI classifies both as debt, but they are separate registers.
 
 **How to apply:** Bind confirmation to the selected register as well as the public identity; keep duplicate-identity checks shared across both registers and mutual funds.
+
+AMFI's destination-review flag remains advisory after a saved, identity-bound confirmation; it is not a perpetual apply blocker.
+
+**Why:** Hybrid schemes can retain `requiresConfirmation` even after the user confirms their destination. Also, reconfirming unchanged details can return structurally shared query data without triggering an effect.
+
+**How to apply:** Honor saved confirmation only for the current ISIN and unchanged source/destination/register, retain server prerequisite and run-tally gates, and explicitly restore confirmation state after a successful confirmation refresh.

@@ -114,6 +114,47 @@ function reconciliationPayload(blockerResolved: boolean) {
   };
 }
 
+test("confirmed hybrid identity unlocks a matching folio despite AMFI still requiring destination review", async ({ page }) => {
+  const item = reconciliationPayload(true).openExceptions[0];
+  let confirmed: any = null;
+  const patches: any[] = [];
+  await page.route("**/api/mf-reconciliations", route => route.fulfill(json(reconciliationPayload(true))));
+  await page.route("**/api/mf-reconciliations/latest/items/hsbc/candidates", route => {
+    const lookup = publicLookup(item.sourceIsin);
+    lookup.requiresConfirmation = true;
+    lookup.recommended.destination = "REVIEW";
+    lookup.candidates.forEach(candidate => candidate.destination = "REVIEW");
+    return route.fulfill(json({
+      item, publicLookup: lookup, confirmedIdentity: confirmed,
+      requiredInputs: confirmed ? [] : ["destination"],
+      candidates: [{ targetKind: "MF_HOLDING", targetId: "hybrid", name: "Hybrid fund",
+        ISIN: item.sourceIsin, folio: item.sourceFolio, matchReasons: ["exact_isin", "exact_folio"] }],
+    }));
+  });
+  await page.route("**/api/mf-reconciliations/latest/items/hsbc", async route => {
+    const body = route.request().postDataJSON();
+    patches.push(body);
+    if (body.action === "CONFIRM_SOURCE") confirmed = { ...body, isin: body.sourceIsin };
+    await route.fulfill(json({ ok: true }));
+  });
+  await page.goto("/mf-reconciliation-test.html");
+  await page.getByTestId("button-review-exception-hsbc").click();
+  const link = page.getByTestId("button-link-candidate-hybrid");
+  await expect(link).toBeDisabled();
+  await page.getByTestId("select-mf-destination").click();
+  await page.getByRole("option", { name: "Equity Mutual Funds", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm identification", exact: true }).click();
+  await expect(link).toBeEnabled();
+  await page.getByLabel("Source folio").fill("changed-folio");
+  await expect(link).toBeDisabled();
+  await page.getByLabel("Source folio").fill(item.sourceFolio!);
+  await page.getByRole("button", { name: "Confirm identification", exact: true }).click();
+  await expect(link).toBeEnabled();
+  await link.click();
+  await expect.poll(() => patches.some(p => p.action === "LINK_EXISTING")).toBe(true);
+  expect(patches.find(p => p.action === "LINK_EXISTING")).toMatchObject({ targetKind: "MF_HOLDING", targetId: "hybrid" });
+});
+
 test("completes the other matched row before enabling HSBC link", async ({ page }) => {
   let blockerResolved = false;
   let hsbcIsin = "INF000A01001";
