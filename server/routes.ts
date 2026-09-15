@@ -5634,7 +5634,7 @@ export async function registerRoutes(
                 ? "manual"
                 : "statement"
             ),
-            expectedDate: expectedNavDate,
+            expectedDate: liveNav ? amfiDateToIso(liveNav.date) || expectedNavDate : expectedNavDate,
             reason: liveNav ? null : "No matching dated AMFI NAV available",
           });
           valuationMarks.push(valuation);
@@ -25885,9 +25885,9 @@ Respond with ONLY valid JSON:
         const navWork = lockedNavRefreshDue
           ? withRefreshBudget(
             fetchAmfiCurrentNavs({
-              forceRefresh: true,
-              assertCurrent: () => assertRefreshOwner(refreshContext),
-              persist: (data) => persistRefreshNavs(data, refreshContext),
+              // NAV provider/persistence is owned by the independent worker.
+              // This stock worker reads its result; it can never overwrite it.
+              forceRefresh: false,
             }),
             "AMFI NAV refresh",
             60_000,

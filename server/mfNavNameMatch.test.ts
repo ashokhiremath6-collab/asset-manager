@@ -71,6 +71,12 @@ test("AMFI freshness allows a weekend-sized delay but flags an old or invalid NA
   assert.equal(isAmfiNavDateStale("not a date", monday), true);
   assert.equal(isAmfiNavDateStale("32-Aug-2026", monday), true);
   assert.equal(isAmfiNavDateStale("18-Aug-2026", monday), true);
+  const afterHoliday = new Date("2026-09-15T18:15:00Z");
+  assert.equal(isAmfiNavDateStale("11-Sep-2026", afterHoliday), false,
+    "The same Friday NAV accepted by XIRR must remain eligible for the overlay after Monday's holiday");
+  assert.equal(isAmfiNavDateStale("10-Sep-2026", afterHoliday), true);
+  assert.equal(isAmfiNavDateStale("11-Sep-2026", new Date("2026-09-15T18:30:00Z")), true,
+    "The limit advances at midnight in India");
 });
 
 test("AMFI INR NAVs never reprice a foreign-currency portfolio", () => {

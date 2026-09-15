@@ -223,10 +223,13 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
     // refresh updates it once after market close; page loads never call AMFI.
     {
       const { setAmfiNavPersistence } = await import("./mf-data");
+      const { loadAmfiNavSnapshot, requestAmfiNavRefresh, startAmfiNavRefresh } = await import("./amfi-nav-refresh");
       setAmfiNavPersistence({
-        load: () => storage.getAppSetting<Record<string, any>>("amfi_nav_all_cache"),
+        load: loadAmfiNavSnapshot,
         save: (data) => storage.setAppSetting("amfi_nav_all_cache", data),
+        requestRefresh: () => { setImmediate(() => void requestAmfiNavRefresh()); },
       });
+      startAmfiNavRefresh();
     }
     const loadPersistedAmfiNavs = async (): Promise<void> => {
       const { fetchAmfiCurrentNavs } = await import("./mf-data");

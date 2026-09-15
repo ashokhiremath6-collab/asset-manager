@@ -317,7 +317,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
     queryKey: ["mf-consolidated"],
     queryFn: () => api.getMfConsolidated(),
     staleTime: 60_000,
-    refetchInterval: (query) => query.state.data?.navFreshness?.refreshPending ? 3000 : false,
+    refetchInterval: (query) => query.state.data?.navFreshness?.refreshPending ? 3000 : 30_000,
   });
   const { data: reconciliationData, isLoading: reconciliationLoading } = useQuery<any>({
     queryKey: ["mf-reconciliations"],

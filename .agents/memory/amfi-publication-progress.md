@@ -13,3 +13,11 @@ For the current mutual-fund portfolio and owner XIRRs, accept NAVs at most one I
 **Why:** The user explicitly approved a one-working-day NAV tolerance for portfolio XIRR instead of identical closing dates, and clarified that weekends and holidays must be excluded.
 
 **How to apply:** Label mixed-date results as estimates and retain actual terminal-flow dates. Exclude weekends and published Indian market holidays when counting age. Reject older, future or missing dates; do not waive cash-flow, identity or currency checks.
+
+Apply that working-day rule to NAV eligibility and valuation labels too, not just the final XIRR calculator.
+
+**Why:** The old three-calendar-day overlay rejected Friday NAVs after a Monday holiday, replacing them with old statement valuations and blocking XIRR despite its correct working-day check.
+
+NAV refresh must remain independent of the stock worker, its lease/budgets, and tenant-query pool. Wake the bounded worker on cache reads as well as timer ticks, without making page requests await the provider.
+
+**Why:** Live stock-cache timeouts prevented AMFI refresh from starting; autoscale wake-ups and portfolio-query contention made development-only timer verification insufficient.

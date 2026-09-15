@@ -21,3 +21,14 @@ pool.on("error", (err) => {
 });
 
 export const db = drizzle(pool, { schema });
+
+// Reserve a small pool for public NAV cache reads/refreshes. Tenant imports and
+// portfolio queries must not exhaust every connection available to NAV updates.
+export const navCachePool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 2,
+  connectionTimeoutMillis: 10_000,
+  idleTimeoutMillis: 10_000,
+  query_timeout: 15_000,
+});
+navCachePool.on("error", () => console.warn("[amfi] NAV cache connection recycled"));

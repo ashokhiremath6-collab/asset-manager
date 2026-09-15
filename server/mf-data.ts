@@ -1914,6 +1914,7 @@ export async function resolveAmfiReconciliationScheme(input: {
 type AmfiNavPersistence = {
   load: () => Promise<Record<string, AmfiNavEntry> | null | undefined>;
   save: (data: Record<string, AmfiNavEntry>) => Promise<void>;
+  requestRefresh?: () => void;
 };
 let amfiNavPersistence: AmfiNavPersistence | null = null;
 export function setAmfiNavPersistence(p: AmfiNavPersistence): void {
@@ -2000,6 +2001,9 @@ export async function fetchAmfiCurrentNavs(
   } = {},
 ): Promise<Map<string, AmfiNavEntry>> {
   if (!options.forceRefresh) {
+    // Wake a bounded background worker after autoscale resumes. Never wait for
+    // external providers on the page's persisted-cache read path.
+    amfiNavPersistence?.requestRefresh?.();
     if (amfiNavReadPromise) return amfiNavReadPromise;
     if (!amfiNavPersistence || Date.now() - amfiNavLastReadAt < AMFI_PERSISTED_RECHECK_MS) {
       return amfiNavCache?.data || new Map();

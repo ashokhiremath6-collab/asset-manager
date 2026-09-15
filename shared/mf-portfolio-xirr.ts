@@ -34,7 +34,7 @@ export function calculateMfPortfolioXirr(positions: MfPortfolioPosition[], now =
     const ageDays = navWorkingDayAge(date, today);
     if (ageDays == null) return unavailable("The Indian holiday calendar needs updating before NAV working-day freshness can be verified.");
     if (ageDays > 1)
-      return unavailable("Portfolio XIRR requires NAVs no more than one working day old, excluding weekends and Indian market holidays. At least one holding is outside this limit.");
+      return unavailable(`Portfolio XIRR requires NAVs no more than one working day old, excluding weekends and Indian market holidays. At least one holding is outside this limit. ${positions.filter(p => !p.closed && p.valuationDate === date).map(p => p.companyName).join(", ")}: valuation dated ${date}.`);
   }
   const estimated = openDates.size > 1;
   const dates = new Map<string, number>();

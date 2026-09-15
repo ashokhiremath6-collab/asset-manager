@@ -10,6 +10,7 @@
 import { fetchAmfiCurrentNavs } from "./mf-data";
 import { storage } from "./storage";
 import { assetDateToIso } from "@shared/asset-date";
+import { navWorkingDayAge } from "@shared/india-nav-working-days";
 import { buildValuationMark, type ValuationMark } from "@shared/valuation-mark";
 
 export interface LiveNavHit {
@@ -50,17 +51,17 @@ export function parseAmfiDate(s: string): number {
 }
 
 /**
- * AMFI normally publishes every business day.  Allow a three-calendar-day
- * window for weekends/holidays, then make the date visible as stale instead of
- * presenting an old feed as a current price.
+ * Use the same one-working-day tolerance as portfolio XIRR, in India time.
  */
 export function isAmfiNavDateStale(date: string | null, now = new Date()): boolean {
   if (!date) return true;
   const dateMs = parseAmfiDate(date);
   if (!dateMs) return true;
-  const todayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  if (dateMs > todayMs) return true;
-  return todayMs - dateMs > 3 * 24 * 60 * 60 * 1000;
+  const today = new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+  const iso = new Date(dateMs).toISOString().slice(0, 10);
+  if (iso > today) return true;
+  const age = navWorkingDayAge(iso, today);
+  return age == null || age > 1;
 }
 
 function amfiDateToIso(date: string | null | undefined): string | null {
@@ -450,7 +451,7 @@ export function computeMfLiveDelta(
       currency: "INR",
       asOfDate: navDate,
       source: "nav",
-      expectedDate,
+      expectedDate: !isAmfiNavDateStale(hit.date, now) ? navDate : expectedDate,
       reason: null,
     }, now);
     if (opts.mutateHoldings) {
