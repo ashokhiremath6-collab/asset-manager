@@ -81,6 +81,12 @@ When a broker PDF exposes deterministic physical fill rows with stable order/tra
 
 **How to apply:** Parse and deduplicate the physical rows by broker IDs, preserve one ledger row per fill, and use printed broker summary rows (not duplicate model variants) to reconcile quantities and enrich identity. Never split or invent fills from a summary total.
 
+Do not impose a minimum digit count on Kotak trade IDs; its text layer can join a time directly to either short or long IDs. Verified parsing must cover every physical fill and reconcile both quantities and net monetary totals before bypassing AI.
+
+**Why:** Seven-digit IDs were silently missed by an eight-digit minimum, while a partial model extraction masked the missing rows. Legal sections also depressed document-wide model confidence despite a fully readable contract note.
+
+**How to apply:** Separate the fixed-width time from the remaining numeric ID, test short and separated IDs, and reserve verified status for source-complete, financially reconciled extraction.
+
 A mirrored BUY/SELL summary total may be corrected to a one-sided note only when multiple distinct verbatim rows each contain their own unique broker trade ID and explicitly prove the same side and quantity.
 
 **Why:** Some broker summary tables repeat one total into both extracted columns, but equal BUY/SELL totals can also represent a genuine same-day round trip. Detailed source rows must independently disambiguate the two cases.

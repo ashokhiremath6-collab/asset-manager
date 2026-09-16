@@ -75,7 +75,7 @@ export interface ContractNoteParseResult {
 // ---------------------------------------------------------------------------
 // Parser version — bump when logic changes materially
 // ---------------------------------------------------------------------------
-const PARSER_VERSION = "3.3.2";
+const PARSER_VERSION = "3.3.3";
 
 // ---------------------------------------------------------------------------
 // LLM prompt — handles arbitrary broker layouts, preserves verbatim originals
@@ -1332,7 +1332,7 @@ export function extractKotakDetailedTrades(
 ): Record<string, unknown>[] {
   if (!/KOTAK SECURITIES LTD/i.test(text)) return [];
   const rowPattern =
-    /^(NSE|BSE)\s+(\d+)\s+(\d{2}:\d{2}:\d{2})(\d{8,})\s+(\d{2}:\d{2}:\d{2})\s+(.+?)\s+([BS])\s+([\d,]+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+(-?[\d,]+\.\d+)$/gm;
+    /^(NSE|BSE)\s+(\d+)\s+(\d{2}:\d{2}:\d{2})\s*(\d+)\s+(\d{2}:\d{2}:\d{2})\s+(.+?)\s+([BS])\s+([\d,]+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+(-?[\d,]+\.\d+)$/gm;
   const identityRows = [
     ...(Array.isArray(parsed.equitySummary) ? parsed.equitySummary : []),
     ...(Array.isArray(parsed.equitySegmentSummary) ? parsed.equitySegmentSummary : []),
@@ -1342,13 +1342,14 @@ export function extractKotakDetailedTrades(
   const identityFor = (name: string) => {
     const key = contractSecurityKey(name);
     const firstToken = key.split(" ")[0];
-    return identityRows.find((row) => {
+    const matches = identityRows.filter((row) => {
       const candidate = contractSecurityKey(row.name || row.originalName || row.symbol);
       const candidateFirst = candidate.split(" ")[0];
       return candidate === key ||
         (firstToken.length >= 5 && candidateFirst === firstToken) ||
         (candidate.length >= 8 && (candidate.startsWith(key) || key.startsWith(candidate)));
     });
+    return matches.length === 1 ? matches[0] : undefined;
   };
 
   const rows: Record<string, unknown>[] = [];
@@ -1399,6 +1400,40 @@ export function extractKotakDetailedTrades(
     });
   }
   return rows;
+}
+
+/** Accept a text-layout note without AI only when every physical fill and
+ * printed security total agrees. Confidence here is validation, not a guess. */
+export function parseVerifiedKotakText(text: string): Record<string, unknown> | null {
+  const summary = extractKotakEquitySummary(text);
+  const header = text.match(/Contract Note No\.\s*:\s*(\d+)\s+Trade Date\s+(\d{2})\/(\d{2})\/(\d{4})/);
+  if (!summary.length || !header || !summary.every(row => isValidIsin(String(row.isin || "")))) return null;
+  const trades = extractKotakDetailedTrades(text, { equitySummary: summary });
+  const physicalRows = text.match(/^(?:NSE|BSE)\s+\d+\s+\d{2}:\d{2}:\d{2}/gm) || [];
+  if (!trades.length || trades.length !== physicalRows.length) return null;
+  if (trades.some(row => {
+    const quantity = Number(row.quantity);
+    const netRate = Number((row.rawIdentifiers as any)?.netRate);
+    return !Number.isFinite(netRate) ||
+      Math.abs(quantity * netRate - Number(row.netAmount)) > quantity * 0.00005 + 0.011;
+  })) return null;
+  const normalized = normalizeParsedTrades(trades);
+  const reconciled = reconcileTradesWithEquitySummary(normalized.trades, summary);
+  if (normalized.trades.length !== trades.length || !reconciled.reconciliationComplete ||
+      reconciled.trades.some(row => row.needsReview)) return null;
+  for (const security of summary) {
+    const fills = trades.filter(row => row.isin === security.isin);
+    const net = fills.reduce((sum, row) => sum + (row.action === "BUY" ? 1 : -1) * Number(row.netAmount), 0);
+    const expected = Number((security.rawIdentifiers as any)?.netObligation);
+    if (!Number.isFinite(expected) || Math.abs(net - expected) > 0.02) return null;
+  }
+  const clientName = text.match(/UCC Code[^\n]*\n([^\n]+)/)?.[1]?.trim() || null;
+  return {
+    documentType: "CONTRACT_NOTE", documentConfidence: 1,
+    broker: "Kotak Securities Ltd.", noteNumber: header[1],
+    tradeDate: `${header[4]}-${header[3]}-${header[2]}`,
+    clientName, equitySummary: summary, trades,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1531,7 +1566,12 @@ export async function parseContractNoteFile(
       .filter((page) => page.text.trim().length === 0)
       .map((page) => page.page);
 
-    const textChunks = chunkPdfPages(textPages.map((page) => page.text));
+    const verifiedKotak = imagePages.length === 0 ? parseVerifiedKotakText(pdf.text) : null;
+    if (verifiedKotak) {
+      parsedChunks.push(verifiedKotak);
+      sourceMetadata.verificationMethod = "KOTAK_PHYSICAL_FILLS_AND_SUMMARY";
+    }
+    const textChunks = verifiedKotak ? [] : chunkPdfPages(textPages.map((page) => page.text));
     for (const chunk of textChunks) {
       parsedChunks.push(...await parseTextChunkWithRetry(chunk));
     }
