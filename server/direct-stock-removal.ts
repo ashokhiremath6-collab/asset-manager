@@ -45,7 +45,7 @@ export async function removeDirectStockHolding(
   };
   const initial = await read();
   if (!initial) throw new StockRemovalError(404, "Holding not found");
-  if (initial.portfolio.type !== "DIRECT_EQUITY") throw new StockRemovalError(409, "This removal action is for Direct Stocks only");
+  if (!["DIRECT_EQUITY", "MUTUAL_FUND"].includes(initial.portfolio.type)) throw new StockRemovalError(409, "This removal action is for Direct Stocks and Mutual Funds only");
   await acquirePortfolioWriteLock(tx, tenantId, initial.portfolio.id);
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"holding-correction:" + tenantId + ":equity_holding:" + id}))`);
   const row = await read();
@@ -101,7 +101,7 @@ export async function removeDirectStockHolding(
     version: version + 1, actorUserId,
     beforeValues: { sourceHolding: row.holding, sourceSnapshot: row.snapshot, effectiveHolding: effective, transactions: archived, categoryAssignments: categoryRows },
     afterValues: { ...cleared, archivedTransactionIds: ids, retainedRetiredTransactionIds: retainedRetiredIds },
-    reason: "User removed this stock entry and its working transaction history to allow fresh entry. Original evidence retained.",
+    reason: "User removed this holding entry and its working transaction history. Original evidence retained. No sale or proceeds recorded.",
   });
   if (categoryRows.length) await tx.delete(stockCategoryAssignments).where(and(
     eq(stockCategoryAssignments.tenantId, tenantId), inArray(stockCategoryAssignments.id, categoryRows.map(category => category.id)),

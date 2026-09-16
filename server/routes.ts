@@ -262,6 +262,7 @@ import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
 import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
 import { stfTradeIdentityLockKey } from "./stf-trade";
+import { removeShortTermFund } from "./short-term-fund-removal";
 import {
   CAS_STATEMENT_MAX_BYTES,
   casStatementDateToIso,
@@ -2256,6 +2257,19 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     const existing = await storage.getEquityLineHolding(id);
     if (!existing || existing.bucket !== bucket) return res.status(404).json({ message: "Not found" });
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    if (bucket === "STF") {
+      try {
+        const actor = (req.user as any).id;
+        await withTenantDbContext(actor, tenantId, tx => removeShortTermFund(tx, tenantId, actor, id));
+        dashboardResponseCache.invalidateTenant(tenantId);
+        classificationCacheByTenant.delete(tenantId);
+        return res.json({ success: true });
+      } catch (error) {
+        return res.status(error instanceof StockRemovalError ? error.status : 500).json({
+          message: error instanceof StockRemovalError ? error.message : "Could not remove the entry. No partial removal was saved.",
+        });
+      }
+    }
     if (bucket === "IIFL") {
       const deleted = await deleteIiflWithoutManualHistory(req, tenantId, id);
       if (deleted == null) return res.status(409).json({ message: "This holding has cash-flow history. Keep it to preserve the audit trail; correct or reverse ledger entries instead." });

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
 import { storage } from "./storage";
-import { users, tenants, entities, portfolios, snapshots, equityHoldings, tradeTransactions, holdingCorrections } from "@shared/schema";
+import { users, tenants, entities, portfolios, snapshots, equityHoldings, equityLineHoldings, tradeTransactions, holdingCorrections } from "@shared/schema";
+import { removeShortTermFund } from "./short-term-fund-removal";
 import { removeDirectStockHolding } from "./direct-stock-removal";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
@@ -11,6 +12,47 @@ import { selectNewestDirectEquityHoldings } from "../client/src/lib/direct-equit
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 
 after(() => pool.end());
+
+test("MF and Short Term Fund entries can both be removed without deleting the STF ledger or another owner", async () => {
+  const rollback = new Error("rollback fund-removal fixture");
+  await assert.rejects(db.transaction(async tx => {
+    const tag = `fund-removal-${crypto.randomUUID()}`;
+    const [user] = await tx.insert(users).values({ username: tag, password: "fixture-only" }).returning();
+    const [tenant] = await tx.insert(tenants).values({ name: tag, slug: tag }).returning();
+    await tx.execute(sql`SELECT set_config('app.active_tenant_id', ${tenant.id}, true), set_config('app.current_user_id', ${user.id}, true)`);
+    const [owner] = await tx.insert(entities).values({ tenantId: tenant.id, userId: user.id, name: "Test owner" }).returning();
+    const [portfolio] = await tx.insert(portfolios).values({ tenantId: tenant.id, userId: user.id, name: tag, type: "MUTUAL_FUND", entityId: owner.id }).returning();
+    const [snapshot] = await tx.insert(snapshots).values({ portfolioId: portfolio.id, asOfDate: "2026-09-05", totalValue: 156882 }).returning();
+    const [mf] = await tx.insert(equityHoldings).values({ snapshotId: snapshot.id, companyName: "Test Overnight Fund", quantity: 38.759, currentValue: 156882 }).returning();
+    const [stf, other] = await tx.insert(equityLineHoldings).values([
+      { tenantId: tenant.id, userId: user.id, bucket: "STF", name: mf.companyName, entityName: owner.name, quantity: 9035.45, currentValue: 36200000 },
+      { tenantId: tenant.id, userId: user.id, bucket: "STF", name: mf.companyName, entityName: "Other owner", quantity: 100, currentValue: 400000 },
+    ]).returning();
+    const [trade] = await tx.insert(tradeTransactions).values({ tenantId: tenant.id, entityId: owner.id,
+      portfolioType: "SHORT_TERM_FUNDS", appliedHoldingId: stf.id, action: "BUY", name: stf.name,
+      quantity: 8996.7, tradeDate: "2026-04-15" }).returning();
+    await removeDirectStockHolding(tx, tenant.id, user.id, mf.id, {
+      expectedVersion: 0, expectedQuantity: 38.759, expectedEntityId: owner.id, expectedName: mf.companyName,
+    });
+    const rows = await storage.getHoldingsBySnapshot(snapshot.id, tx);
+    const selected = selectDashboardSnapshotForScope(portfolio, [
+      { latest: snapshot, holdings: rows },
+      { latest: { ...snapshot, id: "old", asOfDate: "2026-08-01" }, holdings: [mf] },
+    ], null, false);
+    assert.equal(selected?.holdings.length, 0, "old MF snapshot must not reappear");
+    assert.deepEqual((await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, stf.id)))[0], stf);
+    await assert.rejects(removeShortTermFund(tx, crypto.randomUUID(), user.id, stf.id), /not found/);
+    await removeShortTermFund(tx, tenant.id, user.id, stf.id);
+    assert.equal((await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, stf.id))).length, 0);
+    assert.deepEqual((await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, other.id)))[0], other);
+    assert.deepEqual(await storage.getTradeTransaction(trade.id, tx), trade);
+    const audits = await tx.select().from(holdingCorrections);
+    assert.equal(audits.filter(row => row.correctionMode === "REMOVAL").length, 2);
+    assert.equal((audits.find(row => row.holdingId === stf.id)!.beforeValues.sourceHolding as any).quantity, stf.quantity);
+    await assert.rejects(removeShortTermFund(tx, tenant.id, user.id, stf.id), /not found/);
+    throw rollback;
+  }), error => error === rollback);
+});
 
 test("stock removal is owner-scoped, archives exact evidence, excludes old flows, preserves owner tombstones and permits a fresh position", async () => {
   const rollback = new Error("rollback fixture");

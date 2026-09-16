@@ -626,9 +626,10 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
       await apiRequest("DELETE", deleteEndpoint!(row.id), row.deleteRequestBody);
       return row.id;
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       setDeleteRow(null);
-      queryClient.invalidateQueries();
+      await queryClient.invalidateQueries({ predicate: query => String(query.queryKey[0]).includes("/holdings") || String(query.queryKey[0]).includes("/short-term-funds") });
+      await queryClient.invalidateQueries();
       toast({ title: "Entry deleted" });
     },
     onError: (err: any) => {

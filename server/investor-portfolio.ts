@@ -2,6 +2,7 @@ import { and, eq, inArray, desc } from "drizzle-orm";
 import * as schema from "@shared/schema";
 import { INVESTOR_CATEGORIES, type InvestorPosition, type InvestorCategory } from "@shared/investor-view";
 import { isEquityEtfHolding } from "@shared/equity-etf";
+import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
 import { overlayHoldingRows, type HoldingFamily } from "./holding-corrections";
 import { isCanonicalPortfolio, projectCanonicalPortfolios, selectCanonicalSnapshot } from "./current-value-aggregation";
@@ -124,7 +125,7 @@ export async function readInvestorPortfolio(tx: TenantDbTx, tenantId: string, en
     const navs = await buildMfLiveNavOverlay();
     for (const entry of projectCanonicalPortfolios(selected)) {
       const p = entry.portfolio;
-      const owned = entry.holdings.filter((h: any) => investorOwnsRow(h, entityId, p.entityId));
+      const owned = entry.holdings.filter((h: any) => !isRemovedStockHolding(h) && investorOwnsRow(h, entityId, p.entityId));
       const category: InvestorCategory = ({
         DIRECT_EQUITY: "Direct Stocks", MUTUAL_FUND: "Equity Mutual Funds",
         PMS: "PMS", ALTERNATIVES: "Alternatives", FOREIGN_STOCKS: "LRS",

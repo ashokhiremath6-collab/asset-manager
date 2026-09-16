@@ -19,6 +19,7 @@
  */
 
 import type { Express, NextFunction, Request, Response } from "express";
+import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import crypto from "crypto";
 import { desc, eq, and, inArray, or, sql } from "drizzle-orm";
 import {
@@ -223,6 +224,7 @@ export async function loadCurrentMfHoldings(
     const holdings = await overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings);
 
     for (const h of holdings) {
+      if (isRemovedStockHolding(h)) continue;
       const isin = extractHoldingIsin(
         h.isin,
         h.rawRowJson as Record<string, any> | null | undefined,

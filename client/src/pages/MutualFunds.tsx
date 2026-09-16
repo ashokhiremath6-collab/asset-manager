@@ -411,6 +411,15 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
   const chevronRows = useMemo<ChevronRow[]>(() => {
     return (filteredHoldings || []).map((h: any) => ({
       id: h.id,
+      deleteRequestBody: {
+        expectedVersion: h.correction?.version || 0,
+        expectedQuantity: Number(h.quantity || 0),
+        expectedEntityId: h.entityId || allPortfolios?.find((p: any) => p.id === h.portfolioId)?.entityId || null,
+        expectedName: h.companyName,
+      },
+      deleteDisabledReason: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1
+        ? "Open an individual holding to remove its entry." : null,
+      deleteConfirmText: `Remove ${h.companyName} (${h.entityName || "Unassigned"}) from this mutual fund snapshot and current totals? Source evidence and linked transaction records are retained for audit; linked transactions are excluded from the working ledger. Other asset categories are not removed. This is not a sale and creates no proceeds.`,
       name: h.companyName,
       nameCaption: h.isin ? `ISIN: ${h.isin}` : null,
       subLabel: h.portfolioName || null,
@@ -443,7 +452,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       historyTools: h.portfolioId ? <ManualTradeDialog portfolios={[{ id: h.portfolioId, name: h.portfolioName || h.companyName, type: "MUTUAL_FUND" }]} unitLabel="Units" priceLabel="NAV" nameLabel="Fund" /> : undefined,
       detailActions: h.portfolioId ? [{ label: "Open portfolio", onClick: () => { window.location.href = `/mutual-funds/${h.portfolioId}`; } }] : undefined,
     }));
-  }, [filteredHoldings]);
+  }, [filteredHoldings, allPortfolios]);
 
   const createMutation = useMutation({
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "MUTUAL_FUND" }),
@@ -981,7 +990,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                 <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
               ) : (
                 chevronRows.length === 0 ? <div className="px-4 py-12 text-center text-sm text-muted-foreground" data-testid="fund-section-empty">No {sectionTitle.toLowerCase()} match this filter.{equityEtfs && " Nifty BeES and other recognized equity ETFs appear here after import. Liquid, debt and commodity ETFs are excluded."}</div> :
-                <ChevronHoldingsTable rows={chevronRows} groupXirr={ownerXirr} testIdPrefix="mf" showBenchmark rowSort="name" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. Saving records an audited correction overlay." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "folio", apiKey: "accountId" }, { key: "isin", apiKey: "isin" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
+                <ChevronHoldingsTable rows={chevronRows} groupXirr={ownerXirr} testIdPrefix="mf" showBenchmark rowSort="name" deleteEndpoint={(id) => `/api/holdings/${id}`} editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. Saving records an audited correction overlay." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "folio", apiKey: "accountId" }, { key: "isin", apiKey: "isin" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
               )}
             </CardContent>
           </Card>

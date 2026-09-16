@@ -325,6 +325,8 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           <CardContent className="p-0">
             <ChevronHoldingsTable
               testIdPrefix="eh"
+              deleteEndpoint={config.bucket === "STF" ? id => `${config.apiBase}/${id}` : undefined}
+              deleteConfirmText="Remove this Short Term Funds holding from current holdings and totals? Its transaction records and an audit copy of the holding are retained. This is not a sale and creates no proceeds."
               editEndpoint={(id) => `${config.apiBase}/${id}`}
               editMethod="POST"
               correctionFamily="equity_line"
