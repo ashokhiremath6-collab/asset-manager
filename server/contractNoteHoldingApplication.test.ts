@@ -6,12 +6,12 @@ import { and, eq } from "drizzle-orm";
 import { db } from "./db";
 import { withTenantDbContext } from "./tenantContext";
 import {
-  applyContractNoteImport, applyReviewedContractNoteHoldingApplication,
+  applyContractNoteImport, applyContractNoteImportToPortfolio, applyReviewedContractNoteHoldingApplication,
   previewReviewedContractNoteHoldingApplication, undoContractNoteImport,
 } from "./contractNotes";
 import {
   contractNoteHoldingReviews, contractNoteImports, equityLineHoldings, entities,
-  tenantMembers, tenants, tradeTransactions, users,
+  tenantMembers, tenants, tradeTransactions, users, portfolios, snapshots, equityHoldings,
 } from "@shared/schema";
 
 const TAG = `cn-reviewed-apply-${Date.now()}`;
@@ -19,6 +19,7 @@ let userId = "", tenantId = "", entityId = "", otherTenantId = "";
 let seq = 0;
 const note = () => `${TAG}-${++seq}`;
 const trade = (action: "BUY" | "SELL", quantity: number, amount: number) => ({
+  rowId: `${TAG}-fill-${++seq}`,
   name: `${TAG} HCC Ltd`, isin: "INE075B01012", symbol: "HCC", exchange: "NSE", series: "EQ",
   action, quantity, price: amount / quantity, netAmount: amount,
 });
@@ -83,7 +84,7 @@ test("reviewed historical full exit deletes current bucket row but preserves sou
   });
   const imported = await historyOnly([trade("SELL", 100, 2400)]);
   const checked = await preview(imported.noteImportId);
-  assert.equal(checked.status, "ready");
+  assert.equal(checked.status, "ready", JSON.stringify(checked.issues));
   assert.equal(checked.changes[0].afterQuantity, 0);
   await apply(imported.noteImportId, checked.reviewToken!);
   assert.equal((await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId))).length, 0);
@@ -103,6 +104,7 @@ test("partial sell and buy use exact identity, proportional cost, and one durabl
   });
   const sold = await historyOnly([trade("SELL", 40, 500)]);
   const sellReview = await preview(sold.noteImportId);
+  assert.equal(sellReview.status, "ready", JSON.stringify(sellReview.issues));
   await apply(sold.noteImportId, sellReview.reviewToken!);
   let [holding] = await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId));
   assert.equal(holding.quantity, 60);
@@ -125,6 +127,7 @@ test("stale/concurrent/cross-tenant/reversed/oversell attempts fail closed witho
   });
   const imported = await historyOnly([trade("SELL", 10, 110)]);
   const stale = await preview(imported.noteImportId);
+  assert.equal(stale.status, "ready", JSON.stringify(stale.issues));
   await db.insert(equityLineHoldings).values({ tenantId, userId, bucket: "IIFL", name: `${TAG} Other`,
     entityName: `${TAG} Owner`, isin: "INE000A01010", quantity: 1, purchaseValue: 1 });
   await assert.rejects(() => apply(imported.noteImportId, stale.reviewToken!), /changed since review/i);
@@ -144,6 +147,40 @@ test("stale/concurrent/cross-tenant/reversed/oversell attempts fail closed witho
   const oversell = await historyOnly([trade("SELL", 1000, 10000)]);
   const blocked = await preview(oversell.noteImportId);
   assert.equal(blocked.status, "blocked");
-  const [current] = await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId));
+  const [current] = await db.select().from(equityLineHoldings).where(and(eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.isin, "INE075B01012")));
   assert.equal(current.quantity, 40, "failed plan must not write a partial sell");
+});
+
+test("existing portfolio note applies every sell fill, preserves snapshot and ledger, and buys a new position", async () => {
+  await wipe();
+  const [portfolio] = await db.insert(portfolios).values({ tenantId, userId, name: TAG, type: "DIRECT_EQUITY", currency: "INR" }).returning();
+  try {
+    const [baseline] = await db.insert(snapshots).values({ portfolioId: portfolio.id, asOfDate: "2026-09-01", totalValue: 1250 }).returning();
+    await db.insert(equityHoldings).values({ snapshotId: baseline.id, entityId, companyName: `${TAG} HCC Ltd`, isin: "INE075B01012", quantity: 100, purchaseValue: 1000, avgCost: 10, marketPrice: 12.5, currentValue: 1250 });
+    const imported = await withTenantDbContext(userId, tenantId, tx => applyContractNoteImportToPortfolio(tx as any, {
+      tenantId, userId, portfolio, noteNumber: note(), tradeDate: "2026-09-15",
+      entityName: `${TAG} Owner`, entryMode: "HISTORY_ONLY",
+      trades: [trade("SELL", 40, 480), trade("SELL", 60, 720), { ...trade("BUY", 20, 300), name: "New security", isin: "INE001A01036", symbol: "NEW" }],
+    }));
+    const checked = await preview(imported.noteImportId);
+    assert.equal(checked.status, "ready", JSON.stringify(checked.issues));
+    assert.equal(checked.changes.find(row => row.isin === "INE075B01012")?.afterQuantity, 0);
+    await apply(imported.noteImportId, checked.reviewToken!);
+    const allSnapshots = await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolio.id));
+    assert.equal(allSnapshots.length, 2);
+    const derived = allSnapshots.find(row => row.id !== baseline.id)!;
+    const current = await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, derived.id));
+    assert.equal(current.length, 1);
+    assert.equal(current[0].quantity, 20);
+    assert.equal(current[0].purchaseValue, 300);
+    assert.equal((await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, baseline.id)))[0].quantity, 100);
+    assert.equal((await db.select().from(tradeTransactions).where(eq(tradeTransactions.contractNoteImportId, imported.noteImportId))).length, 3);
+    await assert.rejects(() => withTenantDbContext(userId, tenantId, tx => undoContractNoteImport(tx as any, { tenantId, noteId: imported.noteImportId })), /already changed current holdings/i);
+  } finally {
+    await wipe();
+    const allSnapshots = await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolio.id));
+    for (const snapshot of allSnapshots) await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snapshot.id));
+    await db.delete(snapshots).where(eq(snapshots.portfolioId, portfolio.id));
+    await db.delete(portfolios).where(eq(portfolios.id, portfolio.id));
+  }
 });

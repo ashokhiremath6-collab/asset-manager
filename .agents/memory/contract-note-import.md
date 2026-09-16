@@ -15,11 +15,11 @@ A broker trade ID alone is not a proven unique fill identity in saved imports.
 
 **How to apply:** Check source/order identity and preserved fill evidence before declaring rows duplicates. Never collapse distinct orders merely because their parsed broker trade ID repeats.
 
-The import mode is also server-session authority. Direct-stock contract-note review accepts only `HISTORY_ONLY`; neither import nor reversal may write holdings or snapshots. Manual current holdings remain the sole authority for open quantity, cost, and terminal value.
+The import mode is server-session authority and starts as `HISTORY_ONLY`. A separate, explicitly confirmed holding review may apply actual BUY/SELL trades exactly once, including already-imported notes.
 
-**Why:** Applying any note after the manual current register is established can double-count positions or overwrite the user's authoritative present-day record; a browser-controlled mode could bypass the intended accounting treatment.
+**Why:** The user explicitly approved applying completed transactions to actual holdings, superseding the absolute history-only restriction. Automatic application would still risk double counting an already-updated register.
 
-**How to apply:** Bind `HISTORY_ONLY` at parse time, reject any other requested mode at parse and confirmation, persist it on the import and ledger rows, and allow only one append-only reversal chain per import.
+**How to apply:** Keep initial import balance-neutral. Review exact owner/book/security quantities and costs before applying. Bind the confirmation to user, tenant, note, ledger and effective holdings versions; preserve original ledger evidence without adding duplicate cash flows. Persist application audit and prevent replay. Block reversal of an applied note unless an audited holding inverse is implemented.
 
 Imported fills reconcile to manual history at confirmation within the exact entity, destination book, strong security identity, action, and date. Read-time projections must honor the persisted result; same-day manual and imported rows with a null legacy status are additive, not an inferred duplicate or conflict.
 

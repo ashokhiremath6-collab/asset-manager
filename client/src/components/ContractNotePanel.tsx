@@ -10,12 +10,13 @@ import { trackEvent } from "@/lib/analytics";
 import { AlertTriangle, Loader2, Upload } from "lucide-react";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { ContractNoteHoldingsReview } from "./ContractNoteHoldingsReview";
 
 /**
  * Shared contract-note import panel: upload a broker contract note,
  * review the extracted trades, and confirm — trades are added to the trade
- * history ledger without changing the manually maintained current holdings.
- * Includes recent imports with an auditable reversal.
+ * history ledger first, followed by a separate reviewed holding application.
+ * Includes recent imports and retained audit history.
  */
 
 function fmtINR(val: number | null | undefined) {
@@ -126,6 +127,7 @@ type RecentContractNote = {
   tradesCount: number;
   createdAt: string;
   reversed?: boolean;
+  holdingApplicationStatus?: string;
 };
 
 export type ContractNoteBucket = "PROMOTER" | "IIFL";
@@ -148,6 +150,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
     queryFn: () => fetch(recentKey, { credentials: "include" }).then((r) => r.json()),
   });
   const [undoingId, setUndoingId] = useState<string | null>(null);
+  const [reviewId, setReviewId] = useState<string | null>(null);
 
   const undoMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -194,15 +197,17 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
               <div className="text-muted-foreground">
                 {n.tradesCount} trade{n.tradesCount === 1 ? "" : "s"}
                 {n.entityName ? ` · ${n.entityName}` : ""}
-                {n.entryMode === "HISTORY_ONLY" ? " · Historical only" : " · Balance applied"}
+                {n.entryMode === "APPLIED" || n.holdingApplicationStatus === "APPLIED" ? " · Holdings applied" : " · Holdings not yet applied"}
                 {n.reversed ? " · Reversed" : ""}
               </div>
             </div>
+            <div className="flex flex-wrap gap-2">
+            {!n.reversed && n.entryMode === "HISTORY_ONLY" && <Button size="sm" variant="outline" onClick={() => setReviewId(n.id)}>{n.holdingApplicationStatus === "APPLIED" ? "View application" : "Review holding changes"}</Button>}
             <Button
               variant="outline"
               size="sm"
               className="shrink-0 h-7 text-xs"
-              disabled={undoMutation.isPending || n.reversed}
+              disabled={undoMutation.isPending || n.reversed || n.holdingApplicationStatus === "APPLIED"}
               onClick={() => {
                 if (confirm(`Reverse contract note ${n.noteNumber} (${formatAssetDate(n.tradeDate)})? This adds compensating entries and preserves the original ${n.tradesCount} ledger entr${n.tradesCount === 1 ? "y" : "ies"} for audit.`)) {
                   setUndoingId(n.id);
@@ -214,9 +219,11 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
               {undoMutation.isPending && undoingId === n.id ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
               {n.reversed ? "Reversed" : "Reverse"}
             </Button>
+            </div>
           </div>
         ))}
       </div>
+      {reviewId && <ContractNoteHoldingsReview noteId={reviewId} onClose={() => setReviewId(null)} />}
     </div>
   );
 }
@@ -234,6 +241,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   const entryMode = "HISTORY_ONLY" as const;
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [importedNoteId, setImportedNoteId] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ContractNoteParse | null>(null);
   const [selected, setSelected] = useState<boolean[]>([]);
   const [noteNumber, setNoteNumber] = useState("");
@@ -452,7 +460,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           "Current units, cost and valuation were not changed.",
         ].filter(Boolean).join(" "),
       });
-      onDone();
+      if (data.noteId) setImportedNoteId(data.noteId);
+      else onDone();
     } catch (err: any) {
       const timedOut = err?.name === "AbortError";
       toast({
@@ -468,6 +477,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     }
   };
 
+  if (importedNoteId) return <ContractNoteHoldingsReview noteId={importedNoteId} onClose={onDone} />;
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -486,12 +496,12 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
         <div className="space-y-1.5">
           <Label>Import protection</Label>
           <div className="flex h-10 items-center rounded-md border bg-muted/40 px-3 text-sm" data-testid="text-contract-note-history-only">
-            History and reconciliation only
+            Record history, then review holdings
           </div>
         </div>
       </div>
       <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        Contract notes add audited BUY/SELL evidence for reconciliation. They never change current units, cost, value or snapshots.
+        First record the audited BUY/SELL trades, then review and explicitly apply their changes to current holdings. Already imported a note? Use Review holding changes under Recent imports below.
       </div>
 
       {parsed && parsed.trades.length > 0 && (

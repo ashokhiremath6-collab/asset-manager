@@ -1440,6 +1440,9 @@ async function buildHoldingApplicationPlan(tx: any, args: {
       applicationIssue(`"${row.name}" belongs to a different destination book.`, issues);
     }
     if (!applicationSecurityKey(row)) applicationIssue(`"${row.name}" has no exact ISIN or exchange/symbol/series identity.`, issues);
+    if ((row.currency || "INR") !== (portfolio?.currency || "INR")) {
+      applicationIssue(`"${row.name}" has a different currency from the destination book.`, issues);
+    }
     if (!(Number(row.quantity) > 0) || !Number.isFinite(Number(row.amount))) {
       applicationIssue(`"${row.name}" has invalid quantity or native amount evidence.`, issues);
     }
@@ -1465,9 +1468,9 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     correctionVersions = effective.correctionVersions;
   }
 
-  const baselineSignature = sha256Hex(JSON.stringify(sourceRows
+  const baselineSignature = sha256Hex(JSON.stringify({ ledger, holdings: sourceRows
     .map((row) => ({ ...row, __correctionVersion: correctionVersions.get(row.id) || 0 }))
-    .sort((a, b) => String(a.id).localeCompare(String(b.id)))));
+    .sort((a, b) => String(a.id).localeCompare(String(b.id))) }));
   const stateById = new Map(sourceRows.map((row) => [row.id, { ...row }]));
   const grouped = new Map<string, any[]>();
   const currenciesBySecurity = new Map<string, Set<string>>();
@@ -1496,6 +1499,9 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     }) : [];
     if (candidates.length > 1) applicationIssue(`"${first.name}" matches multiple current holdings for the reviewed owner.`, issues);
     let state = candidates[0] ? { ...candidates[0] } : null;
+    if (state?.currency && state.currency !== (first.currency || portfolio?.currency || "INR")) {
+      applicationIssue(`"${first.name}" has a different currency from the current holding.`, issues);
+    }
     const sourceHoldingId = state?.id || null;
     const beforeQuantity = Number(state?.quantity || 0);
     const beforeCost = state ? numberOrNull(state.purchaseValue ?? (Number(state.avgCost || 0) * beforeQuantity)) : null;
@@ -1601,7 +1607,7 @@ export async function applyReviewedContractNoteHoldingApplication(tx: any, args:
     eq(contractNoteHoldingReviews.tenantId, args.tenantId),
     eq(contractNoteHoldingReviews.noteImportId, args.noteId),
   )).for("update");
-  if (!review || review.tokenHash !== sha256Hex(args.reviewToken) || review.usedAt ||
+  if (!review || review.createdBy !== args.userId || review.tokenHash !== sha256Hex(args.reviewToken) || review.usedAt ||
       review.expiresAt.getTime() <= Date.now()) {
     throw httpError("This holding review expired, was already used, or is not valid for this note. Preview the note again.", 409);
   }
