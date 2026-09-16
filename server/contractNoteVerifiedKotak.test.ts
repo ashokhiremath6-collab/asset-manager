@@ -24,6 +24,89 @@ test("verified Kotak path accepts short trade IDs, validates totals and parses h
   assert.equal((result.trades as any[])[0].isin, "INE149A01033");
 });
 
+function syntheticNote(options: { exchange?: string; id?: string; side?: string; count?: number } = {}) {
+  const { exchange = "NSE", id = "1234567", side = "S", count = 1 } = options;
+  const rate = side === "S" ? 99 : 101;
+  const sign = side === "S" ? -1 : 1;
+  return [
+    "KOTAK SECURITIES LTD.",
+    "Contract Note No. : 456 Trade Date 15/09/2026",
+    "Equity Segment Summary",
+    `INE149A01033 EXAMPLE STOCK ${count} 100.0000 1.0000 ${rate.toFixed(4)} ${(count * rate).toFixed(2)} ${sign * count} ${(sign * count * rate).toFixed(2)}`,
+    "Exch Order",
+    ...Array.from({ length: count }, (_, i) => [
+      ...(i && i % 25 === 0 ? ["-- Page break --", "\fExch Order"] : []),
+      `${exchange} 987654321 09:22:29${BigInt(id) + BigInt(i)} 10:36:51 EXAMPLE STOCK ${side} 1 100.0000 1.0000 ${rate.toFixed(4)} ${(sign * rate).toFixed(2)}`,
+    ]).flat(),
+  ].join("\n");
+}
+
+for (const exchange of ["NSE", "BSE"]) {
+  for (const side of ["B", "S"]) {
+    for (const id of ["7", "1234567", "12345678901234567890"]) {
+      test(`format matrix: ${exchange}, ${side}, ${id.length}-digit trade IDs`, () => {
+        const source = syntheticNote({ exchange, side, id });
+        for (const text of [
+          source,
+          source.replaceAll(" ", "\t"),
+          source.replaceAll(" ", "\u00a0").replaceAll("\n", "\r\n"),
+          source.split("\n").map(line => `   ${line}  `).join("\n"),
+          source.replaceAll("Exch Order", "Exch\nOrder"),
+        ]) {
+          const result = parseVerifiedKotakText(text)!;
+          assert.ok(result);
+          const row = (result.trades as any[])[0];
+          assert.equal(row.tradeId, id);
+          assert.equal(row.exchange, exchange);
+          assert.equal(row.action, side === "B" ? "BUY" : "SELL");
+        }
+      });
+    }
+  }
+}
+
+test("hundreds of fills across page boundaries retain every source fill", () => {
+  const result = parseVerifiedKotakText(syntheticNote({ count: 600 }))!;
+  assert.ok(result);
+  const rows = result.trades as any[];
+  assert.equal(rows.length, 600);
+  assert.equal(new Set(rows.map(row => row.tradeId)).size, 600);
+  assert.equal(rows.reduce((sum, row) => sum + row.quantity, 0), 600);
+});
+
+test("mixed buy and sell securities reconcile independently", () => {
+  const buy = syntheticNote({ side: "B" }).split("\n");
+  const sell = syntheticNote({ side: "S", id: "999" }).replaceAll("EXAMPLE STOCK", "SECOND STOCK").replace("INE149A01033", "INE549A01026").split("\n");
+  const text = [...buy.slice(0, 3), buy[3], sell[3], "Exch Order", buy[5], sell[5]].join("\n");
+  const result = parseVerifiedKotakText(text)!;
+  assert.ok(result);
+  assert.deepEqual((result.trades as any[]).map(row => [row.action, row.isin]), [
+    ["BUY", "INE149A01033"], ["SELL", "INE549A01026"],
+  ]);
+});
+
+test("invalid dates, times, cash signs and gross/net disagreement cannot verify", () => {
+  for (const [before, after] of [
+    ["15/09/2026", "31/02/2026"],
+    ["09:22:29", "29:22:29"],
+    ["10:36:51", "10:66:51"],
+    ["99.0000 -99.00", "99.0000 99.00"],
+    ["1 100.0000 1.0000", "1 200.0000 1.0000"],
+  ]) {
+    assert.equal(parseVerifiedKotakText(syntheticNote().replace(before, after)), null, `${before} -> ${after}`);
+  }
+});
+
+test("conflicting fills sharing IDs remain visible but cannot verify", () => {
+  const source = syntheticNote({ count: 2 }).replaceAll("1234568", "1234567").replace("10:36:51 EXAMPLE", "10:36:50 EXAMPLE");
+  assert.equal(extractKotakDetailedTrades(source).length, 2);
+  assert.equal(parseVerifiedKotakText(source), null);
+});
+
+test("extra orphan ISINs cannot be assigned by position", () => {
+  assert.equal(parseVerifiedKotakText(fixture + "\nINE549A01026"), null);
+});
+
 test("separated time and ID columns are supported too", () => {
   const result = parseVerifiedKotakText(fixture.replace("09:22:292683890", "09:22:29 2683890"));
   assert.ok(result);

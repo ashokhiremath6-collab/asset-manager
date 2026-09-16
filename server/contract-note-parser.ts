@@ -75,7 +75,7 @@ export interface ContractNoteParseResult {
 // ---------------------------------------------------------------------------
 // Parser version — bump when logic changes materially
 // ---------------------------------------------------------------------------
-const PARSER_VERSION = "3.3.3";
+const PARSER_VERSION = "3.4.0";
 
 // ---------------------------------------------------------------------------
 // LLM prompt — handles arbitrary broker layouts, preserves verbatim originals
@@ -1284,20 +1284,31 @@ function contractSecurityKey(value: unknown): string {
   return String(value || "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
 }
 
+function normalizeKotakText(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(/\f/g, "\n")
+    .split("\n").map(line => line.replace(/[\t\u00a0 ]+/g, " ").trim()).join("\n");
+}
+
 export function extractKotakEquitySummary(text: string): Record<string, unknown>[] {
+  text = normalizeKotakText(text);
   if (!/KOTAK SECURITIES LTD/i.test(text)) return [];
   const start = text.indexOf("Equity Segment Summary");
-  const end = text.indexOf("Exch Order", start);
+  const detailHeader = /Exch\s+Order/g;
+  detailHeader.lastIndex = Math.max(start, 0);
+  const end = detailHeader.exec(text)?.index ?? -1;
   if (start < 0 || end <= start) return [];
   const summaryBlock = text.slice(start, end);
   const rowPattern =
-    /^(.+?)\s+([\d,]+)\s+([\d,]+\.\d{4})\s+([\d,]+\.\d{4})\s+([\d,]+\.\d{4})\s+([\d,]+\.\d{2})\s+(-?[\d,]+)\s+(-?[\d,]+\.\d{2})$/gm;
+    /^(.+?) +([\d,]+) +([\d,]+\.\d+) +([\d,]+\.\d+) +([\d,]+\.\d+) +([\d,]+\.\d{2}) +(-?[\d,]+) +(-?[\d,]+\.\d{2})$/gm;
   const rows = [...summaryBlock.matchAll(rowPattern)].map((match) => {
-    const [, name, quantity, , , , , netQuantity, netObligation] = match;
+    const [, sourceName, quantity, grossRate, brokerageRate, netRate, totalValue, netQuantity, netObligation] = match;
+    const inlineIsin = sourceName.match(/^(IN[EF][A-Z0-9]{9}) +(.+)$/);
+    const name = inlineIsin ? inlineIsin[2] : sourceName;
     const absoluteQuantity = parseContractNumber(quantity);
     const signedNetQuantity = parseContractNumber(netQuantity);
     return {
       name: name.trim(),
+      isin: inlineIsin && isValidIsin(inlineIsin[1]) ? inlineIsin[1] : null,
       originalName: name.trim(),
       symbol: contractSecurityKey(name).split(" ")[0] || null,
       buyQuantity: signedNetQuantity > 0 ? absoluteQuantity : 0,
@@ -1306,6 +1317,10 @@ export function extractKotakEquitySummary(text: string): Record<string, unknown>
       rawIdentifiers: {
         netQuantity: signedNetQuantity,
         netObligation: parseContractNumber(netObligation),
+        grossRate: parseContractNumber(grossRate),
+        brokerageRate: parseContractNumber(brokerageRate),
+        netRate: parseContractNumber(netRate),
+        totalValue: parseContractNumber(totalValue),
         deterministicExtractor: "KOTAK_EQUITY_SUMMARY_V1",
       },
     };
@@ -1317,7 +1332,7 @@ export function extractKotakEquitySummary(text: string): Record<string, unknown>
   ));
   return rows.map((row, index) => ({
     ...row,
-    isin: standaloneIsins[index] || null,
+    isin: row.isin || (standaloneIsins.length === rows.length ? standaloneIsins[index] : null),
   }));
 }
 
@@ -1330,6 +1345,7 @@ export function extractKotakDetailedTrades(
   text: string,
   parsed: Record<string, unknown> = {},
 ): Record<string, unknown>[] {
+  text = normalizeKotakText(text);
   if (!/KOTAK SECURITIES LTD/i.test(text)) return [];
   const rowPattern =
     /^(NSE|BSE)\s+(\d+)\s+(\d{2}:\d{2}:\d{2})\s*(\d+)\s+(\d{2}:\d{2}:\d{2})\s+(.+?)\s+([BS])\s+([\d,]+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+(-?[\d,]+\.\d+)$/gm;
@@ -1370,7 +1386,9 @@ export function extractKotakDetailedTrades(
       netRate,
       netAmount,
     ] = match;
-    const dedupKey = `${exchange}:${orderId}:${tradeId}`;
+    // Only identical physical evidence is redundant. Repeated IDs with
+    // different economics are a conflict, never a reason to drop a fill.
+    const dedupKey = rawSourceText;
     if (seen.has(dedupKey)) continue;
     seen.add(dedupKey);
     const identity = identityFor(originalName);
@@ -1395,6 +1413,7 @@ export function extractKotakDetailedTrades(
         tradeTime,
         brokeragePerUnit: parseContractNumber(brokeragePerUnit),
         netRate: parseContractNumber(netRate),
+        signedNetAmount: parseContractNumber(netAmount),
         deterministicExtractor: "KOTAK_DETAIL_ROW_V1",
       },
     });
@@ -1405,16 +1424,28 @@ export function extractKotakDetailedTrades(
 /** Accept a text-layout note without AI only when every physical fill and
  * printed security total agrees. Confidence here is validation, not a guess. */
 export function parseVerifiedKotakText(text: string): Record<string, unknown> | null {
+  text = normalizeKotakText(text);
   const summary = extractKotakEquitySummary(text);
   const header = text.match(/Contract Note No\.\s*:\s*(\d+)\s+Trade Date\s+(\d{2})\/(\d{2})\/(\d{4})/);
   if (!summary.length || !header || !summary.every(row => isValidIsin(String(row.isin || "")))) return null;
+  const tradeDate = `${header[4]}-${header[3]}-${header[2]}`;
+  const parsedDate = new Date(`${tradeDate}T00:00:00Z`);
+  if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== tradeDate) return null;
   const trades = extractKotakDetailedTrades(text, { equitySummary: summary });
   const physicalRows = text.match(/^(?:NSE|BSE)\s+\d+\s+\d{2}:\d{2}:\d{2}/gm) || [];
   if (!trades.length || trades.length !== physicalRows.length) return null;
+  const fillKeys = trades.map(row => `${row.exchange}:${row.orderId}:${row.tradeId}`);
+  if (new Set(fillKeys).size !== fillKeys.length) return null;
   if (trades.some(row => {
     const quantity = Number(row.quantity);
-    const netRate = Number((row.rawIdentifiers as any)?.netRate);
-    return !Number.isFinite(netRate) ||
+    const evidence = row.rawIdentifiers as any;
+    const netRate = Number(evidence?.netRate);
+    const expectedRate = Number(row.price) + (row.action === "BUY" ? 1 : -1) * Number(evidence?.brokeragePerUnit);
+    const validTime = (time: string) => /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time);
+    return !validTime(evidence?.orderTime) || !validTime(evidence?.tradeTime) ||
+      !Number.isInteger(quantity) || quantity <= 0 ||
+      (row.action === "BUY" ? evidence?.signedNetAmount <= 0 : evidence?.signedNetAmount >= 0) ||
+      !Number.isFinite(netRate) || netRate <= 0 || Math.abs(expectedRate - netRate) > 0.00015 ||
       Math.abs(quantity * netRate - Number(row.netAmount)) > quantity * 0.00005 + 0.011;
   })) return null;
   const normalized = normalizeParsedTrades(trades);
@@ -1424,14 +1455,22 @@ export function parseVerifiedKotakText(text: string): Record<string, unknown> | 
   for (const security of summary) {
     const fills = trades.filter(row => row.isin === security.isin);
     const net = fills.reduce((sum, row) => sum + (row.action === "BUY" ? 1 : -1) * Number(row.netAmount), 0);
-    const expected = Number((security.rawIdentifiers as any)?.netObligation);
+    const evidence = security.rawIdentifiers as any;
+    const expected = Number(evidence?.netObligation);
     if (!Number.isFinite(expected) || Math.abs(net - expected) > 0.02) return null;
+    const quantity = Number(security.buyQuantity) + Number(security.sellQuantity);
+    const signedQuantity = Number(security.buyQuantity) - Number(security.sellQuantity);
+    const gross = fills.reduce((sum, row) => sum + Number(row.quantity) * Number(row.price), 0);
+    const summaryRate = Number(evidence.grossRate) + (signedQuantity > 0 ? 1 : -1) * Number(evidence.brokerageRate);
+    if (signedQuantity !== evidence.netQuantity || Math.abs(Math.abs(net) - evidence.totalValue) > 0.02 ||
+        Math.abs(summaryRate - evidence.netRate) > 0.00015 ||
+        Math.abs(gross - quantity * evidence.grossRate) > quantity * 0.00005 + 0.011) return null;
   }
   const clientName = text.match(/UCC Code[^\n]*\n([^\n]+)/)?.[1]?.trim() || null;
   return {
     documentType: "CONTRACT_NOTE", documentConfidence: 1,
     broker: "Kotak Securities Ltd.", noteNumber: header[1],
-    tradeDate: `${header[4]}-${header[3]}-${header[2]}`,
+    tradeDate,
     clientName, equitySummary: summary, trades,
   };
 }
@@ -1567,6 +1606,12 @@ export async function parseContractNoteFile(
       .map((page) => page.page);
 
     const verifiedKotak = imagePages.length === 0 ? parseVerifiedKotakText(pdf.text) : null;
+    // A recognized physical-fill layout must not fall back to a shorter,
+    // plausible-looking AI result when source verification fails.
+    if (!verifiedKotak && extractKotakEquitySummary(pdf.text).length > 0 &&
+        /^(?:NSE|BSE) +\d+ +\d{2}:\d{2}:\d{2}/m.test(normalizeKotakText(pdf.text))) {
+      throw new Error("This Kotak note could not be fully verified against its physical fills and printed totals. Nothing was imported. Upload a complete, readable broker PDF or CSV export; incomplete extraction will not be accepted.");
+    }
     if (verifiedKotak) {
       parsedChunks.push(verifiedKotak);
       sourceMetadata.verificationMethod = "KOTAK_PHYSICAL_FILLS_AND_SUMMARY";
@@ -1645,7 +1690,8 @@ export async function parseContractNoteFile(
   sourceMetadata.equitySummaryRows = reconciled.equitySummary.length;
   sourceMetadata.summaryVerifiedTradeRows = reconciled.verifiedTradeCount;
   sourceMetadata.summaryReconciliationComplete = reconciled.reconciliationComplete;
-  sourceMetadata.extractionComplete = true;
+  sourceMetadata.extractionComplete = sourceMetadata.verificationMethod === "KOTAK_PHYSICAL_FILLS_AND_SUMMARY";
+  sourceMetadata.extractionVerification = sourceMetadata.extractionComplete ? "VERIFIED" : "REVIEW_REQUIRED";
   const result = buildResult(
     parsed,
     reconciled.trades,

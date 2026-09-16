@@ -87,6 +87,12 @@ Do not impose a minimum digit count on Kotak trade IDs; its text layer can join 
 
 **How to apply:** Separate the fixed-width time from the remaining numeric ID, test short and separated IDs, and reserve verified status for source-complete, financially reconciled extraction.
 
+Recognized deterministic layouts must fail closed when verification fails; a larger AI row count is not evidence that it recovered the source correctly. Other layouts remain explicitly unverified.
+
+**Why:** Falling back after a known layout fails its source checks can turn missing fills or inconsistent amounts into an apparently successful import. Format-level regression matrices are required rather than ticker-specific exceptions.
+
+**How to apply:** Verify physical coverage, unique source identities, valid dates/times, signed cash, rates and summary quantities/amounts together. Exercise spacing, pagination, ID widths, exchanges and both sides with synthetic fixtures; never commit private notes as fixtures.
+
 A mirrored BUY/SELL summary total may be corrected to a one-sided note only when multiple distinct verbatim rows each contain their own unique broker trade ID and explicitly prove the same side and quantity.
 
 **Why:** Some broker summary tables repeat one total into both extracted columns, but equal BUY/SELL totals can also represent a genuine same-day round trip. Detailed source rows must independently disambiguate the two cases.
