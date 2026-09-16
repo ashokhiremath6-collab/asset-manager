@@ -14,10 +14,10 @@ test("missing history in one PMS never hides another fund's reported XIRR", () =
   assert.equal(selectPmsDisplayReturn(calculated).value, 19.25);
   assert.equal(selectPmsDisplayReturn({ ...calculated, calculationStatus: "incomplete" }).value, 18.68);
   const result = summarizePmsReturns([reported, calculated, { latestValue: 100, calculationStatus: "incomplete" }]);
-  assert.equal(result.label, "Value-weighted return");
-  assert.equal(result.includedPortfolios, 2);
-  assert.equal(result.xirr, (21.39 + 19.25) / 2);
-  assert.match(result.description, /2 of 3/);
+  assert.equal(result.label, "Combined calculated XIRR");
+  assert.equal(result.includedPortfolios, 0);
+  assert.equal(result.xirr, null);
+  assert.match(result.reason!, /Complete cash-flow history/);
   for (const valuePct of [0, -5]) {
     assert.equal(selectPmsDisplayReturn({ ...reported, latestReported: { ...reported.latestReported, valuePct } }).value, valuePct);
   }

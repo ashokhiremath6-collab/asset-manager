@@ -2,6 +2,8 @@ import { calculateCombinedPmsXirr } from "./pms-xirr";
 
 export interface PmsXirrEvidence {
   date: string;
+  sourceStatementDate?: string | null;
+  valuationDateAssumption?: string | null;
   calculationStatus: string;
   calculationCurrency: string;
   calculationAsOfDate: string | null;

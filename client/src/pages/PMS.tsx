@@ -471,7 +471,12 @@ export default function PMS() {
         </div>
       )}
 
-      {!isLoading && globalBase.length > 0 && <PmsXirrReview rows={globalBase} />}
+      {!isLoading && globalBase.length > 0 && <>
+        <p className="text-xs text-muted-foreground" data-testid="pms-reporting-basis">
+          XIRR uses the approved month-end reporting basis, including Clearview’s assumed 31 August valuation. Actual cash-flow dates are unchanged; later contributions are excluded until a later valuation. Current AUM may include those later contributions.
+        </p>
+        <PmsXirrReview rows={globalBase} />
+      </>}
 
       {/* Filter bar */}
       {(pmsList?.length ?? 0) > 0 && (

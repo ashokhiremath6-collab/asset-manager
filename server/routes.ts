@@ -5252,12 +5252,12 @@ export async function registerRoutes(
         const performance = calculatePmsStatementPerformance({
           entries: selectionEntriesByKey.get(pmsKey(pms)) || [],
           flows: pmsLedger.filter(row => groupIds.has(row.portfolioId) && (!row.entityId || row.entityId === pms.entityId)),
-          purchaseDate, currency: pms.currency || "INR",
+          purchaseDate, currency: pms.currency || "INR", reportingFundName: pms.name,
         });
         const xirrReview = buildPmsXirrReview({
           entries: selectionEntriesByKey.get(pmsKey(pms)) || [],
           flows: pmsLedger.filter(row => groupIds.has(row.portfolioId) && (!row.entityId || row.entityId === pms.entityId)),
-          purchaseDate, currency: pms.currency || "INR",
+          purchaseDate, currency: pms.currency || "INR", reportingFundName: pms.name,
         });
         return {
           id: pms.id,
@@ -5280,6 +5280,8 @@ export async function registerRoutes(
           unavailableReason: performance.unavailableReason,
           calculationCurrency: performance.calculationCurrency,
           calculationAsOfDate: performance.asOfDate,
+          sourceStatementDate: performance.sourceStatementDate,
+          valuationDateAssumption: performance.valuationDateAssumption,
           xirrCashFlows: performance.xirrCashFlows,
           xirrReview,
           latestReported: performance.latestReported,
@@ -18158,7 +18160,7 @@ RULES:
         const performance = calculatePmsStatementPerformance({
           entries: effectiveEntries,
           flows: flows.filter((row: any) => !row.entityId || row.entityId === portfolio.entityId),
-          purchaseDate: portfolio.purchaseDate, currency: portfolio.currency || "INR",
+          purchaseDate: portfolio.purchaseDate, currency: portfolio.currency || "INR", reportingFundName: portfolio.name,
         });
         const initialAmounts = Array.from(new Set(effectiveEntries.flatMap(entry => entry.holdings)
           .map((row: any) => row.rawRowJson?.pmsCapital?.basis === "confirmed_initial"

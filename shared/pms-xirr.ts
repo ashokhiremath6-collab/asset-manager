@@ -19,10 +19,9 @@ export function selectPmsDisplayReturn(row: {
 export function summarizePmsReturns(rows: Array<Parameters<typeof calculateCombinedPmsXirr>[0][number] & Parameters<typeof selectPmsDisplayReturn>[0] & { latestValue: number }>) {
   const combined = calculateCombinedPmsXirr(rows);
   if (combined.xirr != null) return { ...combined, label: "Combined calculated XIRR",
-    description: `Combined dated cash flows across ${rows.length} portfolios; not an average of returns.` };
-  const blended = calculateBlendedPmsXirr(rows.map(row => ({ latestValue: row.latestValue, irr: selectPmsDisplayReturn(row).value })));
-  return { ...blended, label: "Value-weighted return", reason: blended.xirr == null ? "No recorded returns available." : null,
-    description: `${blended.includedPortfolios} of ${rows.length} portfolios; value-weighted displayed returns, not a calculated portfolio XIRR. Statement dates may differ.` };
+    description: `Combined dated cash flows across ${rows.length} portfolios as of ${rows[0].calculationAsOfDate}; not an average of returns.` };
+  return { ...combined, label: "Combined calculated XIRR",
+    description: "No weighted-average or partial-portfolio return is substituted." };
 }
 
 export function calculateCombinedPmsXirr(rows: Array<{

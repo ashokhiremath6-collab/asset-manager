@@ -1,12 +1,13 @@
 import { assetDateToIso } from "@shared/asset-date";
 import { activeCashFlows, calculatePmsXirrComparison, selectReportedPmsXirrPct, type PmsCashFlowForXirr } from "./pms-cash-flow-xirr";
 import type { PmsXirrEvidence } from "@shared/pms-xirr-review";
+import { pmsStatementValuationDate } from "./pms-statement-date";
 
 /** Reuse the same deterministic calculator at each saved statement boundary. */
 export function buildPmsXirrReview(input: Parameters<typeof calculatePmsStatementPerformance>[0]): PmsXirrEvidence[] {
   const dates = Array.from(new Set(input.entries
     .filter(e => ["PMS Statement", "Wealth Register Report"].includes(e.latest.sourceName))
-    .map(e => assetDateToIso(e.latest.asOfDate)).filter((date): date is string => !!date))).sort().reverse();
+    .map(e => pmsStatementValuationDate(e.latest, input.reportingFundName).date).filter((date): date is string => !!date))).sort().reverse();
   return dates.map(date => {
     const result = calculatePmsStatementPerformance({ ...input, closingDate: date });
     return { date, calculationStatus: result.calculationStatus,
@@ -14,6 +15,7 @@ export function buildPmsXirrReview(input: Parameters<typeof calculatePmsStatemen
       unavailableReason: result.unavailableReason, xirrCashFlows: result.xirrCashFlows || [],
       currentValue: result.currentValue, includedFlowCount: result.includedFlowCount,
       afterValuationFlowCount: result.afterValuationFlowCount,
+      sourceStatementDate: result.sourceStatementDate, valuationDateAssumption: result.valuationDateAssumption,
       missingExtractedFlows: result.missingExtractedFlows, unreadableFlowRows: result.unreadableFlowRows,
       invalidFlowCount: result.invalidFlowCount, missingOpeningInvestment: result.missingOpeningInvestment };
   });
@@ -29,13 +31,18 @@ export function calculatePmsStatementPerformance(input: {
   purchaseDate?: string | null;
   currency: string;
   closingDate?: string;
+  /** Opt in to the user-approved PMS report-month convention. */
+  reportingFundName?: string;
 }) {
+  const dating = (entry: { latest: any }) => pmsStatementValuationDate(entry.latest, input.reportingFundName);
   const ordered = [...input.entries].sort((a, b) =>
-    (assetDateToIso(b.latest.asOfDate) || "").localeCompare(assetDateToIso(a.latest.asOfDate) || "")
+    (dating(b).date || "").localeCompare(dating(a).date || "")
+    || (assetDateToIso(b.latest.asOfDate) || "").localeCompare(assetDateToIso(a.latest.asOfDate) || "")
     || new Date(b.latest.createdAt || 0).getTime() - new Date(a.latest.createdAt || 0).getTime());
   const terminal = ordered.find(entry => ["PMS Statement", "Wealth Register Report"].includes(entry.latest.sourceName)
-    && (!input.closingDate || assetDateToIso(entry.latest.asOfDate) === input.closingDate));
-  const terminalDate = assetDateToIso(terminal?.latest.asOfDate);
+    && (!input.closingDate || dating(entry).date === input.closingDate));
+  const terminalDating = terminal ? dating(terminal) : { date: null, sourceDate: null, assumption: null };
+  const terminalDate = terminalDating.date;
   const value = terminal?.latest.totalValue;
   const active = activeCashFlows(input.flows);
   const activeKeys = new Map(active.map(flow => [key(flow), flow]));
@@ -84,9 +91,13 @@ export function calculatePmsStatementPerformance(input: {
     return { date: assetDateToIso(entry.latest.asOfDate), valuePct: explicit.valuePct ?? entry.latest.rSI ?? null,
       label: explicit.valuePct != null ? "Statement XIRR" : "Statement since-inception return" };
   }).find(row => row.valuePct != null) ?? null;
+  const expectedOpeningDate = explicitOpening || assetDateToIso(input.purchaseDate);
+  const firstContributionDate = active.filter(flow => ["INVESTMENT", "CONTRIBUTION"].includes(flow.type)
+    && Number(flow.amount) > 0 && assetDateToIso(flow.date))
+    .map(flow => assetDateToIso(flow.date)!).sort()[0];
   const comparison = calculatePmsXirrComparison({
     flows: input.flows, currentValue: value == null ? NaN : Number(value), terminalDate,
-    reportedXirrPct: reported.valuePct, expectedOpeningDate: explicitOpening || assetDateToIso(input.purchaseDate),
+    reportedXirrPct: reported.valuePct, expectedOpeningDate,
     includeCashFlows: true,
   });
   const blocked = missingExtractedFlows > 0 || unreadableFlowRows > 0;
@@ -100,11 +111,14 @@ export function calculatePmsStatementPerformance(input: {
     calculationStatus: calculated == null ? "incomplete" : "ok",
     unavailableReason: unreadableFlowRows ? "A historical statement contains unreadable cash-flow rows. Re-import its complete original to reconcile the history."
       : missingExtractedFlows ? `${missingExtractedFlows} dated cash-flow rows extracted from earlier statements are missing from the active ledger. Include them or reconcile their corrections.`
-      : comparison.missingOpeningInvestment ? "The dated opening investment is missing from the recorded history."
+      : comparison.missingOpeningInvestment ? firstContributionDate && expectedOpeningDate
+        ? `Opening investment date conflict: saved inception is ${expectedOpeningDate}, but the first recorded contribution is ${firstContributionDate}. Confirm the opening investment date; neither date has been changed.`
+        : "The dated opening investment is missing from the recorded history."
       : comparison.invalidFlowCount ? "Correct invalid cash-flow entries before calculating XIRR."
       : calculated == null ? "Complete dated investment history and a valid statement closing valuation are required." : null,
-    calculationBasis: "All recorded dated cash flows for this fund, owner and currency through the terminal statement, plus its closing value once. Earlier closing values are not cash flows. Unrecorded activity would change this result.",
-    currentValue: value ?? null, asOfDate: terminalDate, reportedAsOfDate: reported.valuePct != null ? terminalDate : null,
+    calculationBasis: ["All recorded dated cash flows for this fund, owner and currency through the terminal statement, plus its closing value once. Earlier closing values are not cash flows. Unrecorded activity would change this result.", terminalDating.assumption].filter(Boolean).join(" "),
+    sourceStatementDate: terminalDating.sourceDate, valuationDateAssumption: terminalDating.assumption,
+    currentValue: value ?? null, asOfDate: terminalDate, reportedAsOfDate: reported.valuePct != null ? terminalDating.sourceDate : null,
     reportedXirrSource: reported.source, latestReported, calculationCurrency: input.currency,
     missingExtractedFlows, unreadableFlowRows, rateUnit: "fraction",
     totalWithdrawn: comparison.totalReturned, realAbsoluteGain: comparison.postTaxAbsoluteGain,

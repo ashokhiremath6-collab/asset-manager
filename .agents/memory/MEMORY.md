@@ -35,6 +35,7 @@
 - [PMS inception dates](pms-inception-dates.md) — portfolio date is canonical; statement uploads carry corrected prior dates forward and promote them atomically.
 - [PMS capital-flow extraction](pms-capital-flow-extraction.md) — dedupe by date+type+amount across the name+entityId+currency group; preserve statement evidence.
 - [PMS statement authority](pms-statement-authority.md) — holdings cost is not original capital; preserve initial investment separately from top-ups and require monetary reconciliation.
+- [PMS month-end assumptions](pms-month-end-assumptions.md) — approved reporting-date convention; retain source/flow dates and disclose the one-report Clearview exception.
 - [Trade ledger design](trade-ledger-design.md) — trade_transactions rules: IST trade dates for FY grouping, record-only deletes, RLS block required for new tenant tables; curl auth tests need https dev domain.
 - [yahoo-finance2 v3 instance](yahoo-finance2-v3-instance.md) — bare default.quote() works in dev but throws in the bundled prod build; always reuse a module-level instance.
 - [Contract note import](contract-note-import.md) — server-authoritative review sessions; per-fill evidence; identifier-only matching; append-only corrective reversals.
