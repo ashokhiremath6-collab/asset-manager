@@ -1,0 +1,115 @@
+import { expect, test } from "@playwright/test";
+const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/entities", r => r.fulfill(json([{ id: "owner", name: "Test Owner" }])));
+  await page.route("**/api/portfolios/*/snapshots", r => r.fulfill(json([{ id: "snapshot", entityIds: ["owner"] }])));
+  await page.route("**/api/snapshots/snapshot/holdings", r => r.fulfill(json([{ id: "stock", companyName: "Test Stock", quantity: 100, entityId: "owner" }])));
+  await page.route("**/api/portfolios/*/stock-categories", r => r.fulfill(json([{ id: "category", name: "Long term" }])));
+  await page.goto("/multi-entry-transactions-test.html");
+});
+
+test("equity: preselected stock, shares/price and one mixed buy/sell batch", async ({ page }, testInfo) => {
+  let submitted: any;
+  await page.route("**/api/portfolios/direct/manual-transaction", async r => {
+    submitted = r.request().postDataJSON();
+    await r.fulfill(json({}));
+  });
+  await page.getByTestId("button-compact-equity-open").click();
+  await expect(page.getByLabel("Owner", { exact: true })).toHaveValue("owner");
+  await expect(page.getByLabel("Stock", { exact: true })).toHaveValue("stock");
+  await page.getByLabel("Date 1").fill("2026-01-01");
+  await page.getByLabel("Shares 1").fill("10");
+  await page.getByLabel("Price 1").fill("125");
+  await expect(page.getByLabel("Amount 1")).toHaveValue("1250");
+  await page.getByLabel("Notes 1").fill("Contract reference");
+  await page.getByRole("button", { name: "Add row", exact: true }).click();
+  await page.getByLabel("Type 2").selectOption("SELL");
+  await page.getByLabel("Date 2").fill("2026-02-01");
+  await page.getByLabel("Shares 2").fill("5");
+  await page.getByLabel("Price 2").fill("140");
+  await expect(page.getByLabel("Amount 2")).toHaveValue("700");
+  await expect(page.getByLabel("Stock", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("option", { name: "Switch", exact: true })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("compact-equity.png"), fullPage: true });
+  await page.getByTestId("button-compact-equity-save").click();
+  await expect.poll(() => submitted?.transactions.length).toBe(2);
+  expect(submitted.transactions[0]).toMatchObject({ holdingId: "stock", entityId: "owner", action: "BUY", quantity: 10, price: 125, amount: 1250, notes: "Contract reference" });
+  expect(submitted.transactions[1]).toMatchObject({ holdingId: "stock", action: "SELL", quantity: 5, price: 140 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("equity: new stock category metadata is shared and invalid later rows block batch", async ({ page }) => {
+  let submitted: any;
+  await page.route("**/api/portfolios/direct/manual-transaction", async r => { submitted = r.request().postDataJSON(); await r.fulfill(json({})); });
+  await page.getByTestId("button-compact-equity-open").click();
+  await page.getByLabel("Stock", { exact: true }).selectOption("");
+  await page.getByLabel("New stock name").fill("New Company");
+  await page.getByLabel("Exact ticker").fill("NEW.NS");
+  await page.getByLabel("Stock subcategory", { exact: true }).selectOption("__new__");
+  await page.getByLabel("New subcategory name").fill("Long term");
+  await page.getByLabel("Shares 1").fill("10");
+  await page.getByLabel("Price 1").fill("100");
+  await page.getByRole("button", { name: "Add row", exact: true }).click();
+  await page.getByTestId("button-compact-equity-save").click();
+  await expect(page.getByTestId("transaction-row-2").getByRole("alert")).toBeVisible();
+  expect(submitted).toBeUndefined();
+  await page.getByLabel("Calculate 2").selectOption("quantity");
+  await page.getByLabel("Amount 2").fill("200");
+  await page.getByLabel("Price 2").fill("100");
+  await page.getByTestId("button-compact-equity-save").click();
+  await expect.poll(() => submitted?.transactions.length).toBe(2);
+  expect(submitted.transactions.every((r: any) => r.ticker === "NEW.NS" && r.newCategoryName === "Long term")).toBe(true);
+});
+
+test("PMS: selected mandate, income tax detail, derived FY and all rows in one request", async ({ page }, testInfo) => {
+  let submitted: any;
+  let count = 0;
+  await page.route("**/api/portfolios/pms/cash-flows/batch", async r => { count++; submitted = r.request().postDataJSON(); await r.fulfill(json([])); });
+  await page.getByTestId("button-pms-batch-open").click();
+  await expect(page.getByRole("dialog").getByText("Test PMS", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Test Owner", { exact: true })).toBeVisible();
+  await page.getByLabel("Date 1").fill("2026-03-31");
+  await page.getByLabel("Amount 1").fill("100000.25");
+  await page.getByLabel("Notes 1").fill("Bank transfer");
+  await page.getByRole("button", { name: "Add row", exact: true }).click();
+  await page.getByLabel("Type 2").selectOption("DIVIDEND");
+  await page.getByLabel("Date 2").fill("2026-04-01");
+  await page.getByLabel("Amount 2").fill("1000");
+  await page.getByLabel("Tax withheld 2").fill("100");
+  await page.getByLabel("Tax jurisdiction 2").fill("IN");
+  await expect(page.getByText("Net cash received: INR 900")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("compact-pms.png"), fullPage: true });
+  await page.getByTestId("button-pms-batch-save").click();
+  await expect.poll(() => submitted?.entries.length).toBe(2);
+  expect(count).toBe(1);
+  expect(submitted.entries[0]).toMatchObject({ type: "INVESTMENT", amount: 100000.25, financialYear: "FY2025-26", description: "Bank transfer" });
+  expect(submitted.entries[1]).toMatchObject({ type: "DIVIDEND", grossAmount: 1000, withholdingTax: 100, taxJurisdiction: "IN", financialYear: "FY2026-27" });
+  expect(submitted.entries[0]).not.toHaveProperty("entityId");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("PMS mobile: validation, server row errors, drafts preserved and cancel writes nothing", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let writes = 0;
+  await page.route("**/api/portfolios/pms/cash-flows/batch", async r => { writes++; await r.fulfill({ status: 400, ...json({ message: "entries[1]: Review this transfer" }) }); });
+  await page.getByTestId("button-pms-batch-open").click();
+  await page.getByLabel("Amount 1").fill("500");
+  await page.getByRole("button", { name: "Add row", exact: true }).click();
+  await page.getByTestId("button-pms-batch-save").click();
+  await expect(page.getByTestId("pms-batch-row-2").getByRole("alert")).toBeVisible();
+  expect(writes).toBe(0);
+  await page.getByLabel("Type 2").selectOption("INTEREST");
+  await page.getByLabel("Amount 2").fill("100");
+  await page.getByLabel("Tax withheld 2").fill("110");
+  await page.getByTestId("button-pms-batch-save").click();
+  expect(writes).toBe(0);
+  await page.getByLabel("Tax withheld 2").fill("10");
+  await page.getByTestId("button-pms-batch-save").click();
+  await expect(page.getByTestId("pms-batch-row-2").getByRole("alert")).toContainText("Review this transfer");
+  await expect(page.getByLabel("Amount 1")).toHaveValue("500");
+  expect(await page.getByRole("dialog").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.getByRole("button", { name: "Row 2 actions" }).click();
+  await page.getByRole("menuitem", { name: "Remove row" }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(writes).toBe(1);
+});

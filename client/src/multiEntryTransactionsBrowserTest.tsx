@@ -4,6 +4,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { EquityLineTradeDialog } from "@/components/EquityLineTradeDialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { CompactPmsCashFlowDialog } from "@/components/CompactPmsCashFlowDialog";
 import "./index.css";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -29,6 +30,8 @@ function Fixture() {
         testIdPrefix="browser-mf-trade"
       />
       <EquityLineTradeDialog apiBase="/api/short-term-funds" queryKey="short-term-funds" holdings={[{ id: "stf-source", name: "Liquid Fund", entityName: "Test Owner", quantity: 100 } as any]} initialHolding={{ id: "stf-source", entityName: "Test Owner" }} />
+      <ManualTradeDialog portfolios={[{ id: "direct", name: "Direct Equity", type: "DIRECT_EQUITY" }]} initialHolding={{ id: "stock", entityId: "owner" }} nameLabel="Stock name" testIdPrefix="compact-equity" />
+      <CompactPmsCashFlowDialog portfolioId="pms" fundName="Test PMS" ownerName="Test Owner" currency="INR" />
     </main>
   );
 }

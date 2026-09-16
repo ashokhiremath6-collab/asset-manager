@@ -17946,8 +17946,13 @@ RULES:
       }
       // This completes every fallible validation/normalization before the first
       // insert, so a malformed row cannot leave a partial batch behind.
-      const entries = await Promise.all(parsed.data.entries.map((entry) =>
-        buildPmsCashFlowInsert(portfolio, entry, tenantId, getUserId(req))));
+      const entries = await Promise.all(parsed.data.entries.map(async (entry, index) => {
+        try {
+          return await buildPmsCashFlowInsert(portfolio, entry, tenantId, getUserId(req));
+        } catch (error: any) {
+          throw new Error(`entries[${index}]: ${error.message}`);
+        }
+      }));
       const created = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
         const rows = [];
         for (const entry of entries) rows.push(await storage.createPmsCashFlow(entry, tx));

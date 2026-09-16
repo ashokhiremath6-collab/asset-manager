@@ -997,7 +997,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           }
                         : undefined,
                       currency: portfolioCurrency,
-                      historyTools: isMutualFundPortfolio ? <ManualTradeDialog initialHolding={{ id: h.id, entityId: h.entityId }} portfolios={[{ id: h.portfolioId || portfolioId, name: h.companyName, type: "MUTUAL_FUND" }]} unitLabel="Units" priceLabel="NAV" nameLabel="Fund" /> : undefined,
+                      historyTools: isMutualFundPortfolio || isDirectEquity ? <ManualTradeDialog initialHolding={{ id: h.id, entityId: h.entityId }} portfolios={[{ id: h.portfolioId || portfolioId, name: h.companyName, type: isMutualFundPortfolio ? "MUTUAL_FUND" : "DIRECT_EQUITY" }]} unitLabel={isMutualFundPortfolio ? "Units" : "Shares"} priceLabel={isMutualFundPortfolio ? "NAV" : "Price"} nameLabel={isMutualFundPortfolio ? "Fund" : "Stock name"} /> : undefined,
                       provenance: `${h.sourceName || activeSnapshot?.sourceName || "Imported statement"}${h.snapshotDate || activeSnapshot?.asOfDate ? ` · as of ${formatAssetDate(h.snapshotDate || activeSnapshot?.asOfDate)}` : ""}`,
                       editDisabledReason: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1
                         ? "This is an aggregate view. Edit an underlying source holding to preserve the statement trail."

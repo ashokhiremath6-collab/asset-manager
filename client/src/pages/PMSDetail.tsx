@@ -23,6 +23,7 @@ import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/P
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { AssetPerformanceComparisonCard } from "@/components/AssetPerformanceComparison";
 import { PmsHistoryEntry } from "@/components/PmsHistoryEntry";
+import { CompactPmsCashFlowDialog } from "@/components/CompactPmsCashFlowDialog";
 
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
@@ -89,7 +90,7 @@ export default function PMSDetail() {
       </div>
 
       {showPerformance && (
-        <PerformanceTaxSection portfolioId={portfolioId} currency={portfolio.currency || "INR"} assetLabel={assetLabel} />
+        <PerformanceTaxSection portfolioId={portfolioId} fundName={portfolio.name} ownerName={portfolio.entityName} currency={portfolio.currency || "INR"} assetLabel={assetLabel} />
       )}
 
       <StatementHistory portfolioId={portfolioId} currency={portfolio.currency || "INR"} />
@@ -223,7 +224,7 @@ const FLOW_TYPES = [
   { value: "CAPITAL_DISTRIBUTION", label: "Capital distribution", shortLabel: "Capital distribution", color: "text-emerald-600", sign: "+", help: "An older imported capital-return entry." },
 ];
 
-function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { portfolioId: string; currency: string; assetLabel?: string }) {
+function PerformanceTaxSection({ portfolioId, currency, fundName, ownerName, assetLabel = "PMS" }: { portfolioId: string; currency: string; fundName: string; ownerName?: string | null; assetLabel?: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showAdd, setShowAdd] = useState(false);
@@ -328,7 +329,7 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
             <Calculator className="size-4 text-primary" />
             {assetLabel} Cash Flow Ledger & XIRR
           </CardTitle>
-          <Dialog open={showAdd} onOpenChange={setShowAdd}>
+          {assetLabel === "PMS" ? <CompactPmsCashFlowDialog portfolioId={portfolioId} fundName={fundName} ownerName={ownerName} currency={currency} /> : <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button size="sm" variant="outline" className="gap-1" data-testid="button-add-cash-flow">
                 <Plus className="size-3.5" /> Add new event
@@ -415,7 +416,7 @@ function PerformanceTaxSection({ portfolioId, currency, assetLabel = "PMS" }: { 
                 </Button>
               </div>
             </DialogContent>
-          </Dialog>
+          </Dialog>}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">

@@ -510,7 +510,9 @@ export function ManualTradeDialog({
 }) {
   const [open, setOpen] = useState(false);
   const isMutualFund = unitLabel.toLowerCase().includes("unit") || priceLabel.toLowerCase().includes("nav") || nameLabel.toLowerCase().includes("fund");
-  const makeDraft = () => ({ ...newDraft(portfolios), holdingId: initialHolding?.id || "", entityId: initialHolding?.entityId || "", tradeDate: isMutualFund ? new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : "" });
+  const isDirectEquity = !isMutualFund && portfolios.length > 0 && portfolios.every(p => p.type === "DIRECT_EQUITY");
+  const compact = isMutualFund || isDirectEquity;
+  const makeDraft = () => ({ ...newDraft(portfolios), holdingId: initialHolding?.id || "", entityId: initialHolding?.entityId || "", tradeDate: compact ? new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : "" });
   const [drafts, setDrafts] = useState<Draft[]>(() => [makeDraft()]);
   const [showErrors, setShowErrors] = useState(false);
   const [serverErrors, setServerErrors] = useState<Record<number, string>>({});
@@ -526,7 +528,8 @@ export function ManualTradeDialog({
 
   const errors = drafts.map((draft) => [
     ...validateDraft(draft, todayIst),
-    ...(isMutualFund && !draft.tradeDate ? ["Enter a transaction date."] : []),
+    ...(compact && !draft.tradeDate ? ["Enter a transaction date."] : []),
+    ...(isDirectEquity && !(Number(draft.price) > 0) ? ["Enter a positive execution price."] : []),
     ...(isMutualFund && draft.action !== "DIVIDEND" && !(Number(draft.action.startsWith("SWITCH") ? draft.sourceNav : draft.price) > 0) ? ["Enter a positive NAV or calculate it from amount and units."] : []),
   ]);
   const reset = () => {
@@ -665,7 +668,7 @@ export function ManualTradeDialog({
         )}
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
-        {isMutualFund ? <CompactFundEntry rows={drafts} setRows={setDrafts} portfolios={portfolios} entities={entities || []} errors={errors.map((row, index) => showErrors ? [...row, ...(serverErrors[index] ? [serverErrors[index]] : [])] : [])} disabled={mutation.isPending} prefix={testIdPrefix} /> : drafts.map((draft, index) => (
+        {compact ? <CompactFundEntry equity={isDirectEquity} rows={drafts} setRows={setDrafts} portfolios={portfolios} entities={entities || []} errors={errors.map((row, index) => showErrors ? [...row, ...(serverErrors[index] ? [serverErrors[index]] : [])] : [])} disabled={mutation.isPending} prefix={testIdPrefix} /> : drafts.map((draft, index) => (
           <DraftRow
             key={draft.id}
             draft={draft}
@@ -689,7 +692,7 @@ export function ManualTradeDialog({
             canRemove={drafts.length > 1}
           />
         ))}
-        <Button type="button" variant="outline" disabled={mutation.isPending} className="w-full" onClick={() => setDrafts((current) => [...current, isMutualFund ? { ...makeDraft(), portfolioId: current[0].portfolioId, entityId: current[0].entityId, holdingId: current[0].holdingId, name: current[0].name } : newDraft(portfolios)])} data-testid={`button-${testIdPrefix}-add-row`}>
+        <Button type="button" variant="outline" disabled={mutation.isPending} className="w-full" onClick={() => setDrafts((current) => [...current, compact ? { ...makeDraft(), portfolioId: current[0].portfolioId, entityId: current[0].entityId, holdingId: current[0].holdingId, name: current[0].name, ticker: current[0].ticker, categoryId: current[0].categoryId, creatingCategory: current[0].creatingCategory, newCategoryName: current[0].newCategoryName } : newDraft(portfolios)])} data-testid={`button-${testIdPrefix}-add-row`}>
           <Plus className="mr-2 size-4" /> Add row
         </Button>
       </div>
@@ -736,7 +739,7 @@ export function ManualTradeDialog({
           <ArrowLeftRight className="mr-2 size-4" /> Record Buy / Sell
         </Button>
       </DialogTrigger>
-      <DialogContent className={cn("flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0", isMutualFund ? "sm:max-w-6xl" : "sm:max-w-3xl")}>
+      <DialogContent className={cn("flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0", compact ? "sm:max-w-6xl" : "sm:max-w-3xl")}>
         {workspace}
       </DialogContent>
     </Dialog>
