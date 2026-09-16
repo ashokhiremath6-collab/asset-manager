@@ -42,6 +42,7 @@ import {
   suppressAmbiguousLegacyStockCategoryAllocations,
 } from "@/lib/direct-equity-consolidation";
 import { selectHoldingXirr } from "@/lib/holding-xirr-display";
+import { stockXirrColumns } from "@/lib/stock-xirr-columns";
 import { COMBINED_STOCK_GROUP, sliceStockGroup, stockGroupHistory } from "@/lib/stock-group-view";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
@@ -515,6 +516,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     : stockCategories?.find(category => category.id === stockCategoryFilter)?.name || "Selected group";
   const directHistory = stockCategoryFilter === "all" ? allDirectHistory
     : allDirectHistory ? stockGroupHistory(allDirectHistory, displayedHoldings) : undefined;
+  const xirrColumns = stockXirrColumns(directHistory, displayedHoldings, holdingsListing,
+    !searchQuery && sectorFilter === "all" && !showNeedsReview && stockCategoryFilter === "all" && !isSubPortfolio);
+  const positionXirr = (h: any) => xirrColumns.positions.get(`${h.entityId || ""}:holding:${h.id}`);
   const loadingDirectHistory = loadingDirectHistoryQuery || (stockCategoryFilter !== "all" && loadingConsolidatedHoldings);
   const directPortfolioCards = Array.from(
     filterAndSliceHoldings(consolidatedHoldings || [], false)
@@ -801,6 +805,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             )}
           </CardContent>
           <DirectStockHistoryIssues currencies={directHistory?.currencies || []} />
+          <p className="border-t px-5 py-3 text-xs text-muted-foreground">
+            Overall XIRR includes all purchases, sales and dividends, including exited investments.
+            Current Holdings XIRR covers the open investment cycle since the last full exit, including partial sales and dividends.
+            Both are annualised and use the same dated ending value. Unrealised gain/loss relates only to shares still held.
+          </p>
         </Card>
       )}
       <ValuationCoverageNotice
@@ -939,6 +948,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <CardContent className="p-0">
                   <ChevronHoldingsTable
                     testIdPrefix="de"
+                    xirrLabel={isDirectEquity ? "Overall XIRR" : undefined}
+                    showCurrentHoldingsXirr={isDirectEquity}
+                    groupXirr={isDirectEquity ? xirrColumns.groups : undefined}
                     deleteEndpoint={isDirectEquity ? (id) => `/api/holdings/${id}` : undefined}
                     editEndpoint={(id) => `/api/holdings/${id}`}
                     correctionFamily="equity_holding"
@@ -965,11 +977,15 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       subLabel: [h.scopeLabel || h.entityName, h.portfolioName].filter(Boolean).join(" · ") || null,
                       groupId: holdingsListing === "alphabetical" ? "all-holdings" : (h.sector || "Other"),
                       groupLabel: holdingsListing === "alphabetical" ? "All Holdings" : (h.sector || "Other"),
-                      irr: selectHoldingXirr(
+                      irr: isDirectEquity ? positionXirr(h)?.xirrPct ?? null : selectHoldingXirr(
                         !!h.livePriced,
                         h.irr,
                         computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate),
                       ),
+                      currentHoldingsXirr: positionXirr(h)?.currentHoldingsXirrPct ?? null,
+                      currentHoldingsXirrReason: positionXirr(h)?.currentHoldingsXirrReason
+                        || positionXirr(h)?.reconciliation.warnings[0]
+                        || (positionXirr(h)?.currentCycleStartDate ? `Current investment cycle began ${positionXirr(h)!.currentCycleStartDate}. Includes partial sales and dividends.` : "Current-cycle history is loading or unavailable."),
                       quantity: h.companyName?.toLowerCase() === "cash" ? null : h.quantity ?? null,
                       avgCost: h.avgCost ?? null,
                       marketPrice: h.marketPrice ?? null,
@@ -1067,7 +1083,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             <>
                               <TableHead className="text-right w-[80px]">Gain ({currencySymbol(portfolioCurrency)})</TableHead>
                               <TableHead className="text-right w-[60px]">Gain%</TableHead>
-                              <TableHead className="text-right w-[55px]">XIRR</TableHead>
+                              <TableHead className="text-right w-[75px]">{isDirectEquity ? "Overall XIRR" : "XIRR"}</TableHead>
+                              {isDirectEquity && <TableHead className="text-right w-[90px]">Current Holdings XIRR</TableHead>}
                               <TableHead className="text-right w-[50px]">Alloc</TableHead>
                             </>
                           )}
@@ -1147,7 +1164,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   <TableCell className="text-right font-mono text-xs">
                                     {(() => {
                                       if (isCash) return "—";
-                                      const irr = selectHoldingXirr(
+                                      const irr = isDirectEquity ? positionXirr(h)?.xirrPct ?? null : selectHoldingXirr(
                                         !!h.livePriced,
                                         h.irr,
                                         computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate),
@@ -1160,6 +1177,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                       );
                                     })()}
                                   </TableCell>
+                                  {isDirectEquity && <TableCell className="text-right font-mono text-xs"
+                                    title={positionXirr(h)?.currentHoldingsXirrReason || "Purchases, partial sales and dividends since the last full exit."}>
+                                    {positionXirr(h)?.currentHoldingsXirrPct == null ? "—" : `${positionXirr(h)!.currentHoldingsXirrPct!.toFixed(2)}%`}
+                                  </TableCell>}
                                   <TableCell className="text-right font-mono text-xs">
                                     {(() => {
                                       const alloc = (h.allocationPct !== null && h.allocationPct !== undefined)

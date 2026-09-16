@@ -22,6 +22,12 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   ])));
   await page.route("**/api/trade-transactions/direct-equity-complete-history?*", route => route.fulfill(json({
     currencies: [{ currency: "INR", consolidated: { xirrPct: null }, securities: [
+      { entityId: "astec", entityName: "Astec Crop Care Pvt Ltd", name: "Astec owned stock", securityKey: "holding:a",
+        xirrPct: 17, currentHoldingsXirrPct: -8, currentCycleStartDate: "2026-01-01",
+        terminalValue: 1000, quantityReconciliation: { ledgerQuantity: 10, currentQuantity: 10, status: "MATCHED" },
+        flows: [{ date: "2020-01-01", amount: -100, sourceTransactionIds: ["old"] }, { date: "2026-09-16", amount: 1000, sourceTransactionIds: ["value"] }],
+        currentCycleFlows: [{ date: "2026-01-01", amount: -1050, sourceTransactionIds: ["new"] }, { date: "2026-09-16", amount: 1000, sourceTransactionIds: ["value"] }],
+        reconciliation: { warnings: [] } },
       { entityName: "Astec Crop Care Pvt Ltd", name: "Valuation missing example", securityKey: "example", xirrPct: null,
         terminalValue: 0, quantityReconciliation: { ledgerQuantity: 10, currentQuantity: 10, status: "MATCHED" },
         reconciliation: { warnings: [] } },
@@ -34,6 +40,10 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await page.goto("/direct-stocks-scope-test.html");
   await expect(page.getByTestId("select-direct-stocks-scope")).toContainText("Astec Crop Care Pvt Ltd");
   await expect(page.getByText("Astec owned stock", { exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Overall XIRR", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Current Holdings XIRR", exact: true })).toBeVisible();
+  await expect(page.getByTestId("text-de-xirr-a")).toHaveText("17.00%");
+  await expect(page.getByTestId("text-de-current-xirr-a")).toHaveText("-8.00%");
   await expect(page.getByText("Other owned stock", { exact: true })).toHaveCount(0);
   await expect(page.getByTestId("direct-stocks-snapshot-total")).toContainText("1,000");
   await expect.poll(() => historyScopes.some(url => url.includes("entityIds=astec"))).toBe(true);

@@ -47,6 +47,8 @@ export interface ChevronRow {
   groupId: string;
   groupLabel: string;
   irr?: number | null;
+  currentHoldingsXirr?: number | null;
+  currentHoldingsXirrReason?: string | null;
   /** Purchase date shown right after IRR. */
   purchaseDate?: string | null;
   quantity?: number | null;
@@ -548,10 +550,11 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr, xirrLabel }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr, xirrLabel, showCurrentHoldingsXirr = false }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   xirrLabel?: string;
+  showCurrentHoldingsXirr?: boolean;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
   purchaseDateLabel?: string;
   /**
@@ -595,7 +598,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   showInrColumns?: boolean;
   showBenchmark?: boolean;
   /** Authoritative cash-flow aggregates keyed by groupId; avoids averaging holding XIRRs. */
-  groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; label?: string; description?: string }>;
+  groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; label?: string; description?: string; currentHoldingsXirr?: number | null; currentHoldingsXirrReason?: string | null }>;
 }) {
   const hide = new Set(hideColumns || []);
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
@@ -734,6 +737,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         : groupXirr !== undefined ? "Aggregate XIRR is loading or unavailable." : null;
       g.irrLabel = aggregateXirr?.label;
       g.irrDescription = aggregateXirr?.description;
+      g.currentHoldingsXirr = aggregateXirr?.currentHoldingsXirr;
+      g.currentHoldingsXirrReason = aggregateXirr?.currentHoldingsXirrReason;
       const inv = sumAll(g.invested);
       g.gainPct = showInrColumns && g.investedInr > 0
         ? (g.gainInr / g.investedInr) * 100
@@ -881,6 +886,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           <tr className="border-b border-border/60">
             {([
               [showSerialNumbers ? "S.No. / Holding" : "", null], [xirrLabel || (testIdPrefix === "lrs" ? "XIRR (INR) %" : "XIRR %"), null],
+              ...(showCurrentHoldingsXirr ? [["Current Holdings XIRR", null]] : []),
               ...(showBenchmark ? [["Benchmark XIRR %", null]] : []),
               [purchaseDateLabel, null],
               ["Quantity / Units", "quantity"],
@@ -933,6 +939,10 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   >
                     {g.irr != null ? `${g.irr.toFixed(2)}%` : g.irrLabel || "—"}
                   </td>
+                  {showCurrentHoldingsXirr && <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums"
+                    title={g.currentHoldingsXirrReason || "Combined dated cash flows from the current investment cycles; not an average."}>
+                    {g.currentHoldingsXirr != null ? `${g.currentHoldingsXirr.toFixed(2)}%` : "—"}
+                  </td>}
                   {Array.from({ length: 1 + midColsVisible + inrMidColsVisible + Number(showBenchmark) }, (_, i) => <td key={i} />)}
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
                     {g.investedRaw > 0 ? renderTotals(g.invested) : "—"}
@@ -984,6 +994,11 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         <span data-testid={`text-${testIdPrefix}-xirr-${h.id}`} className={`font-mono text-xs tabular-nums ${showBenchmark ? benchmarkXirrColour(h.irr, comparableBenchmarkXirr(h.performance)) : posNeg(h.irr)}`}>{h.irr.toFixed(2)}%</span>
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
+                    {showCurrentHoldingsXirr && <td className="px-1.5 py-1.5 text-right" title={h.currentHoldingsXirrReason || "Purchases, partial sales and dividends since the last full exit, plus the current dated value."}>
+                      {h.currentHoldingsXirr != null
+                        ? <span data-testid={`text-${testIdPrefix}-current-xirr-${h.id}`} className={`font-mono text-xs tabular-nums ${posNeg(h.currentHoldingsXirr)}`}>{h.currentHoldingsXirr.toFixed(2)}%</span>
+                        : <span className="text-muted-foreground">—</span>}
+                    </td>}
                     {showBenchmark && <td className="px-1.5 py-1.5 text-right text-xs" data-testid={`text-${testIdPrefix}-benchmark-${h.id}`}
                       title={comparableBenchmarkXirr(h.performance) == null ? h.performance?.benchmark?.unavailableReason || "Official TRI history for matching dates and cash flows is not connected. No proxy benchmark is used." : "Official TRI, using the same investment cash flows and valuation date."}>
                       <div className="font-mono tabular-nums">{comparableBenchmarkXirr(h.performance)?.toFixed(2) != null ? `${comparableBenchmarkXirr(h.performance)!.toFixed(2)}%` : "Unavailable"}</div>

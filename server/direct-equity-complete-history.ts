@@ -1,4 +1,5 @@
 import { calculateXIRR } from "@shared/xirr";
+import { stockCurrentCycle } from "./stock-current-cycle";
 import { brokerFillSourceKey } from "./broker-fill-source-key";
 
 /**
@@ -94,6 +95,10 @@ export type CompleteHistorySecurity = {
   currency: string;
   historyBasis?: "SAVED_PURCHASE" | "TRANSACTIONS";
   xirrPct: number | null;
+  currentHoldingsXirrPct?: number | null;
+  currentCycleStartDate?: string | null;
+  currentCycleFlows?: CompleteHistoryFlow[];
+  currentHoldingsXirrReason?: string | null;
   realizedGain: number | null;
   unrealizedGain: number | null;
   terminalValue: number;
@@ -636,6 +641,7 @@ export function buildDirectEquityCompleteHistory(input: {
       entityId: bucket.entityId, entityName: input.entityNames?.[bucket.entityId || ""] || bucket.holdings[0]?.entityName || bucket.rows[0]?.entityName || bucket.entityId || "Unassigned",
       securityKey, name: bucket.name, currency: bucket.currency,
       historyBasis: events.length && events.every(row => row.id.startsWith("saved-purchase:")) ? "SAVED_PURCHASE" : "TRANSACTIONS",
+      ...stockCurrentCycle(events, reportFlows, currentQuantity, performanceUnavailable),
       xirrPct: xirr == null ? null : xirr * 100, realizedGain: performanceUnavailable ? null : realized,
       unrealizedGain: performanceUnavailable ? null : purchaseValue != null ? terminalValue - purchaseValue : terminalValue - cost, terminalValue,
       flowCount: reportFlows.length, flows: reportFlows,

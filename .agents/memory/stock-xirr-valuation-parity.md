@@ -25,3 +25,9 @@ Aggregate XIRR labels must never fall back to a value-weighted average of indivi
 **Why:** The Direct Stocks card could correctly refuse an unreconciled portfolio return while the holdings table still displayed a plausible-looking weighted percentage. Short holding periods amplify the misleading result.
 
 **How to apply:** Require combined dated cash flows for any portfolio or subgroup XIRR. Keep unavailable results unavailable across all summary surfaces. Verify individual returns against actual dates before interpreting a large annualized percentage as a calculation error.
+
+Show Overall XIRR and Current Holdings XIRR separately. Overall is lifetime performance, including completed exits and re-entries. Current Holdings means the open investment cycle, not FIFO-selected unsold lots.
+
+**Why:** The user explicitly chose to retain whole-stock lifetime performance and approved current-cycle purchases, partial sales and dividends since the last full exit as the second measure. A historical gain and a current unrealised loss can coexist legitimately.
+
+**How to apply:** Use the same dated ending valuation for both measures. Exited positions retain overall XIRR but have no current cycle. Preserve reconciliation guards and refuse a cycle boundary when same-day execution order cannot establish whether a full exit occurred. Never average either measure to obtain a group return.
