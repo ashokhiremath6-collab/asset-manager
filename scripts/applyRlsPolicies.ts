@@ -519,6 +519,31 @@ async function apply() {
     await client.query(`ALTER TABLE contract_note_imports ENABLE ROW LEVEL SECURITY`);
     await client.query(`ALTER TABLE contract_note_imports FORCE ROW LEVEL SECURITY`);
     console.log("[rls] contract_note_imports: 4 policies applied, RLS enabled and forced");
+
+    // ── contract_note_holding_reviews (durable reviewed-apply tokens) ───────
+    for (const operation of ["select", "insert", "update", "delete"]) {
+      await client.query(`DROP POLICY IF EXISTS contract_note_holding_reviews_${operation}_policy ON contract_note_holding_reviews`);
+    }
+    await client.query(`
+      CREATE POLICY contract_note_holding_reviews_select_policy ON contract_note_holding_reviews
+        FOR SELECT USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY contract_note_holding_reviews_insert_policy ON contract_note_holding_reviews
+        FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id() AND created_by = current_app_user_id())
+    `);
+    await client.query(`
+      CREATE POLICY contract_note_holding_reviews_update_policy ON contract_note_holding_reviews
+        FOR UPDATE USING (tenant_id = current_app_tenant_id())
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY contract_note_holding_reviews_delete_policy ON contract_note_holding_reviews
+        FOR DELETE USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE contract_note_holding_reviews ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE contract_note_holding_reviews FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] contract_note_holding_reviews: tenant policies applied");
     console.log("[rls] catalysts: 4 policies applied, RLS enabled");
 
     // ── mf_reconciliation_runs (SELECT + INSERT + UPDATE; no DELETE — retained records) ──

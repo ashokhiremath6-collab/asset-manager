@@ -1982,6 +1982,14 @@ export const contractNoteImports = pgTable("contract_note_imports", {
   // verbatim (re-inserting deleted rows with their original ids) and deletes
   // `createdIds` — a true reversal, not a recomputation.
   undoState: jsonb("undo_state").$type<{ prior: any[]; createdIds: string[]; snapshot?: { id: string; priorTotalValue: number | null; created?: boolean } } | null>(),
+  // A HISTORY_ONLY broker note can be explicitly reviewed later and then applied
+  // exactly once to the live book.  The source note and source ledger rows are
+  // intentionally never rewritten or duplicated; this is the durable audit of
+  // that separate holding-state operation.
+  holdingApplicationStatus: text("holding_application_status").notNull().default("NOT_APPLIED"), // NOT_APPLIED | APPLIED
+  holdingsAppliedAt: timestamp("holdings_applied_at"),
+  holdingsAppliedBy: varchar("holdings_applied_by").references(() => users.id, { onDelete: "set null" }),
+  holdingApplicationJson: jsonb("holding_application_json").$type<Record<string, any> | null>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [
   index("idx_contract_note_imports_tenant_id").on(t.tenantId),
@@ -1993,6 +2001,25 @@ export const contractNoteImports = pgTable("contract_note_imports", {
 ]);
 
 export type ContractNoteImport = typeof contractNoteImports.$inferSelect;
+
+// Short-lived, server-issued confirmations for applying a previously imported
+// history-only note.  Storing only a hash prevents a restart from weakening the
+// review boundary and the unique note key lets a new preview supersede an old
+// token without creating a second application audit.
+export const contractNoteHoldingReviews = pgTable("contract_note_holding_reviews", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  noteImportId: varchar("note_import_id").notNull().references(() => contractNoteImports.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull(),
+  holdingsSignature: text("holdings_signature").notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  usedAt: timestamp("used_at"),
+  createdBy: varchar("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_contract_note_holding_review_note").on(t.tenantId, t.noteImportId),
+  index("idx_contract_note_holding_reviews_expiry").on(t.tenantId, t.expiresAt),
+]);
 
 // ─── System Cache (survives server restarts) ────────────
 // Server-side cache — no tenant_id

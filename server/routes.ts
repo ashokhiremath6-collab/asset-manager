@@ -11941,6 +11941,7 @@ export async function registerRoutes(
       );
       res.json({
         ok: true,
+        noteId: outcome.noteImportId,
         imported: outcome.results.length,
         duplicatesSkipped: outcome.duplicatesSkipped || 0,
         entryMode: "HISTORY_ONLY",
@@ -11992,10 +11993,58 @@ export async function registerRoutes(
       res.json(rows
         .filter((row) => !row.reversalOfImportId)
         .slice(0, 20)
-        .map((row) => ({ ...row, reversed: reversedIds.has(row.id) })));
+        .map((row) => ({
+          ...row,
+          reversed: reversedIds.has(row.id),
+          holdingApplicationStatus: row.holdingApplicationStatus || "NOT_APPLIED",
+          appliedAt: row.holdingsAppliedAt || null,
+        })));
     } catch (err: any) {
       console.error("[contract-note-recent] Error:", err);
       res.status(500).json({ message: err.message || "Failed to list contract-note imports" });
+    }
+  });
+
+  // A historical contract note remains immutable evidence until a user reviews
+  // this exact current-state preview.  The returned one-time token is durable
+  // (hashed at rest), bound to the note and holdings versions, and expires.
+  app.get("/api/contract-notes/:id/holdings-preview", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const noteId = param(req, "id");
+      const { previewReviewedContractNoteHoldingApplication } = await import("./contractNotes");
+      const result = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        previewReviewedContractNoteHoldingApplication(tx, { tenantId, userId: getUserId(req), noteId }));
+      res.json(result);
+    } catch (err: any) {
+      if (err?.statusCode) return res.status(err.statusCode).json({
+        noteId: param(req, "id"), status: "blocked", changes: [], issues: [err.message],
+      });
+      console.error("[contract-note-holdings-preview] Error:", err);
+      res.status(500).json({ noteId: param(req, "id"), status: "blocked", changes: [], issues: [
+        err.message || "Could not prepare this holding application review.",
+      ] });
+    }
+  });
+
+  app.post("/api/contract-notes/:id/apply-holdings", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = sifZ.object({ reviewToken: sifZ.string().min(32).max(256) }).safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "A valid holdings review token is required." });
+      const noteId = param(req, "id");
+      const { applyReviewedContractNoteHoldingApplication } = await import("./contractNotes");
+      const result = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        applyReviewedContractNoteHoldingApplication(tx, {
+          tenantId, userId: getUserId(req), noteId, reviewToken: parsed.data.reviewToken,
+        }));
+      res.json(result);
+    } catch (err: any) {
+      if (err?.statusCode) return res.status(err.statusCode).json({ message: err.message });
+      console.error("[contract-note-apply-holdings] Error:", err);
+      res.status(500).json({ message: err.message || "Could not apply this reviewed contract note." });
     }
   });
 
