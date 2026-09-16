@@ -823,7 +823,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   {h.currentValue != null ? (
                     <span className="inline-flex flex-col items-end gap-0.5">
                       <AmountWithTooltip value={h.currentValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.currentValue, h.currency)} />
-                      <ValuationStatus valuation={h.valuation} source={h.valuationSource} asOfDate={h.priceDate} stale={h.priceStatus === "stale"} />
+                      <ValuationStatus valuation={h.valuation} source={h.valuationSource} asOfDate={h.priceDate} stale={h.priceStatus === "stale"} className="max-w-[10rem] justify-end font-sans font-normal" />
                     </span>
                   ) : "—"}
                 </td>
@@ -1081,7 +1081,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                           source={h.valuationSource}
                           asOfDate={h.priceDate}
                           stale={h.priceStatus === "stale"}
-                          className="justify-end font-sans"
+                          className="max-w-[10rem] justify-end font-sans"
                         />
                       )}
                     </td>

@@ -256,7 +256,7 @@ export function ValuationStatus({
 
   return (
     <span
-      className={cn("inline-flex items-center gap-1 leading-tight", colour, compact ? "text-[10px]" : "text-[11px]", className)}
+      className={cn("inline-flex max-w-full items-start gap-1 whitespace-normal leading-tight", colour, compact ? "text-[10px]" : "text-[11px]", className)}
       title={mark.reason || details}
       aria-label={details}
       data-testid="valuation-status"
@@ -264,7 +264,7 @@ export function ValuationStatus({
       data-valuation-source={String(mark.source || "")}
     >
       <StatusIcon className={cn(compact ? "size-2.5" : "size-3", "shrink-0")} />
-      <span>{details}</span>
+      <span className="min-w-0 break-words">{details}</span>
     </span>
   );
 }

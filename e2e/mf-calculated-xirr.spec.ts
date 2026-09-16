@@ -91,6 +91,22 @@ test("MF performance shows app-calculated XIRR and NAV date, never imported retu
   await expect(row).toContainText("-2.81%");
   await expect(row).toContainText("30-09-24");
   await expect(row).not.toContainText("8.20%");
+  const valuationNote = row.getByTestId("valuation-status");
+  for (const width of [1280, 1024, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(valuationNote).toBeVisible();
+    const layout = await valuationNote.evaluate(element => ({
+      width: element.getBoundingClientRect().width,
+      textHeight: element.querySelector("span")!.getBoundingClientRect().height,
+      lineHeight: parseFloat(getComputedStyle(element).lineHeight),
+      overflow: element.scrollWidth > element.clientWidth,
+    }));
+    expect(layout.width).toBeLessThanOrEqual(160);
+    expect(layout.textHeight).toBeGreaterThan(layout.lineHeight * 1.5);
+    expect(layout.overflow).toBe(false);
+  }
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.screenshot({ path: "/tmp/valuation-note-wrapped.png" });
   await row.getByText("Nippon India Large Cap Fund-Direct Growth", { exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Updates when you add or change transactions");
   await expect(page.getByRole("dialog")).not.toContainText("8.20%");
