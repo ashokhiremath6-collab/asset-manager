@@ -19,3 +19,9 @@ Working-history parity requires the same import-version selection, saved-purchas
 **Why:** Sharing prices alone left the detail page accepting an earlier oversell that the portfolio report rejected, and saved-purchase baselines differed between consumers. A fresh read-only audit also exposed conflicting current ISINs that per-position fixtures missed.
 
 **How to apply:** Exercise whole-current-book parity on scoped read-only extracts as well as synthetic lifecycle tests. Fail closed on conflicting security identities. Never interpret zero parity mismatches as proof that source records or snapshot-only valuations are correct, and never auto-merge legacy owners by name and quantity.
+
+Aggregate XIRR labels must never fall back to a value-weighted average of individual annualized returns, including table group headers.
+
+**Why:** The Direct Stocks card could correctly refuse an unreconciled portfolio return while the holdings table still displayed a plausible-looking weighted percentage. Short holding periods amplify the misleading result.
+
+**How to apply:** Require combined dated cash flows for any portfolio or subgroup XIRR. Keep unavailable results unavailable across all summary surfaces. Verify individual returns against actual dates before interpreting a large annualized percentage as a calculation error.
