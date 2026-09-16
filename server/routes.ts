@@ -12048,6 +12048,28 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/contract-notes/evidence-links/candidates", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const { loadManualEvidenceCandidates } = await import("./contract-note-evidence-links");
+      const result = await withTenantDbContext(getUserId(req), tenantId, tx => loadManualEvidenceCandidates(tx, tenantId));
+      res.json(result.candidates);
+    } catch { res.status(500).json({ message: "Could not check contract-note evidence links." }); }
+  });
+  app.post("/api/contract-notes/:id/link-evidence", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const body = sifZ.object({ manualId: sifZ.string().uuid(), reviewVersion: sifZ.string().length(64), confirmedSameTransaction: sifZ.literal(true) }).parse(req.body);
+      const { confirmManualEvidenceLink } = await import("./contract-note-evidence-links");
+      const result = await withTenantDbContext(getUserId(req), tenantId, tx => confirmManualEvidenceLink(tx, {
+        tenantId, userId: getUserId(req), noteId: param(req, "id"), ...body,
+      }));
+      res.json(result);
+    } catch (err: any) { res.status(err.statusCode || 400).json({ message: err.statusCode ? err.message : "Invalid evidence-link request." }); }
+  });
+
   // Reverse a contract-note import with compensating, append-only ledger rows.
   // Original imports, transactions and snapshots remain auditable.
   app.post("/api/contract-notes/:id/undo", async (req: Request, res: Response) => {

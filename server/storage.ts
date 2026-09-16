@@ -1845,9 +1845,13 @@ export class DatabaseStorage implements IStorage {
   // tenant-context transaction (withTenantDbContext) — required for RLS,
   // which reads app.active_tenant_id set via SET LOCAL on that transaction.
   async getTradeTransactions(tenantId: string, tx?: DbClient): Promise<TradeTransaction[]> {
-    return (tx ?? db).select().from(tradeTransactions)
+    const rows = await (tx ?? db).select().from(tradeTransactions)
       .where(and(eq(tradeTransactions.tenantId, tenantId), activeStockTransactionPredicate()))
       .orderBy(desc(tradeTransactions.tradeDate), desc(tradeTransactions.createdAt));
+    const { contractNoteImports } = await import("@shared/schema");
+    const notes = await (tx ?? db).select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
+    const { projectManualEvidenceLinks } = await import("./contract-note-evidence-links");
+    return projectManualEvidenceLinks(rows, notes);
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions).where(and(

@@ -19,6 +19,7 @@ import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDia
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { TransactionRemovalDialog } from "@/components/TransactionRemovalDialog";
 import { MissingStockSaleCorrection } from "@/components/MissingStockSaleCorrection";
+import { ContractNoteEvidenceLinks } from "@/components/ContractNoteEvidenceLinks";
 import { currencySymbol, type CurrencyCode } from "@/lib/utils";
 import {
   matchesIdentitySafeEntityScope,
@@ -246,6 +247,7 @@ export default function Transactions() {
       <div><h1 className="text-2xl font-bold tracking-tight" data-testid="text-transactions-title">Transactions &amp; Gains</h1><p className="text-sm text-muted-foreground mt-1">Permanent ledger and period statement. Historical valuations are shown only where sourced.</p></div>
       <Badge variant="outline" className="h-7 gap-1.5 font-normal"><Database className="size-3.5" /> Audit ledger · {filtered.length} visible rows</Badge>
     </div>
+    <ContractNoteEvidenceLinks visibleManualIds={new Set(scopedTransactions.filter(row => !row.contractNoteImportId).map(row => row.id))} />
     <Card className="border-primary/20" data-testid="card-direct-equity-complete-history">
       <CardHeader className="pb-3">
         <CardTitle className="text-sm">Complete Direct Stock History</CardTitle>

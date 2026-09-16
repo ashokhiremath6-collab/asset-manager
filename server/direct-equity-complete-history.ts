@@ -37,6 +37,7 @@ export type DirectEquityLedgerRow = {
   reversalOfTransactionId?: string | null;
   correctionOfTransactionId?: string | null;
   reconciliationStatus?: string | null;
+  reconciliationJson?: { matchedTransactionIds?: string[] } | null;
   evidenceJson?: any;
 };
 
@@ -506,6 +507,7 @@ export function buildDirectEquityCompleteHistory(input: {
     if (holding.workingHistoryIssue) bucket.warnings.push(holding.workingHistoryIssue);
   }
   const seenImportedSources = new Set<string>();
+  const manualById = new Map(input.ledgerRows.filter(row => !row.contractNoteImportId && !row.reversalOfTransactionId && !superseded.has(row.id)).map(row => [row.id, row]));
   for (const row of input.ledgerRows) {
     if (row.reversalOfTransactionId || superseded.has(row.id) || !TRADE_ACTIONS.has(row.action)) { addExcluded("global"); continue; }
     if (!dateOk(row.tradeDate) || (row.action !== "SPLIT" && !row.action.startsWith("MERGER_") && !cashAmount(row))) { addExcluded("global"); continue; }
@@ -520,6 +522,16 @@ export function buildDirectEquityCompleteHistory(input: {
     // Explicit appliedHoldingId is allowed, but only within its owner boundary.
     if (linkedHolding && owner(linkedHolding.entityId) === rowOwner) identity = linkedHolding.workingHistoryKey
       ? `holding:${linkedHolding.workingHistoryKey}` : canonicalIdentity(linkedHolding) || `holding:${linkedHolding.id}`;
+    if (row.reconciliationStatus === "MATCHED_EXISTING") {
+      const targets = (row.reconciliationJson?.matchedTransactionIds || []).map(id => manualById.get(id)).filter((manual): manual is DirectEquityLedgerRow =>
+        !!manual && owner(manual.entityId) === rowOwner && manual.portfolioId === row.portfolioId && currencyOf(manual.currency) === currencyOf(row.currency));
+      const identities = new Set(targets.map(manual => {
+        const holding = manual.appliedHoldingId ? holdingById.get(manual.appliedHoldingId) : undefined;
+        return holding ? (holding.workingHistoryKey ? `holding:${holding.workingHistoryKey}` : canonicalIdentity(holding) || `holding:${holding.id}`)
+          : canonicalIdentity(manual) || (manual.appliedHoldingId ? `holding:${manual.appliedHoldingId}` : null);
+      }).filter(Boolean));
+      if (identities.size === 1) identity = Array.from(identities)[0]!;
+    }
     if (!identity) {
       // Names can only collect manual history that has already been explicitly
       // linked to precisely one applied holding; imports without a strong id are

@@ -1418,9 +1418,9 @@ async function buildHoldingApplicationPlan(tx: any, args: {
   if (portfolio?.entityId && !ownerEntity) throw httpError("The portfolio owner is no longer available in this workspace.", 409);
   const owner = { id: ownerEntity?.id || null, name: ownerEntity?.name || null };
 
-  const ledger = await tx.select().from(tradeTransactions).where(and(
-    eq(tradeTransactions.tenantId, args.tenantId), eq(tradeTransactions.contractNoteImportId, note.id),
-  )).orderBy(tradeTransactions.createdAt, tradeTransactions.id);
+  const ledger = (await storage.getTradeTransactions(args.tenantId, tx))
+    .filter(row => row.contractNoteImportId === note.id)
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
   const issues: string[] = [];
   if (!ledger.length) applicationIssue("This note has no retained trade evidence to apply.", issues);
   const forwardRows = ledger.filter((row: any) => !row.reversalOfTransactionId);

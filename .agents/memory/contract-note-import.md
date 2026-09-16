@@ -27,6 +27,12 @@ Imported fills reconcile to manual history at confirmation within the exact enti
 
 **How to apply:** Persist `MATCHED_EXISTING`, `RECORDED_NEW`, `CONFLICT`, or `UNAVAILABLE` plus matched manual IDs and aggregate amounts. At read time, exclude or fail closed only from those statuses, reversals, and corrections. Use ISIN, then exact exchange+symbol+series; never names or bare tickers.
 
+Later manual transactions can duplicate older imported fills whose original reconciliation was legitimately `RECORDED_NEW`. Explicit evidence links must preserve the original fills and bind to the manual economics, not rewrite source rows.
+
+**Why:** A closed legacy holding without an ISIN and a broker-identified sale can appear as separate report rows. The user approved linking the same completed sale as evidence; a similar name or amount is not enough for an automatic link.
+
+**How to apply:** Offer same-owner/book/date/side/quantity candidates with a visible bounded rounding difference, then require explicit confirmation. Keep an append-only link audit, count manual cash once, group linked evidence with the manual history even after full exit, and block subsequent holding application. Changed or reversed manual targets must fail closed.
+
 Repeated parses with the same tenant, destination key, broker note number, and trade date are replacement versions of one document. Complete-history projections use only the newest non-reversal import version.
 
 **Why:** Counting every parser attempt as additive created a large false Unassigned ledger even after a later version was confirmed to the correct owner.

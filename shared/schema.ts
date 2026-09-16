@@ -1953,6 +1953,11 @@ export type InsertTradeTransaction = z.infer<typeof insertTradeTransactionSchema
 // (tenant_id, note_number, trade_date) blocks double-counting re-uploads.
 export const contractNoteImports = pgTable("contract_note_imports", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  // Server-reviewed append-only links; original fills/economics remain untouched.
+  manualEvidenceLinks: jsonb("manual_evidence_links").$type<Array<{
+    id: string; manualId: string; fillIds: string[]; manualSignature: string;
+    actorUserId: string; linkedAt: string;
+  }>>().default([]),
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
   broker: text("broker"),
   noteNumber: text("note_number").notNull(),
