@@ -249,7 +249,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
   });
   const reconciliationDate = assetDateToIso(tradeDate);
-  const { data: reconciliationPreview, isFetching: reconciliationLoading } = useQuery<ContractNoteReconciliationPreview>({
+  const { data: reconciliationPreview, isFetching: reconciliationLoading, error: reconciliationError, refetch: retryReconciliation } = useQuery<ContractNoteReconciliationPreview>({
     queryKey: [
       "contract-note-reconciliation-preview",
       parsed?.parseSessionId,
@@ -258,9 +258,16 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       "bucket" in target ? target.bucket : target.portfolioId,
     ],
     enabled: !!parsed?.parseSessionId && !!reconciliationDate,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      signal.addEventListener("abort", cancel, { once: true });
+      if (signal.aborted) controller.abort();
+      const timeout = window.setTimeout(cancel, 30_000);
+      try {
       const res = await fetch("/api/contract-notes/reconcile-preview", {
         method: "POST",
+        signal: controller.signal,
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -273,6 +280,15 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Could not reconcile this preview");
       return data;
+      } catch (error) {
+        if (controller.signal.aborted && !signal.aborted) {
+          throw new Error("Reconciliation timed out. Retry the check; no trades have been imported.");
+        }
+        throw error;
+      } finally {
+        window.clearTimeout(timeout);
+        signal.removeEventListener("abort", cancel);
+      }
     },
     retry: false,
   });
@@ -503,6 +519,15 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               Checking the selected trades against existing manual history…
             </div>
           )}
+          {!!reconciliationError && !reconciliationLoading && (
+            <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs" data-testid="text-contract-note-reconciliation-error">
+              <p>{reconciliationError instanceof Error ? reconciliationError.message : "Could not reconcile this preview."}</p>
+              <p>No trades have been imported by this check. If the review session expired, parse the source file again.</p>
+              <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => void retryReconciliation()}>
+                Retry reconciliation
+              </Button>
+            </div>
+          )}
           {!!reconciliationPreview?.summary?.MATCHED_EXISTING && (
             <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-400" data-testid="text-contract-note-matched-history">
               {reconciliationPreview.summary.MATCHED_EXISTING} trade{reconciliationPreview.summary.MATCHED_EXISTING === 1 ? "" : "s"} match existing manual history. The source evidence will be linked without creating another performance cash flow.
@@ -643,7 +668,9 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               <tbody>
                 {parsed.trades.map((t, i) => {
                   const reconciliation = reconciliationByRowId.get(t.rowId);
-                  const reconciliationLabel = reconciliation?.status === "MATCHED_EXISTING"
+                  const reconciliationLabel = reconciliationLoading ? "Checking…"
+                    : reconciliationError ? "Check failed"
+                    : reconciliation?.status === "MATCHED_EXISTING"
                     ? "Matches manual history"
                     : reconciliation?.status === "RECORDED_NEW"
                       ? "New history"
@@ -651,7 +678,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
                         ? "Conflict"
                         : reconciliation?.status === "UNAVAILABLE"
                           ? "Evidence only"
-                          : "Checking…";
+                          : "Not checked";
                   return (
                   <tr key={i} className={`border-t ${t.needsReview ? "bg-amber-500/5" : ""}`} data-testid={`row-cn-trade-${i}`}>
                     <td className="px-2 py-1.5">
@@ -718,7 +745,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           </div>
           <Button
             onClick={handleImport}
-            disabled={importing || chosen.length === 0 || unresolvedHoldingLinkRows.length > 0}
+            disabled={importing || reconciliationLoading || !!reconciliationError || !reconciliationPreview || chosen.length === 0 || unresolvedHoldingLinkRows.length > 0}
             className="w-full"
             data-testid="button-confirm-contract-note"
           >
