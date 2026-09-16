@@ -15,6 +15,7 @@ import { ArrowLeftRight, Check, ChevronsUpDown, Copy, Plus, Trash2 } from "lucid
 import { cn } from "@/lib/utils";
 import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
+import { CompactFundEntry } from "@/components/CompactFundEntry";
 
 type DraftAction = "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT" | "DIVIDEND";
 type PortfolioOption = { id: string; name: string; type?: string };
@@ -496,6 +497,7 @@ export function ManualTradeDialog({
   nameLabel = "Name",
   testIdPrefix = "trade",
   presentation = "dialog",
+  initialHolding,
 }: {
   portfolios: PortfolioOption[];
   unitLabel?: string;
@@ -504,15 +506,17 @@ export function ManualTradeDialog({
   testIdPrefix?: string;
   /** Dialog is retained for existing callers; inline renders a staged page workspace. */
   presentation?: "dialog" | "inline";
+  initialHolding?: { id: string; entityId?: string | null };
 }) {
   const [open, setOpen] = useState(false);
-  const [drafts, setDrafts] = useState<Draft[]>(() => [newDraft(portfolios)]);
+  const isMutualFund = unitLabel.toLowerCase().includes("unit") || priceLabel.toLowerCase().includes("nav") || nameLabel.toLowerCase().includes("fund");
+  const makeDraft = () => ({ ...newDraft(portfolios), holdingId: initialHolding?.id || "", entityId: initialHolding?.entityId || "", tradeDate: isMutualFund ? new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : "" });
+  const [drafts, setDrafts] = useState<Draft[]>(() => [makeDraft()]);
   const [showErrors, setShowErrors] = useState(false);
   const [serverErrors, setServerErrors] = useState<Record<number, string>>({});
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  const isMutualFund = unitLabel.toLowerCase().includes("unit") || priceLabel.toLowerCase().includes("nav") || nameLabel.toLowerCase().includes("fund");
 
   const { data: entities } = useQuery<any[]>({
     queryKey: ["/entities"],
@@ -520,9 +524,13 @@ export function ManualTradeDialog({
     enabled: open,
   });
 
-  const errors = drafts.map((draft) => validateDraft(draft, todayIst));
+  const errors = drafts.map((draft) => [
+    ...validateDraft(draft, todayIst),
+    ...(isMutualFund && !draft.tradeDate ? ["Enter a transaction date."] : []),
+    ...(isMutualFund && draft.action !== "DIVIDEND" && !(Number(draft.action.startsWith("SWITCH") ? draft.sourceNav : draft.price) > 0) ? ["Enter a positive NAV or calculate it from amount and units."] : []),
+  ]);
   const reset = () => {
-    setDrafts([newDraft(portfolios)]);
+    setDrafts([makeDraft()]);
     setShowErrors(false);
     setServerErrors({});
   };
@@ -586,7 +594,7 @@ export function ManualTradeDialog({
       }
       return api.manualTransactions(transactions);
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       trackEvent("manual_trades_recorded", {
         transaction_count: drafts.reduce(
           (count, draft) => count + (draft.action.startsWith("SWITCH") && draft.linkExpanded ? 2 : 1),
@@ -597,7 +605,7 @@ export function ManualTradeDialog({
         has_switch: drafts.some((draft) => draft.action.startsWith("SWITCH")),
         has_income: drafts.some((draft) => draft.action === "DIVIDEND"),
       });
-      queryClient.invalidateQueries();
+      await queryClient.invalidateQueries();
       toast({
         title: drafts.length === 1 ? "Transaction recorded" : `${drafts.length} transactions recorded`,
       });
@@ -611,7 +619,7 @@ export function ManualTradeDialog({
         let seen = 0;
         let draftIndex = 0;
         for (; draftIndex < drafts.length; draftIndex++) {
-          const legCount = drafts[draftIndex].action.startsWith("SWITCH") ? 2 : 1;
+          const legCount = drafts[draftIndex].action.startsWith("SWITCH") && drafts[draftIndex].linkExpanded ? 2 : 1;
           if (requestIndex < seen + legCount) break;
           seen += legCount;
         }
@@ -657,7 +665,7 @@ export function ManualTradeDialog({
         )}
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
-        {drafts.map((draft, index) => (
+        {isMutualFund ? <CompactFundEntry rows={drafts} setRows={setDrafts} portfolios={portfolios} entities={entities || []} errors={errors.map((row, index) => showErrors ? [...row, ...(serverErrors[index] ? [serverErrors[index]] : [])] : [])} disabled={mutation.isPending} prefix={testIdPrefix} /> : drafts.map((draft, index) => (
           <DraftRow
             key={draft.id}
             draft={draft}
@@ -681,8 +689,8 @@ export function ManualTradeDialog({
             canRemove={drafts.length > 1}
           />
         ))}
-        <Button type="button" variant="outline" className="w-full" onClick={() => setDrafts((current) => [...current, newDraft(portfolios)])} data-testid={`button-${testIdPrefix}-add-row`}>
-          <Plus className="mr-2 size-4" /> Add transaction
+        <Button type="button" variant="outline" disabled={mutation.isPending} className="w-full" onClick={() => setDrafts((current) => [...current, isMutualFund ? { ...makeDraft(), portfolioId: current[0].portfolioId, entityId: current[0].entityId, holdingId: current[0].holdingId, name: current[0].name } : newDraft(portfolios)])} data-testid={`button-${testIdPrefix}-add-row`}>
+          <Plus className="mr-2 size-4" /> Add row
         </Button>
       </div>
       <DialogFooter className="shrink-0 border-t bg-background px-4 py-3 sm:px-6 sm:py-4">
@@ -722,13 +730,13 @@ export function ManualTradeDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(value) => { setOpen(value); if (!value && !mutation.isPending) reset(); }}>
+    <Dialog open={open} onOpenChange={(value) => { if (mutation.isPending) return; setOpen(value); if (!value) reset(); }}>
       <DialogTrigger asChild>
         <Button variant="outline" data-testid={`button-${testIdPrefix}-open`}>
           <ArrowLeftRight className="mr-2 size-4" /> Record Buy / Sell
         </Button>
       </DialogTrigger>
-      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+      <DialogContent className={cn("flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0", isMutualFund ? "sm:max-w-6xl" : "sm:max-w-3xl")}>
         {workspace}
       </DialogContent>
     </Dialog>

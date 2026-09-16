@@ -25,4 +25,10 @@ Imported-holding overlays must persist only the reviewed field delta, not a copi
 
 **Why:** Replaying a full-row correction can mask a later legitimate import or ledger transaction by restoring stale quantity, cost, or value fields.
 
+Compact fund entry must still require dated unit/NAV evidence: choose two of amount, units and NAV and explicitly calculate the third. A switch entered here is always a paired operation, not a standalone leg.
+
+**Why:** The simpler amount-first reference flow must not silently reuse a current NAV for a historical purchase or treat a fund switch as external cash.
+
+**How to apply:** Reuse existing atomic ledger endpoints for simplified forms. Do not add unsupported fee/charge types by disguising them as purchases, dividends or redemptions.
+
 **How to apply:** Keep complete before-state separately for audit, but compose only changed fields over the latest source row when calculating the effective holding.

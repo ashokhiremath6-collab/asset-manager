@@ -47,19 +47,14 @@ test.describe("manual trade multi-entry dialog", () => {
     });
 
     await page.getByTestId("button-browser-mf-trade-open").click();
-    await expect(page.getByTestId("button-browser-mf-trade-switch-in")).toBeVisible();
-    await page.getByTestId("button-browser-mf-trade-switch-out").click();
-    await page.getByRole("button", { name: "Link other fund" }).click();
-    await page.getByTestId("select-browser-mf-trade-portfolio").click();
-    await page.getByRole("option", { name: "Portfolio A" }).click();
-    await page.getByTestId("select-browser-mf-trade-destination-portfolio").click();
-    await page.getByRole("option", { name: "Portfolio B" }).click();
-    await page.getByTestId("select-browser-mf-trade-source-holding").click();
-    await page.getByText("Source Fund (25)", { exact: true }).click();
-    await page.getByTestId("input-browser-mf-trade-destination-name").fill("Destination Fund");
-    await page.getByTestId("input-browser-mf-trade-source-units").fill("5");
-    await page.getByTestId("input-browser-mf-trade-source-nav").fill("20");
-    await page.getByTestId("input-browser-mf-trade-destination-nav").fill("25");
+    await page.getByLabel("Portfolio", { exact: true }).selectOption("portfolio-a");
+    await page.getByLabel("Fund / folio").selectOption("source-fund");
+    await page.getByLabel("Type 1").selectOption("SWITCH_OUT");
+    await page.getByLabel("Destination portfolio", { exact: true }).selectOption("portfolio-b");
+    await page.getByLabel("New destination name").fill("Destination Fund");
+    await page.getByLabel("Amount 1", { exact: true }).fill("100");
+    await page.getByLabel("NAV 1", { exact: true }).fill("20");
+    await page.getByLabel("Destination NAV", { exact: true }).fill("25");
     await page.getByTestId("button-browser-mf-trade-save").click();
 
     await expect.poll(() => request?.transactions).toEqual(expect.arrayContaining([
@@ -71,7 +66,7 @@ test.describe("manual trade multi-entry dialog", () => {
     expect(legs[0].switchPairId).toBe(legs[1].switchPairId);
   });
 
-  test("saves an unlinked Switch In for a new target fund", async ({ page }) => {
+  test("saves a purchase for a new fund using amount and NAV", async ({ page }) => {
     let request: { transactions: Array<Record<string, unknown>> } | undefined;
     await page.route("**/api/portfolios/portfolio-a/manual-transaction", async route => {
       request = route.request().postDataJSON();
@@ -79,16 +74,14 @@ test.describe("manual trade multi-entry dialog", () => {
     });
 
     await page.getByTestId("button-browser-mf-trade-open").click();
-    await page.getByTestId("button-browser-mf-trade-switch-in").click();
-    await page.getByTestId("select-browser-mf-trade-portfolio").click();
-    await page.getByRole("option", { name: "Portfolio A" }).click();
-    await page.getByTestId("input-browser-mf-trade-name").fill("New Target Fund");
-    await page.getByTestId("input-browser-mf-trade-source-units").fill("3");
-    await page.getByTestId("input-browser-mf-trade-source-nav").fill("17");
+    await page.getByLabel("Portfolio", { exact: true }).selectOption("portfolio-a");
+    await page.getByLabel("New fund name", { exact: true }).fill("New Target Fund");
+    await page.getByLabel("Amount 1", { exact: true }).fill("51");
+    await page.getByLabel("NAV 1", { exact: true }).fill("17");
     await page.getByTestId("button-browser-mf-trade-save").click();
 
     await expect.poll(() => request?.transactions).toEqual([
-      expect.objectContaining({ portfolioId: "portfolio-a", action: "SWITCH_IN", name: "New Target Fund", quantity: 3, price: 17 }),
+      expect.objectContaining({ portfolioId: "portfolio-a", action: "BUY", name: "New Target Fund", quantity: 3, price: 17 }),
     ]);
     expect(request?.transactions[0].switchPairId).toBeUndefined();
   });
@@ -181,6 +174,7 @@ test.describe("short term funds staggered holdings", () => {
     await page.route("**/api/family-groups", route => route.fulfill(json({ groups: [], members: [] })));
     await page.goto("/short-term-funds-test.html");
 
+    await page.getByText("Add / update", { exact: true }).click();
     await page.getByTestId("button-add-holding").click();
     await page.getByTestId("input-holding-name").fill("Liquid Fund A");
     await page.getByTestId("input-holding-quantity").fill("12");
