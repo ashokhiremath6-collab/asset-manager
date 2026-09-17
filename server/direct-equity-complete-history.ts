@@ -14,6 +14,7 @@ export type DirectEquityLedgerRow = {
   portfolioId?: string | null;
   portfolioName?: string | null;
   appliedHoldingId?: string | null;
+  positionLinkBlocked?: boolean;
   action: string;
   name?: string | null;
   ticker?: string | null;

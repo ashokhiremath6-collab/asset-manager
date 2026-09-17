@@ -19,6 +19,11 @@ import { applicationPortfolioRows, writeApplicationSnapshot } from "./contract-n
 import { isLiquidBeesResidual } from "@shared/liquid-bees-residual";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { findStockAssignments } from "./stock-categories";
+import { storage } from "./storage";
+import { resolveInvestmentPositionLinks } from "./investment-position-links";
+import { calculateMfHoldingPerformance } from "./mf-holding-performance";
+import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
+import { calculateMfPortfolioXirr } from "@shared/mf-portfolio-xirr";
 
 const TAG = `cn-reviewed-apply-${Date.now()}`;
 let userId = "", tenantId = "", entityId = "", otherTenantId = "";
@@ -65,6 +70,57 @@ async function wipe() {
   await db.delete(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
   await db.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId));
 }
+
+test("MF import, identity correction and repeated snapshots retain one stable position and reconciled history", async () => {
+  await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
+    const [portfolio] = await tx.insert(portfolios).values({
+      tenantId, userId, name: `${TAG} MF lineage`, type: "MUTUAL_FUND", currency: "INR",
+    }).returning();
+    const [first] = await tx.insert(snapshots).values({
+      portfolioId: portfolio.id, asOfDate: "2026-08-01", createdAt: new Date("2026-08-01T00:00:00Z"),
+    }).returning();
+    const [old] = await tx.insert(equityHoldings).values({
+      snapshotId: first.id, entityId, companyName: "Example fund", quantity: 17224.47,
+      purchaseValue: 287708.94, purchaseDate: "2015-11-10", currentValue: 753000, currency: "INR",
+    }).returning();
+    await tx.insert(holdingCorrections).values({
+      tenantId, holdingFamily: "equity_holding", holdingId: old.id, correctionMode: "OVERLAY",
+      version: 1, beforeValues: {}, afterValues: { isin: "INF209K01603" },
+      reason: "Reviewed exact identity", actorUserId: userId,
+    });
+    const evidence = [{ id: "original-purchase", appliedHoldingId: old.id, portfolioId: portfolio.id,
+      entityId, currency: "INR", name: old.companyName, action: "BUY", tradeDate: "2015-11-10",
+      quantity: 17224.47, amount: 287708.94 }];
+    for (const day of ["02", "03", "04"]) {
+      const [snapshot] = await tx.insert(snapshots).values({
+        portfolioId: portfolio.id, asOfDate: `2026-08-${day}`,
+        createdAt: new Date(`2026-08-${day}T00:00:00Z`),
+      }).returning();
+      const [latest] = await storage.createHoldings([{
+        snapshotId: snapshot.id, entityId, companyName: "Example fund renamed", isin: "INF209K01603",
+        quantity: 17224.47, purchaseValue: 287708.94, purchaseDate: "2015-11-10",
+        currentValue: 753000, currency: "INR",
+      }], tx);
+      assert.equal(latest.positionId, old.id, "root persists across every replacement");
+      const holding = { ...latest, portfolioId: portfolio.id };
+      const linked = await resolveInvestmentPositionLinks(tx, tenantId, [holding], evidence);
+      assert.equal(linked[0].appliedHoldingId, latest.id);
+      const performance = calculateMfHoldingPerformance({ holding, portfolioId: portfolio.id, transactions: linked,
+        allowIdentityMatch: true, currentValue: 753000, valuationDate: "2026-09-16", statementDate: "2026-09-05" });
+      const positions = buildMfPortfolioPositions([{ ...holding, performance }], linked, [portfolio], [{ id: entityId, name: "Owner" }]);
+      const aggregate = calculateMfPortfolioXirr(positions, new Date("2026-09-17T12:00:00Z"));
+      assert.equal(aggregate.status, "calculated");
+      assert.equal(aggregate.value, performance.calculatedXirr);
+      assert.equal(positions.length, 1);
+      const foreign = await resolveInvestmentPositionLinks(tx, otherTenantId, [holding], evidence);
+      assert.equal(foreign[0].appliedHoldingId, old.id);
+    }
+    assert.equal(evidence[0].appliedHoldingId, old.id);
+    const [retained] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, old.id));
+    assert.equal(retained.positionId, null, "legacy evidence is not backfilled or overwritten");
+    throw new Error("rollback MF lineage fixture");
+  }), /rollback MF lineage fixture/);
+});
 
 test("snapshot replacement retains stored subcategories and resolves corrected historical links without writes", async () => {
   await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {

@@ -15,6 +15,7 @@ type LedgerTrade = {
   id?: string;
   tenantId?: string | null;
   appliedHoldingId?: string | null;
+  positionLinkBlocked?: boolean;
   portfolioId?: string | null;
   entityId?: string | null;
   name?: string | null;
@@ -66,9 +67,10 @@ function matchesHolding(
   portfolioId: string,
   allowIdentityMatch: boolean,
 ): boolean {
+  if (trade.positionLinkBlocked) return false;
   if (trade.portfolioId !== portfolioId) return false;
-  if (trade.appliedHoldingId === holding.id) return true;
   if ((holding.entityId || null) !== (trade.entityId || null)) return false;
+  if (trade.appliedHoldingId === holding.id) return true;
   if (!allowIdentityMatch) return false;
   if (holding.isin && trade.isin) return normalize(holding.isin) === normalize(trade.isin);
   if (holding.ticker && trade.ticker) return normalize(holding.ticker) === normalize(trade.ticker);

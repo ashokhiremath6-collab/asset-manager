@@ -51,6 +51,7 @@ export function calculateStockHoldingPerformance(options: LedgerOptions & {
   if (!currency || !date || value == null || !Number.isFinite(value) || value <= 0) return result;
   if (holding.workingHistoryIssue) return { ...result, unavailableReason: holding.workingHistoryIssue };
   const current = selectCurrentLedgerVersions(options.transactions.filter(t =>
+    !t.positionLinkBlocked &&
     t.portfolioId === options.portfolioId && (t.entityId || null) === (holding.entityId || null) &&
     (t.appliedHoldingId === holding.id ||
       (options.allowIdentityMatch && tradeCashFlowIdentityKey(t) === holdingCashFlowIdentityKey(holding)))));

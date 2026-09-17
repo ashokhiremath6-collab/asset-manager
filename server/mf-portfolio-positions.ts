@@ -19,7 +19,9 @@ export function buildMfPortfolioPositions(holdings: any[], transactions: Transac
     || transactions.map(row => assetDateToIso(row.valueDate || row.tradeDate))
       .filter((date): date is string => !!date && date <= today).sort().at(-1) || null;
   const groups = new Map<string, Transaction[]>();
-  for (const row of transactions) {
+  // Resolve complete correction/reversal chains BEFORE partitioning used and
+  // historical rows. Partitioning first can resurrect a superseded purchase.
+  for (const row of selectCurrentLedgerVersions(transactions)) {
     if (!row.portfolioId || !portfolioIds.has(row.portfolioId) || (row.id && used.has(row.id))) continue;
     const key = `${row.portfolioId}:${tradeCashFlowIdentityKey(row)}`;
     groups.set(key, [...(groups.get(key) || []), row]);
@@ -37,7 +39,9 @@ export function buildMfPortfolioPositions(holdings: any[], transactions: Transac
     const performance = calculateMfHoldingPerformance({
       holding: { id: `closed:${key}`, companyName: first.name, isin: first.isin, ticker: first.ticker,
         entityId: first.entityId, currency, quantity: 0 },
-      portfolioId: first.portfolioId!, transactions: rows, allowIdentityMatch: true,
+      // These are genuinely historical candidates, not assignments to a
+      // current folio. Full unit reconciliation still has to prove an exit.
+      portfolioId: first.portfolioId!, transactions: rows.map(row => ({ ...row, positionLinkBlocked: false })), allowIdentityMatch: true,
       currentValue: 0, valuationDate: terminalDate, statementDate: terminalDate,
     });
     positions.push({

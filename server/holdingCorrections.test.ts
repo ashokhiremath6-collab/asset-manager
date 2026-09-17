@@ -171,6 +171,7 @@ test("successor snapshot data retains effective identity, raw evidence, and stri
   };
   assert.deepEqual(successorEquityHoldingData(effective, "successor"), {
     snapshotId: "successor",
+    positionId: "mf1",
     accountId: "confirmed-folio",
     isin: "INF200K01SS0",
     rawRowJson: { isin: "INF200K01RR0", imported: true },

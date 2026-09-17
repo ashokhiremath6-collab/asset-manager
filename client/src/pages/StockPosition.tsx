@@ -152,7 +152,11 @@ export default function StockPosition() {
   const isLrs = portfolio?.type === "FOREIGN_STOCKS";
   const investmentCurrency = resolveInvestmentCurrency(holding, portfolio);
   const investmentCurrencyLabel = investmentCurrency || "currency unavailable";
-  const tradesQuery = useQuery<Trade[]>({ queryKey: ["trade-transactions"], queryFn: api.getTradeTransactions });
+  const tradesQuery = useQuery<Trade[]>({
+    queryKey: ["trade-transactions", "position", holdingId],
+    queryFn: () => api.getPositionTransactions(holdingId),
+    enabled: !!holdingId,
+  });
   const trades = useMemo(() => !holding ? [] : (tradesQuery.data || [])
     .filter((trade) => stockTradeMatchesPosition(trade, { holdingId, portfolioId, holding }))
     .sort((a, b) =>

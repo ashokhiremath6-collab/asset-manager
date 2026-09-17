@@ -2408,6 +2408,7 @@ export function registerMfReconciliationRoutes(
 
             const newHoldingValue = item.sourceValue ?? 0;
             await tx.insert(equityHoldings).values({
+              positionId: sql`gen_random_uuid()`,
               snapshotId: newSnap.id,
               entityId: assignedEntityId,
               isin: item.sourceIsin,

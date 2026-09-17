@@ -980,7 +980,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
     const { id: _srcId, snapshotId: _srcSnapshotId, ...holdingFields } = srcHolding;
     const clonedId = crypto.randomUUID();
     clonedIdBySourceId.set(srcHolding.id, clonedId);
-    return { ...holdingFields, id: clonedId, snapshotId: snapshot.id };
+    return { ...holdingFields, positionId: srcHolding.positionId || srcHolding.id, id: clonedId, snapshotId: snapshot.id };
   });
   const clonedHoldings: any[] = clonedHoldingValues.length > 0
     ? await tx.insert(equityHoldings).values(clonedHoldingValues).returning()

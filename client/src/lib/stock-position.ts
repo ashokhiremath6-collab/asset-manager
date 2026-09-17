@@ -8,6 +8,7 @@ export type StockIdentity = {
 };
 
 export type StockTradeIdentity = {
+  resolvedHoldingId?: string | null;
   appliedHoldingId?: string | null;
   portfolioId?: string | null;
   name?: string | null;
@@ -35,6 +36,7 @@ export function stockTradeMatchesPosition(
     holding: StockIdentity;
   },
 ): boolean {
+  if ("resolvedHoldingId" in trade) return trade.resolvedHoldingId === context.holdingId;
   if (trade.appliedHoldingId === context.holdingId) return true;
   if (trade.portfolioId !== context.portfolioId) return false;
   if (context.holding.entityId && trade.entityId !== context.holding.entityId) return false;

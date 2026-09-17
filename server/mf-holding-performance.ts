@@ -59,7 +59,9 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
   if (!terminalDate || options.currentValue == null || !Number.isFinite(options.currentValue)
     || options.currentValue < 0 || !holding.currency) return result;
   const matched = options.transactions.filter(trade =>
+    !trade.positionLinkBlocked &&
     trade.portfolioId === options.portfolioId &&
+    (trade.entityId || null) === (holding.entityId || null) &&
     (trade.appliedHoldingId === holding.id ||
       (options.allowIdentityMatch && (trade.entityId || null) === (holding.entityId || null)
         && tradeCashFlowIdentityKey(trade) === holdingCashFlowIdentityKey(holding))));

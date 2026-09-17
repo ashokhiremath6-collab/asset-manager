@@ -275,6 +275,8 @@ export const api = {
   updateEntityPan: (id: string, panNumber: string) =>
     fetchAPI(`/entities/${id}/pan`, { method: "PATCH", body: JSON.stringify({ panNumber }) }),
   getTradeTransactions: () => fetchAPI("/trade-transactions"),
+  getPositionTransactions: (holdingId: string) =>
+    fetchAPI(`/trade-transactions?positionHoldingId=${encodeURIComponent(holdingId)}`),
   getHoldingPerformance: (holdingId: string) =>
     fetchAPI(`/holdings/${encodeURIComponent(holdingId)}/performance`),
   getDirectEquityCompleteHistory: (params?: { entityIds?: string[] | null; includeUnassigned?: boolean }) => {

@@ -243,11 +243,15 @@ export const equityHoldings = pgTable("equity_holdings", {
   rawHoldingText: text("raw_holding_text"),
   rawRowJson: jsonb("raw_row_json"),
   securityId: varchar("security_id").references(() => securityMaster.id, { onDelete: "set null" }),
+  // Server-owned investment lineage, carried between snapshots. Legacy rows
+  // resolve through their retained source ID and corrected security evidence.
+  positionId: varchar("position_id"),
 }, (t) => [
   index("idx_equity_holdings_security_id").on(t.securityId),
+  index("idx_equity_holdings_position_id").on(t.positionId),
 ]);
 
-export const insertEquityHoldingSchema = createInsertSchema(equityHoldings).omit({ id: true });
+export const insertEquityHoldingSchema = createInsertSchema(equityHoldings).omit({ id: true, positionId: true });
 export type EquityHolding = typeof equityHoldings.$inferSelect;
 export type InsertEquityHolding = z.infer<typeof insertEquityHoldingSchema>;
 

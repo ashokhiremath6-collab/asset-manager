@@ -1,0 +1,18 @@
+---
+name: Investment history lineage
+description: Cross-snapshot identity and correction-chain rules shared by stocks and mutual funds.
+---
+
+Keep durable investment lineage separate from statement-row identity. A copied snapshot retains lineage, while the original transaction continues to reference its immutable source evidence. Resolve legacy links using the historical holding's saved identity corrections before filtering history for the current holding.
+
+**Why:** An identifier-less transaction can have authoritative security identity on its corrected source holding. Requiring the transaction itself to carry an ISIN disconnected valid history after re-import and made individual and portfolio XIRR disagree.
+
+**How to apply:** Use the same resolution policy for holdings, history screens and return calculations. Require unambiguous identity within workspace, portfolio, owner, currency and folio. Never use a similar scheme name as proof. Preserve fresh-entry/removal boundaries and do not rewrite financial evidence to repair a display association.
+
+A rejected historical association must remain rejected through subsequent identity fallbacks.
+
+**Why:** A later ISIN-only fallback can otherwise bypass the earlier folio or lineage rejection and attach history to a different position.
+
+Resolve complete correction/reversal chains before separating consumed current-position transactions from unmatched or exited history.
+
+**Why:** Partitioning first can remove a replacement while leaving its predecessor in another group, reviving superseded purchases and creating phantom open balances. Unmatched history is not proof of an exit; only a reconciled zero balance supports exited-position cash flows.

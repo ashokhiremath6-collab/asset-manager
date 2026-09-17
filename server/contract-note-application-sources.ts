@@ -74,7 +74,9 @@ export async function writeApplicationSnapshot(tx: any, args: {
     portfolioId: args.portfolioId, asOfDate: args.date, sourceName: args.sourceName,
     totalValue: args.rows.reduce((total, row) => total + Number(row.currentValue || 0), 0),
   }).returning();
-  const values = args.rows.map(({ id: _id, snapshotId: _snapshotId, ...row }) => ({ ...row, snapshotId: snapshot.id }));
+  const values = args.rows.map(({ id, snapshotId: _snapshotId, ...row }) => ({
+    ...row, positionId: row.positionId || id || null, snapshotId: snapshot.id,
+  }));
   // Keep below PostgreSQL's parameter limit and avoid one round trip per row.
   for (let i = 0; i < values.length; i += 250) await tx.insert(equityHoldings).values(values.slice(i, i + 250));
   return snapshot.id;

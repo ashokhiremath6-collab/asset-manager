@@ -42,6 +42,7 @@ export function prepareDirectStockWorkingHistory(
   const active = selectCurrentLedgerVersions(rows);
   const matched = new Set<string>();
   const prepared = active.map(row => {
+    if (row.positionLinkBlocked) return row;
     const direct = row.appliedHoldingId ? byId.get(row.appliedHoldingId) : undefined;
     const rowScope = scope(row.entityId, row.portfolioId, row.currency);
     let holding = direct && scope(direct.entityId, direct.portfolioId, direct.currency) === rowScope ? direct : undefined;

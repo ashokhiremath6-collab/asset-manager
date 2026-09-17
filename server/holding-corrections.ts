@@ -282,8 +282,8 @@ export function successorEquityHoldingData(
   effective: Record<string, any>,
   snapshotId: string,
 ): Record<string, any> {
-  const { id: _id, correction: _correction, ...data } = effective;
-  return { ...data, snapshotId };
+  const { id, correction: _correction, ...data } = effective;
+  return { ...data, positionId: data.positionId || id || null, snapshotId };
 }
 
 export function equityHoldingIdentityCollision(

@@ -822,12 +822,15 @@ export class DatabaseStorage implements IStorage {
     return results;
   }
   async createHolding(holding: InsertEquityHolding, tx?: DbClient): Promise<EquityHolding> {
-    const [created] = await (tx ?? db).insert(equityHoldings).values(holding).returning();
+    const [created] = await this.createHoldings([holding], tx);
     return created;
   }
   async createHoldings(holdingsData: InsertEquityHolding[], tx?: DbClient): Promise<EquityHolding[]> {
     if (holdingsData.length === 0) return [];
-    return (tx ?? db).insert(equityHoldings).values(holdingsData).returning();
+    if (!tx) return db.transaction(inner => this.createHoldings(holdingsData, inner));
+    const { assignInvestmentPositionIds } = await import("./investment-position-links");
+    const linked = await assignInvestmentPositionIds(tx, holdingsData);
+    return tx.insert(equityHoldings).values(linked).returning();
   }
   async updateHolding(id: string, data: Partial<InsertEquityHolding>, tx?: DbClient): Promise<EquityHolding | undefined> {
     const [updated] = await (tx ?? db).update(equityHoldings).set(data).where(eq(equityHoldings.id, id)).returning();

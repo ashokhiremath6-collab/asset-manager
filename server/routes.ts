@@ -246,6 +246,7 @@ import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
+import { resolveInvestmentPositionLinks } from "./investment-position-links";
 import { selectEffectiveDirectEquityLedgerRows as selectWorkingDirectStockVersions } from "./direct-equity-complete-history";
 import { retireMissingStockHistory } from "./stock-history-retirement";
 import { saveStockMerger, undoStockMerger, stockMergerBook, StockMergerError } from "./stock-mergers";
@@ -5582,8 +5583,21 @@ export async function registerRoutes(
       // Shared overlay logic — same repricing used by /api/dashboard and
       // /api/family-groups/summary (server/mfLiveNav.ts).
       const liveNavOverlay = await buildMfLiveNavOverlay();
-      const mfTransactions = await withTenantDbContext(getUserId(req), tenantId, tx =>
-        storage.getTradeTransactions(tenantId, tx));
+      const mfCurrentBooks = await Promise.all(mfPortfolios.map(async p => ({
+        portfolio: p, current: await loadCurrentPortfolioHoldingsAcrossOwners(p),
+      })));
+      const mfSourceRows = mfCurrentBooks.flatMap(({ portfolio, current }) =>
+        (current?.holdings || []).map(h => ({ ...h, portfolioId: portfolio.id,
+          entityId: h.entityId || portfolio.entityId || null,
+          currency: h.currency || portfolio.currency || "INR" })));
+      const { mfEffectiveRows, mfTransactions } = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const [rows, transactions] = await Promise.all([
+          overlayHoldingRows(tx, tenantId, "equity_holding", mfSourceRows),
+          storage.getTradeTransactions(tenantId, tx),
+        ]);
+        return { mfEffectiveRows: rows, mfTransactions:
+          await resolveInvestmentPositionLinks(tx, tenantId, rows, transactions) };
+      });
       let pricedLive = 0;
       let eligibleHoldings = 0;
       const valuationMarks: any[] = [];
@@ -5594,20 +5608,14 @@ export async function registerRoutes(
       };
       const expectedNavDate = expectedQuoteDate("NSE.NS");
 
-      for (const p of mfPortfolios) {
+      for (const { portfolio: p, current } of mfCurrentBooks) {
         // Select the newest statement slice for each owner. A raw latest
         // snapshot can contain only one owner's rows and would otherwise
         // silently drop the other owners from the consolidated view.
-        const current = await loadCurrentPortfolioHoldingsAcrossOwners(p);
         if (!current) continue;
         const latest = current.latest;
         if (!latestDate || latest.asOfDate > latestDate) latestDate = latest.asOfDate;
-        const holdings = await overlayHoldingRead(
-          req,
-          tenantId,
-          "equity_holding",
-          current.holdings,
-        );
+        const holdings = mfEffectiveRows.filter(h => h.portfolioId === p.id);
         const portfolioTransactions = mfTransactions.filter(transaction => transaction.portfolioId === p.id);
         const identityCounts = new Map<string, number>();
         for (const row of holdings) {
@@ -8472,7 +8480,7 @@ export async function registerRoutes(
       async tx => {
         const [overlaid, ledger, assignments, noteVersions] = await Promise.all([
           overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings),
-          ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)
+          ["DIRECT_EQUITY", "FOREIGN_STOCKS", "MUTUAL_FUND"].includes(portfolio.type)
             ? tx.select().from(tradeTransactions).where(and(
                 eq(tradeTransactions.tenantId, tenantId),
                 eq(tradeTransactions.portfolioId, portfolio.id),
@@ -8499,12 +8507,14 @@ export async function registerRoutes(
             ? tx.select().from(directStockNoteImports).where(eq(directStockNoteImports.tenantId, tenantId))
             : Promise.resolve([]),
         ]);
-        const workingHoldings = portfolio.type === "DIRECT_EQUITY" ? markDirectStockIdentityConflicts(overlaid.map(h => ({
+        const scopedHoldings = overlaid.map(h => ({
           ...h, id: String(h.id), portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null, currency: h.currency || portfolio.currency || "INR",
-        }))) : overlaid;
-        return { holdings: workingHoldings, ledgerTransactions: portfolio.type === "DIRECT_EQUITY"
-          ? await resolveStockLedgerSnapshotLinks(tx, tenantId, workingHoldings as any,
-            selectWorkingDirectStockVersions({ ledgerRows: ledger, contractNoteImports: noteVersions })) : ledger,
+        }));
+        const workingHoldings = portfolio.type === "DIRECT_EQUITY" ? markDirectStockIdentityConflicts(scopedHoldings) : scopedHoldings;
+        const selectedLedger = portfolio.type === "DIRECT_EQUITY"
+          ? selectWorkingDirectStockVersions({ ledgerRows: ledger, contractNoteImports: noteVersions }) : ledger;
+        return { holdings: workingHoldings, ledgerTransactions: ["DIRECT_EQUITY", "MUTUAL_FUND"].includes(portfolio.type)
+          ? await resolveInvestmentPositionLinks(tx, tenantId, workingHoldings, selectedLedger) : ledger,
           categoryAssignments: assignments };
       },
     );
@@ -8682,12 +8692,17 @@ export async function registerRoutes(
             acceptedValuation: valuation,
             terminalValue: currentValue,
           }) : null;
+      const positionPerformance = stockPerformance || (portfolio.type === "MUTUAL_FUND"
+        ? calculateMfHoldingPerformance({
+            ...ledgerOptions, holding: h, currentValue,
+            valuationDate: valuation.asOfDate, statementDate: snapshotHoldingDate, sourceName: snap.sourceName,
+          }) : null);
       return {
         ...h,
         ...liveValuation,
         purchaseDate,
-        irr: stockPerformance ? stockPerformance.calculatedXirr : ledgerMetrics?.irr ?? displayMetrics?.irr ?? irr,
-        ...(stockPerformance ? { performance: { ...stockPerformance, valuation } } : {}),
+        irr: positionPerformance ? positionPerformance.calculatedXirr : ledgerMetrics?.irr ?? displayMetrics?.irr ?? irr,
+        ...(positionPerformance ? { performance: { ...positionPerformance, valuation } } : {}),
         marketPrice: liveNav ? liveNav.nav : liveValuation.marketPrice ?? h.marketPrice,
         currentValue,
         nativeMarketPrice: liveNav ? liveNav.nav : liveValuation.nativeMarketPrice,
@@ -8744,6 +8759,9 @@ export async function registerRoutes(
         overlayHoldingRows(tx, tenantId, "equity_holding", [sourceHolding]));
 
       if (portfolio.type === "MUTUAL_FUND") {
+        const mfHolding = { ...holding, id: holding.id,
+          entityId: holding.entityId || portfolio.entityId || null,
+          currency: holding.currency || portfolio.currency || "INR" };
         const [overlay, transactions, siblings] = await Promise.all([
           snapshot.evidenceKind === "HISTORY_ONLY"
             ? Promise.resolve(null)
@@ -8769,10 +8787,16 @@ export async function registerRoutes(
           reason: live ? null : "No matching dated AMFI NAV available",
         });
         const performance = calculateMfHoldingPerformance({
-          holding: { ...holding, id: holding.id, currency: holding.currency || portfolio.currency },
-          portfolioId: portfolio.id, transactions,
+          holding: mfHolding,
+          portfolioId: portfolio.id,
+          transactions: await withTenantDbContext(getUserId(req), tenantId, tx =>
+            resolveInvestmentPositionLinks(tx, tenantId, siblings.map(h => ({
+              ...h, portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null,
+              currency: h.currency || portfolio.currency || "INR",
+            })), transactions)),
           allowIdentityMatch: siblings.filter(candidate =>
-            holdingCashFlowIdentityKey({ ...candidate, id: candidate.id }) === holdingCashFlowIdentityKey({ ...holding, id: holding.id })).length === 1,
+            holdingCashFlowIdentityKey({ ...candidate, id: candidate.id, entityId: candidate.entityId || portfolio.entityId || null })
+              === holdingCashFlowIdentityKey(mfHolding)).length === 1,
           currentValue,
           valuationDate: live ? live.date : snapshot.asOfDate, statementDate: snapshot.asOfDate,
           sourceName: snapshot.sourceName,
@@ -10116,14 +10140,23 @@ export async function registerRoutes(
 
         const normalizeIdentity = (value: unknown) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
         const matchesPosition = (trade: any) => {
-          if (trade.appliedHoldingId === holding.id) return true;
+          if (trade.positionLinkBlocked) return false;
           if (trade.portfolioId !== portfolio.id) return false;
-          if (holding.entityId && trade.entityId !== holding.entityId) return false;
+          if ((holding.entityId || portfolio.entityId || null) !== (trade.entityId || null)) return false;
+          if (trade.appliedHoldingId === holding.id) return true;
           if (holding.isin && trade.isin) return normalizeIdentity(holding.isin) === normalizeIdentity(trade.isin);
           if (holding.ticker && trade.ticker) return normalizeIdentity(holding.ticker) === normalizeIdentity(trade.ticker);
           return normalizeIdentity(holding.companyName) === normalizeIdentity(trade.name);
         };
         const all = await storage.getTradeTransactions(tenantId, tx);
+        const historyRows = portfolio.type === "DIRECT_EQUITY"
+          ? await resolveInvestmentPositionLinks(tx, tenantId,
+              (await overlayHoldingRows(tx, tenantId, "equity_holding", holdings)).map(h => ({
+                ...h, portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null,
+                currency: h.currency || portfolio.currency || "INR",
+              })), all)
+          : all;
+        const positionHistoryIds = new Set(historyRows.filter(matchesPosition).map(row => row.id));
         const supersededIds = new Set(all.flatMap((trade: any) => [
           trade.reversalOfTransactionId, trade.correctionOfTransactionId,
         ]).filter(Boolean));
@@ -10131,7 +10164,7 @@ export async function registerRoutes(
           !trade.reversalOfTransactionId &&
           !supersededIds.has(trade.id) &&
           isEditableStockHistoryRow(trade) &&
-          matchesPosition(trade));
+          positionHistoryIds.has(trade.id));
         const actualIds = active.map((trade: any) => trade.id).sort();
         const expectedSorted = Array.from(new Set<string>(expectedIds as string[])).sort();
         if (!sameStockHistoryVersion(expectedSorted, actualIds)) {
@@ -10199,6 +10232,40 @@ export async function registerRoutes(
   app.get("/api/trade-transactions", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const positionHoldingId = typeof req.query.positionHoldingId === "string" ? req.query.positionHoldingId : null;
+    if (positionHoldingId) {
+      const source = await storage.getHolding(positionHoldingId);
+      const snapshot = source ? await storage.getSnapshot(source.snapshotId!) : null;
+      const portfolio = snapshot?.portfolioId ? await storage.getPortfolio(snapshot.portfolioId) : null;
+      if (!source || !snapshot || !portfolio) return res.status(404).json({ message: "Holding not found" });
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      if (["DIRECT_EQUITY", "MUTUAL_FUND"].includes(portfolio.type)) {
+        const rows = await storage.getHoldingsBySnapshot(snapshot.id);
+        const data = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+          const [effective, ledger] = await Promise.all([
+            overlayHoldingRows(tx, tenantId, "equity_holding", rows),
+            storage.getTradeTransactions(tenantId, tx),
+          ]);
+          const current = effective.map(h => ({ ...h, portfolioId: portfolio.id,
+            entityId: h.entityId || portfolio.entityId || null, currency: h.currency || portfolio.currency || "INR" }));
+          const scopedLedger = ledger.filter(t => t.portfolioId === portfolio.id);
+          const projected = await resolveInvestmentPositionLinks(tx, tenantId, current, scopedLedger);
+          const target = current.find(h => h.id === positionHoldingId)!;
+          const identity = holdingCashFlowIdentityKey(target);
+          const unique = current.filter(h => holdingCashFlowIdentityKey(h) === identity).length === 1;
+          return scopedLedger.map((original, index) => {
+            const row = projected[index];
+            const matches = !row.positionLinkBlocked && (row.entityId || null) === (target.entityId || null)
+              && (row.appliedHoldingId === target.id ||
+                unique && row.currency?.toUpperCase() === target.currency.toUpperCase() && tradeCashFlowIdentityKey(row) === identity);
+            // Keep the saved link in the audit payload; the client filters on
+            // this separate, server-resolved association instead of names.
+            return { ...original, resolvedHoldingId: matches ? target.id : null };
+          });
+        });
+        return res.json(data);
+      }
+    }
     const data = await withTenantDbContext(getUserId(req), tenantId, async (tx) =>
       storage.getTradeTransactions(tenantId, tx));
     res.json(data);
