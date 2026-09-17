@@ -23,6 +23,7 @@ import { ManualCashFlowDialog, type ManualCashFlowTarget } from "@/components/Ma
 import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
 import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
 import { ValuationStatus, type ValuationLike } from "@/components/ValuationStatus";
+import { isLiquidBeesHolding, isLiquidBeesResidual } from "@shared/liquid-bees-residual";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -1057,7 +1058,10 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     </td>
                     {!hide.has("quantity") && (
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground">
-                      {h.quantity != null ? Math.round(h.quantity).toLocaleString("en-IN") : "—"}
+                      {h.quantity != null ? (isLiquidBeesHolding(h)
+                        ? h.quantity.toLocaleString("en-IN", { maximumFractionDigits: 6 })
+                        : Math.round(h.quantity).toLocaleString("en-IN")) : "—"}
+                      {isLiquidBeesResidual(h) && <span className="block text-[10px] font-sans text-muted-foreground" title="Fractional Liquid BeES units retained after selling the whole units.">Residual holding</span>}
                     </td>
                     )}
                     {!hide.has("avgCost") && (

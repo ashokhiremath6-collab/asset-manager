@@ -123,6 +123,15 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     : null;
 
   const portfolioId = propPortfolioId || directEquityPortfolio?.id || null;
+  useEffect(() => {
+    const applied = (event: Event) => {
+      if ((event as CustomEvent<{ portfolioIds: string[] }>).detail?.portfolioIds.includes(portfolioId || "")) {
+        setSelectedSnapshotId(null);
+      }
+    };
+    window.addEventListener("contract-note-holdings-applied", applied);
+    return () => window.removeEventListener("contract-note-holdings-applied", applied);
+  }, [portfolioId]);
   const isPMS = portfolioMeta?.type === "PMS";
   const isMutualFundPortfolio = portfolioMeta?.type === "MUTUAL_FUND" || portfolioMeta?.type === "EQUITY_MF";
   const isDirectEquity = !portfolioMeta?.type || portfolioMeta.type === "DIRECT_EQUITY";

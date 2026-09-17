@@ -34,3 +34,29 @@ export function contractNoteRequestError(error: z.ZodError, fallback: string): s
   return error.issues.some(issue => issue.message === CONTRACT_NOTE_ROW_LIMIT_MESSAGE)
     ? CONTRACT_NOTE_ROW_LIMIT_MESSAGE : fallback;
 }
+
+// These choices bind existing records, not client-supplied sale economics.
+// remainingQuantity is allowed only for an explicitly reviewed value-only
+// alternative whose original statement did not preserve its unit balance.
+export const holdingSourceSelectionsSchema = z.array(z.object({
+  key: z.string().min(1).max(300),
+  holdingId: z.string().uuid(),
+  family: z.enum(["equity_holding", "equity_line"]),
+  remainingQuantity: z.number().finite().nonnegative().optional(),
+}).strict()).max(MAX_CONTRACT_NOTE_REVIEW_ROWS).default([]);
+export type HoldingSourceSelection = z.infer<typeof holdingSourceSelectionsSchema>[number];
+
+export type HoldingSourceCandidate = {
+  holdingId: string;
+  family: "equity_holding" | "equity_line";
+  name: string;
+  location: string;
+  quantity: number;
+  valueOnly: boolean;
+};
+export type HoldingSourceReview = {
+  key: string;
+  name: string;
+  soldQuantity: number;
+  candidates: HoldingSourceCandidate[];
+};

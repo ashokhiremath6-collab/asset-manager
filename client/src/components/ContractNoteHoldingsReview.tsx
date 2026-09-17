@@ -2,15 +2,19 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { HoldingSourceReview, HoldingSourceSelection } from "@shared/contract-note-review-request";
+import { isLiquidBeesResidual } from "@shared/liquid-bees-residual";
 
 type Preview = {
   status: "ready" | "blocked" | "applied";
   reviewToken?: string;
   issues: string[];
+  sourceReviews?: HoldingSourceReview[];
   changes: Array<{
     key: string; name: string; entityName: string | null; isin: string | null;
     currency: string; action: string; beforeQuantity: number; quantityChange: number;
     afterQuantity: number; beforeCost: number | null; afterCost: number | null;
+    location?: string; valuationNotice?: string;
   }>;
 };
 const number = (value: number | null) => value == null ? "Unavailable" : value.toLocaleString("en-IN", { maximumFractionDigits: 4 });
@@ -20,30 +24,56 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [applied, setApplied] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, { holdingId: string; family: HoldingSourceSelection["family"]; remaining: string; valueOnly: boolean }>>({});
+  const [selections, setSelections] = useState<HoldingSourceSelection[]>([]);
+  const [sourceDirty, setSourceDirty] = useState(false);
   const { data, error, isFetching, refetch } = useQuery<Preview>({
-    queryKey: ["contract-note-holdings-review", noteId],
+    queryKey: ["contract-note-holdings-review", noteId, selections],
     staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false,
     queryFn: async () => {
-      const response = await fetch(`/api/contract-notes/${noteId}/holdings-preview`, { credentials: "include" });
+      const response = await fetch(`/api/contract-notes/${noteId}/holdings-preview`, {
+        credentials: "include",
+        ...(selections.length ? { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ selections }) } : {}),
+      });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || result.issues?.join(" ") || "Cannot load holdings review");
       return result;
     },
   });
   const done = applied || data?.status === "applied";
+  function reviewSources() {
+    const next: HoldingSourceSelection[] = [];
+    for (const [key, draft] of Object.entries(drafts)) {
+      if (!draft.holdingId) continue;
+      const remaining = draft.remaining.replace(/,/g, "").trim();
+      if (draft.valueOnly && (!/^\d+(\.\d+)?$/.test(remaining) || !Number.isFinite(Number(remaining)))) {
+        setSaveError("Enter the remaining units after sale for each value-only holding."); return;
+      }
+      next.push({ key, family: draft.family, holdingId: draft.holdingId,
+        ...(draft.valueOnly ? { remainingQuantity: Number(remaining) } : {}) });
+    }
+    setSaveError("");
+    setSelections(next);
+    setSourceDirty(false);
+  }
   async function apply() {
-    if (!data?.reviewToken || saving) return;
+    if (!data?.reviewToken || saving || sourceDirty || isFetching) return;
     setSaving(true);
     setSaveError("");
     try {
       const response = await fetch(`/api/contract-notes/${noteId}/apply-holdings`, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reviewToken: data.reviewToken }),
+        body: JSON.stringify({ reviewToken: data.reviewToken, ...(selections.length ? { selections } : {}) }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "Could not apply holdings");
       setApplied(true);
+      // Consolidated queries can use cached source rows: refresh sources first.
+      await client.invalidateQueries({ predicate: query =>
+        ["holdings", "portfolio-snapshots", "equity-line-holdings"].includes(String(query.queryKey[0])) });
       await client.invalidateQueries({ predicate: query => query.queryKey[0] !== "contract-note-holdings-review" });
+      window.dispatchEvent(new CustomEvent("contract-note-holdings-applied", { detail: { portfolioIds: result.affectedPortfolioIds || [] } }));
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Could not confirm the result. Refresh this review before trying again.");
     } finally { setSaving(false); }
@@ -57,14 +87,54 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
       {isFetching && <p role="status">Checking current holdings…</p>}
       {error && <p role="alert" className="text-destructive">{error.message}</p>}
       {done && <p role="status" className="font-medium">This note has been applied to current holdings.</p>}
+      {!done && !!data?.sourceReviews?.length && <section className="space-y-3 rounded-md border p-3" aria-label="Link existing holdings">
+        <h3 className="font-semibold">Link sales to existing holdings</h3>
+        <p className="text-sm text-muted-foreground">These sales need an explicit match. Only eligible holdings for this investor are offered. Linking updates the existing asset in its current section; it does not create another sale.</p>
+        {data.sourceReviews.map(review => <div key={review.key} className="space-y-2">
+          <label className="block text-sm font-medium" htmlFor={`source-${review.key}`}>{review.name} · {number(review.soldQuantity)} units sold</label>
+          <select id={`source-${review.key}`} aria-label={`Existing holding for ${review.name}`}
+            className="h-10 w-full rounded-md border bg-background px-2 text-sm" disabled={saving}
+            value={drafts[review.key]?.holdingId || ""}
+            onChange={event => {
+              const candidate = review.candidates.find(candidate => candidate.holdingId === event.target.value);
+              setDrafts(previous => ({ ...previous, [review.key]: { holdingId: event.target.value,
+                family: candidate?.family || "equity_holding", remaining: "", valueOnly: !!candidate?.valueOnly } }));
+              setSourceDirty(true); setSaveError("");
+            }}>
+            <option value="">Choose the existing holding</option>
+            {review.candidates.map(candidate => <option key={candidate.holdingId} value={candidate.holdingId}>
+              {candidate.location} — {candidate.name} · {candidate.valueOnly ? "Value-only entry" : `${number(candidate.quantity)} units`}
+            </option>)}
+          </select>
+          {!review.candidates.length && <p className="text-sm text-destructive">No eligible source found. Correct the existing holding’s owner or identifiers before applying; do not add a duplicate holding.</p>}
+          {drafts[review.key]?.valueOnly && <label className="block text-sm">
+            Remaining units after this sale
+            <input aria-label={`Remaining units for ${review.name}`} inputMode="decimal" disabled={saving}
+              className="mt-1 h-10 w-full rounded-md border bg-background px-2"
+              value={drafts[review.key].remaining} placeholder="Enter the confirmed remaining balance"
+              onChange={event => {
+                setDrafts(previous => ({ ...previous, [review.key]: { ...previous[review.key], remaining: event.target.value } }));
+                setSourceDirty(true); setSaveError("");
+              }} />
+            <span className="block text-xs text-muted-foreground">The original units were not stored. Before-sale units will be derived as units sold + remaining units. Existing cost and value will be prorated, not treated as a fresh market quote.</span>
+          </label>}
+        </div>)}
+        <Button variant="outline" disabled={saving || isFetching} onClick={reviewSources}>Update holding preview</Button>
+        {sourceDirty && <p className="text-sm font-medium">Update the preview to review these choices before confirming.</p>}
+      </section>}
       {!!data?.issues.length && <ul role="alert" className="list-disc pl-5 text-sm text-destructive">{data.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
       {!!data?.changes.length && <div className="overflow-x-auto"><table className="w-full text-sm">
         <thead><tr className="border-b text-left"><th className="p-2">Security / owner</th><th className="p-2">Current units</th><th className="p-2">Change</th><th className="p-2">After units</th><th className="p-2">Cost before → after</th></tr></thead>
         <tbody>{data.changes.map(change => <tr key={change.key} className="border-b">
-          <td className="p-2"><p className="font-medium">{change.name}</p><p className="text-xs text-muted-foreground">{change.entityName || "Unassigned"} · {change.isin} · {change.action}</p></td>
+          <td className="p-2"><p className="font-medium">{change.name}</p><p className="text-xs text-muted-foreground">{change.entityName || "Unassigned"} · {change.isin} · {change.action}</p>
+            {change.location && <p className="text-xs text-muted-foreground">{change.location}</p>}
+            {change.valuationNotice && <p className="text-xs text-amber-700">{change.valuationNotice}</p>}
+          </td>
           <td className="p-2 tabular-nums">{number(change.beforeQuantity)}</td>
           <td className="p-2 tabular-nums">{change.quantityChange > 0 ? "+" : ""}{number(change.quantityChange)}</td>
-          <td className="p-2 tabular-nums font-medium">{number(change.afterQuantity)}{change.afterQuantity === 0 && <span className="block text-xs">Full exit</span>}</td>
+          <td className="p-2 tabular-nums font-medium">{number(change.afterQuantity)}{change.afterQuantity === 0 && <span className="block text-xs">Full exit</span>}
+            {isLiquidBeesResidual({ ...change, quantity: change.afterQuantity }) && <span className="block text-xs">Residual holding · fractional units</span>}
+          </td>
           <td className="p-2 tabular-nums">{change.currency} {number(change.beforeCost)} → {number(change.afterCost)}</td>
         </tr>)}</tbody>
       </table></div>}
@@ -73,7 +143,7 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" disabled={saving} onClick={onClose}>{done ? "Done" : "Close without applying"}</Button>
         {!done && <Button variant="outline" disabled={saving || isFetching} onClick={async () => { setSaveError(""); await refetch(); }}>Refresh review</Button>}
-        {!done && <Button data-testid="button-confirm-holding-application" disabled={saving || isFetching || !!error || !!saveError || data?.status !== "ready" || !data.reviewToken} onClick={apply}>{saving ? "Applying…" : "Confirm and apply holdings"}</Button>}
+        {!done && <Button data-testid="button-confirm-holding-application" disabled={saving || isFetching || sourceDirty || !!error || !!saveError || data?.status !== "ready" || !data.reviewToken} onClick={apply}>{saving ? "Applying…" : "Confirm and apply holdings"}</Button>}
       </div>
     </DialogContent>
   </Dialog>;

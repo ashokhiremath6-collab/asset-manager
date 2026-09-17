@@ -12,7 +12,11 @@ import {
 import {
   contractNoteHoldingReviews, contractNoteImports, equityLineHoldings, entities,
   tenantMembers, tenants, tradeTransactions, users, portfolios, snapshots, equityHoldings,
+  holdingCorrections,
 } from "@shared/schema";
+import type { HoldingSourceSelection } from "@shared/contract-note-review-request";
+import { applicationPortfolioRows } from "./contract-note-application-sources";
+import { isLiquidBeesResidual } from "@shared/liquid-bees-residual";
 
 const TAG = `cn-reviewed-apply-${Date.now()}`;
 let userId = "", tenantId = "", entityId = "", otherTenantId = "";
@@ -66,13 +70,13 @@ async function historyOnly(rows: any[]) {
     entityName: `${TAG} Owner`, trades: rows, entryMode: "HISTORY_ONLY",
   }));
 }
-async function preview(noteId: string) {
+async function preview(noteId: string, selections?: HoldingSourceSelection[]) {
   return withTenantDbContext(userId, tenantId, (tx) =>
-    previewReviewedContractNoteHoldingApplication(tx as any, { tenantId, userId, noteId }));
+    previewReviewedContractNoteHoldingApplication(tx as any, { tenantId, userId, noteId, selections }));
 }
-async function apply(noteId: string, reviewToken: string) {
+async function apply(noteId: string, reviewToken: string, selections?: HoldingSourceSelection[]) {
   return withTenantDbContext(userId, tenantId, (tx) =>
-    applyReviewedContractNoteHoldingApplication(tx as any, { tenantId, userId, noteId, reviewToken }));
+    applyReviewedContractNoteHoldingApplication(tx as any, { tenantId, userId, noteId, reviewToken, selections }));
 }
 
 test("reviewed historical full exit deletes current bucket row but preserves source evidence", async () => {
@@ -182,5 +186,108 @@ test("existing portfolio note applies every sell fill, preserves snapshot and le
     for (const snapshot of allSnapshots) await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snapshot.id));
     await db.delete(snapshots).where(eq(snapshots.portfolioId, portfolio.id));
     await db.delete(portfolios).where(eq(portfolios.id, portfolio.id));
+  }
+});
+
+test("mixed-register sales use the owner's corrected snapshot, retain fractional residuals and apply atomically", async () => {
+  await wipe();
+  const [peer] = await db.insert(entities).values({ tenantId, userId, name: `${TAG} Peer` }).returning();
+  const [portfolio] = await db.insert(portfolios).values({ tenantId, userId, name: `${TAG} shared stocks`, type: "DIRECT_EQUITY", currency: "INR" }).returning();
+  const [alternative] = await db.insert(portfolios).values({ tenantId, userId, entityId, name: `${TAG} Example InvIT Fund`, type: "ALTERNATIVES", currency: "INR" }).returning();
+  const portfolioIds = [portfolio.id, alternative.id];
+  try {
+    const [baseline] = await db.insert(snapshots).values({ portfolioId: portfolio.id, asOfDate: "2026-08-20", createdAt: new Date("2026-08-20T12:00:00Z"), totalValue: 12000000 }).returning();
+    const [chola, jyoti] = await db.insert(equityHoldings).values([
+      { snapshotId: baseline.id, entityId, companyName: "Example Financial Holdings", quantity: 6755, purchaseValue: 6100000, currentValue: 10132500 },
+      { snapshotId: baseline.id, entityId, companyName: "Example Structures", quantity: 46000, purchaseValue: 680000, currentValue: 491740 },
+    ]).returning();
+    await db.insert(holdingCorrections).values([
+      { tenantId, holdingFamily: "equity_holding", holdingId: chola.id, correctionMode: "OVERLAY", version: 1, beforeValues: {}, afterValues: { isin: "INE149A01033" }, reason: "Synthetic reviewed identity", actorUserId: userId },
+      { tenantId, holdingFamily: "equity_holding", holdingId: jyoti.id, correctionMode: "OVERLAY", version: 1, beforeValues: {}, afterValues: { isin: "INE197A01024" }, reason: "Synthetic reviewed identity", actorUserId: userId },
+    ]);
+    const [laterPeer] = await db.insert(snapshots).values({ portfolioId: portfolio.id, asOfDate: "2026-08-25", createdAt: new Date("2026-08-25T12:00:00Z"), totalValue: 999 }).returning();
+    await db.insert(equityHoldings).values({ snapshotId: laterPeer.id, entityId: peer.id, companyName: "Example Financial Holdings", isin: "INE149A01033", quantity: 116, currentValue: 999 });
+    const [altSnapshot] = await db.insert(snapshots).values({ portfolioId: alternative.id, asOfDate: "2026-08-04", totalValue: 10441200 }).returning();
+    const [invit] = await db.insert(equityHoldings).values({
+      snapshotId: altSnapshot.id, entityId, companyName: "Example InvIT Fund", quantity: 1,
+      purchaseValue: 9900000, avgCost: 9900000, currentValue: 10441200, marketPrice: 10441200,
+    }).returning();
+    const [liquid, peerLiquid] = await db.insert(equityLineHoldings).values([
+      { tenantId, userId, bucket: "STF", entityName: `${TAG} Owner`, name: "Nippon India ETF Liquid BeES", quantity: 10.64, purchaseValue: 10640, marketPrice: 1000, currentValue: 10640 },
+      { tenantId, userId, bucket: "STF", entityName: `${TAG} Peer`, name: "Nippon India ETF Liquid BeES", quantity: 8.44, currentValue: 8440 },
+    ]).returning();
+    const make = (name: string, isin: string, quantity: number, brokerId: string) => ({
+      ...trade("SELL", quantity, quantity * 100), name, isin, symbol: null, exchange: "NSE", series: null, brokerTradeId: brokerId,
+    });
+    const fills = [
+      ...Array.from({ length: 374 }, (_, i) => make("Example Financial Holdings", "INE149A01033", i === 373 ? 41 : 18, `financial-${i}`)),
+      ...Array.from({ length: 1059 }, (_, i) => make("Example InvIT Fund", "INE183W23014", i === 1058 ? 998 : 134, `invit-${i}`)),
+      make("Example Structures", "INE197A01024", 46000, "structures"),
+      make("NIPPON INDIA ETF LIQ", "INF732E01037", 10, "liquid"),
+    ];
+    const imported = await withTenantDbContext(userId, tenantId, tx => applyContractNoteImportToPortfolio(tx as any, {
+      tenantId, userId, portfolio, noteNumber: note(), tradeDate: "2026-09-15",
+      entityName: `${TAG} Owner`, entryMode: "HISTORY_ONLY", trades: fills,
+    }));
+    const first = await preview(imported.noteImportId);
+    assert.equal(first.status, "blocked");
+    assert.equal(first.changes.find(row => row.isin === "INE149A01033")?.afterQuantity, 0);
+    assert.equal(first.changes.find(row => row.isin === "INE197A01024")?.afterQuantity, 0);
+    const reviews = "sourceReviews" in first ? first.sourceReviews || [] : [];
+    assert.equal(reviews.length, 2);
+    assert.equal(reviews.flatMap(r => r.candidates).some(c => c.holdingId === peerLiquid.id), false);
+    const selections: HoldingSourceSelection[] = [
+      { key: "isin:INE183W23014", holdingId: invit.id, family: "equity_holding", remainingQuantity: 22230 },
+      { key: "isin:INF732E01037", holdingId: liquid.id, family: "equity_line" },
+    ];
+    const invalid = await preview(imported.noteImportId, [selections[0], { ...selections[1], holdingId: peerLiquid.id }]);
+    assert.equal(invalid.status, "blocked");
+    const overridden = await preview(imported.noteImportId, [selections[0], { ...selections[1], remainingQuantity: 0 }]);
+    assert.equal(overridden.status, "blocked", "a real unit balance cannot be overridden");
+    const ready = await preview(imported.noteImportId, selections);
+    assert.equal(ready.status, "ready", JSON.stringify(ready.issues));
+    const altChange = ready.changes.find(c => c.isin === "INE183W23014")!;
+    assert.equal(altChange.beforeQuantity, 165000);
+    assert.equal(altChange.afterQuantity, 22230);
+    const residual = ready.changes.find(c => c.isin === "INF732E01037")!;
+    assert.ok(Math.abs(residual.afterQuantity - 0.64) < 0.00001);
+    assert.equal(isLiquidBeesResidual({ ...residual, quantity: residual.afterQuantity }), true);
+    await assert.rejects(() => apply(imported.noteImportId, ready.reviewToken!, [
+      { ...selections[0], remainingQuantity: 0 }, selections[1],
+    ]), /changed since review/i, "a remaining-balance change invalidates the signed review");
+    assert.equal((await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, liquid.id)))[0].quantity, 10.64);
+    // A failure in another register must roll back the stocks and keep token unused.
+    await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
+      await applyReviewedContractNoteHoldingApplication(tx as any, { tenantId, userId, noteId: imported.noteImportId, reviewToken: ready.reviewToken!, selections });
+      throw new Error("simulate post-write failure");
+    }), /simulate post-write failure/);
+    assert.equal((await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, liquid.id)))[0].quantity, 10.64);
+    await apply(imported.noteImportId, ready.reviewToken!, selections);
+    const current = await applicationPortfolioRows(db, portfolio.id);
+    const ownerRows = current.filter(row => row.entityId === entityId);
+    assert.equal(ownerRows.length, 1, "retain one zero owner marker to prevent old holdings resurfacing");
+    assert.equal(ownerRows[0].quantity, 0);
+    assert.equal(ownerRows[0].rawRowJson.__removedDirectStock, true);
+    assert.equal(current.find(row => row.entityId === peer.id)?.quantity, 116);
+    const altCurrent = await applicationPortfolioRows(db, alternative.id);
+    assert.equal(altCurrent[0].quantity, 22230);
+    assert.ok(Math.abs(altCurrent[0].currentValue - 10441200 * 22230 / 165000) < 0.01);
+    assert.equal((await db.select().from(equityHoldings).where(eq(equityHoldings.id, invit.id)))[0].quantity, 1, "original summary evidence is unchanged");
+    const remainingLiquid = (await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, liquid.id)))[0];
+    assert.ok(Math.abs(remainingLiquid.quantity! - 0.64) < 0.00001);
+    assert.ok(Math.abs(remainingLiquid.currentValue! - 640) < 0.01);
+    assert.equal((await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, peerLiquid.id)))[0].quantity, 8.44);
+    assert.equal((await db.select().from(tradeTransactions).where(eq(tradeTransactions.contractNoteImportId, imported.noteImportId))).length, 1435, "no fills lost or new cash flows created");
+    await assert.rejects(() => apply(imported.noteImportId, ready.reviewToken!, selections), /already used/i);
+  } finally {
+    await db.delete(holdingCorrections).where(eq(holdingCorrections.tenantId, tenantId));
+    await wipe();
+    for (const portfolioId of portfolioIds) {
+      const allSnapshots = await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId));
+      for (const snapshot of allSnapshots) await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snapshot.id));
+      await db.delete(snapshots).where(eq(snapshots.portfolioId, portfolioId));
+      await db.delete(portfolios).where(eq(portfolios.id, portfolioId));
+    }
+    await db.delete(entities).where(eq(entities.id, peer.id));
   }
 });

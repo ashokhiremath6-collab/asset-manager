@@ -117,6 +117,12 @@ Large imports must batch independent database writes and bound advisory-lock wai
 
 **How to apply:** Keep holding arithmetic sequential where fills depend on prior fills, but batch snapshot clones and ledger inserts inside the same transaction. Use a transaction-local lock timeout and preserve retry-safe deduplication.
 
+Reviewed holding application must use the current snapshot for each owner, not the last globally inserted snapshot. Cross-register source links require explicit same-owner review, and value-only alternatives require a confirmed remaining unit balance.
+
+**Why:** A later single-owner statement can hide another owner's still-current stock entries. A broker note may also sell assets stored under Alternatives or Short Term Funds. A summary quantity of one is not a real unit balance and does not establish a full exit.
+
+**How to apply:** Keep owner markers through source selection, overlay identity corrections, and bind source choices and declared remaining units to the one-time review. Update all affected registers atomically, preserve the original fills, and prorate existing value/cost without presenting that as a fresh market valuation.
+
 Parsing, reconciliation and confirmation must share the same bounded fill capacity, including review acknowledgements and optional holding links.
 
 **Why:** A large note could be fully parsed and displayed but rejected at approval by a smaller request-array limit. Splitting a source note into partial confirmations is not a safe workaround for document-level deduplication.

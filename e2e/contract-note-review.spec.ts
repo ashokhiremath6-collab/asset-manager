@@ -1,6 +1,74 @@
 import { test, expect } from "@playwright/test";
 import { contractNoteImportRequestSchema } from "../shared/contract-note-review-request";
 
+test("holding statement displays 0.64 Liquid BeES as a residual without rounding to one unit", async ({ page }) => {
+  await page.goto("/contract-note-review-test.html?residual");
+  await expect(page.getByText("Residual holding", { exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "0.64 Residual holding", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByText("Residual holding", { exact: true })).toBeVisible();
+});
+
+test("cross-register review requires explicit links and preserves a fractional Liquid BeES residual", async ({ page }) => {
+  let previews = 0, applies = 0;
+  const invitId = "00000000-0000-4000-8000-000000000002";
+  const liquidId = "00000000-0000-4000-8000-000000000003";
+  const selections = [
+    { key: "isin:INE183W23014", holdingId: invitId, family: "equity_holding", remainingQuantity: 22230 },
+    { key: "isin:INF732E01037", holdingId: liquidId, family: "equity_line" },
+  ];
+  const sourceReviews = [
+    { key: selections[0].key, name: "Example InvIT Fund", soldQuantity: 142770,
+      candidates: [{ holdingId: invitId, family: "equity_holding", name: "Example InvIT Fund", location: "Alternatives", quantity: 1, valueOnly: true }] },
+    { key: selections[1].key, name: "Nippon India ETF Liquid BeES", soldQuantity: 10,
+      candidates: [{ holdingId: liquidId, family: "equity_line", name: "Nippon India ETF Liquid BeES", location: "Short Term Funds", quantity: 10.64, valueOnly: false }] },
+  ];
+  await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [
+    { id: "note", noteNumber: "TEST", tradeDate: "2026-09-15", tradesCount: 1435, entryMode: "HISTORY_ONLY", holdingApplicationStatus: "NOT_APPLIED" },
+  ] }));
+  await page.route("**/api/contract-notes/note/holdings-preview", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: {
+      status: "blocked", changes: [], sourceReviews, issues: ["Link the existing holdings before applying."],
+    } });
+    previews++;
+    expect(route.request().postDataJSON()).toEqual({ selections });
+    return route.fulfill({ json: { status: "ready", reviewToken: "a".repeat(64), issues: [], sourceReviews, changes: [
+      { key: selections[0].key, name: "Example InvIT Fund", isin: "INE183W23014", entityName: "Test owner", currency: "INR", action: "SELL",
+        beforeQuantity: 165000, quantityChange: -142770, afterQuantity: 22230, beforeCost: 9900000, afterCost: 1333800, location: "Alternatives",
+        valuationNotice: "Remaining value and cost are prorated from the existing statement, not a new market valuation." },
+      { key: selections[1].key, name: "Nippon India ETF Liquid BeES", isin: "INF732E01037", entityName: "Test owner", currency: "INR", action: "SELL",
+        beforeQuantity: 10.64, quantityChange: -10, afterQuantity: 0.64, beforeCost: 10640, afterCost: 640, location: "Short Term Funds" },
+    ] } });
+  });
+  await page.route("**/api/contract-notes/note/apply-holdings", route => {
+    applies++;
+    expect(route.request().postDataJSON()).toEqual({ reviewToken: "a".repeat(64), selections });
+    return route.fulfill({ json: { status: "applied", affectedPortfolioIds: [] } });
+  });
+  await page.goto("/contract-note-review-test.html");
+  await page.getByRole("button", { name: "Review holding changes" }).click();
+  const confirm = page.getByTestId("button-confirm-holding-application");
+  await expect(confirm).toBeDisabled();
+  await page.getByLabel("Existing holding for Example InvIT Fund", { exact: true }).selectOption(invitId);
+  await page.getByLabel("Remaining units for Example InvIT Fund").fill("22,230");
+  await page.getByLabel("Existing holding for Nippon India ETF Liquid BeES", { exact: true }).selectOption(liquidId);
+  await expect(confirm).toBeDisabled();
+  await page.getByRole("button", { name: "Update holding preview" }).click();
+  await expect(confirm).toBeEnabled();
+  await expect(page.getByText("Residual holding · fractional units", { exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "0.64 Residual holding · fractional units", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "22,230", exact: true })).toBeVisible();
+  await page.getByLabel("Remaining units for Example InvIT Fund").fill("22000");
+  await expect(confirm).toBeDisabled();
+  await page.getByLabel("Remaining units for Example InvIT Fund").fill("22230");
+  await page.getByRole("button", { name: "Update holding preview" }).click();
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(page.getByText("This note has been applied to current holdings.")).toBeVisible();
+  expect(previews).toBeGreaterThanOrEqual(1);
+  expect(applies).toBe(1);
+});
+
 test("a 1,435-fill note confirms once with every source row and no client-supplied amounts", async ({ page }) => {
   const trades = Array.from({ length: 1435 }, (_, index) => ({
     rowId: index.toString(16).padStart(64, "0"),

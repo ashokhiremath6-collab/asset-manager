@@ -19,6 +19,8 @@ import {
   type DirectEquityImportClassification,
 } from "./direct-equity-complete-history";
 import { applyHoldingCorrectionOverlay } from "./holding-corrections";
+import { applicationPortfolioRows, additionalApplicationSources, writeApplicationSnapshot, type ApplicationSource } from "./contract-note-application-sources";
+import { holdingSourceSelectionsSchema, type HoldingSourceSelection, type HoldingSourceReview } from "@shared/contract-note-review-request";
 
 // ─── Extended trade type ────────────────────────────────────────────────────
 // Carries everything the parser may extract from a broker document. The
@@ -1314,6 +1316,8 @@ type HoldingApplicationChange = {
   currency: string; action: "BUY" | "SELL" | "MIXED";
   beforeQuantity: number; quantityChange: number; afterQuantity: number;
   beforeCost: number | null; afterCost: number | null;
+  location?: string;
+  valuationNotice?: string;
 };
 
 type HoldingApplicationGroup = {
@@ -1321,12 +1325,15 @@ type HoldingApplicationGroup = {
   sourceHoldingId: string | null;
   after: Record<string, any> | null;
   created: boolean;
+  source?: ApplicationSource;
 };
 
 type HoldingApplicationPlan = {
   note: any; portfolio: any | null; bucket: string | null; owner: { id: string | null; name: string | null };
   rows: any[]; groups: HoldingApplicationGroup[]; changes: HoldingApplicationChange[];
   issues: string[]; holdingsSignature: string;
+  sourceReviews: HoldingSourceReview[];
+  selections: HoldingSourceSelection[];
 };
 
 const REVIEW_TTL_MS = 10 * 60 * 1000;
@@ -1370,8 +1377,13 @@ function applicationIssue(message: string, issues: string[]) {
 }
 
 async function buildHoldingApplicationPlan(tx: any, args: {
-  tenantId: string; noteId: string; lock?: boolean;
+  tenantId: string; noteId: string; lock?: boolean; selections?: HoldingSourceSelection[];
 }): Promise<HoldingApplicationPlan> {
+  const selections = holdingSourceSelectionsSchema.parse(args.selections);
+  if (new Set(selections.map(s => s.key)).size !== selections.length ||
+      new Set(selections.map(s => `${s.family}:${s.holdingId}`)).size !== selections.length) {
+    throw httpError("Each security and source holding can be selected only once.", 400);
+  }
   const [note] = await tx.select().from(contractNoteImports).where(and(
     eq(contractNoteImports.id, args.noteId), eq(contractNoteImports.tenantId, args.tenantId),
   )).limit(1);
@@ -1451,12 +1463,11 @@ async function buildHoldingApplicationPlan(tx: any, args: {
   let sourceRows: any[] = [];
   let correctionVersions = new Map<string, number>();
   if (isPortfolio) {
-    const current = await getLatestPortfolioSnapshot(tx, portfolio!.id);
-    const raw = current ? await storage.getHoldingsBySnapshot(current.id, tx) : [];
+    const raw = await applicationPortfolioRows(tx, portfolio!.id);
     // A REMOVAL is itself an effective correction.  Overlay before filtering so
     // a later derived snapshot cannot accidentally resurrect an archived row.
     const effective = await effectiveApplicationRows(tx, args.tenantId, "equity_holding", raw);
-    sourceRows = effective.rows.filter((row: any) => !isRemovedStockHolding(row));
+    sourceRows = effective.rows;
     correctionVersions = effective.correctionVersions;
   } else {
     const query = tx.select().from(equityLineHoldings).where(and(
@@ -1468,7 +1479,17 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     correctionVersions = effective.correctionVersions;
   }
 
-  const baselineSignature = sha256Hex(JSON.stringify({ ledger, holdings: sourceRows
+  const additionalSources = await additionalApplicationSources(tx, {
+    tenantId: args.tenantId, ownerId: owner.id, ownerName: owner.name, lock: args.lock,
+  });
+  // Apply corrections before suggesting links, arithmetic or signing review.
+  for (const family of ["equity_holding", "equity_line"] as const) {
+    const sources = additionalSources.filter(source => source.family === family);
+    const overlaid = await effectiveApplicationRows(tx, args.tenantId, family, sources.map(source => source.holding));
+    sources.forEach((source, i) => { source.holding = overlaid.rows[i]; });
+  }
+  const baselineSignature = sha256Hex(JSON.stringify({ ledger, selections,
+    additionalSources, holdings: sourceRows
     .map((row) => ({ ...row, __correctionVersion: correctionVersions.get(row.id) || 0 }))
     .sort((a, b) => String(a.id).localeCompare(String(b.id))) }));
   const stateById = new Map(sourceRows.map((row) => [row.id, { ...row }]));
@@ -1490,15 +1511,80 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     }
   }
   const groups: HoldingApplicationGroup[] = [];
+  const sourceReviews: HoldingSourceReview[] = [];
+  const usedSelections = new Set<string>();
+  const usedSources = new Set<string>();
   for (const [groupKey, rows] of grouped) {
     const first = rows[0];
     const securityKey = applicationSecurityKey(first);
     const candidates = securityKey ? Array.from(stateById.values()).filter((holding: any) => {
+      if (isRemovedStockHolding(holding)) return false;
       if (isPortfolio ? (holding.entityId || null) !== owner.id : (holding.entityName || null) !== owner.name) return false;
       return applicationSecurityKey({ isin: holding.isin, ticker: holding.ticker, exchange: holding.exchange, series: holding.series }) === securityKey;
     }) : [];
     if (candidates.length > 1) applicationIssue(`"${first.name}" matches multiple current holdings for the reviewed owner.`, issues);
     let state = candidates[0] ? { ...candidates[0] } : null;
+    let selectedSource: ApplicationSource | undefined;
+    const selection = selections.find(s => s.key === (securityKey || groupKey));
+    const allSells = rows.every(row => row.action === "SELL");
+    const soldQuantity = rows.reduce((sum, row) => sum + Number(row.quantity), 0);
+    if (selection && state) applicationIssue(`"${first.name}" already has an exact holding; do not link a second source.`, issues);
+    if (!state && allSells && securityKey) {
+      const localSources: ApplicationSource[] = sourceRows.filter(holding =>
+        isPortfolio ? (holding.entityId || null) === owner.id : (holding.entityName || null) === owner.name
+      ).map(holding => ({
+        family: isPortfolio ? "equity_holding" : "equity_line", holding,
+        portfolioId: isPortfolio ? portfolio!.id : undefined,
+        location: isPortfolio ? "Direct Stocks" : note.bucket, valueOnly: false,
+      }));
+      const proposed = [...localSources, ...additionalSources].filter(source => {
+        const holding = source.holding;
+        if (isRemovedStockHolding(holding) || !(Number(holding.quantity) > 0)) return false;
+        if ((holding.currency || "INR") !== (first.currency || "INR")) return false;
+        const asTrade = { ...first, symbol: first.ticker };
+        if (holdingHasIdentifierConflict(holding, asTrade)) return false;
+        return applicationSecurityKey(holding) === securityKey || isLikelyLegacyNameMatch(holding, asTrade);
+      });
+      sourceReviews.push({
+        key: securityKey, name: first.name, soldQuantity,
+        candidates: proposed.map(source => ({
+          holdingId: source.holding.id, family: source.family, name: source.holding.companyName || source.holding.name,
+          location: source.location, quantity: Number(source.holding.quantity), valueOnly: source.valueOnly,
+        })),
+      });
+      if (selection) {
+        usedSelections.add(selection.key);
+        selectedSource = proposed.find(source => source.holding.id === selection.holdingId && source.family === selection.family);
+        if (!selectedSource) {
+          applicationIssue(`The selected source for "${first.name}" is no longer eligible. Review its owner and identifiers.`, issues);
+        } else {
+          state = { ...selectedSource.holding };
+          if (selectedSource.valueOnly) {
+            if (selection.remainingQuantity == null) {
+              applicationIssue(`Enter the remaining units of "${first.name}" after this sale; its existing entry is value-only.`, issues);
+            } else {
+              const beforeUnits = soldQuantity + selection.remainingQuantity;
+              state.quantity = beforeUnits;
+              state.avgCost = state.purchaseValue == null ? null : Number(state.purchaseValue) / beforeUnits;
+              state.marketPrice = state.currentValue == null ? null : Number(state.currentValue) / beforeUnits;
+            }
+          } else if (selection.remainingQuantity != null) {
+            applicationIssue(`"${first.name}" already has a unit balance; it cannot be overridden in this review.`, issues);
+          }
+          // Explicitly reviewed link enriches this derived holding, not the
+          // original source, and cannot overwrite conflicting identifiers.
+          state.isin ||= first.isin;
+          state.ticker ||= first.ticker;
+          state.exchange ||= first.exchange;
+          state.series ||= first.series;
+        }
+      }
+    }
+    if (state) {
+      const sourceKey = `${selectedSource?.family || (isPortfolio ? "equity_holding" : "equity_line")}:${state.id}`;
+      if (usedSources.has(sourceKey)) applicationIssue(`"${first.name}" would apply more than one security group to the same holding.`, issues);
+      usedSources.add(sourceKey);
+    }
     if (state?.currency && state.currency !== (first.currency || portfolio?.currency || "INR")) {
       applicationIssue(`"${first.name}" has a different currency from the current holding.`, issues);
     }
@@ -1554,20 +1640,30 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     const actions = new Set(rows.map((row) => row.action));
     const afterQuantity = Number(state?.quantity || 0);
     const afterCost = state && afterQuantity > 0 ? numberOrNull(state.purchaseValue) : 0;
+    if (state && (selectedSource?.family === "equity_holding" || (!selectedSource && isPortfolio))) {
+      state.gainValue = state.currentValue == null || afterCost == null ? null : Number(state.currentValue) - afterCost;
+      state.gainPct = afterCost && state.gainValue != null ? (state.gainValue / afterCost) * 100 : null;
+      state.irr = null; // Do not carry a pre-sale statement return onto a derived position.
+    }
     const change: HoldingApplicationChange = {
       key: securityKey || groupKey, name: first.name, entityName: owner.name, isin: first.isin || null,
       currency: first.currency || portfolio?.currency || "INR",
       action: actions.size === 2 ? "MIXED" : first.action,
       beforeQuantity, quantityChange: afterQuantity - beforeQuantity, afterQuantity, beforeCost, afterCost,
+      location: selectedSource?.location || (isPortfolio ? "Direct Stocks" : note.bucket),
+      ...(selectedSource?.valueOnly ? {
+        valuationNotice: "Remaining value and cost are prorated from the existing statement, not a new market valuation.",
+      } : {}),
     };
-    groups.push({ change, sourceHoldingId, after: state, created: !sourceHoldingId && afterQuantity > 0 });
+    groups.push({ change, sourceHoldingId, after: state, created: !sourceHoldingId && afterQuantity > 0, source: selectedSource });
   }
+  if (selections.some(selection => !usedSelections.has(selection.key))) applicationIssue("A source selection does not belong to an unresolved sale in this note.", issues);
   return { note, portfolio, bucket: isPortfolio ? null : note.bucket, owner, rows: sourceRows, groups,
-    changes: groups.map((group) => group.change), issues, holdingsSignature: baselineSignature };
+    changes: groups.map((group) => group.change), issues, holdingsSignature: baselineSignature, sourceReviews, selections };
 }
 
 export async function previewReviewedContractNoteHoldingApplication(tx: any, args: {
-  tenantId: string; userId: string; noteId: string;
+  tenantId: string; userId: string; noteId: string; selections?: HoldingSourceSelection[];
 }) {
   const [alreadyApplied] = await tx.select({
     status: contractNoteImports.holdingApplicationStatus,
@@ -1584,7 +1680,7 @@ export async function previewReviewedContractNoteHoldingApplication(tx: any, arg
     };
   }
   const plan = await buildHoldingApplicationPlan(tx, args);
-  if (plan.issues.length) return { noteId: args.noteId, status: "blocked" as const, changes: plan.changes, issues: plan.issues };
+  if (plan.issues.length) return { noteId: args.noteId, status: "blocked" as const, changes: plan.changes, issues: plan.issues, sourceReviews: plan.sourceReviews };
   const reviewToken = crypto.randomBytes(32).toString("base64url");
   await tx.insert(contractNoteHoldingReviews).values({
     tenantId: args.tenantId, noteImportId: args.noteId, tokenHash: sha256Hex(reviewToken),
@@ -1595,11 +1691,11 @@ export async function previewReviewedContractNoteHoldingApplication(tx: any, arg
     set: { tokenHash: sha256Hex(reviewToken), holdingsSignature: plan.holdingsSignature,
       expiresAt: new Date(Date.now() + REVIEW_TTL_MS), usedAt: null, createdBy: args.userId, createdAt: new Date() },
   });
-  return { noteId: args.noteId, status: "ready" as const, reviewToken, changes: plan.changes, issues: [] as string[] };
+  return { noteId: args.noteId, status: "ready" as const, reviewToken, changes: plan.changes, issues: [] as string[], sourceReviews: plan.sourceReviews };
 }
 
 export async function applyReviewedContractNoteHoldingApplication(tx: any, args: {
-  tenantId: string; userId: string; noteId: string; reviewToken: string;
+  tenantId: string; userId: string; noteId: string; reviewToken: string; selections?: HoldingSourceSelection[];
 }) {
   // Lock the durable token first; the following book lock and signature
   // re-check make concurrent POSTs and stale reviews fail closed.
@@ -1617,36 +1713,54 @@ export async function applyReviewedContractNoteHoldingApplication(tx: any, args:
   }
   if (plan.issues.length) throw httpError(`This note cannot be applied: ${plan.issues.join(" ")}`, 409);
 
-  if (plan.portfolio) {
-    const latest = await getLatestPortfolioSnapshot(tx, plan.portfolio.id);
-    const snapshot = await storage.createSnapshot({
-      portfolioId: plan.portfolio.id, asOfDate: plan.note.tradeDate,
-      sourceName: `Reviewed contract note application — ${plan.note.noteNumber}`,
-      totalValue: latest?.totalValue ?? 0,
-    }, tx);
-    const cloneId = new Map<string, string>();
-    for (const source of plan.rows) {
-      const { id, snapshotId: _snapshotId, ...fields } = source;
-      const created = await storage.createHolding({ ...fields, snapshotId: snapshot.id }, tx);
-      cloneId.set(id, created.id);
+  const sourceAudit: any[] = [];
+  const snapshotGroups = new Map<string, HoldingApplicationGroup[]>();
+  const lineGroups: HoldingApplicationGroup[] = [];
+  for (const group of plan.groups) {
+    const destinationPortfolioId = group.source?.family === "equity_line" ? null
+      : group.source?.portfolioId || plan.portfolio?.id;
+    if (destinationPortfolioId) {
+      const groups = snapshotGroups.get(destinationPortfolioId) || [];
+      groups.push(group);
+      snapshotGroups.set(destinationPortfolioId, groups);
+    } else lineGroups.push(group);
+  }
+  for (const [portfolioId, groups] of snapshotGroups) {
+    const rows = portfolioId === plan.portfolio?.id ? plan.rows
+      : (await effectiveApplicationRows(tx, args.tenantId, "equity_holding",
+        await applicationPortfolioRows(tx, portfolioId))).rows;
+    const afterById = new Map(rows.map(row => [row.id, { ...row }]));
+    const newRows: any[] = [];
+    for (const group of groups) {
+      if (group.sourceHoldingId) {
+        if (!group.after || group.change.afterQuantity <= 0) afterById.delete(group.sourceHoldingId);
+        else afterById.set(group.sourceHoldingId, group.after);
+      } else if (group.after && group.change.afterQuantity > 0) newRows.push(group.after);
     }
-    for (const group of plan.groups) {
-      const targetId = group.sourceHoldingId ? cloneId.get(group.sourceHoldingId) : undefined;
-      if (targetId && (!group.after || group.change.afterQuantity <= 0)) {
-        await storage.deleteHolding(targetId, tx);
-      } else if (targetId && group.after) {
-        const { id: _id, snapshotId: _snapshotId, ...values } = group.after;
-        await storage.updateHolding(targetId, values, tx);
-      } else if (group.after && group.change.afterQuantity > 0) {
-        await storage.createHolding({ ...group.after, snapshotId: snapshot.id } as any, tx);
+    const after = [...afterById.values(), ...newRows];
+    // Keep a zero owner marker only when their final position is gone. Otherwise
+    // entity-scoped views pick the older owner snapshot and resurrect the sale.
+    for (const group of groups.filter(group => group.sourceHoldingId && group.change.afterQuantity === 0)) {
+      const original = rows.find(row => row.id === group.sourceHoldingId);
+      if (original && !after.some(row => (row.entityId || null) === (original.entityId || null))) {
+        after.push({ ...original, quantity: 0, avgCost: 0, marketPrice: 0, purchaseValue: 0,
+          currentValue: 0, gainValue: 0, gainPct: 0, irr: null,
+          rawRowJson: { __removedDirectStock: true, contractNoteExit: plan.note.id } });
       }
     }
-    const after = await storage.getHoldingsBySnapshot(snapshot.id, tx);
-    await storage.updateSnapshotTotalValue(snapshot.id,
-      after.reduce((sum: number, holding: any) => sum + (holding.currentValue || 0), 0), tx);
-  } else {
-    const corrections = await effectiveApplicationRows(tx, args.tenantId, "equity_line", plan.rows);
-    for (const group of plan.groups) {
+    const snapshotId = await writeApplicationSnapshot(tx, {
+      portfolioId, date: plan.note.tradeDate,
+      sourceName: `Reviewed contract note application — ${plan.note.noteNumber}`, rows: after,
+    });
+    sourceAudit.push({ portfolioId, snapshotId, sourceHoldingIds: groups.map(group => group.sourceHoldingId) });
+  }
+  if (lineGroups.length) {
+    const ids = lineGroups.map(group => group.sourceHoldingId).filter((id): id is string => !!id);
+    const raw = ids.length ? await tx.select().from(equityLineHoldings).where(and(
+      eq(equityLineHoldings.tenantId, args.tenantId), inArray(equityLineHoldings.id, ids),
+    )).for("update") : [];
+    const corrections = await effectiveApplicationRows(tx, args.tenantId, "equity_line", raw);
+    for (const group of lineGroups) {
       if (group.sourceHoldingId && group.change.afterQuantity <= 0) {
         await tx.delete(equityLineHoldings).where(and(eq(equityLineHoldings.id, group.sourceHoldingId),
           eq(equityLineHoldings.tenantId, args.tenantId)));
@@ -1675,9 +1789,17 @@ export async function applyReviewedContractNoteHoldingApplication(tx: any, args:
   await tx.update(contractNoteHoldingReviews).set({ usedAt: appliedAt }).where(eq(contractNoteHoldingReviews.id, review.id));
   await tx.update(contractNoteImports).set({
     holdingApplicationStatus: "APPLIED", holdingsAppliedAt: appliedAt, holdingsAppliedBy: args.userId,
-    holdingApplicationJson: { changes: plan.changes, reviewId: review.id, holdingsSignature: plan.holdingsSignature },
+    holdingApplicationJson: { changes: plan.changes, reviewId: review.id, holdingsSignature: plan.holdingsSignature,
+      sourceSelections: plan.selections, sourceSnapshots: sourceAudit,
+      linkedSources: plan.groups.filter(group => group.source).map(group => ({
+        key: group.change.key, family: group.source!.family, portfolioId: group.source!.portfolioId,
+        holdingId: group.sourceHoldingId, before: group.source!.holding,
+        beforeQuantity: group.change.beforeQuantity, afterQuantity: group.change.afterQuantity,
+      })),
+    },
   }).where(and(eq(contractNoteImports.id, args.noteId), eq(contractNoteImports.tenantId, args.tenantId)));
-  return { status: "applied" as const, changes: plan.changes, message: "Reviewed contract note applied to current holdings exactly once." };
+  return { status: "applied" as const, changes: plan.changes, affectedPortfolioIds: [...snapshotGroups.keys()],
+    message: "Reviewed contract note applied to current holdings exactly once." };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

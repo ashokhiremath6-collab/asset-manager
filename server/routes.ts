@@ -209,7 +209,7 @@ import { resolvePersistedFxQuote } from "./persisted-fx";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import {
   contractNoteImportRequestSchema, contractNoteReconciliationRequestSchema, contractNoteRequestError,
-  MAX_CONTRACT_NOTE_REVIEW_ROWS, CONTRACT_NOTE_ROW_LIMIT_MESSAGE,
+  MAX_CONTRACT_NOTE_REVIEW_ROWS, CONTRACT_NOTE_ROW_LIMIT_MESSAGE, holdingSourceSelectionsSchema,
 } from "@shared/contract-note-review-request";
 import { historyOnlyCorrectionErrors } from "./trade-history";
 import { isEditableStockHistoryRow, reconcileStockHistory, sameStockHistoryVersion } from "@shared/stock-history-reconciliation";
@@ -11997,14 +11997,17 @@ export async function registerRoutes(
   // A historical contract note remains immutable evidence until a user reviews
   // this exact current-state preview.  The returned one-time token is durable
   // (hashed at rest), bound to the note and holdings versions, and expires.
-  app.get("/api/contract-notes/:id/holdings-preview", async (req: Request, res: Response) => {
+  const previewContractNoteHoldings = async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const noteId = param(req, "id");
+      const selections = holdingSourceSelectionsSchema.safeParse(req.method === "POST" ? req.body?.selections : []);
+      if (!selections.success) return res.status(400).json({ message: "Invalid holding source selections." });
       const { previewReviewedContractNoteHoldingApplication } = await import("./contractNotes");
       const result = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
-        previewReviewedContractNoteHoldingApplication(tx, { tenantId, userId: getUserId(req), noteId }));
+        previewReviewedContractNoteHoldingApplication(tx, { tenantId, userId: getUserId(req), noteId, selections: selections.data }));
+      res.setHeader("Cache-Control", "no-store");
       res.json(result);
     } catch (err: any) {
       if (err?.statusCode) return res.status(err.statusCode).json({
@@ -12015,19 +12018,23 @@ export async function registerRoutes(
         err.message || "Could not prepare this holding application review.",
       ] });
     }
-  });
+  };
+  app.get("/api/contract-notes/:id/holdings-preview", previewContractNoteHoldings);
+  app.post("/api/contract-notes/:id/holdings-preview", previewContractNoteHoldings);
 
   app.post("/api/contract-notes/:id/apply-holdings", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-      const parsed = sifZ.object({ reviewToken: sifZ.string().min(32).max(256) }).safeParse(req.body);
+      const parsed = sifZ.object({
+        reviewToken: sifZ.string().min(32).max(256), selections: holdingSourceSelectionsSchema,
+      }).safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "A valid holdings review token is required." });
       const noteId = param(req, "id");
       const { applyReviewedContractNoteHoldingApplication } = await import("./contractNotes");
       const result = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
         applyReviewedContractNoteHoldingApplication(tx, {
-          tenantId, userId: getUserId(req), noteId, reviewToken: parsed.data.reviewToken,
+          tenantId, userId: getUserId(req), noteId, reviewToken: parsed.data.reviewToken, selections: parsed.data.selections,
         }));
       res.json(result);
     } catch (err: any) {
