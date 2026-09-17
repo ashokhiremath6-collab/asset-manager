@@ -245,6 +245,7 @@ import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
+import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { selectEffectiveDirectEquityLedgerRows as selectWorkingDirectStockVersions } from "./direct-equity-complete-history";
 import { retireMissingStockHistory } from "./stock-history-retirement";
 import { saveStockMerger, undoStockMerger, stockMergerBook, StockMergerError } from "./stock-mergers";
@@ -8498,10 +8499,12 @@ export async function registerRoutes(
             ? tx.select().from(directStockNoteImports).where(eq(directStockNoteImports.tenantId, tenantId))
             : Promise.resolve([]),
         ]);
-        return { holdings: portfolio.type === "DIRECT_EQUITY" ? markDirectStockIdentityConflicts(overlaid.map(h => ({
+        const workingHoldings = portfolio.type === "DIRECT_EQUITY" ? markDirectStockIdentityConflicts(overlaid.map(h => ({
           ...h, id: String(h.id), portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null, currency: h.currency || portfolio.currency || "INR",
-        }))) : overlaid, ledgerTransactions: portfolio.type === "DIRECT_EQUITY"
-          ? selectWorkingDirectStockVersions({ ledgerRows: ledger, contractNoteImports: noteVersions }) : ledger,
+        }))) : overlaid;
+        return { holdings: workingHoldings, ledgerTransactions: portfolio.type === "DIRECT_EQUITY"
+          ? await resolveStockLedgerSnapshotLinks(tx, tenantId, workingHoldings as any,
+            selectWorkingDirectStockVersions({ ledgerRows: ledger, contractNoteImports: noteVersions })) : ledger,
           categoryAssignments: assignments };
       },
     );
@@ -9018,6 +9021,8 @@ export async function registerRoutes(
           currency: h.currency || portfolio.currency || "INR",
         })));
         const guard = guarded.find(h => h.id === sourceHolding.id);
+        const linkedTransactions = await withTenantDbContext(getUserId(req), tenantId, tx =>
+          resolveStockLedgerSnapshotLinks(tx, tenantId, guarded, transactions));
         const workingHolding = { ...holding, workingHistoryIssue: guard?.workingHistoryIssue };
         const resolver = await loadSecurityQuoteResolver();
         const symbol = !workingHolding.workingHistoryIssue && isLiveQuoteEligibleHolding(holding, portfolio.type)
@@ -9034,7 +9039,7 @@ export async function registerRoutes(
           { quoteSymbol: liveAllowed ? (symbol || undefined) : undefined },
         );
         const performance = calculateStockHoldingPerformance({
-          holding: { ...workingHolding, id: sourceHolding.id }, portfolioId: portfolio.id, transactions, quote, snapshotDate: snapshot.asOfDate,
+          holding: { ...workingHolding, id: sourceHolding.id }, portfolioId: portfolio.id, transactions: linkedTransactions, quote, snapshotDate: snapshot.asOfDate,
           currency: resolveInvestmentCurrency(holding, portfolio),
           quoteSymbol: symbol,
           acceptedValuation: liveValuation.valuation,
@@ -10393,10 +10398,12 @@ export async function registerRoutes(
         buildDirectEquitySnapshotQuantityChecks,
         selectEffectiveDirectEquityLedgerRows,
       } = await import("./direct-equity-complete-history");
-      const ledgerRows = selectEffectiveDirectEquityLedgerRows({
+      const effectiveLedgerRows = selectEffectiveDirectEquityLedgerRows({
         ledgerRows: rawLedgerRows,
         contractNoteImports: data.contractNoteImportRows,
       });
+      const ledgerRows = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        resolveStockLedgerSnapshotLinks(tx, tenantId, currentHoldings, effectiveLedgerRows));
       const snapshotQuantityChecks = buildDirectEquitySnapshotQuantityChecks({
         ledgerRows,
         snapshots: quantitySnapshots,

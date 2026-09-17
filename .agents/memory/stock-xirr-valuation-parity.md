@@ -26,6 +26,12 @@ Aggregate XIRR labels must never fall back to a value-weighted average of indivi
 
 **How to apply:** Require combined dated cash flows for any portfolio or subgroup XIRR. Keep unavailable results unavailable across all summary surfaces. Verify individual returns against actual dates before interpreting a large annualized percentage as a calculation error.
 
+Explicit ledger links must survive replacement snapshots through the effective historical holding, not by rewriting saved trades or matching company names.
+
+**Why:** Reviewed contract-note application creates new holding IDs. An identifier-less manual purchase can remain validly linked to the previous row while identifier-bearing fills match the new row; dropping that purchase makes reconciled history appear incomplete.
+
+**How to apply:** Resolve historical links before per-holding filtering in every return consumer. Batch tenant-scoped source lookups, apply saved source corrections, and require unique exact security identity within the same portfolio, owner and currency. Preserve ambiguity and removed-record guards. Subcategory assignments must remain independent of these projected ledger links.
+
 Show Overall XIRR and Current Holdings XIRR separately. Overall is lifetime performance, including completed exits and re-entries. Current Holdings means the open investment cycle, not FIFO-selected unsold lots.
 
 **Why:** The user explicitly chose to retain whole-stock lifetime performance and approved current-cycle purchases, partial sales and dividends since the last full exit as the second measure. A historical gain and a current unrealised loss can coexist legitimately.

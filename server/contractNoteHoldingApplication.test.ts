@@ -12,11 +12,13 @@ import {
 import {
   contractNoteHoldingReviews, contractNoteImports, equityLineHoldings, entities,
   tenantMembers, tenants, tradeTransactions, users, portfolios, snapshots, equityHoldings,
-  holdingCorrections,
+  holdingCorrections, stockCategories, stockCategoryAssignments,
 } from "@shared/schema";
 import type { HoldingSourceSelection } from "@shared/contract-note-review-request";
-import { applicationPortfolioRows } from "./contract-note-application-sources";
+import { applicationPortfolioRows, writeApplicationSnapshot } from "./contract-note-application-sources";
 import { isLiquidBeesResidual } from "@shared/liquid-bees-residual";
+import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
+import { findStockAssignments } from "./stock-categories";
 
 const TAG = `cn-reviewed-apply-${Date.now()}`;
 let userId = "", tenantId = "", entityId = "", otherTenantId = "";
@@ -63,6 +65,48 @@ async function wipe() {
   await db.delete(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
   await db.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId));
 }
+
+test("snapshot replacement retains stored subcategories and resolves corrected historical links without writes", async () => {
+  await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
+    const [portfolio] = await tx.insert(portfolios).values({
+      tenantId, userId, name: `${TAG} source-link-test`, type: "DIRECT_EQUITY", currency: "INR",
+    }).returning();
+    const [snapshot] = await tx.insert(snapshots).values({ portfolioId: portfolio.id, asOfDate: "2026-08-20" }).returning();
+    const [old] = await tx.insert(equityHoldings).values({
+      snapshotId: snapshot.id, entityId, companyName: "Example source stock", quantity: 150,
+      purchaseValue: 199770.33, currentValue: 199770.33, currency: "INR",
+    }).returning();
+    await tx.insert(holdingCorrections).values({
+      tenantId, holdingFamily: "equity_holding", holdingId: old.id, correctionMode: "OVERLAY",
+      version: 1, beforeValues: {}, afterValues: { isin: "INE860A01027" },
+      reason: "Exact reviewed identity", actorUserId: userId,
+    });
+    const [category] = await tx.insert(stockCategories).values({
+      tenantId, portfolioId: portfolio.id, name: "Saved strategy", normalizedName: "saved strategy",
+    }).returning();
+    const [assignment] = await tx.insert(stockCategoryAssignments).values({
+      tenantId, portfolioId: portfolio.id, categoryId: category.id, ownerKey: `id:${entityId}`,
+      normalizedIsin: "INE860A01027", allocatedQuantity: 150,
+    }).returning();
+    const newId = await writeApplicationSnapshot(tx, {
+      portfolioId: portfolio.id, date: "2026-09-15", sourceName: "Reviewed contract note application",
+      rows: [{ ...old, isin: "INE860A01027" }],
+    });
+    const [latest] = await tx.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, newId));
+    const current = [{ ...latest, portfolioId: portfolio.id }];
+    const transaction = { id: "retained-history", portfolioId: portfolio.id, entityId, currency: "INR",
+      appliedHoldingId: old.id, quantity: 150, amount: 199770.33 };
+    const linked = await resolveStockLedgerSnapshotLinks(tx, tenantId, current, [transaction]);
+    assert.equal(linked[0].appliedHoldingId, latest.id, "historical source identity includes its saved correction");
+    assert.equal(transaction.appliedHoldingId, old.id);
+    const assignments = await tx.select().from(stockCategoryAssignments).where(eq(stockCategoryAssignments.portfolioId, portfolio.id));
+    assert.deepEqual(assignments, [assignment], "the subcategory is retained unchanged by the snapshot");
+    assert.equal(findStockAssignments(latest, assignments)[0].categoryId, category.id);
+    const foreign = await resolveStockLedgerSnapshotLinks(tx, otherTenantId, current, [transaction]);
+    assert.equal(foreign[0].appliedHoldingId, old.id, "foreign-tenant sources cannot reconnect");
+    throw new Error("rollback source-link fixture");
+  }), /rollback source-link fixture/);
+});
 
 async function historyOnly(rows: any[]) {
   return withTenantDbContext(userId, tenantId, (tx) => applyContractNoteImport(tx as any, {
