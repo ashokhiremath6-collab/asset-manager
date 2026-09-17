@@ -14,3 +14,9 @@ Renewals are explicit replacements, not inferred matches. Creating the replaceme
 **Why:** Policy numbers can change at renewal, concurrent renewals must not create multiple current records, and retained prior-year documents are the evidence for historical cover.
 
 **How to apply:** Show only current policies in category sections and keep archives collapsed/read-only. Alert on current policies expiring within 30 days and on expired current policies with no replacement.
+
+Keep document upload failures visible and retain the selected file for explicit retries; never rely solely on a short-lived toast or a hidden file input's change event.
+
+**Why:** A valid PDF completed an authenticated development upload/download unchanged, while the reported live failure had no captured upload error. File validity alone does not establish that the user's browser submission succeeded, and selecting an identical file need not emit another change event.
+
+**How to apply:** Show the filename and size, require an explicit attach/replace action, preserve the existing document on failure, and confirm successful persistence before clearing the selected file. Do not claim an unreproduced live failure is fixed solely because development accepts the file.

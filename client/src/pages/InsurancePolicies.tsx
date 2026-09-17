@@ -128,15 +128,18 @@ function formatBytes(value: number | null | undefined) {
 }
 
 async function uploadDocument(policyId: string, file: File) {
+  if (!file.size) throw new Error("This file is empty. Please choose the original policy PDF.");
+  if (file.size > 10 * 1024 * 1024) throw new Error("Policy documents must be 10 MB or smaller.");
   const data = new FormData();
   data.append("document", file);
-  let response = await fetch(`/api/insurance-policies/${policyId}/document`, { method: "PUT", body: data });
-  if (response.status === 404 || response.status === 405) {
-    response = await fetch(`/api/insurance-policies/${policyId}/document`, { method: "POST", body: data });
-  }
+  const response = await fetch(`/api/insurance-policies/${policyId}/document`, { method: "PUT", body: data, credentials: "include" });
   if (!response.ok) {
-    const message = await response.text();
-    throw new Error(message || "Document upload failed");
+    const details = await response.json().catch(() => null);
+    const message = response.status === 401 ? "Your session has expired. Sign in again, then retry the upload."
+      : response.status === 403 ? "You do not have permission to attach documents to this policy."
+      : response.status === 413 ? "Policy documents must be 10 MB or smaller."
+      : details?.message || `Document upload failed (${response.status}). Please retry.`;
+    throw new Error(message);
   }
 }
 
@@ -631,7 +634,7 @@ function InsurancePerformanceDialog({ policy, readOnly = false }: { policy: Regi
   );
 }
 
-function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged, readOnly }: {
+export function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged, readOnly }: {
   policy: RegisterPolicy;
   onRemoveDocument: () => void;
   onDocumentChanged: () => void;
@@ -639,6 +642,9 @@ function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged, readOnly 
 }) {
   const { toast } = useToast();
   const [uploading, setUploading] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const metadata = documentMetadata(policy);
   const fileName = metadata?.fileName || metadata?.filename || metadata?.originalName || metadata?.name || "Policy document";
   const size = formatBytes(metadata?.fileSize ?? metadata?.size);
@@ -647,25 +653,47 @@ function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged, readOnly 
   const replace = async (file?: File) => {
     if (!file) return;
     setUploading(true);
+    setUploadError(null);
     try {
       await uploadDocument(policy.id, file);
+      await onDocumentChanged();
       toast({ title: metadata ? "Policy document replaced" : "Policy document uploaded" });
-      onDocumentChanged();
+      setUploadOpen(false);
+      setSelectedFile(null);
     } catch (error) {
-      toast({ title: "Unable to upload document", description: error instanceof Error ? error.message : "Upload failed", variant: "destructive" });
+      setUploadError(error instanceof Error ? error.message : "Upload failed. Please retry.");
     } finally {
       setUploading(false);
     }
   };
 
+  const uploadDialog = <Dialog open={uploadOpen} onOpenChange={open => { if (!uploading) setUploadOpen(open); }}>
+    <DialogContent>
+      <DialogHeader><DialogTitle>{metadata ? "Replace policy document" : "Upload policy document"}</DialogTitle></DialogHeader>
+      <p className="text-sm">{policy.policyName}</p>
+      <Label htmlFor={`policy-file-${policy.id}`}>Policy PDF or image</Label>
+      <Input id={`policy-file-${policy.id}`} type="file" accept=".pdf,application/pdf,.jpg,.jpeg,.png,.webp"
+        disabled={uploading} onChange={event => {
+          const file = event.target.files?.[0];
+          if (file) { setSelectedFile(file); setUploadError(null); }
+          event.target.value = "";
+        }} />
+      <p className="text-xs text-muted-foreground">PDF, JPEG, PNG or WebP. Maximum 10 MB. PDFs are stored as documents; text extraction is not required.</p>
+      {selectedFile && <p className="text-sm break-all" role="status">Selected: {selectedFile.name} ({formatBytes(selectedFile.size)})</p>}
+      {metadata && <p className="text-sm">The existing document stays attached unless this upload succeeds.</p>}
+      {uploadError && <p role="alert" className="text-sm text-destructive break-words">{uploadError} Your selected file is retained while this dialog is open.</p>}
+      <Button type="button" disabled={!selectedFile || uploading} onClick={() => replace(selectedFile || undefined)}>
+        {uploading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Uploading…</> : uploadError ? "Retry upload" : metadata ? "Replace document" : "Attach document"}
+      </Button>
+    </DialogContent>
+  </Dialog>;
+
   if (!metadata) {
     if (readOnly) return <span className="text-xs text-muted-foreground">No retained document</span>;
     return (
-      <Label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium hover:bg-muted">
-        {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-        Upload
-        <Input type="file" accept=".pdf,image/*" className="hidden" disabled={uploading} onChange={(event) => replace(event.target.files?.[0])} />
-      </Label>
+      <><Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 px-2.5 text-xs" onClick={() => setUploadOpen(true)}>
+        <Upload className="h-3.5 w-3.5" />Upload
+      </Button>{uploadDialog}</>
     );
   }
 
@@ -687,14 +715,14 @@ function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged, readOnly 
         <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs">
           <a href={`/api/insurance-policies/${policy.id}/document?download=true`} download><Download className="mr-1 h-3.5 w-3.5" />Download</a>
         </Button>
-        {!readOnly && <Label className="inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-xs font-medium hover:bg-muted">
-          {uploading ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Paperclip className="mr-1 h-3.5 w-3.5" />}Replace
-          <Input type="file" accept=".pdf,image/*" className="hidden" disabled={uploading} onChange={(event) => replace(event.target.files?.[0])} />
-        </Label>}
+        {!readOnly && <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setUploadOpen(true)}>
+          <Paperclip className="mr-1 h-3.5 w-3.5" />Replace
+        </Button>}
         {!readOnly && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive hover:text-destructive" onClick={() => {
           if (confirm("Remove this policy document?")) onRemoveDocument();
         }}><Trash2 className="mr-1 h-3.5 w-3.5" />Remove</Button>}
       </div>
+      {!readOnly && uploadDialog}
     </div>
   );
 }
