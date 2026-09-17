@@ -601,6 +601,7 @@ export default function Alternatives() {
                   alt.performance?.historyReviewNote ? "Calculated XIRR: based on recorded cash flows and entered dates." : null,
                 ].filter(Boolean).join(" · ") || null,
                 subLabel: alt.entityName || null,
+                subLabelTitle: "Holder",
                 groupId: alt.category || "Other",
                 groupLabel: alt.category || "Other",
                 purchaseDate: alt.purchaseDate ?? null,
@@ -642,7 +643,7 @@ export default function Alternatives() {
                   <tr className="border-b border-border/60">
                     <SortTh label="S.No. / Name" k="name" />
                     <SortTh label="Category" k="category" />
-                    <SortTh label="Entity" k="entityName" />
+                    <SortTh label="Holder" k="entityName" />
                     <SortTh label="Manager / Provider" k="manager" />
                     <th className="px-4 py-3 text-right">Purchase Date</th>
                     <th className="px-4 py-3 text-right">Purchase Value</th>

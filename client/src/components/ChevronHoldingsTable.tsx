@@ -45,6 +45,8 @@ export interface ChevronRow {
   nameCaption?: string | null;
   /** Small letters below the name (typically the entity). */
   subLabel?: string | null;
+  /** An explicit label promotes the subtitle above explanatory captions. */
+  subLabelTitle?: string;
   groupId: string;
   groupLabel: string;
   irr?: number | null;
@@ -212,10 +214,11 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="dialog-holding-detail">
         <DialogHeader>
           <DialogTitle className="pr-6 leading-snug">{row.name}</DialogTitle>
+          {row.subLabelTitle && <p className="text-sm font-medium">{row.subLabelTitle}: {row.subLabel || "Unassigned"}</p>}
           {row.nameCaption && <p className="text-xs text-muted-foreground">{row.nameCaption}</p>}
           {(row.subLabel || row.groupLabel) && (
             <div className="text-xs text-muted-foreground">
-              {[row.subLabel, row.groupLabel].filter(Boolean).join(" · ")}
+              {[row.subLabelTitle ? null : row.subLabel, row.groupLabel].filter(Boolean).join(" · ")}
             </div>
           )}
         </DialogHeader>
@@ -981,10 +984,16 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         )}
                         <div>
                           <div className="font-medium leading-tight max-w-[340px]">{h.name}</div>
+                          {h.subLabelTitle && (
+                            <div className="text-xs font-medium text-foreground mt-1 max-w-[340px] break-words"
+                              data-testid={`text-${testIdPrefix}-holder-${h.id}`}>
+                              <span className="text-muted-foreground">{h.subLabelTitle}:</span> {h.subLabel || "Unassigned"}
+                            </div>
+                          )}
                           {h.nameCaption && (
                             <div className="text-[11px] text-muted-foreground mt-0.5">{h.nameCaption}</div>
                           )}
-                          {h.subLabel && (
+                          {h.subLabel && !h.subLabelTitle && (
                             <div className="text-[11px] text-muted-foreground lowercase mt-0.5">{h.subLabel.toLowerCase()}</div>
                           )}
                         </div>

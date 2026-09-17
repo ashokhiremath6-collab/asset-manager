@@ -1,5 +1,36 @@
 import { expect, test } from "@playwright/test";
 
+test("each alternative clearly identifies its holder before return notes, including unassigned entries", async ({ page }) => {
+  const owners = ["Example Family Holdings Pvt Ltd", "Second Investor", null];
+  await page.route("**/api/**", route => route.fulfill({ json: [] }));
+  await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
+  await page.route("**/api/portfolios/alternatives-list", route => route.fulfill({ json: owners.map((entityName, index) => ({
+    id: `holder-${index}`, name: "Same InvIT Fund", entityName, category: "Invits", currency: "INR",
+    latestValue: 100, purchaseValue: 90, statedIrr: 8, asOfDate: "2026-08-31",
+    performance: { calculationStatus: "incomplete", calculatedPostTaxXirr: null, reportedXirr: 0.08,
+      rateUnit: "fraction", historyReviewNote: "Recorded history only." },
+  })) }));
+  await page.goto("/alternatives-performance-test.html");
+  for (const [index, owner] of owners.entries()) {
+    const row = page.getByTestId(`row-alt-holding-holder-${index}`);
+    const holder = row.getByTestId(`text-alt-holder-holder-${index}`);
+    await expect(holder).toHaveText(`Holder: ${owner || "Unassigned"}`);
+    await expect(holder).toBeVisible();
+    const holderBox = await holder.boundingBox();
+    const noteBox = await row.getByText(/Statement-reported XIRR:/).boundingBox();
+    expect(holderBox!.y + holderBox!.height).toBeLessThanOrEqual(noteBox!.y);
+  }
+  await page.getByTestId("row-alt-holding-holder-0").click();
+  await expect(page.getByTestId("dialog-holding-detail").getByText(`Holder: ${owners[0]}`, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId("text-alt-holder-holder-0")).toBeVisible();
+  await page.screenshot({ path: "/tmp/alternative-holder-mobile.png", fullPage: true });
+  await page.getByRole("button", { name: "Detailed", exact: true }).click();
+  await expect(page.getByRole("columnheader", { name: "Holder" })).toBeVisible();
+  await expect(page.getByTestId("row-alternative-holder-0").getByText(owners[0]!, { exact: true })).toBeVisible();
+});
+
 test("only calculated net XIRRs appear; combined/category rates are not averages", async ({ page }) => {
   let missing = false;
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
