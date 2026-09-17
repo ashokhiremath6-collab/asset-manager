@@ -11,6 +11,7 @@ import { AlertTriangle, Loader2, Upload } from "lucide-react";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { ContractNoteHoldingsReview } from "./ContractNoteHoldingsReview";
+import { ContractNoteAssetSummary } from "./ContractNoteAssetSummary";
 
 /**
  * Shared contract-note import panel: upload a broker contract note,
@@ -661,6 +662,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               </Button>
             </span>
           </div>
+          <ContractNoteAssetSummary trades={parsed.trades} selectedRowIds={chosen.map(trade => trade.rowId)} />
           <div className="border rounded-md max-h-64 overflow-auto">
             <table className="w-full text-xs">
               <thead className="bg-muted/50 sticky top-0">

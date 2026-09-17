@@ -1,4 +1,39 @@
 import { test, expect } from "@playwright/test";
+test("preapproval asset summary combines fills and follows selection without importing", async ({ page }) => {
+  let imports = 0;
+  const base = { name: "Example InvIT", isin: "INE000A01018", exchange: "NSE", series: "EQ",
+    symbol: "EXAMPLE", action: "BUY", charges: 0, needsReview: false };
+  const trades = [
+    { ...base, rowId: "a", quantity: 10, price: 100, netAmount: 1000 },
+    { ...base, rowId: "b", quantity: 30, price: 120, netAmount: 3600 },
+    { ...base, rowId: "c", action: "SELL", quantity: 5, price: 130, netAmount: 650 },
+  ];
+  await page.route("**/api/entities", route => route.fulfill({ json: [] }));
+  await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [] }));
+  await page.route("**/api/contract-notes/parse", route => route.fulfill({ json: {
+    trades, tradeDate: "2026-09-17", noteNumber: "TEST", parseSessionId: "fixture",
+    documentType: "CONTRACT_NOTE", documentConfidence: 1, warnings: [], alreadyImported: false,
+  } }));
+  await page.route("**/api/contract-notes/reconcile-preview", route => route.fulfill({ json: { items: [], summary: {} } }));
+  await page.route("**/api/contract-notes/import", route => { imports++; return route.fulfill({ json: {} }); });
+  await page.goto("/contract-note-review-test.html?parse");
+  await page.getByTestId("input-contract-note-file").setInputFiles({ name: "fixture.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7\nfixture") });
+  const summary = page.getByTestId("cn-asset-summary");
+  await expect(summary.getByText("3 fills · 2 asset/side groups · INR")).toBeVisible();
+  await expect(summary.getByRole("cell", { name: "₹115", exact: true })).toBeVisible();
+  await expect(summary.getByText("Net payable: ₹3,950.00")).toBeVisible();
+  await page.getByTestId("checkbox-cn-trade-1").uncheck();
+  await summary.getByRole("button", { name: "Selected for approval" }).click();
+  await expect(summary.getByText("2 fills · 2 asset/side groups · INR")).toBeVisible();
+  await expect(summary.getByText("Net payable: ₹350.00")).toBeVisible();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(summary.getByText("No trades selected.", { exact: false })).toBeVisible();
+  await summary.getByRole("button", { name: "All parsed trades" }).click();
+  await expect(summary.getByText("Net payable: ₹3,950.00")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await summary.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  expect(imports).toBe(0);
+});
 test("explicit evidence review keeps manual cash authoritative and refreshes after linking", async ({ page }) => {
   let saves = 0;
   await page.route("**/api/contract-notes/evidence-links/candidates", route => route.fulfill({ json: saves ? [] : [{
