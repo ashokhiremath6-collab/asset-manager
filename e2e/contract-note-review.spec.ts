@@ -1,4 +1,47 @@
 import { test, expect } from "@playwright/test";
+import { contractNoteImportRequestSchema } from "../shared/contract-note-review-request";
+
+test("a 1,435-fill note confirms once with every source row and no client-supplied amounts", async ({ page }) => {
+  const trades = Array.from({ length: 1435 }, (_, index) => ({
+    rowId: index.toString(16).padStart(64, "0"),
+    name: "Example InvIT", isin: "INE000A01018", exchange: "NSE", series: "EQ",
+    symbol: "EXAMPLE", action: "SELL", quantity: 1, price: 100, netAmount: 99, charges: 1,
+    needsReview: false,
+  }));
+  let imports = 0;
+  await page.route("**/api/entities", route => route.fulfill({ json: [] }));
+  await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [] }));
+  await page.route("**/api/contract-notes/parse", route => route.fulfill({ json: {
+    trades, tradeDate: "2026-09-17", noteNumber: "LARGE-TEST",
+    parseSessionId: "00000000-0000-4000-8000-000000000001",
+    documentType: "CONTRACT_NOTE", documentConfidence: 1, warnings: [],
+  } }));
+  await page.route("**/api/contract-notes/reconcile-preview", route => route.fulfill({ json: { items: [], summary: {} } }));
+  await page.route("**/api/contract-notes/import", route => {
+    const payload = route.request().postDataJSON();
+    expect(contractNoteImportRequestSchema.safeParse(payload).success).toBe(true);
+    expect(payload.selectedRowIds).toEqual(trades.map(trade => trade.rowId));
+    expect(payload.reviewedRowIds).toEqual([]);
+    expect(payload.trades).toBeUndefined();
+    imports++;
+    return route.fulfill({ json: { noteId: "large-note", imported: 1435, entryMode: "HISTORY_ONLY" } });
+  });
+  await page.route("**/api/contract-notes/large-note/holdings-preview", route => route.fulfill({
+    json: { status: "blocked", changes: [], issues: ["Synthetic note: holding application is not part of this test."] },
+  }));
+  await page.goto("/contract-note-review-test.html?parse");
+  await page.getByTestId("input-contract-note-file").setInputFiles({
+    name: "large-fixture.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7\nsynthetic"),
+  });
+  await expect(page.getByTestId("cn-asset-summary").getByText("1435 fills · 1 asset/side groups · INR")).toBeVisible();
+  const confirm = page.getByTestId("button-confirm-contract-note");
+  await expect(confirm).toBeEnabled();
+  await expect(confirm).toContainText("Confirm 1435 trades");
+  await confirm.click();
+  await expect(page.getByText("Synthetic note: holding application is not part of this test.")).toBeVisible();
+  expect(imports).toBe(1);
+});
+
 test("preapproval asset summary combines fills and follows selection without importing", async ({ page }) => {
   let imports = 0;
   const base = { name: "Example InvIT", isin: "INE000A01018", exchange: "NSE", series: "EQ",

@@ -207,6 +207,10 @@ import { aggregateHoldingInrProjection, valueLiveHolding } from "./live-holding-
 import { calculateAuthoritativeLrsHeadline } from "./lrs-headline";
 import { resolvePersistedFxQuote } from "./persisted-fx";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
+import {
+  contractNoteImportRequestSchema, contractNoteReconciliationRequestSchema, contractNoteRequestError,
+  MAX_CONTRACT_NOTE_REVIEW_ROWS, CONTRACT_NOTE_ROW_LIMIT_MESSAGE,
+} from "@shared/contract-note-review-request";
 import { historyOnlyCorrectionErrors } from "./trade-history";
 import { isEditableStockHistoryRow, reconcileStockHistory, sameStockHistoryVersion } from "@shared/stock-history-reconciliation";
 import { selectPmsInceptionDate } from "./pms-inception";
@@ -11653,6 +11657,9 @@ export async function registerRoutes(
         alreadyImported = !!existing;
       }
 
+      if (result.trades.length > MAX_CONTRACT_NOTE_REVIEW_ROWS) {
+        return res.status(422).json({ message: CONTRACT_NOTE_ROW_LIMIT_MESSAGE });
+      }
       const parseSessionId = cacheContractNoteParseSession({
         tenantId,
         userId: getUserId(req),
@@ -11674,16 +11681,9 @@ export async function registerRoutes(
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-      const parsed = sifZ.object({
-        parseSessionId: sifZ.string().uuid(),
-        tradeDate: sifZ.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-        bucket: sifZ.enum(["PROMOTER", "IIFL"]).optional(),
-        portfolioId: sifZ.string().trim().min(1).max(100).optional(),
-        entityName: sifZ.string().trim().max(200).nullish(),
-        selectedRowIds: sifZ.array(sifZ.string().regex(/^[a-f0-9]{64}$/i)).max(1000).optional(),
-      }).safeParse(req.body);
+      const parsed = contractNoteReconciliationRequestSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ message: "Invalid reconciliation preview request" });
+        return res.status(400).json({ message: contractNoteRequestError(parsed.error, "Invalid reconciliation preview request") });
       }
       const { parseSessionId, tradeDate, bucket, portfolioId, entityName, selectedRowIds } = parsed.data;
       if ((!bucket && !portfolioId) || (bucket && portfolioId)) {
@@ -11767,23 +11767,9 @@ export async function registerRoutes(
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
 
-      const bodySchema = sifZ.object({
-        parseSessionId: sifZ.string().uuid(),
-        noteNumber: sifZ.string().trim().min(1).max(100).optional(),
-        tradeDate: sifZ.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-        bucket: sifZ.enum(["PROMOTER", "IIFL"]).optional(),
-        portfolioId: sifZ.string().trim().min(1).max(100).optional(),
-        entityName: sifZ.string().trim().max(200).nullish(),
-        selectedRowIds: sifZ.array(sifZ.string().regex(/^[a-f0-9]{64}$/i)).min(1).max(1000),
-        reviewedRowIds: sifZ.array(sifZ.string().regex(/^[a-f0-9]{64}$/i)).max(1000).default([]),
-        holdingLinks: sifZ.array(sifZ.object({
-          rowId: sifZ.string().regex(/^[a-f0-9]{64}$/i),
-          holdingId: sifZ.string().uuid(),
-        })).max(1000).default([]),
-      });
-      const parsed = bodySchema.safeParse(req.body);
+      const parsed = contractNoteImportRequestSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ message: "Invalid import payload", errors: parsed.error.flatten() });
+        return res.status(400).json({ message: contractNoteRequestError(parsed.error, "Invalid import payload"), errors: parsed.error.flatten() });
       }
       const {
         parseSessionId, noteNumber, tradeDate, bucket, portfolioId, entityName,

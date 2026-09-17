@@ -117,6 +117,12 @@ Large imports must batch independent database writes and bound advisory-lock wai
 
 **How to apply:** Keep holding arithmetic sequential where fills depend on prior fills, but batch snapshot clones and ledger inserts inside the same transaction. Use a transaction-local lock timeout and preserve retry-safe deduplication.
 
+Parsing, reconciliation and confirmation must share the same bounded fill capacity, including review acknowledgements and optional holding links.
+
+**Why:** A large note could be fully parsed and displayed but rejected at approval by a smaller request-array limit. Splitting a source note into partial confirmations is not a safe workaround for document-level deduplication.
+
+**How to apply:** Reject unsupported sizes before offering approval, keep all request-array bounds aligned, and test confirmation with more than a thousand distinct source fills. Never truncate or aggregate the source fills to fit a request limit.
+
 Once a user corrects a parsed DBS ledger row, the corrected row's date and economics are authoritative. Do not automatically reuse the old linked cash leg unless the active row is still explicitly parser-marked as a DBS security leg.
 
 **Why:** Correction lineage can intentionally replace a recent DBS transaction with older manual history while retaining source-link metadata for audit. Reusing the stale cash leg moves the corrected investment cash flow back to the original statement date and distorts XIRR. Reporting-currency defaults on manual history can also differ from the original DBS leg currency, so a currency mismatch must not preserve an otherwise superseded cash leg.
