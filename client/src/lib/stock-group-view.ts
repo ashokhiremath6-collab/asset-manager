@@ -17,7 +17,7 @@ export function sliceStockGroup<T extends GroupHolding>(holding: T, selection: s
   const allocations = holding.stockCategoryAllocations ??
     (holding.stockCategory ? [{ ...holding.stockCategory, quantity: holding.quantity }] : []);
   const selected = allocations.filter(a => selection === COMBINED_STOCK_GROUP
-    ? /^stocks[123]$/.test(normalized(a.name))
+    ? /^stocks(?:india)?[123]$/.test(normalized(a.name))
     : a.id === selection);
   const totalQuantity = Number(holding.quantity);
   const quantity = Math.min(totalQuantity, selected.reduce((sum, a) => sum + Math.max(0, Number(a.quantity) || 0), 0));

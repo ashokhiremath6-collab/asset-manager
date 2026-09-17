@@ -31,6 +31,36 @@ test("combined selection sums split allocations once and excludes unrelated/unas
   assert.equal(sliceStockGroup(full, "all"), full);
 });
 
+test("combined selection includes Stocks India 1, 2 and 3 as well as their short names", () => {
+  const names = ["Stocks India 1", "Stocks India 2", "Stocks India 3", "Stocks 1", "Stocks 2", "Stocks 3", "  STOCKS  INDIA  2  "];
+  for (const name of names) {
+    const selected = sliceStockGroup(holding(name, 100, 110, name), COMBINED_STOCK_GROUP);
+    assert.equal(selected?.quantity, 10, name);
+    assert.equal(selected?.currentValue, 110, name);
+  }
+  for (const name of ["Stocks India 4", "Stocks 12", "Stocks India 10", "Algorithm", "VH HDFC"]) {
+    assert.equal(sliceStockGroup(holding(name, 100, 110, name), COMBINED_STOCK_GROUP), null, name);
+  }
+});
+
+test("combined Stocks India view sums only the three selected strategies into one holding", () => {
+  const full = holding("split", 100, 110);
+  const split = { ...full, stockCategoryAllocations: [
+    { id: "one", name: "Stocks India 1", quantity: 2 },
+    { id: "two", name: "Stocks India 2", quantity: 3 },
+    { id: "three", name: "Stocks India 3", quantity: 4 },
+    { id: "other", name: "Algorithm", quantity: 1 },
+  ] };
+  const selected = sliceStockGroup(split, COMBINED_STOCK_GROUP)!;
+  assert.equal(selected.quantity, 9);
+  assert.equal(selected.purchaseValue, 90);
+  assert.equal(selected.currentValue, 99);
+  assert.deepEqual(selected.stockCategoryAllocations, split.stockCategoryAllocations,
+    "retain complete allocation evidence for editing; only displayed quantities and values are sliced");
+  assert.equal(split.quantity, 10, "the original holding is unchanged");
+  assert.equal(sliceStockGroup(split, "two")?.quantity, 3, "individual filters remain unchanged");
+});
+
 test("combined XIRR uses dated amounts rather than averaging component returns", () => {
   const holdings = [holding("a", 100, 110), holding("b", 900, 1350, "Stocks 2")];
   const report = history(holdings);
