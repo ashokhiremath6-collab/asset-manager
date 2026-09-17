@@ -71,7 +71,62 @@ test("PMS XIRR excludes flows later than the terminal statement", () => {
   });
   assert.equal(result.includedFlowCount, 1);
   assert.equal(result.afterValuationFlowCount, 1);
+  assert.equal(result.totalInvested, 1_000);
+  assert.equal(result.recordedTotalInvested, 1_500);
+  assert.equal(result.afterValuationInvested, 500);
+  assert.equal(result.absoluteGain, 100);
   assert.ok(result.calculatedXirr != null);
+});
+
+test("crore-scale PMS totals include September contributions without changing August performance", () => {
+  for (const { before, later, value } of [
+    { before: 120_000_000, later: 40_000_000, value: 157_700_000 },
+    { before: 146_769_000, later: 20_000_000, value: 205_700_000 },
+  ]) {
+    const opening = { date: "2025-01-01", amount: before, type: "INVESTMENT" };
+    const baseline = calculatePmsXirrComparison({ flows: [opening], currentValue: value, terminalDate: "2026-08-31" });
+    const updated = calculatePmsXirrComparison({
+      flows: [opening, { date: "2026-09-16", amount: later, type: "INVESTMENT" }],
+      currentValue: value, terminalDate: "2026-08-31",
+    });
+    assert.equal(updated.recordedTotalInvested, before + later);
+    assert.equal(updated.totalInvested, before);
+    assert.equal(updated.afterValuationInvested, later);
+    assert.equal(updated.absoluteGain, baseline.absoluteGain);
+    assert.equal(updated.calculatedXirr, baseline.calculatedXirr);
+    assert.equal(updated.calculatedPostTaxXirr, baseline.calculatedPostTaxXirr);
+    const nextValuation = calculatePmsXirrComparison({
+      flows: [opening, { date: "2026-09-16", amount: later, type: "INVESTMENT" }],
+      currentValue: value + later, terminalDate: "2026-09-30",
+    });
+    assert.equal(nextValuation.totalInvested, before + later);
+    assert.equal(nextValuation.afterValuationInvested, 0);
+    assert.equal(nextValuation.afterValuationFlowCount, 0);
+  }
+});
+
+test("all-date cash totals respect corrections, reversals, net returns and exact valuation boundary", () => {
+  const result = calculatePmsXirrComparison({
+    flows: [
+      { id: "old", date: "2026-01-01", amount: 1000, type: "INVESTMENT" },
+      { id: "corrected", supersedesId: "old", date: "2026-01-01", amount: 800, type: "CONTRIBUTION" },
+      { id: "void", date: "2026-09-16", amount: 999, type: "INVESTMENT" },
+      { supersedesId: "void", entryKind: "REVERSAL", date: "2026-09-16", amount: 999, type: "INVESTMENT" },
+      { date: "2026-08-31", amount: 50, type: "INVESTMENT" },
+      { date: "2026-09-16", amount: 100, type: "INVESTMENT" },
+      { date: "2026-08-31", amount: 90, grossAmount: 100, withholdingTax: 10, type: "DIVIDEND" },
+      { date: "2026-09-16", amount: 180, grossAmount: 200, withholdingTax: 20, type: "INTEREST" },
+      { date: "2026-09-16", amount: 30, type: "TAX_PAYMENT" },
+    ],
+    currentValue: 900, terminalDate: "2026-08-31",
+  });
+  assert.equal(result.recordedTotalInvested, 950);
+  assert.equal(result.totalInvested, 850);
+  assert.equal(result.afterValuationInvested, 100);
+  assert.equal(result.recordedTotalReturned, 270);
+  assert.equal(result.totalReturned, 90);
+  assert.equal(result.afterValuationReturned, 180);
+  assert.equal(result.absoluteGain, 150);
 });
 
 test("a malformed authoritative flow makes calculated XIRR unavailable", () => {

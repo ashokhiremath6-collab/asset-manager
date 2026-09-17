@@ -25,6 +25,12 @@ A single Alternatives holding's saved dated purchase may provide the opening inv
 
 **How to apply:** Clearly disclose the saved purchase amount/date and the assumption of no unrecorded intervening flows. Any explicit investment ledger takes precedence; ambiguous contribution or repayment histories require review. Correcting a misclassified investment to a distribution permits the saved purchase basis, but reversing an investment must not resurrect it implicitly.
 
+Headline contribution and return totals must cover the full active recorded history, separately from valuation-date gain and XIRR inputs. Later transfers do not update an older statement valuation.
+
+**Why:** A valuation-cutoff subtotal labelled “Total Inflows” made newly recorded contributions appear missing, despite their inclusion in the ledger footer.
+
+**How to apply:** Show the full contribution/return totals, disclose the valuation-date subtotals and later transfer amounts, and keep gain/XIRR cutoff-bound until a newer valuation exists. Preserve a separately disclosed saved opening purchase when used for Alternatives; never fabricate a new closing value by adding transfers to an old statement.
+
 PMS/Alternatives source ledgers remain append-only even for manually entered rows. Edits must create linked corrections, and financial consumers must select the active correction chain.
 
 **Why:** Reconciliation protects the original evidence with database triggers; a visible Edit form and an UPDATE RLS policy do not mean an in-place update is permitted. Never disable those protections to make an editor save.

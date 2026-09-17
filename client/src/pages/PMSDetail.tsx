@@ -225,7 +225,7 @@ const FLOW_TYPES = [
   { value: "CAPITAL_DISTRIBUTION", label: "Capital distribution", shortLabel: "Capital distribution", color: "text-emerald-600", sign: "+", help: "An older imported capital-return entry." },
 ];
 
-function PerformanceTaxSection({ portfolioId, currency, fundName, ownerName, assetLabel = "PMS" }: { portfolioId: string; currency: string; fundName: string; ownerName?: string | null; assetLabel?: string }) {
+export function PerformanceTaxSection({ portfolioId, currency, fundName, ownerName, assetLabel = "PMS" }: { portfolioId: string; currency: string; fundName: string; ownerName?: string | null; assetLabel?: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showAdd, setShowAdd] = useState(false);
@@ -433,12 +433,25 @@ function PerformanceTaxSection({ portfolioId, currency, fundName, ownerName, ass
           currency={currency} existing={cashFlows} suggested={irrData?.historySetup} />}
         </div>
         {irrData && (
+          <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <MetricTile label="Total Inflows" value={fmtAmt(irrData.totalInvested)} sub={`Invested into ${assetLabel}`} />
-            <MetricTile label="Total Outflows" value={fmtAmt(irrData.totalReturned)} sub="Returned to investor" />
-            <MetricTile label="Current Value" value={fmtAmt(irrData.currentValue)} sub={irrData.asOfDate ? `as of ${formatAssetDate(irrData.asOfDate)}` : undefined} />
-            <MetricTile label="Gain (Pre-Tax)" value={fmtAmt(irrData.absoluteGain)} className={irrData.absoluteGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"} />
+            <MetricTile label="Total Inflows" value={fmtAmt(irrData.recordedTotalInvested == null ? null
+              : irrData.recordedTotalInvested + (irrData.openingPurchaseUsed?.amount || 0))}
+              sub={irrData.openingPurchaseUsed ? "Recorded investments + saved opening purchase" : `All recorded investments into ${assetLabel}`} />
+            <MetricTile label="Total Outflows" value={fmtAmt(irrData.recordedTotalReturned)} sub="All recorded returns to investor" />
+            <MetricTile label="Statement Value" value={fmtAmt(irrData.currentValue)} sub={irrData.asOfDate ? `as of ${formatAssetDate(irrData.asOfDate)}` : "Valuation date unavailable"} />
+            <MetricTile label="Gain (Pre-Tax)" value={fmtAmt(irrData.absoluteGain)} sub={irrData.asOfDate ? `as of ${formatAssetDate(irrData.asOfDate)}; valuation-date basis` : "Valuation date unavailable"} className={irrData.absoluteGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"} />
           </div>
+          {!!irrData.afterValuationFlowCount && (
+            <div data-testid="pms-valuation-cutoff" className="rounded-md border bg-muted/30 p-3 text-sm space-y-1">
+              <p className="font-medium">Total cash flows and statement performance cover different dates.</p>
+              <p>Through {formatAssetDate(irrData.asOfDate)}: invested {fmtAmt(irrData.totalInvested)}; returned {fmtAmt(irrData.totalReturned)}.</p>
+              <p>After that valuation: {fmtAmt(irrData.afterValuationInvested)} invested and {fmtAmt(irrData.afterValuationReturned)} returned.
+                These transfers are included in the totals above, but not in the statement value, gain or XIRR.
+                A newer valuation is needed to measure performance including these transfers.</p>
+            </div>
+          )}
+          </>
         )}
 
         {irrData && (

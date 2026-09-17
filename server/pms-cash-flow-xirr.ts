@@ -108,6 +108,12 @@ export function calculatePmsXirrComparison(input: {
   let includedFlowCount = 0;
   let afterValuationFlowCount = 0;
   let invalidFlowCount = 0;
+  // Ledger totals have no valuation cutoff. Keep the existing totals below
+  // cutoff-bound: changing their meaning would corrupt gain/XIRR consumers.
+  let recordedTotalInvested = 0;
+  let recordedTotalReturned = 0;
+  let afterValuationInvested = 0;
+  let afterValuationReturned = 0;
 
   const activeFlows = activeCashFlows(input.flows);
   const purchaseDate = isoDate(input.openingPurchase?.date);
@@ -137,8 +143,12 @@ export function calculatePmsXirrComparison(input: {
       invalidFlowCount++;
       continue;
     }
+    if (CONTRIBUTION_TYPES.has(flow.type)) recordedTotalInvested += amount;
+    if (RETURN_TYPES.has(flow.type)) recordedTotalReturned += amount;
     if (terminalDateMs > 0 && date.getTime() > terminalDateMs) {
       afterValuationFlowCount++;
+      if (CONTRIBUTION_TYPES.has(flow.type)) afterValuationInvested += amount;
+      if (RETURN_TYPES.has(flow.type)) afterValuationReturned += amount;
       continue;
     }
 
@@ -224,6 +234,10 @@ export function calculatePmsXirrComparison(input: {
         : null,
     totalInvested,
     totalReturned,
+    recordedTotalInvested,
+    recordedTotalReturned,
+    afterValuationInvested,
+    afterValuationReturned,
     totalGrossReturned,
     totalTaxPaid,
     netInvested: totalInvested - totalReturned,
