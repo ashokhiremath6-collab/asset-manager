@@ -2,6 +2,7 @@ import { calculateXIRR } from "@shared/xirr";
 import type { CompleteHistorySecurity, DirectEquityCompleteHistory } from "../../../server/direct-equity-complete-history";
 
 export const COMBINED_STOCK_GROUP = "stocks-1-2-3";
+export const VARUN_STOCK_GROUP = "varun-stocks";
 type Allocation = { id: string; name: string; quantity?: number | null };
 type GroupHolding = {
   id: string; companyName?: string; entityId?: string | null; entityName?: string | null;
@@ -11,13 +12,20 @@ type GroupHolding = {
   stockCategory?: Allocation | null; stockCategoryAllocations?: Allocation[];
 };
 const normalized = (name: string) => name.trim().toLowerCase().replace(/\s+/g, "");
+export const COMBINED_STOCK_GROUPS = [
+  { id: COMBINED_STOCK_GROUP, name: "Stocks 1 + 2 + 3",
+    matches: (name: string) => /^stocks(?:india)?[123]$/.test(normalized(name)) },
+  { id: VARUN_STOCK_GROUP, name: "Varun stocks",
+    matches: (name: string) => ["sajag", "vhhdfc"].includes(normalized(name)) },
+];
 
 export function sliceStockGroup<T extends GroupHolding>(holding: T, selection: string): T | null {
   if (selection === "all") return holding;
+  const combinedGroup = COMBINED_STOCK_GROUPS.find(group => group.id === selection);
   const allocations = holding.stockCategoryAllocations ??
     (holding.stockCategory ? [{ ...holding.stockCategory, quantity: holding.quantity }] : []);
-  const selected = allocations.filter(a => selection === COMBINED_STOCK_GROUP
-    ? /^stocks(?:india)?[123]$/.test(normalized(a.name))
+  const selected = allocations.filter(a => combinedGroup
+    ? combinedGroup.matches(a.name)
     : a.id === selection);
   const totalQuantity = Number(holding.quantity);
   const quantity = Math.min(totalQuantity, selected.reduce((sum, a) => sum + Math.max(0, Number(a.quantity) || 0), 0));
@@ -28,7 +36,7 @@ export function sliceStockGroup<T extends GroupHolding>(holding: T, selection: s
     ...holding, quantity, totalQuantity,
     purchaseValue: scaled(holding.purchaseValue), currentValue: scaled(holding.currentValue),
     gainValue: scaled(holding.gainValue), allocationPct: scaled(holding.allocationPct),
-    stockCategory: { id: selection, name: selection === COMBINED_STOCK_GROUP ? "Stocks 1 + 2 + 3" : selected[0].name },
+    stockCategory: { id: selection, name: combinedGroup?.name || selected[0].name },
   };
 }
 

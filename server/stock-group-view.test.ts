@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { COMBINED_STOCK_GROUP, sliceStockGroup, stockGroupHistory } from "../client/src/lib/stock-group-view";
+import { COMBINED_STOCK_GROUP, COMBINED_STOCK_GROUPS, VARUN_STOCK_GROUP, sliceStockGroup, stockGroupHistory } from "../client/src/lib/stock-group-view";
 import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
 
 const holding = (id: string, cost: number, value: number, category = "Stocks 1", currency = "INR") => ({
@@ -97,4 +97,42 @@ test("currencies remain separate and an empty selection has no invented return",
   const report = history(holdings);
   assert.deepEqual(stockGroupHistory(report, holdings).currencies.map(c => c.currency), ["INR", "USD"]);
   assert.deepEqual(stockGroupHistory(report, []).currencies, []);
+});
+
+test("Varun stocks includes Sajag and VH HDFC, and excludes other categories", () => {
+  assert.equal(COMBINED_STOCK_GROUPS.find(group => group.id === VARUN_STOCK_GROUP)?.name, "Varun stocks");
+  for (const name of ["Sajag", "VH HDFC", " sajag ", " vh  hdfc "]) {
+    const selected = sliceStockGroup(holding(name, 100, 110, name), VARUN_STOCK_GROUP)!;
+    assert.equal(selected.quantity, 10, name);
+    assert.equal(selected.currentValue, 110);
+    assert.equal(selected.stockCategory.name, "Varun stocks");
+  }
+  for (const name of ["Stocks India 1", "Stocks 2", "Stocks India 3", "Algorithm", "Sajag Growth", "HDFC"]) {
+    assert.equal(sliceStockGroup(holding(name, 100, 110, name), VARUN_STOCK_GROUP), null, name);
+  }
+  assert.equal(sliceStockGroup({ ...holding("unassigned", 100, 110), stockCategory: null }, VARUN_STOCK_GROUP), null);
+});
+
+test("Varun stocks combines both allocations once and preserves group performance and individual filters", () => {
+  const full = holding("split", 100, 110);
+  const split = { ...full, stockCategoryAllocations: [
+    { id: "sajag", name: "Sajag", quantity: 4 },
+    { id: "vh", name: "VH HDFC", quantity: 6 },
+  ] };
+  const selected = sliceStockGroup(split, VARUN_STOCK_GROUP)!;
+  assert.equal(selected.quantity, 10);
+  assert.equal(selected.purchaseValue, 100);
+  assert.equal(selected.currentValue, 110);
+  assert.equal(sliceStockGroup(split, "sajag")?.quantity, 4);
+  assert.equal(sliceStockGroup(split, "vh")?.quantity, 6);
+  assert.equal(sliceStockGroup(split, COMBINED_STOCK_GROUP), null);
+  const groupHistory = stockGroupHistory(history([full]), [selected]);
+  assert.equal(groupHistory.currencies[0].securities.length, 1);
+  assert.ok(Math.abs(groupHistory.currencies[0].consolidated.xirrPct! - 10) < 0.001);
+  const partial = { ...split, stockCategoryAllocations: [
+    { id: "sajag", name: "Sajag", quantity: 4 },
+    { id: "other", name: "Algorithm", quantity: 6 },
+  ] };
+  assert.equal(sliceStockGroup(partial, VARUN_STOCK_GROUP)?.currentValue, 44);
+  assert.equal(partial.quantity, 10, "saved holdings and assignments remain unchanged");
 });

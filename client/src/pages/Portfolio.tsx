@@ -43,7 +43,7 @@ import {
 } from "@/lib/direct-equity-consolidation";
 import { selectHoldingXirr } from "@/lib/holding-xirr-display";
 import { stockXirrColumns } from "@/lib/stock-xirr-columns";
-import { COMBINED_STOCK_GROUP, sliceStockGroup, stockGroupHistory } from "@/lib/stock-group-view";
+import { COMBINED_STOCK_GROUPS, sliceStockGroup, stockGroupHistory } from "@/lib/stock-group-view";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
@@ -147,7 +147,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   useEffect(() => {
     if (
       stockCategoryFilter !== "all" &&
-      stockCategoryFilter !== COMBINED_STOCK_GROUP &&
+      !COMBINED_STOCK_GROUPS.some(group => group.id === stockCategoryFilter) &&
       stockCategories &&
       !stockCategories.some((category: any) => category.id === stockCategoryFilter)
     ) {
@@ -520,9 +520,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     () => summarizeValuations(displayedHoldings),
     [displayedHoldings],
   );
-  const selectedStockGroupName = stockCategoryFilter === COMBINED_STOCK_GROUP
-    ? "Stocks 1 + 2 + 3"
-    : stockCategories?.find(category => category.id === stockCategoryFilter)?.name || "Selected group";
+  const selectedStockGroupName = COMBINED_STOCK_GROUPS.find(group => group.id === stockCategoryFilter)?.name
+    || stockCategories?.find(category => category.id === stockCategoryFilter)?.name || "Selected group";
   const directHistory = stockCategoryFilter === "all" ? allDirectHistory
     : allDirectHistory ? stockGroupHistory(allDirectHistory, displayedHoldings) : undefined;
   const xirrColumns = stockXirrColumns(directHistory, displayedHoldings, holdingsListing,
@@ -737,7 +736,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All stocks</SelectItem>
-              <SelectItem value={COMBINED_STOCK_GROUP}>Stocks 1 + 2 + 3</SelectItem>
+              {COMBINED_STOCK_GROUPS.map(group => (
+                <SelectItem key={group.id} value={group.id}>{group.name}</SelectItem>
+              ))}
               {(stockCategories || []).map((category: any) => (
                 <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>
               ))}
