@@ -4,6 +4,7 @@ export interface PmsXirrEvidence {
   date: string;
   sourceStatementDate?: string | null;
   valuationDateAssumption?: string | null;
+  calculationWarnings?: string[];
   calculationStatus: string;
   calculationCurrency: string;
   calculationAsOfDate: string | null;

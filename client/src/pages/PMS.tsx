@@ -52,6 +52,7 @@ interface PmsItem {
   calculationCurrency?: string;
   calculationAsOfDate?: string | null;
   unavailableReason?: string | null;
+  calculationWarnings?: string[];
   xirrCashFlows?: Array<{ date: string; amount: number }>;
   latestReported?: { date: string | null; valuePct: number; label: string } | null;
   investedValue: number | null;
@@ -601,7 +602,8 @@ export default function PMS() {
                 name: pms.name,
                 subLabel: [pms.entityName, `${selectPmsDisplayReturn(pms).label} · ${formatAssetDate(selectPmsDisplayReturn(pms).date)}`,
                   pms.calculationStatus === "ok" && pms.latestReported ? `${pms.latestReported.label}: ${pms.latestReported.valuePct.toFixed(2)}% (${formatAssetDate(pms.latestReported.date)})` : null,
-                  pms.irr == null ? pms.unavailableReason : null].filter(Boolean).join(" · "),
+                  pms.irr == null ? pms.unavailableReason : null,
+                  ...(pms.calculationWarnings || [])].filter(Boolean).join(" · "),
                 groupId: pms.entityName || "Unassigned",
                 groupLabel: pms.entityName || "Unassigned",
                 irr: pms.irr ?? null,

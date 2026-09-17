@@ -72,3 +72,31 @@ test("date assumptions do not bypass opening or extracted-flow safeguards", () =
   assert.equal(calculatePmsStatementPerformance(input).missingOpeningInvestment, true);
   assert.equal(calculatePmsStatementPerformance(input).calculatedPostTaxXirr, null);
 });
+test("minor opening-date discrepancies calculate with a remark and unchanged ledger dates", () => {
+  const input = inputs("Fund", "2026-09-06");
+  input.entries[0].latest.totalValue = 110;
+  input.flows = [{ ...opening, date: "2025-09-01" }];
+  const before = JSON.stringify(input);
+  const result = calculatePmsStatementPerformance(input);
+  assert.equal(result.calculationStatus, "ok");
+  assert.equal(result.missingOpeningInvestment, false);
+  assert.equal(result.calculationWarnings.length, 1);
+  assert.match(result.calculationWarnings[0], /2025-08-31.*2025-09-01.*recorded contribution date/);
+  assert.equal(result.xirrCashFlows?.[0].date, "2025-09-01");
+  assert.equal(buildPmsXirrReview(input)[0].calculationWarnings?.length, 1);
+  assert.equal(JSON.stringify(input), before);
+});
+test("small date discrepancies with material impact remain blocked", () => {
+  const input = inputs("Fund", "2025-09-30");
+  input.flows = [{ ...opening, date: "2025-09-01" }];
+  const result = calculatePmsStatementPerformance(input);
+  assert.equal(result.calculationStatus, "incomplete");
+  assert.equal(result.calculationWarnings.length, 0);
+});
+test("missing opening money and invalid entries remain blockers", () => {
+  const input = inputs("Fund", "2026-09-06");
+  input.flows = [];
+  assert.equal(calculatePmsStatementPerformance(input).calculationStatus, "incomplete");
+  input.flows = [{ ...opening, date: "2025-09-01", amount: -100 }];
+  assert.equal(calculatePmsStatementPerformance(input).calculationStatus, "incomplete");
+});

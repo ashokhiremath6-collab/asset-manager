@@ -5282,6 +5282,7 @@ export async function registerRoutes(
           calculationAsOfDate: performance.asOfDate,
           sourceStatementDate: performance.sourceStatementDate,
           valuationDateAssumption: performance.valuationDateAssumption,
+          calculationWarnings: performance.calculationWarnings,
           xirrCashFlows: performance.xirrCashFlows,
           xirrReview,
           latestReported: performance.latestReported,

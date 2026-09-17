@@ -27,6 +27,7 @@ export function PmsXirrReview({ rows }: { rows: PmsReviewRow[] }) {
         {p.gaps.length ? <ul className="list-disc pl-5 text-amber-700">{p.gaps.map(g => <li key={g}>{g}</li>)}</ul> : <p>Ready at this date in {p.evidence?.calculationCurrency}.</p>}
         <p className="text-muted-foreground">Calculation valuation dates: {p.xirrReview?.map(e => e.date).join(", ") || "none"}</p>
         {p.evidence && <>
+          {p.evidence.calculationWarnings?.map(warning => <p key={warning} role="note" className="text-amber-700">{warning}</p>)}
           {p.evidence.valuationDateAssumption && <p className="text-amber-700">{p.evidence.valuationDateAssumption}</p>}
           {p.evidence.sourceStatementDate && <p>Original statement date: {p.evidence.sourceStatementDate} · Calculation date: {p.evidence.date}</p>}
           <p>{p.evidence.includedFlowCount} recorded cash movements included; {p.evidence.afterValuationFlowCount} later movements excluded. Closing value: {p.evidence.currentValue == null ? "unavailable" : money(p.evidence.currentValue, p.evidence.calculationCurrency)}.</p>

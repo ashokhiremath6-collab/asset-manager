@@ -13,4 +13,4 @@ The user explicitly approved using Clearview's 26 August 2026 reported value unc
 
 **Why:** That mid-month upload was expressly identified as an exception, not permission to carry all funds' valuations forward.
 
-**How to apply:** Keep this exception specific to the approved report. Do not generalize it to future Clearview statements or other managers. Missing history, conflicting dates and currency guards remain effective.
+**How to apply:** Keep this exception specific to the approved report. Do not generalize it to future Clearview statements or other managers. Missing history and currency guards remain effective; immaterial date discrepancies follow the separately approved [warning policy](minor-discrepancy-policy.md).

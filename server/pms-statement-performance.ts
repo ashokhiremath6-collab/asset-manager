@@ -16,6 +16,7 @@ export function buildPmsXirrReview(input: Parameters<typeof calculatePmsStatemen
       currentValue: result.currentValue, includedFlowCount: result.includedFlowCount,
       afterValuationFlowCount: result.afterValuationFlowCount,
       sourceStatementDate: result.sourceStatementDate, valuationDateAssumption: result.valuationDateAssumption,
+      calculationWarnings: result.calculationWarnings,
       missingExtractedFlows: result.missingExtractedFlows, unreadableFlowRows: result.unreadableFlowRows,
       invalidFlowCount: result.invalidFlowCount, missingOpeningInvestment: result.missingOpeningInvestment };
   });
@@ -95,12 +96,35 @@ export function calculatePmsStatementPerformance(input: {
   const firstContributionDate = active.filter(flow => ["INVESTMENT", "CONTRIBUTION"].includes(flow.type)
     && Number(flow.amount) > 0 && assetDateToIso(flow.date))
     .map(flow => assetDateToIso(flow.date)!).sort()[0];
-  const comparison = calculatePmsXirrComparison({
+  let comparison = calculatePmsXirrComparison({
     flows: input.flows, currentValue: value == null ? NaN : Number(value), terminalDate,
     reportedXirrPct: reported.valuePct, expectedOpeningDate,
     includeCashFlows: true,
   });
   const blocked = missingExtractedFlows > 0 || unreadableFlowRows > 0;
+  const calculationWarnings: string[] = [];
+  // A small date mismatch is not missing money. Keep actual ledger dates and
+  // assess its effect rather than silently repairing history or bypassing gaps.
+  const openingGapDays = firstContributionDate && expectedOpeningDate
+    ? (Date.parse(firstContributionDate) - Date.parse(expectedOpeningDate)) / 86_400_000 : NaN;
+  if (!blocked && comparison.missingOpeningInvestment && openingGapDays > 0 && openingGapDays <= 3) {
+    const actual = calculatePmsXirrComparison({
+      flows: input.flows, currentValue: value == null ? NaN : Number(value), terminalDate,
+      reportedXirrPct: reported.valuePct, expectedOpeningDate: firstContributionDate, includeCashFlows: true,
+    });
+    const alternate = calculatePmsXirrComparison({
+      flows: active.map(flow => ["INVESTMENT", "CONTRIBUTION"].includes(flow.type) && flow.date === firstContributionDate
+        ? { ...flow, date: expectedOpeningDate! } : flow),
+      currentValue: value == null ? NaN : Number(value), terminalDate,
+      expectedOpeningDate, includeCashFlows: true,
+    });
+    const impact = actual.calculatedPostTaxXirr != null && alternate.calculatedPostTaxXirr != null
+      ? Math.abs(actual.calculatedPostTaxXirr - alternate.calculatedPostTaxXirr) * 100 : Infinity;
+    if (impact <= 0.05) {
+      comparison = actual;
+      calculationWarnings.push(`Minor opening-date discrepancy: inception is ${expectedOpeningDate}; the first recorded contribution is ${firstContributionDate} (${openingGapDays} day${openingGapDays === 1 ? "" : "s"} later). XIRR uses the recorded contribution date. Using the inception date instead changes XIRR by ${impact.toFixed(4)} percentage points (limit: 0.05). No saved dates or amounts were changed.`);
+    }
+  }
   const calculated = blocked ? null : comparison.calculatedPostTaxXirr;
   return {
     ...comparison,
@@ -116,7 +140,8 @@ export function calculatePmsStatementPerformance(input: {
         : "The dated opening investment is missing from the recorded history."
       : comparison.invalidFlowCount ? "Correct invalid cash-flow entries before calculating XIRR."
       : calculated == null ? "Complete dated investment history and a valid statement closing valuation are required." : null,
-    calculationBasis: ["All recorded dated cash flows for this fund, owner and currency through the terminal statement, plus its closing value once. Earlier closing values are not cash flows. Unrecorded activity would change this result.", terminalDating.assumption].filter(Boolean).join(" "),
+    calculationWarnings,
+    calculationBasis: ["All recorded dated cash flows for this fund, owner and currency through the terminal statement, plus its closing value once. Earlier closing values are not cash flows. Unrecorded activity would change this result.", terminalDating.assumption, ...calculationWarnings].filter(Boolean).join(" "),
     sourceStatementDate: terminalDating.sourceDate, valuationDateAssumption: terminalDating.assumption,
     currentValue: value ?? null, asOfDate: terminalDate, reportedAsOfDate: reported.valuePct != null ? terminalDating.sourceDate : null,
     reportedXirrSource: reported.source, latestReported, calculationCurrency: input.currency,
