@@ -8,3 +8,9 @@ Financial outputs should proceed with a visible remark when a discrepancy is dem
 **Why:** The user explicitly requested warning-based output after a one-day PMS inception/contribution mismatch blocked combined XIRR.
 
 **How to apply:** Measure materiality, retain recorded calculation inputs, and disclose conflicting evidence and the impact. Initial implementation is scoped to PMS opening-date discrepancies; this is not permission to ignore missing cash flows, invalid amounts, currency differences, or unverified valuations. Do not silently change ledger dates or declare other asset calculations tolerant without implementing and testing their own rules.
+
+Discrepancy notices should include an actionable correction path, not just a warning.
+
+**Why:** The user explicitly requested a clear route to rectify discrepancies after approving warning-based output.
+
+**How to apply:** Show the conflicting records, direct users to the relevant existing editor, preserve source evidence, and refresh the calculation after a successful correction. Do not imply that legitimately different dates must be made equal.

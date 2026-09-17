@@ -24,6 +24,7 @@ import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/as
 import { AssetPerformanceComparisonCard } from "@/components/AssetPerformanceComparison";
 import { PmsHistoryEntry } from "@/components/PmsHistoryEntry";
 import { CompactPmsCashFlowDialog } from "@/components/CompactPmsCashFlowDialog";
+import { PmsDiscrepancyResolution } from "@/components/PmsDiscrepancyResolution";
 
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
@@ -277,9 +278,12 @@ function PerformanceTaxSection({ portfolioId, currency, fundName, ownerName, ass
 
   const updateMutation = useMutation({
     mutationFn: (vars: { id: string; data: any }) => api.updatePmsCashFlow(vars.id, vars.data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", portfolioId] });
-      queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", portfolioId] }),
+        queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] }),
+        queryClient.invalidateQueries({ queryKey: ["pms-list"] }),
+      ]);
       setEditFlow(null);
       if (assetLabel === "Alternatives") queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
       toast({ title: "Cash-flow correction recorded", description: "The original entry is retained in the audit history." });
@@ -420,8 +424,14 @@ function PerformanceTaxSection({ portfolioId, currency, fundName, ownerName, ass
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {assetLabel === "PMS" && !flowsLoading && irrData && <PmsDiscrepancyResolution
+          portfolioId={portfolioId} inceptionDate={irrData.historySetup?.initialDate}
+          warnings={irrData.calculationWarnings} reason={irrData.unavailableReason}
+          flows={cashFlows} onEditFlow={startEditFlow} />}
+        <div id="pms-history-entry" className="scroll-mt-4">
         {assetLabel === "PMS" && !flowsLoading && !irrLoading && <PmsHistoryEntry portfolioId={portfolioId}
           currency={currency} existing={cashFlows} suggested={irrData?.historySetup} />}
+        </div>
         {irrData && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <MetricTile label="Total Inflows" value={fmtAmt(irrData.totalInvested)} sub={`Invested into ${assetLabel}`} />

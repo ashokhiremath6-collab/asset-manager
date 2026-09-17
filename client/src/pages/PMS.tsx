@@ -477,6 +477,12 @@ export default function PMS() {
           XIRR uses the approved month-end reporting basis, including Clearview’s assumed 31 August valuation. Actual cash-flow dates are unchanged; later contributions are excluded until a later valuation. Current AUM may include those later contributions.
         </p>
         <PmsXirrReview rows={globalBase} />
+        {globalBase.filter(p => p.calculationWarnings?.length || p.unavailableReason).map(p => (
+          <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-3 text-sm">
+            <span>{p.name} · {p.entityName || "Unassigned"} — {p.calculationWarnings?.length ? "Minor discrepancy; calculation continues." : "Calculation needs review."}</span>
+            <Link className="underline" href={`/pms/${p.id}#resolve-discrepancy`}>Review and correct discrepancy</Link>
+          </div>
+        ))}
       </>}
 
       {/* Filter bar */}
