@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { HoldingSourceReview, HoldingSourceSelection } from "@shared/contract-note-review-request";
 import { isLiquidBeesResidual } from "@shared/liquid-bees-residual";
 
@@ -24,6 +25,7 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [applied, setApplied] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { holdingId: string; family: HoldingSourceSelection["family"]; remaining: string; valueOnly: boolean }>>({});
   const [selections, setSelections] = useState<HoldingSourceSelection[]>([]);
   const [sourceDirty, setSourceDirty] = useState(false);
@@ -42,6 +44,11 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
     },
   });
   const done = applied || data?.status === "applied";
+  function requestClose() {
+    if (saving) return;
+    if (done) onClose();
+    else setConfirmLeave(true);
+  }
   function reviewSources() {
     const next: HoldingSourceSelection[] = [];
     for (const [key, draft] of Object.entries(drafts)) {
@@ -78,12 +85,17 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
       setSaveError(err instanceof Error ? err.message : "Could not confirm the result. Refresh this review before trying again.");
     } finally { setSaving(false); }
   }
-  return <Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
-    <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto" onInteractOutside={event => { if (saving) event.preventDefault(); }}>
+  return <><Dialog open onOpenChange={open => { if (!open) requestClose(); }}>
+    <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto"
+      onInteractOutside={event => { if (saving || !done) event.preventDefault(); }}
+      onEscapeKeyDown={event => { if (saving || !done) { event.preventDefault(); requestClose(); } }}>
       <DialogHeader>
-        <DialogTitle>Review holding changes</DialogTitle>
+        <DialogTitle>{done ? "Holding application" : "Step 2: Review and apply holding changes"}</DialogTitle>
         <DialogDescription>Apply this contract note once to current holdings. The original trades and closed-position history are retained; no extra trade cash flows are added.</DialogDescription>
       </DialogHeader>
+      {!done && <p role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+        Step 1 saved the trades only. Holdings have not been updated. Review the changes below, then select Confirm and apply holdings to finish.
+      </p>}
       {isFetching && <p role="status">Checking current holdings…</p>}
       {error && <p role="alert" className="text-destructive">{error.message}</p>}
       {done && <p role="status" className="font-medium">This note has been applied to current holdings.</p>}
@@ -141,10 +153,16 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
       {!done && <p className="text-sm text-muted-foreground">Confirm only if these transactions have not already been included in your current holdings. Applying updates units and cost. Reversing an applied note is blocked to protect holdings and audit history.</p>}
       {saveError && <p role="alert" className="text-destructive">{saveError} Refresh the review before retrying.</p>}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="outline" disabled={saving} onClick={onClose}>{done ? "Done" : "Close without applying"}</Button>
+        <Button variant="outline" disabled={saving} onClick={requestClose}>{done ? "Done" : "Close without applying"}</Button>
         {!done && <Button variant="outline" disabled={saving || isFetching} onClick={async () => { setSaveError(""); await refetch(); }}>Refresh review</Button>}
         {!done && <Button data-testid="button-confirm-holding-application" disabled={saving || isFetching || sourceDirty || !!error || !!saveError || data?.status !== "ready" || !data.reviewToken} onClick={apply}>{saving ? "Applying…" : "Confirm and apply holdings"}</Button>}
       </div>
     </DialogContent>
-  </Dialog>;
+  </Dialog>
+    <ConfirmDialog open={confirmLeave} onOpenChange={setConfirmLeave}
+      title="Leave holdings unchanged?"
+      description="The trades are saved, but the holding update is not complete. Closing keeps the current units unchanged. You can resume from Recent imports → Review holding changes; do not import the same note again."
+      confirmLabel="Leave without applying" cancelLabel="Continue review" variant="default"
+      onConfirm={onClose} />
+  </>;
 }

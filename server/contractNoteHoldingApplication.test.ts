@@ -278,6 +278,60 @@ async function apply(noteId: string, reviewToken: string, selections?: HoldingSo
     applyReviewedContractNoteHoldingApplication(tx as any, { tenantId, userId, noteId, reviewToken, selections }));
 }
 
+test("a recorded ten-unit Liquid BeES sale can resume after expiry and leave 0.52 units exactly once", async () => {
+  await wipe();
+  const [portfolio] = await db.insert(portfolios).values({
+    tenantId, userId, name: `${TAG} liquid sale`, type: "DIRECT_EQUITY", currency: "INR",
+  }).returning();
+  try {
+    const [holding] = await db.insert(equityLineHoldings).values({
+      tenantId, userId, bucket: "STF", entityName: `${TAG} Owner`,
+      name: "Nippon India ETF Liquid BeES", quantity: 10.52, purchaseValue: 10520,
+      currentValue: 10520, marketPrice: 1000,
+    }).returning();
+    const imported = await withTenantDbContext(userId, tenantId, tx => applyContractNoteImportToPortfolio(tx as any, {
+      tenantId, userId, portfolio, entityName: `${TAG} Owner`,
+      noteNumber: note(), tradeDate: "2026-09-17", entryMode: "HISTORY_ONLY",
+      trades: [{ ...trade("SELL", 10, 9999), name: "NIPPON INDIA ETF LIQ", isin: "INF732E01037", symbol: "LIQUIDBEES" }],
+    }));
+    const readHolding = async () => (await db.select().from(equityLineHoldings)
+      .where(eq(equityLineHoldings.id, holding.id)))[0];
+    assert.ok(Math.abs((await readHolding()).quantity! - 10.52) < 0.00001);
+    const unlinked = await preview(imported.noteImportId);
+    assert.equal(unlinked.status, "blocked", "recording does not authorize matching a legacy name");
+    const selections: HoldingSourceSelection[] = [{
+      key: "isin:INF732E01037", family: "equity_line", holdingId: holding.id,
+    }];
+    const first = await preview(imported.noteImportId, selections);
+    assert.equal(first.status, "ready");
+    assert.ok(Math.abs(first.changes[0].afterQuantity - 0.52) < 0.00001);
+    await withTenantDbContext(userId, tenantId, tx => tx.update(contractNoteHoldingReviews)
+      .set({ expiresAt: new Date(0) }).where(and(
+        eq(contractNoteHoldingReviews.tenantId, tenantId),
+        eq(contractNoteHoldingReviews.noteImportId, imported.noteImportId),
+      )));
+    await assert.rejects(() => apply(imported.noteImportId, first.reviewToken!, selections), /expired/);
+    assert.ok(Math.abs((await readHolding()).quantity! - 10.52) < 0.00001);
+    const resumed = await preview(imported.noteImportId, selections);
+    assert.equal(resumed.status, "ready");
+    await apply(imported.noteImportId, resumed.reviewToken!, selections);
+    const remaining = await readHolding();
+    assert.ok(Math.abs(remaining.quantity! - 0.52) < 0.00001);
+    assert.ok(Math.abs(remaining.currentValue! - 520) < 0.01);
+    assert.ok(isLiquidBeesResidual(remaining));
+    assert.equal((await db.select().from(tradeTransactions)
+      .where(eq(tradeTransactions.contractNoteImportId, imported.noteImportId))).length, 1);
+    await assert.rejects(() => apply(imported.noteImportId, resumed.reviewToken!, selections), /already used|already.*applied/);
+    assert.ok(Math.abs((await readHolding()).quantity! - 0.52) < 0.00001);
+  } finally {
+    await wipe();
+    const history = await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolio.id));
+    for (const snapshot of history) await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snapshot.id));
+    await db.delete(snapshots).where(eq(snapshots.portfolioId, portfolio.id));
+    await db.delete(portfolios).where(eq(portfolios.id, portfolio.id));
+  }
+});
+
 test("reviewed historical full exit deletes current bucket row but preserves source evidence", async () => {
   await wipe();
   await db.insert(equityLineHoldings).values({

@@ -149,6 +149,8 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
   const { data: recent = [] } = useQuery<RecentContractNote[]>({
     queryKey: [recentKey],
     queryFn: () => fetch(recentKey, { credentials: "include" }).then((r) => r.json()),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
   const [undoingId, setUndoingId] = useState<string | null>(null);
   const [reviewId, setReviewId] = useState<string | null>(null);
@@ -236,6 +238,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   initialFile?: File | null;
 }) {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState("");
   const [password, setPassword] = useState("");
@@ -439,6 +442,13 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
         setHoldingLinks({});
       }
       if (!res.ok) throw new Error(data.message || "Import failed");
+      // Recording is already committed even if the subsequent holding review
+      // is closed. Keep the saved note visible so it can be resumed, not reimported.
+      void queryClient.invalidateQueries({ predicate: query => {
+        const key = String(query.queryKey[0]);
+        return key.startsWith("/api/contract-notes/recent") ||
+          ["/api/trade-transactions", "trade-transactions", "gains-summary", "direct-equity-complete-history"].includes(key);
+      } });
       trackEvent("contract_note_import_succeeded", {
         imported_count: Number(data.imported) || 0,
         duplicate_count: Number(data.duplicatesSkipped) || 0,
@@ -447,7 +457,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
         entry_mode: data.entryMode === "HISTORY_ONLY" ? "history_only" : "current_holdings",
       });
       toast({
-        title: `${data.entryMode === "HISTORY_ONLY" ? "Recorded" : "Imported"} ${data.imported} trade${data.imported === 1 ? "" : "s"}`,
+        title: `Step 1 complete: ${data.imported} trade${data.imported === 1 ? "" : "s"} recorded`,
         description: [
           data.duplicatesSkipped
             ? `${data.duplicatesSkipped} duplicate fill${data.duplicatesSkipped === 1 ? " was" : "s were"} skipped.`
@@ -458,7 +468,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           data.reconciliationSummary?.CONFLICT
             ? `${data.reconciliationSummary.CONFLICT} conflict${data.reconciliationSummary.CONFLICT === 1 ? "" : "s"} retained as evidence; manual history remains authoritative.`
             : null,
-          "Current units, cost and valuation were not changed.",
+          "Holdings have not been updated. Complete Step 2 to review and apply the holding changes.",
         ].filter(Boolean).join(" "),
       });
       if (data.noteId) setImportedNoteId(data.noteId);
@@ -763,8 +773,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           >
             {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
             {holdingLinkRequest
-              ? `Confirm link & import ${chosen.length} trade${chosen.length === 1 ? "" : "s"}`
-              : `Confirm ${chosen.length} trade${chosen.length === 1 ? "" : "s"} — reconcile history only`}
+              ? `Record link & ${chosen.length} trade${chosen.length === 1 ? "" : "s"} — continue to holdings review`
+              : `Record ${chosen.length} trade${chosen.length === 1 ? "" : "s"} — continue to holdings review`}
           </Button>
         </div>
       )}

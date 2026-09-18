@@ -21,6 +21,12 @@ The import mode is server-session authority and starts as `HISTORY_ONLY`. A sepa
 
 **How to apply:** Keep initial import balance-neutral. Review exact owner/book/security quantities and costs before applying. Bind the confirmation to user, tenant, note, ledger and effective holdings versions; preserve original ledger evidence without adding duplicate cash flows. Persist application audit and prevent replay. Block reversal of an applied note unless an audited holding inverse is implemented.
 
+For an unchanged balance after a successful import, distinguish recorded trades, a prepared review, and committed holding application before blaming display caching.
+
+**Why:** A live incident had a saved sale and prepared review but no completed holding application. Reimporting or directly reducing the balance could duplicate the sale when the pending note is eventually applied. Missing completion evidence does not establish whether the user closed the review or a confirmation request failed.
+
+**How to apply:** Resume the existing note through a fresh reviewed application. Make incomplete holding updates explicit and keep pending notes discoverable after closing. Test fractional remainders, review expiry and exactly-once recovery without rewriting original trades.
+
 Imported fills reconcile to manual history at confirmation within the exact entity, destination book, strong security identity, action, and date. Read-time projections must honor the persisted result; same-day manual and imported rows with a null legacy status are additive, not an inferred duplicate or conflict.
 
 **Why:** Contract notes prove source facts but must not duplicate a manually entered economic event or override a deliberate correction. Conversely, a same-day manual balance and separate imported fills can both be genuine; inferring disagreement from the date alone dropped valid ONGC shares.

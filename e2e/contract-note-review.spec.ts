@@ -104,7 +104,7 @@ test("a 1,435-fill note confirms once with every source row and no client-suppli
   await expect(page.getByTestId("cn-asset-summary").getByText("1435 fills · 1 asset/side groups · INR")).toBeVisible();
   const confirm = page.getByTestId("button-confirm-contract-note");
   await expect(confirm).toBeEnabled();
-  await expect(confirm).toContainText("Confirm 1435 trades");
+  await expect(confirm).toContainText("Record 1435 trades");
   await confirm.click();
   await expect(page.getByText("Synthetic note: holding application is not part of this test.")).toBeVisible();
   expect(imports).toBe(1);
@@ -195,4 +195,41 @@ test("blocked review cannot apply", async ({ page }) => {
   await page.getByRole("button", { name: "Review holding changes" }).click();
   await expect(page.getByText("Insufficient current units")).toBeVisible();
   await expect(page.getByTestId("button-confirm-holding-application")).toBeDisabled();
+});
+
+test("an unfinished Liquid BeES review warns before closing and can resume without reimporting", async ({ page }) => {
+  let applications = 0;
+  const changes = [{ key: "isin:INF732E01037", name: "Nippon India ETF Liquid BeES", isin: "INF732E01037",
+    entityName: "Test owner", location: "Short Term Funds", currency: "INR", action: "SELL",
+    beforeQuantity: 10.52, quantityChange: -10, afterQuantity: 0.52, beforeCost: 10520, afterCost: 520 }];
+  await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [{
+    id: "note", noteNumber: "RESIDUAL", tradeDate: "2026-09-17", tradesCount: 1,
+    entryMode: "HISTORY_ONLY", holdingApplicationStatus: applications ? "APPLIED" : "NOT_APPLIED",
+  }] }));
+  await page.route("**/api/contract-notes/note/holdings-preview", route => route.fulfill({ json: {
+    status: applications ? "applied" : "ready", changes, issues: [], reviewToken: "a".repeat(64),
+  } }));
+  await page.route("**/api/contract-notes/note/apply-holdings", route => {
+    applications++;
+    return route.fulfill({ json: { status: "applied", changes } });
+  });
+  await page.route("**/api/contract-notes/import", () => { throw new Error("Recovery must not reimport the sale"); });
+  await page.goto("/contract-note-review-test.html");
+  await page.getByRole("button", { name: "Review holding changes" }).click();
+  await expect(page.getByText("Step 1 saved the trades only.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "10.52", exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: /0.52.*Residual holding/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  const leave = page.getByRole("dialog", { name: "Leave holdings unchanged?" });
+  await expect(leave).toBeVisible();
+  await leave.getByRole("button", { name: "Continue review" }).click();
+  await page.getByRole("button", { name: "Close without applying" }).click();
+  await leave.getByRole("button", { name: "Leave without applying" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(applications).toBe(0);
+  await page.getByRole("button", { name: "Review holding changes" }).click();
+  await page.getByTestId("button-confirm-holding-application").click();
+  await expect(page.getByText("This note has been applied to current holdings.")).toBeVisible();
+  await expect(page.getByTestId("button-confirm-holding-application")).toHaveCount(0);
+  expect(applications).toBe(1);
 });
