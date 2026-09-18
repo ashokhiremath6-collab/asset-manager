@@ -27,6 +27,7 @@ async function setup(page: Page) {
   } }));
   await page.route("**/api/snapshots/snapshot-meta/holdings", route => route.fulfill({ json: [holding] }));
   await page.route("**/api/trade-transactions", route => route.fulfill({ json: state.trades }));
+  await page.route("**/api/trade-transactions?positionHoldingId=holding-meta", route => route.fulfill({ json: state.trades }));
   await page.route("**/api/trade-transactions/trade-a", async route => {
     const patch = route.request().postDataJSON();
     state.writes.push(patch);

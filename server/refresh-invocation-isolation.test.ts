@@ -67,10 +67,49 @@ for (const stage of ["portfolio", "holdings"] as const) {
   });
 }
 
-test("NAV starts independently of quote delays and uses fenced persistence", () => {
+test("NAV starts independently and the stock worker only reads the independent NAV worker's results", async () => {
   const scheduler = routes.slice(routes.indexOf("startEndOfDayScheduler(async"));
   assert.ok(scheduler.indexOf("const navWork =") < scheduler.indexOf("let quoteResult:"));
-  assert.match(scheduler, /persist: \(data\) => persistRefreshNavs\(data, refreshContext\)/);
+  const navSource = scheduler.slice(scheduler.indexOf("const navWork ="), scheduler.indexOf("// NAV publication continues"));
+  assert.ok(navSource.includes("const navWork ="));
+  for (const ownsLease of [true, false]) {
+    let release!: (value: Map<string, number>) => void;
+    const pending = new Promise<Map<string, number>>(resolve => { release = resolve; });
+    let started = false, saved = 0;
+    const context = { navProgress: null as any };
+    const sandbox: any = {
+      lockedNavRefreshDue: true, lockedNow: new Date(), marketDate: "2026-09-18",
+      refreshContext: context, navCompleted: false,
+      fetchAmfiCurrentNavs: (options: any) => {
+        started = true;
+        assert.equal(options.forceRefresh, false);
+        assert.equal(options.persist, undefined, "stock worker must not overwrite the NAV worker's data");
+        return pending;
+      },
+      withRefreshBudget: (work: Promise<unknown>) => work,
+      assertRefreshOwner: (owner: unknown) => {
+        assert.equal(owner, context);
+        if (!ownsLease) throw new Error("Refresh lease expired");
+      },
+      currentNavProgress: () => ({ status: "current" }),
+      saveClosingQuoteSnapshot: async (...args: any[]) => {
+        assert.equal(args[5], context);
+        assert.equal(args[4], false, "stock worker does not persist NAV data");
+        saved++;
+      },
+      console: { error: () => {} },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(ts.transpileModule(`${navSource}\nglobalThis.pendingNav = navWork;`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText, sandbox);
+    assert.equal(started, true, "NAV read starts without waiting for stock quotes");
+    assert.equal(saved, 0);
+    release(new Map([["scheme", 100]]));
+    assert.equal(await sandbox.pendingNav, ownsLease ? 1 : 0);
+    assert.equal(saved, ownsLease ? 1 : 0);
+    if (!ownsLease) assert.equal(context.navProgress, null, "expired workers cannot adopt a successor's progress");
+  }
   assert.doesNotMatch(scheduler, /navBudget < 60_000/);
   assert.doesNotMatch(routes, /context\?\.deadline \?\? activeRefreshDeadline/);
 });

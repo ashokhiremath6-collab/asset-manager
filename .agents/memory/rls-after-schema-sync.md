@@ -5,9 +5,13 @@ description: Required ordering between Drizzle schema pushes and tenant-policy a
 
 Always run the RLS policy application after the final schema push. Do not run another schema push between policy application and tenant-isolation tests.
 
-**Why:** A schema push can recreate or alter protected tables and leave forced RLS enabled with zero policies. The application still starts, but restricted-role queries then expose cross-tenant rows and isolation tests fail.
+**Why:** A schema push can reset policies or row-security settings on protected tables. Application startup is not proof of tenant isolation. Enabled RLS with no policies denies access; disabled RLS can allow it. Check the actual settings rather than assuming the failure mode.
 
 **How to apply:** Use the managed startup order `db:push && db:rls && ...`. If any validation or agent runs `db:push` separately afterward, rerun `db:rls` (or restart the managed workflow) before testing or delivering.
+
+Release-test preparation must apply the development database's policies before integration tests, rather than depending on an earlier application startup. Do not restart a schema-syncing workflow during the test run.
+
+**Why:** The CAS isolation test allowed a forged insert before policy reapplication and passed afterward without changing its rejection requirement. Tests need a deterministic security setup, not weakened assertions.
 
 Existing CHECK constraints may remain unchanged after a successful Drizzle schema push.
 

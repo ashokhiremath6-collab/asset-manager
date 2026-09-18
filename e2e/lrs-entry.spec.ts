@@ -273,7 +273,6 @@ test("holding history removes reviewed duplicates and exports only the final ver
   };
   await open();
   await expect(page.getByTestId("history-transaction-old")).toHaveCount(0);
-  await page.getByRole("button", { name: "Edit history", exact: true }).click();
   const chooseRemove = async () => {
     await page.getByRole("button", { name: "Transaction actions duplicate", exact: true }).click();
     await page.getByRole("menuitem", { name: "Remove duplicate / transaction", exact: true }).click();
@@ -291,7 +290,6 @@ test("holding history removes reviewed duplicates and exports only the final ver
   await expect(page.getByRole("heading", { name: "Final version · 2 transactions", exact: true })).toBeVisible();
   expect(deletions).toBe(1);
   await expect(page.getByTestId("history-transaction-duplicate")).toHaveCount(0);
-  await page.getByRole("button", { name: "Done editing", exact: true }).click();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download final CSV", exact: true }).click();
   const download = await downloadPromise;
@@ -326,7 +324,8 @@ test("LRS list shows native and INR monetary columns without replacing native va
   await expect(page.getByTestId("text-lrs-purchase-inr-manual-a")).toContainText("₹85,000");
   await expect(page.getByTestId("text-lrs-gain-native-manual-a")).toContainText("$50");
   await expect(page.getByTestId("text-lrs-gain-inr-manual-a")).toContainText("₹4,250");
-  await expect(page.getByTestId("row-lrs-holding-manual-a")).toContainText("7.25%");
+  await expect(page.getByTestId("row-lrs-holding-manual-a")).not.toContainText("7.25%");
+  await expect(page.getByTestId("row-lrs-holding-manual-a")).toContainText("XIRR (INR) unavailable");
   await expect(page.getByTestId("text-lrs-list-total-inr")).toContainText("₹1.22 L");
 });
 
@@ -466,17 +465,22 @@ test("aggregate XIRR diagnostics expose blockers and selected native evidence", 
   await expect(panel.getByTestId("button-download-lrs-diagnostics")).toBeEnabled();
 });
 
-test("LRS stock rows load calculated XIRR when the list value is missing", async ({ page }) => {
+test("LRS stock rows use INR cash-flow evidence, not a separate native return", async ({ page }) => {
   const state = await setup(page);
   await page.route("**/api/holdings/manual-a/performance", route => route.fulfill(json({
     calculationStatus: "ok",
     calculatedXirr: 9.462740253569807,
   })));
+  await page.route("**/api/lrs/category-xirr*", route => route.fulfill(json({
+    currency: "INR", categories: [],
+    holdingReturns: { "manual-a": { status: "calculated", value: 8.25, currency: "INR", valuationDate: "2026-09-01" } },
+  })));
   state.entries = state.entries.map(entry => entry.id === "manual-a"
     ? { ...entry, investmentType: "ORDINARY SHARES", irr: null }
     : entry);
   await page.reload();
-  await expect(page.getByTestId("row-lrs-holding-manual-a")).toContainText("9.46%");
+  await expect(page.getByTestId("row-lrs-holding-manual-a")).toContainText("8.25%");
+  await expect(page.getByTestId("row-lrs-holding-manual-a")).not.toContainText("9.46%");
 });
 
 test("misclassified shares move out of alternative funds and legacy ELNs merge", async ({ page }) => {
@@ -939,13 +943,17 @@ test("floating bond exposes missing coupon details and never displays an unverif
   const row = page.getByTestId("row-lrs-holding-manual-a");
   await expect(row).toContainText("benchmark, spread and reset terms not recorded");
   await expect(row).toContainText("Floating-rate coupon");
-  await expect(row).toContainText("XIRR unavailable");
+  await expect(row).toContainText("XIRR (INR) unavailable");
   await expect(row).not.toContainText("-57.45%");
   state.entries[0] = { ...state.entries[0], xirrEvidence: {
     status: "calculated", value: 8, valuationDate: "2026-08-31",
     couponPayments: [{ date: "2026-07-01", netAmount: 80, afterValuation: false },
       { date: "2026-09-01", netAmount: 80, afterValuation: true }],
   } };
+  await page.route("**/api/lrs/category-xirr*", route => route.fulfill(json({
+    categories: {},
+    holdingReturns: { "manual-a": { status: "calculated", value: 8, currency: "INR", valuationDate: "2026-08-31" } },
+  })));
   await page.reload();
   await expect(row).toContainText("1 recorded coupons included");
   await expect(row).toContainText("8.00%");
@@ -977,7 +985,7 @@ test("floating bond shows missing terms and dated net coupon coverage separately
   await page.getByRole("button", { name: "Sumitomo floating-rate note actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Purchase / sale / coupon history", exact: true }).click();
   const coverage = page.getByTestId("lrs-history-xirr");
-  await expect(coverage).toContainText("Statement-reported XIRR (not verified): -4.5%");
+  await expect(coverage).toContainText("Statement-reported return (original currency basis unverified; not comparable to INR XIRR): -4.5%");
   await expect(coverage).toContainText("Gross 100 · Withheld 20 · Net 80 — Included");
   await expect(coverage).toContainText("Excluded: after terminal valuation");
   await expect(coverage).toContainText("first payment may not yet be due");
@@ -1014,14 +1022,27 @@ test("the history screen refreshes the server-calculated XIRR after saving a div
   const state = await setup(page);
   // The calculation is tested against PostgreSQL separately; this fixture
   // verifies that a successful history write refreshes the server result.
+  let returnReads = 0;
+  await page.route("**/api/lrs/category-xirr*", route => {
+    returnReads++;
+    const hasDividend = state.history.some(record => record.action === "DIVIDEND");
+    return route.fulfill(json({
+      categories: {},
+      holdingReturns: { "manual-a": {
+        status: "calculated", value: hasDividend ? 13.37 : 8.5,
+        reason: null, valuationDate: "2026-09-01", currency: "INR",
+      } },
+    }));
+  });
   await page.route("**/api/lrs/entries/manual-a/history", async route => {
     if (route.request().method() !== "GET") return route.fallback();
     const hasDividend = state.history.some(record => record.action === "DIVIDEND");
     return route.fulfill(json({
       transactions: state.history, currentHoldingId: "manual-a", isWritable: true,
-      xirr: { status: "calculated", value: hasDividend ? 13.37 : 8.5, reason: null, valuationDate: "2026-09-01", currency: "USD" },
+      xirr: { status: "calculated", value: hasDividend ? 12.37 : 7.5, reason: null, valuationDate: "2026-09-01", currency: "USD" },
     }));
   });
+  await page.reload();
   await page.getByRole("button", { name: "Manual bond actions", exact: true }).click();
   await page.getByRole("menuitem", { name: /Purchase \/ sale \/ (dividend|coupon) history/ }).click();
   await expect(page.getByTestId("lrs-history-xirr")).toContainText("8.50%");
@@ -1031,9 +1052,12 @@ test("the history screen refreshes the server-calculated XIRR after saving a div
   await page.getByTestId("lrs-history-gross-amount").fill("0.30");
   await page.getByTestId("lrs-history-tax-withheld").fill("0.10");
   await expect(page.getByTestId("lrs-history-net-amount")).toHaveValue("0.2");
+  const readsBeforeSave = returnReads;
   await page.getByTestId("lrs-history-save").click();
+  await expect.poll(() => returnReads).toBeGreaterThan(readsBeforeSave);
   await expect(page.getByTestId("lrs-history-xirr")).toContainText("13.37%");
-  await expect(page.getByTestId("lrs-history-xirr")).toContainText("USD");
+  await expect(page.getByTestId("lrs-history-xirr")).toContainText("Calculated XIRR (INR)");
+  await expect(page.getByTestId("lrs-history-xirr")).not.toContainText("12.37%");
   expect(state.entries[0].currentValue).toBe(1050);
 });
 

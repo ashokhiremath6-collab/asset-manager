@@ -7,6 +7,7 @@ test("allocation save closes its modal, refreshes allocations and releases mouse
   let holdRefreshes = 0;
   let unrelatedReads = 0;
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
+  await page.route("**/api/trade-transactions/direct-equity-complete-history*", route => route.fulfill({ json: { currencies: [] } }));
   await page.route("**/api/entities", route => {
     unrelatedReads++;
     return route.fulfill({ json: [{ id: "astec", name: "Test Owner" }] });

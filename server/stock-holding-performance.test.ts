@@ -35,8 +35,14 @@ test("saved purchase basis and corrected/deleted ledger versions recompute witho
   assert.ok(updated.calculatedXirr! > baseline.calculatedXirr!);
   assert.equal(calculateStockHoldingPerformance({ ...options,
     transactions: [buy, { ...buy, id: "reverse", reversalOfTransactionId: "buy" }] }).calculatedXirr, baseline.calculatedXirr);
+  const conflicting = calculateStockHoldingPerformance({ ...options,
+    transactions: [buy, { ...buy, id: "foreign", entityId: "someone-else" }] });
+  assert.equal(conflicting.calculatedXirr, null);
+  assert.match(conflicting.unavailableReason!, /portfolio or owner/);
+  assert.equal(conflicting.calculationStatus, "unavailable");
+  // An unrelated position is ignored; a contradictory explicit link is not.
   assert.equal(calculateStockHoldingPerformance({ ...options,
-    transactions: [buy, { ...buy, id: "foreign", entityId: "someone-else" }] }).calculatedXirr, baseline.calculatedXirr);
+    transactions: [buy, { ...buy, id: "foreign", entityId: "someone-else", appliedHoldingId: "other-holding" }] }).calculatedXirr, baseline.calculatedXirr);
 });
 test("invalid ledger values stay unavailable; later dividends are excluded until a dated valuation covers them", () => {
   assert.equal(calculateStockHoldingPerformance({ ...options, transactions: [{ ...buy, quantity: 33 }] }).calculatedXirr, null);

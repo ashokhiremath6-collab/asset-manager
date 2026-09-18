@@ -29,7 +29,7 @@ test("promoter values show dated quotes and the shared warning exposes stale or 
   await page.reload();
   await expect(row).toContainText("Older market price · 2026-09-07");
   const warning = page.getByTestId("market-data-freshness");
-  await expect(warning).toContainText("1 older quotes · 1 missing or undated");
+  await expect(warning).toContainText("1 older · 1 missing dates or prices");
   await warning.locator("summary").click();
   await expect(warning).toContainText("15-minute minimum interval");
   await page.screenshot({ path: "/tmp/market-freshness-promoter.png" });

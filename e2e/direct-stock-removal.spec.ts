@@ -9,6 +9,7 @@ test("Direct Stocks deletion requires confirmation, cancels safely, sends exact 
   ];
   const requests: unknown[] = [];
   await page.route("**/api/**", route => route.fulfill(json([])));
+  await page.route("**/api/trade-transactions/direct-equity-complete-history*", route => route.fulfill(json({ currencies: [] })));
   await page.route("**/api/entities", route => route.fulfill(json([{ id: "astec", name: "Owner A" }])));
   await page.route("**/api/family-groups", route => route.fulfill(json({ groups: [], members: [] })));
   await page.route("**/api/portfolios", route => route.fulfill(json([{ id: "direct", name: "Direct Equity", type: "DIRECT_EQUITY" }])));

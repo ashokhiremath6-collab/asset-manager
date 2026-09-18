@@ -132,6 +132,6 @@ test("array-backed visible rows still render valuation coverage", async ({ page 
   const notice = page.getByTestId("valuation-coverage-notice");
   await expect(notice).toBeVisible();
   await expect(notice).toHaveAttribute("data-valuation-current-live", "1");
-  await expect(notice).toContainText("1/2 current live");
-  await expect(notice).toContainText("undated");
+  await expect(notice).toContainText("1/1 market/NAV values up to date");
+  await expect(notice).toContainText("1 valuations need dates");
 });

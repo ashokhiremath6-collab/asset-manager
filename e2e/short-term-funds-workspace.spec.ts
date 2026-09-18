@@ -18,16 +18,14 @@ test.describe("short term funds transaction workspace", () => {
     await expect(page.getByTestId("stf-trade-workspace")).toHaveCount(0);
     await page.getByTestId("button-stf-trade-open").click();
     await expect(page.getByTestId("stf-trade-workspace")).toBeVisible();
-    await expect(page.getByTestId("button-stf-trade-buy")).toHaveText("Subscription");
-    await expect(page.getByTestId("button-stf-trade-sell")).toHaveText("Redemption");
-    await expect(page.getByTestId("button-stf-trade-switch-in")).toHaveText("Switch In");
-    await expect(page.getByTestId("button-stf-trade-switch-out")).toHaveText("Switch Out");
-    await expect(page.getByTestId("button-stf-trade-dividend")).toHaveText("Dividend Received");
+    await expect(page.getByLabel("Type 1").locator("option")).toHaveText([
+      "Purchase / SIP", "Redemption", "Dividend received", "Switch",
+    ]);
     await page.getByTestId("button-stf-trade-close").click();
     await expect(page.getByTestId("stf-trade-workspace")).toHaveCount(0);
   });
 
-  test("submits a staged subscription and dividend as one atomic batch", async ({ page }) => {
+  test("submits a subscription and dividend for the selected fund as one atomic batch", async ({ page }) => {
     let submitted: { transactions: Array<Record<string, unknown>> } | undefined;
     await page.route("**/api/short-term-funds/manual-transaction", async (route) => {
       submitted = route.request().postDataJSON();
@@ -35,18 +33,17 @@ test.describe("short term funds transaction workspace", () => {
     });
 
     await page.getByTestId("button-stf-trade-open").click();
-    await page.getByTestId("input-stf-trade-name").fill("Overnight Fund");
-    await page.getByTestId("input-stf-trade-quantity").fill("12");
-    await page.getByTestId("input-stf-trade-price").fill("101.25");
+    await page.getByLabel("Fund / folio").selectOption("liquid-a");
+    await page.getByLabel("Amount 1", { exact: true }).fill("1215");
+    await page.getByLabel("NAV 1", { exact: true }).fill("101.25");
+    await expect(page.getByLabel("Units 1", { exact: true })).toHaveValue("12");
     await page.getByTestId("button-stf-trade-add").click();
-    await page.getByTestId("button-stf-trade-dividend-2").click();
-    await page.getByTestId("select-stf-trade-holding-2").click();
-    await page.getByRole("option", { name: "Liquid Fund A" }).click();
-    await page.getByTestId("input-stf-trade-amount-2").fill("87.5");
+    await page.getByLabel("Type 2").selectOption("DIVIDEND");
+    await page.getByLabel("Amount 2", { exact: true }).fill("87.5");
     await page.getByTestId("button-stf-trade-submit").click();
 
     await expect.poll(() => submitted?.transactions).toEqual([
-      expect.objectContaining({ action: "BUY", name: "Overnight Fund", quantity: 12, price: 101.25 }),
+      expect.objectContaining({ action: "BUY", holdingId: "liquid-a", quantity: 12, price: 101.25 }),
       expect.objectContaining({ action: "DIVIDEND", holdingId: "liquid-a", amount: 87.5 }),
     ]);
   });
@@ -66,7 +63,7 @@ test.describe("short term funds transaction workspace", () => {
     const notice = page.getByTestId("valuation-coverage-notice");
     await expect(notice).toBeVisible();
     await expect(notice).toHaveAttribute("data-valuation-current-live", "0");
-    await expect(notice).toContainText("0/1 current live");
-    await expect(notice).toContainText("undated");
+    await expect(notice).toContainText("1 valuations need dates");
+    await expect(notice).not.toContainText("market/NAV values up to date");
   });
 });

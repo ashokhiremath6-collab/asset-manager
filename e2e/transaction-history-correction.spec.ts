@@ -11,6 +11,7 @@ test("a ledger-only sale can be corrected directly from the quantity mismatch wi
   const bad = { name: "Sealmatic", entityId: null, entityName: "Unassigned", securityKey: "holding:removed-position",
     terminalValue: 0, quantityReconciliation: { ledgerQuantity: -1800, currentQuantity: 0, status: "MISMATCH" }, reconciliation: {} };
   await page.route("**/api/**", route => route.fulfill(json({})));
+  await page.route("**/api/contract-notes/evidence-links/candidates", route => route.fulfill(json([])));
   await page.route("**/api/entities", route => route.fulfill(json([{ id: "owner", name: "Primary owner" }])));
   await page.route("**/api/family-groups", route => route.fulfill(json({ groups: [], members: [] })));
   await page.route("**/api/trade-transactions", route => route.fulfill(json(corrected
@@ -50,6 +51,7 @@ test("history-only correction requires a reason, preserves failed drafts and ref
   let failSave = true;
   const requests: unknown[] = [];
   await page.route("**/api/**", route => route.fulfill(json({})));
+  await page.route("**/api/contract-notes/evidence-links/candidates", route => route.fulfill(json([])));
   await page.route("**/api/entities", route => route.fulfill(json([{ id: "owner", name: "Primary owner" }])));
   await page.route("**/api/family-groups", route => route.fulfill(json({ groups: [], members: [] })));
   await page.route("**/api/trade-transactions", route => {

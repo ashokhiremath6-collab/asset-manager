@@ -28,6 +28,7 @@ test("PMS review shows common-date working and missing opening without changing 
   await panel.getByText("Show dated calculation inputs").click();
   await expect(panel.getByRole("cell", { name: "-100", exact: true })).toBeVisible();
   await expect(panel.getByRole("link", { name: "Review portfolio" })).toHaveCount(2);
-  await expect(page.getByTestId("text-pms-blended-xirr")).toHaveText("10.00%");
+  await expect(page.getByTestId("text-pms-blended-xirr")).toHaveText("—");
+  await expect(page.getByText("Complete cash-flow history is required for every portfolio in this view.").first()).toBeVisible();
   await page.screenshot({ path: "/tmp/pms-xirr-review-mobile.png", fullPage: true });
 });

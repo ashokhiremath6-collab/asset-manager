@@ -91,7 +91,13 @@ test("equity ETFs use the same calculated-only saved-history policy as mutual fu
   assert.doesNotMatch(result.calculationBasis, /assumes|complete history/);
 });
 test("foreign portfolio records cannot affect the holding; terminal date cuts off later payouts", () => {
-  assert.ok(calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, portfolioId: "other" }] }).calculatedXirr! < 0);
+  const conflicting = calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, portfolioId: "other" }] });
+  assert.equal(conflicting.calculatedXirr, null);
+  assert.match(conflicting.unavailableReason!, /portfolio or owner/);
+  assert.equal(conflicting.includedFlowCount, 0);
+  const unrelated = calculateMfHoldingPerformance({ ...options,
+    transactions: [{ ...buy, portfolioId: "other", appliedHoldingId: "other-fund" }] });
+  assert.equal(unrelated.calculatedXirr, calculateMfHoldingPerformance(options).calculatedXirr);
   const result = calculateMfHoldingPerformance({ ...options, transactions: [buy,
     { ...buy, id: "income", action: "DIVIDEND", quantity: 0, amount: 500, tradeDate: "2026-09-11" },
   ] });

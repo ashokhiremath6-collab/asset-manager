@@ -21,9 +21,9 @@ test("a calculated PMS and missing ledgers do not hide other statement returns",
   await expect(page.getByTestId("text-pms-xirr-reported:owner")).toHaveText("21.39%");
   await expect(page.getByTestId("text-pms-xirr-calculated:owner")).toHaveText("19.25%");
   await expect(page.getByTestId("text-pms-xirr-zero:owner")).toHaveText("0.00%");
-  await expect(page.getByTestId("text-pms-blended-xirr")).toHaveText("13.55%");
-  await expect(page.getByText("Value-weighted return", { exact: true })).toBeVisible();
-  await expect(page.getByText(/3 of 4 portfolios/)).toBeVisible();
+  await expect(page.getByTestId("text-pms-blended-xirr")).toHaveText("—");
+  await expect(page.getByText("Combined calculated XIRR", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Complete cash-flow history is required for every portfolio in this view.").first()).toBeVisible();
   await page.getByRole("button", { name: "Detailed", exact: true }).click();
   await expect(page.getByTestId("text-pms-irr-reported")).toHaveText("21.39%");
   await expect(page.getByTestId("text-pms-irr-calculated")).toHaveText("19.25%");

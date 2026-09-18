@@ -14,3 +14,9 @@ Mutation fixtures must use the same query client as the application when product
 **Why:** An independent fixture client makes saves appear successful while invalidating an unused cache. This hides post-save refresh behavior. Reloading before the next interaction also masks stuck overlays and stale data.
 
 **How to apply:** Assert that a successful save triggers the real cache refresh, then click another row without reloading. Include delayed refreshes, immediate reopening, and a failed save that preserves the draft.
+
+Keep browser fixtures aligned with the real read contracts, including scoped query parameters and object-versus-array response shapes. Do not loosen production financial safeguards to satisfy outdated fixture expectations.
+
+**Why:** Broad catch-all mocks returned arrays for newly added history-report objects and missed position-scoped requests, causing misleading page crashes or empty histories. Old return assertions also expected averages or native returns where the app now requires complete cash-flow evidence.
+
+**How to apply:** Add explicit mocks for the reads a scenario uses, and retain meaningful assertions for unavailable evidence, ownership, currency, and atomic saves when updating UI selectors.

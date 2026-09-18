@@ -50,6 +50,6 @@ test("debt edit saves ISIN and folio only, restores them after reload and shows 
   await page.getByLabel("Folio Number", { exact: true }).fill("another-folio");
   await page.getByTestId("input-correction-reason").fill("Correct folio from statement");
   await page.getByTestId("button-save-edit").click();
-  await expect(page.getByText(/already identify a current debt fund/)).toBeVisible();
+  await expect(page.getByText(/already identify a current debt fund/).first()).toBeVisible();
   expect(fund.sourceFolio).toBe("12345678/90");
 });

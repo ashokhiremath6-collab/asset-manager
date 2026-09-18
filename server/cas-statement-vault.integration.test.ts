@@ -570,10 +570,17 @@ test("missing reconciliation PDFs can be atomically replaced without altering th
 });
 
 test("forced RLS hides cross-tenant rows and rejects a forged tenant insert", async () => {
+  const protection = await db.execute(sql`
+    SELECT relrowsecurity, relforcerowsecurity FROM pg_class
+    WHERE oid = 'public.cas_statement_documents'::regclass
+  `);
+  assert.equal(protection.rows[0]?.relrowsecurity, true, "Apply db:rls after the final schema sync");
+  assert.equal(protection.rows[0]?.relforcerowsecurity, true, "CAS documents require forced RLS");
   await withTenantDbContext(userA, tenantA, async tx => {
     await tx.execute(sql.raw(`SET LOCAL ROLE ${TEST_ROLE}`));
-    const visible = await tx.select({ id: casStatementDocuments.id }).from(casStatementDocuments);
+    const visible = await tx.select({ id: casStatementDocuments.id, tenantId: casStatementDocuments.tenantId }).from(casStatementDocuments);
     assert.ok(visible.length >= 1);
+    assert.ok(visible.every(row => row.tenantId === tenantA), "unfiltered reads must never expose another workspace");
     await assert.rejects(
       () => tx.insert(casStatementDocuments).values({
         tenantId: tenantB, entityId: null, uploadedByUserId: userA,
