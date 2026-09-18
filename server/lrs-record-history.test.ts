@@ -158,7 +158,7 @@ test("correcting an imported BUY to SPLIT preserves units and removes its cash c
       price: 161.4, amount: 50034, charges: 0, currency: "USD",
       appliedHoldingId: "alphabet", portfolioId: "lrs",
     },
-  ] as any;
+  ].map(row => ({ ...row, entityId: "entity" })) as any;
   const splitV2 = {
     recordId: "buy-285", sourceTradeTransactionId: "buy-285", holdingId: "alphabet",
     version: 2, action: "SPLIT", tradeDate: "2022-07-18", quantity: 285,

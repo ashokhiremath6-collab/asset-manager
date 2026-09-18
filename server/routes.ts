@@ -3318,7 +3318,6 @@ export async function registerRoutes(
         eq(manualAssetCashFlows.tenantId, tenantId),
         eq(manualAssetCashFlows.assetClass, assetClass),
         eq(manualAssetCashFlows.assetId, param(req, "id")),
-        eq(manualAssetCashFlows.currency, asset.currency),
         eq(manualAssetCashFlows.sourceType, "MANUAL"),
       );
       const [flows, valuations] = await Promise.all([
@@ -3328,7 +3327,6 @@ export async function registerRoutes(
           eq(assetValuationObservations.tenantId, tenantId),
           eq(assetValuationObservations.assetClass, assetClass),
           eq(assetValuationObservations.assetId, param(req, "id")),
-          eq(assetValuationObservations.currency, asset.currency),
           eq(assetValuationObservations.sourceType, "MANUAL"),
         )),
       ]);
@@ -3528,21 +3526,25 @@ export async function registerRoutes(
           eq(manualAssetCashFlows.tenantId, tenantId),
           eq(manualAssetCashFlows.assetClass, assetClass),
           eq(manualAssetCashFlows.assetId, assetId),
-          eq(manualAssetCashFlows.currency, asset.currency),
           eq(manualAssetCashFlows.sourceType, "MANUAL"),
         )),
         tx.select().from(assetValuationObservations).where(and(
           eq(assetValuationObservations.tenantId, tenantId),
           eq(assetValuationObservations.assetClass, assetClass),
           eq(assetValuationObservations.assetId, assetId),
-          eq(assetValuationObservations.currency, asset.currency),
           eq(assetValuationObservations.sourceType, "MANUAL"),
         )),
       ]);
-      const { latest: latestValuation, malformed: malformedValuation } =
+      const { latest: candidateValuation, malformed: malformedValuation } =
         selectLatestActiveManualValuation(valuations);
-      const { calculatePmsXirrComparison } = await import("./pms-cash-flow-xirr");
+      const { calculatePmsXirrComparison, cashFlowScopeIssue } = await import("./pms-cash-flow-xirr");
+      const valuationLinkIssue = candidateValuation ? cashFlowScopeIssue({
+        ...candidateValuation, date: candidateValuation.valuationDate, type: "VALUATION",
+        amount: Number(candidateValuation.amount),
+      }, { currency: asset.currency, entityId: asset.entityId }) : null;
+      const latestValuation = valuationLinkIssue ? null : candidateValuation;
       const comparison = calculatePmsXirrComparison({
+        scope: { currency: asset.currency, entityId: asset.entityId },
         flows: flows.map((flow: any) => ({ ...flow, amount: Number(flow.amount), grossAmount: flow.grossAmount == null ? null : Number(flow.grossAmount) })),
         currentValue: latestValuation ? Number(latestValuation.amount) : NaN,
         terminalDate: latestValuation?.valuationDate || null,
@@ -3555,13 +3557,13 @@ export async function registerRoutes(
         reportedAsOfDate: asset.reportedXirrPct == null ? null : latestValuation?.valuationDate || null,
         asOfDate: latestValuation?.valuationDate || null,
         calculationStatus,
-        unavailableReason: calculationStatus === "ok"
+        unavailableReason: valuationLinkIssue || comparison.linkageIssue || (calculationStatus === "ok"
           ? null
           : malformedValuation
             ? "An active terminal valuation has an invalid date or amount. Correct it before calculating XIRR."
             : comparison.invalidFlowCount > 0
               ? "At least one active cash flow is malformed. Correct every invalid entry before calculating XIRR."
-              : "Add a complete dated manual cash-flow ledger and a terminal valuation. Purchase and current values are never used as fallback cash flows.",
+              : "Add a complete dated manual cash-flow ledger and a terminal valuation. Purchase and current values are never used as fallback cash flows."),
       };
     });
     if (!result) return res.status(404).json({ message: "Asset not found" });
@@ -5260,12 +5262,14 @@ export async function registerRoutes(
         const groupIds = new Set(pmsPortfolios.filter(row => buildPmsFundGroupKey(row) === buildPmsFundGroupKey(pms)).map(row => row.id));
         const performance = calculatePmsStatementPerformance({
           entries: selectionEntriesByKey.get(pmsKey(pms)) || [],
-          flows: pmsLedger.filter(row => groupIds.has(row.portfolioId) && (!row.entityId || row.entityId === pms.entityId)),
+          flows: pmsLedger.filter(row => groupIds.has(row.portfolioId)),
+          entityId: pms.entityId || null,
           purchaseDate, currency: pms.currency || "INR", reportingFundName: pms.name,
         });
         const xirrReview = buildPmsXirrReview({
           entries: selectionEntriesByKey.get(pmsKey(pms)) || [],
-          flows: pmsLedger.filter(row => groupIds.has(row.portfolioId) && (!row.entityId || row.entityId === pms.entityId)),
+          flows: pmsLedger.filter(row => groupIds.has(row.portfolioId)),
+          entityId: pms.entityId || null,
           purchaseDate, currency: pms.currency || "INR", reportingFundName: pms.name,
         });
         return {
@@ -5368,6 +5372,7 @@ export async function registerRoutes(
             storage.getPmsCashFlows(alt.id, tx));
           paymentCount = flows.length;
           const comparison = calculatePmsXirrComparison({
+            scope: { currency: alt.currency || "INR", entityId: alt.entityId || null, portfolioIds: [alt.id] },
             flows,
             currentValue: latest.totalValue == null ? NaN : Number(latest.totalValue),
             terminalDate: snapshotDateToIso(latest.asOfDate),
@@ -5388,13 +5393,13 @@ export async function registerRoutes(
             asOfDate: snapshotDateToIso(latest.asOfDate),
             reportedAsOfDate: statedIrr != null ? latest.asOfDate || null : null,
             calculationStatus: comparison.calculatedPostTaxXirr == null ? "incomplete" : "ok",
-            unavailableReason: comparison.calculatedPostTaxXirr == null
+            unavailableReason: comparison.linkageIssue || (comparison.calculatedPostTaxXirr == null
               ? comparison.missingOpeningInvestment
                 ? "The cash-flow ledger is missing the opening investment on or before the saved purchase date. Review entry types and record the original investment; a later payment cannot replace it."
                 : comparison.invalidFlowCount > 0
                 ? "At least one ledger entry has an invalid date, amount, or cash-flow type. Correct every invalid entry before calculating XIRR."
                 : "Add the opening investment and every later contribution, withdrawal, distribution, income payment, and repayment. The latest statement value is added automatically as the terminal cash flow."
-              : null,
+              : null),
           };
         }
         return {
@@ -8875,9 +8880,12 @@ export async function registerRoutes(
         if (!hasRecordHistoryRevision && !isLrsCouponInstrument(effectiveTerminal.investmentType)) {
           const ledgerSourceRows = await tx.select().from(tradeTransactions).where(and(
             eq(tradeTransactions.tenantId, tenantId),
-            eq(tradeTransactions.appliedHoldingId, holding.id),
           ));
-          const currentVersions = selectCurrentLedgerVersions(ledgerSourceRows);
+          const currentVersions = selectCurrentLedgerVersions(ledgerSourceRows)
+            .filter(row => row.appliedHoldingId === holding.id)
+            .map(row => !row.entityId && row.portfolioId === portfolio.id
+              ? { ...row, entityId: holding.entityId || portfolio.entityId || null }
+              : row);
           const eligibleRows = currentVersions.filter((row) => {
             const effectiveDate = row.valueDate || row.tradeDate;
             return row.currency?.toUpperCase() === effectiveTerminal.currency?.toUpperCase()
@@ -8925,7 +8933,7 @@ export async function registerRoutes(
           const diagnostic = {
             holdingId: holding.id,
             source: "current-user-edited-ledger",
-            storedVersionCount: ledgerSourceRows.length,
+            storedVersionCount: ledgerSourceRows.filter(row => row.appliedHoldingId === holding.id).length,
             currentVersionCount: currentVersions.length,
             eligibleNativeVersionCount: eligibleRows.length,
             cashFlowCount: ledgerCashFlows?.length || 0,
@@ -18295,7 +18303,8 @@ RULES:
         });
         const performance = calculatePmsStatementPerformance({
           entries: effectiveEntries,
-          flows: flows.filter((row: any) => !row.entityId || row.entityId === portfolio.entityId),
+          flows,
+          entityId: portfolio.entityId || null,
           purchaseDate: portfolio.purchaseDate, currency: portfolio.currency || "INR", reportingFundName: portfolio.name,
         });
         const initialAmounts = Array.from(new Set(effectiveEntries.flatMap(entry => entry.holdings)
@@ -18337,6 +18346,7 @@ RULES:
       }
 
       const comparison = calculatePmsXirrComparison({
+        scope: { currency: portfolio.currency || "INR", entityId: portfolio.entityId || null, portfolioIds: groupIds },
         flows,
         currentValue,
         terminalDate: snapshotDateToIso(latestSnapshot?.asOfDate),
@@ -18354,13 +18364,13 @@ RULES:
         ...comparison,
         rateUnit: "fraction",
         calculationStatus: comparison.calculatedXirr == null ? "incomplete" : "ok",
-        unavailableReason: comparison.calculatedXirr == null
+        unavailableReason: comparison.linkageIssue || (comparison.calculatedXirr == null
           ? comparison.missingOpeningInvestment
             ? "The cash-flow ledger is missing the opening investment on or before the saved purchase date. Review entry types and record the original investment; a later payment cannot replace it."
             : comparison.invalidFlowCount > 0
             ? "At least one ledger entry has an invalid date, amount, or cash-flow type. Correct every invalid entry before calculating XIRR."
             : "Add the opening investment and every later contribution, withdrawal, distribution, income payment, and repayment. A latest complete statement valuation is also required."
-          : null,
+          : null),
         // Backward-compatible aliases for older clients.
         statedIRR: comparison.calculatedXirr,
         realIRR: comparison.calculatedPostTaxXirr,

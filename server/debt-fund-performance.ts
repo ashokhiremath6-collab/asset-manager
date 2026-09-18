@@ -1,7 +1,7 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import { assetValuationObservations, manualAssetCashFlows, tradeTransactions } from "@shared/schema";
 import { assetDateToIso } from "@shared/asset-date";
-import { calculatePmsXirrComparison } from "./pms-cash-flow-xirr";
+import { calculatePmsXirrComparison, cashFlowScopeIssue } from "./pms-cash-flow-xirr";
 import { selectLatestActiveManualValuation } from "./manual-asset-ledger";
 
 const dateOf = (value: any) => assetDateToIso(value instanceof Date ? value.toISOString() : value);
@@ -19,6 +19,10 @@ export function debtFundPerformance(fund: any, flows: any[] = [], valuations: an
     asOfDate: terminalDate, basis,
   });
   if (selected.malformed) return unavailable("Correct the invalid dated valuation before calculating XIRR.");
+  const valuationIssue = selected.latest ? cashFlowScopeIssue({
+    ...selected.latest, date: selected.latest.valuationDate, type: "VALUATION", amount: Number(selected.latest.amount),
+  }, { currency: "INR", entityId: fund.entityId || null }) : null;
+  if (valuationIssue) return unavailable(valuationIssue);
   if (hasTrades) return unavailable("Recorded trades or redemptions require reconciled cash-flow history; a one-time purchase return would be misleading.");
   if (!terminalDate || currentValue == null || !Number.isFinite(Number(currentValue)) || Number(currentValue) < 0) {
     return unavailable("A valid dated current valuation is required.");
@@ -29,12 +33,14 @@ export function debtFundPerformance(fund: any, flows: any[] = [], valuations: an
     return unavailable("A positive invested amount and a purchase date before the valuation date are required.");
   }
   const comparison = calculatePmsXirrComparison({
+    scope: { currency: "INR", entityId: fund.entityId || null },
     flows: flows.length ? flows.map(flow => ({
       ...flow, amount: Number(flow.amount),
       grossAmount: flow.grossAmount == null ? null : Number(flow.grossAmount),
     })) : [{ date: purchaseDate!, amount: Number(fund.investedAmount), type: "INVESTMENT" }],
     currentValue: Number(currentValue), terminalDate,
   });
+  if (comparison.linkageIssue) return unavailable(comparison.linkageIssue);
   if (comparison.calculatedXirr == null) return unavailable(
     flows.length
       ? "The recorded cash flows cannot support XIRR. Check the opening investment, dates and amounts; the one-time assumption is not used when history exists."
@@ -53,12 +59,12 @@ export async function addDebtFundPerformance(tx: any, tenantId: string, funds: a
   const [flows, valuations, trades] = await Promise.all([
     tx.select().from(manualAssetCashFlows).where(and(
       eq(manualAssetCashFlows.tenantId, tenantId), eq(manualAssetCashFlows.assetClass, "DEBT_FUND"),
-      inArray(manualAssetCashFlows.assetId, ids), eq(manualAssetCashFlows.currency, "INR"),
+      inArray(manualAssetCashFlows.assetId, ids),
       eq(manualAssetCashFlows.sourceType, "MANUAL"),
     )),
     tx.select().from(assetValuationObservations).where(and(
       eq(assetValuationObservations.tenantId, tenantId), eq(assetValuationObservations.assetClass, "DEBT_FUND"),
-      inArray(assetValuationObservations.assetId, ids), eq(assetValuationObservations.currency, "INR"),
+      inArray(assetValuationObservations.assetId, ids),
       eq(assetValuationObservations.sourceType, "MANUAL"),
     )),
     tx.select({

@@ -104,6 +104,50 @@ test("manual balances append without overwriting exact decimal history", async (
   assert.deepEqual(rows.map(row => row.latestBalance).sort(), ["1234567.89", "1234568.01"]);
 });
 
+test("statement imports cannot move existing account history to another owner, bank, number or currency", async () => {
+  const input = {
+    tenantId, userId, accountId, entityId, statementHash: `${tag}-identity-guard`,
+    bankName: "Test Bank", accountNumber: "100200300", currency: "INR",
+    balanceDate: "2026-08-21", latestBalance: "24680.13",
+  };
+  for (const conflict of [
+    { entityId: otherEntityId }, { bankName: "Other Bank" },
+    { accountNumber: "DIFFERENT" }, { currency: "USD" },
+  ]) {
+    await assert.rejects(
+      withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, { ...input, ...conflict })),
+      /does not match the selected account/,
+    );
+  }
+  await withBankCashTenantDbContext(userId, tenantId, async tx => {
+    const [unchanged] = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.id, accountId));
+    assert.equal(unchanged.entityId, entityId);
+    assert.equal(unchanged.currency, "INR");
+    assert.equal(unchanged.bankName, "Test Bank");
+    const imports = await tx.select().from(bankCashStatementImports).where(eq(bankCashStatementImports.statementHash, input.statementHash));
+    assert.equal(imports.length, 0);
+  });
+});
+
+test("an already imported statement cannot be confirmed against a different reviewed target", async () => {
+  const input = {
+    tenantId, userId, accountId, entityId, statementHash: `${tag}-duplicate-identity-guard`,
+    bankName: "Test Bank", accountNumber: "100200300", currency: "INR",
+    balanceDate: "2026-08-21", latestBalance: "24680.13",
+  };
+  await withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, input));
+  await assert.rejects(
+    withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, { ...input, accountId: otherAccountId })),
+    /already linked to a different account/,
+  );
+  await assert.rejects(
+    withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, { ...input, accountId: undefined, currency: "USD" })),
+    /does not match the selected account/,
+  );
+  const duplicate = await withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, input));
+  assert.equal(duplicate.duplicate, true);
+});
+
 test("restricted runtime role hides another tenant's account without relying on a route predicate", async () => {
   const rows = await withBankCashTenantDbContext(otherUserId, otherTenantId, (tx) =>
     tx.select({ id: bankCashAccounts.id }).from(bankCashAccounts)

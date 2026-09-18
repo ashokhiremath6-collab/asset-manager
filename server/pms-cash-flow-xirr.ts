@@ -9,6 +9,30 @@ export interface PmsCashFlowForXirr {
   type: string;
   entryKind?: string | null;
   supersedesId?: string | null;
+  currency?: string | null;
+  entityId?: string | null;
+  portfolioId?: string | null;
+}
+
+export type CashFlowScope = {
+  currency: string;
+  entityId?: string | null;
+  portfolioIds?: string[];
+};
+
+/** Parent identity is authoritative; never silently drop contradictory money. */
+export function cashFlowScopeIssue(flow: PmsCashFlowForXirr, scope?: CashFlowScope): string | null {
+  if (!scope) return null;
+  if (flow.currency && flow.currency.trim().toUpperCase() !== scope.currency.trim().toUpperCase()) {
+    return "Saved cash-flow currency conflicts with this asset. Review the original entries before calculating XIRR.";
+  }
+  if (scope.entityId !== undefined && flow.entityId && flow.entityId !== scope.entityId) {
+    return "Saved cash-flow ownership conflicts with this asset. Review the original entries before calculating XIRR.";
+  }
+  if (scope.portfolioIds && flow.portfolioId && !scope.portfolioIds.includes(flow.portfolioId)) {
+    return "Saved cash flows belong to a different investment account. Review the original links before calculating XIRR.";
+  }
+  return null;
 }
 
 export interface PmsReportedHolding {
@@ -94,6 +118,7 @@ export function calculatePmsXirrComparison(input: {
   expectedOpeningDate?: string | null;
   /** Opt-in for a single Alternatives holding; read-time evidence, never a persisted transaction. */
   openingPurchase?: { date: string | null; amount: number | null } | null;
+  scope?: CashFlowScope;
 }) {
   const terminalDate = isoDate(input.terminalDate);
   const terminalDateMs = terminalDate?.getTime() ?? 0;
@@ -116,6 +141,7 @@ export function calculatePmsXirrComparison(input: {
   let afterValuationReturned = 0;
 
   const activeFlows = activeCashFlows(input.flows);
+  const linkageIssue = activeFlows.map(flow => cashFlowScopeIssue(flow, input.scope)).find(Boolean) || null;
   const purchaseDate = isoDate(input.openingPurchase?.date);
   const purchaseAmount = input.openingPurchase?.amount;
   // A later contribution or a capital withdrawal makes snapshot cost an
@@ -137,6 +163,10 @@ export function calculatePmsXirrComparison(input: {
     totalInvested += openingPurchaseUsed.amount;
   }
   for (const flow of activeFlows) {
+    if (cashFlowScopeIssue(flow, input.scope)) {
+      invalidFlowCount++;
+      continue;
+    }
     const date = isoDate(flow.date);
     const amount = Number(flow.amount);
     if (!date || !Number.isFinite(amount) || amount <= 0) {
@@ -216,6 +246,7 @@ export function calculatePmsXirrComparison(input: {
     : null;
 
   return {
+    linkageIssue,
     openingPurchaseUsed,
     calculationBasis: openingPurchaseUsed
       ? `Saved holding purchase value (${openingPurchaseUsed.amount}) dated ${openingPurchaseUsed.date}, plus recorded cash flows through ${input.terminalDate}. Assumes one opening investment and no unrecorded intervening flows. The purchase is used once for calculation only; no ledger entry was created.`
@@ -241,9 +272,9 @@ export function calculatePmsXirrComparison(input: {
     totalGrossReturned,
     totalTaxPaid,
     netInvested: totalInvested - totalReturned,
-    absoluteGain: totalInvested > 0 ? currentValue + totalGrossReturned - totalInvested : null,
+    absoluteGain: !linkageIssue && totalInvested > 0 ? currentValue + totalGrossReturned - totalInvested : null,
     postTaxAbsoluteGain:
-      totalInvested > 0 ? currentValue + totalReturned - totalInvested - explicitTaxPaid : null,
+      !linkageIssue && totalInvested > 0 ? currentValue + totalReturned - totalInvested - explicitTaxPaid : null,
     activeFlowCount: activeFlows.length,
     includedFlowCount: includedFlowCount + Number(!!openingPurchaseUsed),
     afterValuationFlowCount,

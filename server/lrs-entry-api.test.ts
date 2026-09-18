@@ -687,7 +687,7 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
   assert.equal(importedProjectedHistory.body.xirr.valuationDate, "2025-03-01");
   assert.ok(Math.abs(importedProjectedHistory.body.xirr.value - 48) < 1e-8);
   assert.equal(importedProjectedPerformance.status, 200);
-  assert.equal(importedProjectedPerformance.body.calculationStatus, "ok");
+  assert.equal(importedProjectedPerformance.body.calculationStatus, "ok", JSON.stringify(importedProjectedPerformance.body));
   assert.equal(importedProjectedPerformance.body.diagnostic.source, "current-user-edited-ledger");
   assert.equal(importedProjectedPerformance.body.diagnostic.cashFlowCount, 1);
   assert.equal(importedProjectedPerformance.body.diagnostic.reasonCode, null);

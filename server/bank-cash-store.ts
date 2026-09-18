@@ -21,6 +21,17 @@ export type BankStatementConfirmation = {
   latestBalance: string;
 };
 
+function assertStatementAccountIdentity(
+  account: typeof bankCashAccounts.$inferSelect, data: BankStatementConfirmation,
+) {
+  const normalize = (value?: string | null) => (value || "").replace(/[\s-]+/g, "").toUpperCase();
+  if (account.entityId !== data.entityId || normalize(account.currency) !== normalize(data.currency)
+    || (account.accountNumber && data.accountNumber && normalize(account.accountNumber) !== normalize(data.accountNumber))
+    || normalize(account.bankName) !== normalize(data.bankName)) {
+    throw Object.assign(new Error("This statement does not match the selected account's owner, bank, currency or account number. Select the correct account; saved balances have not been changed."), { status: 409 });
+  }
+}
+
 /**
  * Persists one reviewed statement atomically. The advisory lock makes two
  * concurrent confirmations of the same tenant/hash converge on one import.
@@ -35,21 +46,32 @@ export async function persistBankStatementConfirmation(
     eq(bankCashStatementImports.tenantId, data.tenantId),
     eq(bankCashStatementImports.statementHash, data.statementHash),
   ));
-  if (already) return { accountId: already.accountId, duplicate: true };
+  if (already) {
+    if (data.accountId && already.accountId !== data.accountId) {
+      throw Object.assign(new Error("This statement is already linked to a different account."), { status: 409 });
+    }
+    const [existing] = await tx.select().from(bankCashAccounts).where(and(
+      eq(bankCashAccounts.tenantId, data.tenantId), eq(bankCashAccounts.id, already.accountId),
+    )).for("update");
+    if (!existing) throw new Error("The original statement account could not be found.");
+    assertStatementAccountIdentity(existing, data);
+    return { accountId: already.accountId, duplicate: true };
+  }
 
   let account: typeof bankCashAccounts.$inferSelect;
   if (data.accountId) {
     const [existing] = await tx.select().from(bankCashAccounts).where(and(
       eq(bankCashAccounts.id, data.accountId),
       eq(bankCashAccounts.tenantId, data.tenantId),
-    ));
+    )).for("update");
     if (!existing) throw new Error("Account not found");
+    assertStatementAccountIdentity(existing, data);
     [account] = await tx.update(bankCashAccounts).set({
       entityId: data.entityId,
       bankName: data.bankName,
       accountType: data.accountType || existing.accountType,
-      accountNumber: data.accountNumber ?? null,
-      crn: data.crn ?? null,
+      accountNumber: data.accountNumber || existing.accountNumber,
+      crn: data.crn || existing.crn,
       currency: data.currency.toUpperCase(),
       source: "statement_import",
       updatedAt: new Date(),

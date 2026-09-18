@@ -95,8 +95,14 @@ Deletion markers must retain legacy evidence without being validated as new, act
 
 **Why:** an imported zero-unit row was visible but could not be removed because active-trade quantity validation also rejected its deletion marker. Never invent a positive quantity just to satisfy that validation.
 
-An explicit security-trade reversal retires its exact-linked settlement evidence only when no current security leg survives for that event. Apply this during current-version selection, before reversal evidence is discarded.
+An explicit security-trade reversal retires its exact-linked settlement evidence only when no current security leg survives for that event. Apply this during current-version selection, before reversal evidence is discarded. An audited LRS record revision that redefines that settlement row as a valid transaction takes precedence over this automatic retirement; it must not override a direct correction or reversal of the settlement itself.
 
 **Why:** a reversed trade can leave a zero-unit cash companion that blocks XIRR or duplicates proceeds. A separately entered sale may have a deliberately corrected date; matching by amount or proximity would override that decision.
 
 **How to apply:** require the same tenant, owner, holding, portfolio, source, currency, and linked event. Keep source records untouched, preserve settlement evidence for surviving security legs, and leave unmatched cash unresolved rather than silently dropping it.
+
+Legacy LRS trades with no explicit owner may inherit it only from their exact, tenant-scoped holding and matching parent portfolio. Never replace a conflicting explicit owner, or relax stock/MF ownership boundaries to accommodate LRS.
+
+**Why:** older history-only LRS trades omitted the owner while retaining exact parent IDs. Treating those as unrelated broke valid statement returns; name-based inference or overwriting explicit owners would mix investments.
+
+**How to apply:** resolve complete correction chains before narrowing to a holding. Apply parent inheritance only inside LRS adapters, and preserve the approved native-only category boundary separately from mixed-currency headline aggregation.

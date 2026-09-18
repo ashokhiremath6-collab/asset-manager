@@ -34,6 +34,7 @@ export function calculatePmsStatementPerformance(input: {
   closingDate?: string;
   /** Opt in to the user-approved PMS report-month convention. */
   reportingFundName?: string;
+  entityId?: string | null;
 }) {
   const dating = (entry: { latest: any }) => pmsStatementValuationDate(entry.latest, input.reportingFundName);
   const ordered = [...input.entries].sort((a, b) =>
@@ -97,6 +98,7 @@ export function calculatePmsStatementPerformance(input: {
     && Number(flow.amount) > 0 && assetDateToIso(flow.date))
     .map(flow => assetDateToIso(flow.date)!).sort()[0];
   let comparison = calculatePmsXirrComparison({
+    scope: { currency: input.currency, entityId: input.entityId },
     flows: input.flows, currentValue: value == null ? NaN : Number(value), terminalDate,
     reportedXirrPct: reported.valuePct, expectedOpeningDate,
     includeCashFlows: true,
@@ -109,10 +111,12 @@ export function calculatePmsStatementPerformance(input: {
     ? (Date.parse(firstContributionDate) - Date.parse(expectedOpeningDate)) / 86_400_000 : NaN;
   if (!blocked && comparison.missingOpeningInvestment && openingGapDays > 0 && openingGapDays <= 3) {
     const actual = calculatePmsXirrComparison({
+      scope: { currency: input.currency, entityId: input.entityId },
       flows: input.flows, currentValue: value == null ? NaN : Number(value), terminalDate,
       reportedXirrPct: reported.valuePct, expectedOpeningDate: firstContributionDate, includeCashFlows: true,
     });
     const alternate = calculatePmsXirrComparison({
+      scope: { currency: input.currency, entityId: input.entityId },
       flows: active.map(flow => ["INVESTMENT", "CONTRIBUTION"].includes(flow.type) && flow.date === firstContributionDate
         ? { ...flow, date: expectedOpeningDate! } : flow),
       currentValue: value == null ? NaN : Number(value), terminalDate,
@@ -133,13 +137,13 @@ export function calculatePmsStatementPerformance(input: {
     xirrCashFlows: blocked ? [] : comparison.xirrCashFlows,
     variancePercentagePoints: blocked ? null : comparison.variancePercentagePoints,
     calculationStatus: calculated == null ? "incomplete" : "ok",
-    unavailableReason: unreadableFlowRows ? "A historical statement contains unreadable cash-flow rows. Re-import its complete original to reconcile the history."
+    unavailableReason: comparison.linkageIssue || (unreadableFlowRows ? "A historical statement contains unreadable cash-flow rows. Re-import its complete original to reconcile the history."
       : missingExtractedFlows ? `${missingExtractedFlows} dated cash-flow rows extracted from earlier statements are missing from the active ledger. Include them or reconcile their corrections.`
       : comparison.missingOpeningInvestment ? firstContributionDate && expectedOpeningDate
         ? `Opening investment date conflict: saved inception is ${expectedOpeningDate}, but the first recorded contribution is ${firstContributionDate}. Confirm the opening investment date; neither date has been changed.`
         : "The dated opening investment is missing from the recorded history."
       : comparison.invalidFlowCount ? "Correct invalid cash-flow entries before calculating XIRR."
-      : calculated == null ? "Complete dated investment history and a valid statement closing valuation are required." : null,
+      : calculated == null ? "Complete dated investment history and a valid statement closing valuation are required." : null),
     calculationWarnings,
     calculationBasis: ["All recorded dated cash flows for this fund, owner and currency through the terminal statement, plus its closing value once. Earlier closing values are not cash flows. Unrecorded activity would change this result.", terminalDating.assumption, ...calculationWarnings].filter(Boolean).join(" "),
     sourceStatementDate: terminalDating.sourceDate, valuationDateAssumption: terminalDating.assumption,

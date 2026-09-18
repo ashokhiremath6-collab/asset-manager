@@ -180,13 +180,32 @@ export type LrsHistoryReadSnapshot = {
   correctedHoldings: Map<string, typeof equityHoldings.$inferSelect>;
 };
 
+/** An explicit record revision can replace an automatically retired settlement
+ * companion, but can never revive a directly corrected/reversed trade. */
+function currentLrsImportedEvidence(
+  trades: Array<typeof tradeTransactions.$inferSelect>,
+  events: Array<typeof lrsRecordHistoryEvents.$inferSelect>,
+) {
+  const retiredIds = new Set(trades.flatMap(row => [
+    row.reversalOfTransactionId, row.correctionOfTransactionId,
+    row.reversalOfTransactionId ? row.id : null,
+  ]).filter((id): id is string => !!id));
+  const retainedEvents = events.filter(event => !retiredIds.has(event.sourceTradeTransactionId || event.recordId));
+  const revisedIds = new Set(retainedEvents.map(event => event.sourceTradeTransactionId || event.recordId));
+  const activeIds = new Set(selectCurrentLedgerVersions(trades).map(row => row.id));
+  return {
+    rows: trades.filter(row => activeIds.has(row.id) || (!retiredIds.has(row.id) && revisedIds.has(row.id))),
+    events: retainedEvents,
+  };
+}
+
 /** Request-local evidence only; never shared across tenants or cached after edits. */
 export async function loadLrsHistoryReadSnapshot(tx: TenantDbTx, tenantId: string): Promise<LrsHistoryReadSnapshot> {
   const rows = await loadScopedLrsHoldings(tx, tenantId);
   const ids = rows.map(row => row.holding.id);
   const [trades, events, corrected] = await Promise.all([
     ids.length ? tx.select().from(tradeTransactions).where(and(
-      eq(tradeTransactions.tenantId, tenantId), inArray(tradeTransactions.appliedHoldingId, ids),
+      eq(tradeTransactions.tenantId, tenantId),
     )) : [],
     ids.length ? tx.select().from(lrsRecordHistoryEvents).where(and(
       eq(lrsRecordHistoryEvents.tenantId, tenantId), inArray(lrsRecordHistoryEvents.holdingId, ids),
@@ -370,10 +389,9 @@ export async function loadEffectiveLrsRecordHistory(
 ): Promise<EffectiveLrsRecordHistoryTransaction[] | null> {
   const lineage = await loadLineage(tx, tenantId, holdingId, snapshot);
   if (!lineage) return null;
-  const [events, imported] = snapshot ? [
+  const [events, allImported] = snapshot ? [
     snapshot.events.filter(row => lineage.ids.includes(row.holdingId)),
-    snapshot.trades.filter(row => row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId)
-      && ["BUY", "SELL", "DIVIDEND", "INTEREST"].includes(row.action || "")),
+    snapshot.trades,
   ] : await Promise.all([
     tx.select().from(lrsRecordHistoryEvents).where(and(
       eq(lrsRecordHistoryEvents.tenantId, tenantId),
@@ -381,12 +399,15 @@ export async function loadEffectiveLrsRecordHistory(
     )),
     tx.select().from(tradeTransactions).where(and(
       eq(tradeTransactions.tenantId, tenantId),
-      inArray(tradeTransactions.appliedHoldingId, lineage.ids),
-      inArray(tradeTransactions.action, ["BUY", "SELL", "DIVIDEND", "INTEREST"]),
     )),
   ]);
+  // Corrections can move to another holding or action. Resolve the complete
+  // tenant ledger before selecting this lineage, including for buys and sales.
+  const resolved = currentLrsImportedEvidence(allImported, events);
+  const imported = resolved.rows.filter(row => row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId)
+    && ["BUY", "SELL", "DIVIDEND", "INTEREST"].includes(row.action || ""));
   const latest = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
-  for (const event of events) {
+  for (const event of resolved.events) {
     if (!latest.has(event.recordId) || latest.get(event.recordId)!.version < event.version) {
       latest.set(event.recordId, event);
     }
@@ -623,20 +644,31 @@ export async function loadEffectiveLrsLedgerCashFlows(
     : (await overlayHoldingRows(tx, tenantId, "equity_holding", [lineage.current.holding]))[0];
   if (!terminal) return null;
   const rows = snapshot
-    ? snapshot.trades.filter(row => row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId))
+    ? snapshot.trades
     : await tx.select().from(tradeTransactions).where(and(
     eq(tradeTransactions.tenantId, tenantId),
-    inArray(tradeTransactions.appliedHoldingId, lineage.ids),
   ));
-  const currentRows = selectCurrentLedgerVersions(rows);
   const events = snapshot
     ? snapshot.events.filter(row => lineage.ids.includes(row.holdingId))
     : await tx.select().from(lrsRecordHistoryEvents).where(and(
     eq(lrsRecordHistoryEvents.tenantId, tenantId),
     inArray(lrsRecordHistoryEvents.holdingId, lineage.ids),
   ));
+  const resolved = currentLrsImportedEvidence(rows, events);
+  const currentRows = resolved.rows.filter(row => row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId));
+  // Legacy LRS rows may inherit ownership from their exact parent. This is
+  // not an identity/name match and must never overwrite a conflicting owner.
+  const parentRows = snapshot?.rows ?? await loadScopedLrsHoldings(tx, tenantId);
+  const parents = new Map(parentRows.map(row => [row.holding.id, row]));
+  const scopedRows = currentRows.map(row => {
+    const parent = row.appliedHoldingId ? parents.get(row.appliedHoldingId) : undefined;
+    return parent && row.portfolioId === parent.portfolio.id && !row.entityId
+      ? { ...row, entityId: parent.holding.entityId || parent.portfolio.entityId || null }
+      : row;
+  });
   const revised = mergeLrsRecordRevisionsIntoLedger(
-    currentRows, events, lineage.current.holding.id, lineage.current.portfolio.id,
+    scopedRows, resolved.events,
+    lineage.current.holding.id, lineage.current.portfolio.id,
   ).map(row => ({
     ...row,
     // The lineage head is the canonical projection identity. This is an
