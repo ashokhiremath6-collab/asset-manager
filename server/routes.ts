@@ -10960,7 +10960,7 @@ export async function registerRoutes(
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const input = sifZ.object({
       receipt: sifZ.string().length(64), reason: sifZ.string().trim().min(10).max(500),
-      decisions: sifZ.array(sifZ.object({ id: sifZ.string().min(1), decision: sifZ.enum(["KEEP", "REVERSE"]) }).strict()).max(500),
+      decisions: sifZ.array(sifZ.object({ id: sifZ.string().min(1), decision: sifZ.enum(["KEEP", "REVERSE", "SKIP"]) }).strict()).max(500),
     }).strict().safeParse(req.body);
     if (!input.success) return res.status(400).json({ message: "Review the entries and provide a correction reason." });
     try {

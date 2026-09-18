@@ -77,7 +77,11 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
     result.calculationBasis = "Calculated from the currently saved transactions and dated NAV valuation. Updates when you change the saved history.";
     result.unavailableReason = "The saved transactions contain a units, currency or date inconsistency. Correct the affected records to calculate XIRR.";
     if (eligible.every(trade => trade.currency?.toUpperCase() === holding.currency?.toUpperCase())) {
-      flows = buildHoldingLedgerCashFlows({ ...options, transactions: eligible });
+      flows = buildHoldingLedgerCashFlows({ ...options, transactions: eligible }, diagnostic => {
+        if (diagnostic.reasonCode === "purchase_cash_flow_missing") {
+          result.unavailableReason = "No purchase is linked to this holding's XIRR history. Open Reconcile history with statement and explicitly keep the existing purchase and valid redemptions. Do not re-enter them.";
+        }
+      });
     }
   } else {
     const purchaseDate = assetDateToIso(holding.purchaseDate);

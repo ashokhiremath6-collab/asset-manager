@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { formatAssetDate } from "@shared/asset-date";
+import { checkMfHistoryUnits, mfHistoryNeedsDecision } from "@shared/mf-history-review";
 
-type Decision = "KEEP" | "REVERSE" | "";
+type Decision = "KEEP" | "REVERSE" | "SKIP" | "";
 type Review = {
   receipt: string; date: string; holdingName: string; currentUnits: number; statementUnits: number;
   transactions: { id: string; name: string; action: string; date: string; quantity: number;
@@ -42,8 +43,11 @@ export function MfStatementHistoryReview({ holdingId, onReconciled }: { holdingI
         description: "The original entries, reversals and corrected history remain in the audit trail. Returns have been refreshed." });
     },
   });
-  const ledgerUnits = review.data?.transactions.filter(t => decision(t) === "KEEP")
-    .reduce((s, t) => s + (t.action === "BUY" ? t.quantity : t.action === "SELL" ? -t.quantity : 0), 0) ?? 0;
+  const unitCheck = checkMfHistoryUnits(
+    review.data?.transactions.filter(t => decision(t) === "KEEP") ?? [], review.data?.statementUnits ?? 0);
+  const ledgerUnits = unitCheck.netUnits;
+  const undecided = review.data?.transactions.filter(t =>
+    mfHistoryNeedsDecision(t, review.data!.holdingName) && !decision(t)).length ?? 0;
   return <>
     <Button size="sm" variant="outline" data-testid="review-mf-statement-history" onClick={() => {
       setChoices({}); setReason(""); setConfirmed(false); save.reset(); setOpen(true);
@@ -63,20 +67,31 @@ export function MfStatementHistoryReview({ holdingId, onReconciled }: { holdingI
             <p>Currently saved: {units(review.data.currentUnits)} units</p>
             <p>Selected transaction balance: {units(ledgerUnits)} units · Difference from statement: {units(ledgerUnits - review.data.statementUnits)}</p>
           </div>
+          <p role="status" className={`rounded border p-3 text-sm ${unitCheck.complete ? "border-green-600" : "border-amber-600"}`}>
+            {unitCheck.message || "Selected history matches the statement units within the existing rounding tolerance."}
+          </p>
+          {undecided > 0 && <p role="alert" className="text-sm font-medium text-amber-700">
+            {undecided} same-name unlinked {undecided === 1 ? "entry needs" : "entries need"} your decision before saving. They are not included automatically.
+          </p>}
           <p className="text-sm">Linked entries are kept without deducting units again. For unlinked entries, explicitly choose which belong to this fund and which are erroneous or duplicated. Leave other funds unchanged.</p>
-          <div className="space-y-2">
-            {review.data.transactions.map(t => <div key={t.id} className="rounded border p-3 text-sm space-y-2">
+          {[false, true].map(linked => <section key={String(linked)} className="space-y-2">
+            <h3 className="font-semibold text-sm">{linked ? "Already linked to this holding" : "Unlinked entries — choose which belong to this fund"}</h3>
+            {!linked && <p className="text-xs text-muted-foreground">A matching name is only a suggestion. Confirm the owner, fund and folio before choosing Keep.</p>}
+            {review.data!.transactions.filter(t => t.linked === linked)
+              .sort((a, b) => Number(mfHistoryNeedsDecision(b, review.data!.holdingName)) - Number(mfHistoryNeedsDecision(a, review.data!.holdingName)))
+              .map(t => <div key={t.id} className="rounded border p-3 text-sm space-y-2">
               <div className="font-medium">{t.name}</div>
               <p>{formatAssetDate(t.date)} · {t.action} · {units(t.quantity)} units · {t.amount == null ? "Amount unavailable" : `₹${units(t.amount)}`}</p>
               <p className="text-xs text-muted-foreground">{t.linked ? "Linked to this holding" : "Unlinked legacy entry — confirm its identity"} · {t.id}</p>
               <select aria-label={`Decision for ${t.name} ${t.date} ${t.id}`} className="w-full border rounded p-2 bg-background"
                 disabled={save.isPending} value={decision(t)} onChange={e => { setConfirmed(false); setChoices({ ...choices, [t.id]: e.target.value as Decision }); }}>
-                {!t.linked && <option value="">Leave unchanged</option>}
+                {!t.linked && <option value="">Choose a decision — not included yet</option>}
+                {!t.linked && <option value="SKIP">Not this fund — leave unchanged</option>}
                 <option value="KEEP">Keep in this fund’s history (no balance deduction)</option>
                 <option value="REVERSE">Reverse erroneous / duplicate entry</option>
               </select>
             </div>)}
-          </div>
+          </section>)}
           <label className="text-sm space-y-1 block">Reason for correction
             <textarea className="block w-full rounded border bg-background p-2" maxLength={500}
               value={reason} disabled={save.isPending} onChange={e => setReason(e.target.value)}
@@ -89,7 +104,7 @@ export function MfStatementHistoryReview({ holdingId, onReconciled }: { holdingI
           {save.error && <p role="alert" className="text-sm text-destructive">{save.error.message} No partial changes were saved.</p>}
           <div className="flex justify-end gap-2">
             <Button variant="outline" disabled={save.isPending} onClick={() => setOpen(false)}>Cancel</Button>
-            <Button disabled={save.isPending || !confirmed || reason.trim().length < 10}
+            <Button disabled={save.isPending || review.isFetching || !!review.error || undecided > 0 || !unitCheck.complete || !confirmed || reason.trim().length < 10}
               onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Confirm reconciliation"}</Button>
           </div>
         </>}

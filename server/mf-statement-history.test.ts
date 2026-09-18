@@ -12,6 +12,7 @@ import { calculateMfHoldingPerformance } from "./mf-holding-performance";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
 import { calculateMfPortfolioXirr } from "@shared/mf-portfolio-xirr";
 import { historyOnlyCorrectionErrors } from "./trade-history";
+import { checkMfHistoryUnits } from "@shared/mf-history-review";
 
 test("imported statement dates separate history from new holding effects", () => {
   const statement = { asOfDate: "05-Sep-2026", sourceName: "MF Central" };
@@ -36,6 +37,29 @@ test("restoration permits real-column rounding, not unexplained balance differen
   assert.throws(() => validateMfStatementBalance(203100, 209009.98, [
     { action: "SELL", quantity: 2894.1064 }, { action: "SELL", quantity: 2973.8604 },
   ]), /cannot be reconciled/);
+});
+
+test("the actual fractional-unit history passes existing XIRR tolerance without changing evidence", () => {
+  const rows = [
+    { action: "BUY", quantity: 214878.73 },
+    { action: "SELL", quantity: .731 },
+    { action: "SELL", quantity: 2894.1064 },
+    { action: "SELL", quantity: 2973.8604 },
+  ];
+  assert.equal(checkMfHistoryUnits(rows, 209009.98).complete, true);
+  assert.equal(checkMfHistoryUnits(rows.slice(2), 209009.98).complete, false);
+  const performance = calculateMfHoldingPerformance({
+    holding: { id: "synthetic-holding", companyName: "Synthetic fund", entityId: "synthetic-owner",
+      quantity: 209009.98, currency: "INR", isin: "TEST-ISIN" },
+    portfolioId: "synthetic-portfolio", allowIdentityMatch: false,
+    transactions: rows.map((r, i) => ({ ...r, id: `synthetic-${i}`, portfolioId: "synthetic-portfolio",
+      entityId: "synthetic-owner", appliedHoldingId: "synthetic-holding", currency: "INR",
+      amount: [21798910, 71.0491, 300003.1, 300003.03][i],
+      tradeDate: ["2024-09-30", "2026-06-01", "2026-08-03", "2026-09-01"][i] })),
+    currentValue: 20502395.07, valuationDate: "2026-09-17", statementDate: "2026-09-05",
+  });
+  assert.equal(performance.calculationStatus, "ok");
+  assert.notEqual(performance.calculatedXirr, null);
 });
 
 async function fixture(run: (tx: any, f: any) => Promise<void>) {
@@ -126,10 +150,64 @@ test("failure at the final audit insert rolls back the restored balance and ever
       return typeof value === "function" ? value.bind(target) : value;
     } });
     await applyMfStatementHistory(failing, f.tenant.id, f.user.id, f.holding.id, preview.receipt,
-      [{ id: f.rows[0].id, decision: "KEEP" }], "Testing atomic rollback of the complete review.");
+      f.rows.map((r: any, i: number) => ({ id: r.id, decision: i === 2 || i === 3 ? "REVERSE" : "KEEP" })),
+      "Testing atomic rollback of the complete review.");
   }), /forced audit failure/);
   const [holding] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, f.holding.id));
   assert.equal(holding.quantity, f.holding.quantity);
   assert.equal(holding.purchaseValue, f.holding.purchaseValue);
   assert.equal((await storage.getTradeTransactions(f.tenant.id, tx)).length, 6);
+}));
+
+test("a previously partial reconciliation cannot succeed again until the missing purchase and redemption are linked", async () => fixture(async (tx, f) => {
+  // Reproduce the old two-stage save: wrong rows reversed, two valid sales
+  // linked, but purchase and first redemption still unlinked.
+  for (const index of [2, 3, 4, 5]) {
+    const row = f.rows[index];
+    await storage.createTradeTransaction({ ...row, id: undefined, createdAt: undefined,
+      action: "BUY", amount: -row.amount, entryMode: "HISTORY_ONLY",
+      reversalOfTransactionId: row.id }, tx);
+    if (index >= 4) await storage.createTradeTransaction({ ...row, id: undefined, createdAt: undefined,
+      entryMode: "HISTORY_ONLY", isin: f.holding.isin, correctionOfTransactionId: row.id }, tx);
+  }
+  await tx.update(equityHoldings).set({ quantity: f.item.sourceUnits, currentValue: f.item.sourceValue,
+    purchaseValue: f.item.sourceTotalCost }).where(eq(equityHoldings.id, f.holding.id));
+  const preview = await reviewMfStatementHistory(tx, f.tenant.id, f.holding.id);
+  const evidenceBefore = await storage.getTradeTransactions(f.tenant.id, tx);
+  const beforePerformance = calculateMfHoldingPerformance({
+    holding: preview.record.holding, portfolioId: f.portfolio.id, transactions: evidenceBefore,
+    currentValue: f.item.sourceValue, valuationDate: "2026-09-17", statementDate: "2026-09-05",
+  });
+  assert.match(beforePerformance.unavailableReason!, /No purchase is linked/);
+  assert.equal(preview.publicReview.transactions.length, 4);
+  assert.ok(preview.publicReview.transactions.slice(0, 2).every((r: any) => !r.linked));
+  await assert.rejects(() => applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id,
+    preview.receipt, [], "Keep already-linked entries only."), /each unlinked entry/);
+  await assert.rejects(() => applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id,
+    preview.receipt, [f.rows[0], f.rows[1]].map(row => ({ id: row.id, decision: "SKIP" })),
+    "Exclude all purchase history."), /No purchase is included/);
+  await assert.rejects(() => applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id,
+    preview.receipt, [{ id: f.rows[0].id, decision: "KEEP" }], "Purchase without the first redemption."),
+  /each unlinked entry/);
+  assert.equal((await storage.getTradeTransactions(f.tenant.id, tx)).length, evidenceBefore.length);
+  await applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id, preview.receipt,
+    [f.rows[0], f.rows[1]].map(row => ({ id: row.id, decision: "KEEP" })), "Confirm both unlinked entries belong to this position.");
+  const evidence = await storage.getTradeTransactions(f.tenant.id, tx);
+  assert.equal(evidence.length, evidenceBefore.length + 4, "only the two newly linked entries need reversal/replacement");
+  const active = selectCurrentLedgerVersions(evidence);
+  assert.equal(active.length, 4);
+  assert.ok(active.every(row => row.appliedHoldingId === f.holding.id));
+  const performance = calculateMfHoldingPerformance({
+    holding: preview.record.holding, portfolioId: f.portfolio.id, transactions: evidence,
+    currentValue: f.item.sourceValue, valuationDate: "2026-09-17", statementDate: "2026-09-05",
+  });
+  assert.equal(performance.calculationStatus, "ok");
+  const positions = buildMfPortfolioPositions([{ ...preview.record.holding, portfolioId: f.portfolio.id, performance }],
+    evidence, [f.portfolio], []);
+  const aggregate = calculateMfPortfolioXirr(positions, new Date("2026-09-18"));
+  assert.equal(aggregate.status, "calculated");
+  assert.equal(aggregate.value, performance.calculatedXirr);
+  const repeated = await reviewMfStatementHistory(tx, f.tenant.id, f.holding.id);
+  await applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id, repeated.receipt, [], "Confirm unchanged completed history.");
+  assert.equal((await storage.getTradeTransactions(f.tenant.id, tx)).length, evidence.length);
 }));

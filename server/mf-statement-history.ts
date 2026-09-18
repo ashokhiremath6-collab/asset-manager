@@ -4,7 +4,8 @@ import { equityHoldings, snapshots, portfolios, mfReconciliationItems, mfReconci
   mfReconciliationEvents, holdingCorrections } from "@shared/schema";
 import { assetDateToIso } from "@shared/asset-date";
 import { storage } from "./storage";
-import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { buildHoldingLedgerCashFlows, selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { checkMfHistoryUnits, mfHistoryNeedsDecision } from "@shared/mf-history-review";
 import { oppositeFundAction } from "./fund-transaction-domain";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
 
@@ -16,7 +17,7 @@ export function mfStatementCoversTrade(snapshot: { asOfDate?: string | null; sou
 }
 
 const clean = (v: unknown) => String(v || "").trim().toUpperCase();
-export type MfHistoryDecision = { id: string; decision: "KEEP" | "REVERSE" };
+export type MfHistoryDecision = { id: string; decision: "KEEP" | "REVERSE" | "SKIP" };
 
 export function validateMfStatementBalance(current: number, baseline: number, applied: any[]) {
   const delta = applied.reduce((sum, t) => sum + (t.action === "BUY" ? 1 : t.action === "SELL" ? -1 : 0) * Number(t.quantity), 0);
@@ -78,7 +79,7 @@ export async function reviewMfStatementHistory(tx: any, tenantId: string, holdin
   // assignments. Include all legacy entries in this owner/book boundary.
   const unlinked = active.filter((t: any) => !t.appliedHoldingId && !t.appliedSnapshotId
     && !t.switchPairId && ["BUY", "SELL", "DIVIDEND"].includes(t.action));
-  const candidates = [...linked, ...unlinked];
+   const candidates = [...unlinked, ...linked];
   const receipt = createHash("sha256").update(JSON.stringify({ h, snapshot, item,
     transactions: [...all].sort((a, b) => a.id.localeCompare(b.id)), corrections })).digest("hex");
   return { record, source, covered, candidates, receipt, date,
@@ -102,16 +103,39 @@ export async function applyMfStatementHistory(tx: any, tenantId: string, actorId
   const selected = new Map(decisions.map(d => [d.id, d.decision]));
   for (const d of decisions) {
     const t = review.candidates.find((t: any) => t.id === d.id);
-    if (!t || !["KEEP", "REVERSE"].includes(d.decision)) throw new Error("An entry is outside this review.");
+     if (!t || !["KEEP", "REVERSE", "SKIP"].includes(d.decision)) throw new Error("An entry is outside this review.");
+     if (d.decision === "SKIP") {
+       if (t.appliedHoldingId === h.id) throw new Error("Linked entries must be kept or reversed.");
+       continue;
+     }
     if (!assetDateToIso(t.valueDate || t.tradeDate) || (t.valueDate || t.tradeDate) > review.date)
       throw new Error("Only transactions through the statement date can be included.");
     if (t.isin && clean(t.isin) !== clean(h.isin)) throw new Error("A selected entry identifies a different security.");
   }
-  for (const t of review.covered) {
+   for (const t of review.candidates.filter((t: any) => t.appliedHoldingId === h.id)) {
     if (!selected.has(t.id)) selected.set(t.id, "KEEP");
   }
+   const undecided = review.candidates.some((t: any) =>
+     mfHistoryNeedsDecision({ name: t.name, linked: t.appliedHoldingId === h.id }, h.companyName)
+     && !selected.has(t.id));
+   if (undecided) throw new Error("Choose Keep, Reverse or Not this fund for each unlinked entry with this fund's name. These entries are not included automatically.");
+   const kept = review.candidates.filter((t: any) => selected.get(t.id) === "KEEP")
+     .map((t: any) => ({ ...t, appliedHoldingId: h.id, appliedSnapshotId: snapshot.id, isin: h.isin }));
+   const unitCheck = checkMfHistoryUnits(kept, review.source.item.sourceUnits!);
+   if (!unitCheck.complete) throw new Error(unitCheck.message!);
+   const cashFlows = buildHoldingLedgerCashFlows({
+     holding: { ...h, entityId: h.entityId || portfolio.entityId, currency: h.currency || portfolio.currency,
+       quantity: review.source.item.sourceUnits },
+     portfolioId: portfolio.id, transactions: kept, allowIdentityMatch: false,
+   });
+   if (!cashFlows) throw new Error("The selected history still contains an invalid amount, date or currency. No changes were saved.");
   for (const [id, decision] of selected) {
     const t = review.candidates.find((t: any) => t.id === id)!;
+     if (decision === "SKIP") continue;
+     // Reopening a completed review must not manufacture another correction
+     // generation for unchanged, already-linked history.
+     if (decision === "KEEP" && t.entryMode === "HISTORY_ONLY" && t.appliedHoldingId === h.id
+       && t.appliedSnapshotId === snapshot.id && clean(t.isin) === clean(h.isin)) continue;
     // Evidence-only reversals: the authoritative statement replaces the
     // materialized balance once below. Never invert the historical cash twice.
     await storage.createTradeTransaction({

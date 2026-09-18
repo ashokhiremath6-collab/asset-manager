@@ -22,3 +22,9 @@ An imported closing balance is not the starting balance for backfilled transacti
 **Why:** Entering genuine older redemptions after reconciling a newer statement deducted the same units twice. Correct transaction dates and amounts do not imply the current balance should change.
 
 **How to apply:** Keep statement coverage separate from ledger cash-flow eligibility. Restore an affected balance only against authoritative owner/ISIN/folio/currency-matched statement evidence and a proved balance delta, with explicit review and append-only corrections. Expose unlinked legacy name variants during review; never silently merge or exclude them.
+
+A reconciliation success must not imply that history is complete merely because the statement balance was restored. Same-name unlinked entries need explicit keep/reverse/not-this-fund decisions; names remain suggestions, not automatic identity proof.
+
+**Why:** A repeat review could keep only already-linked redemptions, leaving the original purchase unlinked and XIRR unavailable despite a success notification. Small omitted transactions can also fit within the existing unit-rounding tolerance, so balance agreement alone is not proof of complete history.
+
+**How to apply:** Put unlinked suggestions before already-linked rows, validate both decisions and projected cash flows server-side, and test recovery from a previously partial review. Unchanged confirmed history should not accumulate new reversal/replacement generations on every review.
