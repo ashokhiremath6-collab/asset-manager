@@ -3,6 +3,7 @@ import type { AssetPerformanceComparison } from "@shared/asset-performance";
 import { calculateXIRR, type XirrCashFlow } from "@shared/xirr";
 import { parseLenientNumber } from "./excel-parser";
 import { buildHoldingLedgerCashFlows, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey, selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./investment-history-association";
 
 type LedgerOptions = Parameters<typeof buildHoldingLedgerCashFlows>[0];
 export function calculateMfHoldingPerformance(options: LedgerOptions & {
@@ -58,15 +59,12 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
   };
   if (!terminalDate || options.currentValue == null || !Number.isFinite(options.currentValue)
     || options.currentValue < 0 || !holding.currency) return result;
-  const matched = options.transactions.filter(trade =>
-    !trade.positionLinkBlocked &&
-    trade.portfolioId === options.portfolioId &&
-    (trade.entityId || null) === (holding.entityId || null) &&
-    (trade.appliedHoldingId === holding.id ||
-      (options.allowIdentityMatch && (trade.entityId || null) === (holding.entityId || null)
-        && tradeCashFlowIdentityKey(trade) === holdingCashFlowIdentityKey(holding))));
-  const active = selectCurrentLedgerVersions(matched);
-  result.ledgerIds = matched.flatMap(trade => trade.id ? [trade.id] : []);
+   const current = selectCurrentLedgerVersions(options.transactions);
+   const issue = current.map(trade => explicitInvestmentLinkIssue(trade, holding, options.portfolioId)).find(Boolean);
+   if (issue) return { ...result, unavailableReason: issue };
+   const active = current.filter(trade =>
+     matchesInvestmentHistoryRow(trade, holding, options.portfolioId, options.allowIdentityMatch));
+   result.ledgerIds = active.flatMap(trade => trade.id ? [trade.id] : []);
   const eligible = active.filter(trade => {
     const date = assetDateToIso(trade.valueDate || trade.tradeDate);
     return !date || date <= terminalDate;

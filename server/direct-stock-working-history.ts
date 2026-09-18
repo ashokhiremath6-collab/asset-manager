@@ -2,6 +2,7 @@ import { assetDateToIso } from "@shared/asset-date";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { selectCurrentLedgerVersions, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 import type { DirectEquityHoldingRow, DirectEquityLedgerRow } from "./direct-equity-complete-history";
+import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./investment-history-association";
 
 type Holding = DirectEquityHoldingRow & { portfolioId?: string | null; purchaseDate?: string | null; rawRowJson?: any };
 
@@ -45,9 +46,10 @@ export function prepareDirectStockWorkingHistory(
     if (row.positionLinkBlocked) return row;
     const direct = row.appliedHoldingId ? byId.get(row.appliedHoldingId) : undefined;
     const rowScope = scope(row.entityId, row.portfolioId, row.currency);
-    let holding = direct && scope(direct.entityId, direct.portfolioId, direct.currency) === rowScope ? direct : undefined;
+    let holding = direct && matchesInvestmentHistoryRow(row, direct, direct.portfolioId || "", false) ? direct : undefined;
     if (!holding && allowIdentityMatch && (!row.contractNoteImportId || row.isin || row.ticker)) {
-      const candidates = byIdentity.get(rowScope + tradeCashFlowIdentityKey(row)) || [];
+      const candidates = (byIdentity.get(rowScope + tradeCashFlowIdentityKey(row)) || [])
+        .filter(h => matchesInvestmentHistoryRow(row, h, h.portfolioId || "", true));
       if (candidates.length === 1) holding = candidates[0];
     }
     if (!holding) return row;
@@ -60,7 +62,8 @@ export function prepareDirectStockWorkingHistory(
     return { ...row, appliedHoldingId: holding.id };
   }).filter((row): row is DirectEquityLedgerRow => row !== null);
   for (const h of holdings) {
-    if (matched.has(h.id) || h.workingHistoryIssue || h.rawRowJson?.mergerEventId) continue;
+    if (matched.has(h.id) || h.workingHistoryIssue || h.rawRowJson?.mergerEventId
+      || active.some(row => explicitInvestmentLinkIssue(row, h, h.portfolioId || ""))) continue;
     const date = assetDateToIso(h.purchaseDate);
     if (!date || !(Number(h.purchaseValue) > 0) || !(Number(h.quantity) > 0)) continue;
     prepared.push({

@@ -16,6 +16,9 @@ type LedgerTrade = {
   tenantId?: string | null;
   appliedHoldingId?: string | null;
   positionLinkBlocked?: boolean;
+  positionLinkHistorical?: boolean;
+  positionHistoryKey?: string;
+  positionLinkReason?: string;
   portfolioId?: string | null;
   entityId?: string | null;
   name?: string | null;

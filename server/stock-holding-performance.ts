@@ -5,6 +5,7 @@ import { quoteDate } from "./daily-quote";
 import { buildHoldingLedgerCashFlows, selectCurrentLedgerVersions, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
 import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history";
+import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./investment-history-association";
 
 type LedgerOptions = Parameters<typeof buildHoldingLedgerCashFlows>[0];
 export function stockHoldingValuation(options: {
@@ -50,11 +51,12 @@ export function calculateStockHoldingPerformance(options: LedgerOptions & {
   };
   if (!currency || !date || value == null || !Number.isFinite(value) || value <= 0) return result;
   if (holding.workingHistoryIssue) return { ...result, unavailableReason: holding.workingHistoryIssue };
-  const current = selectCurrentLedgerVersions(options.transactions.filter(t =>
-    !t.positionLinkBlocked &&
-    t.portfolioId === options.portfolioId && (t.entityId || null) === (holding.entityId || null) &&
-    (t.appliedHoldingId === holding.id ||
-      (options.allowIdentityMatch && tradeCashFlowIdentityKey(t) === holdingCashFlowIdentityKey(holding)))));
+  // Resolve the whole correction chain before narrowing it to this position.
+  const active = selectCurrentLedgerVersions(options.transactions);
+  const issue = active.map(t => explicitInvestmentLinkIssue(t, { ...holding, currency }, options.portfolioId)).find(Boolean);
+  if (issue) return { ...result, unavailableReason: issue };
+  const current = active.filter(t =>
+    matchesInvestmentHistoryRow(t, { ...holding, currency }, options.portfolioId, options.allowIdentityMatch));
   const eligible = current.filter(t => {
     const d = assetDateToIso(t.valueDate || t.tradeDate);
     return !d || d <= date;

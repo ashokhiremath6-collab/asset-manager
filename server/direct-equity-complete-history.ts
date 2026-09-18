@@ -15,6 +15,9 @@ export type DirectEquityLedgerRow = {
   portfolioName?: string | null;
   appliedHoldingId?: string | null;
   positionLinkBlocked?: boolean;
+  positionLinkHistorical?: boolean;
+  positionHistoryKey?: string;
+  positionLinkReason?: string;
   action: string;
   name?: string | null;
   ticker?: string | null;
@@ -524,11 +527,17 @@ export function buildDirectEquityCompleteHistory(input: {
     if (source) seenImportedSources.add(source);
     const rowOwner = owner(row.entityId);
     let identity = canonicalIdentity(row);
-    const linkedHolding = row.appliedHoldingId ? holdingById.get(row.appliedHoldingId) : undefined;
+    if (row.positionLinkHistorical && row.positionHistoryKey) identity = `historical:${row.positionHistoryKey}`;
+    const linkedHolding = row.appliedHoldingId && !row.positionLinkBlocked ? holdingById.get(row.appliedHoldingId) : undefined;
+    if (row.positionLinkBlocked && !row.positionLinkHistorical) {
+      // Keep rejected associations visible, but never let canonical ISIN
+      // bucketing silently accept what the position resolver rejected.
+      identity = `unlinked:${row.portfolioId || ""}:${row.appliedHoldingId || row.id}`;
+    }
     // Explicit appliedHoldingId is allowed, but only within its owner boundary.
     if (linkedHolding && owner(linkedHolding.entityId) === rowOwner) identity = linkedHolding.workingHistoryKey
       ? `holding:${linkedHolding.workingHistoryKey}` : canonicalIdentity(linkedHolding) || `holding:${linkedHolding.id}`;
-    if (row.reconciliationStatus === "MATCHED_EXISTING") {
+    if (row.reconciliationStatus === "MATCHED_EXISTING" && !row.positionLinkBlocked) {
       const targets = (row.reconciliationJson?.matchedTransactionIds || []).map(id => manualById.get(id)).filter((manual): manual is DirectEquityLedgerRow =>
         !!manual && owner(manual.entityId) === rowOwner && manual.portfolioId === row.portfolioId && currencyOf(manual.currency) === currencyOf(row.currency));
       const identities = new Set(targets.map(manual => {
@@ -547,6 +556,9 @@ export function buildDirectEquityCompleteHistory(input: {
     }
     const bucket = bucketFor(rowOwner, currencyOf(row.currency), identity, row.name || row.ticker || "Unknown security");
     bucket.rows.push(row);
+    if (row.positionLinkBlocked && !row.positionLinkHistorical) {
+      bucket.warnings.push(row.positionLinkReason || "The saved history association could not be verified.");
+    }
     if (linkedHolding && !bucket.holdings.some(holding => holding.id === linkedHolding.id)) bucket.holdings.push(linkedHolding);
   }
 
@@ -635,7 +647,8 @@ export function buildDirectEquityCompleteHistory(input: {
         `Statement quantity bridge ${incompleteCheckpoint.fromDate} to ${incompleteCheckpoint.toDate} is ${incompleteCheckpoint.status.toLowerCase()}; gains and XIRR are unavailable.`,
       );
     }
-    const performanceUnavailable = hasMerger || oversold || quantityReconciliation.status !== "MATCHED" || !!incompleteCheckpoint || invalidValuation || afterValuation || status === "DISCREPANCY" || bucket.holdings.some(h => !!h.workingHistoryIssue);
+    const performanceUnavailable = hasMerger || oversold || quantityReconciliation.status !== "MATCHED" || !!incompleteCheckpoint || invalidValuation || afterValuation || status === "DISCREPANCY" || bucket.holdings.some(h => !!h.workingHistoryIssue)
+      || bucket.rows.some(row => row.positionLinkBlocked && !row.positionLinkHistorical);
     const xirr = performanceUnavailable ? null
       : calculateXIRR(reportFlows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
     securities.push({

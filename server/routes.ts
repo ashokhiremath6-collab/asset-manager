@@ -249,6 +249,7 @@ import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } fr
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { selectDirectStockReportRows } from "./direct-stock-report-scope";
 import { resolveInvestmentPositionLinks } from "./investment-position-links";
+import { explicitInvestmentLinkIssue, matchesInvestmentHistoryReviewRow } from "./investment-history-association";
 import { selectEffectiveDirectEquityLedgerRows as selectWorkingDirectStockVersions } from "./direct-equity-complete-history";
 import { retireMissingStockHistory } from "./stock-history-retirement";
 import { saveStockMerger, undoStockMerger, stockMergerBook, StockMergerError } from "./stock-mergers";
@@ -10166,6 +10167,9 @@ export async function registerRoutes(
 
         const normalizeIdentity = (value: unknown) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
         const matchesPosition = (trade: any) => {
+          if (portfolio.type === "DIRECT_EQUITY") return matchesInvestmentHistoryReviewRow(trade, {
+            ...holding, entityId: holding.entityId || portfolio.entityId || null, currency: resolvedCurrency,
+          }, portfolio.id, true);
           if (trade.positionLinkBlocked) return false;
           if (trade.portfolioId !== portfolio.id) return false;
           if ((holding.entityId || portfolio.entityId || null) !== (trade.entityId || null)) return false;
@@ -10268,25 +10272,32 @@ export async function registerRoutes(
       if (["DIRECT_EQUITY", "MUTUAL_FUND"].includes(portfolio.type)) {
         const rows = await storage.getHoldingsBySnapshot(snapshot.id);
         const data = await withTenantDbContext(getUserId(req), tenantId, async tx => {
-          const [effective, ledger] = await Promise.all([
+          const [effective, ledger, noteVersions] = await Promise.all([
             overlayHoldingRows(tx, tenantId, "equity_holding", rows),
             storage.getTradeTransactions(tenantId, tx),
+            portfolio.type === "DIRECT_EQUITY"
+              ? tx.select().from(directStockNoteImports).where(eq(directStockNoteImports.tenantId, tenantId))
+              : Promise.resolve([]),
           ]);
           const current = effective.map(h => ({ ...h, portfolioId: portfolio.id,
             entityId: h.entityId || portfolio.entityId || null, currency: h.currency || portfolio.currency || "INR" }));
           const scopedLedger = ledger.filter(t => t.portfolioId === portfolio.id);
           const projected = await resolveInvestmentPositionLinks(tx, tenantId, current, scopedLedger);
+          const activeVersions = selectCurrentLedgerVersions(ledger);
+          const activeIds = new Set((portfolio.type === "DIRECT_EQUITY"
+            ? selectWorkingDirectStockVersions({ ledgerRows: activeVersions, contractNoteImports: noteVersions })
+            : activeVersions).map(row => row.id));
           const target = current.find(h => h.id === positionHoldingId)!;
           const identity = holdingCashFlowIdentityKey(target);
           const unique = current.filter(h => holdingCashFlowIdentityKey(h) === identity).length === 1;
           return scopedLedger.map((original, index) => {
             const row = projected[index];
-            const matches = !row.positionLinkBlocked && (row.entityId || null) === (target.entityId || null)
-              && (row.appliedHoldingId === target.id ||
-                unique && row.currency?.toUpperCase() === target.currency.toUpperCase() && tradeCashFlowIdentityKey(row) === identity);
+            const matches = matchesInvestmentHistoryReviewRow(row, target, portfolio.id, unique);
             // Keep the saved link in the audit payload; the client filters on
             // this separate, server-resolved association instead of names.
-            return { ...original, resolvedHoldingId: matches ? target.id : null };
+            return { ...original, resolvedHoldingId: matches ? target.id : null,
+              historySuperseded: !activeIds.has(original.id),
+              historyLinkIssue: matches ? explicitInvestmentLinkIssue(row, target, portfolio.id) : null };
           });
         });
         return res.json(data);

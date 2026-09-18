@@ -3,6 +3,7 @@ export type TradeLineageRow = {
   createdAt?: string | Date | null;
   reversalOfTransactionId?: string | null;
   correctionOfTransactionId?: string | null;
+  historySuperseded?: boolean;
 };
 
 function newest<T extends TradeLineageRow>(rows: T[]): T | null {
@@ -30,13 +31,13 @@ export function resolveEditableTrade<T extends TradeLineageRow>(
       continue;
     }
     const reversed = rows.some(row => row.reversalOfTransactionId === current!.id);
-    return reversed ? null : current;
+    return reversed || current.historySuperseded ? null : current;
   }
   return null;
 }
 
 export function activeTradeRows<T extends TradeLineageRow>(rows: T[]): T[] {
   return rows.filter(row =>
-    !row.reversalOfTransactionId &&
+    !row.reversalOfTransactionId && !row.historySuperseded &&
     resolveEditableTrade(row, rows)?.id === row.id);
 }

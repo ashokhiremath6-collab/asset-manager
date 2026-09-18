@@ -8,6 +8,7 @@ type FixtureOptions = {
   tradeCurrency?: string;
   fxAvailable?: boolean;
   holdingOverrides?: Record<string, unknown>;
+  tradeOverrides?: Record<string, unknown>;
 };
 
 async function setup(page: Page, options: FixtureOptions = {}) {
@@ -35,7 +36,7 @@ async function setup(page: Page, options: FixtureOptions = {}) {
     rawRowJson: investmentCurrency === "INR" ? {} : { nativeCurrency: investmentCurrency },
     ...options.holdingOverrides,
   }])));
-  await page.route("**/api/trade-transactions", route => route.fulfill(json([{
+  await page.route("**/api/trade-transactions?positionHoldingId=holding-meta", route => route.fulfill(json([{
     id: "trade-meta",
     appliedHoldingId: "holding-meta",
     portfolioId: "portfolio-meta",
@@ -45,6 +46,9 @@ async function setup(page: Page, options: FixtureOptions = {}) {
     price: 100,
     currency: tradeCurrency,
     entryMode: "HISTORY_ONLY",
+    resolvedHoldingId: "holding-meta",
+    historySuperseded: false,
+    ...options.tradeOverrides,
   }])));
   await page.route("**/api/holdings/holding-meta/performance", route => route.fulfill(json({
     rateUnit: "percentage-points",
@@ -91,6 +95,20 @@ test("uses native USD history amounts and the dated close for INR reporting", as
     transactions: [{ price: 100, quantity: 331 }],
   });
   expect(state.confirmation()).not.toHaveProperty("confirmCurrencyChange");
+});
+
+test("conflicting saved links remain visible with a review warning, without creating another transaction", async ({ page }) => {
+  await setup(page, { tradeOverrides: { historyLinkIssue: "The saved history currency conflicts with this holding's currency." } });
+  await expect(page.getByTestId("position-history-link-issue")).toContainText("Saved history needs review");
+  await expect(page.getByRole("spinbutton", { name: "Price per unit in USD" })).toHaveValue("100");
+  await expect(page.getByRole("spinbutton", { name: "Price per unit in USD" })).toHaveCount(1);
+});
+
+test("superseded records remain in audit history but cannot reappear in the editable history", async ({ page }) => {
+  await setup(page, { tradeOverrides: { historySuperseded: true } });
+  await expect(page.getByRole("spinbutton", { name: "Price per unit in USD" })).toHaveValue("");
+  await expect(page.getByText("Superseded", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm full history" })).toBeDisabled();
 });
 
 test("position XIRR stays paired with its displayed quote, not a stale separate calculation", async ({ page }) => {

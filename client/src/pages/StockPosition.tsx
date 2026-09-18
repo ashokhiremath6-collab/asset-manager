@@ -168,6 +168,15 @@ export default function StockPosition() {
     [trades],
   );
   const activeHistoryVersion = activeHistoryTrades.map(trade => trade.id).sort().join("|");
+  const historyLinkIssues = [...new Set(activeTradeRows(trades)
+    .map(trade => trade.historyLinkIssue).filter((issue): issue is string => !!issue))];
+  const historyLinkWarning = historyLinkIssues.length > 0 ? <div role="alert"
+    className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm"
+    data-testid="position-history-link-issue">
+    <p className="font-medium">Saved history needs review before it can be used for XIRR.</p>
+    {historyLinkIssues.map(issue => <p key={issue} className="mt-1">{issue}</p>)}
+    <p className="mt-1">The original entries remain visible below. Review the existing records; do not add duplicate transactions.</p>
+  </div> : null;
   useEffect(() => {
     if (!tradesQuery.isSuccess || historyDirty) return;
     const rows = activeHistoryTrades
@@ -291,6 +300,7 @@ export default function StockPosition() {
       <Link href="/mutual-funds" className="text-sm text-primary">← Mutual Funds</Link>
       <h1 className="text-2xl font-semibold">{holding.companyName}</h1>
       <p className="text-sm text-muted-foreground">Fund transaction history — edit individual transactions below. No stock-history reconstruction is required.</p>
+      {historyLinkWarning}
       <HoldingTransactionHistory trades={trades} allTrades={tradesQuery.data || []} loading={tradesQuery.isLoading} error={tradesQuery.isError} money={(amount, currency) => money(amount, currency ?? undefined)} />
     </main>;
   }
@@ -362,6 +372,7 @@ export default function StockPosition() {
     {hasNativeProjection && <section className="rounded-lg border border-sky-700/25 bg-sky-50/60 px-4 py-3 text-sm" data-testid="stock-live-fx-provenance"><p className="font-semibold">Live pricing in {projectedInvestmentCurrency}</p><p className="mt-1 font-mono text-xs" data-private>{hasNumber(holding.nativeMarketPrice) ? `Native price ${money(holding.nativeMarketPrice, projectedInvestmentCurrency!)}` : "Native price unavailable"}{hasNumber(holding.nativeCurrentValue) ? ` · Native value ${money(holding.nativeCurrentValue, projectedInvestmentCurrency!)}` : ""}</p><p className="mt-1 text-xs text-muted-foreground">{hasNumber(holding.fxRateToInr) ? `FX ${Number(holding.fxRateToInr).toLocaleString("en-IN", { maximumFractionDigits: 6 })}` : "FX unavailable"}{holding.fxRateDate ? ` · ${formatAssetDate(holding.fxRateDate)}` : ""}{holding.fxRateSource ? ` · ${holding.fxRateSource}` : ""}</p></section>}
     {holding.livePricingUnavailableReason && <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive" data-testid="stock-live-pricing-unavailable">{holding.livePricingUnavailableReason}</div>}
     <section className="rounded-lg border border-border bg-card shadow-sm">
+      {historyLinkWarning}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete {isLrs ? "investment" : "share"} history</h2><p className="text-xs text-muted-foreground">Enter new prices and cash amounts in {investmentCurrencyLabel}. Nothing is recorded until the transactions reconcile and you confirm.</p></div><Button variant="outline" size="sm" disabled={!investmentCurrency} onClick={() => { setDrafts((rows) => [...rows, newDraft(investmentCurrency || "")]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button></div>
       {!investmentCurrency && <div className="border-b border-destructive/30 bg-destructive/5 px-5 py-3 text-sm text-destructive" data-testid="stock-missing-currency">Investment currency is missing or invalid. Correct the holding or portfolio currency before entering or confirming history.</div>}
       <div className="overflow-x-auto"><div className="min-w-[1160px] p-4"><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] gap-3 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground"><span>Action</span><span>Date</span><span>Quantity</span><span>Price / gross payout (native)</span><span>Tax withheld (native)</span><span>Native net / INR report</span><span>Memo</span><span /></div>
@@ -398,7 +409,7 @@ export default function StockPosition() {
             <tbody>{trades.map(trade => {
               const isReversal = !!trade.reversalOfTransactionId;
               const isReplacement = !!trade.correctionOfTransactionId;
-              const hasBeenReversed = trades.some((candidate) => candidate.reversalOfTransactionId === trade.id);
+              const hasBeenReversed = trade.historySuperseded || trades.some((candidate) => candidate.reversalOfTransactionId === trade.id);
                const tradeCurrency = normalizeInvestmentCurrency(trade.currency);
                const tradeDate = String(trade.tradeDate || "").slice(0, 10);
                const tradeNet = Number(trade.amount ?? Number(trade.quantity) * Number(trade.price));

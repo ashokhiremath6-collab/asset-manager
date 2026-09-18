@@ -28,3 +28,15 @@ A reconciliation success must not imply that history is complete merely because 
 **Why:** A repeat review could keep only already-linked redemptions, leaving the original purchase unlinked and XIRR unavailable despite a success notification. Small omitted transactions can also fit within the existing unit-rounding tolerance, so balance agreement alone is not proof of complete history.
 
 **How to apply:** Put unlinked suggestions before already-linked rows, validate both decisions and projected cash flows server-side, and test recovery from a previously partial review. Unchanged confirmed history should not accumulate new reversal/replacement generations on every review.
+
+Reviewed broker applications must retain their original position association across a full exit and later re-entry, including when both cycles are eventually closed.
+
+**Why:** Today's same-ISIN holding may be a fresh investment. Application evidence can contain both the old source and a new position, while its resulting snapshot can also retain a zero owner marker. Treating all three as interchangeable either transfers old cash flows into the fresh entry or rejects valid history.
+
+**How to apply:** Resolve against the reviewed source evidence, exclude removal markers as candidates, and reconcile separately identified historical cycles to zero. Keep these as read-time projections rather than rewriting imported fills.
+
+History screens must retain complete-chain supersession decisions when filtering down to one position, and distinguish reviewable conflicts from valid calculation inputs.
+
+**Why:** A replacement can move outside the displayed position, leaving its predecessor looking editable if the screen resolves only its filtered rows. Hiding every conflicting direct link also removes the evidence needed for an explicit currency correction.
+
+**How to apply:** Carry server-verified supersession into filtered views. Keep same-owner explicit conflicts visible with a warning and explicit review, but exclude them from XIRR until corrected.

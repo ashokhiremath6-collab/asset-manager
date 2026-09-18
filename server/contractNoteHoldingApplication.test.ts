@@ -24,6 +24,10 @@ import { resolveInvestmentPositionLinks } from "./investment-position-links";
 import { calculateMfHoldingPerformance } from "./mf-holding-performance";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
 import { calculateMfPortfolioXirr } from "@shared/mf-portfolio-xirr";
+import { isRemovedStockHolding } from "@shared/removed-stock-holding";
+import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history";
+import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
+import { calculateStockHoldingPerformance } from "./stock-holding-performance";
 
 const TAG = `cn-reviewed-apply-${Date.now()}`;
 let userId = "", tenantId = "", entityId = "", otherTenantId = "";
@@ -162,6 +166,101 @@ test("snapshot replacement retains stored subcategories and resolves corrected h
     assert.equal(foreign[0].appliedHoldingId, old.id, "foreign-tenant sources cannot reconnect");
     throw new Error("rollback source-link fixture");
   }), /rollback source-link fixture/);
+});
+
+test("persisted purchase, reviewed full exit, re-entry and replacement statement retain all cash flows without rewriting evidence", async () => {
+  await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
+    const [portfolio] = await tx.insert(portfolios).values({
+      tenantId, userId, entityId, name: `${TAG} complete lifecycle`, type: "DIRECT_EQUITY", currency: "INR",
+    }).returning();
+    const [first] = await tx.insert(snapshots).values({
+      portfolioId: portfolio.id, asOfDate: "2026-08-01", createdAt: new Date("2026-08-01T00:00:00Z"),
+    }).returning();
+    const [old] = await tx.insert(equityHoldings).values({
+      snapshotId: first.id, entityId, companyName: `${TAG} HCC Ltd`, currency: "INR",
+      quantity: 100, purchaseValue: 1000, purchaseDate: "2025-01-01", currentValue: 1200,
+    }).returning();
+    await tx.insert(holdingCorrections).values({
+      tenantId, holdingFamily: "equity_holding", holdingId: old.id, correctionMode: "OVERLAY",
+      version: 1, beforeValues: {}, afterValues: { isin: "INE075B01012" },
+      reason: "Exact reviewed identity", actorUserId: userId,
+    });
+    const originalPurchase = await storage.createTradeTransaction({
+      tenantId, portfolioId: portfolio.id, portfolioType: "DIRECT_EQUITY", portfolioName: portfolio.name,
+      entityId, entityName: `${TAG} Owner`, assetType: "equity", action: "BUY", name: old.companyName,
+      quantity: 100, price: 10, amount: 1000, currency: "INR", tradeDate: "2025-01-01",
+      entryMode: "HISTORY_ONLY", appliedHoldingId: old.id, appliedSnapshotId: first.id,
+    }, tx);
+    const reviewedNote = async (date: string, trades: any[]) => {
+      const imported = await applyContractNoteImportToPortfolio(tx as any, {
+        tenantId, userId, portfolio, noteNumber: note(), tradeDate: date, entityName: `${TAG} Owner`,
+        entryMode: "HISTORY_ONLY", trades,
+      });
+      const checked = await previewReviewedContractNoteHoldingApplication(tx as any, {
+        tenantId, userId, noteId: imported.noteImportId,
+      });
+      assert.equal(checked.status, "ready", JSON.stringify(checked.issues));
+      await applyReviewedContractNoteHoldingApplication(tx as any, {
+        tenantId, userId, noteId: imported.noteImportId, reviewToken: checked.reviewToken!,
+      });
+      const [saved] = await tx.select().from(contractNoteImports).where(eq(contractNoteImports.id, imported.noteImportId));
+      const snapshotId = saved.holdingApplicationJson!.sourceSnapshots[0].snapshotId;
+      // Each application normally has its own transaction/time. This fixture
+      // deliberately rolls everything back in one transaction; order it explicitly.
+      await tx.update(snapshots).set({ createdAt: new Date(`${date}T12:00:00Z`) }).where(eq(snapshots.id, snapshotId));
+      return snapshotId;
+    };
+    await reviewedNote("2026-09-15", [trade("SELL", 40, 480), trade("SELL", 60, 720)]);
+    const ledger = () => tx.select().from(tradeTransactions).where(eq(tradeTransactions.portfolioId, portfolio.id));
+    const closedEvidence = await ledger();
+    const closedRows = await resolveStockLedgerSnapshotLinks(tx, tenantId, [], closedEvidence);
+    const closed = buildDirectEquityCompleteHistory({
+      holdings: [], ledgerRows: prepareDirectStockWorkingHistory([], closedRows), terminalDate: "2026-09-18",
+    });
+    assert.equal(closed.currencies[0].securities.length, 1);
+    assert.equal(closed.currencies[0].securities[0].quantityReconciliation.status, "MATCHED");
+    assert.notEqual(closed.currencies[0].consolidated.xirrPct, null);
+    assert.deepEqual(await ledger(), closedEvidence, "reading the full exit must not rewrite the imported fills");
+
+    const reopenedSnapshot = await reviewedNote("2026-09-17", [trade("BUY", 10, 200)]);
+    const reopened = (await tx.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, reopenedSnapshot)))
+      .filter(h => !isRemovedStockHolding(h));
+    assert.equal(reopened.length, 1, "re-entry must be a visible current holding");
+    assert.equal(reopened[0].quantity, 10);
+    const [replacement] = await tx.insert(snapshots).values({
+      portfolioId: portfolio.id, asOfDate: "2026-09-18", createdAt: new Date("2026-09-18T12:00:00Z"),
+    }).returning();
+    const [latest] = await storage.createHoldings(reopened.map(({ id, snapshotId, ...h }) => ({
+      // A one-day 10% jump tests the solver's upper bound, not linkage.
+      ...h, snapshotId: replacement.id, currentValue: 201,
+    })), tx);
+    const current = [{ ...latest, portfolioId: portfolio.id, currency: "INR",
+      terminalDate: "2026-09-18", workingHistoryKey: latest.id }];
+    const evidence = await ledger();
+    const resolved = await resolveStockLedgerSnapshotLinks(tx, tenantId, current, evidence);
+    const report = buildDirectEquityCompleteHistory({
+      holdings: current, ledgerRows: prepareDirectStockWorkingHistory(current, resolved), terminalDate: "2026-09-18",
+    });
+    assert.ok(report.currencies[0].securities.every(s => s.quantityReconciliation.status === "MATCHED"),
+      JSON.stringify({ current: current.map(h => ({ id: h.id, positionId: h.positionId, isin: h.isin })),
+        rows: resolved.map(t => ({ id: t.id, holding: t.appliedHoldingId, action: t.action,
+          quantity: t.quantity, isin: t.isin, blocked: t.positionLinkBlocked, historical: t.positionLinkHistorical,
+          historyKey: t.positionHistoryKey, reason: t.positionLinkReason })),
+        securities: report.currencies[0].securities.map(s => ({ key: s.securityKey, quantity: s.quantityReconciliation, warnings: s.reconciliation.warnings })) }));
+    assert.notEqual(report.currencies[0].consolidated.xirrPct, null, JSON.stringify(report.currencies[0]));
+    const open = report.currencies[0].securities.find(s => s.quantityReconciliation.currentQuantity === 10)!;
+    const detail = calculateStockHoldingPerformance({
+      holding: current[0], portfolioId: portfolio.id, currency: "INR", transactions: resolved,
+      snapshotDate: "2026-09-18", allowIdentityMatch: true,
+      acceptedValuation: { asOfDate: "2026-09-18", value: 201 },
+    });
+    assert.equal(detail.calculatedXirr, open.xirrPct);
+    assert.deepEqual(await ledger(), evidence, "neither report nor detail may rewrite saved evidence");
+    assert.deepEqual(evidence.find(t => t.id === originalPurchase.id), originalPurchase);
+    const foreign = await resolveStockLedgerSnapshotLinks(tx, otherTenantId, current, evidence);
+    assert.ok(foreign.filter(row => row.appliedHoldingId === old.id).every(row => row.positionLinkBlocked));
+    throw new Error("rollback complete lifecycle fixture");
+  }), /rollback complete lifecycle fixture/);
 });
 
 async function historyOnly(rows: any[]) {

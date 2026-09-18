@@ -23,7 +23,11 @@ export function buildMfPortfolioPositions(holdings: any[], transactions: Transac
   // historical rows. Partitioning first can resurrect a superseded purchase.
   for (const row of selectCurrentLedgerVersions(transactions)) {
     if (!row.portfolioId || !portfolioIds.has(row.portfolioId) || (row.id && used.has(row.id))) continue;
-    const key = `${row.portfolioId}:${tradeCashFlowIdentityKey(row)}`;
+    const rejected = row.positionLinkBlocked && !row.positionLinkHistorical;
+    const key = JSON.stringify([row.portfolioId, (row.currency || "").toUpperCase(),
+      rejected ? `unlinked:${row.appliedHoldingId || row.id}`
+        : row.positionLinkHistorical && row.positionHistoryKey ? `historical:${row.positionHistoryKey}`
+        : tradeCashFlowIdentityKey(row)]);
     groups.set(key, [...(groups.get(key) || []), row]);
   }
   for (const [key, rows] of groups) {
@@ -36,12 +40,15 @@ export function buildMfPortfolioPositions(holdings: any[], transactions: Transac
     })) continue;
     const first = active[0];
     const currency = first.currency || "";
+    const rejected = active.some(row => row.positionLinkBlocked && !row.positionLinkHistorical);
     const performance = calculateMfHoldingPerformance({
       holding: { id: `closed:${key}`, companyName: first.name, isin: first.isin, ticker: first.ticker,
         entityId: first.entityId, currency, quantity: 0 },
       // These are genuinely historical candidates, not assignments to a
       // current folio. Full unit reconciliation still has to prove an exit.
-      portfolioId: first.portfolioId!, transactions: rows.map(row => ({ ...row, positionLinkBlocked: false })), allowIdentityMatch: true,
+      portfolioId: first.portfolioId!, transactions: rejected ? rows : rows.map(row => ({
+        ...row, appliedHoldingId: `closed:${key}`, positionLinkBlocked: false,
+      })), allowIdentityMatch: true,
       currentValue: 0, valuationDate: terminalDate, statementDate: terminalDate,
     });
     positions.push({
@@ -50,7 +57,8 @@ export function buildMfPortfolioPositions(holdings: any[], transactions: Transac
       entityName: entities.find(e => e.id === first.entityId)?.name || "Unknown",
       portfolioId: first.portfolioId!, currency, closed: true, valuationDate: terminalDate,
       flows: performance.aggregateFlows, ledgerIds: performance.ledgerIds,
-      reason: performance.aggregateFlows ? null : "Saved history has an unmatched open balance, invalid dates or currency. It cannot be silently excluded from portfolio XIRR.",
+      reason: rejected ? "Saved history has an unresolved position link. It cannot be silently excluded from portfolio XIRR."
+        : performance.aggregateFlows ? null : "Saved history has an unmatched open balance, invalid dates or currency. It cannot be silently excluded from portfolio XIRR.",
     });
   }
   return positions;

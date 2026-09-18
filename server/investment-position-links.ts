@@ -1,18 +1,25 @@
-import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { equityHoldings, portfolios, snapshots } from "@shared/schema";
+import { contractNoteImports, equityHoldings, portfolios, snapshots } from "@shared/schema";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { overlayHoldingRows } from "./holding-corrections";
+import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./investment-history-association";
+import { projectReviewedNotePositionLinks } from "./reviewed-note-position-links";
 
 export type InvestmentPosition = {
   id: string; positionId?: string | null; portfolioId?: string | null;
   entityId?: string | null; currency?: string | null; accountId?: string | null;
   securityId?: string | null; isin?: string | null; ticker?: string | null; rawRowJson?: unknown;
+  companyName?: string | null;
 };
 export type LinkedTrade = {
   appliedHoldingId?: string | null; portfolioId?: string | null; entityId?: string | null;
   currency?: string | null; isin?: string | null; ticker?: string | null;
   positionLinkBlocked?: boolean;
+  positionLinkHistorical?: boolean;
+  positionHistoryKey?: string;
+  positionLinkReason?: string;
+  name?: string | null; contractNoteImportId?: string | null; tradeDate?: string | null;
 };
 const clean = (value?: string | null) => (value || "").trim().toUpperCase();
 const scope = (row: InvestmentPosition | LinkedTrade) =>
@@ -36,17 +43,32 @@ export function sameInvestmentPosition(a: InvestmentPosition, b: InvestmentPosit
 /** Read-only projection; originals, reversals and correction links stay intact. */
 export function projectInvestmentPositionLinks<T extends LinkedTrade>(
   current: InvestmentPosition[], sources: InvestmentPosition[], trades: T[],
-  preserveExitedStockIdentity = false,
-): Array<T & { positionLinkBlocked?: boolean }> {
-  const currentIds = new Set(current.map(h => h.id));
+  preserveExitedStockIdentity = true,
+): Array<T & LinkedTrade> {
+  const currentById = new Map(current.map(h => [h.id, h]));
   const sourceById = new Map(sources.map(h => [h.id, h]));
   return trades.map(trade => {
-    if (!trade.appliedHoldingId || currentIds.has(trade.appliedHoldingId)) return trade;
+    // A previous explicit rejection is not permission to try a weaker matcher.
+    if (trade.positionLinkBlocked) return trade;
+    if (!trade.appliedHoldingId) {
+      const candidates = current.filter(h => matchesInvestmentHistoryRow(trade, h, h.portfolioId || "", true));
+      if (candidates.length === 1) return { ...trade, appliedHoldingId: candidates[0].id, positionLinkBlocked: false };
+      if (candidates.length > 1) return { ...trade, positionLinkBlocked: true,
+        positionLinkReason: "More than one current position matches this history. An explicit position link is required." };
+      return trade;
+    }
+    const direct = currentById.get(trade.appliedHoldingId);
+    if (direct) {
+      const issue = explicitInvestmentLinkIssue(trade, direct, direct.portfolioId || "");
+      return issue ? { ...trade, positionLinkBlocked: true, positionLinkReason: issue } : trade;
+    }
     const source = sourceById.get(trade.appliedHoldingId);
-    const blocked = { ...trade, positionLinkBlocked: true };
+    const blocked = { ...trade, positionLinkBlocked: true,
+      positionLinkReason: "The historical source could not be associated uniquely with a current position." };
     if (!source || scope(source) !== scope(trade) || isRemovedStockHolding(source as any)) return blocked;
     if (trade.isin && isin(source) && clean(trade.isin) !== isin(source)) return blocked;
-    const candidates = current.filter(h => sameInvestmentPosition(h, source));
+    const candidates = current.filter(h => sameInvestmentPosition(h, source)
+      && (!h.positionId || h.positionId === (source.positionId || source.id)));
     if (candidates.length !== 1) {
       // An exited stock has no current row to link to. Its saved source ISIN
       // still identifies its retained cash flows; it does not create a holding.
@@ -54,11 +76,22 @@ export function projectInvestmentPositionLinks<T extends LinkedTrade>(
       const sourceIsin = isin(source);
       const sameScopeSecurity = (h: InvestmentPosition) => scope(h) === scope(source) && isin(h) === sourceIsin;
       const peers = sources.filter(sameScopeSecurity);
+      // A verified historical position can remain a separate closed cycle
+      // when a new entry exists. It must never be assigned to that new entry.
+      const root = source.positionId || source.id;
+      if (preserveExitedStockIdentity && candidates.length === 0 && sourceIsin
+        && (current.some(sameScopeSecurity) || new Set(peers.map(h => h.positionId).filter(Boolean)).size > 1)
+        && peers.filter(h => (h.positionId || h.id) === root).every(h => folio(h) === folio(source))) {
+        return { ...blocked, positionLinkHistorical: true,
+          positionHistoryKey: JSON.stringify([scope(source), root, folio(source), sourceIsin]),
+          positionLinkReason: "Separate historical position; unit reconciliation must prove its exit." };
+      }
       if (preserveExitedStockIdentity && candidates.length === 0 && sourceIsin
         && !current.some(sameScopeSecurity)
         && new Set(peers.map(folio).filter(Boolean)).size <= 1
         && new Set(peers.map(h => h.positionId).filter(Boolean)).size <= 1) {
-        return { ...blocked, isin: sourceIsin };
+        return { ...blocked, isin: sourceIsin, positionLinkHistorical: true,
+          positionLinkReason: "Retained historical identity; no current position is assigned." };
       }
       return blocked;
     }
@@ -71,18 +104,34 @@ export function projectInvestmentPositionLinks<T extends LinkedTrade>(
 /** One tenant-scoped batch for all historical links, including saved corrections. */
 export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
   tx: any, tenantId: string, current: InvestmentPosition[], trades: T[],
-  preserveExitedStockIdentity = false,
-): Promise<Array<T & { positionLinkBlocked?: boolean }>> {
+  preserveExitedStockIdentity = true,
+): Promise<Array<T & LinkedTrade>> {
   const currentIds = new Set(current.map(h => h.id));
   const books = new Set(current.map(h => h.portfolioId).filter(Boolean));
   const ids = [...new Set(trades.filter(t => (preserveExitedStockIdentity || books.has(t.portfolioId)) && t.appliedHoldingId &&
     !currentIds.has(t.appliedHoldingId)).map(t => t.appliedHoldingId!))];
-  if (!ids.length) return trades;
+  const noteIds = [...new Set(trades.filter(t => !t.appliedHoldingId && t.contractNoteImportId).map(t => t.contractNoteImportId!))];
+  const notes = noteIds.length ? await tx.select().from(contractNoteImports).where(and(
+    eq(contractNoteImports.tenantId, tenantId), inArray(contractNoteImports.id, noteIds),
+    eq(contractNoteImports.holdingApplicationStatus, "APPLIED"),
+  )) : [];
+  const audit = notes.flatMap((note: any) => Array.isArray(note.holdingApplicationJson?.sourceSnapshots)
+    ? note.holdingApplicationJson.sourceSnapshots.filter((s: any) => s.portfolioId === note.portfolioId) : []);
+  const auditIds = audit.flatMap((s: any) => Array.isArray(s.sourceHoldingIds) ? s.sourceHoldingIds : [])
+    .filter((id: unknown): id is string => typeof id === "string");
+  const auditSnapshots = audit.map((s: any) => s.snapshotId).filter((id: unknown): id is string => typeof id === "string");
+  if (!ids.length && !auditIds.length && !auditSnapshots.length) {
+    return projectInvestmentPositionLinks(current, [], trades, preserveExitedStockIdentity);
+  }
   const rows = await tx.select({ holding: equityHoldings, portfolio: portfolios })
     .from(equityHoldings).innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
     .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId))
-    .where(and(eq(portfolios.tenantId, tenantId), inArray(equityHoldings.id, ids)));
-  const eligibleRows = preserveExitedStockIdentity ? rows.filter((r: any) => r.portfolio.type === "DIRECT_EQUITY") : rows;
+    .where(and(eq(portfolios.tenantId, tenantId), or(
+      inArray(equityHoldings.id, [...ids, ...auditIds]),
+      inArray(equityHoldings.snapshotId, auditSnapshots),
+    )));
+  const eligibleRows = preserveExitedStockIdentity
+    ? rows.filter((r: any) => ["DIRECT_EQUITY", "MUTUAL_FUND"].includes(r.portfolio.type)) : rows;
   const booksByHolding = new Map<string, any>(eligibleRows.map((r: any) => [r.holding.id, r.portfolio]));
   const effective = await overlayHoldingRows(tx, tenantId, "equity_holding", eligibleRows.map((r: any) => r.holding));
   const sources = effective.map(h => {
@@ -90,7 +139,9 @@ export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
     return { ...h, id: String(h.id), portfolioId: book.id,
       entityId: h.entityId || book.entityId || null, currency: h.currency || book.currency || "INR" };
   });
-  return projectInvestmentPositionLinks(current, sources, trades, preserveExitedStockIdentity);
+  const reviewed = projectReviewedNotePositionLinks(tenantId, trades, notes, sources);
+  const referenced = new Set(reviewed.map(row => row.appliedHoldingId).filter(Boolean));
+  return projectInvestmentPositionLinks(current, sources.filter(h => referenced.has(h.id)), reviewed, preserveExitedStockIdentity);
 }
 
 /**
