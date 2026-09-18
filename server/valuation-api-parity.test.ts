@@ -5,7 +5,7 @@
 // compares the values/date marks exposed by the current-holdings, dashboard,
 // family, LRS, foreign-summary, and MF-consolidated consumers.
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, mock, test } from "node:test";
 import { createServer, type Server } from "node:http";
 import express from "express";
 import { eq, inArray } from "drizzle-orm";
@@ -31,6 +31,7 @@ import { db } from "./db";
 import { registerRoutes } from "./routes";
 import { quoteDate } from "./daily-quote";
 import { setAmfiNavPersistence } from "./mf-data";
+import { advanceWorkspaceRevision } from "./workspace-updates";
 
 const TAG = `valuation-api-parity-${process.pid}-${Date.now()}`;
 const USD_INR = 85;
@@ -65,6 +66,7 @@ let previousQuoteCache: { key: string; value: string; updatedAt: Date } | undefi
 let quoteMarketDateForTest = "";
 let usdBankAccountId = "";
 let cadBankAccountId = "";
+const testPrincipals = new Map<string, string>();
 
 function isoDaysBefore(iso: string, days: number): string {
   const date = new Date(`${iso}T00:00:00.000Z`);
@@ -102,6 +104,12 @@ async function request(path: string): Promise<{ status: number; body: any }> {
 }
 
 before(async () => {
+  // These are current-value parity tests, not calendar-boundary tests. Keep
+  // US quote dates and the Indian reporting date on the same fixture day.
+  mock.timers.enable({
+    apis: ["Date"],
+    now: new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00.000Z`),
+  });
   const now = new Date(Date.now() - 60_000);
   const quoteObservedAt = now.toISOString();
   const quoteMarketDate = quoteDate(
@@ -475,7 +483,7 @@ before(async () => {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
-    req.user = { id: userId, username: `${TAG}-user`, password: "test-only" };
+    req.user = { id: testPrincipals.get(req.get("x-test-principal") || "") || userId, username: `${TAG}-user`, password: "test-only" };
     req.isAuthenticated = () => true;
     (req as any).session = {};
     next();
@@ -505,6 +513,8 @@ after(async () => {
     setAmfiNavPersistence({ load: async () => null, save: async () => {} });
 
     if (tenantId) {
+      await db.delete(systemCache).where(eq(systemCache.key, `workspace-data-revision:v1:${tenantId}`));
+      await db.delete(systemCache).where(eq(systemCache.key, `dashboard_classification_result:${tenantId}`));
       await db.delete(holdingCorrections).where(eq(holdingCorrections.tenantId, tenantId));
       await db.delete(lrsEntryMetadata).where(eq(lrsEntryMetadata.tenantId, tenantId));
       // Bank balances/imports are children of accounts and must be removed
@@ -554,6 +564,8 @@ after(async () => {
     }
   }
 });
+
+after(() => mock.timers.reset());
 
 test("current holdings, dashboard, family, and report consumers share dated stock/MF marks", async () => {
   const currentHoldings = await request(`/api/snapshots/${directSnapshotId}/holdings`);
@@ -701,4 +713,95 @@ test("history-only report holdings remain statement-valued and do not consume cu
   assert.equal(row.valuation.source, "statement");
   assert.equal(row.valuation.asOfDate, isoDaysBefore(quoteMarketDateForTest, 1));
   assert.equal(row.livePriced, false);
+});
+
+test("committed create/edit/delete immediately update bank, dashboard and family; revisions reach only the correct workspace", async () => {
+  const [peer, foreign] = await db.insert(users).values([
+    { username: `${TAG}-peer`, password: "test-only" },
+    { username: `${TAG}-foreign`, password: "test-only" },
+  ]).returning();
+  const [foreignTenant] = await db.insert(tenants).values({ name: `${TAG}-foreign`, slug: `${TAG}-foreign` }).returning();
+  await db.insert(tenantMembers).values([
+    { tenantId, userId: peer.id, role: "analyst", status: "active" },
+    { tenantId: foreignTenant.id, userId: foreign.id, role: "owner", status: "active" },
+  ]);
+  testPrincipals.set("peer", peer.id);
+  testPrincipals.set("foreign", foreign.id);
+  const send = (path: string, method = "GET", body?: unknown, principal = "owner") => fetch(`${baseUrl}${path}`, {
+    method, headers: { "Content-Type": "application/json", "x-test-principal": principal },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  try {
+    const baseline = (await request("/api/dashboard")).body.knownValueInr;
+    const before = await (await send("/api/workspace/revision")).json();
+    const created = await send("/api/bank-cash", "POST", {
+      entityId: ownerAId, bankName: `${TAG} update verification`, accountType: "SAVINGS",
+      currency: "INR", openingBalance: "100", balanceDate: quoteMarketDateForTest,
+    });
+    assert.equal(created.status, 201);
+    assert.equal(BigInt(created.headers.get("X-Workspace-Revision")!), BigInt(before.revision) + 1n);
+    assert.match(created.headers.get("Cache-Control")!, /no-store/);
+    const account = await created.json();
+    approx((await request("/api/dashboard")).body.knownValueInr, baseline + 100, "create reaches primed dashboard");
+    const edited = await send(`/api/bank-cash/${account.id}`, "PATCH", {
+      latestBalance: "200", balanceDate: quoteMarketDateForTest,
+    }, "peer");
+    assert.equal(edited.status, 200);
+    assert.equal(BigInt(edited.headers.get("X-Workspace-Revision")!), BigInt(before.revision) + 2n);
+    const revision = await (await send("/api/workspace/revision", "GET", undefined, "peer")).json();
+    assert.equal(revision.scope, tenantId);
+    assert.equal(revision.revision, edited.headers.get("X-Workspace-Revision"));
+    const independent = await (await send("/api/workspace/revision", "GET", undefined, "foreign")).json();
+    assert.equal(independent.scope, foreignTenant.id);
+    assert.equal(independent.revision, "0", "another workspace receives no change notification");
+    assert.equal((await send(`/api/bank-cash/${account.id}`, "GET", undefined, "foreign")).status, 404);
+    const persisted = await (await send(`/api/bank-cash/${account.id}`)).json();
+    approx(Number(persisted.latestBalance), 200, "actual stored account");
+    approx((await request("/api/dashboard")).body.knownValueInr, baseline + 200, "edit reaches primed dashboard immediately");
+    approx((await request("/api/family-groups/summary")).body.knownValueInr, baseline + 200, "family agrees with stored edit");
+    const rejected = await send(`/api/bank-cash/${account.id}`, "PATCH", { latestBalance: "not-a-number" });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.headers.get("X-Workspace-Revision"), null);
+    assert.equal((await (await send("/api/workspace/revision")).json()).revision, revision.revision);
+    const removed = await send(`/api/bank-cash/${account.id}`, "DELETE");
+    assert.equal(removed.status, 200);
+    assert.equal(BigInt(removed.headers.get("X-Workspace-Revision")!), BigInt(before.revision) + 3n);
+    approx((await request("/api/dashboard")).body.knownValueInr, baseline, "deletion removes balance from totals");
+    approx((await request("/api/family-groups/summary")).body.knownValueInr, baseline, "deletion reaches family");
+  } finally {
+    testPrincipals.clear();
+    await db.delete(tenantMembers).where(inArray(tenantMembers.userId, [peer.id, foreign.id]));
+    await db.delete(tenants).where(eq(tenants.id, foreignTenant.id));
+    await db.delete(users).where(inArray(users.id, [peer.id, foreign.id]));
+  }
+});
+
+test("allocation caches cannot retain yesterday's weights after a committed holding change", async () => {
+  await db.insert(systemCache).values({
+    key: `dashboard_classification_result:${tenantId}`,
+    value: JSON.stringify({ totalPortfolioValue: 999999999, sectorBreakdown: { stale: 999999999 } }),
+  });
+  const unfiltered = await request("/api/dashboard/classification");
+  const filteredPath = `/api/dashboard/classification?entityId=${ownerAId}`;
+  const filtered = await request(filteredPath);
+  assert.equal(unfiltered.status, 200);
+  assert.equal(filtered.status, 200);
+  assert.notEqual(unfiltered.body.totalPortfolioValue, 999999999);
+  assert.ok(unfiltered.body.totalPortfolioValue > 0, "legacy cache does not become a fabricated empty portfolio");
+  const [before] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, directHoldingId));
+  try {
+    // A committed source change, followed by the same durable notification
+    // used by HTTP writes. Both warmed caches must reject the old revision.
+    await db.update(equityHoldings).set({ currentValue: Number(before.currentValue) + 50 })
+      .where(eq(equityHoldings.id, directHoldingId));
+    await advanceWorkspaceRevision(tenantId);
+    const refreshed = await request("/api/dashboard/classification");
+    const scoped = await request(filteredPath);
+    assert.equal(refreshed.status, 200);
+    assert.equal(scoped.status, 200);
+    approx(refreshed.body.totalPortfolioValue, unfiltered.body.totalPortfolioValue + 50, "unfiltered allocation reweighted");
+    approx(scoped.body.totalPortfolioValue, filtered.body.totalPortfolioValue + 50, "owner allocation reweighted");
+  } finally {
+    await db.update(equityHoldings).set({ currentValue: before.currentValue }).where(eq(equityHoldings.id, directHoldingId));
+  }
 });

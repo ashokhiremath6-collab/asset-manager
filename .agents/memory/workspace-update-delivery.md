@@ -1,0 +1,22 @@
+---
+name: Workspace update delivery
+description: Shared update propagation is separate from financial calculation and transaction authority.
+---
+
+Treat post-save notification as advisory metadata, never as the financial transaction itself. Keep a durable workspace-scoped signal shared by server instances, plus bounded read revalidation for missed signals and background changes.
+
+**Why:** Per-screen refresh lists and process-local cache invalidation did not cover raw fetch uploads, other signed-in members, or another autoscale instance. A successful save can also outlive a failed acknowledgement. Reporting the committed save as failed or replaying it would risk duplicate transactions.
+
+**How to apply:** Preserve existing transaction boundaries and audited confirmations. Notification failure after commit must not turn into a retryable write failure. Refresh reads only; never automatically repeat writes. Resolve notification scope from authenticated membership, not a supplied tenant ID. Fence cached aggregates with the revision captured before loading their source data.
+
+Refresh snapshot indices, then source rows, then derived totals and returns. Exclude signed previews/reviews from automatic refresh.
+
+**Why:** Derived queries sometimes consume cached source rows rather than independent server responses. Parallel invalidation can recompute a fresh-looking total from old holdings. Refreshing a signed review can also silently replace the token the user is approving.
+
+**How to apply:** Test delayed pre-save reads, independent browser sessions, unchanged drafts/review tokens, actual stored create/edit/delete totals, failed refreshes and ambiguous acknowledgements. Keep one canonical financial calculation policy; notification delivery is not a substitute for valuation or ledger correctness.
+
+End-of-day company facts and current portfolio weights have different freshness requirements.
+
+**Why:** A browser could successfully refresh and still receive an end-of-day allocation aggregate. Clearing only the process-local entry reloaded the same old aggregate from durable storage.
+
+**How to apply:** Fence both scoped and workspace-wide allocation aggregates by the source revision. Reweight changed holdings using stored classification facts without launching provider requests during navigation; never represent a missing aggregate cache as an empty portfolio.

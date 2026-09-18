@@ -9,6 +9,7 @@ import { buildPmsFundGroupKey } from "./pms-cash-flow-xirr";
 import { preservePmsInitialCapital } from "./pms-initial-capital";
 import { investorApiBoundary } from "./investor-access-policy";
 import { registerInvestorAccessRoutes } from "./investor-access";
+import { getWorkspaceRevision, registerWorkspaceUpdates } from "./workspace-updates";
 import type { Express, Request as ExpressRequest, Response, NextFunction } from "express";
 // Explicitly annotated handlers below use named, single-segment parameters,
 // never Express 5 wildcard parameters (which are arrays).
@@ -2679,8 +2680,8 @@ let bulkMetricsRefreshing = false;
 
 // Classification cache (mcap/sector/industry breakdown) — same stale-while-revalidate
 // pattern, keyed per tenant so one tenant can never be served another's payload.
-const classificationCacheByTenant = new Map<string, { data: any; timestamp: number }>();
-const CLASSIFICATION_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours — data rarely changes
+const classificationCacheByTenant = new Map<string, { data: any; timestamp: number; revision?: string }>();
+const CLASSIFICATION_CACHE_TTL = 2_000; // Current weights; company facts are cached separately.
 const CLASSIFICATION_DB_CACHE_KEY = "dashboard_classification_result";
 let classificationRefreshing = false;
 
@@ -3140,6 +3141,7 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   app.use("/api", investorApiBoundary);
+  registerWorkspaceUpdates(app, tenantId => dashboardResponseCache.invalidateTenant(tenantId));
   registerInvestorAccessRoutes(app);
   registerHoldingCorrectionRoutes(app);
   await seedEntities();
@@ -13511,34 +13513,54 @@ export async function registerRoutes(
     stockList.forEach(s => {
       if (s.ticker) dashMarketMap[s.ticker] = dbCompanyMarket[s.ticker] || dbCompanyMarket[s.companyName.toUpperCase()] || detectMarket(s.ticker);
     });
+    // Reweight current holdings from stored company facts, not yesterday's
+    // aggregate weights. Navigation must never trigger provider requests.
+    let storedMetrics: Record<string, any> = {};
+    let storedFacts: Record<string, any> = {};
+    if (!allowExternalFetch) {
+      const cachedCompanies = bulkMetricsResultCache?.data ??
+        JSON.parse((await storage.getSystemCache(BULK_METRICS_DB_CACHE_KEY))?.value || "[]");
+      if (!Array.isArray(cachedCompanies)) throw new Error("Stored company metrics are invalid");
+      storedMetrics = Object.fromEntries(cachedCompanies.filter((company: any) => company.ticker)
+        .map((company: any) => [company.ticker, company.metrics || {}]));
+      const previous = await storage.getSystemCache(`${CLASSIFICATION_DB_CACHE_KEY}:${tenantId}`);
+      storedFacts = previous ? (JSON.parse(previous.value).classificationFacts || {}) : {};
+    }
     const [metricsMap, profilesMap] = allowExternalFetch
       ? await Promise.all([
           tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
           tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
         ])
-      : [{}, {}] as [Record<string, any>, Record<string, any>];
+      : [storedMetrics, {}] as [Record<string, any>, Record<string, any>];
 
     const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
     const sectorMap = getTickerSectorMap();
     const mcapBreakdown: Record<string, number> = {};
     const sectorBreakdown: Record<string, number> = {};
     const industryBreakdown: Record<string, number> = {};
+    const classificationFacts: Record<string, { marketCapBucket: string; sector: string; industry: string }> = {};
 
     for (const stock of stockList) {
+      const factKey = (stock.ticker || stock.companyName).toUpperCase();
+      const fact = storedFacts[factKey];
       const metrics = stock.ticker ? metricsMap[stock.ticker] : null;
       const profile = stock.ticker ? profilesMap[stock.ticker] : null;
       const mcap = metrics?.marketCap || null;
       const tickerMarket = stock.ticker ? detectMarket(stock.ticker) : "India";
-      const classification = classifyMarketCap(mcap, tickerMarket);
+      const classification = mcap ? classifyMarketCap(mcap, tickerMarket)
+        : fact?.marketCapBucket || classifyMarketCap(null, tickerMarket);
       const sector = (stock.ticker ? sectorMap[stock.ticker] : null)
         || profile?.sector
         || (stock.ticker ? dbCompanySector[stock.ticker] : null)
         || dbCompanySector[stock.companyName.toUpperCase()]
+        || fact?.sector
         || "Other";
       const industry = profile?.industry
         || (stock.ticker ? dbCompanyIndustry[stock.ticker] : null)
         || dbCompanyIndustry[stock.companyName.toUpperCase()]
+        || fact?.industry
         || sector;
+      classificationFacts[factKey] = { marketCapBucket: classification, sector, industry };
 
       mcapBreakdown[classification] = (mcapBreakdown[classification] || 0) + stock.totalValue;
       sectorBreakdown[sector] = (sectorBreakdown[sector] || 0) + stock.totalValue;
@@ -13554,7 +13576,7 @@ export async function registerRoutes(
       }
     }
 
-    return { mcapBreakdown, sectorBreakdown, industryBreakdown, totalPortfolioValue };
+    return { mcapBreakdown, sectorBreakdown, industryBreakdown, totalPortfolioValue, classificationFacts };
   }
 
   // Per-entity classification results (small subsets; underlying metric fetches
@@ -13564,6 +13586,7 @@ export async function registerRoutes(
   app.get("/api/dashboard/classification", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const now = Date.now();
+    const workspaceRevision = await getWorkspaceRevision(tenantId);
     const cacheKey = `${CLASSIFICATION_DB_CACHE_KEY}:${tenantId}`;
 
     // Entity-filtered requests bypass the tenant-wide cache pipeline. The id is
@@ -13581,7 +13604,7 @@ export async function registerRoutes(
       }
       const includeUnassigned = req.query.includeUnassigned === "1" || req.query.includeUnassigned === "true";
       const idSet = new Set(requestedIds);
-      const ecKey = `${tenantId}:${[...idSet].sort().join(",")}:${includeUnassigned ? "u1" : "u0"}`;
+      const ecKey = `${tenantId}:${[...idSet].sort().join(",")}:${includeUnassigned ? "u1" : "u0"}:${workspaceRevision}`;
       const cached = classificationEntityCache.get(ecKey);
       if (cached && now - cached.timestamp < CLASSIFICATION_CACHE_TTL) {
         return res.json(cached.data);
@@ -13607,23 +13630,24 @@ export async function registerRoutes(
     try {
       // Warm in-memory cache
       const tenantCache = classificationCacheByTenant.get(tenantId);
-      if (tenantCache) {
+      if (tenantCache?.revision === workspaceRevision && now - tenantCache.timestamp < CLASSIFICATION_CACHE_TTL) {
         return res.json(tenantCache.data);
       }
 
       // Cold in-memory: try DB cache
-      const dbCache = await storage.getSystemCache(cacheKey).catch(() => undefined);
+      const dbCache = await storage.getSystemCache(cacheKey);
       if (dbCache) {
         const age = now - new Date(dbCache.updatedAt).getTime();
         const parsed = JSON.parse(dbCache.value);
-        classificationCacheByTenant.set(tenantId, { data: parsed, timestamp: Date.now() - age });
-        console.log(`[classification] Served end-of-day DB cache (age: ${Math.round(age / 60000)}m)`);
-        return res.json(parsed);
+        if (parsed.workspaceRevision === workspaceRevision && age < CLASSIFICATION_CACHE_TTL) {
+          classificationCacheByTenant.set(tenantId, { data: parsed, timestamp: Date.now() - age, revision: workspaceRevision });
+          return res.json(parsed);
+        }
       }
 
-      // True cold start: remain fast and let the scheduled EOD job populate it.
-      console.log("[classification] No end-of-day cache — returning empty.");
-      return res.json({ mcapBreakdown: {}, sectorBreakdown: {}, industryBreakdown: {}, totalPortfolioValue: 0 });
+      const data = await runClassificationFetch(tenantId, getUserId(req), null, false, false);
+      classificationCacheByTenant.set(tenantId, { data, timestamp: Date.now(), revision: workspaceRevision });
+      return res.json(data);
     } catch (err: any) {
       console.error("[dashboard-classification] Error:", err.message);
       res.status(500).json({ error: err.message });
@@ -13643,6 +13667,7 @@ export async function registerRoutes(
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const requestId = investmentDiagnosticRequestId(req);
     phase("tenant");
+    const workspaceRevision = await getWorkspaceRevision(tenantId);
     const responseCacheGeneration = dashboardResponseCache.generation;
     const [allPortfolios, allEntities] = await Promise.all([
       storage.getPortfolios(undefined, tenantId),
@@ -13682,7 +13707,8 @@ export async function registerRoutes(
       allKnownEntityNames,
       includeUnassigned,
     );
-    const responseCacheKey = dashboardScopeKey(tenantId, requestedEntityIds, includeUnassigned);
+    // A different autoscale instance may have accepted the latest write.
+    const responseCacheKey = `${dashboardScopeKey(tenantId, requestedEntityIds, includeUnassigned)}::${workspaceRevision}`;
     const cachedResponse = dashboardResponseCache.get(responseCacheKey);
     if (cachedResponse) {
       logInvestmentDiagnostic({
@@ -26255,6 +26281,7 @@ Respond with ONLY valid JSON:
               refreshContext,
             )).find((member: any) => member.status === "active");
             if (!activeMember) continue;
+            const workspaceRevision = await getWorkspaceRevision(tenantId);
             const data = await withRefreshBudget(
               runClassificationFetch(tenantId, activeMember.userId),
               `classification refresh for ${tenantId}`,
@@ -26264,10 +26291,10 @@ Respond with ONLY valid JSON:
             assertRefreshOwner(refreshContext);
             await setFencedWorkerCache(
               `${CLASSIFICATION_DB_CACHE_KEY}:${tenantId}`,
-              JSON.stringify(data),
+              JSON.stringify({ ...data, workspaceRevision }),
               refreshContext,
             );
-            classificationCacheByTenant.set(tenantId, { data, timestamp: Date.now() });
+            classificationCacheByTenant.set(tenantId, { data, timestamp: Date.now(), revision: workspaceRevision });
           } catch (err: any) {
             console.error(`[eod-market-data] Classification refresh failed for tenant ${tenantId}:`, err?.message || err);
           }

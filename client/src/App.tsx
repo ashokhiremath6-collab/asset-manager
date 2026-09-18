@@ -72,6 +72,7 @@ import AuthPage from "@/pages/AuthPage";
 import ResetPasswordPage from "@/pages/ResetPasswordPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 import { UpdateBanner } from "@/components/UpdateBanner";
+import { WorkspaceSync } from "@/components/WorkspaceSync";
 import { PrivacyProvider } from "@/contexts/PrivacyContext";
 import { EntityFilterProvider } from "@/contexts/EntityFilterContext";
 import { Loader2 } from "lucide-react";
@@ -192,10 +193,20 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
             <Toaster />
+            <AuthenticatedWorkspaceSync />
             <AppContent />
       </TooltipProvider>
     </QueryClientProvider>
   );
+}
+
+function AuthenticatedWorkspaceSync() {
+  // Observe AppContent's authentication result without starting a competing
+  // request with the generic query function (which treats signed-out 401 as an error).
+  const { data: user } = useQuery<{ id: string } | null>({
+    queryKey: ["/api/user"], enabled: false, staleTime: Infinity,
+  });
+  return <WorkspaceSync userId={user?.id || null} />;
 }
 
 export default App;

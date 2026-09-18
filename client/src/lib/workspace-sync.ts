@@ -1,0 +1,132 @@
+import { isCancelledError, type QueryClient } from "@tanstack/react-query";
+import { isWorkspaceDataQuery, isWorkspaceIndexQuery, isWorkspaceSourceQuery, isWorkspaceWrite } from "@shared/workspace-updates";
+
+export type SyncStatus = { state: "idle" | "refreshing" | "error"; message?: string; uncertainSave?: boolean };
+type Options = {
+  intervalMs?: number;
+  fallbackMs?: number;
+  onStatus?: (status: SyncStatus) => void;
+};
+
+/** One coordinator covers apiRequest, direct fetch and FormData uploads. */
+export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
+  const originalFetch = window.fetch;
+  const fetch = originalFetch.bind(window);
+  let stopped = false, pending = false, running: Promise<void> | null = null;
+  let checking = false, scope: string | null = null, revision: string | null = null;
+  let lastFullRefresh = Date.now();
+  let uncertainSave = false;
+  const status = (value: SyncStatus) => { if (!stopped) options.onStatus?.(value); };
+  const predicate = (query: { queryKey: readonly unknown[] }) => isWorkspaceDataQuery(query.queryKey);
+  const hadCachedData = client.getQueryCache().getAll().some(query => predicate(query) && query.state.data !== undefined);
+
+  function refresh(interrupt = false) {
+    pending = true;
+    if (running) {
+      if (interrupt) void client.cancelQueries({ predicate });
+      return running;
+    }
+    running = (async () => {
+      status({ state: "refreshing" });
+      try {
+        while (pending && !stopped) {
+          pending = false;
+          // Discard reads started before the write, even if their fetch ignores
+          // AbortSignal. The query promise is cancelled before new reads start.
+          await client.cancelQueries({ predicate });
+          try {
+            await client.invalidateQueries({
+              predicate: query => predicate(query) && isWorkspaceIndexQuery(query.queryKey),
+            }, { throwOnError: true });
+            await client.invalidateQueries({
+              predicate: query => predicate(query) && isWorkspaceSourceQuery(query.queryKey) && !isWorkspaceIndexQuery(query.queryKey),
+            }, { throwOnError: true });
+            await client.invalidateQueries({
+              predicate: query => predicate(query) && !isWorkspaceSourceQuery(query.queryKey),
+            }, { throwOnError: true });
+          } catch (error) {
+            // Existing onSuccess handlers may supersede a refresh. Reconcile
+            // again instead of labelling that intentional cancellation a failure.
+            if (isCancelledError(error)) { pending = true; continue; }
+            throw error;
+          }
+          lastFullRefresh = Date.now();
+        }
+        status(uncertainSave
+          ? { state: "error", uncertainSave: true, message: "A save could not be confirmed. Data has been refreshed; check the record before submitting it again." }
+          : { state: "idle" });
+      } catch {
+        status({ state: "error", message: "Displayed data could not be fully refreshed. A saved change may not be visible yet. Retry the refresh—not the save." });
+      } finally { running = null; }
+    })();
+    return running;
+  }
+
+  const observedFetch: typeof window.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    const method = init?.method || (input instanceof Request ? input.method : "GET");
+    const write = url.origin === window.location.origin && isWorkspaceWrite(method, url.pathname);
+    try {
+      const response = await fetch(input, init);
+      if (write && !stopped) {
+        if (response.ok && response.status !== 202) {
+          // Do not wait on presentation to acknowledge the committed write.
+          void refresh(true);
+        } else if (response.status >= 500) {
+          uncertainSave = true;
+          void refresh(true);
+        }
+      }
+      return response;
+    } catch (error) {
+      if (write && !stopped) {
+        uncertainSave = true;
+        void refresh(true);
+      }
+      throw error;
+    }
+  };
+  window.fetch = observedFetch;
+
+  async function check(force = false) {
+    if (stopped || checking || document.visibilityState === "hidden") return;
+    checking = true;
+    try {
+      const response = await fetch("/api/workspace/revision", { credentials: "include", cache: "no-store" });
+      if (!response.ok) throw new Error("Revision unavailable");
+      const next = await response.json() as { scope: string; revision: string };
+      if (typeof next.scope !== "string" || !/^\d+$/.test(next.revision)) throw new Error("Invalid revision");
+      const changed = scope !== null && (scope !== next.scope || revision !== next.revision);
+      const initial = scope === null;
+      scope = next.scope; revision = next.revision;
+      // A fresh login is already loading its queries. Don't start a duplicate
+      // expensive dashboard calculation merely to establish the revision baseline.
+      if ((initial && hadCachedData) || changed || force || Date.now() - lastFullRefresh >= (options.fallbackMs ?? 120_000)) await refresh();
+    } catch {
+      // A notification outage must not leave data indefinitely fresh in cache.
+      if (force || Date.now() - lastFullRefresh >= (options.fallbackMs ?? 120_000)) await refresh();
+    } finally { checking = false; }
+  }
+  const resume = () => { void check(true); };
+  const timer = window.setInterval(() => { void check(); }, options.intervalMs ?? 15_000);
+  window.addEventListener("focus", resume);
+  window.addEventListener("online", resume);
+  document.addEventListener("visibilitychange", resume);
+  void check();
+  return {
+    refresh,
+    acknowledgeSave() {
+      uncertainSave = false;
+      if (!running) status({ state: "idle" });
+    },
+    stop() {
+      stopped = true;
+      void client.cancelQueries({ predicate });
+      window.clearInterval(timer);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
+      if (window.fetch === observedFetch) window.fetch = originalFetch;
+    },
+  };
+}

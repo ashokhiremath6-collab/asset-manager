@@ -1502,16 +1502,16 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               target={{ portfolioId }}
               initialFile={pendingContractNoteFile}
               invalidateKeys={[
-                `/api/portfolios/${portfolioId}/snapshots`,
+                "portfolio-snapshots",
                 "/api/portfolios",
-                "/api/dashboard",
+                "dashboard",
               ]}
               onDone={() => {
                 setShowContractNote(false);
                 setPendingContractNoteFile(null);
                 queryClient.invalidateQueries({ queryKey: ["portfolio-snapshots", portfolioId] });
                 queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
-                queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+                queryClient.invalidateQueries({ queryKey: ["dashboard"] });
               }}
             />
           </DialogContent>

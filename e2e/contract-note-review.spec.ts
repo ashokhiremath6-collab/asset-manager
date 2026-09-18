@@ -101,7 +101,8 @@ test("a 1,435-fill note confirms once with every source row and no client-suppli
   await page.getByTestId("input-contract-note-file").setInputFiles({
     name: "large-fixture.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7\nsynthetic"),
   });
-  await expect(page.getByTestId("cn-asset-summary").getByText("1435 fills · 1 asset/side groups · INR")).toBeVisible();
+  // Rendering this large fill table can exceed five seconds on a shared runner.
+  await expect(page.getByTestId("cn-asset-summary").getByText("1435 fills · 1 asset/side groups · INR")).toBeVisible({ timeout: 15_000 });
   const confirm = page.getByTestId("button-confirm-contract-note");
   await expect(confirm).toBeEnabled();
   await expect(confirm).toContainText("Record 1435 trades");
