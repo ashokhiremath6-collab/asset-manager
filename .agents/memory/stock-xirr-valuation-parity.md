@@ -10,7 +10,7 @@ Bundle stock XIRR with its displayed valuation; never let a separately fetched s
 
 Treat production-data replay and browser refresh as separate verification requirements.
 
-**Why:** The affected live ledger can calculate correctly in a read-only replay while an already-open page retains an older unavailable report. Passing calculation and release tests alone does not establish that the user's displayed result has refreshed.
+**Why:** The affected live ledger can calculate correctly in a read-only replay while an already-open page retains an older unavailable report. Passing calculation and release tests alone does not establish that the user's displayed result has refreshed. On 2026-09-18 the user confirmed the report worked after the refresh correction; preserve browser-refresh verification rather than treating calculation-only checks as sufficient.
 
 **How to apply:** Verify stale-to-current report replacement, including failed refresh and retry, without changing saved history. Distinguish a tested workspace fix from a verified live result, and state when publishing is still required.
 
