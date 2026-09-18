@@ -13,7 +13,8 @@ test("contract-note HTTP boundaries reject balance-changing review sessions", ()
   assert.match(routes, /session\.entryMode !== "HISTORY_ONLY"/);
   assert.match(routes, /code: "HISTORY_ONLY_REQUIRED"/);
   assert.doesNotMatch(contractPanel, /Apply to current balance/);
-  assert.match(contractPanel, /History and reconciliation only/);
+  assert.match(contractPanel, /const entryMode = "HISTORY_ONLY" as const/);
+  assert.match(contractPanel, /Record history, then review holdings/);
 });
 
 test("historical statements cannot become the current direct-stock snapshot", () => {

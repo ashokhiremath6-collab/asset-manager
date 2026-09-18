@@ -37,3 +37,15 @@ Show Overall XIRR and Current Holdings XIRR separately. Overall is lifetime perf
 **Why:** The user explicitly chose to retain whole-stock lifetime performance and approved current-cycle purchases, partial sales and dividends since the last full exit as the second measure. A historical gain and a current unrealised loss can coexist legitimately.
 
 **How to apply:** Use the same dated ending valuation for both measures. Exited positions retain overall XIRR but have no current cycle. Preserve reconciliation guards and refuse a cycle boundary when same-day execution order cannot establish whether a full exit occurred. Never average either measure to obtain a group return.
+
+Fully exited stock history must retain the corrected historical source identity even when no current row exists, including when an entire book has exited.
+
+**Why:** A resolver limited to live positions split identifier-less historical purchases from ISIN-bearing closing sales, producing equal positive and negative orphan balances despite saved ISIN corrections.
+
+**How to apply:** Carry authoritative historical identity in a read-only stock projection; never fabricate a current holding. Preserve owner/book/currency, removed-record, folio and fresh-position boundaries. Only genuinely reconciled zero-unit histories qualify as completed exits.
+
+A contract note's import destination is not necessarily the owning asset class of every fill. Applied, explicitly reviewed source selections govern the Direct Stocks report scope.
+
+**Why:** A mixed note contained sales already reconciled to Alternatives and Short Term Funds. Counting those sales again in Direct Stocks created false missing-purchase warnings, even though the source links and remaining balances were retained correctly.
+
+**How to apply:** Require the applied note, matching security key, selected source and tenant/owner/currency evidence before excluding a cross-class fill from Direct Stocks. Keep the original ledger and source records intact; never infer the owning class from a similar name or hide an unresolved transaction.

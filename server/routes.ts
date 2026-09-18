@@ -247,6 +247,7 @@ import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
+import { selectDirectStockReportRows } from "./direct-stock-report-scope";
 import { resolveInvestmentPositionLinks } from "./investment-position-links";
 import { selectEffectiveDirectEquityLedgerRows as selectWorkingDirectStockVersions } from "./direct-equity-complete-history";
 import { retireMissingStockHistory } from "./stock-history-retirement";
@@ -10398,6 +10399,7 @@ export async function registerRoutes(
             .filter((item) => !item.hasAuthoritativeCurrent)
             .map((item) => item.portfolioId),
           contractNoteImportRows,
+          sourcePortfolios: tenantPortfolios,
         };
       });
       const validEntityIds = new Set(data.workspaceEntities.map((entity: any) => entity.id));
@@ -10490,10 +10492,10 @@ export async function registerRoutes(
         buildDirectEquitySnapshotQuantityChecks,
         selectEffectiveDirectEquityLedgerRows,
       } = await import("./direct-equity-complete-history");
-      const effectiveLedgerRows = selectEffectiveDirectEquityLedgerRows({
+      const effectiveLedgerRows = selectDirectStockReportRows(selectEffectiveDirectEquityLedgerRows({
         ledgerRows: rawLedgerRows,
         contractNoteImports: data.contractNoteImportRows,
-      });
+      }), data.contractNoteImportRows, data.sourcePortfolios);
       const ledgerRows = await withTenantDbContext(getUserId(req), tenantId, tx =>
         resolveStockLedgerSnapshotLinks(tx, tenantId, currentHoldings, effectiveLedgerRows));
       const snapshotQuantityChecks = buildDirectEquitySnapshotQuantityChecks({
