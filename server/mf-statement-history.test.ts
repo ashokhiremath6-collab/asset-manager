@@ -1,0 +1,135 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { storage } from "./storage";
+import { users, tenants, entities, portfolios, snapshots, equityHoldings, tradeTransactions,
+  mfReconciliationRuns, mfReconciliationItems, mfReconciliationEvents } from "@shared/schema";
+import { mfStatementCoversTrade, validateMfStatementBalance, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
+import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { calculateMfHoldingPerformance } from "./mf-holding-performance";
+import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
+import { calculateMfPortfolioXirr } from "@shared/mf-portfolio-xirr";
+import { historyOnlyCorrectionErrors } from "./trade-history";
+
+test("imported statement dates separate history from new holding effects", () => {
+  const statement = { asOfDate: "05-Sep-2026", sourceName: "MF Central" };
+  assert.equal(mfStatementCoversTrade(statement, "2026-08-03"), true);
+  assert.equal(mfStatementCoversTrade(statement, "2026-09-05"), true);
+  assert.equal(mfStatementCoversTrade(statement, "2026-09-06"), false);
+  assert.equal(mfStatementCoversTrade({ ...statement, sourceName: "Manual entry" }, "2026-09-01"), false);
+  assert.equal(mfStatementCoversTrade({ ...statement, asOfDate: "unknown" }, "2026-09-01"), false);
+});
+
+test("fund history accepts income corrections without relaxing stock identity restrictions", () => {
+  assert.deepEqual(historyOnlyCorrectionErrors({ amount: 100, action: "DIVIDEND", price: null }, true), {});
+  assert.ok(historyOnlyCorrectionErrors({ amount: 100, action: "DIVIDEND" }).amount);
+  assert.ok(historyOnlyCorrectionErrors({ entityId: "another-owner" }, true).entityId);
+  assert.ok(historyOnlyCorrectionErrors({ appliedHoldingId: "another-position" }, true).appliedHoldingId);
+});
+
+test("restoration permits real-column rounding, not unexplained balance differences", () => {
+  validateMfStatementBalance(203142.02, 209009.98, [
+    { action: "SELL", quantity: 2894.1064 }, { action: "SELL", quantity: 2973.8604 },
+  ]);
+  assert.throws(() => validateMfStatementBalance(203100, 209009.98, [
+    { action: "SELL", quantity: 2894.1064 }, { action: "SELL", quantity: 2973.8604 },
+  ]), /cannot be reconciled/);
+});
+
+async function fixture(run: (tx: any, f: any) => Promise<void>) {
+  const rollback = new Error("fixture rollback");
+  try {
+    await db.transaction(async tx => {
+      const tag = `mf-history-${randomUUID()}`;
+      const [user] = await tx.insert(users).values({ username: tag, password: "unused" }).returning();
+      const [tenant] = await tx.insert(tenants).values({ name: tag, slug: tag }).returning();
+      const [owner] = await tx.insert(entities).values({ name: "Synthetic owner", tenantId: tenant.id }).returning();
+      const [portfolio] = await tx.insert(portfolios).values({
+        name: "Test fund portfolio", type: "MUTUAL_FUND", currency: "INR", tenantId: tenant.id, entityId: owner.id,
+      }).returning();
+      const [snapshot] = await tx.insert(snapshots).values({ portfolioId: portfolio.id, asOfDate: "05-Sep-2026",
+        sourceName: "MF Central", totalValue: 23271.24, createdAt: new Date("2026-09-06") }).returning();
+      const [sourceRun] = await tx.insert(mfReconciliationRuns).values({ tenantId: tenant.id, createdByUserId: user.id,
+        sessionId: tag, sourceFileHash: tag, sourceAsOfDate: "05-Sep-2026" }).returning();
+      const [item] = await tx.insert(mfReconciliationItems).values({ tenantId: tenant.id, runId: sourceRun.id,
+        sourceIndex: 0, sourceIsin: "INF000TEST01", sourceFolio: "test-folio", assignedEntityId: owner.id,
+        sourceUnits: 1969.27, sourceValue: 23631.24, sourceNav: 12, sourceTotalCost: 19692.7,
+        sourceAvgCost: 10, resolution: "APPLIED", appliedSnapshotId: snapshot.id }).returning();
+      const [holding] = await tx.insert(equityHoldings).values({ snapshotId: snapshot.id, companyName: "Synthetic fund",
+        entityId: owner.id, currency: "INR", isin: item.sourceIsin, accountId: item.sourceFolio,
+        quantity: 1939.27, purchaseValue: 19392.7, currentValue: 23271.24, marketPrice: 12, avgCost: 10,
+        rawRowJson: { reconciledFrom: item.id } }).returning();
+      const base = { tenantId: tenant.id, portfolioId: portfolio.id, portfolioName: portfolio.name,
+        portfolioType: "MUTUAL_FUND", entityId: owner.id, entityName: owner.name, name: holding.companyName,
+        assetType: "mutual_fund", currency: "INR", entryMode: "APPLIED", price: 10,
+        createdAt: new Date("2026-09-07") };
+      const rows = await tx.insert(tradeTransactions).values([
+        { ...base, action: "BUY", tradeDate: "2024-09-30", quantity: 2000, amount: 20000 },
+        { ...base, action: "SELL", tradeDate: "2026-06-01", quantity: .73, amount: 7.3 },
+        { ...base, action: "SELL", tradeDate: "2026-06-01", quantity: .73, amount: 7.3, name: "Old name" },
+        { ...base, action: "SELL", tradeDate: "2026-08-12", quantity: 1999.27, amount: 22000, name: "Old name" },
+        { ...base, action: "SELL", tradeDate: "2026-08-03", quantity: 10, amount: 100, appliedHoldingId: holding.id, appliedSnapshotId: snapshot.id },
+        { ...base, action: "SELL", tradeDate: "2026-09-01", quantity: 20, amount: 200, appliedHoldingId: holding.id, appliedSnapshotId: snapshot.id },
+      ]).returning();
+      await run(tx, { user, tenant, portfolio, snapshot, holding, item, rows });
+      throw rollback;
+    });
+  } catch (error) { if (error !== rollback) throw error; }
+}
+
+test("audited reconciliation restores statement once and agrees across holding and portfolio XIRR", async () => fixture(async (tx, f) => {
+  const preview = await reviewMfStatementHistory(tx, f.tenant.id, f.holding.id);
+  const decisions = f.rows.map((r: any, i: number) => ({ id: r.id, decision: i === 2 || i === 3 ? "REVERSE" : "KEEP" }));
+  await applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id, preview.receipt, decisions, "Confirmed duplicate and erroneous full redemption.");
+  const [holding] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, f.holding.id));
+  assert.ok(Math.abs(holding.quantity - 1969.27) < .001);
+  assert.ok(Math.abs(holding.purchaseValue - 19692.7) < .01);
+  const evidence = await storage.getTradeTransactions(f.tenant.id, tx);
+  const active = selectCurrentLedgerVersions(evidence);
+  assert.equal(active.length, 4);
+  assert.ok(active.every(t => t.entryMode === "HISTORY_ONLY" && t.appliedHoldingId === holding.id));
+  assert.equal(evidence.length, 16, "all six originals, six reversals, four replacements retained");
+  const performance = calculateMfHoldingPerformance({ holding, portfolioId: f.portfolio.id,
+    transactions: evidence, currentValue: holding.currentValue, valuationDate: "2026-09-05", statementDate: "2026-09-05" });
+  assert.notEqual(performance.calculatedXirr, null);
+  const positions = buildMfPortfolioPositions([{ ...holding, portfolioId: f.portfolio.id, performance }],
+    evidence, [f.portfolio], []);
+  const aggregate = calculateMfPortfolioXirr(positions, new Date("2026-09-18"));
+  assert.equal(aggregate.status, "calculated");
+  assert.equal(aggregate.value, performance.calculatedXirr);
+  assert.equal((await tx.select().from(mfReconciliationEvents).where(eq(mfReconciliationEvents.tenantId, f.tenant.id))).length, 1);
+  await assert.rejects(() => applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id,
+    preview.receipt, decisions, "Do not apply this review twice."), /records changed/);
+}));
+
+test("cross-tenant, changed-folio, and stale reviews fail closed without altering evidence", async () => fixture(async (tx, f) => {
+  await assert.rejects(() => reviewMfStatementHistory(tx, "other-tenant", f.holding.id), /not found/);
+  const preview = await reviewMfStatementHistory(tx, f.tenant.id, f.holding.id);
+  await assert.rejects(() => applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id,
+    preview.receipt, [{ id: "not-in-this-review", decision: "KEEP" }], "Reviewed invalid transaction selection."), /outside this review/);
+  await tx.update(equityHoldings).set({ accountId: "different-folio" }).where(eq(equityHoldings.id, f.holding.id));
+  await assert.rejects(() => reviewMfStatementHistory(tx, f.tenant.id, f.holding.id), /does not match/);
+  assert.equal((await storage.getTradeTransactions(f.tenant.id, tx)).length, 6);
+}));
+
+test("failure at the final audit insert rolls back the restored balance and every ledger correction", async () => fixture(async (tx, f) => {
+  const preview = await reviewMfStatementHistory(tx, f.tenant.id, f.holding.id);
+  await assert.rejects(() => tx.transaction(async (nested: any) => {
+    const failing = new Proxy(nested, { get(target, property) {
+      if (property === "insert") return (table: any) => {
+        if (table === mfReconciliationEvents) throw new Error("forced audit failure");
+        return target.insert(table);
+      };
+      const value = target[property];
+      return typeof value === "function" ? value.bind(target) : value;
+    } });
+    await applyMfStatementHistory(failing, f.tenant.id, f.user.id, f.holding.id, preview.receipt,
+      [{ id: f.rows[0].id, decision: "KEEP" }], "Testing atomic rollback of the complete review.");
+  }), /forced audit failure/);
+  const [holding] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, f.holding.id));
+  assert.equal(holding.quantity, f.holding.quantity);
+  assert.equal(holding.purchaseValue, f.holding.purchaseValue);
+  assert.equal((await storage.getTradeTransactions(f.tenant.id, tx)).length, 6);
+}));

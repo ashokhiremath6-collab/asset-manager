@@ -116,7 +116,7 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange, inline = f
               <SelectContent>
                 <SelectItem value="BUY">{transactionLabel({ ...txn, action: "BUY", reversalOfTransactionId: null })}</SelectItem>
                 <SelectItem value="SELL">{transactionLabel({ ...txn, action: "SELL", reversalOfTransactionId: null })}</SelectItem>
-                {!historyOnly && <><SelectItem value="SWITCH_IN">Switch In</SelectItem>
+                {(!historyOnly || txn.assetType === "mutual_fund") && <><SelectItem value="SWITCH_IN">Switch In</SelectItem>
                 <SelectItem value="SWITCH_OUT">Switch Out</SelectItem>
                 <SelectItem value="DIVIDEND">Dividends</SelectItem></>}
               </SelectContent>

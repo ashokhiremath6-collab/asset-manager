@@ -8,6 +8,7 @@ import { isFuturePurchaseDate, purchaseDateToIso, todayIsoInIst } from "@/lib/pu
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 import { benchmarkXirrColour, comparableBenchmarkXirr } from "@shared/asset-performance";
 import { HoldingTransactionHistory } from "@/components/HoldingTransactionHistory";
+import { MfStatementHistoryReview } from "@/components/MfStatementHistoryReview";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +37,7 @@ import { isLiquidBeesHolding, isLiquidBeesResidual } from "@shared/liquid-bees-r
  */
 export interface ChevronRow {
   id: string;
+  statementHistoryHoldingId?: string;
   deleteDisabledReason?: string | null;
   deleteRequestBody?: Record<string, unknown>;
   deleteConfirmText?: string;
@@ -230,6 +232,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
                   trigger={<Button variant="outline">Open cash-flow history / record entries</Button>} />
               ) : <>
                 {row.historyTools}
+                {row.statementHistoryHoldingId && <MfStatementHistoryReview holdingId={row.statementHistoryHoldingId} onReconciled={onClose} />}
                 {(row.detailActions || []).filter(a => /statement|portfolio|fund page|cash flow/i.test(a.label)).map(a => (
                   <Button key={a.label} variant="outline" onClick={() => { onClose(); a.onClick(); }}>{a.label}</Button>
                 ))}
@@ -291,6 +294,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
           )}
         </div>
         <div className="border-t pt-4">
+          {row.statementHistoryHoldingId && <div className="mb-3"><MfStatementHistoryReview holdingId={row.statementHistoryHoldingId} onReconciled={onClose} /></div>}
           <AssetPerformanceComparisonCard
             performance={performance}
             isLoading={performanceLoading}

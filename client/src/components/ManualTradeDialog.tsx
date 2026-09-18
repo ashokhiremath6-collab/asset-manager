@@ -597,7 +597,7 @@ export function ManualTradeDialog({
       }
       return api.manualTransactions(transactions);
     },
-    onSuccess: async () => {
+    onSuccess: async (result: any) => {
       trackEvent("manual_trades_recorded", {
         transaction_count: drafts.reduce(
           (count, draft) => count + (draft.action.startsWith("SWITCH") && draft.linkExpanded ? 2 : 1),
@@ -611,6 +611,9 @@ export function ManualTradeDialog({
       await queryClient.invalidateQueries();
       toast({
         title: drafts.length === 1 ? "Transaction recorded" : `${drafts.length} transactions recorded`,
+        description: result?.transactions?.some((t: any) => t.entryMode === "HISTORY_ONLY")
+          ? "Entries covered by the imported statement were saved as history only. Its closing units were not deducted again."
+          : undefined,
       });
       setOpen(false);
       reset();

@@ -1,4 +1,4 @@
-export function historyOnlyCorrectionErrors(input: Record<string, unknown>): Record<string, string> {
+export function historyOnlyCorrectionErrors(input: Record<string, unknown>, fund = false): Record<string, string> {
   const errors: Record<string, string> = {};
   const immutableFields = [
     "portfolioId",
@@ -20,12 +20,13 @@ export function historyOnlyCorrectionErrors(input: Record<string, unknown>): Rec
     "entryMode",
   ];
   for (const field of immutableFields) {
+    if (fund && field === "amount") continue;
     if (input[field] !== undefined) errors[field] = "This field is locked to the selected stock position";
   }
 
   if (input.action !== undefined) {
     const action = typeof input.action === "string" ? input.action.trim().toUpperCase() : "";
-    if (action !== "BUY" && action !== "SELL") {
+    if (!(fund ? ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT", "DIVIDEND"] : ["BUY", "SELL"]).includes(action)) {
       errors.action = "Share history action must be BUY or SELL";
     }
   }
@@ -37,7 +38,7 @@ export function historyOnlyCorrectionErrors(input: Record<string, unknown>): Rec
   }
   if (input.price !== undefined) {
     const price = Number(input.price);
-    if (input.price === null || input.price === "" || !Number.isFinite(price) || price <= 0) {
+    if (!(fund && input.price === null) && (input.price === null || input.price === "" || !Number.isFinite(price) || price <= 0)) {
       errors.price = "Price must be a positive number";
     }
   }

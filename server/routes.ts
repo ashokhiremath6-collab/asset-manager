@@ -18,6 +18,7 @@ import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import { bootstrapCanonicalData } from "./canonical-bootstrap";
 import { alternativePurchaseSummary } from "./alternative-purchase-summary";
 import { calculateMfHoldingPerformance } from "./mf-holding-performance";
+import { mfStatementCoversTrade, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
 import { retainDailyQuoteProvenance, expectedQuoteDate, isQuoteCurrent, quoteDate, shouldReplaceQuote, type DailyQuote } from "./daily-quote";
 import { valueEquityLine } from "./equity-line-valuation";
@@ -9573,7 +9574,7 @@ export async function registerRoutes(
     for (const portfolioId of uniquePortfolioIds.sort()) {
       await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
     }
-    const results: Array<{ snapshotId: string; total: number; count: number }> = [];
+    const results: Array<{ snapshotId: string; total: number; count: number; entryMode: string }> = [];
     for (const row of normalized) {
     const { index, portfolio, action, holdingId, name, ticker, qty, px, entityId, currency,
       todayIso, todayStr, pairId, notes, dividendAmount, categoryId, newCategoryName } = row;
@@ -9638,7 +9639,31 @@ export async function registerRoutes(
       tradeAmount: number | null; newCurrentValue: number | null;
     }): number | null => computeOpenPositionIrr({ ...opts, tradeDateIso: todayIso });
 
-    if (action === "DIVIDEND") {
+    const historyHolding = portfolio.type === "MUTUAL_FUND" && mfStatementCoversTrade(snapshot, todayIso)
+      ? (() => {
+          const matches = holdings.filter(h => matchesRequestedOwner(h) && (holdingId
+            ? h.id === holdingId : h.companyName?.trim().toLowerCase() === String(name || "").trim().toLowerCase()));
+          return matches.length === 1 ? matches[0] : null;
+        })()
+      : null;
+    if (historyHolding) {
+      // Backfilled transactions are cash-flow evidence, not a second change
+      // to a statement's already-closed unit balance.
+      if (action !== "DIVIDEND" && (px == null || px <= 0))
+        throw new RowValidationError(index, 400, "Historical fund transactions require their actual dated NAV.");
+      ledgerRow = {
+        portfolioId: portfolio.id, portfolioName: portfolio.name, portfolioType: portfolio.type,
+        entityId: historyHolding.entityId || portfolio.entityId || null,
+        entityName: await resolveEntityName(historyHolding.entityId || portfolio.entityId),
+        action, name: historyHolding.companyName, ticker: historyHolding.ticker || null,
+        isin: historyHolding.isin || null, assetType: ledgerAssetType,
+        quantity: action === "DIVIDEND" ? 0 : qty, price: action === "DIVIDEND" ? null : px,
+        amount: action === "DIVIDEND" ? dividendAmount : qty * px!,
+        currency: ledgerCurrency, tradeDate: todayIso, notes, entryMode: "HISTORY_ONLY",
+        switchPairId: pairId, switchLinkState: switchLinkState(action, pairId),
+        appliedSnapshotId: snapshot.id, appliedHoldingId: historyHolding.id,
+      };
+    } else if (action === "DIVIDEND") {
       const requestedName = typeof name === "string" ? name.trim().toLowerCase() : "";
       const existing = holdingId
         ? holdings.find(h => h.id === holdingId)
@@ -9856,18 +9881,18 @@ export async function registerRoutes(
     const total = after.reduce((s, h) => s + (h.currentValue || 0), 0);
     await storage.updateSnapshotTotalValue(snapshot.id, total, tx);
     if (ledgerRow) await storage.createTradeTransaction({ ...ledgerRow, tenantId }, tx);
-    results.push({ snapshotId: snapshot.id, total, count: after.length });
+    results.push({ snapshotId: snapshot.id, total, count: after.length, entryMode: ledgerRow?.entryMode || "APPLIED" });
     }
     return results;
     }); // end withTenantDbContext transaction
 
     if (isBatch) {
       res.json({ ok: true, transactions: result.map(item => ({
-        snapshotId: item.snapshotId, totalValue: item.total, holdings: item.count,
+        snapshotId: item.snapshotId, totalValue: item.total, holdings: item.count, entryMode: item.entryMode,
       })) });
     } else {
       const item = result[0];
-      res.json({ ok: true, snapshotId: item.snapshotId, totalValue: item.total, holdings: item.count });
+      res.json({ ok: true, snapshotId: item.snapshotId, totalValue: item.total, holdings: item.count, entryMode: item.entryMode });
     }
     } catch (error) {
       if (error instanceof RowValidationError) {
@@ -10920,6 +10945,36 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/mf-statement-history/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const review = await withTenantDbContext(getUserId(req), tenantId,
+        tx => reviewMfStatementHistory(tx, tenantId, param(req, "id")));
+      res.json(review.publicReview);
+    } catch (error) {
+      res.status(409).json({ message: error instanceof Error ? error.message : "Could not review statement history." });
+    }
+  });
+  app.post("/api/mf-statement-history/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const input = sifZ.object({
+      receipt: sifZ.string().length(64), reason: sifZ.string().trim().min(10).max(500),
+      decisions: sifZ.array(sifZ.object({ id: sifZ.string().min(1), decision: sifZ.enum(["KEEP", "REVERSE"]) }).strict()).max(500),
+    }).strict().safeParse(req.body);
+    if (!input.success) return res.status(400).json({ message: "Review the entries and provide a correction reason." });
+    try {
+      const result = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        applyMfStatementHistory(tx, tenantId, getUserId(req), param(req, "id"),
+          input.data.receipt, input.data.decisions, input.data.reason));
+      dashboardResponseCache.invalidateTenant(tenantId);
+      classificationCacheByTenant.delete(tenantId);
+      res.json(result);
+    } catch (error) {
+      res.status(409).json({ message: error instanceof Error ? error.message : "Could not reconcile statement history." });
+    }
+  });
+
   // Edit is reversal + replacement, never an in-place evidence mutation.
   app.patch("/api/trade-transactions/:id", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -10937,7 +10992,7 @@ export async function registerRoutes(
       const patch: Record<string, any> = {};
       const fields: Record<string, string> = {};
       if (row.entryMode === "HISTORY_ONLY") {
-        Object.assign(fields, historyOnlyCorrectionErrors(req.body || {}));
+        Object.assign(fields, historyOnlyCorrectionErrors(req.body || {}, row.assetType === "mutual_fund"));
       }
 
       if (tradeDate !== undefined) {

@@ -449,6 +449,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         "XIRR basis": h.performance?.calculationBasis,
         "XIRR unavailable reason": h.performance?.unavailableReason,
       },
+      statementHistoryHoldingId: h.id,
       historyTools: h.portfolioId ? <ManualTradeDialog initialHolding={{ id: h.id, entityId: h.entityId }} portfolios={[{ id: h.portfolioId, name: h.portfolioName || h.companyName, type: "MUTUAL_FUND" }]} unitLabel="Units" priceLabel="NAV" nameLabel="Fund" /> : undefined,
       detailActions: h.portfolioId ? [{ label: "Open portfolio", onClick: () => { window.location.href = `/mutual-funds/${h.portfolioId}`; } }] : undefined,
     }));
