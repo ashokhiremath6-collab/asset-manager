@@ -20,7 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFoo
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users, TrendingUp, Plus } from "lucide-react";
+import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users, TrendingUp, Plus, RefreshCw } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { ValuationCoverageNotice, summarizeValuations } from "@/components/ValuationStatus";
@@ -197,6 +197,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     data: allDirectHistory,
     isLoading: loadingDirectHistoryQuery,
     isError: directHistoryError,
+    isFetching: refreshingDirectHistory,
+    refetch: refreshDirectHistory,
   } = useQuery<any>({
     queryKey: [
       "direct-equity-complete-history",
@@ -208,6 +210,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       includeUnassigned: directHistoryScope.includeUnassigned,
     }),
     enabled: isDirectEquity && !isSubPortfolio,
+    // This calculated report must not inherit the app's infinite cache lifetime.
+    // A corrected server calculation or history from another tab must replace
+    // an older unavailable result when the user returns to this view.
+    staleTime: 60_000,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
   });
   const matchesSelectedName = (name: string | null | undefined) =>
     localScopeActive
@@ -775,6 +783,17 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <p className="text-xs text-muted-foreground">
                   {stockCategoryFilter === "all" ? "Since inception" : "Visible current holdings"} · reconciled cash flows · {directHistoryScope.label}
                 </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-2"
+                  onClick={() => void refreshDirectHistory()}
+                  disabled={refreshingDirectHistory}
+                  data-testid="button-refresh-direct-stock-xirr"
+                >
+                  <RefreshCw className={`mr-1.5 size-3.5${refreshingDirectHistory ? " animate-spin" : ""}`} />
+                  {refreshingDirectHistory ? "Refreshing XIRR…" : "Refresh XIRR"}
+                </Button>
               </div>
             </div>
             {loadingDirectHistory ? (
@@ -814,6 +833,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </div>
             )}
           </CardContent>
+          {directHistoryError && <p role="alert" className="px-5 pb-3 text-sm text-destructive">
+            Could not refresh XIRR. Try again. Any issues shown below are from the previous response.
+          </p>}
           <DirectStockHistoryIssues currencies={directHistory?.currencies || []} />
           <p className="border-t px-5 py-3 text-xs text-muted-foreground">
             Overall XIRR includes all purchases, sales and dividends, including exited investments.

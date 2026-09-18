@@ -1,0 +1,72 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function setup(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("masterEntityFilter", "entity:astec"));
+  const state = { fixed: false, fail: false, reads: 0, writes: 0 };
+  const security = (name: string, index: number) => ({
+    entityId: "astec", entityName: "Fixture Owner", name, securityKey: `closed:${index}`,
+    currency: "INR", xirrPct: null as number | null, terminalValue: 0, flows: [],
+    quantityReconciliation: { ledgerQuantity: 0, currentQuantity: 0, status: "MATCHED" },
+    reconciliation: { warnings: ["The historical source could not be associated uniquely with a current position."] },
+  });
+  await page.route("**/api/**", route => {
+    if (route.request().method() !== "GET") state.writes++;
+    return route.fulfill({ json: [] });
+  });
+  await page.route("**/api/entities", route => route.fulfill({ json: [{ id: "astec", name: "Fixture Owner" }] }));
+  await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
+  await page.route("**/api/trade-transactions/direct-equity-complete-history?*", route => {
+    if (new URL(route.request().url()).searchParams.get("entityIds") !== "astec") {
+      return route.fulfill({ json: { currencies: [] } });
+    }
+    state.reads++;
+    if (state.fail) return route.fulfill({ status: 503, json: { message: "Temporary report failure" } });
+    const securities = state.fixed
+      ? [security("Closed construction position", 0), security("Closed bank position", 1)]
+          .map(row => ({ ...row, xirrPct: 10, reconciliation: { warnings: [] } }))
+      : ["Closed construction position", "Reviewed broker evidence", "Closed bank position"].map(security);
+    return route.fulfill({ json: {
+      currencies: [{ currency: "INR", consolidated: { xirrPct: state.fixed ? 10 : null }, securities }],
+    } });
+  });
+  await page.goto("/direct-stocks-scope-test.html");
+  await expect(page.getByTestId("direct-stock-history-issues")).toContainText("Review 3 XIRR calculation issues");
+  return state;
+}
+
+test("refresh replaces all three cached XIRR issues without writes, and a failed refresh remains retryable", async ({ page }) => {
+  const state = await setup(page);
+  const refresh = page.getByTestId("button-refresh-direct-stock-xirr");
+  state.fail = true;
+  await refresh.click();
+  await expect(page.getByRole("alert")).toContainText("Could not refresh XIRR");
+  await expect(page.getByTestId("direct-stock-history-issues")).toContainText("Review 3");
+  await expect(refresh).toBeEnabled();
+  state.fail = false;
+  state.fixed = true;
+  await refresh.click();
+  await expect(page.getByTestId("direct-stock-history-issues")).toHaveCount(0);
+  await expect(page.getByTestId("card-direct-stocks-portfolio-xirr")).toContainText("10.00%");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(state.reads).toBe(3);
+  expect(state.writes).toBe(0);
+});
+
+test("returning to a stale Direct Stocks view fetches the corrected report automatically", async ({ page }) => {
+  await page.clock.install();
+  const state = await setup(page);
+  state.fixed = true;
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.fastForward(61_000);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByTestId("direct-stock-history-issues")).toHaveCount(0);
+  await expect(page.getByTestId("card-direct-stocks-portfolio-xirr")).toContainText("10.00%");
+  expect(state.reads).toBe(2);
+  expect(state.writes).toBe(0);
+});

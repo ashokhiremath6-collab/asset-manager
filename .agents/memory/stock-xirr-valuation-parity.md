@@ -8,6 +8,12 @@ Bundle stock XIRR with its displayed valuation; never let a separately fetched s
 
 **How to apply:** Use one calculation policy for Direct Stocks list and detail responses, carrying the quote observation date and current value together. No dated quote means no live-price XIRR; do not substitute today's date. Preserve explicit unavailable results rather than falling back to imported percentages. Re-read effective transactions on saved changes, and leave dedicated foreign/LRS accounting paths intact.
 
+Treat production-data replay and browser refresh as separate verification requirements.
+
+**Why:** The affected live ledger can calculate correctly in a read-only replay while an already-open page retains an older unavailable report. Passing calculation and release tests alone does not establish that the user's displayed result has refreshed.
+
+**How to apply:** Verify stale-to-current report replacement, including failed refresh and retry, without changing saved history. Distinguish a tested workspace fix from a verified live result, and state when publishing is still required.
+
 The Direct Stocks portfolio report covers Direct Equity books, not the separate Promoter or IIFL registers. Import-review flags and return-calculation issues must be labelled separately.
 
 **Why:** Including those other registers made AIFs and a bank-labelled row block the Direct Stocks XIRR; a generic “Needs Review” filter then misleadingly said there were no issues.
