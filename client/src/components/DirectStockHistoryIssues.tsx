@@ -17,6 +17,8 @@ function reason(row: SecurityIssue): string {
   if (groupIssue) return groupIssue;
   const identityIssue = warnings.find(w => /Conflicting security identity|Legacy unassigned record/i.test(w));
   if (identityIssue) return identityIssue;
+  const historyIssue = warnings.find(w => /original holding record|historical source|saved history association|More than one current position/i.test(w));
+  if (historyIssue) return historyIssue;
   if (warnings.some(w => /exceeds acquired/i.test(w))) return row.quantityReconciliation.status === "MATCHED"
     ? "Ending quantities reconcile, but an earlier sale exceeds the shares acquired by that date. Check the dated sequence."
     : "A sale exceeds the quantity acquired before that sale.";

@@ -40,3 +40,9 @@ History screens must retain complete-chain supersession decisions when filtering
 **Why:** A replacement can move outside the displayed position, leaving its predecessor looking editable if the screen resolves only its filtered rows. Hiding every conflicting direct link also removes the evidence needed for an explicit currency correction.
 
 **How to apply:** Carry server-verified supersession into filtered views. Keep same-owner explicit conflicts visible with a warning and explicit review, but exclude them from XIRR until corrected.
+
+A missing statement row does not invalidate a fully closed manual stock ledger with an explicit historical holding reference. Keep that ledger as a separate owner/book/currency-scoped cycle, never as a link to a replacement current holding.
+
+**Why:** Historical holding rows can disappear while their permanent buys, sells and reviewed broker evidence remain. Rejecting the closed ledger solely because the snapshot row is gone creates false XIRR blockers; separately grouping its already-reviewed broker fills creates another empty blocker.
+
+**How to apply:** Resolve the entire correction chain first and require a zero unit balance, valid flows and no conflicting identity. Missing sources are distinct from known sources rejected for ownership, folio, removal or lineage. Reviewed broker evidence must follow its exact manual cycle without adding another cash flow.

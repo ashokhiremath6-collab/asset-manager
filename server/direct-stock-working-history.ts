@@ -3,6 +3,7 @@ import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { selectCurrentLedgerVersions, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 import type { DirectEquityHoldingRow, DirectEquityLedgerRow } from "./direct-equity-complete-history";
 import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./investment-history-association";
+import { projectClosedStockLedgerHistory } from "./closed-stock-ledger-history";
 
 type Holding = DirectEquityHoldingRow & { portfolioId?: string | null; purchaseDate?: string | null; rawRowJson?: any };
 
@@ -40,7 +41,7 @@ export function prepareDirectStockWorkingHistory(
     const key = scope(h.entityId, h.portfolioId, h.currency) + holdingCashFlowIdentityKey(h);
     byIdentity.set(key, [...(byIdentity.get(key) || []), h]);
   }
-  const active = selectCurrentLedgerVersions(rows);
+  const active = projectClosedStockLedgerHistory(selectCurrentLedgerVersions(rows));
   const matched = new Set<string>();
   const prepared = active.map(row => {
     if (row.positionLinkBlocked) return row;

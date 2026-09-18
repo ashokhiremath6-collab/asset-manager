@@ -16,6 +16,7 @@ export type LinkedTrade = {
   appliedHoldingId?: string | null; portfolioId?: string | null; entityId?: string | null;
   currency?: string | null; isin?: string | null; ticker?: string | null;
   positionLinkBlocked?: boolean;
+  positionLinkSourceMissing?: boolean;
   positionLinkHistorical?: boolean;
   positionHistoryKey?: string;
   positionLinkReason?: string;
@@ -65,7 +66,9 @@ export function projectInvestmentPositionLinks<T extends LinkedTrade>(
     const source = sourceById.get(trade.appliedHoldingId);
     const blocked = { ...trade, positionLinkBlocked: true,
       positionLinkReason: "The historical source could not be associated uniquely with a current position." };
-    if (!source || scope(source) !== scope(trade) || isRemovedStockHolding(source as any)) return blocked;
+    if (!source) return { ...blocked, positionLinkSourceMissing: preserveExitedStockIdentity,
+      positionLinkReason: "The original holding record is unavailable; this history must reconcile as a separate closed position." };
+    if (scope(source) !== scope(trade) || isRemovedStockHolding(source as any)) return blocked;
     if (trade.isin && isin(source) && clean(trade.isin) !== isin(source)) return blocked;
     const candidates = current.filter(h => sameInvestmentPosition(h, source)
       && (!h.positionId || h.positionId === (source.positionId || source.id)));

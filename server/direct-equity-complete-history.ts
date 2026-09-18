@@ -15,6 +15,7 @@ export type DirectEquityLedgerRow = {
   portfolioName?: string | null;
   appliedHoldingId?: string | null;
   positionLinkBlocked?: boolean;
+  positionLinkSourceMissing?: boolean;
   positionLinkHistorical?: boolean;
   positionHistoryKey?: string;
   positionLinkReason?: string;
@@ -541,6 +542,8 @@ export function buildDirectEquityCompleteHistory(input: {
       const targets = (row.reconciliationJson?.matchedTransactionIds || []).map(id => manualById.get(id)).filter((manual): manual is DirectEquityLedgerRow =>
         !!manual && owner(manual.entityId) === rowOwner && manual.portfolioId === row.portfolioId && currencyOf(manual.currency) === currencyOf(row.currency));
       const identities = new Set(targets.map(manual => {
+        if (manual.positionLinkHistorical && manual.positionHistoryKey) return `historical:${manual.positionHistoryKey}`;
+        if (manual.positionLinkBlocked) return null;
         const holding = manual.appliedHoldingId ? holdingById.get(manual.appliedHoldingId) : undefined;
         return holding ? (holding.workingHistoryKey ? `holding:${holding.workingHistoryKey}` : canonicalIdentity(holding) || `holding:${holding.id}`)
           : canonicalIdentity(manual) || (manual.appliedHoldingId ? `holding:${manual.appliedHoldingId}` : null);
