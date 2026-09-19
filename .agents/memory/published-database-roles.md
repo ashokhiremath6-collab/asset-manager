@@ -17,4 +17,6 @@ Do not treat explicit schema policies or a locally generated Drizzle migration a
 
 **How to apply:** Check the actual managed publish diff and verify live behavior. If that diff omits observed policy differences, report the publishing/database blocker through Replit support rather than repeatedly promising that republishing fixes it. Production queries inspect a replica; distinguish that evidence from direct inspection of the live primary. Never work around this by bypassing RLS or adding production DDL.
 
+**Support clarification (2026-09-19):** Replit Support confirmed that Publish does not synchronize RLS permission conditions. Their prescribed repair is user-run SQL in Database → Production → My Data → SQL Studio with Editing mode enabled. Do not tell the user that another publish alone repairs these conditions. Keep any support-directed manual permission repair separate from application startup/build automation, preserve tenant restrictions, and verify afterward with read-only inspection.
+
 On PostgreSQL 16, a `CREATEROLE` user may create a role but cannot immediately `ALTER` it. Create it with all safe attributes, validate them on later starts, then explicitly grant the new role to the creator so `SET ROLE` is allowed. Do not use `ADMIN current_user`: managed grantors can reject that as granting admin back to the grantor.
