@@ -20,6 +20,7 @@ import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { TransactionRemovalDialog } from "@/components/TransactionRemovalDialog";
 import { MissingStockSaleCorrection } from "@/components/MissingStockSaleCorrection";
 import { ContractNoteEvidenceLinks } from "@/components/ContractNoteEvidenceLinks";
+import { HistoryCalculationNotes } from "@/components/HistoryCalculationNotes";
 import { currencySymbol, type CurrencyCode } from "@/lib/utils";
 import {
   matchesIdentitySafeEntityScope,
@@ -321,11 +322,7 @@ export default function Transactions() {
                 <span className={`mt-1 block text-base font-semibold tabular-nums ${className}`}>{value}</span>
               </div>)}
             </div>
-            {(total.reconciliation?.warnings || []).map((warning: string) => (
-              <p key={warning} className="flex gap-1 text-xs text-amber-700 dark:text-amber-400">
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />{warning}
-              </p>
-            ))}
+            <HistoryCalculationNotes warnings={total.reconciliation?.warnings || []} />
             <div className="overflow-auto rounded-md border">
               <Table>
                 <TableHeader><TableRow><TableHead>Security</TableHead><TableHead>Entity</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Ledger / current units</TableHead><TableHead className="text-right">Realised</TableHead><TableHead className="text-right">Unrealised</TableHead><TableHead className="text-right">XIRR</TableHead></TableRow></TableHeader>
