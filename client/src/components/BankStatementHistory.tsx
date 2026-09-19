@@ -1,0 +1,192 @@
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { usePrivacy } from "@/contexts/PrivacyContext";
+import type { BankCashAccount } from "@/lib/api";
+import { compareBankHistory, type BankStatementHistory, type BankHistoryTransaction } from "@shared/bank-statement-history";
+
+const amount = (value: string, currency = "INR") => {
+  const [whole, fraction = "00"] = value.replace("-", "").split(".");
+  const sign = value.startsWith("-") ? "-" : "";
+  const symbol = new Intl.NumberFormat("en-IN", { style: "currency", currency }).formatToParts(0).find(p => p.type === "currency")?.value || currency;
+  const digits = whole.length > 3 ? `${whole.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",")},${whole.slice(-3)}` : whole;
+  return `${sign}${symbol}${digits}.${fraction.padEnd(2, "0")}`;
+};
+async function jsonResponse(response: Response) {
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || "Could not complete the request");
+  return data;
+}
+type Source = { id: string; accountId: string; fileName: string | null; history: BankStatementHistory | null; hasFile?: boolean };
+type Reviewed = { hash: string; fileName: string; history: BankStatementHistory; candidateAccountId: string | null; duplicate: boolean };
+
+export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] }) {
+  const qc = useQueryClient();
+  const { privacyMode } = usePrivacy();
+  const [open, setOpen] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [review, setReview] = useState<Reviewed[]>([]);
+  const [choices, setChoices] = useState<Array<{ hash: string; accountId?: string; entityId?: string }>>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+  const { data: entities = [] } = useQuery<Array<{ id: string; name: string }>>({
+    queryKey: ["/api/entities"], enabled: open,
+    queryFn: async () => jsonResponse(await fetch("/api/entities")),
+  });
+  const submit = async (stage: "preview" | "confirm") => {
+    setBusy(true); setError(""); setSaved("");
+    try {
+      const body = new FormData();
+      files.forEach(file => body.append("files", file));
+      if (stage === "confirm") body.append("selections", JSON.stringify(choices));
+      const result = await jsonResponse(await fetch(`/api/bank-cash/history/${stage}`, { method: "POST", body }));
+      if (stage === "preview") {
+        setReview(result.statements);
+        setChoices(result.statements.map((s: Reviewed) => ({ hash: s.hash, accountId: s.candidateAccountId || undefined })));
+      } else {
+        setSaved(`${result.saved.length} statements retained across ${new Set(result.saved.map((s: any) => s.accountId)).size} accounts. Repeated uploads and overlapping transactions are not counted twice.`);
+        setReview([]); setFiles([]); setChoices([]);
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ["/api/bank-cash"] }),
+          qc.invalidateQueries({ queryKey: ["/api/bank-cash/history-register"] }),
+          qc.invalidateQueries({ queryKey: ["bank-statement-history"] }),
+        ]);
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save statements. Files remain selected; retrying the same batch is safe."); }
+    finally { setBusy(false); }
+  };
+  return <>
+    <Button variant="outline" onClick={() => setOpen(true)}>Import statements & transactions</Button>
+    <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value); }}>
+      <DialogContent className="max-h-[90dvh] max-w-3xl overflow-y-auto">
+        <DialogHeader><DialogTitle>Import bank history and retain statements</DialogTitle>
+          <DialogDescription>Select the eight reviewed PDFs together, or another batch of up to 12. Supported: unlocked INR Kotak statements. Existing accounts are matched by account number; all files save together.</DialogDescription></DialogHeader>
+        {saved && <p role="status" className="rounded-md bg-primary/10 p-3">{saved}</p>}
+        {error && <p role="alert" className="rounded-md border border-destructive p-3 text-destructive">{error}</p>}
+        <Input aria-label="Bank statement PDFs" type="file" accept="application/pdf,.pdf" multiple disabled={busy}
+          onChange={e => { setFiles(Array.from(e.target.files || [])); setReview([]); setChoices([]); setError(""); setSaved(""); }} />
+        <p className="text-xs text-muted-foreground">{files.length} selected · up to 5 MB per PDF, 30 MB per batch. Files stay selected if a request fails.</p>
+        {!!files.length && !review.length && <Button disabled={busy} onClick={() => submit("preview")}>{busy ? "Checking statements…" : "Review selected statements"}</Button>}
+        {review.map((s, i) => <div key={`${s.hash}-${i}`} className="space-y-2 rounded-lg border p-3">
+          <p className="break-all text-sm font-semibold">{s.fileName}</p>
+          <p className="text-sm">{s.history.accountHolder} · {privacyMode ? `…${s.history.accountNumber.slice(-4)}` : s.history.accountNumber} · {s.history.accountType}</p>
+          <p className="text-sm">{s.history.startDate} to {s.history.endDate} · {s.history.transactions.length} reconciled transactions</p>
+          <p className="text-sm">Closing balance: {privacyMode ? "••••••" : amount(s.history.closingBalance, s.history.currency)} {s.duplicate && " · Already retained"}</p>
+          {s.candidateAccountId ? <p className="text-sm text-primary">Matched existing account: {accounts.find(a => a.id === s.candidateAccountId)?.bankName || "saved account"} · Owner: {accounts.find(a => a.id === s.candidateAccountId)?.entityName || "as recorded in the account"}. No duplicate account will be created.</p>
+            : <label className="block text-sm">Link to account or choose a new owner
+              <select aria-label={`Destination for ${s.fileName}`} className="mt-1 h-10 w-full rounded border bg-background" disabled={busy}
+                value={choices[i]?.accountId ? `account:${choices[i].accountId}` : choices[i]?.entityId ? `entity:${choices[i].entityId}` : ""}
+                onChange={e => setChoices(current => current.map((c, index) => index !== i ? c : {
+                  hash: c.hash, accountId: e.target.value.startsWith("account:") ? e.target.value.slice(8) : undefined,
+                  entityId: e.target.value.startsWith("entity:") ? e.target.value.slice(7) : undefined,
+                }))}>
+                <option value="">Choose explicitly</option>
+                {accounts.filter(a => !a.legacy && a.accountNumber?.replace(/[\s-]/g, "") === s.history.accountNumber)
+                  .map(a => <option key={a.id} value={`account:${a.id}`}>{a.entityName} — {a.bankName}</option>)}
+                {entities.map(entity => <option key={entity.id} value={`entity:${entity.id}`}>New account — {entity.name}</option>)}
+              </select>
+            </label>}
+        </div>)}
+        {!!review.length && <>
+          <p className="text-sm text-muted-foreground">Confirm the owners above. Original PDFs and statement transactions are retained privately. Verified account types and dated closing balances are updated; existing account numbers and CRNs are preserved.</p>
+          <Button disabled={busy || choices.some(c => !c.accountId && !c.entityId)} onClick={() => submit("confirm")}>
+            {busy ? "Saving statements…" : "Confirm and save all statements"}
+          </Button>
+        </>}
+      </DialogContent>
+    </Dialog>
+  </>;
+}
+
+export function BankHistoryOverview({ accounts, onOpen }: { accounts: BankCashAccount[]; onOpen: (account: BankCashAccount) => void }) {
+  const { privacyMode } = usePrivacy();
+  const [from, setFrom] = useState("2026-08-28");
+  const [to, setTo] = useState("2026-09-18");
+  const { data, isLoading, error } = useQuery<Source[]>({
+    queryKey: ["/api/bank-cash/history-register"], queryFn: async () => jsonResponse(await fetch("/api/bank-cash/history-register")),
+  });
+  const visible = accounts.filter(a => data?.some(s => s.accountId === a.id));
+  return <section className="space-y-3 rounded-xl border bg-card p-4" data-testid="bank-history-overview">
+    <h2 className="font-semibold">Statement-backed cash comparison</h2>
+    <p className="text-sm text-muted-foreground">Closing balance to closing balance. Only accounts with retained transaction statements appear here; this is not the entire family cash total.</p>
+    <div className="flex flex-wrap gap-3">
+      <label className="text-sm">From<Input aria-label="Cash comparison from" type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
+      <label className="text-sm">To<Input aria-label="Cash comparison to" type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
+    </div>
+    {isLoading && <p>Loading retained statements…</p>}
+    {error && <p role="alert">{error.message}</p>}
+    {data && !visible.length && <p className="text-sm">No transaction statements saved in this view yet. Use Add / update → Import statements & transactions.</p>}
+    <div className="overflow-x-auto"><table className="w-full text-sm">
+      <thead><tr className="border-b text-left"><th className="p-2">Account / owner</th><th className="p-2">Opening</th><th className="p-2">Closing</th><th className="p-2">Change</th><th className="p-2">Statements</th></tr></thead>
+      <tbody>{visible.map(account => {
+        const sources = data!.filter(s => s.accountId === account.id);
+        let comparison: ReturnType<typeof compareBankHistory>;
+        try { comparison = compareBankHistory(sources.map(s => s.history!), from, to); }
+        catch (e) { comparison = { available: false, reason: e instanceof Error ? e.message : "Unavailable" }; }
+        return <tr className="border-b" key={account.id}>
+          <td className="p-2"><button className="text-left underline" onClick={() => onOpen(account)}>{account.bankName} · {privacyMode ? `…${account.accountNumber?.slice(-4)}` : account.accountNumber}</button><p className="text-xs text-muted-foreground">{account.entityName}</p></td>
+          {comparison.available ? [comparison.opening, comparison.closing, comparison.change].map((v, index) =>
+            <td key={index} className="whitespace-nowrap p-2 font-mono">{privacyMode ? "••••••" : amount(v, account.currency)}</td>)
+            : <td colSpan={3} className="p-2 text-amber-700">{comparison.reason}</td>}
+          <td className="p-2"><Button variant="outline" size="sm" onClick={() => onOpen(account)}>View {sources.length} PDFs & history</Button></td>
+        </tr>;
+      })}</tbody>
+    </table></div>
+  </section>;
+}
+
+export function BankHistoryDetail({ account }: { account: BankCashAccount }) {
+  const { privacyMode } = usePrivacy();
+  const [from, setFrom] = useState("2026-08-28");
+  const [to, setTo] = useState("2026-09-18");
+  const [page, setPage] = useState(0);
+  const { data, error, isLoading } = useQuery<{
+    sources: Source[]; transactions: BankHistoryTransaction[]; comparison: ReturnType<typeof compareBankHistory>;
+  }>({
+    queryKey: ["bank-statement-history", account.id, from, to], enabled: !account.legacy,
+    queryFn: async () => jsonResponse(await fetch(`/api/bank-cash/${account.id}/history?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)),
+  });
+  if (account.legacy) return null;
+  const shown = (value: string) => privacyMode ? "••••••" : amount(value, account.currency);
+  return <section className="space-y-4 border-t pt-4">
+    <h3 className="font-semibold">Stored statements & cash history</h3>
+    {isLoading && <p>Loading…</p>}{error && <p role="alert">{error.message}</p>}
+    <div className="flex flex-wrap gap-3">
+      <label className="text-sm">From<Input type="date" aria-label="History from" value={from} onChange={e => { setFrom(e.target.value); setPage(0); }} /></label>
+      <label className="text-sm">To<Input type="date" aria-label="History to" value={to} onChange={e => { setTo(e.target.value); setPage(0); }} /></label>
+    </div>
+    {data?.comparison.available ? <div className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3 text-sm">
+      {([["Opening close", data.comparison.opening], ["Credits", data.comparison.credits], ["Debits", data.comparison.debits],
+        ["Closing close", data.comparison.closing], ["Cash change", data.comparison.change]]).map(([label, value]) =>
+        <div key={label}><p className="text-muted-foreground">{label}</p><p className="font-mono font-semibold">{shown(value)}</p></div>)}
+      <p className="col-span-2 text-xs">Includes transactions after the From date through the To date. Cash movement is not investment profit.</p>
+    </div> : data && <p className="text-sm text-amber-700">{data.comparison.reason}</p>}
+    {data && <div className="space-y-2">
+      {!data.sources.length && <p className="text-sm">No statements retained yet.</p>}
+      {data.sources.map(source => <div key={source.id} className="rounded-md border p-3 text-sm">
+        <p className="break-all font-medium">{source.fileName || "Earlier balance-only import — original file not retained"}</p>
+        {source.history && <p>{source.history.startDate} to {source.history.endDate} · {source.history.transactions.length} source transactions · Opening {shown(source.history.openingBalance)} · Closing {shown(source.history.closingBalance)}</p>}
+        {source.hasFile && <div className="mt-2 flex gap-4">
+          <a className="underline" target="_blank" rel="noreferrer" href={`/api/bank-cash/${account.id}/statements/${source.id}`}>View original PDF</a>
+          <a className="underline" href={`/api/bank-cash/${account.id}/statements/${source.id}?download=1`}>Download</a>
+        </div>}
+      </div>)}
+    </div>}
+    {data && data.transactions.length > 0 && <>
+      <p className="text-sm font-semibold">All retained transactions ({data.transactions.length}, overlaps counted once)</p>
+      <p className="text-xs text-muted-foreground">Narrations are bank evidence, not verified income or transfer classifications. The list includes the full retained history, not just the comparison period.</p>
+      <div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr className="border-b text-left">
+        {["Date", "Description / reference", "Debit", "Credit", "Running balance"].map(label => <th key={label} className="p-2">{label}</th>)}
+      </tr></thead><tbody>{data.transactions.slice(page * 25, (page + 1) * 25).map((row, i) => <tr key={`${page}-${i}`} className="border-b">
+        <td className="whitespace-nowrap p-2">{row.date}</td><td className="min-w-64 p-2">{row.description}<p className="mt-1 text-muted-foreground">{privacyMode ? "Reference hidden" : row.reference || "No reference recorded"}</p></td>
+        {[row.debit, row.credit, row.balance].map((value, j) => <td className="whitespace-nowrap p-2 font-mono" key={j}>{shown(value)}</td>)}
+      </tr>)}</tbody></table></div>
+      <div className="flex items-center justify-between"><Button variant="outline" disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous</Button>
+        <span className="text-xs">Page {page + 1} of {Math.ceil(data.transactions.length / 25)}</span>
+        <Button variant="outline" disabled={(page + 1) * 25 >= data.transactions.length} onClick={() => setPage(p => p + 1)}>Next</Button></div>
+    </>}
+  </section>;
+}

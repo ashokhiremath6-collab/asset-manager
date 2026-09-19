@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
+import { BankHistoryImport, BankHistoryOverview, BankHistoryDetail } from "@/components/BankStatementHistory";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -94,6 +95,7 @@ export default function BankCash() {
           <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">Cash held across the family, identified by owner and account number. Turn on privacy mode to mask account numbers and balances.</p>
         </div>
         <AssetEntryMenu>
+          <BankHistoryImport accounts={data || []} />
           <Button variant="outline" onClick={() => { setStatementAccount(null); setImportOpen(true); }}><UploadCloud className="mr-2 size-4" />Review statement</Button>
           <Button onClick={() => setEditor("new")}><Plus className="mr-2 size-4" />Add account</Button>
         </AssetEntryMenu>
@@ -111,9 +113,10 @@ export default function BankCash() {
       <div className="grid gap-3">
         {accounts.map((account, serialIndex) => <AccountRow key={account.id} serialNumber={serialIndex + 1} account={account} privacyMode={privacyMode} onDetail={() => setDetail(account)} onEdit={() => setEditor(account)} onImport={() => { setStatementAccount(account); setImportOpen(true); }} onDelete={() => { if (!account.legacy && window.confirm(`Remove ${account.bankName}?`)) remove.mutate(account.id); }} />)}
       </div>
-      <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-3.5 text-primary" /> Only reviewed statements update balances. Uploaded files are not retained.</p>
+      <BankHistoryOverview accounts={accounts} onOpen={setDetail} />
+      <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-3.5 text-primary" /> Import statements & transactions retains original PDFs privately. The separate balance-only review does not retain files.</p>
       <Dialog open={!!editor} onOpenChange={open => !open && setEditor(null)}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>{editor === "new" ? "Add bank account" : "Edit bank account"}</DialogTitle><DialogDescription>{editor === "new" ? "Enter verified identity fields and, if available, an opening balance." : "Update verified identity fields or append a dated manual balance correction."}</DialogDescription></DialogHeader>{editor && <AccountForm account={editor === "new" ? undefined : editor} onSaved={onSaved} />}</DialogContent></Dialog>
-      <Dialog open={!!detail} onOpenChange={open => !open && setDetail(null)}><DialogContent className="sm:max-w-lg">{detail && <AccountDetail account={detail} privacyMode={privacyMode} onEdit={() => { setDetail(null); setEditor(detail); }} onImport={() => { setStatementAccount(detail); setDetail(null); setImportOpen(true); }} />}</DialogContent></Dialog>
+      <Dialog open={!!detail} onOpenChange={open => !open && setDetail(null)}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl">{detail && <AccountDetail account={detail} privacyMode={privacyMode} onEdit={() => { setDetail(null); setEditor(detail); }} onImport={() => { setStatementAccount(detail); setDetail(null); setImportOpen(true); }} />}</DialogContent></Dialog>
       <StatementDialog open={importOpen} account={statementAccount} accounts={data || []} onClose={() => { setImportOpen(false); setStatementAccount(null); }} onDone={() => { setImportOpen(false); setStatementAccount(null); qc.invalidateQueries({ queryKey: ["/api/bank-cash"] }); }} />
     </div>
   );
@@ -155,6 +158,7 @@ function AccountDetail(props: React.ComponentProps<typeof AccountDetailBody>) {
       <AccountDetailBody {...props} />
     </InvestmentHistoryAccess>
     <AccountDetailBody {...props} />
+    <BankHistoryDetail account={props.account} />
   </>;
 }
 

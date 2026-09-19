@@ -1,0 +1,97 @@
+export type BankHistoryTransaction = {
+  sequence: number; date: string; description: string; reference: string;
+  debit: string; credit: string; balance: string;
+};
+export type BankStatementHistory = {
+  version: 1; accountNumber: string; accountHolder: string; accountType: string; currency: string;
+  startDate: string; endDate: string; completeThrough: string;
+  openingBalance: string; closingBalance: string; transactions: BankHistoryTransaction[];
+};
+export const bankCents = (value: string): bigint => {
+  if (!/^-?\d+(?:\.\d{1,2})?$/.test(value)) throw new Error("Invalid exact cash amount");
+  const [whole, fraction = ""] = value.replace("-", "").split(".");
+  return (BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"))) * (value.startsWith("-") ? -1n : 1n);
+};
+export const bankDecimal = (value: bigint) =>
+  `${value < 0n ? "-" : ""}${(value < 0n ? -value : value) / 100n}.${String((value < 0n ? -value : value) % 100n).padStart(2, "0")}`;
+export function validBankDate(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
+    && new Date(value).toISOString().slice(0, 10) === value;
+}
+export function nextBankDate(value: string, days = 1): string {
+  return new Date(Date.parse(value) + days * 86400000).toISOString().slice(0, 10);
+}
+export const bankTransactionKey = (row: BankHistoryTransaction) => [
+  row.date, row.reference.replace(/\s/g, "").toUpperCase(),
+  row.description.replace(/\s/g, "").toUpperCase(), row.debit, row.credit, row.balance,
+].join("|");
+
+export function statementBalanceAt(statement: BankStatementHistory, date: string): string | null {
+  if (date < statement.startDate || date > statement.completeThrough) return null;
+  return statement.transactions.filter(row => row.date <= date).at(-1)?.balance ?? statement.openingBalance;
+}
+
+/** Refuse conflicting overlapping evidence; never choose one statement silently. */
+export function mergeBankHistory(statements: BankStatementHistory[]) {
+  const rows = new Map<string, BankHistoryTransaction>();
+  for (const statement of statements) {
+    const ownKeys = new Set<string>();
+    for (const row of statement.transactions) {
+      const key = bankTransactionKey(row);
+      if (ownKeys.has(key)) throw new Error("Repeated indistinguishable transaction in a statement. Manual review is required.");
+      ownKeys.add(key);
+      rows.set(key, row);
+    }
+    for (const other of statements) {
+      if (other === statement) continue;
+      if (other.accountNumber !== statement.accountNumber || other.currency !== statement.currency) {
+        throw new Error("Statements have different account identities");
+      }
+      const start = [statement.startDate, other.startDate].sort().at(-1)!;
+      const end = [statement.completeThrough, other.completeThrough].sort()[0];
+      if (start > end) continue;
+      const keys = (s: BankStatementHistory) => s.transactions
+        .filter(row => row.date >= start && row.date <= end).map(bankTransactionKey).sort();
+      if (JSON.stringify(keys(statement)) !== JSON.stringify(keys(other))
+        || statementBalanceAt(statement, start) !== statementBalanceAt(other, start)
+        || statementBalanceAt(statement, end) !== statementBalanceAt(other, end)) {
+        throw new Error("Overlapping statements disagree. Nothing was saved; review the source statements.");
+      }
+    }
+  }
+  // Reconciliation within each original statement determines same-day order.
+  // Sequence numbers cannot be sorted across overlapping statement periods.
+  const result: BankHistoryTransaction[] = [];
+  for (const statement of [...statements].sort((a, b) => a.startDate.localeCompare(b.startDate))) {
+    for (const row of statement.transactions) {
+      const key = bankTransactionKey(row);
+      if (rows.has(key)) { result.push(row); rows.delete(key); }
+    }
+  }
+  return result.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function compareBankHistory(statements: BankStatementHistory[], from: string, to: string) {
+  if (!validBankDate(from) || !validBankDate(to) || from > to) throw new Error("Choose valid dates in chronological order.");
+  const rows = mergeBankHistory(statements);
+  let coveredUntil = nextBankDate(from, -1);
+  for (const s of [...statements].sort((a, b) => a.startDate.localeCompare(b.startDate))) {
+    if (s.completeThrough < from) continue;
+    if (s.startDate > nextBankDate(coveredUntil)) break;
+    if (s.completeThrough > coveredUntil) coveredUntil = s.completeThrough;
+  }
+  const opening = statements.map(s => statementBalanceAt(s, from)).find(v => v !== null);
+  const closing = statements.map(s => statementBalanceAt(s, to)).find(v => v !== null);
+  if (coveredUntil < to || opening == null || closing == null) {
+    return { available: false as const, reason: "Complete statement coverage is missing for these dates. No balances or flows have been guessed." };
+  }
+  const period = rows.filter(row => row.date > from && row.date <= to);
+  const debits = period.reduce((sum, row) => sum + bankCents(row.debit), 0n);
+  const credits = period.reduce((sum, row) => sum + bankCents(row.credit), 0n);
+  if (bankCents(opening) + credits - debits !== bankCents(closing)) {
+    return { available: false as const, reason: "The statements do not reconcile across the selected dates." };
+  }
+  return { available: true as const, opening, closing, credits: bankDecimal(credits),
+    debits: bankDecimal(debits), change: bankDecimal(bankCents(closing) - bankCents(opening)),
+    transactionCount: period.length };
+}

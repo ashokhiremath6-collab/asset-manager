@@ -1,0 +1,76 @@
+import { and, eq, sql } from "drizzle-orm";
+import { bankCashAccounts, bankCashBalances, bankCashStatementImports, entities } from "@shared/schema";
+import { mergeBankHistory, type BankStatementHistory } from "@shared/bank-statement-history";
+import type { TenantDbTx } from "./tenantContext";
+
+export type BankHistoryUpload = {
+  hash: string; fileName: string; fileData: Buffer; history: BankStatementHistory;
+  accountId?: string; entityId?: string;
+};
+export const normalizedBankNumber = (value: string | null) => (value || "").replace(/[\s-]/g, "");
+
+/** All files, balances, and account changes commit together, or none do. */
+export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, userId: string, uploads: BankHistoryUpload[]) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`bank-history:${tenantId}`}))`);
+  for (const hash of [...new Set(uploads.map(item => item.hash))].sort()) {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`bank-statement:${tenantId}:${hash}`}))`);
+  }
+  const batchCreated = new Map<string, string>();
+  const saved: Array<{ accountId: string; statementId: string; duplicate: boolean }> = [];
+  for (const upload of uploads) {
+    const h = upload.history;
+    const existingAccounts = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
+    const matches = existingAccounts.filter(a => normalizedBankNumber(a.accountNumber) === h.accountNumber);
+    const selectedId = upload.accountId || batchCreated.get(h.accountNumber);
+    let account = selectedId ? existingAccounts.find(a => a.id === selectedId) : undefined;
+    if (selectedId && !account) throw new Error("Selected account is not available in this workspace.");
+    if (account && !upload.accountId && upload.entityId && account.entityId !== upload.entityId) {
+      throw new Error("Statements for the same new account must have the same owner. Review all owner selections.");
+    }
+    if (!account && matches.length) throw new Error("This account already exists. Review and select the existing account instead of creating a duplicate.");
+    if (account && (normalizedBankNumber(account.accountNumber) !== h.accountNumber
+      || account.currency !== h.currency || !/kotak/i.test(account.bankName))) {
+      throw new Error("Statement account number, currency or bank does not match the selected account.");
+    }
+    if (!account) {
+      if (!upload.entityId) throw new Error("Choose the owner for the new account.");
+      const [owner] = await tx.select({ id: entities.id }).from(entities)
+        .where(and(eq(entities.id, upload.entityId), eq(entities.tenantId, tenantId)));
+      if (!owner) throw new Error("Owner is not in this workspace.");
+      [account] = await tx.insert(bankCashAccounts).values({
+        tenantId, createdBy: userId, entityId: owner.id, bankName: "Kotak Mahindra Bank Ltd.",
+        accountNumber: h.accountNumber, accountType: h.accountType, currency: h.currency, source: "statement_import",
+      }).returning();
+      batchCreated.set(h.accountNumber, account.id);
+    }
+    const [prior] = await tx.select({
+      id: bankCashStatementImports.id, accountId: bankCashStatementImports.accountId,
+      history: bankCashStatementImports.history,
+      hasFile: sql<boolean>`${bankCashStatementImports.fileData} IS NOT NULL`,
+    }).from(bankCashStatementImports).where(and(
+      eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.statementHash, upload.hash),
+    ));
+    if (prior && prior.accountId !== account.id) throw new Error("This statement is already linked to another account.");
+    if (prior?.history && prior.hasFile) {
+      saved.push({ accountId: account.id, statementId: prior.id, duplicate: true }); continue;
+    }
+    const existing = await tx.select({ history: bankCashStatementImports.history }).from(bankCashStatementImports)
+      .where(and(eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.accountId, account.id)));
+    mergeBankHistory([...existing.flatMap(s => s.history ? [s.history] : []), h]);
+    await tx.update(bankCashAccounts).set({ accountType: h.accountType, updatedAt: new Date() })
+      .where(and(eq(bankCashAccounts.id, account.id), eq(bankCashAccounts.tenantId, tenantId)));
+    const [balance] = await tx.insert(bankCashBalances).values({
+      tenantId, accountId: account.id, balanceDate: h.endDate,
+      latestBalance: h.closingBalance, source: "statement_import", statementHash: prior ? null : upload.hash,
+    }).returning();
+    const evidence = { fileName: upload.fileName, fileData: upload.fileData, history: h, balanceId: balance.id };
+    const [statement] = prior
+      ? await tx.update(bankCashStatementImports).set(evidence)
+        .where(and(eq(bankCashStatementImports.id, prior.id), eq(bankCashStatementImports.tenantId, tenantId))).returning({ id: bankCashStatementImports.id })
+      : await tx.insert(bankCashStatementImports).values({
+        ...evidence, tenantId, accountId: account.id, statementHash: upload.hash,
+      }).returning({ id: bankCashStatementImports.id });
+    saved.push({ accountId: account.id, statementId: statement.id, duplicate: false });
+  }
+  return saved;
+}

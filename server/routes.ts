@@ -97,6 +97,7 @@ import { fetchExchangePdf } from "./exchange-pdf";
 import { parseAiAnalysisRequest, loadTranscript } from "./ai-analysis-request";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { parseBankStatement, type BankStatementExtracted } from "./bank-statement-parser";
+import { registerBankHistoryRoutes } from "./bank-history-routes";
 import {
   bankParseSessionBelongsTo,
   convertBankCashRowsToInr,
@@ -2489,6 +2490,7 @@ async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, cl
 }
 
 function registerBankCashRoutes(app: Express) {
+  registerBankHistoryRoutes(app);
   app.get("/api/bank-cash", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const userId = (req.user as any).id;
@@ -2563,6 +2565,14 @@ function registerBankCashRoutes(app: Express) {
       const userId = (req.user as any).id;
       const summary = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
         const { latestBalance, balanceDate, ...identityFields } = parsed.data;
+        const [evidence] = await tx.select({ history: bankCashStatementImports.history })
+          .from(bankCashStatementImports).where(and(eq(bankCashStatementImports.accountId, id),
+            eq(bankCashStatementImports.tenantId, tenantId), sql`${bankCashStatementImports.history} IS NOT NULL`)).limit(1);
+        if (evidence?.history && ((identityFields.accountNumber !== undefined
+          && (identityFields.accountNumber || "").replace(/[\s-]/g, "") !== evidence.history.accountNumber)
+          || (identityFields.currency && identityFields.currency.toUpperCase() !== evidence.history.currency))) {
+          throw new Error("Account number and currency must remain consistent with retained statements.");
+        }
         if (identityFields.entityId && !await tenantEntity(identityFields.entityId, tenantId, tx)) {
           throw new Error("Entity is not in the active tenant");
         }
@@ -2594,9 +2604,18 @@ function registerBankCashRoutes(app: Express) {
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id"); if (id.startsWith("legacy:")) return res.status(400).json({ message: "Legacy cash holdings cannot be deleted here" });
     const userId = (req.user as any).id;
-    const deleted = await withBankCashTenantDbContext(userId, tenantId, (tx) => tx.delete(bankCashAccounts)
-      .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId)))
-      .returning({ id: bankCashAccounts.id }));
+    const deleted = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+      // The account lock serializes deletion against statement insertion (FK).
+      await tx.select({ id: bankCashAccounts.id }).from(bankCashAccounts)
+        .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId))).for("update");
+      const [retained] = await tx.select({ id: bankCashStatementImports.id }).from(bankCashStatementImports)
+        .where(and(eq(bankCashStatementImports.accountId, id), eq(bankCashStatementImports.tenantId, tenantId),
+          sql`${bankCashStatementImports.fileData} IS NOT NULL`)).limit(1);
+      if (retained) return null;
+      return tx.delete(bankCashAccounts).where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId)))
+        .returning({ id: bankCashAccounts.id });
+    });
+    if (!deleted) return res.status(409).json({ message: "This account has retained statements. It cannot be deleted through ordinary account removal." });
     if (!deleted.length) return res.status(404).json({ message: "Not found" });
     res.json({ success: true });
   });

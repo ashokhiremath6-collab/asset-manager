@@ -1,0 +1,127 @@
+import type { Express } from "express";
+import multer from "multer";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { and, eq, sql } from "drizzle-orm";
+import { bankCashAccounts, bankCashStatementImports } from "@shared/schema";
+import { mergeBankHistory, compareBankHistory } from "@shared/bank-statement-history";
+import { resolveActiveTenantId, checkTenantRole, withBankCashTenantDbContext } from "./tenantContext";
+import { parseKotakBankHistory } from "./kotak-bank-history-parser";
+import { normalizedBankNumber, storeBankHistoryBatch, type BankHistoryUpload } from "./bank-history-store";
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 12, fields: 2 } });
+const param = (value: string | string[]) => Array.isArray(value) ? value[0] : value;
+
+export function registerBankHistoryRoutes(app: Express) {
+  app.get("/api/bank-cash/history-register", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const sources = await withBankCashTenantDbContext((req.user as any).id, tenantId, tx =>
+      tx.select({ id: bankCashStatementImports.id, accountId: bankCashStatementImports.accountId,
+        fileName: bankCashStatementImports.fileName, history: bankCashStatementImports.history })
+        .from(bankCashStatementImports).where(eq(bankCashStatementImports.tenantId, tenantId)));
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(sources.filter(source => source.history));
+  });
+  for (const stage of ["preview", "confirm"] as const) {
+    app.post(`/api/bank-cash/history/${stage}`, async (req, res, next) => {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      res.locals.bankHistoryTenant = tenantId;
+      upload.array("files", 12)(req, res, error => {
+        if (error) { res.status(400).json({ message: "Upload up to 12 PDFs, each no larger than 5 MB." }); return; }
+        next();
+      });
+    }, async (req, res) => {
+      try {
+        const tenantId = res.locals.bankHistoryTenant as string;
+        const userId = (req.user as any).id;
+        const files = req.files as Express.Multer.File[];
+        if (!files?.length || files.reduce((n, file) => n + file.size, 0) > 30 * 1024 * 1024) {
+          throw new Error("Select statements totalling no more than 30 MB.");
+        }
+        let choices: Array<{ hash: string; accountId?: string; entityId?: string }> = [];
+        if (stage === "confirm") {
+          choices = JSON.parse(req.body.selections || "[]");
+          if (!Array.isArray(choices) || choices.length !== files.length) throw new Error("Review every statement before saving.");
+        }
+        const parsed: BankHistoryUpload[] = [];
+        // Parse the uploaded bytes again at confirmation. No client-supplied
+        // transactions, balances, or instance-local parse cache are trusted.
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          const hash = createHash("sha256").update(file.buffer).digest("hex");
+          if (stage === "confirm" && choices[i]?.hash !== hash) throw new Error("The selected files changed. Review them again.");
+          const history = await parseKotakBankHistory(file.buffer);
+          parsed.push({ hash, history, fileData: file.buffer,
+            fileName: path.basename(file.originalname).replace(/[\r\n"]/g, "_").slice(0, 255),
+            accountId: choices[i]?.accountId, entityId: choices[i]?.entityId });
+        }
+        const result = await withBankCashTenantDbContext(userId, tenantId, async tx => {
+          if (stage === "confirm") return { saved: await storeBankHistoryBatch(tx, tenantId, userId, parsed) };
+          const accounts = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
+          const imports = await tx.select({ hash: bankCashStatementImports.statementHash, history: bankCashStatementImports.history,
+            accountId: bankCashStatementImports.accountId }).from(bankCashStatementImports)
+            .where(eq(bankCashStatementImports.tenantId, tenantId));
+          const groups = new Map<string, typeof parsed>();
+          for (const p of parsed) groups.set(p.history.accountNumber, [...(groups.get(p.history.accountNumber) || []), p]);
+          for (const [number, group] of groups) {
+            const ids = accounts.filter(a => normalizedBankNumber(a.accountNumber) === number).map(a => a.id);
+            mergeBankHistory([...imports.filter(s => ids.includes(s.accountId) && s.history).map(s => s.history!), ...group.map(p => p.history)]);
+          }
+          return { statements: parsed.map(p => {
+            const matches = accounts.filter(a => normalizedBankNumber(a.accountNumber) === p.history.accountNumber && a.currency === p.history.currency);
+            return { hash: p.hash, fileName: p.fileName, history: p.history,
+              candidateAccountId: matches.length === 1 ? matches[0].id : null,
+              duplicate: imports.some(s => s.hash === p.hash && !!s.history) };
+          }) };
+        });
+        res.json(result);
+      } catch (error) {
+        res.status(400).json({ message: error instanceof Error ? error.message : "Statement review failed. Nothing was saved." });
+      }
+    });
+  }
+
+  app.get("/api/bank-cash/:id/history", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const result = await withBankCashTenantDbContext((req.user as any).id, tenantId, async tx => {
+        const accountId = param(req.params.id);
+        const [account] = await tx.select({ id: bankCashAccounts.id }).from(bankCashAccounts)
+          .where(and(eq(bankCashAccounts.id, accountId), eq(bankCashAccounts.tenantId, tenantId)));
+        if (!account) return null;
+        const sources = await tx.select({
+          id: bankCashStatementImports.id, fileName: bankCashStatementImports.fileName,
+          history: bankCashStatementImports.history, createdAt: bankCashStatementImports.createdAt,
+          hasFile: sql<boolean>`${bankCashStatementImports.fileData} IS NOT NULL`,
+        }).from(bankCashStatementImports).where(and(
+          eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.accountId, accountId),
+        ));
+        const statements = sources.flatMap(s => s.history ? [s.history] : []);
+        return { sources, transactions: mergeBankHistory(statements),
+          comparison: compareBankHistory(statements, String(req.query.from || "2026-08-28"), String(req.query.to || "2026-09-18")) };
+      });
+      if (!result) { res.status(404).json({ message: "Account not found" }); return; }
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(result);
+    } catch (error) { res.status(400).json({ message: error instanceof Error ? error.message : "Could not load history" }); }
+  });
+
+  app.get("/api/bank-cash/:id/statements/:statementId", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const statement = await withBankCashTenantDbContext((req.user as any).id, tenantId, async tx => {
+      const [row] = await tx.select({ fileData: bankCashStatementImports.fileData, fileName: bankCashStatementImports.fileName })
+        .from(bankCashStatementImports).where(and(eq(bankCashStatementImports.tenantId, tenantId),
+          eq(bankCashStatementImports.accountId, param(req.params.id)),
+          eq(bankCashStatementImports.id, param(req.params.statementId))));
+      return row;
+    });
+    if (!statement?.fileData) { res.status(404).json({ message: "Stored statement not found" }); return; }
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "sandbox");
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `${req.query.download === "1" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(statement.fileName || "statement.pdf")}`);
+    res.send(statement.fileData);
+  });
+}

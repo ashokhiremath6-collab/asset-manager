@@ -1691,14 +1691,18 @@ export const bankCashBalances = pgTable("bank_cash_balances", {
   uniqueIndex("uq_bank_cash_balance_statement_hash").on(t.tenantId, t.statementHash),
 ]);
 
-// A durable hash-only import ledger makes confirm idempotent without retaining
-// the uploaded statement or its extracted sensitive contents.
+// Hashes make both balance-only and full-history imports idempotent.
+// Original PDFs and transaction evidence are private, tenant-scoped and optional
+// so earlier balance-only imports remain explicitly distinguishable.
 export const bankCashStatementImports = pgTable("bank_cash_statement_imports", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
   statementHash: text("statement_hash").notNull(),
   accountId: varchar("account_id").notNull().references(() => bankCashAccounts.id, { onDelete: "cascade" }),
   balanceId: varchar("balance_id").notNull().references(() => bankCashBalances.id, { onDelete: "cascade" }),
+  fileName: text("file_name"),
+  fileData: bytea("file_data"),
+  history: jsonb("history").$type<import("./bank-statement-history").BankStatementHistory>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [
   uniqueIndex("uq_bank_cash_import_tenant_hash").on(t.tenantId, t.statementHash),

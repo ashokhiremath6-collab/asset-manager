@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { before, after, test } from "node:test";
+import { and, eq } from "drizzle-orm";
+import express from "express";
+import type { Server } from "node:http";
+import { db } from "./db";
+import { users, tenants, tenantMembers, entities, bankCashAccounts, bankCashBalances, bankCashStatementImports } from "@shared/schema";
+import { withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
+import { storeBankHistoryBatch } from "./bank-history-store";
+import { registerBankHistoryRoutes } from "./bank-history-routes";
+import { parseKotakHistoryPages } from "./kotak-bank-history-parser";
+import { compareBankHistory, mergeBankHistory, type BankStatementHistory } from "@shared/bank-statement-history";
+
+const history: BankStatementHistory = {
+  version: 1, accountNumber: "100200300", accountHolder: "TEST OWNER", accountType: "Savings", currency: "INR",
+  startDate: "2026-08-01", endDate: "2026-09-18", completeThrough: "2026-09-18",
+  openingBalance: "100.00", closingBalance: "175.00", transactions: [
+    { sequence: 1, date: "2026-08-28", description: "TEST CREDIT", reference: "REF1", debit: "0.00", credit: "100.00", balance: "200.00" },
+    { sequence: 2, date: "2026-09-18", description: "TEST DEBIT", reference: "REF2", debit: "25.00", credit: "0.00", balance: "175.00" },
+  ],
+};
+const overlap: BankStatementHistory = { ...history, startDate: "2026-09-01", openingBalance: "200.00",
+  transactions: [{ ...history.transactions[1], sequence: 1 }] };
+const positions = () => {
+  const values: Array<Array<[number, string]>> = [
+    [[36, "Account Statement"]], [[36, "01 Aug 2026 - 18 Sep 2026"]],
+    [[348, "Account No."], [395, "100200300"]], [[38, "TEST OWNER"]],
+    [[348, "Account Type"], [402, "Savings"]], [[348, "Currency"], [383, "INDIAN RUPEE"]],
+    [[44, "#"], [75, "Date"], [124, "Description"], [280, "Chq/Ref. No."], [355, "Withdrawal (Dr.)"], [429, "Deposit (Cr.)"], [498, "Balance"]],
+    [[119, "Opening Balance"], [516, "100.00"]],
+    [[39, "1"], [73, "28 Aug 2026"], [119, "TEST CREDIT"], [275, "REF1"], [460, "100.00"], [520, "200.00"]],
+    [[39, "2"], [73, "18 Sep 2026"], [119, "TEST DEBIT"], [275, "REF2"], [400, "25.00"], [520, "175.00"]],
+    [[38, "Statement Generated on 19 Sep 2026"]],
+    [[38, "Savings Account (SA):"], [410, "100.00"], [520, "175.00"]],
+    [[38, "Kotak Mahindra Bank Ltd"]],
+  ];
+  return [{ page: 1, lines: values.map((items, i) => ({ page: 1, y: 750 - i * 5,
+    items: items.map(([x, text]) => ({ x, text })), line: items.map(([, text]) => text).join(" ") })) }];
+};
+test("positioned parser reconciles complete rows and both printed balances", () => {
+  assert.deepEqual(parseKotakHistoryPages(positions()), history);
+});
+test("missing sequence and monetary discrepancies fail closed", () => {
+  const missing = positions(); missing[0].lines.splice(8, 1);
+  assert.throws(() => parseKotakHistoryPages(missing), /incomplete|out of order/);
+  const bad = positions(); bad[0].lines[8].items.at(-1)!.text = "201.00";
+  assert.throws(() => parseKotakHistoryPages(bad), /does not reconcile/);
+});
+test("overlap is counted once and comparison excludes the From date", () => {
+  assert.equal(mergeBankHistory([history, overlap]).length, 2);
+  assert.deepEqual(compareBankHistory([history, overlap], "2026-08-28", "2026-09-18"),
+    { available: true, opening: "200.00", closing: "175.00", credits: "0.00", debits: "25.00", change: "-25.00", transactionCount: 1 });
+});
+test("conflicts and gaps are explicit, not silently priced or deduplicated", () => {
+  assert.throws(() => mergeBankHistory([history, { ...overlap, transactions: [] }]), /disagree/);
+  assert.equal(compareBankHistory([overlap], "2026-08-28", "2026-09-18").available, false);
+  assert.equal(compareBankHistory([{ ...history, completeThrough: "2026-09-17" }], "2026-08-28", "2026-09-18").available, false);
+  assert.throws(() => compareBankHistory([history], "2026-02-30", "2026-09-18"), /valid dates/);
+});
+
+let userId = "", tenantId = "", entityId = "", otherUser = "", otherTenant = "", accountId = "", statementId = "";
+let server: Server, base = "";
+const tag = `bank-history-test-${Date.now()}`;
+before(async () => {
+  const [u] = await db.insert(users).values({ username: tag, password: "test-only" }).returning();
+  userId = u.id;
+  const [t] = await db.insert(tenants).values({ name: tag, slug: tag }).returning(); tenantId = t.id;
+  await db.insert(tenantMembers).values({ tenantId, userId, role: "owner", status: "active" });
+  await withTenantDbContext(userId, tenantId, async tx => {
+    const [e] = await tx.insert(entities).values({ tenantId, userId, name: "TEST OWNER" }).returning(); entityId = e.id;
+  });
+  const [u2] = await db.insert(users).values({ username: `${tag}-other`, password: "test-only" }).returning(); otherUser = u2.id;
+  const [t2] = await db.insert(tenants).values({ name: `${tag}-other`, slug: `${tag}-other` }).returning(); otherTenant = t2.id;
+  await db.insert(tenantMembers).values({ tenantId: otherTenant, userId: otherUser, role: "owner", status: "active" });
+  const app = express();
+  app.use((req, _res, next) => {
+    req.user = { id: req.headers["x-test-user"] || userId } as any;
+    req.isAuthenticated = (() => !req.headers["x-anonymous"]) as any;
+    req.session = {} as any; next();
+  });
+  registerBankHistoryRoutes(app);
+  server = await new Promise<Server>(resolve => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  base = `http://127.0.0.1:${(server.address() as any).port}`;
+});
+after(async () => {
+  if (server) await new Promise<void>(resolve => server.close(() => resolve()));
+  if (tenantId) {
+    await withBankCashTenantDbContext(userId, tenantId, tx => tx.delete(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId)));
+    await withTenantDbContext(userId, tenantId, tx => tx.delete(entities).where(eq(entities.tenantId, tenantId)));
+  }
+  for (const id of [tenantId, otherTenant].filter(Boolean)) {
+    await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, id));
+    await db.delete(tenants).where(eq(tenants.id, id));
+  }
+  for (const id of [userId, otherUser].filter(Boolean)) await db.delete(users).where(eq(users.id, id));
+});
+const upload = (hash: string, h = history) => ({ hash, history: h, fileData: Buffer.from("%PDF-synthetic-private-test"), fileName: "synthetic.pdf", entityId });
+test("save retains bytes, overlapping history and dated balances atomically", async () => {
+  const result = await withBankCashTenantDbContext(userId, tenantId, tx => storeBankHistoryBatch(tx, tenantId, userId, [upload("one"), upload("two", overlap)]));
+  accountId = result[0].accountId; statementId = result[0].statementId;
+  assert.equal(result[1].accountId, accountId);
+  const detail = await (await fetch(`${base}/api/bank-cash/${accountId}/history`)).json();
+  assert.equal(detail.transactions.length, 2); assert.equal(detail.sources.length, 2);
+  const response = await fetch(`${base}/api/bank-cash/${accountId}/statements/${statementId}`);
+  assert.equal(await response.text(), "%PDF-synthetic-private-test");
+  assert.match(response.headers.get("cache-control")!, /no-store/);
+});
+test("repeat import is idempotent and legacy balance-only uploads can gain their original file", async () => {
+  await withBankCashTenantDbContext(userId, tenantId, async tx => {
+    const result = await storeBankHistoryBatch(tx, tenantId, userId, [{ ...upload("one"), accountId }]);
+    assert.equal(result[0].duplicate, true);
+    const [balance] = await tx.insert(bankCashBalances).values({ tenantId, accountId, balanceDate: history.endDate, latestBalance: history.closingBalance, source: "statement_import", statementHash: "legacy" }).returning();
+    await tx.insert(bankCashStatementImports).values({ tenantId, accountId, balanceId: balance.id, statementHash: "legacy" });
+    const repaired = await storeBankHistoryBatch(tx, tenantId, userId, [{ ...upload("legacy"), accountId }]);
+    assert.equal(repaired[0].duplicate, false);
+  });
+});
+test("bad second file rolls back the first file; account mismatches are rejected", async () => {
+  await assert.rejects(withBankCashTenantDbContext(userId, tenantId, tx => storeBankHistoryBatch(tx, tenantId, userId, [
+    { ...upload("rollback-first"), accountId }, { ...upload("rollback-second", { ...history, accountNumber: "WRONG" }), accountId },
+  ])), /does not match/);
+  const rows = await withBankCashTenantDbContext(userId, tenantId, tx => tx.select().from(bankCashStatementImports)
+    .where(and(eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.statementHash, "rollback-first"))));
+  assert.equal(rows.length, 0);
+});
+test("other workspaces and anonymous requests cannot read account history or PDF bytes", async () => {
+  for (const url of [`/api/bank-cash/${accountId}/history`, `/api/bank-cash/${accountId}/statements/${statementId}`]) {
+    assert.equal((await fetch(base + url, { headers: { "x-test-user": otherUser } })).status, 404);
+    assert.equal((await fetch(base + url, { headers: { "x-anonymous": "1" } })).status, 401);
+  }
+  const hidden = await withBankCashTenantDbContext(otherUser, otherTenant, tx => tx.select().from(bankCashStatementImports).where(eq(bankCashStatementImports.id, statementId)));
+  assert.equal(hidden.length, 0);
+});
