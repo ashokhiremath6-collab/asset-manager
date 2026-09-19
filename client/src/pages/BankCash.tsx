@@ -91,7 +91,7 @@ export default function BankCash() {
         <div>
           <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-primary"><Banknote className="size-4" /> Cash register</div>
           <h1 className="text-3xl font-semibold tracking-tight text-foreground">Bank & cash</h1>
-          <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">A considered view of cash held across the family. Account identity stays private until you choose to reveal it.</p>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">Cash held across the family, identified by owner and account number. Turn on privacy mode to mask account numbers and balances.</p>
         </div>
         <AssetEntryMenu>
           <Button variant="outline" onClick={() => { setStatementAccount(null); setImportOpen(true); }}><UploadCloud className="mr-2 size-4" />Review statement</Button>
@@ -124,10 +124,25 @@ function Metric({ label, value, note }: { label: string; value: string; note: st
 }
 function Skeleton() { return <div className="h-28 animate-pulse rounded-xl border border-border/50 bg-muted/40" />; }
 function AccountRow({ account, privacyMode, onDetail, onEdit, onImport, onDelete, serialNumber }: { account: BankCashAccount; privacyMode: boolean; onDetail: () => void; onEdit: () => void; onImport: () => void; onDelete: () => void; serialNumber: number }) {
+  const accountNumber = account.accountNumber?.trim() || account.accountNumberMasked?.trim();
+  const displayedAccountNumber = accountNumber
+    ? (privacyMode ? mask(accountNumber) : accountNumber)
+    : null;
   return <Card className={account.legacy ? "border-amber-300/60 bg-amber-50/30 dark:bg-amber-950/10" : "transition-shadow hover:shadow-sm"} data-testid={`bank-account-${account.id}`}>
     <CardContent className="flex flex-col gap-5 py-5 md:flex-row md:items-center">
       <AssetSerialNumber number={serialNumber} />
-      <div className="flex min-w-0 flex-1 items-start gap-4"><div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Landmark className="size-5" /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="truncate font-semibold">{account.bankName}</h2>{account.legacy ? <Badge variant="outline" className="border-amber-400/70 text-amber-700">Legacy row</Badge> : <Badge variant="secondary">Reviewed</Badge>}</div><p className="mt-1 text-sm text-muted-foreground">{account.entityName || "Unassigned"} <span className="px-1 text-border">·</span> {account.accountType || "Account type not set"}</p><p className="mt-2 font-mono text-xs text-muted-foreground">{account.legacy ? "Needs account identity review" : (account.accountNumberMasked || mask(account.accountNumber, "Account number not recorded"))}{account.crnMasked && <span className="ml-3">CRN {account.crnMasked}</span>}</p></div></div>
+      <div className="flex min-w-0 flex-1 items-start gap-4">
+        <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Landmark className="size-5" /></div>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2"><h2 className="truncate font-semibold">{account.bankName}</h2>{account.legacy ? <Badge variant="outline" className="border-amber-400/70 text-amber-700">Legacy row</Badge> : <Badge variant="secondary">Reviewed</Badge>}</div>
+          <p className="mt-1 text-sm text-muted-foreground">{account.entityName || "Unassigned"} <span className="px-1 text-border">·</span> {account.accountType || "Account type not set"}</p>
+          <p className="mt-2 break-all font-mono text-sm font-medium" data-testid="bank-account-number">
+            {displayedAccountNumber ? `Account no. ${displayedAccountNumber}` : "Account number not recorded"}
+          </p>
+          {account.crnMasked && <p className="mt-1 font-mono text-xs text-muted-foreground">CRN {account.crnMasked}</p>}
+          {account.legacy && <p className="mt-1 text-xs text-muted-foreground">Needs account identity review</p>}
+        </div>
+      </div>
       <div className="flex items-center justify-between gap-5 md:justify-end"><div className="text-left md:text-right"><p className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground">Latest balance</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums">{privacyMode ? "••••••" : money(account.latestBalance, account.currency)}</p><p className="text-xs text-muted-foreground">{date(account.balanceDate)}</p></div><div className="flex items-center gap-1"><Button variant="ghost" size="icon" title="View details" onClick={onDetail}><ChevronRight className="size-4" /></Button><Button variant="ghost" size="icon" title={account.legacy ? "Review and convert" : "Edit account"} onClick={onEdit}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" title="Review latest statement" onClick={onImport}><FileUp className="size-4" /></Button>{!account.legacy && <Button variant="ghost" size="icon" title="Remove account" onClick={onDelete}><Trash2 className="size-4 text-destructive" /></Button>}</div></div>
     </CardContent>
   </Card>;
