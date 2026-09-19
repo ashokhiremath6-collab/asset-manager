@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { bankCashTenantPolicies } from "./bank-cash-policies";
 import {
   pgTable,
   text,
@@ -1675,7 +1676,8 @@ export const bankCashAccounts = pgTable("bank_cash_accounts", {
   index("idx_bank_cash_accounts_tenant").on(t.tenantId),
   index("idx_bank_cash_accounts_tenant_entity").on(t.tenantId, t.entityId),
   uniqueIndex("uq_bank_cash_accounts_legacy_holding").on(t.legacyHoldingId),
-]);
+  ...bankCashTenantPolicies("bank_cash_accounts"),
+]).enableRLS();
 
 export const bankCashBalances = pgTable("bank_cash_balances", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -1689,7 +1691,8 @@ export const bankCashBalances = pgTable("bank_cash_balances", {
 }, (t) => [
   index("idx_bank_cash_balances_tenant_account").on(t.tenantId, t.accountId),
   uniqueIndex("uq_bank_cash_balance_statement_hash").on(t.tenantId, t.statementHash),
-]);
+  ...bankCashTenantPolicies("bank_cash_balances"),
+]).enableRLS();
 
 // Hashes make both balance-only and full-history imports idempotent.
 // Original PDFs and transaction evidence are private, tenant-scoped and optional
@@ -1707,7 +1710,8 @@ export const bankCashStatementImports = pgTable("bank_cash_statement_imports", {
 }, (t) => [
   uniqueIndex("uq_bank_cash_import_tenant_hash").on(t.tenantId, t.statementHash),
   index("idx_bank_cash_imports_tenant").on(t.tenantId),
-]);
+  ...bankCashTenantPolicies("bank_cash_statement_imports"),
+]).enableRLS();
 
 export const insertBankCashAccountSchema = createInsertSchema(bankCashAccounts).omit({ id: true, tenantId: true, createdBy: true, createdAt: true, updatedAt: true });
 export const insertBankCashBalanceSchema = createInsertSchema(bankCashBalances).omit({ id: true, tenantId: true, createdAt: true });

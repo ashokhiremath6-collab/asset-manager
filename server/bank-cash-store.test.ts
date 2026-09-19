@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "./db";
 import { withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { persistBankStatementConfirmation } from "./bank-cash-store";
@@ -213,6 +213,21 @@ test("foreign-tenant account IDs are rejected without writing a balance", async 
     eq(bankCashBalances.statementHash, hash),
   )));
   assert.equal(rows.length, 0);
+});
+
+test("bank account inserts reject a forged tenant or absent transaction context", async () => {
+  await assert.rejects(withBankCashTenantDbContext(userId, tenantId, tx =>
+    tx.insert(bankCashAccounts).values({
+      tenantId: otherTenantId, entityId: otherEntityId, bankName: "Forbidden",
+      createdBy: userId, accountNumber: "forged-tenant",
+    })), /row-level security/);
+  await assert.rejects(withBankCashTenantDbContext(userId, tenantId, async tx => {
+    await tx.execute(sql`SELECT set_config('app.active_tenant_id', '', true)`);
+    await tx.insert(bankCashAccounts).values({
+      tenantId, entityId, bankName: "Forbidden without context",
+      createdBy: userId, accountNumber: "missing-context",
+    });
+  }), /row-level security/);
 });
 
 test("a legacy CASH row can be converted only once", async () => {

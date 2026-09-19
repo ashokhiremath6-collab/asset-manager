@@ -1,3 +1,4 @@
+import { BANK_CASH_TENANT_PREDICATE } from "../shared/bank-cash-policies";
 /**
  * Idempotent RLS policy application script.
  *
@@ -796,10 +797,10 @@ async function apply() {
       for (const operation of ["select", "insert", "update", "delete"]) {
         await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);
       }
-      await client.query(`CREATE POLICY ${table}_select_policy ON ${table} FOR SELECT USING (tenant_id = current_app_tenant_id())`);
-      await client.query(`CREATE POLICY ${table}_insert_policy ON ${table} FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id())`);
-      await client.query(`CREATE POLICY ${table}_update_policy ON ${table} FOR UPDATE USING (tenant_id = current_app_tenant_id()) WITH CHECK (tenant_id = current_app_tenant_id())`);
-      await client.query(`CREATE POLICY ${table}_delete_policy ON ${table} FOR DELETE USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_select_policy ON ${table} FOR SELECT USING (${BANK_CASH_TENANT_PREDICATE})`);
+      await client.query(`CREATE POLICY ${table}_insert_policy ON ${table} FOR INSERT WITH CHECK (${BANK_CASH_TENANT_PREDICATE})`);
+      await client.query(`CREATE POLICY ${table}_update_policy ON ${table} FOR UPDATE USING (${BANK_CASH_TENANT_PREDICATE}) WITH CHECK (${BANK_CASH_TENANT_PREDICATE})`);
+      await client.query(`CREATE POLICY ${table}_delete_policy ON ${table} FOR DELETE USING (${BANK_CASH_TENANT_PREDICATE})`);
       await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
       // The application role owns these tables. FORCE prevents the owner from
       // bypassing the tenant policies when a query forgets its tenant context.
