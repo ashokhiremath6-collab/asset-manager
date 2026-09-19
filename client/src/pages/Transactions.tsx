@@ -28,6 +28,7 @@ import {
 } from "@shared/entity-scope";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { transactionLabel as formatTransactionLabel, transactionEventType } from "@shared/transaction-label";
+import { matchesTransactionSearch } from "@shared/transaction-search";
 
 type PeriodMode = "ytd" | "rolling" | "fy" | "custom";
 const isoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -83,6 +84,7 @@ export default function Transactions() {
   const [, navigate] = useLocation();
   const today = isoToday();
   const [search, setSearch] = useState("");
+  const [ledgerAllDates, setLedgerAllDates] = useState(true);
   const [actionFilter, setActionFilter] = useState("all");
   const [entityFilter, setEntityFilter] = useState("all");
   const [periodMode, setPeriodMode] = useState<PeriodMode>("ytd");
@@ -186,12 +188,12 @@ export default function Transactions() {
     txn.switchLinkState !== "LINKED"
   ), [txns, currentTransactionIds]);
   const filtered = useMemo(() => scopedTransactions.filter(t => {
-    if (!isIsoDate(String(t.tradeDate).slice(0, 10))
-      || String(t.tradeDate).slice(0, 10) < period.startDate
-      || String(t.tradeDate).slice(0, 10) > period.endDate) return false;
+    if (!isIsoDate(String(t.tradeDate).slice(0, 10))) return false;
+    if (!ledgerAllDates && (String(t.tradeDate).slice(0, 10) < period.startDate
+      || String(t.tradeDate).slice(0, 10) > period.endDate)) return false;
     if (actionFilter !== "all" && transactionEventType(t) !== actionFilter) return false;
-    return !search || `${t.name} ${t.ticker || ""} ${t.isin || ""} ${t.notes || ""}`.toLowerCase().includes(search.toLowerCase());
-  }), [scopedTransactions, actionFilter, search, period.startDate, period.endDate]);
+    return matchesTransactionSearch(t, search);
+  }), [scopedTransactions, actionFilter, search, ledgerAllDates, period.startDate, period.endDate]);
   const grouped = useMemo(() => {
     const groups: Record<string, any[]> = {};
     filtered.slice().sort((a, b) => String(b.tradeDate).localeCompare(String(a.tradeDate))).forEach(t => {
@@ -247,6 +249,39 @@ export default function Transactions() {
       <div><h1 className="text-2xl font-bold tracking-tight" data-testid="text-transactions-title">Transactions &amp; Gains</h1><p className="text-sm text-muted-foreground mt-1">Permanent ledger and period statement. Historical valuations are shown only where sourced.</p></div>
       <Badge variant="outline" className="h-7 gap-1.5 font-normal"><Database className="size-3.5" /> Audit ledger · {filtered.length} visible rows</Badge>
     </div>
+    <Card data-testid="transaction-search-panel">
+      <CardHeader className="pb-3">
+        <CardTitle className="text-sm">Find a transaction</CardTitle>
+        <CardDescription>Search retained history, including fully redeemed holdings. Combine words, for example “Aditya redemption”.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <Label htmlFor="transaction-quick-search">Fund, owner, folio, ISIN, date, amount or reference</Label>
+        <div className="relative">
+          <Search aria-hidden="true" className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input id="transaction-quick-search" type="search" value={search} onChange={e => setSearch(e.target.value)}
+            placeholder="Search transactions…" className="pl-10" data-testid="input-transaction-quick-search" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant={actionFilter === "all" ? "default" : "outline"} onClick={() => setActionFilter("all")}>All transaction types</Button>
+          <Button size="sm" variant={actionFilter === "REDEMPTION" ? "default" : "outline"} onClick={() => setActionFilter("REDEMPTION")}>Redemptions only</Button>
+          <Button size="sm" variant="outline" onClick={() => { setSearch(""); setActionFilter("all"); setEntityFilter("all"); setLedgerAllDates(true); }}>Clear search &amp; filters</Button>
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={ledgerAllDates} onChange={e => setLedgerAllDates(e.target.checked)} />
+          Search all dates, not just the statement period
+        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p role="status" className="text-sm text-muted-foreground" data-testid="transaction-search-count">
+            {isLoading ? "Loading transactions…" : `${filtered.length} matching transactions`}
+            {" · "}{ledgerAllDates ? "All dates" : periodLabel}
+            {" · "}{entityFilter === "all" ? "Current workspace/entity scope" : localEntity?.name}
+            {" · "}{actionFilter === "all" ? "All types" : transactionLabel[actionFilter] || actionFilter}
+          </p>
+          <Button size="sm" variant="link" onClick={() => document.querySelector('[data-testid="input-txn-search"]')?.scrollIntoView({ behavior: "smooth", block: "center" })}>View matching transactions</Button>
+        </div>
+        <p className="text-xs text-muted-foreground">Search filters the transaction ledger only. Gain calculations below still use the selected statement period.</p>
+      </CardContent>
+    </Card>
     <ContractNoteEvidenceLinks visibleManualIds={new Set(scopedTransactions.filter(row => !row.contractNoteImportId).map(row => row.id))} />
     <Card className="border-primary/20" data-testid="card-direct-equity-complete-history">
       <CardHeader className="pb-3">

@@ -14,3 +14,9 @@ Fully exited positions belong in transaction history, not the current holdings s
 **Why:** The user explicitly requested that sold positions disappear from holdings while retaining a reference in the transaction statement. Deleting the underlying holding would lose the link needed for audit and corrections.
 
 **How to apply:** Hide exhausted positions for presentation only; retain ledger and source records. Do not hide unknown units, genuine fractional residuals, or unreconciled cost/value merely because a displayed number rounds to zero.
+
+Transaction discovery should cover all retained dates by default, independently of the gain-statement period.
+
+**Why:** A current-financial-year default made older exits appear absent even though their permanent ledger records remained intact. Expanding search must not silently expand gain calculations or entity access.
+
+**How to apply:** Keep an explicit all-dates versus statement-period search choice, preserve entity/workspace scoping before searching, and leave the gain-statement interval unchanged.
