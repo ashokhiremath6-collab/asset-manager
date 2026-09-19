@@ -98,6 +98,8 @@ import { parseAiAnalysisRequest, loadTranscript } from "./ai-analysis-request";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { parseBankStatement, type BankStatementExtracted } from "./bank-statement-parser";
 import { registerBankHistoryRoutes } from "./bank-history-routes";
+import { registerFundRedemptionRoutes } from "./fund-redemption-routes";
+import { parseRedemptions } from "./fund-redemption-import";
 import {
   bankParseSessionBelongsTo,
   convertBankCashRowsToInr,
@@ -2491,6 +2493,7 @@ async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, cl
 
 function registerBankCashRoutes(app: Express) {
   registerBankHistoryRoutes(app);
+  registerFundRedemptionRoutes(app);
   app.get("/api/bank-cash", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const userId = (req.user as any).id;
@@ -8000,6 +8003,10 @@ export async function registerRoutes(
       if (!await unlockReqPdfs(req, res, tenantId)) return;
 
       const file = files[0];
+      if (!file.originalname?.toLowerCase().endsWith(".pdf") && parseRedemptions(file.buffer)) {
+        res.json({ kind: "redemption_statement" });
+        return;
+      }
       let excelBuffer = file.buffer;
       const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") || file.mimetype === "application/pdf";
 
@@ -19540,6 +19547,10 @@ RULES:
       }
       if (!await unlockReqPdfs(req, res, tenantId)) return;
       const file = files[0];
+      if (!file.originalname?.toLowerCase().endsWith(".pdf") && parseRedemptions(file.buffer)) {
+        res.json({ kind: "redemption_statement" });
+        return;
+      }
       let excelBuffer = file.buffer;
       const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") || file.mimetype === "application/pdf";
 

@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
+import { FundRedemptionImport } from "@/components/FundRedemptionImport";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -286,6 +287,8 @@ export default function DebtFunds() {
     onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
   const [redeemFund, setRedeemFund] = useState<any | null>(null);
+  const [redemptionFile, setRedemptionFile] = useState<File | null>(null);
+  const redemptionInputRef = useRef<HTMLInputElement>(null);
   const [redeemForm, setRedeemForm] = useState<{ mode: "amount" | "units"; units: string; amount: string; nav: string; tradeDate: string; full: boolean }>({ mode: "amount", units: "", amount: "", nav: "", tradeDate: "", full: false });
 
   const deleteMutation = useMutation({
@@ -329,6 +332,7 @@ export default function DebtFunds() {
       const res = await fetch("/api/debt-funds/import-excel", { method: "POST", body: formData });
       if (!res.ok) { const err = await res.json().catch(() => ({ message: "Upload failed" })); throw new Error(err.message); }
       const result = await res.json();
+      if (result.kind === "redemption_statement") { setRedemptionFile(files[0]); return; }
       setImportPreview(result);
       setShowImportPreview(true);
     } catch (err: any) {
@@ -685,7 +689,9 @@ export default function DebtFunds() {
             Debt Funds
           </h1>
         </div>
-        <div className="flex items-center gap-2"><AssetEntryMenu>
+        <div className="flex items-center gap-2"><FundRedemptionImport file={redemptionFile} onClose={() => setRedemptionFile(null)} /><AssetEntryMenu>
+          <input ref={redemptionInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => { setRedemptionFile(e.target.files?.[0] || null); e.target.value = ""; }} />
+          <Button variant="outline" onClick={() => redemptionInputRef.current?.click()}>Import redemption statement</Button>
           <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf" className="hidden" onChange={handleExcelUpload} data-testid="input-debt-excel-upload" />
           <input ref={screenshotInputRef} type="file" accept=".png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleScreenshotUpload} data-testid="input-debt-screenshot-upload" />
           {funds.length > 0 && (

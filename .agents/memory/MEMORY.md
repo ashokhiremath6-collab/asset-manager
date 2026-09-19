@@ -22,6 +22,7 @@
 - [Master entity filter](master-entity-filter.md) — sidebar scope: group members match by NAME; primary/consolidated groups own unassigned rows (includeUnassigned=1); totals must use the same filtered rows as lists.
 - [Consolidated selector semantics](consolidated-selector-semantics.md) — an explicit consolidated view includes all family branches and overrides the sidebar branch scope.
 - [Debt fund ownership](debt-fund-ownership.md) — preserve source owner through import; unassigned debt appears only in the primary family and must be visibly reviewable.
+- [Redemption statement identity](redemption-statement-identity.md) — broker/CAS folio suffix variations require matching PAN and explicit review; redemptions never synthesize bank credits.
 - [XIRR terminology](xirr-terminology.md) — use XIRR, never IRR, in all user-facing titles, labels, help text, and report terminology.
 - [Dev DB is nearly empty](dev-db-empty.md) — real portfolio data lives only in production; dev checks must self-seed fixtures or they pass vacuously.
 - [Equity-line free-text names](equity-line-name-matching.md) — equity_line_holdings.entity_name is free text; exact-match filters drop misspelled rows ("Astec Crop Care" vs "…Pvt Ltd") that summary fallback still counts.
