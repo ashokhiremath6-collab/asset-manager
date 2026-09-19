@@ -8,3 +8,9 @@ Broker redemption reports can append a numeric slash suffix to a folio while the
 **Why:** Actual transaction and CAS evidence disagreed in these presentation details while referring to the same owner and base folio. Rejecting all such differences blocks legitimate redemptions; silently stripping suffixes can merge unrelated identities.
 
 **How to apply:** Permit a numeric base/suffix variation only as an explicitly reviewed candidate with matching owner PAN. Never equate two different suffixes or use name similarity as authoritative identity. Preserve both source evidence and the holding's canonical identity. Bank statements remain independent: recording a redemption must not manufacture a bank credit.
+
+Fully exited positions belong in transaction history, not the current holdings statement.
+
+**Why:** The user explicitly requested that sold positions disappear from holdings while retaining a reference in the transaction statement. Deleting the underlying holding would lose the link needed for audit and corrections.
+
+**How to apply:** Hide exhausted positions for presentation only; retain ledger and source records. Do not hide unknown units, genuine fractional residuals, or unreconciled cost/value merely because a displayed number rounds to zero.

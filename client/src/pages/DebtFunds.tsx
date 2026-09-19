@@ -166,7 +166,13 @@ export default function DebtFunds() {
     staleTime: 0,
   });
   const globalEntityFilter = useEntityFilter();
-  const funds = allDebtFunds.filter((f: any) => globalEntityFilter.matchesId(f.entityId));
+  const scopedFunds = allDebtFunds.filter((f: any) => globalEntityFilter.matchesId(f.entityId));
+  // Hide only fully exhausted positions, not unknown quantities, residual units,
+  // or positions with cost/value still awaiting reconciliation. Keep source rows
+  // and the permanent transaction ledger unchanged.
+  const funds = scopedFunds.filter((f: any) =>
+    !(f.units === 0 && f.investedAmount === 0 && f.currentValue === 0));
+  const closedPositionCount = scopedFunds.length - funds.length;
 
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],
@@ -715,6 +721,11 @@ export default function DebtFunds() {
 
       <ManualCashFlowEntryPanel title="Debt fund cash-flow entry" targets={funds.map((fund: any) => ({ assetClass: "DEBT_FUND" as const, id: fund.id, name: fund.fundName, currency: "INR" }))} />
 
+      {closedPositionCount > 0 && <p className="text-sm text-muted-foreground" data-testid="debt-closed-positions-notice">
+        {closedPositionCount} fully exited {closedPositionCount === 1 ? "position is" : "positions are"} excluded from current holdings.{" "}
+        <a className="text-primary underline" href="/transactions">View redemption records in Transactions &amp; Gains</a>.
+      </p>}
+
       {unassignedFunds.length > 0 && (
         <Card className="border-amber-300 bg-amber-50/40" data-testid="card-debt-owner-assignments">
           <CardContent className="p-4 space-y-3">
@@ -913,7 +924,7 @@ export default function DebtFunds() {
             <Card>
               <CardContent className="p-12 text-center">
                 <Banknote className="h-12 w-12 mx-auto text-muted-foreground/40 mb-4" />
-                <h3 className="text-lg font-semibold mb-2">No Manually-Added Debt Funds</h3>
+                <h3 className="text-lg font-semibold mb-2">No Current Debt Fund Positions</h3>
                 <p className="text-sm text-muted-foreground mb-4">
                   {casHoldingsList.length > 0
                     ? `You have ${casHoldingsList.length} CAS-imported funds in the "CAS Holdings" tab.`
