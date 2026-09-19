@@ -14,3 +14,9 @@ Develop the dashboard change bridge one asset class at a time, starting with a d
 **Why:** The user explicitly rejected another all-at-once bridge after a previous attempt failed. Establishing evidence coverage is required before expanding the calculation.
 
 **How to apply:** Prove cash first; do not proceed to mutual funds or stocks in the same step. Distinguish the earliest individual record from a complete opening cash baseline. A carried-forward balance is only last-known evidence, not proof of an unchanged balance on the selected date.
+
+Validate bank-statement transaction completeness and each running balance before using extracted period totals.
+
+**Why:** First-page and continuation-page table positions differ; a fixed page cutoff can silently omit transactions while still finding the opening and closing balances.
+
+**How to apply:** Check contiguous transaction numbers where supplied, distinguish debit and credit columns by layout, calculate in exact decimal units, and reconcile every running balance plus the statement summary. Statement generation dates do not replace transaction dates or establish an earlier opening boundary.
