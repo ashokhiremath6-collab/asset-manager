@@ -39,7 +39,8 @@ export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, us
       if (!owner) throw new Error("Owner is not in this workspace.");
       [account] = await tx.insert(bankCashAccounts).values({
         tenantId, createdBy: userId, entityId: owner.id, bankName: "Kotak Mahindra Bank Ltd.",
-        accountNumber: h.accountNumber, accountType: h.accountType, currency: h.currency, source: "statement_import",
+        accountNumber: h.accountNumber, accountType: h.accountType || "UNKNOWN",
+        crn: h.crn || null, currency: h.currency, source: "statement_import",
       }).returning();
       batchCreated.set(h.accountNumber, account.id);
     }
@@ -57,7 +58,11 @@ export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, us
     const existing = await tx.select({ history: bankCashStatementImports.history }).from(bankCashStatementImports)
       .where(and(eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.accountId, account.id)));
     mergeBankHistory([...existing.flatMap(s => s.history ? [s.history] : []), h]);
-    await tx.update(bankCashAccounts).set({ accountType: h.accountType, updatedAt: new Date() })
+    await tx.update(bankCashAccounts).set({
+      ...(h.accountType ? { accountType: h.accountType } : {}),
+      ...(!account.crn && h.crn ? { crn: h.crn } : {}),
+      updatedAt: new Date(),
+    })
       .where(and(eq(bankCashAccounts.id, account.id), eq(bankCashAccounts.tenantId, tenantId)));
     const [balance] = await tx.insert(bankCashBalances).values({
       tenantId, accountId: account.id, balanceDate: h.endDate,

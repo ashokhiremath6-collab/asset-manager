@@ -3,7 +3,8 @@ export type BankHistoryTransaction = {
   debit: string; credit: string; balance: string;
 };
 export type BankStatementHistory = {
-  version: 1; accountNumber: string; accountHolder: string; accountType: string; currency: string;
+  version: 1; accountNumber: string; accountHolder: string; accountType: string | null; currency: string;
+  crn?: string; branch?: string;
   startDate: string; endDate: string; completeThrough: string;
   openingBalance: string; closingBalance: string; transactions: BankHistoryTransaction[];
 };
@@ -25,6 +26,10 @@ export const bankTransactionKey = (row: BankHistoryTransaction) => [
   row.date, row.reference.replace(/\s/g, "").toUpperCase(),
   row.description.replace(/\s/g, "").toUpperCase(), row.debit, row.credit, row.balance,
 ].join("|");
+const bankTransactionIdentity = (row: BankHistoryTransaction) => [
+  row.date, row.reference.replace(/\s/g, "").toUpperCase(),
+  row.description.replace(/\s/g, "").toUpperCase(), row.debit, row.credit,
+].join("|");
 
 export function statementBalanceAt(statement: BankStatementHistory, date: string): string | null {
   if (date < statement.startDate || date > statement.completeThrough) return null;
@@ -33,14 +38,12 @@ export function statementBalanceAt(statement: BankStatementHistory, date: string
 
 /** Refuse conflicting overlapping evidence; never choose one statement silently. */
 export function mergeBankHistory(statements: BankStatementHistory[]) {
-  const rows = new Map<string, BankHistoryTransaction>();
   for (const statement of statements) {
     const ownKeys = new Set<string>();
     for (const row of statement.transactions) {
       const key = bankTransactionKey(row);
       if (ownKeys.has(key)) throw new Error("Repeated indistinguishable transaction in a statement. Manual review is required.");
       ownKeys.add(key);
-      rows.set(key, row);
     }
     for (const other of statements) {
       if (other === statement) continue;
@@ -51,21 +54,28 @@ export function mergeBankHistory(statements: BankStatementHistory[]) {
       const end = [statement.completeThrough, other.completeThrough].sort()[0];
       if (start > end) continue;
       const keys = (s: BankStatementHistory) => s.transactions
-        .filter(row => row.date >= start && row.date <= end).map(bankTransactionKey).sort();
+        .filter(row => row.date >= start && row.date <= end).map(bankTransactionIdentity).sort();
+      const dates = new Set([start, end, ...statement.transactions.filter(row => row.date >= start && row.date <= end).map(row => row.date)]);
       if (JSON.stringify(keys(statement)) !== JSON.stringify(keys(other))
-        || statementBalanceAt(statement, start) !== statementBalanceAt(other, start)
-        || statementBalanceAt(statement, end) !== statementBalanceAt(other, end)) {
+        || [...dates].some(date => statementBalanceAt(statement, date) !== statementBalanceAt(other, date))) {
         throw new Error("Overlapping statements disagree. Nothing was saved; review the source statements.");
       }
     }
   }
-  // Reconciliation within each original statement determines same-day order.
-  // Sequence numbers cannot be sorted across overlapping statement periods.
+  // Kotak's formats can reorder same-day entries and their intermediate balances.
+  // Match the full economic row multisets (including multiplicity) and each day's
+  // closing balance above. Then choose ONE original statement's complete day:
+  // never combine the order/running balances of two different source statements.
   const result: BankHistoryTransaction[] = [];
-  for (const statement of [...statements].sort((a, b) => a.startDate.localeCompare(b.startDate))) {
+  const seenDays = new Set<string>();
+  for (const statement of [...statements].sort((a, b) => b.completeThrough.localeCompare(a.completeThrough)
+    || b.endDate.localeCompare(a.endDate) || b.startDate.localeCompare(a.startDate))) {
+    const days = new Map<string, BankHistoryTransaction[]>();
     for (const row of statement.transactions) {
-      const key = bankTransactionKey(row);
-      if (rows.has(key)) { result.push(row); rows.delete(key); }
+      days.set(row.date, [...(days.get(row.date) || []), row]);
+    }
+    for (const [date, rows] of days) {
+      if (!seenDays.has(date)) { result.push(...rows); seenDays.add(date); }
     }
   }
   return result.sort((a, b) => a.date.localeCompare(b.date));

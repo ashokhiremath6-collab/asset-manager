@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,7 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
   const { data: entities = [] } = useQuery<Array<{ id: string; name: string }>>({
     queryKey: ["/api/entities"], enabled: open,
     queryFn: async () => jsonResponse(await fetch("/api/entities")),
@@ -47,8 +48,9 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
         setReview(result.statements);
         setChoices(result.statements.map((s: Reviewed) => ({ hash: s.hash, accountId: s.candidateAccountId || undefined })));
       } else {
-        setSaved(`${result.saved.length} statements retained across ${new Set(result.saved.map((s: any) => s.accountId)).size} accounts. Repeated uploads and overlapping transactions are not counted twice.`);
+        setSaved(`${result.fileCount ?? files.length} PDF files retained across ${new Set(result.saved.map((s: any) => s.accountId)).size} accounts (${result.saved.length} account sections). Repeated uploads and overlapping transactions are not counted twice.`);
         setReview([]); setFiles([]); setChoices([]);
+        if (fileInput.current) fileInput.current.value = "";
         await Promise.all([
           qc.invalidateQueries({ queryKey: ["/api/bank-cash"] }),
           qc.invalidateQueries({ queryKey: ["/api/bank-cash/history-register"] }),
@@ -63,23 +65,27 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
     <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value); }}>
       <DialogContent className="max-h-[90dvh] max-w-3xl overflow-y-auto">
         <DialogHeader><DialogTitle>Import bank history and retain statements</DialogTitle>
-          <DialogDescription>Select the eight reviewed PDFs together, or another batch of up to 12. Supported: unlocked INR Kotak statements. Existing accounts are matched by account number; all files save together.</DialogDescription></DialogHeader>
+          <DialogDescription>Select up to 12 unlocked INR Kotak PDFs, including multi-account statements. Each account is reviewed separately and matched by its full account number. All files save together; older statements do not replace newer dated balances.</DialogDescription></DialogHeader>
         {saved && <p role="status" className="rounded-md bg-primary/10 p-3">{saved}</p>}
         {error && <p role="alert" className="rounded-md border border-destructive p-3 text-destructive">{error}</p>}
-        <Input aria-label="Bank statement PDFs" type="file" accept="application/pdf,.pdf" multiple disabled={busy}
+        <Input ref={fileInput} aria-label="Bank statement PDFs" type="file" accept="application/pdf,.pdf" multiple disabled={busy}
           onChange={e => { setFiles(Array.from(e.target.files || [])); setReview([]); setChoices([]); setError(""); setSaved(""); }} />
         <p className="text-xs text-muted-foreground">{files.length} selected · up to 5 MB per PDF, 30 MB per batch. Files stay selected if a request fails.</p>
         {!!files.length && !review.length && <Button disabled={busy} onClick={() => submit("preview")}>{busy ? "Checking statements…" : "Review selected statements"}</Button>}
+        {!!review.length && <p className="text-sm font-semibold">{files.length} PDFs · {review.length} account sections. Review every owner before confirming.</p>}
         {review.map((s, i) => <div key={`${s.hash}-${i}`} className="space-y-2 rounded-lg border p-3">
           <p className="break-all text-sm font-semibold">{s.fileName}</p>
-          <p className="text-sm">{s.history.accountHolder} · {privacyMode ? `…${s.history.accountNumber.slice(-4)}` : s.history.accountNumber} · {s.history.accountType}</p>
+          <p className="text-sm">{s.history.accountHolder} · {privacyMode ? `…${s.history.accountNumber.slice(-4)}` : s.history.accountNumber} · {s.history.accountType || "Account type not stated"}</p>
+          {s.history.crn && <p className="text-xs text-muted-foreground">CRN: {privacyMode ? "••••••" : s.history.crn}{s.history.branch ? ` · Branch: ${s.history.branch}` : ""}</p>}
           <p className="text-sm">{s.history.startDate} to {s.history.endDate} · {s.history.transactions.length} reconciled transactions</p>
           <p className="text-sm">Closing balance: {privacyMode ? "••••••" : amount(s.history.closingBalance, s.history.currency)} {s.duplicate && " · Already retained"}</p>
           {s.candidateAccountId ? <p className="text-sm text-primary">Matched existing account: {accounts.find(a => a.id === s.candidateAccountId)?.bankName || "saved account"} · Owner: {accounts.find(a => a.id === s.candidateAccountId)?.entityName || "as recorded in the account"}. No duplicate account will be created.</p>
             : <label className="block text-sm">Link to account or choose a new owner
               <select aria-label={`Destination for ${s.fileName}`} className="mt-1 h-10 w-full rounded border bg-background" disabled={busy}
                 value={choices[i]?.accountId ? `account:${choices[i].accountId}` : choices[i]?.entityId ? `entity:${choices[i].entityId}` : ""}
-                onChange={e => setChoices(current => current.map((c, index) => index !== i ? c : {
+                onChange={e => setChoices(current => current.map((c, index) => index !== i
+                  && !(e.target.value.startsWith("entity:") && !c.accountId && !c.entityId
+                    && review[index].history.accountHolder === s.history.accountHolder) ? c : {
                   hash: c.hash, accountId: e.target.value.startsWith("account:") ? e.target.value.slice(8) : undefined,
                   entityId: e.target.value.startsWith("entity:") ? e.target.value.slice(7) : undefined,
                 }))}>
@@ -91,7 +97,7 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
             </label>}
         </div>)}
         {!!review.length && <>
-          <p className="text-sm text-muted-foreground">Confirm the owners above. Original PDFs and statement transactions are retained privately. Verified account types and dated closing balances are updated; existing account numbers and CRNs are preserved.</p>
+          <p className="text-sm text-muted-foreground">Confirm the owners above. Choosing an owner also fills other unassigned sections for the same statement holder. Original PDFs and transactions are retained privately; a multi-account PDF remains accessible from each linked account. Negative and zero balances are preserved. Account types not stated in a PDF are not guessed.</p>
           <Button disabled={busy || choices.some(c => !c.accountId && !c.entityId)} onClick={() => submit("confirm")}>
             {busy ? "Saving statements…" : "Confirm and save all statements"}
           </Button>

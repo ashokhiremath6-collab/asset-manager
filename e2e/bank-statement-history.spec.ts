@@ -46,10 +46,55 @@ test("bank statement comparison, retained PDF links and atomic review flow", asy
   await expect(page.getByText("Matched existing account:", { exact: false })).toBeVisible();
   expect(confirmed).toBe(false);
   await page.getByRole("button", { name: "Confirm and save all statements" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "1 statements retained" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "1 PDF files retained" })).toBeVisible();
   expect(confirmed).toBe(true);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(overview).toBeVisible();
   await page.screenshot({ path: "/tmp/bank-history-mobile.png", fullPage: true });
+});
+
+test("one PDF reviews every account, keeps negative and zero balances and requires an owner", async ({ page }) => {
+  const common = { version: 1, accountHolder: "Example Test Owner", accountType: null, currency: "INR",
+    crn: "900001", startDate: "2026-05-31", endDate: "2026-08-18", completeThrough: "2026-08-18",
+    openingBalance: "0.00", transactions: [] };
+  let confirms = 0;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/user") return route.fulfill({ json: { id: "user", username: "example" } });
+    if (path === "/api/workspace/revision") return route.fulfill({ json: { scope: "fixture", revision: "0" } });
+    if (path === "/api/entities") return route.fulfill({ json: [{ id: "owner", name: "Example Test Owner" }] });
+    if (path === "/api/bank-cash/history/preview") return route.fulfill({ json: {
+      statements: ["9000000001", "9000000002"].map((number, i) => ({
+        hash: `section-${i}`, fileName: "multi.pdf", candidateAccountId: null, duplicate: false,
+        history: { ...common, accountNumber: number, closingBalance: i ? "0.00" : "-25.00" },
+      })),
+    } });
+    if (path === "/api/bank-cash/history/confirm") {
+      confirms++;
+      expect(route.request().postData()).toContain("section-0");
+      expect(route.request().postData()).toContain("section-1");
+      if (confirms === 1) return route.fulfill({ status: 400, json: { message: "Review conflict; nothing saved." } });
+      return route.fulfill({ json: { fileCount: 1, saved: [{ accountId: "one" }, { accountId: "two" }] } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/bank-cash");
+  await page.getByText("Add / update", { exact: true }).click();
+  await page.getByRole("button", { name: "Import statements & transactions" }).click();
+  await page.getByLabel("Bank statement PDFs").setInputFiles({ name: "multi.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-test") });
+  await page.getByRole("button", { name: "Review selected statements" }).click();
+  await expect(page.getByText("1 PDFs · 2 account sections.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Closing balance: -₹25.00")).toBeVisible();
+  await expect(page.getByText("Closing balance: ₹0.00")).toBeVisible();
+  const save = page.getByRole("button", { name: "Confirm and save all statements" });
+  await expect(save).toBeDisabled();
+  const destinations = page.getByLabel("Destination for multi.pdf");
+  await destinations.first().selectOption("entity:owner");
+  await expect(destinations.nth(1)).toHaveValue("entity:owner");
+  await save.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Review conflict" })).toBeVisible();
+  await expect(destinations.first()).toHaveValue("entity:owner");
+  await save.click();
+  await expect(page.getByRole("status").filter({ hasText: "1 PDF files retained across 2 accounts (2 account sections)" })).toBeVisible();
 });

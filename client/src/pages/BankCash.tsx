@@ -138,7 +138,7 @@ function AccountRow({ account, privacyMode, onDetail, onEdit, onImport, onDelete
         <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Landmark className="size-5" /></div>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2"><h2 className="truncate font-semibold">{account.bankName}</h2>{account.legacy ? <Badge variant="outline" className="border-amber-400/70 text-amber-700">Legacy row</Badge> : <Badge variant="secondary">Reviewed</Badge>}</div>
-          <p className="mt-1 text-sm text-muted-foreground">{account.entityName || "Unassigned"} <span className="px-1 text-border">·</span> {account.accountType || "Account type not set"}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{account.entityName || "Unassigned"} <span className="px-1 text-border">·</span> {account.accountType === "UNKNOWN" ? "Account type not stated" : account.accountType || "Account type not set"}</p>
           <p className="mt-2 break-all font-mono text-sm font-medium" data-testid="bank-account-number">
             {displayedAccountNumber ? `Account no. ${displayedAccountNumber}` : "Account number not recorded"}
           </p>

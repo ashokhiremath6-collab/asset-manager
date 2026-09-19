@@ -9,6 +9,7 @@ import { withBankCashTenantDbContext, withTenantDbContext } from "./tenantContex
 import { storeBankHistoryBatch } from "./bank-history-store";
 import { registerBankHistoryRoutes } from "./bank-history-routes";
 import { parseKotakHistoryPages } from "./kotak-bank-history-parser";
+import { classicPdf } from "./test-fixtures/kotak-classic";
 import { compareBankHistory, mergeBankHistory, type BankStatementHistory } from "@shared/bank-statement-history";
 
 const history: BankStatementHistory = {
@@ -130,4 +131,47 @@ test("other workspaces and anonymous requests cannot read account history or PDF
   }
   const hidden = await withBankCashTenantDbContext(otherUser, otherTenant, tx => tx.select().from(bankCashStatementImports).where(eq(bankCashStatementImports.id, statementId)));
   assert.equal(hidden.length, 0);
+});
+test("multi-account PDF preview and confirmation require every section, retain bytes and are idempotent", async () => {
+  const bytes = classicPdf();
+  const form = (selections?: unknown[]) => {
+    const data = new FormData();
+    data.append("files", new Blob([new Uint8Array(bytes)], { type: "application/pdf" }), "multi-account.pdf");
+    if (selections) data.append("selections", JSON.stringify(selections));
+    return data;
+  };
+  const previewResponse = await fetch(`${base}/api/bank-cash/history/preview`, { method: "POST", body: form() });
+  assert.equal(previewResponse.status, 200);
+  const preview = await previewResponse.json();
+  assert.equal(preview.statements.length, 2);
+  assert.notEqual(preview.statements[0].hash, preview.statements[1].hash);
+  const choices = preview.statements.map((s: any) => ({ hash: s.hash, entityId }));
+  const incomplete = await fetch(`${base}/api/bank-cash/history/confirm`, { method: "POST", body: form(choices.slice(0, 1)) });
+  assert.equal(incomplete.status, 400);
+  const confirmed = await fetch(`${base}/api/bank-cash/history/confirm`, { method: "POST", body: form(choices) });
+  assert.equal(confirmed.status, 200);
+  const result = await confirmed.json();
+  assert.equal(result.fileCount, 1);
+  assert.equal(new Set(result.saved.map((s: any) => s.accountId)).size, 2);
+  for (const row of result.saved) {
+    const response = await fetch(`${base}/api/bank-cash/${row.accountId}/statements/${row.statementId}`);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+  }
+  const repeatChoices = choices.map((c: any, i: number) => ({ hash: c.hash, accountId: result.saved[i].accountId }));
+  const repeated = await fetch(`${base}/api/bank-cash/history/confirm`, { method: "POST", body: form(repeatChoices) });
+  assert.equal(repeated.status, 200);
+  assert.equal((await repeated.json()).saved.every((s: any) => s.duplicate), true);
+});
+test("older history preserves the newer balance and known account type", async () => {
+  const older = { ...history, startDate: "2026-07-01", endDate: "2026-07-31", completeThrough: "2026-07-31",
+    openingBalance: "100.00", closingBalance: "100.00", transactions: [], accountType: null };
+  await withBankCashTenantDbContext(userId, tenantId, async tx => {
+    await storeBankHistoryBatch(tx, tenantId, userId, [{ ...upload("older-classic", older), accountId }]);
+    const [account] = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.id, accountId));
+    assert.equal(account.accountType, "Savings");
+    const balances = await tx.select().from(bankCashBalances).where(eq(bankCashBalances.accountId, accountId));
+    const latest = balances.sort((a, b) => b.balanceDate.localeCompare(a.balanceDate))[0];
+    assert.equal(latest.balanceDate, "2026-09-18");
+    assert.equal(latest.latestBalance, "175.00");
+  });
 });

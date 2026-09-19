@@ -1,4 +1,5 @@
 import { extractDbsPositionedPages, type DbsPositionedPage } from "./dbs-consolidated-statement-parser";
+import { parseKotakClassicPages } from "./kotak-classic-history-parser";
 import { bankCents, bankDecimal, nextBankDate, validBankDate, mergeBankHistory,
   type BankStatementHistory, type BankHistoryTransaction } from "@shared/bank-statement-history";
 
@@ -94,6 +95,15 @@ export function parseKotakHistoryPages(pages: DbsPositionedPage[]): BankStatemen
 }
 
 export async function parseKotakBankHistory(buffer: Buffer): Promise<BankStatementHistory> {
+  const histories = await parseKotakBankHistories(buffer);
+  if (histories.length !== 1) throw new Error("This PDF contains multiple accounts; use the batch history importer.");
+  return histories[0];
+}
+
+export async function parseKotakBankHistories(buffer: Buffer): Promise<BankStatementHistory[]> {
   if (buffer.subarray(0, 5).toString() !== "%PDF-") throw new Error("A genuine, unlocked PDF statement is required.");
-  return parseKotakHistoryPages(await extractDbsPositionedPages(new Uint8Array(buffer)));
+  const pages = await extractDbsPositionedPages(new Uint8Array(buffer));
+  if (pages.length > 200) throw new Error("Please use statements with no more than 200 pages.");
+  return pages[0]?.lines.some(line => /Cust\.Reln\.No\s*:/.test(line.line))
+    ? parseKotakClassicPages(pages) : [parseKotakHistoryPages(pages)];
 }

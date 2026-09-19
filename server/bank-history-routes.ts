@@ -6,7 +6,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { bankCashAccounts, bankCashStatementImports } from "@shared/schema";
 import { mergeBankHistory, compareBankHistory } from "@shared/bank-statement-history";
 import { resolveActiveTenantId, checkTenantRole, withBankCashTenantDbContext } from "./tenantContext";
-import { parseKotakBankHistory } from "./kotak-bank-history-parser";
+import { parseKotakBankHistories } from "./kotak-bank-history-parser";
 import { normalizedBankNumber, storeBankHistoryBatch, type BankHistoryUpload } from "./bank-history-store";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 12, fields: 2 } });
@@ -42,22 +42,31 @@ export function registerBankHistoryRoutes(app: Express) {
         let choices: Array<{ hash: string; accountId?: string; entityId?: string }> = [];
         if (stage === "confirm") {
           choices = JSON.parse(req.body.selections || "[]");
-          if (!Array.isArray(choices) || choices.length !== files.length) throw new Error("Review every statement before saving.");
+          if (!Array.isArray(choices)) throw new Error("Review every account section before saving.");
         }
         const parsed: BankHistoryUpload[] = [];
         // Parse the uploaded bytes again at confirmation. No client-supplied
         // transactions, balances, or instance-local parse cache are trusted.
         for (let i = 0; i < files.length; i++) {
           const file = files[i];
-          const hash = createHash("sha256").update(file.buffer).digest("hex");
-          if (stage === "confirm" && choices[i]?.hash !== hash) throw new Error("The selected files changed. Review them again.");
-          const history = await parseKotakBankHistory(file.buffer);
-          parsed.push({ hash, history, fileData: file.buffer,
-            fileName: path.basename(file.originalname).replace(/[\r\n"]/g, "_").slice(0, 255),
-            accountId: choices[i]?.accountId, entityId: choices[i]?.entityId });
+          const sourceHash = createHash("sha256").update(file.buffer).digest("hex");
+          const histories = await parseKotakBankHistories(file.buffer);
+          for (const history of histories) {
+            // Preserve the historical single-account import key. A multi-account
+            // original has one stable import key per account, never one per file.
+            const hash = histories.length === 1 ? sourceHash
+              : createHash("sha256").update(`${sourceHash}:account:${history.accountNumber}`).digest("hex");
+            const choice = choices[parsed.length];
+            if (stage === "confirm" && choice?.hash !== hash) throw new Error("The selected files or account sections changed. Review them again.");
+            parsed.push({ hash, history, fileData: file.buffer,
+              fileName: path.basename(file.originalname).replace(/[\r\n"]/g, "_").slice(0, 255),
+              accountId: choice?.accountId, entityId: choice?.entityId });
+          }
         }
+        if (parsed.length > 80) throw new Error("Import no more than 80 account sections at a time.");
+        if (stage === "confirm" && choices.length !== parsed.length) throw new Error("Review every account section before saving.");
         const result = await withBankCashTenantDbContext(userId, tenantId, async tx => {
-          if (stage === "confirm") return { saved: await storeBankHistoryBatch(tx, tenantId, userId, parsed) };
+          if (stage === "confirm") return { saved: await storeBankHistoryBatch(tx, tenantId, userId, parsed), fileCount: files.length };
           const accounts = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
           const imports = await tx.select({ hash: bankCashStatementImports.statementHash, history: bankCashStatementImports.history,
             accountId: bankCashStatementImports.accountId }).from(bankCashStatementImports)
