@@ -8,6 +8,8 @@ import { mergeBankHistory, compareBankHistory } from "@shared/bank-statement-his
 import { resolveActiveTenantId, checkTenantRole, withBankCashTenantDbContext } from "./tenantContext";
 import { parseKotakBankHistories } from "./kotak-bank-history-parser";
 import { normalizedBankNumber, storeBankHistoryBatch, type BankHistoryUpload } from "./bank-history-store";
+import { optimizeBankPdfs } from "./bank-pdf-retention";
+import { retainedBankPdfReplacement } from "@shared/bank-pdf-retention";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 12, fields: 2 } });
 const param = (value: string | string[]) => Array.isArray(value) ? value[0] : value;
@@ -17,10 +19,29 @@ export function registerBankHistoryRoutes(app: Express) {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const sources = await withBankCashTenantDbContext((req.user as any).id, tenantId, tx =>
       tx.select({ id: bankCashStatementImports.id, accountId: bankCashStatementImports.accountId,
+        hasFile: sql<boolean>`${bankCashStatementImports.fileData} IS NOT NULL`,
         fileName: bankCashStatementImports.fileName, history: bankCashStatementImports.history })
         .from(bankCashStatementImports).where(eq(bankCashStatementImports.tenantId, tenantId)));
     res.setHeader("Cache-Control", "private, no-store");
     res.json(sources.filter(source => source.history));
+  });
+  app.post("/api/bank-cash/:id/optimize-pdfs", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    try {
+      const result = await withBankCashTenantDbContext((req.user as any).id, tenantId, async tx => {
+        const accountId = param(req.params.id);
+        const [account] = await tx.select({ id: bankCashAccounts.id }).from(bankCashAccounts)
+          .where(and(eq(bankCashAccounts.id, accountId), eq(bankCashAccounts.tenantId, tenantId)));
+        if (!account) return null;
+        return optimizeBankPdfs(tx, tenantId, (req.user as any).id, accountId);
+      });
+      if (!result) { res.status(404).json({ message: "Account not found" }); return; }
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(result);
+    } catch {
+      res.status(400).json({ message: "PDF storage could not be optimized. No files were removed." });
+    }
   });
   for (const stage of ["preview", "confirm"] as const) {
     app.post(`/api/bank-cash/history/${stage}`, async (req, res, next) => {
@@ -107,7 +128,9 @@ export function registerBankHistoryRoutes(app: Express) {
           eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.accountId, accountId),
         ));
         const statements = sources.flatMap(s => s.history ? [s.history] : []);
-        return { sources, transactions: mergeBankHistory(statements),
+        return { sources: sources.map(source => ({
+          ...source, replacementStatementId: retainedBankPdfReplacement(source, sources),
+        })), transactions: mergeBankHistory(statements),
           comparison: compareBankHistory(statements, String(req.query.from || "2026-08-28"), String(req.query.to || "2026-09-18")) };
       });
       if (!result) { res.status(404).json({ message: "Account not found" }); return; }
@@ -118,13 +141,19 @@ export function registerBankHistoryRoutes(app: Express) {
 
   app.get("/api/bank-cash/:id/statements/:statementId", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    res.setHeader("Cache-Control", "private, no-store");
     const statement = await withBankCashTenantDbContext((req.user as any).id, tenantId, async tx => {
-      const [row] = await tx.select({ fileData: bankCashStatementImports.fileData, fileName: bankCashStatementImports.fileName })
+      const [row] = await tx.select({ fileData: bankCashStatementImports.fileData, fileName: bankCashStatementImports.fileName,
+        history: bankCashStatementImports.history })
         .from(bankCashStatementImports).where(and(eq(bankCashStatementImports.tenantId, tenantId),
           eq(bankCashStatementImports.accountId, param(req.params.id)),
           eq(bankCashStatementImports.id, param(req.params.statementId))));
       return row;
     });
+    if (statement?.history?.pdfRetention && !statement.fileData) {
+      res.status(410).json({ message: "This original PDF was removed after verified full replacement coverage. Its transactions and audit record are retained. Open account history to view the retained replacement." });
+      return;
+    }
     if (!statement?.fileData) { res.status(404).json({ message: "Stored statement not found" }); return; }
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");

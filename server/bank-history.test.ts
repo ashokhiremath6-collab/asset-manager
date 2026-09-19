@@ -175,3 +175,81 @@ test("older history preserves the newer balance and known account type", async (
     assert.equal(latest.latestBalance, "175.00");
   });
 });
+
+test("verified replacements remove only PDF bytes, preserve balances and history, and keep repeat imports idempotent", async () => {
+  const old = { ...history, accountNumber: "100200999", startDate: "2026-09-01",
+    endDate: "2026-09-15", completeThrough: "2026-09-15", closingBalance: "200.00",
+    transactions: [{ ...history.transactions[0], date: "2026-09-10" }] };
+  const newer = { ...old, endDate: "2026-09-20", completeThrough: "2026-09-20", closingBalance: "175.00",
+    transactions: [...old.transactions, { ...history.transactions[1], date: "2026-09-20" }] };
+  const [first] = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    storeBankHistoryBatch(tx, tenantId, userId, [upload("retain-old", old)]));
+  const [second] = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    storeBankHistoryBatch(tx, tenantId, userId, [{ ...upload("retain-new", newer), accountId: first.accountId }]));
+  const stored = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(bankCashStatementImports).where(eq(bankCashStatementImports.accountId, first.accountId)));
+  const retired = stored.find(s => s.id === first.statementId)!;
+  assert.equal(retired.fileData, null);
+  assert.equal(retired.statementHash, "retain-old");
+  assert.deepEqual(retired.history!.transactions, old.transactions);
+  assert.equal(retired.history!.pdfRetention!.replacementStatementId, second.statementId);
+  assert.equal(retired.history!.pdfRetention!.removedBy, userId);
+  assert.ok(stored.find(s => s.id === second.statementId)!.fileData);
+  const balancesBefore = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(bankCashBalances).where(eq(bankCashBalances.accountId, first.accountId)));
+  assert.equal(balancesBefore.length, 2);
+  assert.equal(balancesBefore.find(b => b.balanceDate === old.endDate)!.latestBalance, "200.00");
+  const repeat = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    storeBankHistoryBatch(tx, tenantId, userId, [{ ...upload("retain-old", old), accountId: first.accountId }]));
+  assert.equal(repeat[0].duplicate, true);
+  const latest = { ...newer, endDate: "2026-09-25", completeThrough: "2026-09-25" };
+  const [third] = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    storeBankHistoryBatch(tx, tenantId, userId, [{ ...upload("retain-latest", latest), accountId: first.accountId }]));
+  const detail = await (await fetch(`${base}/api/bank-cash/${first.accountId}/history`)).json();
+  assert.equal(detail.sources.length, 3);
+  assert.equal(detail.sources.filter((s: any) => s.hasFile).length, 1);
+  assert.equal(detail.transactions.length, 2);
+  assert.equal(detail.sources.find((s: any) => s.id === first.statementId).replacementStatementId, third.statementId);
+  assert.deepEqual(detail.sources.find((s: any) => s.id === first.statementId).history.pdfRetention, retired.history!.pdfRetention);
+  assert.equal((await fetch(`${base}/api/bank-cash/${first.accountId}/statements/${first.statementId}`)).status, 410);
+  assert.equal((await fetch(`${base}/api/bank-cash/${first.accountId}/statements/${third.statementId}`)).status, 200);
+
+  // Simulate pre-policy stored documents, then exercise explicit existing-file cleanup.
+  await withBankCashTenantDbContext(userId, tenantId, tx => tx.update(bankCashStatementImports)
+    .set({ fileData: upload("old").fileData, history: old }).where(eq(bankCashStatementImports.id, first.statementId)));
+  const url = `${base}/api/bank-cash/${first.accountId}/optimize-pdfs`;
+  assert.equal((await fetch(url, { method: "POST", headers: { "x-anonymous": "1" } })).status, 401);
+  assert.equal((await fetch(url, { method: "POST", headers: { "x-test-user": otherUser } })).status, 404);
+  await db.update(tenantMembers).set({ role: "viewer" }).where(and(eq(tenantMembers.tenantId, tenantId), eq(tenantMembers.userId, userId)));
+  try { assert.equal((await fetch(url, { method: "POST" })).status, 403); }
+  finally {
+    await db.update(tenantMembers).set({ role: "owner" }).where(and(eq(tenantMembers.tenantId, tenantId), eq(tenantMembers.userId, userId)));
+  }
+  const response = await fetch(url, { method: "POST" });
+  assert.equal(response.status, 200);
+  const optimized = await response.json();
+  assert.equal(optimized.removed, 1);
+  assert.equal(optimized.bytesFreed, upload("old").fileData.length);
+  assert.equal((await (await fetch(url, { method: "POST" })).json()).removed, 0);
+  const balancesAfter = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(bankCashBalances).where(eq(bankCashBalances.accountId, first.accountId)));
+  assert.equal(balancesAfter.length, 3);
+});
+
+test("cleanup rolls back with its transaction, including the audit receipt", async () => {
+  const h = { ...history, accountNumber: "100200888" };
+  const [first] = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    storeBankHistoryBatch(tx, tenantId, userId, [upload("rollback-pdf-old", h)]));
+  await assert.rejects(withBankCashTenantDbContext(userId, tenantId, async tx => {
+    await storeBankHistoryBatch(tx, tenantId, userId, [{ ...upload("rollback-pdf-new", {
+      ...h, endDate: "2026-09-20", completeThrough: "2026-09-20",
+    }), accountId: first.accountId }]);
+    const [retired] = await tx.select().from(bankCashStatementImports).where(eq(bankCashStatementImports.id, first.statementId));
+    assert.equal(retired.fileData, null);
+    throw new Error("synthetic failure");
+  }), /synthetic failure/);
+  const [retained] = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(bankCashStatementImports).where(eq(bankCashStatementImports.id, first.statementId)));
+  assert.ok(retained.fileData);
+  assert.equal(retained.history!.pdfRetention, undefined);
+});

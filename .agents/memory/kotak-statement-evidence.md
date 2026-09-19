@@ -7,7 +7,7 @@ Different Kotak export layouts can reorder identical same-day transactions and t
 
 **Why:** reconciled exports have shown reordered salary payments and bank charges while exact references, narrations, amounts, transaction counts and daily closing balances all agree.
 
-**How to apply:** compare economic transaction multisets and every overlapping daily close, preserving multiplicity. Select one original source's entire day for displayed order and running balances; retain both originals. Never relax actual reference, amount or daily-close disagreements to make an import succeed.
+**How to apply:** compare economic transaction multisets and every overlapping daily close, preserving multiplicity. Select one original source's entire day for displayed order and running balances; retain both extracted histories. Original PDFs may be removed only under the explicitly approved [full-coverage retention policy](bank-pdf-retention.md). Never relax actual reference, amount or daily-close disagreements to make an import succeed.
 
 Classic multi-account exports may omit account type even when they provide full account numbers and CRNs. Do not classify these automatically as savings accounts.
 

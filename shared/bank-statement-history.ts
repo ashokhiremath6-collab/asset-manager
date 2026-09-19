@@ -7,6 +7,11 @@ export type BankStatementHistory = {
   crn?: string; branch?: string;
   startDate: string; endDate: string; completeThrough: string;
   openingBalance: string; closingBalance: string; transactions: BankHistoryTransaction[];
+  /** Server-authored audit metadata; the extracted financial evidence stays intact. */
+  pdfRetention?: {
+    policyVersion: 1; replacementStatementId: string; removedAt: string; removedBy: string;
+    reason: "verified-full-coverage";
+  };
 };
 export const bankCents = (value: string): bigint => {
   if (!/^-?\d+(?:\.\d{1,2})?$/.test(value)) throw new Error("Invalid exact cash amount");

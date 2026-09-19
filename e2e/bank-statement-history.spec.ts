@@ -46,7 +46,7 @@ test("bank statement comparison, retained PDF links and atomic review flow", asy
   await expect(page.getByText("Matched existing account:", { exact: false })).toBeVisible();
   expect(confirmed).toBe(false);
   await page.getByRole("button", { name: "Confirm and save all statements" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "1 PDF files retained" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "1 PDF files processed" })).toBeVisible();
   expect(confirmed).toBe(true);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -96,5 +96,5 @@ test("one PDF reviews every account, keeps negative and zero balances and requir
   await expect(page.getByRole("alert").filter({ hasText: "Review conflict" })).toBeVisible();
   await expect(destinations.first()).toHaveValue("entity:owner");
   await save.click();
-  await expect(page.getByRole("status").filter({ hasText: "1 PDF files retained across 2 accounts (2 account sections)" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "1 PDF files processed across 2 accounts (2 account sections)" })).toBeVisible();
 });

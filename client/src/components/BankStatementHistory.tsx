@@ -19,7 +19,7 @@ async function jsonResponse(response: Response) {
   if (!response.ok) throw new Error(data.message || "Could not complete the request");
   return data;
 }
-type Source = { id: string; accountId: string; fileName: string | null; history: BankStatementHistory | null; hasFile?: boolean };
+type Source = { id: string; accountId: string; fileName: string | null; history: BankStatementHistory | null; hasFile?: boolean; replacementStatementId?: string | null };
 type Reviewed = { hash: string; fileName: string; history: BankStatementHistory; candidateAccountId: string | null; duplicate: boolean };
 
 export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] }) {
@@ -48,7 +48,7 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
         setReview(result.statements);
         setChoices(result.statements.map((s: Reviewed) => ({ hash: s.hash, accountId: s.candidateAccountId || undefined })));
       } else {
-        setSaved(`${result.fileCount ?? files.length} PDF files retained across ${new Set(result.saved.map((s: any) => s.accountId)).size} accounts (${result.saved.length} account sections). Repeated uploads and overlapping transactions are not counted twice.`);
+        setSaved(`${result.fileCount ?? files.length} PDF files processed across ${new Set(result.saved.map((s: any) => s.accountId)).size} accounts (${result.saved.length} account sections). Fully covered PDFs are removed after verification; transactions and audit records remain. Repeated uploads and overlapping transactions are not counted twice.`);
         setReview([]); setFiles([]); setChoices([]);
         if (fileInput.current) fileInput.current.value = "";
         await Promise.all([
@@ -65,7 +65,7 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
     <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value); }}>
       <DialogContent className="max-h-[90dvh] max-w-3xl overflow-y-auto">
         <DialogHeader><DialogTitle>Import bank history and retain statements</DialogTitle>
-          <DialogDescription>Select up to 12 unlocked INR Kotak PDFs, including multi-account statements. Each account is reviewed separately and matched by its full account number. All files save together; older statements do not replace newer dated balances.</DialogDescription></DialogHeader>
+          <DialogDescription>Select up to 12 unlocked INR Kotak PDFs, including multi-account statements. Each account is reviewed separately and matched by its full account number. All files save together; older statements do not replace newer dated balances. Redundant PDF copies are permanently removed only after a retained replacement fully covers and reconciles their financial history.</DialogDescription></DialogHeader>
         {saved && <p role="status" className="rounded-md bg-primary/10 p-3">{saved}</p>}
         {error && <p role="alert" className="rounded-md border border-destructive p-3 text-destructive">{error}</p>}
         <Input ref={fileInput} aria-label="Bank statement PDFs" type="file" accept="application/pdf,.pdf" multiple disabled={busy}
@@ -78,7 +78,7 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
           <p className="text-sm">{s.history.accountHolder} · {privacyMode ? `…${s.history.accountNumber.slice(-4)}` : s.history.accountNumber} · {s.history.accountType || "Account type not stated"}</p>
           {s.history.crn && <p className="text-xs text-muted-foreground">CRN: {privacyMode ? "••••••" : s.history.crn}{s.history.branch ? ` · Branch: ${s.history.branch}` : ""}</p>}
           <p className="text-sm">{s.history.startDate} to {s.history.endDate} · {s.history.transactions.length} reconciled transactions</p>
-          <p className="text-sm">Closing balance: {privacyMode ? "••••••" : amount(s.history.closingBalance, s.history.currency)} {s.duplicate && " · Already retained"}</p>
+          <p className="text-sm">Closing balance: {privacyMode ? "••••••" : amount(s.history.closingBalance, s.history.currency)} {s.duplicate && " · Already recorded"}</p>
           {s.candidateAccountId ? <p className="text-sm text-primary">Matched existing account: {accounts.find(a => a.id === s.candidateAccountId)?.bankName || "saved account"} · Owner: {accounts.find(a => a.id === s.candidateAccountId)?.entityName || "as recorded in the account"}. No duplicate account will be created.</p>
             : <label className="block text-sm">Link to account or choose a new owner
               <select aria-label={`Destination for ${s.fileName}`} className="mt-1 h-10 w-full rounded border bg-background" disabled={busy}
@@ -97,7 +97,7 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
             </label>}
         </div>)}
         {!!review.length && <>
-          <p className="text-sm text-muted-foreground">Confirm the owners above. Choosing an owner also fills other unassigned sections for the same statement holder. Original PDFs and transactions are retained privately; a multi-account PDF remains accessible from each linked account. Negative and zero balances are preserved. Account types not stated in a PDF are not guessed.</p>
+          <p className="text-sm text-muted-foreground">Confirm the owners above. Choosing an owner also fills other unassigned sections for the same statement holder. Transactions, dated balances and audit details stay private and are always retained. Each account keeps its necessary PDFs; fully covered PDF copies are removed after verification and linked to their replacement. Partial overlaps and incomplete statements are kept. Negative and zero balances are preserved. Account types not stated in a PDF are not guessed.</p>
           <Button disabled={busy || choices.some(c => !c.accountId && !c.entityId)} onClick={() => submit("confirm")}>
             {busy ? "Saving statements…" : "Confirm and save all statements"}
           </Button>
@@ -137,7 +137,7 @@ export function BankHistoryOverview({ accounts, onOpen }: { accounts: BankCashAc
           {comparison.available ? [comparison.opening, comparison.closing, comparison.change].map((v, index) =>
             <td key={index} className="whitespace-nowrap p-2 font-mono">{privacyMode ? "••••••" : amount(v, account.currency)}</td>)
             : <td colSpan={3} className="p-2 text-amber-700">{comparison.reason}</td>}
-          <td className="p-2"><Button variant="outline" size="sm" onClick={() => onOpen(account)}>View {sources.length} PDFs & history</Button></td>
+          <td className="p-2"><Button variant="outline" size="sm" onClick={() => onOpen(account)}>View {sources.filter(source => source.hasFile).length} PDFs & history</Button></td>
         </tr>;
       })}</tbody>
     </table></div>
@@ -145,10 +145,28 @@ export function BankHistoryOverview({ accounts, onOpen }: { accounts: BankCashAc
 }
 
 export function BankHistoryDetail({ account }: { account: BankCashAccount }) {
+  const qc = useQueryClient();
   const { privacyMode } = usePrivacy();
   const [from, setFrom] = useState("2026-08-28");
   const [to, setTo] = useState("2026-09-18");
   const [page, setPage] = useState(0);
+  const [optimizing, setOptimizing] = useState(false);
+  const [storageStatus, setStorageStatus] = useState("");
+  const [storageError, setStorageError] = useState("");
+  const optimize = async () => {
+    setOptimizing(true); setStorageStatus(""); setStorageError("");
+    try {
+      const result = await jsonResponse(await fetch(`/api/bank-cash/${account.id}/optimize-pdfs`, { method: "POST" }));
+      setStorageStatus(result.removed
+        ? `${result.removed} redundant PDF copies removed (${(result.bytesFreed / 1024).toFixed(1)} KB). Transactions, balances and audit records are unchanged.`
+        : "No fully covered PDF copies to remove. All remaining documents are needed or could not be safely verified.");
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["bank-statement-history", account.id] }),
+        qc.invalidateQueries({ queryKey: ["/api/bank-cash/history-register"] }),
+      ]);
+    } catch (e) { setStorageError(e instanceof Error ? e.message : "Could not optimize PDF storage."); }
+    finally { setOptimizing(false); }
+  };
   const { data, error, isLoading } = useQuery<{
     sources: Source[]; transactions: BankHistoryTransaction[]; comparison: ReturnType<typeof compareBankHistory>;
   }>({
@@ -157,6 +175,19 @@ export function BankHistoryDetail({ account }: { account: BankCashAccount }) {
   });
   if (account.legacy) return null;
   const shown = (value: string) => privacyMode ? "••••••" : amount(value, account.currency);
+  const sourceCard = (source: Source) => <div key={source.id} className="rounded-md border p-3 text-sm">
+    <p className="break-all font-medium">{source.fileName || "Earlier balance-only import — original file not retained"}</p>
+    {source.history && <p>{source.history.startDate} to {source.history.endDate} · {source.history.transactions.length} source transactions · Opening {shown(source.history.openingBalance)} · Closing {shown(source.history.closingBalance)}</p>}
+    {source.hasFile ? <div className="mt-2 flex gap-4">
+      <a className="underline" target="_blank" rel="noreferrer" href={`/api/bank-cash/${account.id}/statements/${source.id}`}>View original PDF</a>
+      <a className="underline" href={`/api/bank-cash/${account.id}/statements/${source.id}?download=1`}>Download</a>
+    </div> : source.history?.pdfRetention && <div className="mt-2 space-y-1 text-muted-foreground">
+      <p>Original PDF removed on {source.history.pdfRetention.removedAt.slice(0, 10)} after verified full coverage. Financial history and this audit record are retained.</p>
+      {source.replacementStatementId
+        ? <a className="underline" target="_blank" rel="noreferrer" href={`/api/bank-cash/${account.id}/statements/${source.replacementStatementId}`}>View retained replacement PDF</a>
+        : <p>Replacement PDF unavailable. Please review this account’s source documents.</p>}
+    </div>}
+  </div>;
   return <section className="space-y-4 border-t pt-4">
     <h3 className="font-semibold">Stored statements & cash history</h3>
     {isLoading && <p>Loading…</p>}{error && <p role="alert">{error.message}</p>}
@@ -172,14 +203,18 @@ export function BankHistoryDetail({ account }: { account: BankCashAccount }) {
     </div> : data && <p className="text-sm text-amber-700">{data.comparison.reason}</p>}
     {data && <div className="space-y-2">
       {!data.sources.length && <p className="text-sm">No statements retained yet.</p>}
-      {data.sources.map(source => <div key={source.id} className="rounded-md border p-3 text-sm">
-        <p className="break-all font-medium">{source.fileName || "Earlier balance-only import — original file not retained"}</p>
-        {source.history && <p>{source.history.startDate} to {source.history.endDate} · {source.history.transactions.length} source transactions · Opening {shown(source.history.openingBalance)} · Closing {shown(source.history.closingBalance)}</p>}
-        {source.hasFile && <div className="mt-2 flex gap-4">
-          <a className="underline" target="_blank" rel="noreferrer" href={`/api/bank-cash/${account.id}/statements/${source.id}`}>View original PDF</a>
-          <a className="underline" href={`/api/bank-cash/${account.id}/statements/${source.id}?download=1`}>Download</a>
-        </div>}
-      </div>)}
+      {data.sources.filter(source => source.hasFile).map(sourceCard)}
+      {!!data.sources.filter(source => !source.hasFile).length && <details className="rounded-md border p-3">
+        <summary className="cursor-pointer text-sm">Earlier statement audit records ({data.sources.filter(source => !source.hasFile).length})</summary>
+        <div className="mt-2 max-h-80 space-y-2 overflow-y-auto">{data.sources.filter(source => !source.hasFile).map(sourceCard)}</div>
+      </details>}
+      {!!data.sources.length && <details className="rounded-md border p-3">
+        <summary className="cursor-pointer text-sm">PDF storage</summary>
+        <p className="my-2 text-xs text-muted-foreground">New imports automatically remove redundant PDF copies. To check existing documents, optimize storage below. This permanently removes an original only when another retained PDF covers the full period and agrees on transactions and balances. History and audit details are kept.</p>
+        <Button variant="outline" disabled={optimizing} onClick={optimize}>{optimizing ? "Verifying coverage…" : "Optimize PDF storage"}</Button>
+        {storageStatus && <p className="mt-2 text-sm" role="status">{storageStatus}</p>}
+        {storageError && <p className="mt-2 text-sm text-destructive" role="alert">{storageError}</p>}
+      </details>}
     </div>}
     {data && data.transactions.length > 0 && <>
       <p className="text-sm font-semibold">All retained transactions ({data.transactions.length}, overlaps counted once)</p>

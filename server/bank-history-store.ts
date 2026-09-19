@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { bankCashAccounts, bankCashBalances, bankCashStatementImports, entities } from "@shared/schema";
 import { mergeBankHistory, type BankStatementHistory } from "@shared/bank-statement-history";
 import type { TenantDbTx } from "./tenantContext";
+import { hasRetainedBankReplacement, optimizeBankPdfs } from "./bank-pdf-retention";
 
 export type BankHistoryUpload = {
   hash: string; fileName: string; fileData: Buffer; history: BankStatementHistory;
@@ -52,7 +53,8 @@ export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, us
       eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.statementHash, upload.hash),
     ));
     if (prior && prior.accountId !== account.id) throw new Error("This statement is already linked to another account.");
-    if (prior?.history && prior.hasFile) {
+    if (prior?.history && (prior.hasFile || (prior.history.pdfRetention
+      && await hasRetainedBankReplacement(tx, tenantId, account.id, prior.id)))) {
       saved.push({ accountId: account.id, statementId: prior.id, duplicate: true }); continue;
     }
     const existing = await tx.select({ history: bankCashStatementImports.history }).from(bankCashStatementImports)
@@ -76,6 +78,9 @@ export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, us
         ...evidence, tenantId, accountId: account.id, statementHash: upload.hash,
       }).returning({ id: bankCashStatementImports.id });
     saved.push({ accountId: account.id, statementId: statement.id, duplicate: false });
+  }
+  for (const accountId of new Set(saved.map(row => row.accountId))) {
+    await optimizeBankPdfs(tx, tenantId, userId, accountId);
   }
   return saved;
 }
