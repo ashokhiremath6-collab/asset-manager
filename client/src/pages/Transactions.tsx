@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { api } from "@/lib/api";
@@ -14,13 +14,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Pencil, ArrowLeftRight, ChevronDown, AlertTriangle, Database, CalendarRange, CalendarPlus } from "lucide-react";
+import { Search, ArrowLeftRight, ChevronDown, AlertTriangle, Database, CalendarRange, CalendarPlus } from "lucide-react";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
-import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { TransactionRemovalDialog } from "@/components/TransactionRemovalDialog";
 import { MissingStockSaleCorrection } from "@/components/MissingStockSaleCorrection";
 import { ContractNoteEvidenceLinks } from "@/components/ContractNoteEvidenceLinks";
 import { HistoryCalculationNotes } from "@/components/HistoryCalculationNotes";
+import { TransactionExecutionTable } from "@/components/TransactionExecutionTable";
+import { groupTransactionExecutions, type TransactionDisplayGroup } from "@shared/transaction-display-groups";
 import { currencySymbol, type CurrencyCode } from "@/lib/utils";
 import {
   matchesIdentitySafeEntityScope,
@@ -28,7 +29,7 @@ import {
   type IdentitySafeEntityScope,
 } from "@shared/entity-scope";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
-import { transactionLabel as formatTransactionLabel, transactionEventType } from "@shared/transaction-label";
+import { transactionEventType } from "@shared/transaction-label";
 import { matchesTransactionSearch } from "@shared/transaction-search";
 
 type PeriodMode = "ytd" | "rolling" | "fy" | "custom";
@@ -188,20 +189,22 @@ export default function Transactions() {
     (txn.action === "SWITCH_OUT" || txn.action === "SWITCH_IN") &&
     txn.switchLinkState !== "LINKED"
   ), [txns, currentTransactionIds]);
-  const filtered = useMemo(() => scopedTransactions.filter(t => {
+  const displayGroups = useMemo(() => groupTransactionExecutions(scopedTransactions.filter(t => {
     if (!isIsoDate(String(t.tradeDate).slice(0, 10))) return false;
     if (!ledgerAllDates && (String(t.tradeDate).slice(0, 10) < period.startDate
       || String(t.tradeDate).slice(0, 10) > period.endDate)) return false;
     if (actionFilter !== "all" && transactionEventType(t) !== actionFilter) return false;
-    return matchesTransactionSearch(t, search);
-  }), [scopedTransactions, actionFilter, search, ledgerAllDates, period.startDate, period.endDate]);
+    return true;
+  }), currentTransactionIds).filter(group => group.rows.some(t => matchesTransactionSearch(t, search))),
+  [scopedTransactions, currentTransactionIds, actionFilter, search, ledgerAllDates, period.startDate, period.endDate]);
+  const filtered = useMemo(() => displayGroups.flatMap(group => group.rows), [displayGroups]);
   const grouped = useMemo(() => {
-    const groups: Record<string, any[]> = {};
-    filtered.slice().sort((a, b) => String(b.tradeDate).localeCompare(String(a.tradeDate))).forEach(t => {
-      const fy = fyFor(t.tradeDate); (groups[fy] ||= []).push(t);
+    const groups: Record<string, TransactionDisplayGroup[]> = {};
+    displayGroups.slice().sort((a, b) => String(b.summary.tradeDate).localeCompare(String(a.summary.tradeDate))).forEach(group => {
+      const fy = fyFor(group.summary.tradeDate); (groups[fy] ||= []).push(group);
     });
     return Object.entries(groups).sort(([a], [b]) => b.localeCompare(a));
-  }, [filtered]);
+  }, [displayGroups]);
   const availableFys = useMemo(() => Array.from(new Set<string>(
     (summary?.availableFinancialYears || []).concat(
       scopedTransactions
@@ -248,7 +251,7 @@ export default function Transactions() {
   return <div className="space-y-5">
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div><h1 className="text-2xl font-bold tracking-tight" data-testid="text-transactions-title">Transactions &amp; Gains</h1><p className="text-sm text-muted-foreground mt-1">Permanent ledger and period statement. Historical valuations are shown only where sourced.</p></div>
-      <Badge variant="outline" className="h-7 gap-1.5 font-normal"><Database className="size-3.5" /> Audit ledger · {filtered.length} visible rows</Badge>
+      <Badge variant="outline" className="h-7 gap-1.5 font-normal"><Database className="size-3.5" /> Audit ledger · {displayGroups.length} transactions</Badge>
     </div>
     <Card data-testid="transaction-search-panel">
       <CardHeader className="pb-3">
@@ -273,14 +276,15 @@ export default function Transactions() {
         </label>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-sm text-muted-foreground" data-testid="transaction-search-count">
-            {isLoading ? "Loading transactions…" : `${filtered.length} matching transactions`}
+            {isLoading ? "Loading transactions…" : `${displayGroups.length} matching transactions`}
+            {filtered.length > displayGroups.length && ` (${filtered.length} underlying records)`}
             {" · "}{ledgerAllDates ? "All dates" : periodLabel}
             {" · "}{entityFilter === "all" ? "Current workspace/entity scope" : localEntity?.name}
             {" · "}{actionFilter === "all" ? "All types" : transactionLabel[actionFilter] || actionFilter}
           </p>
           <Button size="sm" variant="link" onClick={() => document.querySelector('[data-testid="input-txn-search"]')?.scrollIntoView({ behavior: "smooth", block: "center" })}>View matching transactions</Button>
         </div>
-        <p className="text-xs text-muted-foreground">Search filters the transaction ledger only. Gain calculations below still use the selected statement period.</p>
+        <p className="text-xs text-muted-foreground">Search filters the transaction ledger only. A matching execution shows its whole transaction group. Gain calculations below still use the selected statement period.</p>
       </CardContent>
     </Card>
     <ContractNoteEvidenceLinks visibleManualIds={new Set(scopedTransactions.filter(row => !row.contractNoteImportId).map(row => row.id))} />
@@ -432,16 +436,30 @@ export default function Transactions() {
         <Button onClick={() => linkSwitchMut.mutate()} disabled={!switchOutId || !switchInId || linkSwitchMut.isPending} data-testid="button-link-switch">{linkSwitchMut.isPending ? "Linking…" : "Link switch legs"}</Button>
       </CardContent>
     </Card>}
-    {filtered.length > 0 && <Card>
-      <CardHeader className="pb-2"><CardTitle className="text-sm">Ledger actions</CardTitle><CardDescription>Only current ledger heads can be corrected or reversed.</CardDescription></CardHeader>
-      <CardContent className="space-y-2">
-        {filtered.map(t => <div key={`actions-${t.id}`} className="flex items-center justify-between gap-2 border-b pb-2 text-sm" data-testid={`transaction-actions-${t.id}`}>
-          <span className="min-w-0 truncate">{t.name} · {formatTransactionLabel(t)}</span>
-          {currentTransactionIds.has(t.id) ? <div className="flex shrink-0 items-center gap-1">{t.contractNoteImportId && <Badge variant="outline" className="text-[10px]">from import</Badge>}<Button variant="ghost" size="icon" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-current-${t.id}`}><Pencil className="size-3.5" /></Button><DeleteActionMenu itemLabel="transaction record" onDelete={() => setConfirmDeleteId(t.id)} triggerLabel="Transaction record actions" triggerTestId={`button-delete-txn-current-${t.id}`} /></div> : <Badge variant="outline" data-testid={`badge-txn-audit-${t.id}`}>{t.reversalOfTransactionId ? "Reversal" : "Superseded"}</Badge>}
-        </div>)}
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-sm flex items-center gap-2"><ArrowLeftRight className="size-4 text-primary" /> Transaction history</CardTitle>
+        <CardDescription>Executions from the same import, date, security and owner are shown together. Expand a transaction for individual records and correction controls.</CardDescription>
+        <div className="flex flex-wrap gap-3 items-center pt-2">
+          <div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input aria-label="Search transaction history" placeholder="Search transactions" value={search} onChange={e => setSearch(e.target.value)} className="pl-10 w-[260px]" data-testid="input-txn-search" />
+          </div>
+          <Select value={actionFilter} onValueChange={setActionFilter}>
+            <SelectTrigger className="w-[180px]" data-testid="select-txn-action"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="all">All types</SelectItem>{Object.entries(transactionLabel).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+          </Select>
+          <Select value={entityFilter} onValueChange={setEntityFilter}>
+            <SelectTrigger className="w-[200px]" data-testid="select-txn-entity"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="all">All page entities</SelectItem>{entityOptions.map(e => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
+      </CardHeader>
+      <CardContent className="p-0">
+        {isLoading ? <div className="p-4"><Skeleton className="h-[220px] w-full rounded-lg" /></div>
+          : !grouped.length ? <p className="text-sm text-muted-foreground text-center py-10">No transactions match this view. The permanent ledger retains full exits and imported records.</p>
+          : <TransactionExecutionTable grouped={grouped} currentIds={currentTransactionIds} onEdit={setEditTxn} onRemove={setConfirmDeleteId} />}
       </CardContent>
-    </Card>}
-    <Card><CardHeader className="pb-3"><CardTitle className="text-sm flex items-center gap-2"><ArrowLeftRight className="size-4 text-primary" /> Transaction history</CardTitle><div className="flex flex-wrap gap-3 items-center pt-2"><div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input placeholder="Search holding, ticker, ISIN or notes" value={search} onChange={e => setSearch(e.target.value)} className="pl-10 w-[260px]" data-testid="input-txn-search" /></div><Select value={actionFilter} onValueChange={setActionFilter}><SelectTrigger className="w-[180px]" data-testid="select-txn-action"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All types</SelectItem>{Object.entries(transactionLabel).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select><Select value={entityFilter} onValueChange={setEntityFilter}><SelectTrigger className="w-[200px]" data-testid="select-txn-entity"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All page entities</SelectItem>{entityOptions.map(e => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select></div></CardHeader><CardContent className="p-0">{isLoading ? <div className="p-4"><Skeleton className="h-[220px] w-full rounded-lg" /></div> : !grouped.length ? <p className="text-sm text-muted-foreground text-center py-10">No transactions match this view. The permanent ledger retains full exits and imported records.</p> : <div className="overflow-auto"><Table><TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Type</TableHead><TableHead>Fund / holding</TableHead><TableHead>Entity</TableHead><TableHead>Portfolio</TableHead><TableHead className="text-right">Units</TableHead><TableHead className="text-right">NAV / price</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Notes / link</TableHead><TableHead /></TableRow></TableHeader><TableBody data-private>{grouped.map(([fy, rows]) => <Fragment key={fy}><TableRow className="bg-muted/40 hover:bg-muted/40"><TableCell colSpan={10} className="py-2 text-xs font-semibold tracking-wide text-muted-foreground">{fy} · Indian financial year (Apr–Mar) <span className="font-normal">· {rows.length} entries</span></TableCell></TableRow>{rows.map(t => <TableRow key={t.id} data-testid={`row-txn-${t.id}`} className="transition-colors hover:bg-accent/40"><TableCell className="whitespace-nowrap text-sm">{fmtDate(t.tradeDate)}</TableCell><TableCell><Badge variant={t.action === "BUY" ? "secondary" : "outline"}>{formatTransactionLabel(t)}</Badge></TableCell><TableCell className="font-medium">{t.name}<span className="block text-[11px] text-muted-foreground">{t.ticker || t.isin || ""}</span></TableCell><TableCell className="text-sm text-muted-foreground">{t.entityName || "Unassigned"}</TableCell><TableCell className="text-sm text-muted-foreground">{t.portfolioName || "—"}</TableCell><TableCell className="text-right tabular-nums">{t.quantity?.toLocaleString("en-IN") || "—"}</TableCell><TableCell className="text-right tabular-nums">{t.price != null ? `${currencySymbol((t.currency || "INR") as CurrencyCode)}${t.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "—"}</TableCell><TableCell className="text-right tabular-nums">{fmtMoney(t.amount, t.currency)}</TableCell><TableCell className="max-w-[220px] text-xs text-muted-foreground"><span className="line-clamp-2">{t.notes || ""}</span>{(t.switchPairId || t.rawIdentifiers?.switchPairId) && <span className="block whitespace-nowrap text-primary">Linked: {t.switchPairId || t.rawIdentifiers.switchPairId}</span>}</TableCell><TableCell>{t.contractNoteImportId ? <span className="text-[10px] text-muted-foreground whitespace-nowrap" title="Undo the import to reverse this entry.">from import</span> : <div className="flex items-center gap-1"><Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-${t.id}`}><Pencil className="size-3.5" /></Button><DeleteActionMenu itemLabel="transaction record" onDelete={() => setConfirmDeleteId(t.id)} triggerLabel="Transaction record actions" triggerTestId={`button-delete-txn-${t.id}`} className="h-7 w-7" /></div>}</TableCell></TableRow>)}</Fragment>)}</TableBody></Table></div>}</CardContent></Card>
+    </Card>
     <EditTradeTransactionDialog txn={editTxn} open={!!editTxn} onOpenChange={o => { if (!o) setEditTxn(null); }} />
     {confirmDeleteId && txns?.find(row => row.id === confirmDeleteId) && <TransactionRemovalDialog
       key={confirmDeleteId} row={txns.find(row => row.id === confirmDeleteId)} pending={deleteMut.isPending}
