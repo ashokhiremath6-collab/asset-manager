@@ -16,6 +16,11 @@ const PURPOSES = new Set(["PROTECTION", "INVESTMENT"]);
 const CATEGORIES = new Set(["CARS", "HOME", "MEDICLAIM", "TRAVEL", "OTHER"]);
 
 export function insurancePolicyValidationError(body: Record<string, unknown>): string | null {
+  for (const field of ["premiumCurrency", "sumInsuredCurrency"]) {
+    if (body[field] !== undefined && body[field] !== "INR" && body[field] !== "USD") {
+      return `${field} must be INR or USD`;
+    }
+  }
   const start = parseIsoDate(body.startDate);
   const endValue = body.endDate ?? body.maturityDate;
   const end = parseIsoDate(endValue);

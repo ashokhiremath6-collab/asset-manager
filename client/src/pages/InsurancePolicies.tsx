@@ -81,6 +81,25 @@ function fmtINR(value: number | null | undefined) {
   return "₹" + value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
 }
 
+function fmtPolicyAmount(value: number | null | undefined, currency = "INR") {
+  if (value == null) return "—";
+  return new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", {
+    style: "currency", currency, currencyDisplay: currency === "USD" ? "code" : "symbol",
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function currencyTotals(policies: RegisterPolicy[], field: "premium" | "cover") {
+  const totals = new Map<string, number>();
+  for (const policy of policies) {
+    const currency = (field === "premium" ? policy.premiumCurrency : policy.sumInsuredCurrency) || "INR";
+    const value = field === "premium" ? policyPremium(policy) : policyCover(policy);
+    totals.set(currency, (totals.get(currency) || 0) + (value || 0));
+  }
+  return totals.size ? [...totals].sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, value]) => fmtPolicyAmount(value, currency)).join(" · ") : fmtPolicyAmount(0);
+}
+
 function policyEndDate(policy: RegisterPolicy) {
   return policy.endDate || policy.maturityDate || null;
 }
@@ -199,8 +218,8 @@ export default function InsurancePolicies() {
   const currentPolicies = policies.filter((policy) => !policy.archivedAt);
   const protectionPolicies = currentPolicies.filter((policy) => resolvedInsurancePurpose(policy) === "PROTECTION");
   const investmentPolicies = currentPolicies.filter((policy) => resolvedInsurancePurpose(policy) === "INVESTMENT");
-  const totalPremium = currentPolicies.reduce((sum, policy) => sum + (policyPremium(policy) || 0), 0);
-  const totalCover = protectionPolicies.reduce((sum, policy) => sum + (policyCover(policy) || 0), 0);
+  const totalPremium = currencyTotals(currentPolicies, "premium");
+  const totalCover = currencyTotals(protectionPolicies, "cover");
   const totalInvestmentValue = investmentPolicies.reduce((sum, policy) => sum + insuranceInvestmentValue(policy), 0);
   const activeCount = currentPolicies.filter((policy) => policyState(policy) === "Active").length;
   const dueSoonPolicies = currentPolicies.filter((policy) => policyState(policy) === "Expiring soon");
@@ -239,8 +258,8 @@ export default function InsurancePolicies() {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard label="Current policies" value={String(currentPolicies.length)} detail={`${activeCount} active · ${archivedPolicies.length} archived`} testId="text-total-policies" />
-        <SummaryCard label="Annual premium paid" value={fmtINR(totalPremium)} privateValue testId="text-total-premium" />
-        <SummaryCard label="Protection cover" value={fmtINR(totalCover)} detail="Excluded from net worth" privateValue testId="text-total-cover" />
+        <SummaryCard label="Annual premium paid" value={totalPremium} detail="Separate totals by currency" privateValue testId="text-total-premium" />
+        <SummaryCard label="Protection cover" value={totalCover} detail="Separate currencies · Excluded from net worth" privateValue testId="text-total-cover" />
         <SummaryCard label="Investment value" value={fmtINR(totalInvestmentValue)} detail="Included in net worth" privateValue testId="text-investment-value" />
       </div>
 
@@ -510,8 +529,8 @@ function PolicyTableRow(props: PolicyDisplayProps) {
         <div className="my-0.5 text-muted-foreground">to</div>
         <div>{formatAssetDate(policyEndDate(policy))}</div>
       </td>
-      <td className="whitespace-nowrap px-4 py-4 text-right font-medium" data-private>{fmtINR(policyPremium(policy))}</td>
-      <td className="whitespace-nowrap px-4 py-4 text-right font-semibold" data-private>{fmtINR(policyCover(policy))}</td>
+      <td className="whitespace-nowrap px-4 py-4 text-right font-medium" data-private>{fmtPolicyAmount(policyPremium(policy), policy.premiumCurrency || "INR")}</td>
+      <td className="whitespace-nowrap px-4 py-4 text-right font-semibold" data-private>{fmtPolicyAmount(policyCover(policy), policy.sumInsuredCurrency || "INR")}</td>
       {showInvestmentValue && <td className="whitespace-nowrap px-4 py-4 text-right font-semibold text-blue-700 dark:text-blue-300" data-private>{fmtINR(insuranceInvestmentValue(policy))}</td>}
       {showInvestmentValue && <td className="px-4 py-4"><InsurancePerformanceDialog policy={policy} readOnly={readOnly} /></td>}
       <td className="px-4 py-4"><PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged, readOnly }} /><PolicyHistoryAccess {...props} /></td>
@@ -563,8 +582,8 @@ function PolicyCard(props: PolicyDisplayProps) {
       {policyDescription(policy) && <p className="text-sm text-muted-foreground">{policyDescription(policy)}</p>}
       <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
         <div><p className="text-xs text-muted-foreground">Cover period</p><p>{formatAssetDate(policy.startDate)} – {formatAssetDate(policyEndDate(policy))}</p></div>
-        <div className="text-right" data-private><p className="text-xs text-muted-foreground">Premium paid</p><p className="font-medium">{fmtINR(policyPremium(policy))}</p></div>
-        <div data-private><p className="text-xs text-muted-foreground">Sum insured</p><p className="font-semibold">{fmtINR(policyCover(policy))}</p></div>
+        <div className="text-right" data-private><p className="text-xs text-muted-foreground">Premium paid</p><p className="font-medium">{fmtPolicyAmount(policyPremium(policy), policy.premiumCurrency || "INR")}</p></div>
+        <div data-private><p className="text-xs text-muted-foreground">Sum insured</p><p className="font-semibold">{fmtPolicyAmount(policyCover(policy), policy.sumInsuredCurrency || "INR")}</p></div>
         {showInvestmentValue && <div className="text-right" data-private><p className="text-xs text-muted-foreground">Current fund / surrender value</p><p className="font-semibold text-blue-700 dark:text-blue-300">{fmtINR(insuranceInvestmentValue(policy))}</p></div>}
       </div>
       {showInvestmentValue && <InsurancePerformanceDialog policy={policy} readOnly={readOnly} />}
@@ -749,7 +768,9 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
     insurer: seedPolicy?.insurer || "",
     description: seedPolicy ? policyDescription(seedPolicy) : "",
     premiumPaid: seedPolicy ? policyPremium(seedPolicy)?.toString() || "" : "",
+    premiumCurrency: seedPolicy?.premiumCurrency || "INR",
     sumInsured: seedPolicy ? policyCover(seedPolicy)?.toString() || "" : "",
+    sumInsuredCurrency: seedPolicy?.sumInsuredCurrency || "INR",
     investmentValue: seedPolicy && resolvedInsurancePurpose(seedPolicy) === "INVESTMENT"
       ? insuranceInvestmentValue(seedPolicy).toString()
       : "",
@@ -796,7 +817,9 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
         endDate,
         // Keep legacy API columns populated while deployments migrate.
         premiumAmount: premiumPaid,
+        premiumCurrency: form.premiumCurrency,
         sumAssured: sumInsured,
+        sumInsuredCurrency: form.sumInsuredCurrency,
         currentValue: investmentValue,
         fundValue: investmentValue,
         maturityDate: endDate,
@@ -892,10 +915,18 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
         </div>
         <div>
           <Label>Annual premium paid *</Label>
+          <select aria-label="Premium currency" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={form.premiumCurrency} onChange={event => setForm(current => ({ ...current, premiumCurrency: event.target.value }))}>
+            <option value="INR">INR — Indian rupee (₹)</option>
+            <option value="USD">USD — US dollar ($)</option>
+          </select>
           <Input type="number" min="0" step="0.01" value={form.premiumPaid} onChange={set("premiumPaid")} required={!policy} data-testid="input-premium" />
         </div>
         <div>
           <Label>Sum insured *</Label>
+          <select aria-label="Sum insured currency" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={form.sumInsuredCurrency} onChange={event => setForm(current => ({ ...current, sumInsuredCurrency: event.target.value }))}>
+            <option value="INR">INR — Indian rupee (₹)</option>
+            <option value="USD">USD — US dollar ($)</option>
+          </select>
           <Input type="number" min="0" step="0.01" value={form.sumInsured} onChange={set("sumInsured")} required={!policy} data-testid="input-sum-insured" />
         </div>
         {form.purpose === "INVESTMENT" && (

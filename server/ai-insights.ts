@@ -175,7 +175,7 @@ export async function buildPortfolioContext(tenantId: string, userId: string): P
       const investmentTotal = investments.reduce((sum, policy) => sum + insuranceInvestmentValue(policy), 0);
       sections.push(`\n=== INSURANCE PROTECTION (${protection.length} policies; excluded from net worth) ===`);
       for (const policy of protection) {
-        sections.push(`- ${policy.policyName} (${policy.insurer || "Unknown"}): Cover ${fmt(policy.sumAssured || 0)}${policy.maturityDate ? `, Ends ${policy.maturityDate}` : ""}`);
+        sections.push(`- ${policy.policyName} (${policy.insurer || "Unknown"}): Cover ${policy.sumInsuredCurrency || "INR"} ${(policy.sumAssured || 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}${policy.maturityDate ? `, Ends ${policy.maturityDate}` : ""}`);
       }
       sections.push(`\n=== INSURANCE INVESTMENTS (${investments.length} policies; Current Value: ${fmt(investmentTotal, 10000000, " Cr")}) ===`);
       for (const policy of investments) {

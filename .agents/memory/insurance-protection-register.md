@@ -20,3 +20,9 @@ Keep document upload failures visible and retain the selected file for explicit 
 **Why:** A valid PDF completed an authenticated development upload/download unchanged, while the reported live failure had no captured upload error. File validity alone does not establish that the user's browser submission succeeded, and selecting an identical file need not emit another change event.
 
 **How to apply:** Show the filename and size, require an explicit attach/replace action, preserve the existing document on failure, and confirm successful persistence before clearing the selected file. Do not claim an unreproduced live failure is fixed solely because development accepts the file.
+
+Premium and cover currencies must remain independent; selecting a currency labels the entered amount rather than converting it. Investment fund/surrender valuation is a separate concern.
+
+**Why:** Travel policies can charge an INR premium while insuring a USD amount. A single policy-wide currency would mislabel one of these, and using cover currency for investment value would corrupt net worth.
+
+**How to apply:** Preserve both currency choices through edits and renewals, default older records to INR, and keep native-currency totals separate unless an explicit dated FX conversion is requested.

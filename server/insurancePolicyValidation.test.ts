@@ -1,4 +1,13 @@
 import assert from "node:assert/strict";
+test("premium and cover currencies validate independently and legacy requests default to INR", () => {
+  assert.equal(insurancePolicyValidationError({ premiumCurrency: "INR", sumInsuredCurrency: "USD" }), null);
+  assert.equal(insurancePolicyValidationError({ premiumCurrency: "USD", sumInsuredCurrency: "INR" }), null);
+  assert.equal(insurancePolicyValidationError({}), null);
+  for (const invalid of ["AUD", "", null, 123]) {
+    assert.ok(insurancePolicyValidationError({ premiumCurrency: invalid }));
+    assert.ok(insurancePolicyValidationError({ sumInsuredCurrency: invalid }));
+  }
+});
 import test from "node:test";
 import {
   detectedInsuranceDocumentMime,

@@ -73,6 +73,28 @@ test("policy documents can be stored and replaced within their tenant", async ()
   assert.equal(replaced.fileName, "renewed.pdf");
 });
 
+test("insurance currencies persist independently across creation, edit and reload", async () => {
+  const original = await storage.getInsurancePolicy(policyId, tenantId);
+  assert.equal(original?.premiumCurrency, "INR");
+  assert.equal(original?.sumInsuredCurrency, "INR");
+  const created = await storage.createInsurancePolicy({
+    tenantId, userId, policyNumber: `${tag}-usd`, policyName: "Travel cover",
+    purpose: "PROTECTION", category: "TRAVEL",
+    premiumAmount: 1200.25, premiumCurrency: "INR",
+    sumAssured: 500000, sumInsuredCurrency: "USD",
+  });
+  const saved = await storage.getInsurancePolicy(created.id, tenantId);
+  assert.equal(saved?.sumInsuredCurrency, "USD");
+  assert.equal(saved?.premiumCurrency, "INR");
+  assert.equal(saved?.sumAssured, 500000);
+  await storage.updateInsurancePolicy(created.id, tenantId, { premiumCurrency: "USD", premiumAmount: 25.5 });
+  const updated = await storage.getInsurancePolicy(created.id, tenantId);
+  assert.equal(updated?.premiumCurrency, "USD");
+  assert.equal(updated?.premiumAmount, 25.5);
+  assert.equal(updated?.sumInsuredCurrency, "USD");
+  assert.equal(await storage.getInsurancePolicy(created.id, otherTenantId), undefined);
+});
+
 test("restricted document access cannot see another tenant's policy document", async () => {
   const hidden = await withBankCashTenantDbContext(otherUserId, otherTenantId, (tx) =>
     storage.getInsurancePolicyDocument(policyId, tenantId, tx));
