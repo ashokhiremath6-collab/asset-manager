@@ -5,6 +5,12 @@ description: Cross-snapshot identity and correction-chain rules shared by stocks
 
 Keep durable investment lineage separate from statement-row identity. A copied snapshot retains lineage, while the original transaction continues to reference its immutable source evidence. Resolve legacy links using the historical holding's saved identity corrections before filtering history for the current holding.
 
+For historical continuity audits, a saved-purchase fallback is not independent evidence that transaction history reconciles. Distinguish genuine ledger matches from quantities reproduced from the current holding itself, and inspect retained unlinked history before requesting more uploads.
+
+**Why:** A fallback can appear perfectly reconciled while the actual purchase already exists under an older holding identity. Treating that as missing paperwork burdens the user; treating it as complete history hides the broken association.
+
+**How to apply:** Audit corrected current positions, effective transaction versions, and exited-position evidence together. Report missing associations separately from genuinely absent transactions, and never assume an unmatched position has a verified zero balance.
+
 **Why:** An identifier-less transaction can have authoritative security identity on its corrected source holding. Requiring the transaction itself to carry an ISIN disconnected valid history after re-import and made individual and portfolio XIRR disagree.
 
 **How to apply:** Use the same resolution policy for holdings, history screens and return calculations. Require unambiguous identity within workspace, portfolio, owner, currency and folio. Never use a similar scheme name as proof. Preserve fresh-entry/removal boundaries and do not rewrite financial evidence to repair a display association.
