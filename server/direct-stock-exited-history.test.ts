@@ -80,6 +80,25 @@ const note = {
   },
 };
 
+test("later unapplied evidence inherits verified other-asset classification, not holding application", () => {
+  const laterNote = { ...note, id: "later", tradeDate: "2026-09-17",
+    holdingApplicationStatus: "NOT_APPLIED", holdingsAppliedAt: null, holdingApplicationJson: null };
+  const later = { ...nonStockSale, id: "later-sale", contractNoteImportId: "later", tradeDate: laterNote.tradeDate };
+  const original = structuredClone(later);
+  assert.equal(selectDirectStockReportRows([later], [note, laterNote], books).length, 0);
+  assert.deepEqual(later, original);
+  assert.equal(laterNote.holdingApplicationStatus, "NOT_APPLIED");
+  for (const changes of [{ entityId: "another-owner" }, { currency: "USD" }, { isin: "OTHER" }, { portfolioId: "other" },
+    { tenantId: "other" }, { action: "BUY" }]) {
+    assert.equal(selectDirectStockReportRows([{ ...later, ...changes }], [note, laterNote], books).length, 1);
+  }
+  assert.equal(selectDirectStockReportRows([later], [{ ...note, tradeDate: "2026-09-18" }, laterNote], books).length, 1);
+  const newDirectReview = { ...note, id: "new-direct-review", tradeDate: "2026-09-16",
+    holdingApplicationJson: { ...note.holdingApplicationJson, linkedSources: [], sourceSelections: [] } };
+  assert.equal(selectDirectStockReportRows([later], [note, newDirectReview, laterNote], books).length, 1,
+    "a newer review must not be overridden by an older non-stock classification");
+});
+
 test("six apparent blockers reduce to two complete exited stocks; reviewed external sources remain outside stocks", () => {
   const secondSource = { ...source, id: "other-old-stock", isin: "INE000TEST02" };
   const secondPurchase = { ...purchase, id: "second-purchase", appliedHoldingId: secondSource.id, quantity: 46000 };

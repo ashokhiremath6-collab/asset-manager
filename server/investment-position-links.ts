@@ -5,6 +5,7 @@ import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { overlayHoldingRows } from "./holding-corrections";
 import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./investment-history-association";
 import { projectReviewedNotePositionLinks } from "./reviewed-note-position-links";
+import { isExactLegacyStockCopy } from "./legacy-stock-continuity";
 
 export type InvestmentPosition = {
   id: string; positionId?: string | null; portfolioId?: string | null;
@@ -45,6 +46,7 @@ export function sameInvestmentPosition(a: InvestmentPosition, b: InvestmentPosit
 export function projectInvestmentPositionLinks<T extends LinkedTrade>(
   current: InvestmentPosition[], sources: InvestmentPosition[], trades: T[],
   preserveExitedStockIdentity = true,
+  allowLegacyStockCopies = false,
 ): Array<T & LinkedTrade> {
   const currentById = new Map(current.map(h => [h.id, h]));
   const sourceById = new Map(sources.map(h => [h.id, h]));
@@ -70,8 +72,15 @@ export function projectInvestmentPositionLinks<T extends LinkedTrade>(
       positionLinkReason: "The original holding record is unavailable; this history must reconcile as a separate closed position." };
     if (scope(source) !== scope(trade) || isRemovedStockHolding(source as any)) return blocked;
     if (trade.isin && isin(source) && clean(trade.isin) !== isin(source)) return blocked;
-    const candidates = current.filter(h => sameInvestmentPosition(h, source)
+    let candidates = current.filter(h => sameInvestmentPosition(h, source)
       && (!h.positionId || h.positionId === (source.positionId || source.id)));
+    if (!candidates.length && allowLegacyStockCopies && !(trade as any).contractNoteImportId && !trade.isin && !trade.ticker) {
+      const copies = current.filter(h => isExactLegacyStockCopy(source as any, h as any));
+      const competingSources = sources.filter(h => h.id !== source.id &&
+        copies.some(copy => isExactLegacyStockCopy(h as any, copy as any)) &&
+        trades.some(other => other.appliedHoldingId === h.id && other.appliedHoldingId !== trade.appliedHoldingId));
+      if (copies.length === 1 && !competingSources.length) candidates = copies;
+    }
     if (candidates.length !== 1) {
       // An exited stock has no current row to link to. Its saved source ISIN
       // still identifies its retained cash flows; it does not create a holding.
@@ -108,6 +117,7 @@ export function projectInvestmentPositionLinks<T extends LinkedTrade>(
 export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
   tx: any, tenantId: string, current: InvestmentPosition[], trades: T[],
   preserveExitedStockIdentity = true,
+  allowLegacyStockCopies = false,
 ): Promise<Array<T & LinkedTrade>> {
   const currentIds = new Set(current.map(h => h.id));
   const books = new Set(current.map(h => h.portfolioId).filter(Boolean));
@@ -124,7 +134,7 @@ export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
     .filter((id: unknown): id is string => typeof id === "string");
   const auditSnapshots = audit.map((s: any) => s.snapshotId).filter((id: unknown): id is string => typeof id === "string");
   if (!ids.length && !auditIds.length && !auditSnapshots.length) {
-    return projectInvestmentPositionLinks(current, [], trades, preserveExitedStockIdentity);
+    return projectInvestmentPositionLinks(current, [], trades, preserveExitedStockIdentity, allowLegacyStockCopies);
   }
   const rows = await tx.select({ holding: equityHoldings, portfolio: portfolios })
     .from(equityHoldings).innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
@@ -144,7 +154,7 @@ export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
   });
   const reviewed = projectReviewedNotePositionLinks(tenantId, trades, notes, sources);
   const referenced = new Set(reviewed.map(row => row.appliedHoldingId).filter(Boolean));
-  return projectInvestmentPositionLinks(current, sources.filter(h => referenced.has(h.id)), reviewed, preserveExitedStockIdentity);
+  return projectInvestmentPositionLinks(current, sources.filter(h => referenced.has(h.id)), reviewed, preserveExitedStockIdentity, allowLegacyStockCopies);
 }
 
 /**

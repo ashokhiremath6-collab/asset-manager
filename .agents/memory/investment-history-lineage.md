@@ -52,3 +52,13 @@ A missing statement row does not invalidate a fully closed manual stock ledger w
 **Why:** Historical holding rows can disappear while their permanent buys, sells and reviewed broker evidence remain. Rejecting the closed ledger solely because the snapshot row is gone creates false XIRR blockers; separately grouping its already-reviewed broker fills creates another empty blocker.
 
 **How to apply:** Resolve the entire correction chain first and require a zero unit balance, valid flows and no conflicting identity. Missing sources are distinct from known sources rejected for ownership, folio, removal or lineage. Reviewed broker evidence must follow its exact manual cycle without adding another cash flow.
+
+Raw database extracts are not the application's working ledger. Audits must apply approved manual-evidence links and removal exclusions before diagnosing duplicate sales or missing purchases.
+
+**Why:** Raw broker fills remain immutable even after explicit reconciliation. Inspecting them without the application's read-time interpretation can falsely report an already-resolved duplicate.
+
+**How to apply:** Reproduce the full storage projection before running quantity checks; distinguish saved-purchase fallbacks from independently reconciled transaction history.
+
+Legacy copies with no security identifiers or position lineage may establish continuity only through a unique, exact owner/book/currency/folio/name/purchase-date/quantity/cost match. Human review is still required for name variants.
+
+**Why:** Older copied statements lack stable identifiers, but restoring their actual histories is preferable to substituting current-position purchase summaries. Exact economic evidence is deliberately narrower than name matching; competing ledgers or explicit new-entry lineage must remain blocked.

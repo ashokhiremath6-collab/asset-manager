@@ -251,6 +251,7 @@ import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
+import { savedPurchaseLinkCandidates } from "./legacy-stock-continuity";
 import { selectDirectStockReportRows } from "./direct-stock-report-scope";
 import { resolveInvestmentPositionLinks } from "./investment-position-links";
 import { explicitInvestmentLinkIssue, matchesInvestmentHistoryReviewRow } from "./investment-history-association";
@@ -8550,7 +8551,7 @@ export async function registerRoutes(
         const selectedLedger = portfolio.type === "DIRECT_EQUITY"
           ? selectWorkingDirectStockVersions({ ledgerRows: ledger, contractNoteImports: noteVersions }) : ledger;
         return { holdings: workingHoldings, ledgerTransactions: ["DIRECT_EQUITY", "MUTUAL_FUND"].includes(portfolio.type)
-          ? await resolveInvestmentPositionLinks(tx, tenantId, workingHoldings, selectedLedger) : ledger,
+          ? await resolveInvestmentPositionLinks(tx, tenantId, workingHoldings, selectedLedger, true, portfolio.type === "DIRECT_EQUITY") : ledger,
           categoryAssignments: assignments };
       },
     );
@@ -10216,7 +10217,7 @@ export async function registerRoutes(
         };
         const all = await storage.getTradeTransactions(tenantId, tx);
         const historyRows = portfolio.type === "DIRECT_EQUITY"
-          ? await resolveInvestmentPositionLinks(tx, tenantId,
+          ? await resolveStockLedgerSnapshotLinks(tx, tenantId,
               (await overlayHoldingRows(tx, tenantId, "equity_holding", holdings)).map(h => ({
                 ...h, portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null,
                 currency: h.currency || portfolio.currency || "INR",
@@ -10226,7 +10227,7 @@ export async function registerRoutes(
         const supersededIds = new Set(all.flatMap((trade: any) => [
           trade.reversalOfTransactionId, trade.correctionOfTransactionId,
         ]).filter(Boolean));
-        const active = all.filter((trade: any) =>
+        let active = all.filter((trade: any) =>
           !trade.reversalOfTransactionId &&
           !supersededIds.has(trade.id) &&
           isEditableStockHistoryRow(trade) &&
@@ -10235,6 +10236,29 @@ export async function registerRoutes(
         const expectedSorted = Array.from(new Set<string>(expectedIds as string[])).sort();
         if (!sameStockHistoryVersion(expectedSorted, actualIds)) {
           throw new LedgerCorrectionError(409, "Transaction history changed while you were editing. Reload and review the latest version before confirming.");
+        }
+        if (req.body?.adoptTransactionId) {
+          if (portfolio.type !== "DIRECT_EQUITY" || req.body.confirmedExistingHistory !== true) {
+            throw new LedgerCorrectionError(400, "Explicitly confirm that this saved purchase belongs to this position.");
+          }
+          const candidates = savedPurchaseLinkCandidates(
+            (await overlayHoldingRows(tx, tenantId, "equity_holding", holdings)).map(h => ({
+              ...h, portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null,
+              currency: h.currency || portfolio.currency || "INR",
+            })), selectCurrentLedgerVersions(historyRows),
+          );
+          const candidate = candidates.find(c => c.transaction.id === req.body.adoptTransactionId && c.holding.id === holding.id);
+          const submitted = normalized.find(row => row.sourceId === req.body.adoptTransactionId);
+          if (!candidate || req.body.purchaseLinkReviewVersion !== candidate.reviewVersion ||
+            active.length || normalized.length !== 1 || !submitted ||
+            submitted.action !== candidate.transaction.action || submitted.quantity !== candidate.transaction.quantity ||
+            submitted.price !== candidate.transaction.price || submitted.amount !== candidate.transaction.amount ||
+            submitted.tradeDate !== candidate.transaction.tradeDate) {
+            throw new LedgerCorrectionError(409, "The saved purchase or current position changed. Refresh and review the link again.");
+          }
+          const original = all.find(row => row.id === candidate.transaction.id)!;
+          active = [original];
+          actualIds.push(original.id);
         }
         if (Array.from(submittedSourceIds).some(id => !actualIds.includes(id))) {
           throw new LedgerCorrectionError(409, "A submitted source transaction is no longer active. Reload and review the history.");
@@ -10318,7 +10342,9 @@ export async function registerRoutes(
           const current = effective.map(h => ({ ...h, portfolioId: portfolio.id,
             entityId: h.entityId || portfolio.entityId || null, currency: h.currency || portfolio.currency || "INR" }));
           const scopedLedger = ledger.filter(t => t.portfolioId === portfolio.id);
-          const projected = await resolveInvestmentPositionLinks(tx, tenantId, current, scopedLedger);
+          const projected = portfolio.type === "DIRECT_EQUITY"
+            ? await resolveStockLedgerSnapshotLinks(tx, tenantId, current, scopedLedger)
+            : await resolveInvestmentPositionLinks(tx, tenantId, current, scopedLedger);
           const activeVersions = selectCurrentLedgerVersions(ledger);
           const activeIds = new Set((portfolio.type === "DIRECT_EQUITY"
             ? selectWorkingDirectStockVersions({ ledgerRows: activeVersions, contractNoteImports: noteVersions })
@@ -10563,6 +10589,17 @@ export async function registerRoutes(
       });
       res.json({
         ...report,
+        historyRepairCandidates: savedPurchaseLinkCandidates(currentHoldings, selectCurrentLedgerVersions(ledgerRows))
+          .map(({ transaction: t, holding: h, reviewVersion }) => ({
+            reviewVersion,
+            transaction: { id: t.id, name: t.name, action: t.action, quantity: t.quantity,
+              price: t.price, amount: t.amount, tradeDate: t.tradeDate },
+            holding: { id: h.id, name: h.companyName, portfolioId: h.portfolioId, snapshotId: h.snapshotId,
+              entityId: h.entityId, entityName: entityNames[h.entityId] || "Unassigned", currency: h.currency, quantity: h.quantity },
+          })),
+        historyReviewPositions: currentHoldings.map(h => ({
+          id: h.id, portfolioId: h.portfolioId, snapshotId: h.snapshotId,
+        })),
         snapshotQuantityChecks,
         terminalDate: currentValuationDate || currentIstIsoDate(),
         valuationDate: currentValuationDate,

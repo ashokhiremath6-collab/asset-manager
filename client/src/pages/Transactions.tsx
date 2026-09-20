@@ -19,6 +19,7 @@ import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDia
 import { TransactionRemovalDialog } from "@/components/TransactionRemovalDialog";
 import { MissingStockSaleCorrection } from "@/components/MissingStockSaleCorrection";
 import { ContractNoteEvidenceLinks } from "@/components/ContractNoteEvidenceLinks";
+import { StockHistoryRepair } from "@/components/StockHistoryRepair";
 import { HistoryCalculationNotes } from "@/components/HistoryCalculationNotes";
 import { TransactionExecutionTable } from "@/components/TransactionExecutionTable";
 import { groupTransactionExecutions, type TransactionDisplayGroup } from "@shared/transaction-display-groups";
@@ -288,6 +289,7 @@ export default function Transactions() {
       </CardContent>
     </Card>
     <ContractNoteEvidenceLinks visibleManualIds={new Set(scopedTransactions.filter(row => !row.contractNoteImportId).map(row => row.id))} />
+    <StockHistoryRepair candidates={directHistory?.historyRepairCandidates} />
     <Card className="border-primary/20" data-testid="card-direct-equity-complete-history">
       <CardHeader className="pb-3">
         <CardTitle className="text-sm">Complete Direct Stock History</CardTitle>
@@ -335,7 +337,13 @@ export default function Transactions() {
                   <TableCell className="text-sm text-muted-foreground">{security.entityName}</TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">
-                      <Badge variant="outline">{security.terminalValue > 0 ? "Open" : "Fully exited"}</Badge>
+                      <Badge variant="outline">{security.quantityReconciliation?.currentQuantity > 0 ? "Open" :
+                        security.quantityReconciliation?.status === "MATCHED" ? "Fully exited" : "History unresolved"}</Badge>
+                      {security.historyBasis === "SAVED_PURCHASE" && <Badge variant="outline">Purchase summary only</Badge>}
+                      {(security.historyBasis === "SAVED_PURCHASE" || security.quantityReconciliation?.status !== "MATCHED") && (() => {
+                        const position = directHistory?.historyReviewPositions?.find((h: any) => security.securityKey === `holding:${h.id}`);
+                        return position ? <a className="text-xs underline" href={`/portfolio/stock/${position.portfolioId}/${position.snapshotId}/${position.id}`}>Review position history</a> : null;
+                      })()}
                       <Badge variant="outline" className={security.quantityReconciliation?.status === "MISMATCH" ? "border-amber-300 text-amber-700 dark:text-amber-400" : ""}>
                         Qty {String(security.quantityReconciliation?.status || "UNAVAILABLE").toLowerCase()}
                       </Badge>

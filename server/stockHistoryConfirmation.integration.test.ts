@@ -312,3 +312,35 @@ test("confirmation enforces analyst role and tenant ownership", async () => {
     .where(eq(tradeTransactions.tenantId, tenantB));
   assert.equal(leaked.length, 0);
 });
+
+test("reviewed unlinked purchase adoption is tenant-safe, immutable, quantity-preserving and stale-safe", async () => {
+  await db.update(portfolios).set({ type: "DIRECT_EQUITY" }).where(eq(portfolios.id, portfolioId));
+  const [target] = await db.insert(equityHoldings).values({
+    snapshotId, companyName: `${TAG} Medical Ltd`, entityId: entityA, currency: "USD",
+    quantity: 25, purchaseValue: 250, purchaseDate: "2024-01-02", currentValue: 300,
+  }).returning();
+  const [original] = await db.insert(tradeTransactions).values({
+    tenantId: tenantA, portfolioId, portfolioType: "DIRECT_EQUITY", assetType: "equity",
+    entityId: entityA, name: `${TAG} Medicare`, currency: "USD", action: "BUY",
+    tradeDate: "2024-01-02", quantity: 25, price: 10, amount: 250, entryMode: "HISTORY_ONLY",
+  }).returning();
+  const path = `/api/portfolios/${portfolioId}/snapshots/${snapshotId}/holdings/${target.id}/history-reconstruction/confirm`;
+  const preview = await api("/api/trade-transactions/direct-equity-complete-history");
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  const candidate = preview.body.historyRepairCandidates.find((c: any) => c.transaction.id === original.id);
+  assert.ok(candidate, "the live report must expose the existing purchase for review");
+  const body = { ...reconstruction(25, [], original.id), adoptTransactionId: original.id,
+    confirmedExistingHistory: true, purchaseLinkReviewVersion: candidate.reviewVersion };
+  assert.equal((await api(path, { method: "POST", user: "viewer", body })).status, 403);
+  assert.equal((await api(path, { method: "POST", user: "other", body })).status, 404);
+  assert.equal((await api(path, { method: "POST", body: { ...body, confirmedExistingHistory: false } })).status, 400);
+  assert.equal((await api(path, { method: "POST", body: { ...body, purchaseLinkReviewVersion: "stale" } })).status, 409);
+  assert.equal((await api(path, { method: "POST", body: { ...body, transactions: [{ ...body.transactions[0], price: 11 }] } })).status, 409);
+  const result = await api(path, { method: "POST", body });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.transactions[0].appliedHoldingId, target.id);
+  assert.equal(result.body.transactions[0].correctionOfTransactionId, original.id);
+  assert.equal((await api(path, { method: "POST", body })).status, 409, "uncertain/replayed save cannot create another purchase");
+  assert.deepEqual((await db.select().from(equityHoldings).where(eq(equityHoldings.id, target.id)))[0], target);
+  assert.deepEqual((await db.select().from(tradeTransactions).where(eq(tradeTransactions.id, original.id)))[0], original);
+});
