@@ -55,6 +55,36 @@ export function mergeBankHistory(statements: BankStatementHistory[]) {
       if (other.accountNumber !== statement.accountNumber || other.currency !== statement.currency) {
         throw new Error("Statements have different account identities");
       }
+      // A later export may extend an incomplete final day. Its rows must
+      // contain the earlier evidence, not silently replace different trades.
+      if (statement.completeThrough < statement.endDate
+        && statement.endDate >= other.startDate && statement.endDate <= other.endDate) {
+        const partial = statement.transactions.filter(row => row.date === statement.endDate);
+        const candidate = other.transactions.filter(row => row.date === statement.endDate);
+        const contains = (large: BankHistoryTransaction[], small: BankHistoryTransaction[]) => {
+          const counts = new Map<string, number>();
+          for (const row of large) { const key = bankTransactionIdentity(row); counts.set(key, (counts.get(key) || 0) + 1); }
+          for (const row of small) {
+            const key = bankTransactionIdentity(row), count = counts.get(key) || 0;
+            if (!count) return false;
+            counts.set(key, count - 1);
+          }
+          return true;
+        };
+        if (!contains(candidate, partial)
+          && (other.completeThrough >= statement.endDate || !contains(partial, candidate))) {
+          throw new Error("Incomplete-day statement records disagree with later evidence. Review the source statements.");
+        }
+        if (partial.length && candidate.length) {
+          const opening = (row: BankHistoryTransaction) => bankCents(row.balance) + bankCents(row.debit) - bankCents(row.credit);
+          if (opening(partial[0]) !== opening(candidate[0])) throw new Error("Incomplete-day opening balances disagree.");
+        }
+      }
+      const priorClose = statementBalanceAt(statement, statement.completeThrough);
+      if (other.startDate === nextBankDate(statement.completeThrough) && priorClose !== null
+        && bankCents(priorClose) !== bankCents(other.openingBalance)) {
+        throw new Error("Consecutive statements disagree on the closing and next opening balance. Review the source statements.");
+      }
       const start = [statement.startDate, other.startDate].sort().at(-1)!;
       const end = [statement.completeThrough, other.completeThrough].sort()[0];
       if (start > end) continue;
@@ -71,8 +101,7 @@ export function mergeBankHistory(statements: BankStatementHistory[]) {
   // Match the full economic row multisets (including multiplicity) and each day's
   // closing balance above. Then choose ONE original statement's complete day:
   // never combine the order/running balances of two different source statements.
-  const result: BankHistoryTransaction[] = [];
-  const seenDays = new Set<string>();
+  const selectedDays = new Map<string, { rows: BankHistoryTransaction[]; complete: boolean }>();
   for (const statement of [...statements].sort((a, b) => b.completeThrough.localeCompare(a.completeThrough)
     || b.endDate.localeCompare(a.endDate) || b.startDate.localeCompare(a.startDate))) {
     const days = new Map<string, BankHistoryTransaction[]>();
@@ -80,9 +109,13 @@ export function mergeBankHistory(statements: BankStatementHistory[]) {
       days.set(row.date, [...(days.get(row.date) || []), row]);
     }
     for (const [date, rows] of days) {
-      if (!seenDays.has(date)) { result.push(...rows); seenDays.add(date); }
+      const previous = selectedDays.get(date), complete = date <= statement.completeThrough;
+      if (!previous || (!previous.complete && (complete || rows.length > previous.rows.length))) {
+        selectedDays.set(date, { rows, complete });
+      }
     }
   }
+  const result = [...selectedDays.values()].flatMap(day => day.rows);
   return result.sort((a, b) => a.date.localeCompare(b.date));
 }
 

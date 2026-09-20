@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
-import { BankHistoryImport, BankHistoryOverview, BankHistoryDetail } from "@/components/BankStatementHistory";
+import { BankHistoryImport, BankHistoryDetail } from "@/components/BankStatementHistory";
+import { BankCashBridge } from "@/components/BankCashBridge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -113,7 +114,7 @@ export default function BankCash() {
       <div className="grid gap-3">
         {accounts.map((account, serialIndex) => <AccountRow key={account.id} serialNumber={serialIndex + 1} account={account} privacyMode={privacyMode} onDetail={() => setDetail(account)} onEdit={() => setEditor(account)} onImport={() => { setStatementAccount(account); setImportOpen(true); }} onDelete={() => { if (!account.legacy && window.confirm(`Remove ${account.bankName}?`)) remove.mutate(account.id); }} />)}
       </div>
-      <BankHistoryOverview accounts={accounts} onOpen={setDetail} />
+      <BankCashBridge accounts={accounts} onOpen={setDetail} />
       <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-3.5 text-primary" /> Import statements & transactions retains necessary PDFs privately; verified fully covered copies are removed while history and audit details remain. The separate balance-only review does not retain files.</p>
       <Dialog open={!!editor} onOpenChange={open => !open && setEditor(null)}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>{editor === "new" ? "Add bank account" : "Edit bank account"}</DialogTitle><DialogDescription>{editor === "new" ? "Enter verified identity fields and, if available, an opening balance." : "Update verified identity fields or append a dated manual balance correction."}</DialogDescription></DialogHeader>{editor && <AccountForm account={editor === "new" ? undefined : editor} onSaved={onSaved} />}</DialogContent></Dialog>
       <Dialog open={!!detail} onOpenChange={open => !open && setDetail(null)}><DialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl">{detail && <AccountDetail account={detail} privacyMode={privacyMode} onEdit={() => { setDetail(null); setEditor(detail); }} onImport={() => { setStatementAccount(detail); setDetail(null); setImportOpen(true); }} />}</DialogContent></Dialog>

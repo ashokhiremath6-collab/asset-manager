@@ -14,3 +14,9 @@ Treat bank-statement receipts as cash movements, not investment income or profit
 **Why:** fund receipts can mix returned capital and income, and same-day statements can omit later transactions. Promoting either assumption into performance reporting would manufacture financial facts.
 
 **How to apply:** retain source narrations without inferring tax/return classifications, and require complete dated statement coverage before presenting closing-to-closing cash comparisons.
+
+Present frequent bank uploads as one consolidated running statement per account, with original sources secondary to that view. Historical Bank Cash snapshots must use dated transaction evidence, not today's latest account balance.
+
+**Why:** The user explicitly wants incremental uploads to support balances on past portfolio dates and a Bank Cash-only bridge. Consolidation means one evolving financial history, not rewriting bank-issued PDFs or extending this work to other asset classes.
+
+**How to apply:** Count overlapping transactions once; use quiet-day balances only inside confirmed statement coverage. Preserve gaps and provisional final days as unavailable end-of-day snapshots. Keep currency totals separate and incomplete account totals visibly partial. The bridge is opening close plus credits minus debits equals closing close; do not treat cash movement as investment profit.

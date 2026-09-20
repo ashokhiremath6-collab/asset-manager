@@ -10,11 +10,50 @@ import { parseKotakBankHistories } from "./kotak-bank-history-parser";
 import { normalizedBankNumber, storeBankHistoryBatch, type BankHistoryUpload } from "./bank-history-store";
 import { optimizeBankPdfs } from "./bank-pdf-retention";
 import { retainedBankPdfReplacement } from "@shared/bank-pdf-retention";
+import { bankBalanceAsOf, bankRunningStatementCsv, buildBankRunningStatement } from "@shared/bank-running-statement";
+import { bankCashSnapshot } from "./bank-cash-snapshot";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 12, fields: 2 } });
 const param = (value: string | string[]) => Array.isArray(value) ? value[0] : value;
 
 export function registerBankHistoryRoutes(app: Express) {
+  app.get("/api/bank-cash/snapshot", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const result = await withBankCashTenantDbContext((req.user as any).id, tenantId, tx =>
+        bankCashSnapshot(tx, tenantId, {
+          asOf: req.query.asOf ? String(req.query.asOf) : undefined,
+          from: req.query.from ? String(req.query.from) : undefined,
+          to: req.query.to ? String(req.query.to) : undefined,
+        }));
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ message: error instanceof Error ? error.message : "Bank cash snapshot unavailable." });
+    }
+  });
+  app.get("/api/bank-cash/:id/running-statement.csv", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const result = await withBankCashTenantDbContext((req.user as any).id, tenantId, async tx => {
+        const accountId = param(req.params.id);
+        const [account] = await tx.select({ accountNumber: bankCashAccounts.accountNumber, currency: bankCashAccounts.currency })
+          .from(bankCashAccounts).where(and(eq(bankCashAccounts.id, accountId), eq(bankCashAccounts.tenantId, tenantId)));
+        if (!account) return null;
+        const sources = await tx.select({ id: bankCashStatementImports.id, history: bankCashStatementImports.history })
+          .from(bankCashStatementImports).where(and(eq(bankCashStatementImports.accountId, accountId), eq(bankCashStatementImports.tenantId, tenantId)));
+        const running = buildBankRunningStatement(sources);
+        if (!running.sourceCount) throw new Error("No transaction statements have been imported for this account.");
+        return bankRunningStatementCsv(account, running);
+      });
+      if (result === null) { res.status(404).json({ message: "Account not found" }); return; }
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", 'attachment; filename="running-bank-statement.csv"');
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.send(result);
+    } catch (error) { res.status(400).json({ message: error instanceof Error ? error.message : "Running statement unavailable." }); }
+  });
   app.get("/api/bank-cash/history-register", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const sources = await withBankCashTenantDbContext((req.user as any).id, tenantId, tx =>
@@ -128,10 +167,15 @@ export function registerBankHistoryRoutes(app: Express) {
           eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.accountId, accountId),
         ));
         const statements = sources.flatMap(s => s.history ? [s.history] : []);
+        const running = buildBankRunningStatement(sources);
+        const to = String(req.query.to || running.completeThrough || new Date().toISOString().slice(0, 10));
+        const from = String(req.query.from || running.coverage[0]?.startDate || to);
+        const asOf = String(req.query.asOf || to);
         return { sources: sources.map(source => ({
           ...source, replacementStatementId: retainedBankPdfReplacement(source, sources),
-        })), transactions: mergeBankHistory(statements),
-          comparison: compareBankHistory(statements, String(req.query.from || "2026-08-28"), String(req.query.to || "2026-09-18")) };
+        })), transactions: running.transactions, running, dates: { from, to, asOf },
+          asOf: bankBalanceAsOf(sources, asOf),
+          comparison: compareBankHistory(statements, from, to) };
       });
       if (!result) { res.status(404).json({ message: "Account not found" }); return; }
       res.setHeader("Cache-Control", "private, no-store");

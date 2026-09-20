@@ -253,3 +253,31 @@ test("cleanup rolls back with its transaction, including the audit receipt", asy
   assert.ok(retained.fileData);
   assert.equal(retained.history!.pdfRetention, undefined);
 });
+
+test("bank-only snapshots and running CSVs preserve historical balances after PDF consolidation", async () => {
+  const response = await fetch(`${base}/api/bank-cash/snapshot?asOf=2026-09-17&from=2026-09-15&to=2026-09-20`);
+  assert.equal(response.status, 200);
+  const report = await response.json();
+  assert.equal(report.scope, "canonical bank accounts only");
+  const retained = report.accounts.find((row: any) => row.completeThrough === "2026-09-25");
+  assert.equal(retained.asOf.balance, "200.00");
+  assert.equal(retained.bridge.opening, "200.00");
+  assert.equal(retained.bridge.closing, "175.00");
+  assert.equal(retained.bridge.debits, "25.00");
+  const detail = await (await fetch(`${base}/api/bank-cash/${retained.accountId}/history?asOf=2026-09-17`)).json();
+  assert.equal(detail.asOf.balance, "200.00");
+  assert.equal(detail.running.transactions.length, 2);
+  assert.equal(detail.sources.filter((s: any) => s.hasFile).length, 1);
+  const csvResponse = await fetch(`${base}/api/bank-cash/${retained.accountId}/running-statement.csv`);
+  assert.equal(csvResponse.status, 200);
+  assert.match(csvResponse.headers.get("content-type")!, /text\/csv/);
+  const csv = await csvResponse.text();
+  assert.match(csv, /App-consolidated running bank statement/);
+  assert.equal(csv.split("TEST CREDIT").length - 1, 1);
+  assert.equal(csv.split("TEST DEBIT").length - 1, 1);
+  assert.equal((await fetch(`${base}/api/bank-cash/snapshot?asOf=invalid`)).status, 400);
+  assert.equal((await fetch(`${base}/api/bank-cash/snapshot`, { headers: { "x-anonymous": "1" } })).status, 401);
+  const other = await (await fetch(`${base}/api/bank-cash/snapshot`, { headers: { "x-test-user": otherUser } })).json();
+  assert.deepEqual(other.accounts, []);
+  assert.equal((await fetch(`${base}/api/bank-cash/${retained.accountId}/running-statement.csv`, { headers: { "x-test-user": otherUser } })).status, 404);
+});

@@ -19,6 +19,11 @@ test("bank statement comparison, retained PDF links and atomic review flow", asy
     if (path === "/api/bank-cash") return route.fulfill({ json: [account] });
     if (path === "/api/bank-cash/bank-1") return route.fulfill({ json: { ...account, balanceHistory: [] } });
     if (path === "/api/bank-cash/history-register") return route.fulfill({ json: [source] });
+    if (path === "/api/bank-cash/snapshot") return route.fulfill({ json: { from: "2026-08-28", to: "2026-09-18", asOf: "2026-09-18", accounts: [{
+      accountId: account.id, currency: "INR", completeThrough: "2026-09-18", transactionCount: 2,
+      asOf: { available: true, date: "2026-09-18", balance: "175.00" },
+      bridge: { available: true, opening: "200.00", closing: "175.00", credits: "0.00", debits: "25.00", change: "-25.00" },
+    }] } });
     if (path === "/api/bank-cash/bank-1/history") return route.fulfill({ json: { sources: [source], transactions: history.transactions,
       comparison: { available: true, opening: "200.00", closing: "175.00", debits: "25.00", credits: "0.00", change: "-25.00" } } });
     if (path === "/api/bank-cash/history/preview") return route.fulfill({ json: { statements: [{ hash: "fixture-hash", fileName: "example.pdf", history, candidateAccountId: account.id, duplicate: false }] } });
@@ -34,7 +39,8 @@ test("bank statement comparison, retained PDF links and atomic review flow", asy
   await expect(overview).toContainText("₹200.00");
   await expect(overview).toContainText("-₹25.00");
   await page.screenshot({ path: "/tmp/bank-history-desktop.png", fullPage: true });
-  await page.getByRole("button", { name: "View 1 PDFs & history" }).click();
+  await page.getByRole("button", { name: "Running statement", exact: true }).click();
+  await page.getByText("Source documents & audit (1 retained PDFs)", { exact: true }).click();
   await expect(page.getByRole("link", { name: "View original PDF" })).toHaveAttribute("href", "/api/bank-cash/bank-1/statements/statement-1");
   await expect(page.getByRole("link", { name: "Download", exact: true })).toHaveAttribute("href", /download=1/);
   await expect(page.getByText("All retained transactions (2, overlaps counted once)")).toBeVisible();

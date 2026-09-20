@@ -26,6 +26,11 @@ test("storage cleanup preserves history, reports errors, updates PDF counts and 
     if (path === "/api/bank-cash") return route.fulfill({ json: [account] });
     if (path === "/api/bank-cash/bank-1") return route.fulfill({ json: { ...account, balanceHistory: [] } });
     if (path === "/api/bank-cash/history-register") return route.fulfill({ json: sources() });
+    if (path === "/api/bank-cash/snapshot") return route.fulfill({ json: { from: "2026-09-01", to: "2026-09-20", asOf: "2026-09-20", accounts: [{
+      accountId: account.id, currency: "INR", completeThrough: "2026-09-20", transactionCount: 1,
+      asOf: { available: true, date: "2026-09-20", balance: "175.00" },
+      bridge: { available: true, opening: "200.00", closing: "175.00", credits: "0.00", debits: "25.00", change: "-25.00" },
+    }] } });
     if (path === "/api/bank-cash/bank-1/history") return route.fulfill({ json: {
       sources: sources(), transactions: history.transactions,
       comparison: { available: true, opening: "200.00", closing: "175.00", debits: "25.00", credits: "0.00", change: "-25.00" },
@@ -39,7 +44,8 @@ test("storage cleanup preserves history, reports errors, updates PDF counts and 
     return route.fulfill({ json: [] });
   });
   await page.goto("/bank-cash");
-  await page.getByRole("button", { name: "View 2 PDFs & history" }).click();
+  await page.getByRole("button", { name: "Running statement", exact: true }).click();
+  await page.getByText("Source documents & audit (2 retained PDFs)", { exact: true }).click();
   await expect(page.getByRole("link", { name: "View original PDF" })).toHaveCount(2);
   await page.getByText("PDF storage", { exact: true }).click();
   await expect(page.getByText("This permanently removes", { exact: false })).toBeVisible();
@@ -64,5 +70,5 @@ test("storage cleanup preserves history, reports errors, updates PDF counts and 
   await expect(page.getByRole("link", { name: "View retained replacement PDF" })).toBeVisible();
   await page.screenshot({ path: "/tmp/bank-pdf-retention-mobile.png" });
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "View 1 PDFs & history" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Running statement", exact: true })).toBeVisible();
 });
