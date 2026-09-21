@@ -34,10 +34,16 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
   const totals = [...new Set(rows.map(r => r.currency))].map(c =>
     aggregatePeriodRows(rows.filter(r => r.currency === c), "MUTUAL_FUND", c, range?.from || to, range?.to || to));
   const display = rows.filter(r => bridge || r.closingUnits !== 0 || r.status !== "ok");
+  const unresolved = rows.filter(r => r.status !== "ok");
+  const basisLabel = (r: DatedMfRow) => r.status !== "ok" ? "Unresolved — excluded from subtotal"
+    : r.historyBasis === "saved_entries" ? "Saved entries" : "Recorded units reconciled";
+  const markDates = (r: DatedMfRow) => bridge
+    ? `${r.startValuationDate || "—"} / ${r.endValuationDate || "—"}`
+    : r.endValuationDate || "—";
   const load = (next = draft) => {
     if (JSON.stringify(next) === JSON.stringify(range)) void query.refetch(); else setRange(next);
   };
-  return <details className="rounded-lg border bg-card p-4" data-testid="dated-mf-history">
+  return <details className="min-w-0 max-w-full rounded-lg border bg-card p-4" data-testid="dated-mf-history">
     <summary className="cursor-pointer font-semibold">Historical positions &amp; Equity Mutual Funds bridge</summary>
     <div className="mt-4 space-y-4">
       <p className="text-sm">Scope: {scopeLabel}. Includes recorded redeemed funds; excludes the separate Equity ETFs section. Search and sort do not restrict this report.</p>
@@ -50,8 +56,8 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
         }}>Compare with current holdings</Button>
       </div>
       <div className="flex flex-wrap items-end gap-3">
-        {bridge && <label className="text-sm">From date<Input type="date" aria-label="Fund history from date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>}
-        <label className="text-sm">{bridge ? "To date" : "Position date"}<Input type="date" aria-label="Fund history to date" value={to} max={today} onChange={e => setTo(e.target.value)} /></label>
+        {bridge && <label className="min-w-0 w-full sm:w-auto text-sm">From date<Input className="min-w-0 w-full" type="date" aria-label="Fund history from date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>}
+        <label className="min-w-0 w-full sm:w-auto text-sm">{bridge ? "To date" : "Position date"}<Input className="min-w-0 w-full" type="date" aria-label="Fund history to date" value={to} max={today} onChange={e => setTo(e.target.value)} /></label>
         <Button disabled={!valid || query.isFetching} onClick={() => load()}>{query.isFetching ? "Reconstructing…" : "Show fund history"}</Button>
       </div>
       {!valid && <p role="alert">Choose valid dates in order, on or before today.</p>}
@@ -69,6 +75,14 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
             {bridge && <p>Value movement: {money(t.endValue - t.startValue, t.currency)} · Gain including distributions and fees: {money(t.gain, t.currency)}</p>}
           </>}
         </section>)}
+        {!!unresolved.length && <section className="rounded border border-amber-300 p-3 text-sm" data-testid="mf-unresolved-summary">
+          <h3 className="font-semibold">Needs attention · {unresolved.length} {unresolved.length === 1 ? "position" : "positions"}</h3>
+          <p className="text-muted-foreground">These positions are excluded from the subtotal.</p>
+          <ul className="mt-2 space-y-3">{unresolved.map(r => <li key={r.key} className="break-words">
+            <strong>{r.name}</strong><p>{r.entityName} · {privacyMode ? "••••" : r.folio || "Folio unavailable"}</p>
+            {r.reasons.map(reason => <p key={reason} className="text-amber-700">{reason}</p>)}
+          </li>)}</ul>
+        </section>}
         {range?.to === today && <section className="rounded border p-3 text-sm" data-testid="mf-current-comparison">
           <strong>Same-date check against the current fund register</strong>
           <p>{rows.filter(r => r.currentHoldingId && r.status === "ok" && r.closingUnits != null && r.currentUnits != null &&
@@ -76,7 +90,29 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
             r.endValue === r.currentValue && r.endValuationDate === r.currentDate).length} current positions reconcile in units, value and valuation date.</p>
           <p>Today uses the current register's dated NAV or statement mark, not an invented today NAV. Matches based on saved entries confirm agreement with the register, not independently verified history. Unresolved rows below are not counted as matches.</p>
         </section>}
-        <div className="overflow-x-auto"><table className="w-full text-sm">
+        <div className="space-y-3 md:hidden" data-testid="mf-history-mobile">
+          {display.map(r => <article key={r.key} className="min-w-0 rounded border p-3 text-sm">
+            <h3 className="break-words font-semibold">{r.name}</h3>
+            <p className="break-words text-xs text-muted-foreground">{r.entityName} · {privacyMode ? "••••" : r.folio || "Folio unavailable"}</p>
+            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 [&_dd]:break-words">
+              {bridge && <><div><dt className="text-xs text-muted-foreground">Opening units</dt><dd>{units(r.openingUnits)}</dd></div>
+                <div><dt className="text-xs text-muted-foreground">Opening value</dt><dd>{money(r.startValue, r.currency)}</dd></div></>}
+              <div><dt className="text-xs text-muted-foreground">{bridge ? "Closing units" : "Units"}</dt><dd>{units(r.closingUnits)}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">{bridge ? "Closing value" : "Fund value"}</dt><dd>{money(r.endValue, r.currency)}</dd></div>
+              {bridge && <>
+                <div><dt className="text-xs text-muted-foreground">Purchases (incl. reinvestments)</dt><dd>{money(r.purchases, r.currency)}</dd></div>
+                <div><dt className="text-xs text-muted-foreground">Redemptions</dt><dd>{money(r.redemptions, r.currency)}</dd></div>
+                <div><dt className="text-xs text-muted-foreground">Switch in / out</dt><dd>{money(r.switchIn, r.currency)} / {money(r.switchOut, r.currency)}</dd></div>
+                <div><dt className="text-xs text-muted-foreground">Distributions / fees</dt><dd>{money(r.distributions, r.currency)} / {money(r.fees, r.currency)}</dd></div>
+                <div className="col-span-2"><dt className="text-xs text-muted-foreground">Market / other movement</dt><dd>{money(r.marketMovement, r.currency)}</dd></div>
+              </>}
+            </dl>
+            <div className="mt-3 border-t pt-2 text-xs"><p>{basisLabel(r)}</p><p className="text-muted-foreground">NAV / mark {bridge ? "dates" : "date"}: {markDates(r)}</p>
+              {r.status !== "ok" && <p className="text-amber-700">See Needs attention above for the reason.</p>}
+            </div>
+          </article>)}
+        </div>
+        <div className="hidden overflow-x-auto md:block" data-testid="mf-history-desktop"><table className="w-full text-sm">
           <thead><tr className="border-b text-left"><th className="p-2">Fund / owner / folio</th><th className="p-2">Units {bridge ? "start / end" : ""}</th>
             <th className="p-2">{bridge ? "Opening / closing value" : "Fund value"}</th>
             {bridge && <><th className="p-2">Purchases (incl. reinvestments) / redemptions</th><th className="p-2">Switch in / out</th><th className="p-2">Distributions / fees</th><th className="p-2">Market / other movement</th></>}
@@ -89,10 +125,9 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
               <td className="p-2">{money(r.switchIn, r.currency)} / {money(r.switchOut, r.currency)}</td>
               <td className="p-2">{money(r.distributions, r.currency)} / {money(r.fees, r.currency)}</td>
               <td className="p-2">{money(r.marketMovement, r.currency)}</td></>}
-            <td className="p-2 text-xs">{r.status === "ok" ? r.historyBasis === "saved_entries" ? "Based on saved entries" : "Recorded units reconciled" : "Unresolved — excluded from subtotal"}
-              {r.basisNote && <p className="text-amber-700">{r.basisNote}</p>}
-              <p>NAV / mark dates: {r.startValuationDate || "—"} / {r.endValuationDate || "—"}</p>
-              {r.reasons.map(reason => <p key={reason} className="text-amber-700">{reason}</p>)}</td>
+            <td className="p-2 text-xs">{basisLabel(r)}
+              <p>NAV / mark {bridge ? "dates" : "date"}: {markDates(r)}</p>
+              {r.status !== "ok" && <p className="text-amber-700">See Needs attention above for the reason.</p>}</td>
           </tr>)}</tbody>
         </table></div>
         {!display.length && <p>No recorded positions in this scope on the selected date.</p>}

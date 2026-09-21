@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-test("dated MF report keeps owner-scoped subtotals, exposes gaps, shows exits and rejects reversed dates", async ({ page }) => {
+for (const width of [390, 1280]) test(`dated MF report at ${width}px keeps scoped totals, readable evidence and complete bridge details`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
   await page.clock.setFixedTime(new Date("2026-09-21T12:00:00Z"));
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
   await page.route("**/api/entities", route => route.fulfill({ json: [{ id: "a", name: "Owner A" }, { id: "b", name: "Owner B" }] }));
@@ -37,11 +38,39 @@ test("dated MF report keeps owner-scoped subtotals, exposes gaps, shows exits an
   await expect(panel).toContainText("Opening unit evidence is missing.");
   await expect(panel).not.toContainText("Other Owner Fund");
   await expect(panel.getByTestId("mf-saved-entry-basis")).toContainText("3 positions use saved entries");
-  await expect(panel).toContainText("Based on saved entries");
+  await expect(panel).toContainText("Saved entries");
+  const attention = panel.getByTestId("mf-unresolved-summary");
+  await expect(attention).toContainText("Missing Opening Fund");
+  await expect(attention).toContainText("Opening unit evidence is missing.");
+  await expect(attention).not.toContainText("Other Owner Fund");
+  const mobile = panel.getByTestId("mf-history-mobile");
+  const desktop = panel.getByTestId("mf-history-desktop");
+  if (width < 768) {
+    await expect(mobile).toBeVisible();
+    await expect(desktop).toBeHidden();
+    await expect(mobile.locator("article").first()).toContainText("INR 1,600");
+    await expect(mobile).not.toContainText("not a verified ledger");
+    const fits = await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1);
+    expect(fits).toBe(true);
+    const dateBox = await panel.getByLabel("Fund history to date").boundingBox();
+    const buttonBox = await panel.getByRole("button", { name: "Show fund history", exact: true }).boundingBox();
+    expect(buttonBox!.y).toBeGreaterThanOrEqual(dateBox!.y + dateBox!.height);
+    await panel.screenshot({ path: "/tmp/mf-dated-history-mobile.png" });
+  } else {
+    await expect(desktop).toBeVisible();
+    await expect(mobile).toBeHidden();
+  }
   await panel.getByRole("button", { name: "Movement bridge", exact: true }).click();
   await panel.getByRole("button", { name: "Show fund history", exact: true }).click();
   await expect(panel).toContainText("Redeemed Equity Fund");
   await expect(panel).toContainText("Switch in / out");
+  if (width < 768) {
+    for (const label of ["Opening units", "Closing units", "Opening value", "Closing value",
+      "Purchases (incl. reinvestments)", "Redemptions", "Switch in / out", "Distributions / fees", "Market / other movement"]) {
+      await expect(mobile.locator("article").first()).toContainText(label);
+    }
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  }
   await expect(panel.getByTestId("mf-current-comparison")).toContainText("1 current positions reconcile");
   await page.screenshot({ path: "/tmp/mf-dated-history-ui.png", fullPage: true });
   await panel.getByLabel("Fund history to date").fill("2026-08-01");
