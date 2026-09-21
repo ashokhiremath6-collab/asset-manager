@@ -74,3 +74,73 @@ test("duplicate folio claims cannot double count and ETFs stay excluded", async 
   const etf = await run({ positions: [{ ...p, companyName: "Nifty 50 ETF" }] });
   assert.equal(etf.investments.length, 0);
 });
+
+test("saved purchase entries reconcile without persisting or claiming verified ledger history", async () => {
+  const h = { ...holding, purchaseDate: "16-06-2016", purchaseValue: 1000 };
+  const input = JSON.stringify(h);
+  const r = await run({ holding: h, transactions: [] });
+  const row = r.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.historyBasis, "saved_entries");
+  assert.match(row.basisNote!, /assumption/);
+  assert.equal(row.openingUnits, 80);
+  assert.equal(row.closingUnits, 80);
+  assert.equal(row.endValue, holding.currentValue);
+  assert.equal(r.totals[0].complete, true);
+  assert.equal(JSON.stringify(h), input);
+});
+
+test("saved-entry purchase is included only when crossing its saved date", async () => {
+  const h = { ...holding, purchaseDate: "2026-09-05", purchaseValue: 1000 };
+  const r = await run({ holding: h, transactions: [] });
+  assert.equal(r.investments[0].startValue, 0);
+  assert.equal(r.investments[0].purchases, 1000);
+  assert.equal(r.investments[0].gain, 600);
+  const before = await run({ holding: h, transactions: [], from: "2026-09-01", to: "2026-09-02" });
+  assert.equal(before.investments[0].endValue, 0);
+  assert.equal(before.investments[0].purchases, 0);
+});
+
+test("saved entries do not replace partial, reversed, or rejected ledger history", async () => {
+  const h = { ...holding, purchaseDate: "2016-06-16", purchaseValue: 1000 };
+  for (const transactions of [
+    [trades[1]],
+    [trades[0], { ...trades[0], id: "reverse", reversalOfTransactionId: "buy" }],
+    [{ ...trades[0], positionLinkBlocked: true }],
+  ]) {
+    const r = await run({ holding: h, transactions });
+    assert.equal(r.investments[0].status, "unavailable");
+    assert.equal(r.investments[0].historyBasis, "ledger");
+  }
+  const r = await run({ holding: h, transactions: [
+    { ...trades[0], appliedHoldingId: "old", isin: holding.isin, positionLinkBlocked: true },
+  ], position: { ledgerIds: [] } });
+  assert.equal(r.investments[0].historyBasis, "ledger");
+  assert.equal(r.investments[0].status, "unavailable");
+});
+
+test("saved entries need valid dates, positive units and purchase value, and a dated NAV", async () => {
+  for (const patch of [
+    { purchaseDate: null }, { purchaseDate: "2027-01-01" },
+    { purchaseValue: 0 }, { quantity: 0 }, { purchaseValue: NaN },
+  ]) {
+    const r = await run({ transactions: [], holding: {
+      ...holding, purchaseDate: "2016-06-16", purchaseValue: 1000, ...patch,
+    } });
+    assert.equal(r.investments[0].status, "unavailable");
+  }
+  const r = await run({ transactions: [], holding: {
+    ...holding, purchaseDate: "2016-06-16", purchaseValue: 1000,
+  }, value: async () => null });
+  assert.equal(r.investments[0].historyBasis, "saved_entries");
+  assert.equal(r.investments[0].startValue, null);
+  assert.equal(r.totals[0].investmentCount, 0);
+});
+
+test("complete recorded history remains authoritative over saved purchase summaries", async () => {
+  const r = await run({ holding: { ...holding, purchaseDate: "2026-09-15", purchaseValue: 99 } });
+  assert.equal(r.investments[0].historyBasis, "ledger");
+  assert.equal(r.investments[0].basisNote, null);
+  assert.equal(r.investments[0].openingUnits, 100);
+  assert.equal(r.investments[0].redemptions, 300);
+});

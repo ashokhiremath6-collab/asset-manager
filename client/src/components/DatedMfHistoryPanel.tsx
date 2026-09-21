@@ -41,7 +41,7 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
     <summary className="cursor-pointer font-semibold">Historical positions &amp; Equity Mutual Funds bridge</summary>
     <div className="mt-4 space-y-4">
       <p className="text-sm">Scope: {scopeLabel}. Includes recorded redeemed funds; excludes the separate Equity ETFs section. Search and sort do not restrict this report.</p>
-      <p className="text-sm text-muted-foreground">Read-only reconstruction from dated unit transactions. Purchase summaries alone do not establish past holdings. Dates are end-of-day; movements are after From through To.</p>
+      <p className="text-sm text-muted-foreground">Read-only reconciliation based on current entries. Recorded transactions take priority. Where there is no related ledger history, saved units, purchase date and purchase value are used with the assumption shown below. Dates are end-of-day; movements are after From through To.</p>
       <div className="flex flex-wrap gap-2">
         <Button variant={!bridge ? "default" : "outline"} onClick={() => setBridge(false)}>Position on a date</Button>
         <Button variant={bridge ? "default" : "outline"} onClick={() => { setFrom(to); setTo(today); setBridge(true); }}>Movement bridge</Button>
@@ -59,8 +59,11 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
       {query.isError && fresh && <p role="alert" className="text-destructive">{query.error.message}</p>}
       {query.data && fresh && !query.isFetching && <>
         <p className="font-medium">{bridge ? `${range!.from} → ${range!.to}` : `Position at close on ${range!.to}`}</p>
+        {rows.some(r => r.historyBasis === "saved_entries") && <p className="rounded border border-amber-300 p-3 text-sm" data-testid="mf-saved-entry-basis">
+          {rows.filter(r => r.historyBasis === "saved_entries").length} positions use saved entries rather than a transaction ledger. Their current units are treated as purchased on the saved date for the saved purchase value. No intervening purchases or redemptions are assumed. Totals include these rows when a dated valuation is available; no transactions have been created.
+        </p>}
         {totals.map(t => <section key={t.currency} className="rounded border p-3 text-sm">
-          <strong>{t.complete ? "Recorded-position total" : `Known subtotal — ${t.excludedCount} unresolved`} · {t.currency}</strong>
+          <strong>{t.complete ? "Current-entry report total" : `Known subtotal — ${t.excludedCount} unresolved`} · {t.currency}</strong>
           {!t.investmentCount ? <p>Valuation unavailable, not a zero portfolio value.</p> : <>
             <p>{bridge ? `Opening ${money(t.startValue, t.currency)} · Closing` : "Fund value"} {money(t.endValue, t.currency)}</p>
             {bridge && <p>Value movement: {money(t.endValue - t.startValue, t.currency)} · Gain including distributions and fees: {money(t.gain, t.currency)}</p>}
@@ -71,7 +74,7 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
           <p>{rows.filter(r => r.currentHoldingId && r.status === "ok" && r.closingUnits != null && r.currentUnits != null &&
             Math.abs(r.closingUnits - r.currentUnits) <= Math.max(0.000001, Math.abs(r.currentUnits) * 0.00001) &&
             r.endValue === r.currentValue && r.endValuationDate === r.currentDate).length} current positions reconcile in units, value and valuation date.</p>
-          <p>Today uses the current register's dated NAV or statement mark, not an invented today NAV. Unresolved rows below are not counted as matches.</p>
+          <p>Today uses the current register's dated NAV or statement mark, not an invented today NAV. Matches based on saved entries confirm agreement with the register, not independently verified history. Unresolved rows below are not counted as matches.</p>
         </section>}
         <div className="overflow-x-auto"><table className="w-full text-sm">
           <thead><tr className="border-b text-left"><th className="p-2">Fund / owner / folio</th><th className="p-2">Units {bridge ? "start / end" : ""}</th>
@@ -86,14 +89,15 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
               <td className="p-2">{money(r.switchIn, r.currency)} / {money(r.switchOut, r.currency)}</td>
               <td className="p-2">{money(r.distributions, r.currency)} / {money(r.fees, r.currency)}</td>
               <td className="p-2">{money(r.marketMovement, r.currency)}</td></>}
-            <td className="p-2 text-xs">{r.status === "ok" ? "Recorded units reconciled" : "Unresolved — excluded from subtotal"}
+            <td className="p-2 text-xs">{r.status === "ok" ? r.historyBasis === "saved_entries" ? "Based on saved entries" : "Recorded units reconciled" : "Unresolved — excluded from subtotal"}
+              {r.basisNote && <p className="text-amber-700">{r.basisNote}</p>}
               <p>NAV / mark dates: {r.startValuationDate || "—"} / {r.endValuationDate || "—"}</p>
               {r.reasons.map(reason => <p key={reason} className="text-amber-700">{reason}</p>)}</td>
           </tr>)}</tbody>
         </table></div>
         {!display.length && <p>No recorded positions in this scope on the selected date.</p>}
       </>}
-      <p className="text-xs text-muted-foreground">Historical NAVs must be on or within seven days before the requested date and match the scheme identity. Switches are transfers, not gains; both recorded legs offset when both funds are in scope. Reinvestments require the distribution and purchase entries; no cash or units are invented. Unrecorded exits cannot be inferred. This is not a certified broker statement, and no bank entries are created.</p>
+      <p className="text-xs text-muted-foreground">Historical NAVs must be on or within seven days before the requested date and match the scheme identity. Switches are transfers, not gains; both recorded legs offset when both funds are in scope. Reinvestments require distribution and purchase entries. The saved-entry assumption never overrides related transaction history or creates ledger records. Unrecorded exits cannot be inferred. This is not a certified broker statement, and no bank entries are created.</p>
     </div>
   </details>;
 }

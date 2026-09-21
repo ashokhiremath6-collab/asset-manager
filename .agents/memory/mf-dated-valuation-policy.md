@@ -7,4 +7,10 @@ Do not automatically extend the stock report's unlimited nearest-earlier price p
 
 **Why:** The user previously approved extended stale closes specifically for stocks. Treating an old NAV from a discontinued or changed scheme as a current historical boundary would silently broaden that approval.
 
-**How to apply:** Past fund boundaries need an exact scheme identity and an eligible dated NAV. Today's reconciliation may use the current register's dated NAV or statement mark, with its actual observation date visible. Missing opening transactions remain missing evidence; saved purchase summaries are not invented unit history.
+**How to apply:** Past fund boundaries need an exact scheme identity and an eligible dated NAV. Today's reconciliation may use the current register's dated NAV or statement mark, with its actual observation date visible.
+
+On 2026-09-21 the user approved reconciling fund history from current saved entries temporarily, rather than requiring re-entry through another workflow.
+
+**Why:** The existing holding/XIRR screen accepts saved purchase date and cost, while the new dated report initially rejected those same positions for lacking separate unit-ledger rows. The user wants one consistent data-entry workflow.
+
+**How to apply:** Where there is no related ledger evidence, permit a disclosed read-only assumption that current units were acquired on the saved purchase date for the saved purchase value. Label the basis in rows and totals; do not claim independent historical verification or persist synthetic trades. Recorded, partial, reversed or rejected history remains authoritative and must not be bypassed by this convention. This approval does not relax historical NAV requirements.

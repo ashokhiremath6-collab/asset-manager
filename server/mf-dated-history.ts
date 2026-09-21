@@ -5,12 +5,14 @@ import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-re
 import { calculateXIRR } from "@shared/xirr";
 import { selectCurrentLedgerVersions, selectHoldingLedgerRows } from "./holding-xirr-cashflows";
 import { historicalHoldingValue, type HistoricalHoldingValue } from "./historical-gains-valuation";
+import { holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 
 type Trade = Parameters<typeof selectCurrentLedgerVersions>[0][number] & {
   action?: string | null; tradeDate?: string | null; valueDate?: string | null;
   amount?: number | null; signedCashAmount?: number | null; price?: number | null;
   positionLinkBlocked?: boolean; positionLinkHistorical?: boolean;
   switchPairId?: string | null; switchLinkState?: string | null;
+  name?: string | null; isin?: string | null; ticker?: string | null;
 };
 export type DatedMfRow = PeriodInvestmentRow & {
   currentHoldingId: string | null; folio: string | null;
@@ -18,9 +20,11 @@ export type DatedMfRow = PeriodInvestmentRow & {
   currentUnits: number | null; currentValue: number | null; currentDate: string | null;
   purchases: number; redemptions: number; switchIn: number; switchOut: number;
   distributions: number; fees: number; marketMovement: number | null;
+  historyBasis: "ledger" | "saved_entries";
+  basisNote: string | null;
 };
 
-/** Read-only projection of accepted ledger versions. Snapshot cost is never an opening transaction. */
+/** Read-only projection. Saved-entry assumptions are explicit and never persisted as trades. */
 export async function buildDatedMfHistory(input: {
   from: string; to: string; today: string;
   holdings: any[]; positions: MfPortfolioPosition[]; transactions: Trade[];
@@ -44,8 +48,27 @@ export async function buildDatedMfHistory(input: {
       const h = current.get(p.id) || { ...p, quantity: 0 };
       const ids = new Set(p.ledgerIds);
       const owned = active.filter(t => t.id && ids.has(t.id));
+      // A saved purchase can stand in for history only when there is no related
+      // ledger evidence, including removed/reversed history or rejected links.
+      // Never use this convention to paper over a partial or conflicting ledger.
+      const identity = holdingCashFlowIdentityKey(h);
+      const relatedHistory = input.transactions.some(t =>
+        (t.id && ids.has(t.id)) || t.appliedHoldingId === p.id ||
+        (t.portfolioId === p.portfolioId && (t.entityId || null) === (p.entityId || null) &&
+          (tradeCashFlowIdentityKey(t) === identity ||
+            (!!t.name && t.name.trim().toUpperCase() === String(p.companyName || "").trim().toUpperCase()))));
+      const purchaseDate = assetDateToIso(h.purchaseDate);
+      const savedEntries = !p.closed && !owned.length && !relatedHistory &&
+        !!purchaseDate && purchaseDate <= input.today &&
+        typeof h.purchaseValue === "number" && Number.isFinite(h.purchaseValue) && h.purchaseValue > 0 &&
+        typeof h.quantity === "number" && Number.isFinite(h.quantity) && h.quantity > 0;
+      const basisNote = savedEntries
+        ? "Based on current entries: treats the saved current units as acquired on the saved purchase date for the saved purchase value, with no intervening unit movements. This is an assumption, not a verified transaction ledger."
+        : null;
       const reasons: string[] = [];
-      if (!owned.length) reasons.push("Dated unit transactions or verified opening history are missing. Saved purchase totals do not prove past units.");
+      if (!owned.length && !savedEntries) reasons.push(relatedHistory
+        ? "Existing transaction history needs a valid position link or review; saved entries have not replaced it."
+        : "A valid saved purchase date, purchase value and current units, or dated transaction history, are required.");
       if (owned.some(t => t.id && (claims.get(t.id) || 0) > 1))
         reasons.push("The same transaction is claimed by multiple folios; its position link needs review.");
       if (owned.some(t => t.positionLinkBlocked && !t.positionLinkHistorical))
@@ -79,6 +102,8 @@ export async function buildDatedMfHistory(input: {
           : t.amount != null ? Math.abs(t.amount) : units * Number(t.price);
         return { action, date, units, amount, currency: t.currency };
       });
+      if (savedEntries) events.push({ action: "BUY", date: purchaseDate!, units: h.quantity,
+        amount: h.purchaseValue, currency: p.currency });
       if (events.some(e => !e.date || e.date > input.today || !Number.isFinite(e.units) || e.units < 0 ||
         !Number.isFinite(e.amount) || e.amount <= 0 || e.currency !== p.currency))
         reasons.push("A recorded transaction has an invalid date, units, amount or currency.");
@@ -152,6 +177,7 @@ export async function buildDatedMfHistory(input: {
         startValue: start?.marketValue ?? null, endValue: end?.marketValue ?? null,
         startValuationDate: start?.priceDate ?? null, endValuationDate: end?.priceDate ?? null,
         purchases, redemptions, switchIn, switchOut, distributions, fees, invested, withdrawn, gain,
+        historyBasis: savedEntries ? "saved_entries" : "ledger", basisNote,
         marketMovement: status === "ok" ? end!.marketValue - start!.marketValue - purchases - switchIn + redemptions + switchOut : null,
         irrPct: rate == null ? null : rate * 100, flows });
     }

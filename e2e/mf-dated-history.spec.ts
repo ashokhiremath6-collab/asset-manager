@@ -12,7 +12,8 @@ test("dated MF report keeps owner-scoped subtotals, exposes gaps, shows exits an
     openingUnits: 100, closingUnits: 80, startValue: 1200, endValue: 1600,
     startValuationDate: "2026-09-01", endValuationDate: "2026-09-18", status: "ok", reasons: [],
     invested: 0, withdrawn: 300, gain: 700, flows: [], purchases: 0, redemptions: 300,
-    switchIn: 0, switchOut: 0, distributions: 0, fees: 0, marketMovement: 700, folio: "123" };
+    switchIn: 0, switchOut: 0, distributions: 0, fees: 0, marketMovement: 700, folio: "123",
+    historyBasis: "saved_entries", basisNote: "Based on current entries: saved units and purchase date; not a verified ledger." };
   const base = { holdings: [], performancePositions: [], totalValue: 0, entityBreakdown: {}, portfolioCount: 1 };
   await page.route("**/api/portfolios/mf-consolidated*", route => {
     const params = new URL(route.request().url()).searchParams;
@@ -35,6 +36,8 @@ test("dated MF report keeps owner-scoped subtotals, exposes gaps, shows exits an
   await expect(panel).toContainText("Known subtotal — 1 unresolved");
   await expect(panel).toContainText("Opening unit evidence is missing.");
   await expect(panel).not.toContainText("Other Owner Fund");
+  await expect(panel.getByTestId("mf-saved-entry-basis")).toContainText("3 positions use saved entries");
+  await expect(panel).toContainText("Based on saved entries");
   await panel.getByRole("button", { name: "Movement bridge", exact: true }).click();
   await panel.getByRole("button", { name: "Show fund history", exact: true }).click();
   await expect(panel).toContainText("Redeemed Equity Fund");
