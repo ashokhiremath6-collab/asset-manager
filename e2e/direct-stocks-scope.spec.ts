@@ -79,21 +79,37 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await expect(datedPanel).toContainText("Position at close on 2026-08-20");
   await expect(datedPanel).toContainText("Valuation unavailable — 1 unresolved");
   await expect(datedPanel).not.toContainText("Opening INR 0");
+  await expect(page.getByTestId("dated-stock-unresolved")).toContainText("Prior dated stock");
+  await expect(page.getByTestId("dated-stock-unresolved")).toContainText("Historical price unavailable for this date.");
   await datedPanel.getByText("Why unavailable", { exact: true }).click();
   await expect(datedPanel).toContainText("Historical price unavailable for this date.");
   expect(datedRequests.at(-1)).toContain("entityIds=astec");
   expect(datedRequests.at(-1)).toContain("from=2026-08-20");
   await datedPanel.getByRole("button", { name: "Movement bridge", exact: true }).click();
+  await expect(datedPanel.getByLabel("Stock history from date")).toHaveValue("2026-08-20");
+  await expect(datedPanel).toContainText("Closing positions: 2026-08-20");
+  await expect(datedPanel).not.toContainText("Position at close on");
   await datedPanel.getByLabel("Stock history from date").fill("2026-08-01");
+  await datedPanel.getByLabel("Stock history to date").fill("2026-08-20");
   await datedPanel.getByRole("button", { name: "Show history", exact: true }).click();
   await expect(datedPanel).toContainText("Closing positions: 2026-08-01 → 2026-08-20");
-  await expect(datedPanel).toContainText("Value movement INR 340");
+  await expect(datedPanel).toContainText("Value movement");
+  await expect(datedPanel).toContainText("INR 340");
+  await expect(page.getByTestId("start-stock-value-INR")).toContainText("2026-08-01");
+  await expect(page.getByTestId("start-stock-value-INR")).toContainText("INR 500");
+  await expect(page.getByTestId("end-stock-value-INR")).toContainText("2026-08-20");
+  await expect(page.getByTestId("end-stock-value-INR")).toContainText("INR 840");
   await expect(datedPanel).toContainText("Estimated recorded-position total");
   await expect(datedPanel).toContainText("Estimated using latest available earlier close.");
   await expect(datedPanel).toContainText("Prices: 2026-07-20 / 2026-08-20");
   await datedPanel.getByText("1 period entries", { exact: true }).click();
   await expect(datedPanel).toContainText("2026-08-15 · BUY · 2 · INR 200");
   await page.screenshot({ path: "/tmp/direct-stock-dated-history-ui.png", fullPage: true });
+  await datedPanel.getByLabel("Stock history to date").fill("2026-07-31");
+  await expect(datedPanel.getByRole("alert")).toContainText("start date must be on or before");
+  await expect(datedPanel.getByRole("button", { name: "Show history", exact: true })).toBeDisabled();
+  await expect(page.getByTestId("start-stock-value-INR")).toHaveCount(0);
+  await datedPanel.getByLabel("Stock history to date").fill("2026-08-20");
 
   // An explicit page selection still works, but a later sidebar change wins.
   await page.getByTestId("select-direct-stocks-scope").click();
