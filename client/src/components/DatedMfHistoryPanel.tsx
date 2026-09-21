@@ -35,6 +35,7 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
     aggregatePeriodRows(rows.filter(r => r.currency === c), "MUTUAL_FUND", c, range?.from || to, range?.to || to));
   const display = rows.filter(r => bridge || r.closingUnits !== 0 || r.status !== "ok");
   const unresolved = rows.filter(r => r.status !== "ok");
+  const retryable = unresolved.filter(r => r.retryable);
   const basisLabel = (r: DatedMfRow) => r.status !== "ok" ? "Unresolved — excluded from subtotal"
     : r.historyBasis === "saved_entries" ? "Saved entries" : "Recorded units reconciled";
   const markDates = (r: DatedMfRow) => bridge
@@ -78,6 +79,10 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
         {!!unresolved.length && <section className="rounded border border-amber-300 p-3 text-sm" data-testid="mf-unresolved-summary">
           <h3 className="font-semibold">Needs attention · {unresolved.length} {unresolved.length === 1 ? "position" : "positions"}</h3>
           <p className="text-muted-foreground">These positions are excluded from the subtotal.</p>
+          {!!retryable.length && <div className="mt-2 space-y-2" role="status">
+            <p>{retryable.length} {retryable.length === 1 ? "position is" : "positions are"} awaiting a successful NAV lookup, not confirmed missing prices. The subtotal is incomplete.</p>
+            <Button variant="outline" className="max-w-full whitespace-normal" onClick={() => void query.refetch()}>Retry pending NAV lookups</Button>
+          </div>}
           <ul className="mt-2 space-y-3">{unresolved.map(r => <li key={r.key} className="break-words">
             <strong>{r.name}</strong><p>{r.entityName} · {privacyMode ? "••••" : r.folio || "Folio unavailable"}</p>
             {r.reasons.map(reason => <p key={reason} className="text-amber-700">{reason}</p>)}

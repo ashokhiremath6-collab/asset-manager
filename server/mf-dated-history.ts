@@ -4,7 +4,7 @@ import type { MfPortfolioPosition } from "@shared/mf-portfolio-xirr";
 import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 import { calculateXIRR } from "@shared/xirr";
 import { selectCurrentLedgerVersions, selectHoldingLedgerRows } from "./holding-xirr-cashflows";
-import { historicalHoldingValue, type HistoricalHoldingValue } from "./historical-gains-valuation";
+import { historicalHoldingValue, RetryableMfNavError, type HistoricalHoldingValue } from "./historical-gains-valuation";
 import { holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 
 type Trade = Parameters<typeof selectCurrentLedgerVersions>[0][number] & {
@@ -22,6 +22,7 @@ export type DatedMfRow = PeriodInvestmentRow & {
   distributions: number; fees: number; marketMovement: number | null;
   historyBasis: "ledger" | "saved_entries";
   basisNote: string | null;
+  retryable?: boolean;
 };
 
 /** Read-only projection. Saved-entry assumptions are explicit and never persisted as trades. */
@@ -37,7 +38,8 @@ export async function buildDatedMfHistory(input: {
   const current = new Map(input.holdings.map(h => [h.id, h]));
   const investments: DatedMfRow[] = [];
   const price = input.value || ((h, units, date) => historicalHoldingValue(
-    { id: h.portfolioId, name: "Mutual fund", type: "MUTUAL_FUND" }, { ...h, quantity: units }, date));
+    { id: h.portfolioId, name: "Mutual fund", type: "MUTUAL_FUND" }, { ...h, quantity: units }, date,
+    { reportRetryableMfErrors: true }));
   // Historical NAV requests are bounded as a report, not multiplied by the number of folios.
   const deadline = Date.now() + 25_000;
   const values = new Map<string, Promise<HistoricalHoldingValue | null>>();
@@ -125,6 +127,7 @@ export async function buildDatedMfHistory(input: {
       const at = (date: string) => Math.max(0, events.filter(e => e.date && e.date <= date).reduce((n, e) => n + delta(e), 0));
       const valid = reasons.length === 0;
       const openingUnits = valid ? at(input.from) : null, closingUnits = valid ? at(input.to) : null;
+      const retryDates = new Set<string>();
       async function boundary(units: number | null, date: string) {
         if (units == null) return null;
         if (units === 0) return { marketValue: 0, priceDate: date };
@@ -138,23 +141,32 @@ export async function buildDatedMfHistory(input: {
         if (!values.has(key)) {
           values.set(key, (async () => {
             const remaining = deadline - Date.now();
-            if (remaining <= 0) return null;
+            if (remaining <= 0) throw new RetryableMfNavError();
             let timer: ReturnType<typeof setTimeout> | undefined;
             try {
-              return await Promise.race([price(h, 1, date).catch(() => null),
-                new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), remaining); })]);
+              return await Promise.race([price(h, 1, date),
+                new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new RetryableMfNavError()), remaining); })]);
             } finally { if (timer) clearTimeout(timer); }
           })());
         }
-        const v = await values.get(key);
+        let v: HistoricalHoldingValue | null | undefined;
+        try {
+          v = await values.get(key);
+        } catch {
+          retryDates.add(date);
+          return null;
+        }
         return v && v.priceDate <= date && assetDateToIso(v.priceDate) &&
           Date.parse(date) - Date.parse(v.priceDate) <= 7 * 86400000 && Number.isFinite(v.marketValue) && v.marketValue > 0
           ? { marketValue: v.marketValue * units, priceDate: v.priceDate } : null;
       }
       const start = await boundary(openingUnits, input.from);
       const end = input.from === input.to ? start : await boundary(closingUnits, input.to);
-      if (valid && !start) reasons.push(`Verified NAV unavailable on or within seven days before ${input.from}.`);
-      if (valid && !end) reasons.push(`Verified NAV unavailable on or within seven days before ${input.to}.`);
+      for (const date of new Set([...(valid && !start ? [input.from] : []), ...(valid && !end ? [input.to] : [])])) {
+        reasons.push(retryDates.has(date)
+          ? `NAV lookup for ${date} temporarily failed or exceeded the report time limit. Retry pending NAV lookups; this is not a confirmed historical pricing gap.`
+          : `Verified NAV unavailable on or within seven days before ${date}.`);
+      }
       const period = events.filter(e => e.date && e.date > input.from && e.date <= input.to);
       const sum = (actions: string[]) => period.filter(e => actions.includes(e.action)).reduce((n, e) => n + e.amount, 0);
       const purchases = sum(["BUY", "SUBSCRIPTION"]), redemptions = sum(["SELL", "REDEMPTION"]);
@@ -169,7 +181,7 @@ export async function buildDatedMfHistory(input: {
         ...flows.map(f => ({ ...f, date: new Date(f.date) })),
         { date: new Date(input.to), amount: end!.marketValue },
       ]) : null;
-      investments.push({ key: p.id, currentHoldingId: p.closed ? null : p.id, name: p.companyName,
+      investments.push({ key: p.id, retryable: retryDates.size > 0, currentHoldingId: p.closed ? null : p.id, name: p.companyName,
         assetClass: "MUTUAL_FUND", currency: p.currency, entityId: p.entityId || null, entityName: p.entityName,
         accountId: p.portfolioId, accountName: null, folio: h.accountId || null, status, reasons: [...new Set(reasons)],
         openingUnits, closingUnits, currentUnits: p.closed ? 0 : h.quantity ?? null,

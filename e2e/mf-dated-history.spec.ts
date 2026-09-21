@@ -16,13 +16,16 @@ for (const width of [390, 1280]) test(`dated MF report at ${width}px keeps scope
     switchIn: 0, switchOut: 0, distributions: 0, fees: 0, marketMovement: 700, folio: "123",
     historyBasis: "saved_entries", basisNote: "Based on current entries: saved units and purchase date; not a verified ledger." };
   const base = { holdings: [], performancePositions: [], totalValue: 0, entityBreakdown: {}, portfolioCount: 1 };
+  let historyRequests = 0;
   await page.route("**/api/portfolios/mf-consolidated*", route => {
     const params = new URL(route.request().url()).searchParams;
+    if (params.has("historyFrom")) historyRequests++;
     return route.fulfill({ json: { ...base, ...(params.has("historyFrom") ? { datedHistory: {
       from: params.get("historyFrom"), to: params.get("historyTo"), investments: [row,
         { ...row, key: "exited", name: "Redeemed Equity Fund", closingUnits: 0, endValue: 0, currentHoldingId: null },
-        { ...row, key: "gap", name: "Missing Opening Fund", status: "unavailable", closingUnits: null,
-          reasons: ["Opening unit evidence is missing."] },
+        { ...row, key: "gap", name: "Pending NAV Fund", currentHoldingId: null,
+          status: historyRequests === 1 ? "unavailable" : "ok", closingUnits: historyRequests === 1 ? null : 80,
+          retryable: historyRequests === 1, reasons: historyRequests === 1 ? ["NAV lookup temporarily failed. Retry pending NAV lookups."] : [] },
         { ...row, key: "other", entityId: "b", entityName: "Owner B", name: "Other Owner Fund", endValue: 99999 }],
     } } : {}) } });
   });
@@ -35,13 +38,14 @@ for (const width of [390, 1280]) test(`dated MF report at ${width}px keeps scope
   await panel.getByLabel("Fund history to date").fill("2026-09-01");
   await panel.getByRole("button", { name: "Show fund history", exact: true }).click();
   await expect(panel).toContainText("Known subtotal — 1 unresolved");
-  await expect(panel).toContainText("Opening unit evidence is missing.");
+  await expect(panel).toContainText("NAV lookup temporarily failed.");
   await expect(panel).not.toContainText("Other Owner Fund");
   await expect(panel.getByTestId("mf-saved-entry-basis")).toContainText("3 positions use saved entries");
   await expect(panel).toContainText("Saved entries");
   const attention = panel.getByTestId("mf-unresolved-summary");
-  await expect(attention).toContainText("Missing Opening Fund");
-  await expect(attention).toContainText("Opening unit evidence is missing.");
+  await expect(attention).toContainText("Pending NAV Fund");
+  await expect(attention).toContainText("NAV lookup temporarily failed.");
+  await expect(attention).toContainText("not confirmed missing prices");
   await expect(attention).not.toContainText("Other Owner Fund");
   const mobile = panel.getByTestId("mf-history-mobile");
   const desktop = panel.getByTestId("mf-history-desktop");
@@ -60,6 +64,10 @@ for (const width of [390, 1280]) test(`dated MF report at ${width}px keeps scope
     await expect(desktop).toBeVisible();
     await expect(mobile).toBeHidden();
   }
+  await panel.getByRole("button", { name: "Retry pending NAV lookups", exact: true }).click();
+  await expect(panel).toContainText("Current-entry report total");
+  await expect(attention).toHaveCount(0);
+  await expect(panel).not.toContainText("Other Owner Fund");
   await panel.getByRole("button", { name: "Movement bridge", exact: true }).click();
   await panel.getByRole("button", { name: "Show fund history", exact: true }).click();
   await expect(panel).toContainText("Redeemed Equity Fund");

@@ -127,6 +127,13 @@ type MutableCurrencyTotal = Omit<BoundaryCurrencyTotal, "gain" | "cost" | "value
 const priceCache = new Map<string, HistoricalHoldingValue | null>();
 const schemeCodeCache = new Map<string, string | null>();
 
+export class RetryableMfNavError extends Error {
+  constructor() {
+    super("NAV lookup temporarily failed or timed out. Retry the fund history report.");
+    this.name = "RetryableMfNavError";
+  }
+}
+
 function inEntityScope(
   portfolio: GainsPortfolio,
   holding: GainsHolding | null,
@@ -367,7 +374,8 @@ async function resolveSchemeCode(holding: GainsHolding): Promise<string | null> 
   if (schemeCodeCache.has(key)) return schemeCodeCache.get(key)!;
   const match = await getAmfiNavByIsin(isin).catch(() => null);
   const code = match?.schemeCode ? String(match.schemeCode) : null;
-  schemeCodeCache.set(key, code);
+  // A failed/empty catalog lookup must not poison identity resolution until restart.
+  if (code) schemeCodeCache.set(key, code);
   return code;
 }
 
@@ -385,6 +393,8 @@ async function mutualFundValueOnDate(
   }
 
   const history = await fetchNavHistory(schemeCode).catch(() => null);
+  // Do not turn transport failures into permanently cached missing historical prices.
+  if (!history?.data?.length) throw new RetryableMfNavError();
   const match = (history?.data || [])
     .map((entry: any) => ({
       date: parseMfNavDate(String(entry.date || "")),
@@ -399,7 +409,6 @@ async function mutualFundValueOnDate(
       { date: string; nav: number } | undefined;
 
   if (!match || match.date < addDaysIso(boundaryDate, -7)) {
-    priceCache.set(key, null);
     return null;
   }
   const unitValue: HistoricalHoldingValue = {
@@ -415,10 +424,15 @@ export async function historicalHoldingValue(
   portfolio: GainsPortfolio,
   holding: GainsHolding,
   boundaryDate: string,
-  options?: { nearestPrior?: boolean },
+  options?: { nearestPrior?: boolean; reportRetryableMfErrors?: boolean },
 ): Promise<HistoricalHoldingValue | null> {
   if (portfolio.type === "MUTUAL_FUND") {
-    return mutualFundValueOnDate(holding, boundaryDate);
+    try {
+      return await mutualFundValueOnDate(holding, boundaryDate);
+    } catch (error) {
+      if (error instanceof RetryableMfNavError && !options?.reportRetryableMfErrors) return null;
+      throw error;
+    }
   }
   if (portfolio.type === "DIRECT_EQUITY" || portfolio.type === "FOREIGN_STOCKS") {
     return stockValueOnDate(portfolio, holding, boundaryDate, options?.nearestPrior);

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildDatedMfHistory } from "./mf-dated-history";
+import { RetryableMfNavError } from "./historical-gains-valuation";
 const holding = { id: "h", portfolioId: "book", companyName: "Equity Fund", isin: "INFTEST",
   currency: "INR", entityId: "owner", entityName: "Owner", quantity: 80, currentValue: 1600,
   valuation: { asOfDate: "2026-09-18" } };
@@ -8,6 +9,33 @@ const trade = (id: string, action: string, tradeDate: string, quantity: number, 
   id, action, tradeDate, quantity, amount, portfolioId: "book", entityId: "owner", currency: "INR", appliedHoldingId: "h",
 });
 const trades = [trade("buy", "BUY", "2026-08-01", 100, 1000), trade("sell", "SELL", "2026-09-05", 20, 300)];
+test("temporary NAV failures are retryable and excluded, then recover without changing entries", async () => {
+  const failed = await run({ to: "2026-09-01", value: async () => { throw new RetryableMfNavError(); } });
+  const row = failed.investments[0];
+  assert.equal(row.retryable, true);
+  assert.equal(row.status, "unavailable");
+  assert.equal(row.endValue, null);
+  assert.equal(failed.totals[0].complete, false);
+  assert.equal(row.reasons.length, 1);
+  assert.match(row.reasons[0], /not a confirmed historical pricing gap/);
+  const recovered = await run({ to: "2026-09-01" });
+  assert.equal(recovered.investments[0].retryable, false);
+  assert.equal(recovered.investments[0].endValue, 1200);
+});
+
+test("confirmed missing dated NAV remains distinct from a retryable lookup", async () => {
+  const r = await run({ to: "2026-09-01", value: async () => null });
+  assert.equal(r.investments[0].retryable, false);
+  assert.match(r.investments[0].reasons[0], /Verified NAV unavailable/);
+});
+
+test("report budget exhaustion is retryable, not a missing historical NAV", async (t) => {
+  let calls = 0;
+  t.mock.method(Date, "now", () => calls++ === 0 ? 0 : 26_000);
+  const r = await run({ to: "2026-09-01", value: async () => { assert.fail("expired report must not start more requests"); } });
+  assert.equal(r.investments[0].retryable, true);
+  assert.match(r.investments[0].reasons[0], /report time limit/);
+});
 function run(changes: Record<string, any> = {}) {
   const transactions = changes.transactions || trades;
   const h = changes.holding || holding;

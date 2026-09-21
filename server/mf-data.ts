@@ -783,18 +783,38 @@ export async function searchMutualFunds(query: string): Promise<MfSearchResult[]
   }
 }
 
+const navHistoryInFlight = new Map<string, Promise<MfApiResponse | null>>();
+
 export async function fetchNavHistory(schemeCode: string, retries = 2): Promise<MfApiResponse | null> {
+  const cached = navCache.get(schemeCode);
+  if (cached && Date.now() - cached.ts < NAV_CACHE_TTL) return cached.data;
+  const pending = navHistoryInFlight.get(schemeCode);
+  if (pending) return pending;
+  const request = loadNavHistory(schemeCode, retries);
+  navHistoryInFlight.set(schemeCode, request);
+  try {
+    return await request;
+  } finally {
+    if (navHistoryInFlight.get(schemeCode) === request) navHistoryInFlight.delete(schemeCode);
+  }
+}
+
+async function loadNavHistory(schemeCode: string, retries: number): Promise<MfApiResponse | null> {
   const cached = navCache.get(schemeCode);
   if (cached && Date.now() - cached.ts < NAV_CACHE_TTL) return cached.data;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 20000);
+      timeout = setTimeout(() => controller.abort(), 20000);
       const res = await fetch(`${MF_API_BASE}/${schemeCode}`, { signal: controller.signal });
-      clearTimeout(timeout);
-      if (!res.ok) return null;
+      if (!res.ok) {
+        if (res.status === 429 || res.status >= 500) throw new Error(`NAV provider HTTP ${res.status}`);
+        return null;
+      }
       const data: MfApiResponse = await res.json();
+      clearTimeout(timeout);
       if (data.status === "SUCCESS" && data.data?.length > 0) {
         // PRIMARY: AMFI current NAV for the latest data point.
         // AMFI India publishes NAVAll.txt on the same business day; mfapi.in sometimes
@@ -822,6 +842,7 @@ export async function fetchNavHistory(schemeCode: string, retries = 2): Promise<
       }
       return null;
     } catch (err: any) {
+      if (timeout) clearTimeout(timeout);
       if (err.name === "AbortError") {
         console.warn(`[mfapi] NAV fetch timed out for scheme ${schemeCode} (attempt ${attempt + 1}/${retries + 1})`);
       } else {
@@ -830,6 +851,8 @@ export async function fetchNavHistory(schemeCode: string, retries = 2): Promise<
       if (attempt < retries) {
         await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
       }
+    } finally {
+      if (timeout) clearTimeout(timeout);
     }
   }
   return null;

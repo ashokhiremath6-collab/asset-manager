@@ -14,3 +14,9 @@ On 2026-09-21 the user approved reconciling fund history from current saved entr
 **Why:** The existing holding/XIRR screen accepts saved purchase date and cost, while the new dated report initially rejected those same positions for lacking separate unit-ledger rows. The user wants one consistent data-entry workflow.
 
 **How to apply:** Where there is no related ledger evidence, permit a disclosed read-only assumption that current units were acquired on the saved purchase date for the saved purchase value. Label the basis in rows and totals; do not claim independent historical verification or persist synthetic trades. Recorded, partial, reversed or rejected history remains authoritative and must not be bypassed by this convention. This approval does not relax historical NAV requirements.
+
+Provider failures and report-budget exhaustion are retryable coverage failures, not evidence that a historical NAV does not exist. Keep partial totals visibly incomplete while allowing a read-only retry.
+
+**Why:** A bounded report can finish before an upstream retry succeeds; treating the timeout as a permanent missing price made normal funds appear to have historical gaps.
+
+**How to apply:** Preserve the distinction through caching and the user-facing result. Never relax the exact-scheme/seven-day rule to make a retry succeed, and never cache a failed lookup as a permanent missing valuation.
