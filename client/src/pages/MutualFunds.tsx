@@ -30,6 +30,7 @@ import { formatCurrency } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { calculateMfPortfolioXirr, type MfPortfolioPosition } from "@shared/mf-portfolio-xirr";
 import { isEquityEtfHolding } from "@shared/equity-etf";
+import { DatedMfHistoryPanel } from "@/components/DatedMfHistoryPanel";
 
 export function ReconciliationWorkspace({ data, entities, loading, pending, resolutionVersion, onResolve, onCreate }: { data: any; entities: any[]; loading: boolean; pending: boolean; resolutionVersion: number; onResolve: (item: any, body: any) => void; onCreate: (item: any) => void }) {
   const runs = data?.runs || [];
@@ -818,6 +819,10 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         </div>
       )}
 
+      {!equityEtfs && <DatedMfHistoryPanel
+        scopeLabel={[globalEntityFilter.label, localFilter.label].filter(Boolean).join(" · ") || "All owners"}
+        matches={row => (globalEntityFilter.matchesId(row.entityId) || globalEntityFilter.matchesName(row.entityName)) &&
+          (localFilter.matchesId(row.entityId) || localFilter.matchesName(row.entityName))} />}
       {mfPortfolios.length > 0 && (
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2">

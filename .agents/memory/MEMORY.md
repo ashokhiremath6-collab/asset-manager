@@ -94,3 +94,4 @@
 - [CAS vault removal](cas-vault-removal.md) — vault removal retains import evidence; replacement is atomic and never relabels a historical source PDF.
 - [Investment history lineage](investment-history-lineage.md) — snapshot rows are evidence, not permanent positions; rejected links and complete correction chains must survive every calculation stage.
 - [Workspace update delivery](workspace-update-delivery.md) — shared post-save signals, ordered source/total refreshes and bounded recovery; never replay writes or regenerate signed reviews.
+- [MF dated valuation policy](mf-dated-valuation-policy.md) — stock stale-close approval does not extend to funds; preserve seven-day historical NAV limits and current mark dates.

@@ -5580,6 +5580,14 @@ export async function registerRoutes(
   app.get("/api/portfolios/mf-consolidated", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
+      const historyFrom = typeof req.query.historyFrom === "string" ? req.query.historyFrom : "";
+      const historyTo = typeof req.query.historyTo === "string" ? req.query.historyTo : "";
+      const historyRequested = req.query.historyFrom !== undefined || req.query.historyTo !== undefined;
+      const historyToday = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      if (historyRequested && (!isValidIso(historyFrom) || !isValidIso(historyTo) ||
+        historyFrom > historyTo || historyTo > historyToday)) {
+        res.status(400).json({ message: "Choose valid dates in order, on or before today." }); return;
+      }
       const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       // Deduplicate by name — portfolios are ordered by createdAt ASC so last entry wins (most recent)
       const mfPortfolioMap = new Map<string, any>();
@@ -5602,6 +5610,7 @@ export async function registerRoutes(
           },
           valuationDate: null,
           terminalXirrAsOf: null,
+          ...(historyRequested ? { datedHistory: { from: historyFrom, to: historyTo, investments: [], totals: [] } } : {}),
         });
         return;
       }
@@ -5749,13 +5758,22 @@ export async function registerRoutes(
         }
       }
 
+      const performancePositions = buildMfPortfolioPositions(allHoldings, mfTransactions, mfPortfolios, allEntities);
+      const datedHistory = historyRequested ? await (await import("./mf-dated-history")).buildDatedMfHistory({
+        from: historyFrom, to: historyTo, today: historyToday,
+        holdings: allHoldings,
+        positions: buildMfPortfolioPositions(allHoldings, mfTransactions,
+          allPortfolios.filter(p => p.type === "MUTUAL_FUND"), allEntities),
+        transactions: mfTransactions,
+      }) : undefined;
       res.json({
         holdings: allHoldings,
         totalValue,
         totalSchemes: allHoldings.length,
         entityBreakdown,
         portfolioCount: mfPortfolios.length,
-        performancePositions: buildMfPortfolioPositions(allHoldings, mfTransactions, mfPortfolios, allEntities),
+        performancePositions,
+        ...(datedHistory ? { datedHistory } : {}),
         asOfDate: liveNavDate || latestDate,
         valuationDate: minimumValuationDate(valuationMarks),
         terminalXirrAsOf: minimumValuationDate(valuationMarks),
