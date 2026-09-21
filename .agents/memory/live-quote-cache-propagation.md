@@ -17,6 +17,12 @@ Treat quote collection and quote consumption as separate failure points. A succe
 
 Historical valuation must reuse the approved identity directory used for current prices, without rewriting transaction identities.
 
+Do not interpret a failed chart lookup as missing price history until the provider symbol itself is checked. BSE numeric codes are not always valid Yahoo chart symbols, and a non-empty truncated broker ticker can prevent ISIN fallback.
+
+**Why:** A 2026-09-21 read-only check returned 404 for `543782.BO` but valid dated INR closes for `SEALMATIC.BO`; `CHOLAMANDALA.NS` likewise failed while `CHOLAHLDNG.NS` returned prices. Wider date ranges cannot repair invalid symbols.
+
+**How to apply:** Verify provider responses and exact security identity before approving mapping corrections. Distinguish a symbol-resolution failure from a genuinely empty historical series, and never select a similarly named issuer merely because its quote works.
+
 **Why:** Imported holdings can have blank ticker fields while current prices work through curated directory mappings. A historical reader that looks only at imported ticker/ISIN fields can therefore show every past value as unavailable even though the provider has those prices.
 
 **How to apply:** Resolve approved listings before historical fetching, keep unlisted identities blocked, and verify at least one actual provider response for an identifier-poor holding as well as a non-trading date. Mocked quantity tests alone do not establish working price retrieval.
