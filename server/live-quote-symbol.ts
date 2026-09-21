@@ -22,6 +22,7 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "BAJFINANCE.NS", isin: "INE296A01032", names: ["Bajaj Finance"] },
   { ticker: "BAJAJFINSV.NS", isin: "INE918I01026", names: ["Bajaj Finserv"] },
   { ticker: "CHOLAFIN.NS", isin: "INE121A01024", names: ["Cholamandalam Investment & Finance Company", "Cholamandalam Investment and Finance Company"] },
+  { ticker: "CHOLAHLDNG.NS", isin: "INE149A01033", names: ["Cholamandalam Financial Holdings Ltd."] },
   { ticker: "EIKO.BO", names: ["Eiko Lifesciences"] },
   { ticker: "526614.BO", isin: "INE561D01025", names: ["Expo Engineering and Projects", "Expo Enginerring and Projects", "Expo Gas Containers"] },
   { ticker: "HIKAL.NS", isin: "INE475B01022", names: ["Hikal Ltd", "Ihkal Ltd"] },
@@ -66,7 +67,7 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "ONGC.NS", isin: "INE213A01029", names: ["Oil and Natural Gas", "Oil and Natural Gas Corporation"] },
   { ticker: "PERMAGN.BO", names: ["Permanent Magnets", "Permanent Magnets Ltd"] },
   { ticker: "POWERGRID.NS", isin: "INE752E01010", names: ["Power Grid Corporati", "Power Grid Corporation of India"] },
-  { ticker: "543782.BO", names: ["Sealmatic", "Sealmatic India", "Sealmatic India Ltd"] },
+  { ticker: "SEALMATIC.BO", names: ["Sealmatic", "Sealmatic India", "Sealmatic India Ltd"] },
   { ticker: "SUNPHARMA.NS", isin: "INE044A01036", names: ["Sun Pharmaceutical Industries", "Sun Pharmaceutical Industries Ltd"] },
   { ticker: "TCS.NS", isin: "INE467B01029", names: ["Tata Consultancy Ser", "Tata Consultancy Services"] },
   { ticker: "TATACONSUM.NS", isin: "INE192A01025", names: ["Tata Consumer Products", "Tata Consumer Products Ltd"] },
@@ -345,6 +346,10 @@ export function resolveQuoteSymbol(
 // not run the legacy name/ISIN/fuzzy resolver.
 export function quoteSymbolForProviderTicker(ticker: string, market?: string | null): string | undefined {
   if (!ticker || ticker.toUpperCase().includes("-UNLISTED")) return undefined;
+  // Exact provider-symbol repair, not a new identity match. Older approved
+  // directory rows retain the BSE code, but Yahoo serves this issuer by name.
+  // Apply at read time too: production startup must not mutate canonical data.
+  if (ticker.trim().toUpperCase() === "543782.BO") return "SEALMATIC.BO";
   return toYahooTicker(ticker, market || null);
 }
 

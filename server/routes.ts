@@ -744,7 +744,7 @@ const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
 const LIVE_QUOTE_LEASE_CACHE_KEY = `${LIVE_QUOTE_DB_CACHE_KEY}:lease`;
 // Revision 16 includes raw Yahoo GBp/GBX handling. Older persisted London
 // GBP bytes are unit-ambiguous and must not be used for valuation.
-const LIVE_QUOTE_RESOLVER_VERSION = 16;
+const LIVE_QUOTE_RESOLVER_VERSION = 17;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;

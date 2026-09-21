@@ -21,6 +21,12 @@ New source-controlled verified references must be usable by quote collection eve
 
 **How to apply:** keep the persisted database identity first and authoritative, especially for private/unlisted status. Use the verified-reference fallback only when no database identity resolves, and bump the quote-resolver cache version when the approved symbol set changes.
 
+An exact verified provider-symbol repair may normalize an obsolete ticker after the approved identity and listed-status checks, without changing the persisted security identity.
+
+**Why:** Updating only a source-controlled reference leaves an older database mapping authoritative in production. Current holdings and reconstructed transaction records can also expose different identifiers even through the same resolver.
+
+**How to apply:** Keep repairs exact, shared by current and historical pricing, and read-only; preserve private-status blocking. Test both the older persisted mapping and the identifier-poor ledger representation against the corrected provider symbol.
+
 Unidentified Indian listed holdings should be resolved automatically before the closing-price refresh by conservative agreement between independent public market sources. Fuzzy matching validates names; it must not invent tickers.
 
 **Why:** requiring source-code mappings for every newly listed or newly imported stock does not scale, while trusting one tenant-provided name as a global alias creates cross-tenant poisoning risk.
