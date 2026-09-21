@@ -41,7 +41,7 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
     const from = url.searchParams.get("from"), to = url.searchParams.get("to");
     const single = from === to;
     return route.fulfill(json({ from, to, complete: !single,
-      totals: [{ currency: "INR", startValue: single ? 0 : 500, endValue: single ? 0 : 840, complete: !single, excludedCount: single ? 1 : 0 }],
+      totals: [{ currency: "INR", startValue: single ? 0 : 500, endValue: single ? 0 : 840, complete: !single, investmentCount: single ? 0 : 1, excludedCount: single ? 1 : 0 }],
       investments: [{ key: "dated", name: "Prior dated stock", entityName: url.searchParams.get("entityIds"),
         currency: "INR", openingQuantity: single ? 7 : 5, closingQuantity: 7, quantityStatus: "verified",
         startValue: single ? null : 500, endValue: single ? null : 840,
@@ -77,7 +77,8 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await datedPanel.getByLabel("Stock history to date").fill("2026-08-20");
   await datedPanel.getByRole("button", { name: "Show history", exact: true }).click();
   await expect(datedPanel).toContainText("Position at close on 2026-08-20");
-  await expect(datedPanel).toContainText("Known subtotal — 1 unresolved");
+  await expect(datedPanel).toContainText("Valuation unavailable — 1 unresolved");
+  await expect(datedPanel).not.toContainText("Opening INR 0");
   await datedPanel.getByText("Why unavailable", { exact: true }).click();
   await expect(datedPanel).toContainText("Historical price unavailable for this date.");
   expect(datedRequests.at(-1)).toContain("entityIds=astec");

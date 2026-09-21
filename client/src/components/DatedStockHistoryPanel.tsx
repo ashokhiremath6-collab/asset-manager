@@ -52,8 +52,11 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned }: {
         <p className="text-sm font-medium">{range?.mode === "position" ? `Position at close on ${query.data.to}` :
           `Closing positions: ${query.data.from} → ${query.data.to}. Transactions after From, through To.`}</p>
         {(query.data.totals || []).map((t: any) => <div key={t.currency} className="rounded border p-3 text-sm">
-          <strong>{t.complete ? "Recorded-position total" : `Known subtotal — ${t.excludedCount} unresolved`} ({t.currency})</strong>
-          <p>Opening {money(t.startValue, t.currency)} · Closing {money(t.endValue, t.currency)} · Value movement {money(t.endValue - t.startValue, t.currency)}</p>
+          <strong>{t.complete ? "Recorded-position total" : t.investmentCount === 0
+            ? `Valuation unavailable — ${t.excludedCount} unresolved`
+            : `Known subtotal — ${t.excludedCount} unresolved`} ({t.currency})</strong>
+          {t.investmentCount === 0 ? <p>No positions could be fully valued. This is unavailable, not a zero portfolio value.</p> :
+            <p>Opening {money(t.startValue, t.currency)} · Closing {money(t.endValue, t.currency)} · Value movement {money(t.endValue - t.startValue, t.currency)}</p>}
         </div>)}
         <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left">
           <th className="p-2">Stock / owner</th><th className="p-2">Shares at start / end</th><th className="p-2">Opening / closing value</th>

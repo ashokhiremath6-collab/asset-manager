@@ -11,14 +11,31 @@ import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { historicalHoldingValue } from "./historical-gains-valuation";
 import { buildDatedStockHistory } from "./direct-stock-dated-history";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { loadSecurityQuoteResolver, resolveSecurityFromDatabase, type SecurityQuoteResolver } from "./security-master";
+import { resolveApprovedQuoteSymbol } from "./live-quote-symbol";
+import type { CompleteHistorySecurity } from "./direct-equity-complete-history";
+import type { GainsPortfolio } from "./historical-gains-valuation";
+
+/** Use the same approved identities as current quotes, without changing ledger identity. */
+export function datedStockPriceHolding(security: CompleteHistorySecurity, book: GainsPortfolio,
+  resolver: SecurityQuoteResolver, quantity: number) {
+  const holding = { companyName: security.name, isin: security.workingHistory?.isin,
+    ticker: security.workingHistory?.ticker, quantity, currency: security.currency };
+  const approved = resolveSecurityFromDatabase(holding, resolver);
+  // An explicitly unlisted security must not fall through to a similarly named listing.
+  if (approved && approved.status !== "listed") return null;
+  const ticker = resolveApprovedQuoteSymbol(holding, approved ?? null, book.market);
+  return { ...holding, ticker: ticker || holding.ticker, market: approved?.market || book.market };
+}
 
 /** Tenant-scoped read only. Originals, fills, corrections and holdings are never rewritten. */
 export async function loadDatedStockContext(tx: any, tenantId: string,
   matchesEntity: (id?: string | null, name?: string | null) => boolean) {
-  const [transactions, portfolios, entities, notes] = await Promise.all([
+  const [transactions, portfolios, entities, notes, quoteResolver] = await Promise.all([
     storage.getTradeTransactions(tenantId, tx), storage.getPortfolios(undefined, tenantId, tx),
     storage.getEntities(undefined, tenantId, tx),
     tx.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId)),
+    loadSecurityQuoteResolver(tx),
   ]);
   const entityNames = Object.fromEntries(entities.map(e => [e.id, e.name]));
   const entries = await Promise.all(portfolios.filter(p => p.type === "DIRECT_EQUITY").map(async portfolio => {
@@ -43,7 +60,7 @@ export async function loadDatedStockContext(tx: any, tenantId: string,
       matchesEntity(t.entityId, t.entityName)), contractNoteImports: notes,
   }), notes, portfolios);
   const linked = await resolveStockLedgerSnapshotLinks(tx, tenantId, current, selectedRows);
-  return { current, prepared: prepareDirectStockWorkingHistory(current, linked), entityNames, portfolios };
+  return { current, prepared: prepareDirectStockWorkingHistory(current, linked), entityNames, portfolios, quoteResolver };
 }
 
 export async function datedStocksFromContext(context: Awaited<ReturnType<typeof loadDatedStockContext>>,
@@ -58,11 +75,12 @@ export async function datedStocksFromContext(context: Awaited<ReturnType<typeof 
       if (remaining <= 0) return null;
       const book = books.get(security.workingHistory?.portfolioId || "");
       if (!book) return null;
+      const holding = datedStockPriceHolding(security, book, context.quoteResolver, quantity);
+      if (!holding) return null;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([
-          historicalHoldingValue(book, { companyName: security.name, isin: security.workingHistory?.isin,
-            ticker: security.workingHistory?.ticker, quantity, currency: security.currency }, date),
+          historicalHoldingValue(book, holding, date),
           new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), remaining); }),
         ]);
       } finally { if (timer) clearTimeout(timer); }
