@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { datedStockPriceHolding } from "./direct-stock-dated-service";
+import { datedStockPriceHolding, datedStocksFromContext } from "./direct-stock-dated-service";
 import type { CompleteHistorySecurity } from "./direct-equity-complete-history";
 import type { SecurityQuoteResolver } from "./security-master";
 import { normalizeQuoteCompanyName, resolveApprovedQuoteSymbol } from "./live-quote-symbol";
@@ -33,6 +33,27 @@ test("Financial Holdings historical ISIN overrides a truncated broker ticker wit
 test("provider repairs never override a private identity", () => {
   assert.equal(resolveApprovedQuoteSymbol({ isin: "INE149A01033" },
     { status: "private", providerTicker: "543782.BO" }, "India"), undefined);
+});
+
+test("today's reconstructed boundary uses the page's exact dated mark and preserves quantity checks", async () => {
+  const h = { id: "position", portfolioId: "book", entityId: "owner", companyName: "Example",
+    workingHistoryKey: "position", currency: "INR", quantity: 10, currentValue: 999, snapshotDate: "2026-09-01" };
+  const row = { id: "buy", portfolioId: "book", entityId: "owner", name: "Example", currency: "INR",
+    appliedHoldingId: "position", tradeDate: "2026-08-01", action: "BUY", quantity: 10, amount: 100 };
+  const context = { current: [h], prepared: [row], entityNames: { owner: "Owner" }, portfolios: [book], quoteResolver: directory() } as any;
+  const marks = new Map([["position", { marketValue: 1234.56, priceDate: "2026-09-18", source: "historical_stock_close" as const }]]);
+  const result = await datedStocksFromContext(context, "2026-09-21", "2026-09-21", "2026-09-21", marks);
+  assert.equal(result.investments[0].endValue, 1234.56);
+  assert.equal(result.investments[0].endValuationDate, "2026-09-18");
+  assert.equal(result.investments[0].currentHoldingId, "position");
+  assert.equal(result.investments[0].status, "ok");
+  context.prepared[0].quantity = 9;
+  const invalid = await datedStocksFromContext(context, "2026-09-21", "2026-09-21", "2026-09-21", marks);
+  assert.equal(invalid.investments[0].status, "unavailable");
+  assert.equal(invalid.investments[0].endValue, null);
+  context.prepared[0].quantity = 10;
+  const missing = await datedStocksFromContext(context, "2026-09-21", "2026-09-21", "2026-09-21", new Map());
+  assert.equal(missing.investments[0].status, "unavailable");
 });
 const security = (name: string, isin: string | null = null) => ({
   name, currency: "INR", workingHistory: { isin, ticker: null, portfolioId: "book", events: [], issues: [] },

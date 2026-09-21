@@ -10391,7 +10391,26 @@ export async function registerRoutes(
         entityIds: selected, uniqueEntityNames: selectedNames, includeUnassigned: req.query.includeUnassigned === "1",
       });
       const context = await withTenantDbContext(getUserId(req), tenantId, tx => loadDatedStockContext(tx, tenantId, matches));
-      res.json(await datedStocksFromContext(context, from, to, today));
+      let currentValues: Map<string, import("./historical-gains-valuation").HistoricalHoldingValue | null> | undefined;
+      if (to === today) {
+        const books = new Map(context.portfolios.map(p => [p.id, p]));
+        const symbols = new Map<string, string>();
+        for (const h of context.current) {
+          if (h.workingHistoryIssue || !isLiveQuoteEligibleHolding(h, "DIRECT_EQUITY")) continue;
+          const symbol = resolveDatabaseFirstQuoteSymbol(h, context.quoteResolver, books.get(h.portfolioId)?.market);
+          if (symbol) symbols.set(h.id, symbol);
+        }
+        const quotes = symbols.size ? await getLiveQuotes([...new Set(symbols.values())]) : {};
+        currentValues = new Map(context.current.map(h => {
+          const symbol = symbols.get(h.id);
+          const quote = symbol ? quotes[symbol] : undefined;
+          const mark = stockHoldingValuation({ holding: h, quote, currency: h.currency,
+            snapshotDate: h.snapshotDate, quoteSymbol: symbol });
+          return [h.id, mark.value != null && Number.isFinite(mark.value) && mark.date && mark.date <= today
+            ? { marketValue: mark.value, priceDate: mark.date, source: "current_stock_mark" as const } : null];
+        }));
+      }
+      res.json(await datedStocksFromContext(context, from, to, today, currentValues));
     } catch (error) {
       res.status(500).json({ message: "The dated stock history could not be built. No records were changed." });
     }

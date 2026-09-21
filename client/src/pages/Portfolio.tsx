@@ -663,7 +663,16 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       </div>
 
       {isDirectEquity && !isSubPortfolio && <DatedStockHistoryPanel
-        entityIds={directHistoryScope.entityIds} includeUnassigned={directHistoryScope.includeUnassigned} />}
+        entityIds={directHistoryScope.entityIds} includeUnassigned={directHistoryScope.includeUnassigned}
+        scopeLabel={directHistoryScope.label} currentHoldings={consolidatedHoldings || []}
+        visibleHoldings={displayedHoldings} currentLoading={loadingConsolidatedHoldings}
+        tableScopeLabel={[
+          stockCategoryFilter !== "all" ? selectedStockGroupName : "",
+          searchQuery ? `Search: ${searchQuery}` : "",
+          sectorFilter !== "all" ? sectorFilter : "",
+          showNeedsReview ? "Needs review" : "",
+        ].filter(Boolean).join(" · ") || "All stocks"}
+        onShowAllStocks={() => { setStockCategoryFilter("all"); setSearchQuery(""); setSectorFilter("all"); setShowNeedsReview(false); }} />}
 
       {portfolioId && (
         <StockCategoryManagerDialog

@@ -8,7 +8,7 @@ import { selectEffectiveDirectEquityLedgerRows, buildDirectEquityCompleteHistory
 import { markDirectStockIdentityConflicts, prepareDirectStockWorkingHistory } from "./direct-stock-working-history";
 import { selectDirectStockReportRows } from "./direct-stock-report-scope";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
-import { historicalHoldingValue } from "./historical-gains-valuation";
+import { historicalHoldingValue, type HistoricalHoldingValue } from "./historical-gains-valuation";
 import { buildDatedStockHistory } from "./direct-stock-dated-history";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { loadSecurityQuoteResolver, resolveSecurityFromDatabase, type SecurityQuoteResolver } from "./security-master";
@@ -41,7 +41,7 @@ export async function loadDatedStockContext(tx: any, tenantId: string,
   const entries = await Promise.all(portfolios.filter(p => p.type === "DIRECT_EQUITY").map(async portfolio => {
     const snapshots = await storage.getSnapshotsByPortfolio(portfolio.id, tx);
     const snapshotsWithHoldings = await Promise.all(snapshots.map(async latest => ({
-      latest, holdings: await storage.getHoldingsBySnapshot(latest.id, tx),
+      latest, holdings: (await storage.getHoldingsBySnapshot(latest.id, tx)).map(h => ({ ...h, snapshotDate: latest.asOfDate })),
     })));
     const corrected = await overlayHoldingRows(tx, tenantId, "equity_holding", snapshotsWithHoldings.flatMap(s => s.holdings));
     const byId = new Map(corrected.map(h => [h.id, h]));
@@ -64,13 +64,18 @@ export async function loadDatedStockContext(tx: any, tenantId: string,
 }
 
 export async function datedStocksFromContext(context: Awaited<ReturnType<typeof loadDatedStockContext>>,
-  from: string, to: string, today: string) {
+  from: string, to: string, today: string, currentValues?: Map<string, HistoricalHoldingValue | null>) {
   const report = buildDirectEquityCompleteHistory({ holdings: context.current, ledgerRows: context.prepared,
     entityNames: context.entityNames, terminalDate: today, includeWorkingHistory: true });
   const books = new Map(context.portfolios.map(p => [p.id, p]));
   const deadline = Date.now() + 25000;
-  return buildDatedStockHistory({ from, to, today, securities: report.currencies.flatMap(c => c.securities),
+  const result = await buildDatedStockHistory({ from, to, today, securities: report.currencies.flatMap(c => c.securities),
     value: async (security, quantity, date) => {
+      // Today's boundary uses the same dated mark as the current holdings page,
+      // not a separate chart request with a different price observation.
+      if (date === today && currentValues && security.securityKey.startsWith("holding:")) {
+        return currentValues.get(security.securityKey.slice(8)) ?? null;
+      }
       const remaining = deadline - Date.now();
       if (remaining <= 0) return null;
       const book = books.get(security.workingHistory?.portfolioId || "");
@@ -86,4 +91,7 @@ export async function datedStocksFromContext(context: Awaited<ReturnType<typeof 
       } finally { if (timer) clearTimeout(timer); }
     },
   });
+  if (currentValues && to === today) result.warnings.unshift(
+    "Today's boundary uses the current holdings page's dated valuation marks, including dated statement values where no eligible market quote exists. Their actual observation dates are preserved; they are not relabelled as today's closing prices.");
+  return result;
 }

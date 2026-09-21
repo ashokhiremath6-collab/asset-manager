@@ -55,3 +55,9 @@ A contract note's import destination is not necessarily the owning asset class o
 **Why:** A mixed note contained sales already reconciled to Alternatives and Short Term Funds. Counting those sales again in Direct Stocks created false missing-purchase warnings, even though the source links and remaining balances were retained correctly.
 
 **How to apply:** Require the applied note, matching security key, selected source and tenant/owner/currency evidence before excluding a cross-class fill from Direct Stocks. Keep the original ledger and source records intact; never infer the owning class from a similar name or hide an unresolved transaction.
+
+Historical Direct Stocks is an all-stock owner-scoped report, while the current table can show a strategy-allocated subset. Always disclose both scopes and compare full-scope quantities and dated values before interpreting a difference as wealth movement.
+
+**Why:** A reported historical/current mismatch was partly an all-stock versus “Stocks 1 + 2 + 3” comparison. Present-day allocations do not establish the strategy ownership of past cash flows.
+
+**How to apply:** Keep current strategy subtotals separately labelled; do not prorate historical trades using current allocations. A today-boundary comparison must reuse the current page's dated valuation marks and preserve missing history, price dates and quantity failures rather than force equality.

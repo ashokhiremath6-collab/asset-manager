@@ -74,6 +74,16 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
 
   const datedPanel = page.getByTestId("dated-stock-history");
   await datedPanel.locator("summary").first().click();
+  await expect(page.getByTestId("stock-history-scope")).toContainText("History scope: All stocks · Astec Crop Care Pvt Ltd");
+  await expect(page.getByTestId("stock-history-scope")).toContainText("Current all-stock value (1 holdings): INR 1,000");
+  // A table filter cannot silently change the historical report's scope.
+  await page.getByPlaceholder("Search company...").fill("not a holding");
+  await expect(page.getByTestId("stock-history-scope")).toContainText("filtered subset");
+  await expect(page.getByTestId("stock-history-scope")).toContainText("Current all-stock value (1 holdings): INR 1,000");
+  await page.getByRole("button", { name: "Show all stocks in table", exact: true }).click();
+  await expect(page.getByPlaceholder("Search company...")).toHaveValue("");
+  await page.getByRole("button", { name: "Compare with current holdings", exact: true }).click();
+  await expect(page.getByTestId("stock-current-comparison")).toContainText("differences require attention");
   await datedPanel.getByLabel("Stock history to date").fill("2026-08-20");
   await datedPanel.getByRole("button", { name: "Show history", exact: true }).click();
   await expect(datedPanel).toContainText("Position at close on 2026-08-20");

@@ -5,6 +5,7 @@ import type { HistoricalHoldingValue } from "./historical-gains-valuation";
 import { isValidIso } from "./gains-statement";
 
 export type DatedStockRow = PeriodInvestmentRow & {
+  currentHoldingId: string | null;
   openingQuantity: number | null; closingQuantity: number | null;
   purchases: number; sales: number; income: number; fees: number;
   marketMovement: number | null; netWorthMovement: number | null;
@@ -94,6 +95,7 @@ export async function buildDatedStockHistory(input: {
         { date: new Date(`${input.to}T00:00:00Z`), amount: end!.marketValue },
       ]) : null;
       investments.push({
+        currentHoldingId: security.securityKey.startsWith("holding:") ? security.securityKey.slice(8) : null,
         key: `${security.entityId || "unassigned"}|${security.currency}|${security.securityKey}`,
         name: security.name, assetClass: "DIRECT_EQUITY", currency: security.currency,
         entityId: security.entityId, entityName: security.entityName,

@@ -3,9 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePrivacy } from "@/contexts/PrivacyContext";
+import { compareCurrentStockRows } from "@shared/stock-current-comparison";
 
-export function DatedStockHistoryPanel({ entityIds, includeUnassigned }: {
+export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabel, currentHoldings = [],
+  visibleHoldings = [], tableScopeLabel = "All stocks", currentLoading = false, onShowAllStocks }: {
   entityIds?: string[] | null; includeUnassigned?: boolean;
+  scopeLabel?: string; currentHoldings?: any[]; visibleHoldings?: any[]; tableScopeLabel?: string;
+  currentLoading?: boolean; onShowAllStocks?: () => void;
 }) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const [mode, setMode] = useState<"position" | "bridge">("position");
@@ -46,10 +50,36 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned }: {
   const rows = (query.data?.investments || []).filter((r: any) => range?.mode === "bridge" ||
     r.closingQuantity !== 0 || r.quantityStatus !== "verified");
   const unresolved = (query.data?.investments || []).filter((r: any) => r.status === "unavailable" || r.reasons?.length);
+  const comparison = query.data && matchesDraft && range?.to === today && !currentLoading
+    ? compareCurrentStockRows(currentHoldings, query.data.investments || []) : null;
+  const currentCurrencies = [...new Set(currentHoldings.map(h => h.currency || "INR"))];
+  const total = (holdings: any[], currency: string) => {
+    const rows = holdings.filter(h => (h.currency || "INR") === currency);
+    return rows.some(h => typeof h.currentValue !== "number" || !Number.isFinite(h.currentValue))
+      ? null : rows.reduce((n, h) => n + h.currentValue, 0);
+  };
   return <details className="rounded-lg border bg-card p-4" data-testid="dated-stock-history">
     <summary className="cursor-pointer font-semibold">Historical positions &amp; Direct Stocks bridge</summary>
     <div className="mt-4 space-y-4">
       <p className="text-sm text-muted-foreground">Reconstruct recorded holdings at a past day’s close, or compare two closing positions. Read-only: current holdings, trades and bank balances are never changed.</p>
+      <section className="rounded border p-3 text-sm space-y-2" data-testid="stock-history-scope">
+        <p><strong>History scope: All stocks · {scopeLabel || "Selected owners"}</strong></p>
+        <p>History includes recorded exits. Strategy, search and sector filters on the holdings table do not restrict this report.</p>
+        {currentLoading ? <p>Loading current holdings for comparison…</p> : currentCurrencies.map(currency => <div key={currency}>
+          <p>Current all-stock value ({currentHoldings.filter(h => (h.currency || "INR") === currency).length} holdings): <strong>{money(total(currentHoldings, currency), currency)}</strong></p>
+          {tableScopeLabel !== "All stocks" && <p>Holdings table · {tableScopeLabel} ({visibleHoldings.filter(h => (h.currency || "INR") === currency).length} holdings): <strong>{money(total(visibleHoldings, currency), currency)}</strong></p>}
+        </div>)}
+        {tableScopeLabel !== "All stocks" && <p className="text-amber-700">The table is a filtered subset, not the all-stock total used by history. Historical strategy allocations cannot be inferred from today’s allocations.</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={query.isFetching || currentLoading} onClick={() => {
+            const next = { from: today, to: today, mode: "position" };
+            setMode("position"); setFrom(today); setTo(today);
+            if (JSON.stringify(next) === JSON.stringify(range)) void query.refetch(); else setRange(next);
+          }}>Compare with current holdings</Button>
+          {tableScopeLabel !== "All stocks" && onShowAllStocks && <Button variant="outline" onClick={onShowAllStocks}>Show all stocks in table</Button>}
+        </div>
+        <p className="text-xs text-muted-foreground">Current values use the holdings page’s dated prices. A same-date check compares quantities, values and price dates; it does not assume every mark is today’s close.</p>
+      </section>
       <div className="flex flex-wrap gap-2">
         <Button variant={mode === "position" ? "default" : "outline"} onClick={() => switchMode("position")}>Position on a date</Button>
         <Button variant={mode === "bridge" ? "default" : "outline"} onClick={() => switchMode("bridge")}>Movement bridge</Button>
@@ -68,6 +98,16 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned }: {
       {valid && range && !matchesDraft && <p role="status" className="text-sm text-muted-foreground">Dates changed. Click Show history to calculate the selected dates.</p>}
       {query.isError && matchesDraft && <p role="alert" className="text-sm text-destructive">{(query.error as Error).message}</p>}
       {query.data && !query.isFetching && matchesDraft && <div className="space-y-3">
+        {comparison && <section className="rounded border p-3 text-sm" data-testid="stock-current-comparison">
+          <h3 className="font-semibold">Same-date check · {today} · All stocks</h3>
+          <p>{comparison.matched} holdings match the current table’s full scope; {comparison.differences.length} differences require attention.</p>
+          {comparison.differences.length > 0 && <details open><summary className="cursor-pointer">Stock-by-stock differences</summary>
+            <ul className="mt-2 space-y-2">{comparison.differences.map((r, index) => <li key={index}>
+              <strong>{r.name}</strong> · {r.reason}
+              <p>Current: {shares(r.currentQuantity)} shares · {money(r.currentValue, r.currency)}; reconstructed: {shares(r.historyQuantity)} shares · {money(r.historyValue, r.currency)}</p>
+            </li>)}</ul>
+          </details>}
+        </section>}
         <p className="text-sm font-medium">{range?.mode === "position" ? `Position at close on ${query.data.to}` :
           `Closing positions: ${query.data.from} → ${query.data.to}. Transactions after From, through To.`}</p>
         {(query.data.totals || []).map((t: any) => <div key={t.currency} className="rounded border p-3 text-sm">
