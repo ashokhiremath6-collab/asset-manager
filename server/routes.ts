@@ -252,6 +252,8 @@ import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { savedPurchaseLinkCandidates } from "./legacy-stock-continuity";
+import { loadDatedStockContext, datedStocksFromContext } from "./direct-stock-dated-service";
+import { aggregatePeriodRows } from "@shared/period-report";
 import { selectDirectStockReportRows } from "./direct-stock-report-scope";
 import { resolveInvestmentPositionLinks } from "./investment-position-links";
 import { explicitInvestmentLinkIssue, matchesInvestmentHistoryReviewRow } from "./investment-history-association";
@@ -10370,6 +10372,31 @@ export async function registerRoutes(
     res.json(data);
   });
 
+  app.get("/api/direct-stocks/dated-history", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const today = currentIstIsoDate();
+    const from = String(req.query.from || today), to = String(req.query.to || today);
+    if (!isValidIso(from) || !isValidIso(to) || from > to || to > today) {
+      return res.status(400).json({ message: "Choose valid dates in YYYY-MM-DD format, with From on or before To and neither in the future." });
+    }
+    try {
+      const entities = await withTenantDbContext(getUserId(req), tenantId, tx => storage.getEntities(undefined, tenantId, tx));
+      const requested = typeof req.query.entityIds === "string" ? req.query.entityIds.split(",").filter(Boolean) : null;
+      if (requested?.some(id => !entities.some(e => e.id === id))) return res.status(400).json({ message: "Selected owner is not in this workspace." });
+      const selected = requested ? new Set(requested) : null;
+      const selectedNames = selected ? new Set(entities.filter(e => selected.has(e.id) &&
+        entities.filter(other => other.name.trim().toUpperCase() === e.name.trim().toUpperCase()).length === 1)
+        .map(e => e.name.trim().toUpperCase())) : null;
+      const matches = (entityId?: string | null, entityName?: string | null) => matchesIdentitySafeEntityScope({ entityId, entityName }, {
+        entityIds: selected, uniqueEntityNames: selectedNames, includeUnassigned: req.query.includeUnassigned === "1",
+      });
+      const context = await withTenantDbContext(getUserId(req), tenantId, tx => loadDatedStockContext(tx, tenantId, matches));
+      res.json(await datedStocksFromContext(context, from, to, today));
+    } catch (error) {
+      res.status(500).json({ message: "The dated stock history could not be built. No records were changed." });
+    }
+  });
+
   app.get("/api/trade-transactions/direct-equity-complete-history", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -11549,11 +11576,14 @@ export async function registerRoutes(
   }) => {
       const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
       const currentFy = currentIndianFy(todayIst);
-      const startDate = intelligence?.intent.start ?? (typeof req.query.startDate === "string" ? req.query.startDate : currentFy.start);
+      const requestedStartDate = intelligence?.intent.start ?? (typeof req.query.startDate === "string" ? req.query.startDate : currentFy.start);
       const endDate = intelligence?.intent.end ?? (typeof req.query.endDate === "string" ? req.query.endDate : todayIst);
-      if (!isValidIso(startDate) || !isValidIso(endDate)) {
+      if (!isValidIso(requestedStartDate) || !isValidIso(endDate)) {
         throw Object.assign(new Error("startDate and endDate must be valid YYYY-MM-DD dates"), { status: 400 });
       }
+      // A net-worth bridge compares two closing positions, not the day before
+      // the user's From date. Period-performance keeps its inclusive convention.
+      const startDate = req.path.endsWith("/dashboard/bridge") ? addDaysIso(requestedStartDate, 1) : requestedStartDate;
       if (startDate > endDate) {
         throw Object.assign(new Error("startDate cannot be after endDate"), { status: 400 });
       }
@@ -11634,8 +11664,9 @@ export async function registerRoutes(
       const performanceOptions = {
         startDate,
         endDate,
-        portfolios: intelligence && intelligence.intent.assetClass !== "ALL"
-          ? dbData.ports.filter(p => p.type === intelligence.intent.assetClass) : dbData.ports,
+        portfolios: (intelligence && intelligence.intent.assetClass !== "ALL"
+          ? dbData.ports.filter(p => p.type === intelligence.intent.assetClass) : dbData.ports)
+          .filter(p => p.type !== "DIRECT_EQUITY"),
         snapshots: dbData.snaps,
         getHoldings: async (snapshotId: string) => dbData.holdings.get(snapshotId) || [],
         // Stored text enum columns are wider than the report's literal unions.
@@ -11649,6 +11680,21 @@ export async function registerRoutes(
       if (intelligence) {
         const { resolveIntelligenceStatementWindow } = await import("./portfolio-intelligence");
         report = await resolveIntelligenceStatementWindow(intelligence.intent, report, performanceOptions);
+      }
+      if (!intelligence || ["ALL", "DIRECT_EQUITY"].includes(intelligence.intent.assetClass)) {
+        const stockContext = await withTenantDbContext(getUserId(req), tenantId, tx => loadDatedStockContext(tx, tenantId, matchesEntity));
+        const stocks = await datedStocksFromContext(stockContext, report.openingDate, report.endDate, todayIst);
+        report.investments = [...report.investments.filter(row => row.assetClass !== "DIRECT_EQUITY"), ...stocks.investments];
+        report.excludedAssetClasses = report.excludedAssetClasses.filter(row => row.assetClass !== "DIRECT_EQUITY");
+        report.warnings.push(...stocks.warnings);
+        const classes = [...new Set(report.investments.map(row => `${row.assetClass}|${row.currency}`))];
+        report.assetClasses = classes.map(key => {
+          const [assetClass, currency] = key.split("|");
+          return aggregatePeriodRows(report.investments.filter(row => row.assetClass === assetClass && row.currency === currency),
+            assetClass, currency, report.openingDate, report.endDate);
+        });
+        report.totals = [...new Set(report.investments.map(row => row.currency))].map(currency =>
+          aggregatePeriodRows(report.investments.filter(row => row.currency === currency), "ALL", currency, report.openingDate, report.endDate));
       }
 
       const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
@@ -11688,7 +11734,7 @@ export async function registerRoutes(
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const { report } = await computePeriodPerformance(req, tenantId);
-      res.json(req.path.endsWith("/dashboard/bridge") ? buildDashboardBridge(report) : report);
+      res.json(req.path.endsWith("/dashboard/bridge") ? buildDashboardBridge({ ...report, startDate: report.openingDate }) : report);
     } catch (err: any) {
       console.error("[period-performance] Error:", err);
       res.status(err.status === 400 ? 400 : 500).json({ message: err.message || "Failed to build period performance report" });

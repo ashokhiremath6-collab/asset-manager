@@ -23,3 +23,9 @@ Currency-separated rows alone do not make period returns safe. A monetary event 
 **Why:** Separating a native USD purchase from INR boundary values can leave the INR row showing the purchase-funded increase as profit, even while the separate USD row is unavailable.
 
 **How to apply:** Cover every consumed monetary action, not only BUY/SELL; use exact scoped identity, preserve cancellation of reversals, and make the affected aggregate incomplete rather than silently omitting the contribution.
+
+Net-worth bridges compare actual closing positions on both selected dates; their flows run after From through To. Inclusive period-performance reports retain the prior-day opening convention.
+
+**Why:** Applying the inclusive-period convention to a two-date wealth comparison silently shifts the requested opening position by one day.
+
+**How to apply:** Adapt dates at the bridge boundary consistently for every asset class. Dated stock quantities come from accepted transaction versions, not today's shares or saved-purchase summaries; price gaps and corporate-action valuation gaps must remain explicit.

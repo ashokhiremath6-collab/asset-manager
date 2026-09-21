@@ -34,6 +34,23 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
     ] }],
   })));
   const historyScopes: string[] = [];
+  const datedRequests: string[] = [];
+  await page.route("**/api/direct-stocks/dated-history?*", route => {
+    const url = new URL(route.request().url());
+    datedRequests.push(url.toString());
+    const from = url.searchParams.get("from"), to = url.searchParams.get("to");
+    const single = from === to;
+    return route.fulfill(json({ from, to, complete: !single,
+      totals: [{ currency: "INR", startValue: single ? 0 : 500, endValue: single ? 0 : 840, complete: !single, excludedCount: single ? 1 : 0 }],
+      investments: [{ key: "dated", name: "Prior dated stock", entityName: url.searchParams.get("entityIds"),
+        currency: "INR", openingQuantity: single ? 7 : 5, closingQuantity: 7, quantityStatus: "verified",
+        startValue: single ? null : 500, endValue: single ? null : 840,
+        startValuationDate: single ? null : from, endValuationDate: single ? null : to,
+        purchases: 200, sales: 0, income: 12, fees: 1, marketMovement: 140,
+        reasons: single ? ["Historical price unavailable for this date."] : [],
+        events: single ? [] : [{ id: "event", date: "2026-08-15", action: "BUY", quantity: 2, amount: 200 }],
+      }], warnings: ["Only retained transactions are included."] }));
+  });
   page.on("request", request => {
     if (request.url().includes("complete-history")) historyScopes.push(request.url());
   });
@@ -54,6 +71,25 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await page.getByRole("button", { name: "Import review", exact: true }).click();
   await expect(page.getByText("No holdings are flagged for import review. XIRR calculation issues are listed separately above.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Import review", exact: true }).click();
+
+  const datedPanel = page.getByTestId("dated-stock-history");
+  await datedPanel.locator("summary").first().click();
+  await datedPanel.getByLabel("Stock history to date").fill("2026-08-20");
+  await datedPanel.getByRole("button", { name: "Show history", exact: true }).click();
+  await expect(datedPanel).toContainText("Position at close on 2026-08-20");
+  await expect(datedPanel).toContainText("Known subtotal — 1 unresolved");
+  await datedPanel.getByText("Why unavailable", { exact: true }).click();
+  await expect(datedPanel).toContainText("Historical price unavailable for this date.");
+  expect(datedRequests.at(-1)).toContain("entityIds=astec");
+  expect(datedRequests.at(-1)).toContain("from=2026-08-20");
+  await datedPanel.getByRole("button", { name: "Movement bridge", exact: true }).click();
+  await datedPanel.getByLabel("Stock history from date").fill("2026-08-01");
+  await datedPanel.getByRole("button", { name: "Show history", exact: true }).click();
+  await expect(datedPanel).toContainText("Closing positions: 2026-08-01 → 2026-08-20");
+  await expect(datedPanel).toContainText("Value movement INR 340");
+  await datedPanel.getByText("1 period entries", { exact: true }).click();
+  await expect(datedPanel).toContainText("2026-08-15 · BUY · 2 · INR 200");
+  await page.screenshot({ path: "/tmp/direct-stock-dated-history-ui.png", fullPage: true });
 
   // An explicit page selection still works, but a later sidebar change wins.
   await page.getByTestId("select-direct-stocks-scope").click();

@@ -62,3 +62,9 @@ Raw database extracts are not the application's working ledger. Audits must appl
 Legacy copies with no security identifiers or position lineage may establish continuity only through a unique, exact owner/book/currency/folio/name/purchase-date/quantity/cost match. Human review is still required for name variants.
 
 **Why:** Older copied statements lack stable identifiers, but restoring their actual histories is preferable to substituting current-position purchase summaries. Exact economic evidence is deliberately narrower than name matching; competing ledgers or explicit new-entry lineage must remain blocked.
+
+A retained, independently verified original manual position can also prove a separate fully closed cycle without an ISIN when no current candidate exists.
+
+**Why:** A complete zero-balance ledger against a valid original owner/book reference remains historical evidence after exit; absence of a current listing does not erase its earlier shares.
+
+**How to apply:** Require validated original-source ownership and a complete zero-balance manual cycle; never use this exception to attach to a replacement position or override ambiguous, removed or foreign sources.

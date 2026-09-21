@@ -19,9 +19,10 @@ export function projectClosedStockLedgerHistory(rows: DirectEquityLedgerRow[]): 
   }
   const closed = new Set<string>();
   for (const [id, group] of groups) {
-    // Only missing-source manual ledgers qualify. An existing source rejected
-    // for ownership, folio, removal or lineage remains rejected.
-    if (!group.every(row => row.positionLinkSourceMissing && row.positionLinkBlocked
+    // Missing-source ledgers and independently verified original-source ledgers
+    // can prove a separate closed cycle. Ambiguous, removed and foreign sources
+    // never receive the verified-source flag from the position resolver.
+    if (!group.every(row => (row.positionLinkSourceMissing || row.positionLinkSourceVerified) && row.positionLinkBlocked
       && !row.contractNoteImportId && row.entityId && row.portfolioId
       && ["BUY", "SELL", "DIVIDEND", "INTEREST", "FEE"].includes(row.action)
       && row.tradeDate && assetDateToIso(row.tradeDate) === row.tradeDate

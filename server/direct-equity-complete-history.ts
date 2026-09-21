@@ -16,6 +16,7 @@ export type DirectEquityLedgerRow = {
   appliedHoldingId?: string | null;
   positionLinkBlocked?: boolean;
   positionLinkSourceMissing?: boolean;
+  positionLinkSourceVerified?: boolean;
   positionLinkHistorical?: boolean;
   positionHistoryKey?: string;
   positionLinkReason?: string;
@@ -58,6 +59,7 @@ export type DirectEquityContractNoteImport = {
 };
 
 export type DirectEquityHoldingRow = {
+  portfolioId?: string | null;
   id: string;
   workingHistoryKey?: string;
   workingHistoryIssue?: string;
@@ -93,6 +95,12 @@ export type CompleteHistoryReconciliation = {
 };
 
 export type CompleteHistorySecurity = {
+  /** Optional read-only input for dated position reconstruction, never new trades. */
+  workingHistory?: {
+    portfolioId: string | null; isin: string | null; ticker: string | null;
+    issues: string[];
+    events: Array<{ id: string; action: string; date: string; quantity: number; amount: number }>;
+  };
   entityId: string | null;
   entityName: string;
   securityKey: string;
@@ -475,6 +483,7 @@ function aggregateFlows(events: Array<{ date: string; amount: number; id: string
  * or when the manual rows are explicitly attached to one holding id.
  */
 export function buildDirectEquityCompleteHistory(input: {
+  includeWorkingHistory?: boolean;
   ledgerRows: DirectEquityLedgerRow[];
   holdings: DirectEquityHoldingRow[];
   entityNames?: Record<string, string>;
@@ -655,6 +664,19 @@ export function buildDirectEquityCompleteHistory(input: {
     const xirr = performanceUnavailable ? null
       : calculateXIRR(reportFlows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
     securities.push({
+      ...(input.includeWorkingHistory ? { workingHistory: {
+        portfolioId: bucket.holdings[0]?.portfolioId || bucket.rows[0]?.portfolioId || null,
+        isin: bucket.holdings[0]?.isin || bucket.rows.find(r => r.isin)?.isin || null,
+        ticker: bucket.holdings[0]?.ticker || bucket.rows.find(r => r.ticker)?.ticker || null,
+        issues: [
+          ...bucket.holdings.flatMap(h => h.workingHistoryIssue ? [h.workingHistoryIssue] : []),
+          ...bucket.rows.filter(r => r.positionLinkBlocked && !r.positionLinkHistorical)
+            .map(r => r.positionLinkReason || "Unresolved historical position association."),
+          ...(status === "DISCREPANCY" ? ["Conflicting broker evidence has not been resolved."] : []),
+        ],
+        events: events.map(r => ({ id: r.id, action: r.action, date: r.tradeDate!,
+          quantity: Number(r.quantity || 0), amount: cashAmount(r) || 0 })),
+      } } : {}),
       entityId: bucket.entityId, entityName: input.entityNames?.[bucket.entityId || ""] || bucket.holdings[0]?.entityName || bucket.rows[0]?.entityName || bucket.entityId || "Unassigned",
       securityKey, name: bucket.name, currency: bucket.currency,
       historyBasis: events.length && events.every(row => row.id.startsWith("saved-purchase:")) ? "SAVED_PURCHASE" : "TRANSACTIONS",

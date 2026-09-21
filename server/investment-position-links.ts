@@ -18,6 +18,7 @@ export type LinkedTrade = {
   currency?: string | null; isin?: string | null; ticker?: string | null;
   positionLinkBlocked?: boolean;
   positionLinkSourceMissing?: boolean;
+  positionLinkSourceVerified?: boolean;
   positionLinkHistorical?: boolean;
   positionHistoryKey?: string;
   positionLinkReason?: string;
@@ -105,7 +106,9 @@ export function projectInvestmentPositionLinks<T extends LinkedTrade>(
         return { ...blocked, isin: sourceIsin, positionLinkHistorical: true,
           positionLinkReason: "Retained historical identity; no current position is assigned." };
       }
-      return blocked;
+      return preserveExitedStockIdentity && candidates.length === 0
+        ? { ...blocked, positionLinkSourceVerified: true, ticker: trade.ticker || source.ticker }
+        : blocked;
     }
     const target = candidates[0];
     if (trade.isin && isin(target) && clean(trade.isin) !== isin(target)) return blocked;

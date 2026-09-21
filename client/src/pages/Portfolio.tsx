@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { DirectStockHistoryIssues } from "@/components/DirectStockHistoryIssues";
+import { DatedStockHistoryPanel } from "@/components/DatedStockHistoryPanel";
 import { AssetEntryMenu, AssetEntryAction } from "@/components/AssetEntryMenu";
 import { StockMergerDialog } from "@/components/StockMergerDialog";
 import { Input } from "@/components/ui/input";
@@ -660,6 +661,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           </Button>
         </EntryContainer>
       </div>
+
+      {isDirectEquity && !isSubPortfolio && <DatedStockHistoryPanel
+        entityIds={directHistoryScope.entityIds} includeUnassigned={directHistoryScope.includeUnassigned} />}
 
       {portfolioId && (
         <StockCategoryManagerDialog

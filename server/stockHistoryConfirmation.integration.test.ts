@@ -344,3 +344,38 @@ test("reviewed unlinked purchase adoption is tenant-safe, immutable, quantity-pr
   assert.deepEqual((await db.select().from(equityHoldings).where(eq(equityHoldings.id, target.id)))[0], target);
   assert.deepEqual((await db.select().from(tradeTransactions).where(eq(tradeTransactions.id, original.id)))[0], original);
 });
+
+test("dated positions and Dashboard bridge honor exact dates, owners and read-only history", async () => {
+  const [datedOwner] = await db.insert(entities).values({ tenantId: tenantA, userId: userA, name: `${TAG} dated owner` }).returning();
+  const [target] = await db.insert(equityHoldings).values({
+    snapshotId, companyName: `${TAG} unpriced`, entityId: datedOwner.id, currency: "USD",
+    quantity: 15, purchaseValue: 150, purchaseDate: "2024-01-02", currentValue: 300,
+  }).returning();
+  const saved = await db.insert(tradeTransactions).values([
+    { tenantId: tenantA, portfolioId, portfolioType: "DIRECT_EQUITY", assetType: "equity",
+      entityId: datedOwner.id, name: target.companyName, currency: "USD", action: "BUY",
+      tradeDate: "2024-01-02", quantity: 25, price: 10, amount: 250, appliedHoldingId: target.id },
+    { tenantId: tenantA, portfolioId, portfolioType: "DIRECT_EQUITY", assetType: "equity",
+      entityId: datedOwner.id, name: target.companyName, currency: "USD", action: "SELL",
+      tradeDate: "2024-06-06", quantity: 10, price: 12, amount: 120, appliedHoldingId: target.id },
+  ]).returning();
+  const path = `/api/direct-stocks/dated-history?from=2024-01-02&to=2024-01-02&entityIds=${datedOwner.id}`;
+  const dated = await api(path);
+  assert.equal(dated.status, 200, JSON.stringify(dated.body));
+  assert.equal(dated.body.investments.length, 1);
+  assert.equal(dated.body.investments[0].closingQuantity, 25, "later sale must not leak into January holdings");
+  assert.equal(dated.body.investments[0].endValue, null, "no ticker/ISIN means no invented historical valuation");
+  assert.equal((await api(path, { user: "other" })).status, 400);
+  assert.equal((await api("/api/direct-stocks/dated-history?from=invalid&to=2024-01-02")).status, 400);
+  assert.equal((await api("/api/direct-stocks/dated-history?from=2999-01-01&to=2999-01-02")).status, 400);
+  const bridge = await api(`/api/dashboard/bridge?startDate=2024-01-02&endDate=2024-06-06&entityIds=${datedOwner.id}`);
+  assert.equal(bridge.status, 200, JSON.stringify(bridge.body));
+  assert.equal(bridge.body.openingDate, "2024-01-02", "From is an actual closing boundary, not the previous day");
+  const stocks = bridge.body.assetClasses.find((r: any) => r.assetClass === "Direct Equity");
+  assert.equal(stocks.details[0].openingQuantity, 25); assert.equal(stocks.details[0].closingQuantity, 15);
+  assert.equal(stocks.details[0].purchases, 0, "opening-day purchase is already inside opening shares");
+  assert.equal(stocks.details[0].sales, 120);
+  assert.equal(stocks.complete, false);
+  assert.deepEqual((await db.select().from(equityHoldings).where(eq(equityHoldings.id, target.id)))[0], target);
+  assert.deepEqual(await db.select().from(tradeTransactions).where(inArray(tradeTransactions.id, saved.map(r => r.id))).orderBy(tradeTransactions.tradeDate), saved);
+});
