@@ -80,7 +80,7 @@ export async function datedStocksFromContext(context: Awaited<ReturnType<typeof 
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([
-          historicalHoldingValue(book, holding, date),
+          historicalHoldingValue(book, holding, date, { nearestPrior: true }),
           new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), remaining); }),
         ]);
       } finally { if (timer) clearTimeout(timer); }

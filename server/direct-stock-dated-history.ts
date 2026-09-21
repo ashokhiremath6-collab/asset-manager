@@ -73,15 +73,16 @@ export async function buildDatedStockHistory(input: {
         if (quantity === 0) return { marketValue: 0, priceDate: date };
         try {
           const v = await input.value(security, quantity, date);
-          if (!v || !Number.isFinite(v.marketValue) || v.marketValue <= 0 || !isValidIso(v.priceDate) || v.priceDate > date ||
-            Date.parse(`${date}T00:00:00Z`) - Date.parse(`${v.priceDate}T00:00:00Z`) > 7 * 86400000) return null;
+          if (!v || !Number.isFinite(v.marketValue) || v.marketValue <= 0 || !isValidIso(v.priceDate) || v.priceDate > date) return null;
           return v;
         } catch { return null; }
       }
       const start = await boundary(openingQuantity, input.from);
       const end = input.from === input.to ? start : await boundary(closingQuantity, input.to);
-      if (quantityValid && !start && !corporateActionGap) reasons.push(`No verified closing price on or within seven days before ${input.from}.`);
-      if (quantityValid && !end && !corporateActionGap) reasons.push(`No verified closing price on or within seven days before ${input.to}.`);
+      if (quantityValid && !start && !corporateActionGap) reasons.push(`No usable price could be retrieved on or before ${input.from}, including the extended history lookup.`);
+      if (quantityValid && !end && !corporateActionGap) reasons.push(`No usable price could be retrieved on or before ${input.to}, including the extended history lookup.`);
+      const valuationEstimated = !!((start && Date.parse(input.from) - Date.parse(start.priceDate) > 7 * 86400000) ||
+        (end && Date.parse(input.to) - Date.parse(end.priceDate) > 7 * 86400000));
       const invested = purchases + fees, withdrawn = sales + income;
       const status = reasons.length ? "unavailable" as const : "ok" as const;
       const flows = period.filter(e => ["BUY", "SUBSCRIPTION", "SELL", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE"].includes(e.action))
@@ -96,7 +97,7 @@ export async function buildDatedStockHistory(input: {
         key: `${security.entityId || "unassigned"}|${security.currency}|${security.securityKey}`,
         name: security.name, assetClass: "DIRECT_EQUITY", currency: security.currency,
         entityId: security.entityId, entityName: security.entityName,
-        accountId: history?.portfolioId || null, accountName: null, status, reasons: [...new Set(reasons)],
+        accountId: history?.portfolioId || null, accountName: null, status, reasons: [...new Set(reasons)], valuationEstimated,
         openingQuantity, closingQuantity, quantityStatus: quantityValid ? "verified" : "unavailable",
         startValue: start?.marketValue ?? null, endValue: end?.marketValue ?? null,
         startValuationDate: start?.priceDate ?? null, endValuationDate: end?.priceDate ?? null,
@@ -112,7 +113,10 @@ export async function buildDatedStockHistory(input: {
     aggregatePeriodRows(investments.filter(r => r.currency === currency), "DIRECT_EQUITY", currency, input.from, input.to));
   return { from: input.from, to: input.to, dateBasis: "end-of-day-trade-date" as const, investments, totals,
     complete: investments.length > 0 && investments.every(r => r.status === "ok"),
-    warnings: ["Coverage is for retained recorded positions and transactions. Older unrecorded exits cannot be inferred.",
+    warnings: [
+      ...(investments.some(r => r.valuationEstimated) ? ["Some stock valuations use earlier available closing prices more than seven days old. These valuations, movements and returns are estimates; actual price dates are shown for each position."] : []),
+      "The latest available closing price on or before each selected date is used automatically; extended gaps are carried forward as estimates, never filled with a future price.",
+      "Coverage is for retained recorded positions and transactions. Older unrecorded exits cannot be inferred.",
       "Purchases and sales are transfers between investments and cash, not automatically net-worth gains. No bank entries are created.",
       "Market / other movement is the valuation residual; separately recorded income and fees are disclosed rather than hidden in it."],
   };

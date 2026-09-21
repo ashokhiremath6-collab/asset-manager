@@ -251,10 +251,50 @@ async function resolveIsinSymbols(isin: string): Promise<string[]> {
   }
 }
 
+/** Price lookup policy is explicit: other reports retain their strict freshness rule. */
+export async function stockCloseOnOrBefore(input: {
+  symbol: string; date: string; currency: string; nearestPrior?: boolean;
+  fetchChart?: (start: string, end: string) => Promise<any>;
+}): Promise<HistoricalHoldingValue | null> {
+  const fetchChart = input.fetchChart ?? (async (start: string, end: string) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        yahooFinance.chart(input.symbol, {
+          period1: new Date(`${start}T00:00:00Z`),
+          period2: new Date(`${end}T00:00:00Z`), interval: "1d",
+        } as any, { validateResult: false } as any),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("historical chart timeout")), 12000); }),
+      ]);
+    } finally { if (timer) clearTimeout(timer); }
+  });
+  // Normal liquid stocks use a small request. Only gaps trigger the provider's
+  // full available history; never choose a later close to fill a historical gap.
+  const starts = [addDaysIso(input.date, -10), ...(input.nearestPrior ? ["1970-01-01"] : [])];
+  for (const start of starts) {
+    try {
+      const result = await fetchChart(start, addDaysIso(input.date, 1));
+      if (!isAcceptableQuoteCurrency(result?.meta?.currency, input.currency)) return null;
+      const quotes = (result?.quotes || []).map((q: any) => ({
+        date: quoteDateIso(q?.date), price: Number(q?.close),
+      })).filter((q: any) => q.date && q.date <= input.date && Number.isFinite(q.price) && q.price > 0)
+        .sort((a: any, b: any) => b.date.localeCompare(a.date));
+      const quote = quotes[0];
+      if (quote && (input.nearestPrior || quote.date >= addDaysIso(input.date, -7))) {
+        return { marketValue: quote.price, priceDate: quote.date, source: "historical_stock_close" };
+      }
+    } catch {
+      // A second bounded request also recovers a transient short-window failure.
+    }
+  }
+  return null;
+}
+
 async function stockValueOnDate(
   portfolio: GainsPortfolio,
   holding: GainsHolding,
   boundaryDate: string,
+  nearestPrior = false,
 ): Promise<HistoricalHoldingValue | null> {
   if (!(holding.quantity > 0)) return null;
   let candidates: string[];
@@ -269,46 +309,15 @@ async function stockValueOnDate(
   const expectedCurrency = ((holding.currency || portfolio.currency || "INR") as string).toUpperCase();
 
   for (const symbol of candidates) {
-    const key = `stock:${symbol}:${boundaryDate}`;
+    const key = `stock:${symbol}:${boundaryDate}:${expectedCurrency}:${nearestPrior ? "nearest" : "strict"}`;
     if (priceCache.has(key)) {
       const cached = priceCache.get(key)!;
       if (cached) return { ...cached, marketValue: cached.marketValue * holding.quantity };
       continue;
     }
     try {
-      const result: any = await Promise.race([
-        yahooFinance.chart(symbol, {
-          period1: new Date(`${addDaysIso(boundaryDate, -10)}T00:00:00Z`),
-          period2: new Date(`${addDaysIso(boundaryDate, 1)}T00:00:00Z`),
-          interval: "1d",
-        } as any, { validateResult: false } as any),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("historical chart timeout")), 12_000)),
-      ]);
-      // A resolved listing in another currency (or a minor unit like GBp
-      // pence) would misvalue the holding — skip it.
-      if (!isAcceptableQuoteCurrency(result?.meta?.currency, expectedCurrency)) continue;
-      const candidatesOnOrBefore = (result?.quotes || [])
-        .map((quote: any) => ({
-          date: quoteDateIso(quote?.date),
-          price: Number(quote?.close ?? quote?.adjclose),
-        }))
-        .filter((quote: any) =>
-          quote.date &&
-          quote.date <= boundaryDate &&
-          Number.isFinite(quote.price) &&
-          quote.price >= 0)
-        .sort((a: any, b: any) => b.date.localeCompare(a.date));
-      const quote = candidatesOnOrBefore[0];
-      if (!quote || quote.date < addDaysIso(boundaryDate, -7)) {
-        priceCache.set(key, null);
-        continue;
-      }
-      const unitValue: HistoricalHoldingValue = {
-        marketValue: quote.price,
-        priceDate: quote.date,
-        source: "historical_stock_close",
-      };
+      const unitValue = await stockCloseOnOrBefore({ symbol, date: boundaryDate, currency: expectedCurrency, nearestPrior });
+      if (!unitValue) continue; // Absence and transient provider failures must remain retryable.
       priceCache.set(key, unitValue);
       return { ...unitValue, marketValue: unitValue.marketValue * holding.quantity };
     } catch {
@@ -406,12 +415,13 @@ export async function historicalHoldingValue(
   portfolio: GainsPortfolio,
   holding: GainsHolding,
   boundaryDate: string,
+  options?: { nearestPrior?: boolean },
 ): Promise<HistoricalHoldingValue | null> {
   if (portfolio.type === "MUTUAL_FUND") {
     return mutualFundValueOnDate(holding, boundaryDate);
   }
   if (portfolio.type === "DIRECT_EQUITY" || portfolio.type === "FOREIGN_STOCKS") {
-    return stockValueOnDate(portfolio, holding, boundaryDate);
+    return stockValueOnDate(portfolio, holding, boundaryDate, options?.nearestPrior);
   }
   return null;
 }

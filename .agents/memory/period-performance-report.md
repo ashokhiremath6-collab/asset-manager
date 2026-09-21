@@ -29,3 +29,9 @@ Net-worth bridges compare actual closing positions on both selected dates; their
 **Why:** Applying the inclusive-period convention to a two-date wealth comparison silently shifts the requested opening position by one day.
 
 **How to apply:** Adapt dates at the bridge boundary consistently for every asset class. Dated stock quantities come from accepted transaction versions, not today's shares or saved-purchase summaries; price gaps and corporate-action valuation gaps must remain explicit.
+
+For Direct Stocks dated views and their bridge contribution, use the latest available close on or before the requested date, even beyond seven days; disclose older carried-forward values as estimates.
+
+**Why:** The user explicitly prefers an automatic nearest-earlier valuation over managing routine stale-price exceptions. A later price would introduce information unavailable at the requested date.
+
+**How to apply:** Expand the historical lookup automatically when the recent window is empty, retain actual quote dates, include estimates in scoped totals, and anchor estimated period returns to the requested dates. Keep this opt-in policy separate from stricter consumers and retain currency, identity, quantity and corporate-action safeguards.

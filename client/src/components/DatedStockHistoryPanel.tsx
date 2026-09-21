@@ -52,11 +52,12 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned }: {
         <p className="text-sm font-medium">{range?.mode === "position" ? `Position at close on ${query.data.to}` :
           `Closing positions: ${query.data.from} → ${query.data.to}. Transactions after From, through To.`}</p>
         {(query.data.totals || []).map((t: any) => <div key={t.currency} className="rounded border p-3 text-sm">
-          <strong>{t.complete ? "Recorded-position total" : t.investmentCount === 0
+          <strong>{t.complete ? (t.estimatedCount > 0 ? "Estimated recorded-position total" : "Recorded-position total") : t.investmentCount === 0
             ? `Valuation unavailable — ${t.excludedCount} unresolved`
             : `Known subtotal — ${t.excludedCount} unresolved`} ({t.currency})</strong>
           {t.investmentCount === 0 ? <p>No positions could be fully valued. This is unavailable, not a zero portfolio value.</p> :
             <p>Opening {money(t.startValue, t.currency)} · Closing {money(t.endValue, t.currency)} · Value movement {money(t.endValue - t.startValue, t.currency)}</p>}
+          {t.estimatedCount > 0 && <p>{t.estimatedCount} positions automatically valued using older available closes.</p>}
         </div>)}
         <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left">
           <th className="p-2">Stock / owner</th><th className="p-2">Shares at start / end</th><th className="p-2">Opening / closing value</th>
@@ -70,6 +71,7 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned }: {
             <td className="p-2">{money(r.income, r.currency)} / {money(r.fees, r.currency)}</td><td className="p-2">{money(r.marketMovement, r.currency)}</td></>}
           <td className="p-2 text-xs">{r.quantityStatus === "verified" ? "Quantity reconciled" : "History unresolved"}
             <p>Prices: {r.startValuationDate || "—"} / {r.endValuationDate || "—"}</p>
+            {r.valuationEstimated && <p className="text-muted-foreground">Estimated using latest available earlier close.</p>}
             {r.reasons?.length > 0 && <details><summary className="cursor-pointer text-amber-700">Why unavailable</summary>{r.reasons.map((s: string) => <p key={s}>{s}</p>)}</details>}
             {!!r.events?.length && <details><summary className="cursor-pointer underline">{r.events.length} period entries</summary>
               {r.events.map((e: any) => <p key={e.id}>{e.date} · {e.action} · {shares(e.quantity)} · {money(e.amount, r.currency)}</p>)}</details>}

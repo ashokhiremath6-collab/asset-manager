@@ -76,7 +76,6 @@ test("a verified original manual position without an ISIN can still prove a sepa
 
 test("missing prices preserve verified quantities but cannot produce a complete wealth bridge", async () => {
   for (const price of [null, { marketValue: 1200, priceDate: "2026-09-02", source: "historical_stock_close" as const },
-    { marketValue: 1200, priceDate: "2026-08-01", source: "historical_stock_close" as const },
     { marketValue: 1200, priceDate: "invalid", source: "historical_stock_close" as const }]) {
     const r = await buildDatedStockHistory({ from: "2026-09-01", to: "2026-09-01", today: "2027-01-01",
       securities: securities(), value: async () => price });
@@ -84,6 +83,23 @@ test("missing prices preserve verified quantities but cannot produce a complete 
     assert.equal(r.investments[0].endValue, null); assert.equal(r.complete, false);
     assert.equal(r.totals[0].excludedCount, 1);
   }
+});
+
+test("older available closes automatically provide estimated valuations, totals and aligned period returns", async () => {
+  const r = await buildDatedStockHistory({ from: "2026-09-01", to: "2027-01-01", today: "2027-01-01",
+    securities: securities(), value: async (_s, q) => ({
+      marketValue: q * 10, priceDate: "2026-08-01", source: "historical_stock_close",
+    }) });
+  const row = r.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 1000);
+  assert.equal(row.endValue, 700);
+  assert.equal(row.startValuationDate, "2026-08-01");
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(r.totals[0].estimatedCount, 1);
+  assert.equal(r.totals[0].complete, true);
+  assert.ok(Math.abs(row.irrPct! - r.totals[0].irrPct!) < 1e-8);
+  assert.ok(r.warnings.some(w => w.includes("estimates")));
 });
 
 test("quantity gaps, saved purchase summaries and rejected identities are never fabricated history", async () => {

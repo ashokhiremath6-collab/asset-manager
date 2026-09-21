@@ -25,6 +25,8 @@ export interface PeriodInvestmentRow {
   /** Actual dates the boundary values are as of (statement or price date). */
   startValuationDate: string | null;
   endValuationDate: string | null;
+  /** Older stock closes carried forward to the requested boundaries by explicit policy. */
+  valuationEstimated?: boolean;
   invested: number;   // money put in during the period
   withdrawn: number;  // money taken out during the period
   gain: number | null;
@@ -44,6 +46,7 @@ export interface PeriodAggregateRow {
   investmentCount: number;
   excludedCount: number;
   complete: boolean;
+  estimatedCount?: number;
 }
 
 /**
@@ -68,13 +71,13 @@ export function aggregatePeriodRows(
   const cashFlows: { date: Date; amount: number }[] = [];
   for (const row of ok) {
     if ((row.startValue || 0) > 0) {
-      cashFlows.push({ date: new Date(`${row.startValuationDate || openingDate}T00:00:00Z`), amount: -(row.startValue || 0) });
+      cashFlows.push({ date: new Date(`${row.valuationEstimated ? openingDate : row.startValuationDate || openingDate}T00:00:00Z`), amount: -(row.startValue || 0) });
     }
     for (const flow of row.flows) {
       if (flow.amount !== 0) cashFlows.push({ date: new Date(`${flow.date}T00:00:00Z`), amount: flow.amount });
     }
     if ((row.endValue || 0) > 0) {
-      cashFlows.push({ date: new Date(`${row.endValuationDate || endDate}T00:00:00Z`), amount: row.endValue || 0 });
+      cashFlows.push({ date: new Date(`${row.valuationEstimated ? endDate : row.endValuationDate || endDate}T00:00:00Z`), amount: row.endValue || 0 });
     }
   }
   let irrPct: number | null = null;
@@ -98,5 +101,6 @@ export function aggregatePeriodRows(
     investmentCount: ok.length,
     excludedCount: rows.length - ok.length,
     complete: rows.length > 0 && ok.length === rows.length,
+    estimatedCount: ok.filter(r => r.valuationEstimated).length,
   };
 }
