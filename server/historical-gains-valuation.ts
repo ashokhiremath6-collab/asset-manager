@@ -1,5 +1,6 @@
 import YahooFinanceDefault from "yahoo-finance2";
-import { fetchNavHistory, getAmfiNavByIsin } from "./mf-data";
+import { getAmfiNavByIsin } from "./mf-data";
+import { fetchMfNavWindow } from "./mf-nav-window";
 import { toYahooTicker } from "./financial-data";
 import {
   addDaysIso,
@@ -392,9 +393,9 @@ async function mutualFundValueOnDate(
     return cached ? { ...cached, marketValue: cached.marketValue * holding.quantity } : null;
   }
 
-  const history = await fetchNavHistory(schemeCode).catch(() => null);
+  const history = await fetchMfNavWindow(schemeCode, boundaryDate).catch(() => null);
   // Do not turn transport failures into permanently cached missing historical prices.
-  if (!history?.data?.length) throw new RetryableMfNavError();
+  if (!history) throw new RetryableMfNavError();
   const match = (history?.data || [])
     .map((entry: any) => ({
       date: parseMfNavDate(String(entry.date || "")),

@@ -20,3 +20,9 @@ Provider failures and report-budget exhaustion are retryable coverage failures, 
 **Why:** A bounded report can finish before an upstream retry succeeds; treating the timeout as a permanent missing price made normal funds appear to have historical gaps.
 
 **How to apply:** Preserve the distinction through caching and the user-facing result. Never relax the exact-scheme/seven-day rule to make a retry succeed, and never cache a failed lookup as a permanent missing valuation.
+
+Use the provider's bounded startDate/endDate query for single-date valuations, not full fund history or a current-NAV overlay.
+
+**Why:** Repeated production Canara full-history timeouts persisted after adding retries. The same exact scheme's seven-day range returned the requested historical NAV in under a second in the application check. Retrying oversized requests alone did not solve the underlying cost.
+
+**How to apply:** Keep range responses separate from full-history performance caches; validate returned scheme identity and still enforce date eligibility locally even if the provider ignores range parameters.
