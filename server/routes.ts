@@ -5609,7 +5609,10 @@ export async function registerRoutes(
           },
           valuationDate: null,
           terminalXirrAsOf: null,
-          ...(historyRequested ? { datedHistory: { from: historyFrom, to: historyTo, investments: [], totals: [] } } : {}),
+          ...(historyRequested ? {
+            datedHistory: { from: historyFrom, to: historyTo, investments: [], totals: [] },
+            datedEtfHistory: { from: historyFrom, to: historyTo, investments: [], totals: [] },
+          } : {}),
         };
       }
 
@@ -5757,13 +5760,17 @@ export async function registerRoutes(
       }
 
       const performancePositions = buildMfPortfolioPositions(allHoldings, mfTransactions, mfPortfolios, allEntities);
-      const datedHistory = historyRequested ? await (await import("./mf-dated-history")).buildDatedMfHistory({
+      const historyInput = {
         from: historyFrom, to: historyTo, today: historyToday,
         holdings: allHoldings,
         positions: buildMfPortfolioPositions(allHoldings, mfTransactions,
           allPortfolios.filter(p => p.type === "MUTUAL_FUND"), allEntities),
         transactions: mfTransactions,
-      }) : undefined;
+      };
+      const [datedHistory, datedEtfHistory] = historyRequested ? await Promise.all([
+        (await import("./mf-dated-history")).buildDatedMfHistory(historyInput),
+        (await import("./mf-dated-history")).buildDatedMfHistory({ ...historyInput, assetClass: "EQUITY_ETF" }),
+      ]) : [undefined, undefined];
       return {
         holdings: allHoldings,
         totalValue,
@@ -5771,7 +5778,7 @@ export async function registerRoutes(
         entityBreakdown,
         portfolioCount: mfPortfolios.length,
         performancePositions,
-        ...(datedHistory ? { datedHistory } : {}),
+        ...(datedHistory ? { datedHistory, datedEtfHistory } : {}),
         asOfDate: liveNavDate || latestDate,
         valuationDate: minimumValuationDate(valuationMarks),
         terminalXirrAsOf: minimumValuationDate(valuationMarks),
@@ -11747,7 +11754,8 @@ export async function registerRoutes(
         const funds = await loadConsolidatedMf(req, tenantId, { from: report.openingDate, to: report.endDate });
         if (!funds.datedHistory) throw new Error("Mutual fund dated history was not returned.");
         const { connectMfBridge } = await import("./mf-bridge-contribution");
-        connectMfBridge(report, funds.datedHistory, funds.holdings, matchesEntity);
+        if (!funds.datedEtfHistory) throw new Error("Equity ETF dated history was not returned.");
+        connectMfBridge(report, funds.datedHistory, funds.holdings, matchesEntity, funds.datedEtfHistory);
       }
 
       const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]

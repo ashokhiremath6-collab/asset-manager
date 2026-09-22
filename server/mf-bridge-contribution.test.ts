@@ -80,6 +80,25 @@ test("register and dashboard bridge call the same source loader, with legacy bri
   const routes = readFileSync(new URL("./routes.ts", import.meta.url), "utf8");
   assert.match(routes, /res\.json\(await loadConsolidatedMf\(req, tenantId/);
   assert.match(routes, /loadConsolidatedMf\(req, tenantId, \{ from: report\.openingDate, to: report\.endDate \}\)/);
-  assert.match(routes, /connectMfBridge\(report, funds\.datedHistory, funds\.holdings, matchesEntity\)/);
+  assert.match(routes, /connectMfBridge\(report, funds\.datedHistory, funds\.holdings, matchesEntity, funds\.datedEtfHistory\)/);
   assert.match(routes, /req\.path\.endsWith\("\/dashboard\/bridge"\) && p\.type === "MUTUAL_FUND"/);
+});
+
+test("ETF contribution replaces exclusion and old rows, stays separate, and totals count each source once", async () => {
+  const { holdings, history } = await source();
+  const etfs = { ...history, investments: history.investments.map(row => ({
+    ...row, key: `etf-${row.key}`, name: "Nifty ETF", assetClass: "EQUITY_ETF",
+  })) };
+  const report = base();
+  report.excludedAssetClasses.push({ assetClass: "EQUITY_ETF", reason: "Old exclusion" });
+  report.investments.push({ ...etfs.investments[0], endValue: 99999 });
+  connectMfBridge(report, history, holdings, id => id === "a", etfs);
+  assert.equal(report.excludedAssetClasses.length, 0);
+  assert.equal(report.assetClasses.find(row => row.assetClass === "EQUITY_ETF")?.endValue, 2000);
+  assert.equal(report.assetClasses.find(row => row.assetClass === "MUTUAL_FUND")?.endValue, 2000);
+  assert.equal(report.totals[0].endValue, 4000);
+  assert.equal(report.totals[0].excludedCount, 2);
+  assert.equal(report.totals[0].complete, false);
+  assert.match(report.warnings.join(" "), /Equity ETFs use the same saved-entry/);
+  assert.equal(buildDashboardBridge(report).assetClasses.find(row => row.assetClass === "Equity ETFs")?.totalDelta, 1000);
 });

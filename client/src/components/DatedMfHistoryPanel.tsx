@@ -6,9 +6,10 @@ import { usePrivacy } from "@/contexts/PrivacyContext";
 import { aggregatePeriodRows } from "@shared/period-report";
 import type { DatedMfRow } from "../../../server/mf-dated-history";
 
-export function DatedMfHistoryPanel({ matches, scopeLabel }: {
+export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false }: {
   matches: (row: { entityId?: string | null; entityName?: string | null }) => boolean;
   scopeLabel: string;
+  equityEtfs?: boolean;
 }) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const [bridge, setBridge] = useState(false);
@@ -16,13 +17,14 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
   const [range, setRange] = useState<{ from: string; to: string; bridge: boolean } | null>(null);
   const { privacyMode } = usePrivacy();
   const query = useQuery<{ from: string; to: string; investments: DatedMfRow[] }>({
-    queryKey: ["mf-consolidated", "dated-history", range], enabled: !!range, retry: false, staleTime: 0,
+    queryKey: ["mf-consolidated", "dated-history", equityEtfs, range], enabled: !!range, retry: false, staleTime: 0,
     queryFn: async () => {
       const params = new URLSearchParams({ historyFrom: range!.from, historyTo: range!.to });
       const response = await fetch(`/api/portfolios/mf-consolidated?${params}`, { credentials: "include" });
       const result = await response.json();
-      if (!response.ok || !result.datedHistory) throw new Error(result.message || "Could not load fund history.");
-      return result.datedHistory;
+      const history = equityEtfs ? result.datedEtfHistory : result.datedHistory;
+      if (!response.ok || !history) throw new Error(result.message || "Could not load fund history.");
+      return history;
     },
   });
   const money = (n: number | null, c: string) => n == null ? "Unavailable" : privacyMode ? "••••" : `${c} ${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -32,7 +34,7 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
   const valid = !!to && to <= today && (!bridge || (!!from && from <= to));
   const rows = (query.data?.investments || []).filter(matches);
   const totals = [...new Set(rows.map(r => r.currency))].map(c =>
-    aggregatePeriodRows(rows.filter(r => r.currency === c), "MUTUAL_FUND", c, range?.from || to, range?.to || to));
+    aggregatePeriodRows(rows.filter(r => r.currency === c), equityEtfs ? "EQUITY_ETF" : "MUTUAL_FUND", c, range?.from || to, range?.to || to));
   const display = rows.filter(r => bridge || r.closingUnits !== 0 || r.status !== "ok");
   const unresolved = rows.filter(r => r.status !== "ok");
   const retryable = unresolved.filter(r => r.retryable);
@@ -45,9 +47,11 @@ export function DatedMfHistoryPanel({ matches, scopeLabel }: {
     if (JSON.stringify(next) === JSON.stringify(range)) void query.refetch(); else setRange(next);
   };
   return <details className="min-w-0 max-w-full rounded-lg border bg-card p-4" data-testid="dated-mf-history">
-    <summary className="cursor-pointer font-semibold">Historical positions &amp; Equity Mutual Funds bridge</summary>
+    <summary className="cursor-pointer font-semibold">Historical positions &amp; {equityEtfs ? "Equity ETFs" : "Equity Mutual Funds"} bridge</summary>
     <div className="mt-4 space-y-4">
-      <p className="text-sm">Scope: {scopeLabel}. Includes recorded redeemed funds; excludes the separate Equity ETFs section. Search and sort do not restrict this report.</p>
+      <p className="text-sm">Scope: {scopeLabel}. {equityEtfs
+        ? "Includes recorded exited equity ETFs; excludes mutual funds, Liquid BeES, debt and commodity ETFs. Dated values use exact-scheme NAVs, not exchange execution prices."
+        : "Includes recorded redeemed funds; excludes the separate Equity ETFs section."} Search and sort do not restrict this report.</p>
       <p className="text-sm text-muted-foreground">Read-only reconciliation based on current entries. Recorded transactions take priority. Where there is no related ledger history, saved units, purchase date and purchase value are used with the assumption shown below. Dates are end-of-day; movements are after From through To.</p>
       <div className="flex flex-wrap gap-2">
         <Button variant={!bridge ? "default" : "outline"} onClick={() => setBridge(false)}>Position on a date</Button>

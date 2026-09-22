@@ -9,6 +9,34 @@ const trade = (id: string, action: string, tradeDate: string, quantity: number, 
   id, action, tradeDate, quantity, amount, portfolioId: "book", entityId: "owner", currency: "INR", appliedHoldingId: "h",
 });
 const trades = [trade("buy", "BUY", "2026-08-01", 100, 1000), trade("sell", "SELL", "2026-09-05", 20, 300)];
+test("equity ETF bridge reuses ledger units and flows, stays disjoint from funds and preserves fractional units", async () => {
+  const h = { ...holding, companyName: "Nippon India Nifty BeES", quantity: 80.125 };
+  const txns = [trade("buy", "BUY", "2026-08-01", 100.125, 1000), trade("sell", "SELL", "2026-09-05", 20, 300)];
+  const r = await run({ holding: h, transactions: txns, assetClass: "EQUITY_ETF" });
+  assert.equal(r.investments[0].assetClass, "EQUITY_ETF");
+  assert.equal(r.investments[0].openingUnits, 100.125);
+  assert.equal(r.investments[0].closingUnits, 80.125);
+  assert.equal(r.investments[0].redemptions, 300);
+  assert.equal(r.totals[0].assetClass, "EQUITY_ETF");
+  assert.equal((await run({ holding: h, transactions: txns })).investments.length, 0);
+  for (const companyName of ["Liquid BeES", "Gold ETF", "Bharat Bond ETF", "Ordinary Equity Fund"]) {
+    assert.equal((await run({ holding: { ...holding, companyName }, assetClass: "EQUITY_ETF" })).investments.length, 0);
+  }
+});
+
+test("ETF saved entries, exits and missing prices follow fund safeguards", async () => {
+  const h = { ...holding, companyName: "Nifty 50 ETF", purchaseDate: "2026-08-01", purchaseValue: 800 };
+  const saved = await run({ holding: h, transactions: [], assetClass: "EQUITY_ETF" });
+  assert.equal(saved.investments[0].historyBasis, "saved_entries");
+  assert.equal(saved.investments[0].status, "ok");
+  const missing = await run({ holding: h, transactions: [], assetClass: "EQUITY_ETF", value: async () => null });
+  assert.equal(missing.totals[0].complete, false);
+  const exited = await run({ holding: { ...h, quantity: 0 }, assetClass: "EQUITY_ETF", position: { closed: true },
+    transactions: [trade("buy", "BUY", "2026-08-01", 100, 1000), trade("sell", "SELL", "2026-09-05", 100, 1500)] });
+  assert.equal(exited.investments[0].closingUnits, 0);
+  assert.equal(exited.investments[0].endValue, 0);
+  assert.equal(exited.investments[0].redemptions, 1500);
+});
 test("temporary NAV failures are retryable and excluded, then recover without changing entries", async () => {
   const failed = await run({ to: "2026-09-01", value: async () => { throw new RetryableMfNavError(); } });
   const row = failed.investments[0];

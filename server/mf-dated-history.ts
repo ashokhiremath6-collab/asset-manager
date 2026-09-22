@@ -29,10 +29,12 @@ export type DatedMfRow = PeriodInvestmentRow & {
 export async function buildDatedMfHistory(input: {
   from: string; to: string; today: string;
   holdings: any[]; positions: MfPortfolioPosition[]; transactions: Trade[];
+  assetClass?: "MUTUAL_FUND" | "EQUITY_ETF";
   value?: (holding: any, units: number, date: string) => Promise<HistoricalHoldingValue | null>;
 }) {
   const active = selectCurrentLedgerVersions(input.transactions);
-  const positions = input.positions.filter(p => !isEquityEtfHolding(p));
+  const assetClass = input.assetClass || "MUTUAL_FUND";
+  const positions = input.positions.filter(p => isEquityEtfHolding(p) === (assetClass === "EQUITY_ETF"));
   const claims = new Map<string, number>();
   for (const p of positions) for (const id of new Set(p.ledgerIds)) claims.set(id, (claims.get(id) || 0) + 1);
   const current = new Map(input.holdings.map(h => [h.id, h]));
@@ -182,7 +184,7 @@ export async function buildDatedMfHistory(input: {
         { date: new Date(input.to), amount: end!.marketValue },
       ]) : null;
       investments.push({ key: p.id, retryable: retryDates.size > 0, currentHoldingId: p.closed ? null : p.id, name: p.companyName,
-        assetClass: "MUTUAL_FUND", currency: p.currency, entityId: p.entityId || null, entityName: p.entityName,
+        assetClass, currency: p.currency, entityId: p.entityId || null, entityName: p.entityName,
         accountId: p.portfolioId, accountName: null, folio: h.accountId || null, status, reasons: [...new Set(reasons)],
         openingUnits, closingUnits, currentUnits: p.closed ? 0 : h.quantity ?? null,
         currentValue: p.closed ? 0 : h.currentValue ?? null, currentDate: p.valuationDate,
@@ -196,5 +198,5 @@ export async function buildDatedMfHistory(input: {
   }));
   investments.sort((a, b) => (a.entityName || "").localeCompare(b.entityName || "") || a.name.localeCompare(b.name));
   return { from: input.from, to: input.to, investments,
-    totals: [...new Set(investments.map(r => r.currency))].map(c => aggregatePeriodRows(investments.filter(r => r.currency === c), "MUTUAL_FUND", c, input.from, input.to)) };
+    totals: [...new Set(investments.map(r => r.currency))].map(c => aggregatePeriodRows(investments.filter(r => r.currency === c), assetClass, c, input.from, input.to)) };
 }

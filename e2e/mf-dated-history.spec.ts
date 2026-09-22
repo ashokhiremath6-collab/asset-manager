@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-for (const width of [390, 1280]) test(`dated MF report at ${width}px keeps scoped totals, readable evidence and complete bridge details`, async ({ page }) => {
+for (const asset of ["funds", "etfs"]) for (const width of [390, 1280]) test(`dated ${asset} report at ${width}px keeps scoped totals, readable evidence and complete bridge details`, async ({ page }) => {
   await page.setViewportSize({ width, height: 844 });
   await page.clock.setFixedTime(new Date("2026-09-21T12:00:00Z"));
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
@@ -20,7 +20,7 @@ for (const width of [390, 1280]) test(`dated MF report at ${width}px keeps scope
   await page.route("**/api/portfolios/mf-consolidated*", route => {
     const params = new URL(route.request().url()).searchParams;
     if (params.has("historyFrom")) historyRequests++;
-    return route.fulfill({ json: { ...base, ...(params.has("historyFrom") ? { datedHistory: {
+    return route.fulfill({ json: { ...base, ...(params.has("historyFrom") ? { [asset === "etfs" ? "datedEtfHistory" : "datedHistory"]: {
       from: params.get("historyFrom"), to: params.get("historyTo"), investments: [row,
         { ...row, key: "exited", name: "Redeemed Equity Fund", closingUnits: 0, endValue: 0, currentHoldingId: null },
         { ...row, key: "gap", name: "Pending NAV Fund", currentHoldingId: null,
@@ -30,11 +30,13 @@ for (const width of [390, 1280]) test(`dated MF report at ${width}px keeps scope
     } } : {}) } });
   });
   await page.goto("/asset-entry-menu-test.html");
-  await page.getByTestId("fixture-asset").selectOption("funds");
+   await page.getByTestId("fixture-asset").selectOption(asset);
   await page.getByTestId("select-mf-scope").click();
   await page.getByRole("option", { name: "Owner A", exact: true }).click();
   const panel = page.getByTestId("dated-mf-history");
   await panel.locator("summary").click();
+  await expect(panel.locator("summary")).toContainText(asset === "etfs" ? "Equity ETFs bridge" : "Equity Mutual Funds bridge");
+  if (asset === "etfs") await expect(panel).toContainText("not exchange execution prices");
   await panel.getByLabel("Fund history to date").fill("2026-09-01");
   await panel.getByRole("button", { name: "Show fund history", exact: true }).click();
   await expect(panel).toContainText("Known subtotal — 1 unresolved");

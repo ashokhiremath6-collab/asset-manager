@@ -14,3 +14,9 @@ Fractional Liquid BeES balances remain visible as residual holdings after sellin
 **Why:** The user confirmed fractional Liquid BeES units cannot be sold and asked that the remainder be shown as a residual holding.
 
 **How to apply:** Preserve its actual fractional quantity, remaining cost/value and source history in Short Term Funds. Label the residual explicitly; do not manufacture a fractional sale or confuse Liquid BeES with an equity ETF.
+
+Dated ETF reporting follows the existing fund register's NAV valuation convention, not exchange execution prices. Apply the same disclosed saved-entry basis only when no related ledger exists.
+
+**Why:** Equity ETFs remain fund-backed source records, and their dated contribution must reconcile with the current ETF register and total bridge without changing pricing basis silently. NAV and exchange prices are not interchangeable.
+
+**How to apply:** Label historical NAV use explicitly; require exact scheme identity and an eligible dated NAV. Preserve fractional units, recorded exits, switches, rejected links and correction history. Display classification alone never resolves a pricing identity.

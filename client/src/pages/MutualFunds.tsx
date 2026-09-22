@@ -819,10 +819,10 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         </div>
       )}
 
-      {!equityEtfs && <DatedMfHistoryPanel
+      <DatedMfHistoryPanel equityEtfs={equityEtfs}
         scopeLabel={[globalEntityFilter.label, localFilter.label].filter(Boolean).join(" · ") || "All owners"}
         matches={row => (globalEntityFilter.matchesId(row.entityId) || globalEntityFilter.matchesName(row.entityName)) &&
-          (localFilter.matchesId(row.entityId) || localFilter.matchesName(row.entityName))} />}
+          (localFilter.matchesId(row.entityId) || localFilter.matchesName(row.entityName))} />
       {mfPortfolios.length > 0 && (
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2">

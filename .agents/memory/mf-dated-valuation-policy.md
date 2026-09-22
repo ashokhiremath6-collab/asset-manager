@@ -31,4 +31,4 @@ The total wealth bridge must consume the same effective fund source projection a
 
 **Why:** The user validated the fund-section results and explicitly asked for those results to form the fund contribution to the total date-to-date bridge. A separately reconstructed snapshot calculation would reintroduce different values and assumptions.
 
-**How to apply:** Filter owners before aggregation, use the selected closing dates without an extra opening-day shift, preserve native currencies and visible saved-entry assumptions, and carry unresolved positions into the total's incomplete coverage. Equity ETFs remain a separate, explicitly unconnected class rather than silently joining fund totals.
+**How to apply:** Filter owners before aggregation, use the selected closing dates without an extra opening-day shift, preserve native currencies and visible saved-entry assumptions, and carry unresolved positions into the total's incomplete coverage. Equity ETFs have their own disjoint contribution using the same fund source records; never include them in both classes.
