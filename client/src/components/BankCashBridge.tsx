@@ -7,7 +7,8 @@ import type { BankCashAccount } from "@/lib/api";
 import { totalBankCashReports, type BankCashReportRow } from "@shared/bank-running-statement";
 
 type Snapshot = { asOf: string; from: string; to: string;
-  accounts: (BankCashReportRow & { completeThrough: string | null; transactionCount: number })[] };
+  accounts: (BankCashReportRow & { completeThrough: string | null; transactionCount: number;
+    coverage?: { startDate: string; endDate: string }[]; gaps?: { startDate: string; endDate: string }[] })[] };
 
 export function BankCashBridge({ accounts, onOpen }: {
   accounts: BankCashAccount[]; onOpen: (account: BankCashAccount) => void;
@@ -56,6 +57,17 @@ export function BankCashBridge({ accounts, onOpen }: {
     {error && <p role="alert">{error.message}</p>}
     {data && <>
       {!accounts.length && <p className="text-sm">No bank accounts in this view.</p>}
+      <details className="rounded-md border p-3 text-sm" data-testid="bank-coverage">
+        <summary className="cursor-pointer font-medium">Statement coverage &amp; missing periods</summary>
+        <p className="mt-2 text-muted-foreground">A saved latest balance alone cannot establish historical daily balances. Upload transaction statements covering missing dates. Redundant PDF removal does not remove the extracted history.</p>
+        <ul className="mt-2 space-y-2">{report.map(({ account, row }) => <li key={account.id}>
+          <strong>{account.bankName} · {account.entityName || "Unassigned"} · {account.currency}</strong>
+          <p>{row.coverage?.length ? row.coverage.map(r => `${r.startDate} to ${r.endDate}`).join("; ")
+            : "No complete transaction-statement coverage. Upload a statement for the required period."}</p>
+          {!!row.gaps?.length && <p>Missing between statements: {row.gaps.map(r => `${r.startDate} to ${r.endDate}`).join("; ")}</p>}
+          {!row.asOf.available && <p className="text-amber-700">Selected date: {row.asOf.reason}</p>}
+        </li>)}</ul>
+      </details>
       <div className="grid gap-3 sm:grid-cols-2">{totals.map(total => <div key={total.currency} className="rounded-md border p-3 text-sm" data-testid={`bank-cash-total-${total.currency}`}>
         <p className="font-semibold">{total.currency} · Cash on {data.asOf}</p>
         <p className="mt-1 font-mono">{total.snapshot.available ? money(total.snapshot.balance!, total.currency) : "Unavailable — incomplete account coverage"}</p>

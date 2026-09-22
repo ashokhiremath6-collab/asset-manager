@@ -338,8 +338,8 @@ export default function Dashboard() {
                 <div key={total.currency} className="grid gap-px border-y border-border bg-border md:grid-cols-4">
                   {[
                     ["Opening", total.startValue, bridgeQuery.data.openingDate],
-                    ["Capital added", total.invested, "Investments"],
-                    ["Capital withdrawn", -total.withdrawn, "Withdrawals"],
+                    ["Capital / cash in", total.invested, "Investments and bank credits"],
+                    ["Capital / cash out", -total.withdrawn, "Withdrawals and bank debits"],
                     ["Closing", total.endValue, bridgeQuery.data.endDate],
                   ].map(([label, value, note], index) => <div key={`${total.currency}-${String(label)}`} className={`bg-card px-5 py-4 ${index === 3 ? "md:bg-primary/[0.055]" : ""}`}>
                     <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label} · {total.currency}</p>
@@ -369,6 +369,7 @@ export default function Dashboard() {
                          {open ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
                        </button>
                        {open && <div className="border-t border-border bg-muted/25 px-3 py-2">
+                         {asset.assetClass === "Bank Cash" && <p className="mb-2 text-xs text-muted-foreground">Capital is credits minus debits. Cash movement is not investment profit; zero gain here is a reconciliation convention, not a claim of zero interest earned.</p>}
                          {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b border-border/60 py-2 last:border-0">
                            <div className="min-w-0"><p className="truncate text-xs font-medium">{detail.name}</p><p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>{detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}</div>
                             <span className="self-center text-right text-[11px] font-mono">{detail.startValue == null ? "—" : <AmountWithTooltip value={detail.startValue} currency={asset.currency} />}</span>

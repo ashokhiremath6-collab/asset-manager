@@ -11756,6 +11756,12 @@ export async function registerRoutes(
         const { connectMfBridge } = await import("./mf-bridge-contribution");
         if (!funds.datedEtfHistory) throw new Error("Equity ETF dated history was not returned.");
         connectMfBridge(report, funds.datedHistory, funds.holdings, matchesEntity, funds.datedEtfHistory);
+        const { bankCashSnapshot } = await import("./bank-cash-snapshot");
+        const { connectBankBridge } = await import("./bank-bridge-contribution");
+        const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
+          bankCashSnapshot(tx, tenantId, { asOf: report.endDate, from: report.openingDate, to: report.endDate }));
+        connectBankBridge(report, bankSnapshot, matchesEntity,
+          new Map(dbData.entities.map(entity => [entity.id, entity.name])));
       }
 
       const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]

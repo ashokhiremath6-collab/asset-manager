@@ -20,3 +20,9 @@ Present frequent bank uploads as one consolidated running statement per account,
 **Why:** The user explicitly wants incremental uploads to support balances on past portfolio dates and a Bank Cash-only bridge. Consolidation means one evolving financial history, not rewriting bank-issued PDFs or extending this work to other asset classes.
 
 **How to apply:** Count overlapping transactions once; use quiet-day balances only inside confirmed statement coverage. Preserve gaps and provisional final days as unavailable end-of-day snapshots. Keep currency totals separate and incomplete account totals visibly partial. The bridge is opening close plus credits minus debits equals closing close; do not treat cash movement as investment profit.
+
+When adding bank cash to the total date-to-date bridge, bank credits and debits explain movement; a zero residual is a reconciliation convention, not verified zero income. Do not compute combined XIRR from bank boundary balances without properly classified dated cash flows.
+
+**Why:** Bank receipts can contain principal, income and transfers. Treating all receipts as earnings, or calculating XIRR from just opening and closing cash, invents investment performance.
+
+**How to apply:** Reuse the bank section's complete-coverage projection, retain missing accounts as unavailable, label cash inflows/outflows honestly, and leave bank-inclusive aggregate XIRR unavailable until an independently supported cash-flow model exists.

@@ -8,7 +8,7 @@ import type { TenantDbTx } from "./tenantContext";
 export async function bankCashSnapshot(tx: TenantDbTx, tenantId: string, dates: { asOf?: string; from?: string; to?: string }) {
   for (const date of Object.values(dates)) if (date && !validBankDate(date)) throw new Error("Choose valid bank cash dates.");
   const accounts = await tx.select({ id: bankCashAccounts.id, entityId: bankCashAccounts.entityId,
-    currency: bankCashAccounts.currency }).from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
+    bankName: bankCashAccounts.bankName, currency: bankCashAccounts.currency }).from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
   const sources = await tx.select({ id: bankCashStatementImports.id, accountId: bankCashStatementImports.accountId,
     history: bankCashStatementImports.history }).from(bankCashStatementImports)
     .where(eq(bankCashStatementImports.tenantId, tenantId));
@@ -23,12 +23,12 @@ export async function bankCashSnapshot(tx: TenantDbTx, tenantId: string, dates: 
     const asOfBalance = bankBalanceAsOf(accountSources, asOf);
     try {
       const running = buildBankRunningStatement(accountSources);
-      return { accountId: account.id, entityId: account.entityId, currency: account.currency,
+      return { accountId: account.id, entityId: account.entityId, name: account.bankName, currency: account.currency,
         asOf: asOfBalance, bridge: compareBankHistory(accountSources.flatMap(s => s.history ? [s.history] : []), from, to),
         coverage: running.coverage, gaps: running.gaps, completeThrough: running.completeThrough,
         transactionCount: running.transactions.length, sourceCount: running.sourceCount };
     } catch (error) {
-      return { accountId: account.id, entityId: account.entityId, currency: account.currency,
+      return { accountId: account.id, entityId: account.entityId, name: account.bankName, currency: account.currency,
         asOf: asOfBalance, bridge: { available: false as const, reason: error instanceof Error ? error.message : "Bank history unavailable." },
         coverage: [], gaps: [], completeThrough: null, transactionCount: 0, sourceCount: accountSources.length };
     }

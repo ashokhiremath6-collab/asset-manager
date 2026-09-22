@@ -33,7 +33,8 @@ test("bank cash snapshots, cash bridge and one running download share dated evid
     if (path === "/api/bank-cash/bank-1") return route.fulfill({ json: { ...account, balanceHistory: [] } });
     if (path === "/api/bank-cash/snapshot") return route.fulfill({ json: { asOf, from, to, accounts: [
       { accountId: account.id, currency: "INR", asOf: bankBalanceAsOf(sources, asOf),
-        bridge: compareBankHistory([old, delta, full], from, to), completeThrough: running.completeThrough, transactionCount: 2 },
+        bridge: compareBankHistory([old, delta, full], from, to), coverage: running.coverage, gaps: running.gaps,
+        completeThrough: running.completeThrough, transactionCount: 2 },
       // A workspace account outside this visible entity view must not inflate its totals.
       { accountId: "not-visible", currency: "INR", asOf: { available: true, balance: "999999.00" },
         bridge: { available: true, opening: "999999.00", closing: "999999.00", credits: "0.00", debits: "0.00", change: "0.00" } },
@@ -49,6 +50,8 @@ test("bank cash snapshots, cash bridge and one running download share dated evid
     return route.fulfill({ json: [] });
   });
   await page.goto("/bank-cash");
+  await page.getByTestId("bank-coverage").locator("summary").click();
+  await expect(page.getByTestId("bank-coverage")).toContainText("2026-09-01 to 2026-09-20");
   const row = page.getByTestId("bank-cash-report-bank-1");
   await expect(row.getByRole("cell").nth(1)).toHaveText("₹175.00");
   await expect(page.getByTestId("bank-cash-total-INR")).not.toContainText("999");
@@ -56,6 +59,7 @@ test("bank cash snapshots, cash bridge and one running download share dated evid
   await page.getByLabel("Bank cash snapshot date").fill("2026-09-17");
   await expect(row.getByRole("cell").nth(1)).toHaveText("₹200.00");
   await page.getByLabel("Bank cash snapshot date").fill("2026-09-21");
+  await expect(page.getByTestId("bank-coverage")).toContainText("No complete statement coverage for this date");
   await expect(row.getByRole("cell").nth(1)).toHaveText("Unavailable");
   await expect(page.getByTestId("bank-cash-total-INR")).toContainText("Unavailable — incomplete account coverage");
   await page.getByLabel("Bank cash snapshot date").fill("2026-09-17");
