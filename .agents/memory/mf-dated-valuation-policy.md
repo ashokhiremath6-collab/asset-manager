@@ -44,3 +44,9 @@ The total wealth bridge must consume the same effective fund source projection a
 **Why:** The user validated the fund-section results and explicitly asked for those results to form the fund contribution to the total date-to-date bridge. A separately reconstructed snapshot calculation would reintroduce different values and assumptions.
 
 **How to apply:** Filter owners before aggregation, use the selected closing dates without an extra opening-day shift, preserve native currencies and visible saved-entry assumptions, and carry unresolved positions into the total's incomplete coverage. Equity ETFs have their own disjoint contribution using the same fund source records; never include them in both classes.
+
+An exact AMFI scheme identity established by the strict current-NAV matcher must be carried into bounded historical NAV lookup, including when the imported row lacks a stored scheme code or ISIN.
+
+**Why:** Name-resolved ETF rows could display a verified current NAV but fail every earlier-date request because historical lookup discarded that verified scheme code and attempted identity again from missing raw identifiers.
+
+**How to apply:** Preserve the matched AMFI scheme code on the effective holding used by both the section and dashboard bridge. Do not replace strict plan, payout, alias, and ambiguity checks with fuzzy historical matching.

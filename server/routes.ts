@@ -5748,6 +5748,10 @@ export async function registerRoutes(
           });
           allHoldings.push({
             ...h,
+             // The same strict ISIN/name match that authorizes today's AMFI
+             // overlay also authorizes this exact scheme for bounded history.
+             // Preserve an imported/stored code when no live match exists.
+             schemeCode: liveNav?.schemeCode || h.schemeCode || null,
             irr: performance.calculatedXirr,
             reportedXirr: irr,
             performance: { ...performance, valuation },

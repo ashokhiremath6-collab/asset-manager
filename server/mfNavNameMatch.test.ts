@@ -22,6 +22,7 @@ const FEED: Array<[code: string, name: string, nav: number]> = [
   ["112090", "Kotak Flexicap Fund - Growth", 86.422],
   ["101834", "UTI - Master Equity Plan Unit Scheme", 226.1136],
   ["111569", "BANDHAN ELSS Tax Saver Fund - Regular Plan - Growth", 156.711],
+  ["100999", "Nippon India ETF Nifty 50 BeES", 301.52],
 ];
 
 const match = (name: string) => __testMatchSchemes(name, FEED);
@@ -56,6 +57,7 @@ test("known renames and shorthands resolve via aliases", () => {
   assert.equal(match("Canara Rob Emerg Equities Fund-Reg(G)")?.code, "102920");
   assert.equal(match("UTI MEPUS")?.code, "101834");
   assert.equal(match("Bandhan Tax Advt(ELSS) Fund-Reg(G)")?.code, "111569");
+  assert.equal(match("Nippon India ETF Nifty BeES")?.code, "100999");
 });
 
 test("normalizeMfName expands shorthand and drops noise", () => {

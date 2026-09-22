@@ -82,6 +82,7 @@ test("register and dashboard bridge call the same source loader, with legacy bri
   assert.match(routes, /loadConsolidatedMf\(req, tenantId, \{ from: report\.openingDate, to: report\.endDate \}\)/);
   assert.match(routes, /connectMfBridge\(report, funds\.datedHistory, funds\.holdings, matchesEntity, funds\.datedEtfHistory\)/);
   assert.match(routes, /req\.path\.endsWith\("\/dashboard\/bridge"\) && p\.type === "MUTUAL_FUND"/);
+  assert.match(routes, /schemeCode: liveNav\?\.schemeCode \|\| h\.schemeCode \|\| null/);
 });
 
 test("ETF contribution replaces exclusion and old rows, stays separate, and totals count each source once", async () => {

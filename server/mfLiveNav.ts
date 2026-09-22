@@ -16,6 +16,8 @@ import { buildValuationMark, type ValuationMark } from "@shared/valuation-mark";
 export interface LiveNavHit {
   nav: number;
   date: string;
+  /** Exact AMFI identity used for the verified match. */
+  schemeCode?: string;
 }
 
 export interface MfLiveNavOverlay {
@@ -282,9 +284,9 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
     // This reads only the in-memory/persisted end-of-day snapshot. The
     // scheduled market-data job is the only caller that opts into AMFI I/O.
     amfiNavMap = await fetchAmfiCurrentNavs();
-    amfiNavMap.forEach((entry: any) => {
-      if (entry.isinGrowth && entry.isinGrowth !== "-") isinIndex.set(entry.isinGrowth.toUpperCase(), { nav: entry.nav, date: entry.date });
-      if (entry.isinDiv && entry.isinDiv !== "-") isinIndex.set(entry.isinDiv.toUpperCase(), { nav: entry.nav, date: entry.date });
+    amfiNavMap.forEach((entry: any, code: string) => {
+      if (entry.isinGrowth && entry.isinGrowth !== "-") isinIndex.set(entry.isinGrowth.toUpperCase(), { nav: entry.nav, date: entry.date, schemeCode: code });
+      if (entry.isinDiv && entry.isinDiv !== "-") isinIndex.set(entry.isinDiv.toUpperCase(), { nav: entry.nav, date: entry.date, schemeCode: code });
     });
   } catch {
     /* fall back to statement values */
@@ -371,7 +373,7 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
           // rules as name matching — a wrong mapping (e.g. "Equity Advantage"
           // code pointing at "Equity Savings", or Direct mapped to Regular)
           // must NOT reprice: a stale value beats a wrong fund's NAV.
-           if (named && named.code === curatedCode) return usableHit({ nav: entry.nav, date: entry.date });
+            if (named && named.code === curatedCode) return usableHit({ nav: entry.nav, date: entry.date, schemeCode: curatedCode });
           const hTokens = normalizeMfName(applyMfAliases(h.companyName));
           const distinctive = hTokens.filter((t) => !PLAN_PAYOUT_TOKENS.includes(t));
           const sTokens = normalizeMfName(entry.schemeName || "");
@@ -383,12 +385,12 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
               planPayoutAgrees(hTokens, sEntry) &&
               tokensContained(distinctive, sTokens) &&
               schemeExtras.length === 0) {
-             return usableHit({ nav: entry.nav, date: entry.date });
+              return usableHit({ nav: entry.nav, date: entry.date, schemeCode: curatedCode });
           }
         }
       }
       // Unambiguous scheme-name match against the AMFI feed.
-       return named ? usableHit({ nav: named.nav, date: named.date }) : null;
+        return named ? usableHit({ nav: named.nav, date: named.date, schemeCode: named.code }) : null;
     },
   };
 }
