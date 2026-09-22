@@ -35,7 +35,6 @@ const TYPE_LABELS: Record<string, string> = {
   FOREIGN_STOCKS: "LRS / Foreign Stocks",
   PMS: "PMS",
   ALL: "All Asset Classes",
-  PROMOTER_IIFL_EQUITY_LINES: "Promoter / IIFL",
 };
 
 interface PeriodReport {

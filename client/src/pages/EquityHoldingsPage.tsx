@@ -1,5 +1,6 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { DatedMfHistoryPanel } from "@/components/DatedMfHistoryPanel";
+import { PromoterHistoryPanel } from "@/components/PromoterHistoryPanel";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
@@ -216,12 +217,15 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
       {config.bucket === "STF" && <DatedMfHistoryPanel shortTermFunds
         matches={row => globalEntityFilter.matchesName(row.entityName)}
         scopeLabel={globalEntityFilter.label} />}
+      {config.bucket === "PROMOTER" && <PromoterHistoryPanel
+        matches={name => globalEntityFilter.matchesName(name)}
+        scopeLabel={globalEntityFilter.label} />}
 
-      {isIifl && <ManualCashFlowEntryPanel
-        title="IIFL distributions and cash flows"
-        actionLabel="Record distribution / cash flow"
+      {(isIifl || config.bucket === "PROMOTER") && <ManualCashFlowEntryPanel
+        title={isIifl ? "IIFL distributions and cash flows" : "Promoter cash-flow entry"}
+        actionLabel={isIifl ? "Record distribution / cash flow" : "Record promoter cash flow / valuation"}
         targets={holdings.map(h => ({
-          assetClass: "IIFL" as const, id: h.id,
+          assetClass: config.bucket as "IIFL" | "PROMOTER", id: h.id,
           name: `${h.name}${h.entityName ? ` — ${h.entityName}` : ""}`, currency: "INR",
         }))}
       />}
@@ -340,7 +344,9 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               rows={holdings.map((h): ChevronRow => ({
                 id: h.id,
                 name: h.name,
-                manualCashFlowTarget: isIifl ? { assetClass: "IIFL", id: h.id, name: h.name, currency: "INR" } : undefined,
+                 manualCashFlowTarget: isIifl || config.bucket === "PROMOTER"
+                   ? { assetClass: config.bucket as "IIFL" | "PROMOTER", id: h.id, name: h.name, currency: "INR" }
+                   : undefined,
                 historyTools: config.bucket === "STF" ? <EquityLineTradeDialog initialHolding={{ id: h.id, entityName: h.entityName }} apiBase={config.apiBase} queryKey={config.queryKey} holdings={allLineHoldings} /> : undefined,
                 detailActions: config.bucket === "PROMOTER" ? [{ label: "Review / import statement", onClick: () => setShowImport(true) }] : undefined,
                 subLabel: config.sectionLabel ? (h.entityName || null) : null,

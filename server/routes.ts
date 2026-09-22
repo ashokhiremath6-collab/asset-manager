@@ -621,7 +621,7 @@ const realEstateDocumentMetadataSchema = sifZ.object({
 });
 
 // Validation schema for shared equity line-holding write payloads
-// (Promoter / IIFL / Short Term Funds).
+// (Promoter, IIFL, and Short Term Funds are independent buckets).
 // tenantId/userId/bucket are injected server-side (never trusted from the client)
 // so they're omitted. Numeric fields use plain numbers to avoid drizzle-zod's
 // 8,388,607 cap on `real` columns (₹ crore values exceed it).
@@ -1832,6 +1832,22 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     res.json(await overlayHoldingRead(req, tenantId, "equity_line", rows));
   });
 
+  if (bucket === "PROMOTER") {
+    app.get(`${prefix}/history`, async (req: Request, res: Response) => {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const from = String(req.query.from || ""), to = String(req.query.to || "");
+      if (!strictManualLedgerIsoDate(from) || !strictManualLedgerIsoDate(to) || from > to || to > today)
+        return res.status(400).json({ message: "Choose valid dates in order, on or before today." });
+      try {
+        const { loadPromoterHistory } = await import("./promoter-dated-history-store");
+        res.setHeader("Cache-Control", "private, no-store");
+        res.json(await loadPromoterHistory((req.user as any).id, tenantId, from, to, today));
+      } catch {
+        res.status(500).json({ message: "Could not load promoter history. Please retry." });
+      }
+    });
+  }
   if (bucket === "STF") {
     app.get(`${prefix}/history`, async (req: Request, res: Response) => {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -3254,6 +3270,7 @@ export async function registerRoutes(
   });
 
   const MANUAL_LEDGER_ASSET_CLASSES = new Set([
+    "PROMOTER",
     "IIFL",
     "DEBT_FUND",
     "FIXED_INCOME",
@@ -3283,6 +3300,7 @@ export async function registerRoutes(
     let table: any;
     let nameKey: string;
     switch (assetClass) {
+      case "PROMOTER":
       case "IIFL": table = equityLineHoldings; nameKey = "name"; break;
       case "DEBT_FUND": table = debtFunds; nameKey = "fundName"; break;
       case "FIXED_INCOME": table = fixedIncomeHoldings; nameKey = "instrumentName"; break;
@@ -3296,7 +3314,7 @@ export async function registerRoutes(
       .where(and(eq(table.id, assetId), eq(table.tenantId, tenantId)))
       .limit(1);
     if (!row) return null;
-    if (assetClass === "IIFL" && row.bucket !== "IIFL") return null;
+    if ((assetClass === "IIFL" || assetClass === "PROMOTER") && row.bucket !== assetClass) return null;
     if (assetClass === "INSURANCE_INVESTMENT" && String(row.purpose || "").trim().toUpperCase() !== "INVESTMENT") {
       return null;
     }
@@ -3307,13 +3325,13 @@ export async function registerRoutes(
     if (!/^[A-Z]{3}$/.test(currency)) {
       throw new Error("The asset has no valid authoritative currency");
     }
-    const reported = assetClass === "IIFL"
+    const reported = assetClass === "IIFL" || assetClass === "PROMOTER"
       ? (row.irrPct == null ? NaN : Number(row.irrPct))
       : assetClass === "PRIVATE_EQUITY" || assetClass === "PRIVATE_INVESTMENT"
       ? Number(row.irr)
       : NaN;
     let entityId = row.entityId || null;
-    if (assetClass === "IIFL" && row.entityName) {
+    if ((assetClass === "IIFL" || assetClass === "PROMOTER") && row.entityName) {
       const owners = await tx.select({ id: entities.id }).from(entities)
         .where(and(eq(entities.tenantId, tenantId), eq(entities.name, row.entityName))).limit(2);
       if (owners.length === 1) entityId = owners[0].id;
@@ -3461,7 +3479,7 @@ export async function registerRoutes(
     try {
       const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
         const assetId = param(req, "id");
-        if (assetClass === "PRIVATE_EQUITY" || assetClass === "IIFL") {
+        if (assetClass === "PRIVATE_EQUITY" || assetClass === "IIFL" || assetClass === "PROMOTER") {
           await acquireManualAssetWriteLock(tx, tenantId, assetClass, assetId);
         }
         const asset = await resolveManualLedgerAsset(tx, tenantId, assetClass, assetId);
@@ -11558,8 +11576,11 @@ export async function registerRoutes(
       }),
     ]);
 
-    const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
+    const unsupportedPromoterRows = dbData.promoterRows
       .filter((row) => matchesEntity(null, row.entityName));
+    const unsupportedIiflRows = dbData.iiflRows
+      .filter((row) => matchesEntity(null, row.entityName));
+    const unsupportedRows = [...unsupportedPromoterRows, ...unsupportedIiflRows];
     const addUnsupportedWarning = (valuation: BoundaryValuation) => {
       if (unsupportedRows.length === 0) return;
       const existing = valuation.totals.INR || {
@@ -11584,8 +11605,11 @@ export async function registerRoutes(
       existing.complete = false;
       valuation.totals.INR = existing;
       valuation.complete = false;
-      valuation.warnings.push(
-        `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded from historical unrealised gain.`,
+      if (unsupportedPromoterRows.length) valuation.warnings.push(
+        `${unsupportedPromoterRows.length} Promoter holding${unsupportedPromoterRows.length === 1 ? "" : "s"} lack dated position history and are excluded from this legacy gains statement.`,
+      );
+      if (unsupportedIiflRows.length) valuation.warnings.push(
+        `${unsupportedIiflRows.length} IIFL holding${unsupportedIiflRows.length === 1 ? "" : "s"} lack dated position history and are excluded from historical unrealised gain.`,
       );
     };
     addUnsupportedWarning(openingValuation);
@@ -11805,6 +11829,10 @@ export async function registerRoutes(
         const { connectPrivateInvestmentBridge } = await import("./private-investment-bridge");
         connectPrivateInvestmentBridge(report, await loadPrivateInvestmentHistory(
           getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
+        const { loadPromoterHistory } = await import("./promoter-dated-history-store");
+        const { connectPromoterBridge } = await import("./promoter-bridge");
+        connectPromoterBridge(report, await loadPromoterHistory(
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
@@ -11813,12 +11841,12 @@ export async function registerRoutes(
           new Map(dbData.entities.map(entity => [entity.id, entity.name])));
       }
 
-      const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
+      const unsupportedRows = dbData.iiflRows
         .filter((row) => matchesEntity(null, row.entityName));
       if (unsupportedRows.length > 0 && (!intelligence || intelligence.intent.assetClass === "ALL")) {
         report.excludedAssetClasses.push({
-          assetClass: "PROMOTER_IIFL_EQUITY_LINES",
-          reason: `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,
+          assetClass: "IIFL",
+          reason: `${unsupportedRows.length} IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,
         });
       }
       let equityNames: Set<string> | undefined;
@@ -26060,7 +26088,7 @@ Respond with ONLY valid JSON:
             return { irr: null, value: cv };
           })));
 
-        // Promoter / IIFL / STF are equity-line rows. Bank Cash comes from the
+        // Promoter, IIFL, and STF are independent equity-line buckets. Bank Cash comes from the
         // canonical account register with entityId, with name fallback only for
         // genuinely unconverted legacy rows.
         const lineIrr = (rows: any[]) => weightedIrr(rows.map((h) => {

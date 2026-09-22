@@ -39,9 +39,9 @@ test("excluded historical classes remain visible and expandable", () => {
   const report = buildDashboardBridge({
     startDate: "2026-08-23", endDate: "2026-08-29", openingDate: "2026-08-22",
     investments: [], assetClasses: [], totals: [], warnings: [],
-    excludedAssetClasses: [{ assetClass: "PROMOTER_IIFL_EQUITY_LINES", reason: "No dated history" }],
+    excludedAssetClasses: [{ assetClass: "IIFL", reason: "No dated history" }],
   });
-  assert.equal(report.assetClasses[0].assetClass, "Promoter / IIFL");
+  assert.equal(report.assetClasses[0].assetClass, "IIFL");
   assert.equal(report.assetClasses[0].complete, false);
   assert.equal(report.assetClasses[0].details[0].status, "unavailable");
   assert.equal(report.assetClasses[0].startValue, null);

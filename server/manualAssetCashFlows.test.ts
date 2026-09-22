@@ -8,13 +8,13 @@ const schemaSource = readFileSync("shared/schema.ts", "utf8");
 const rlsSource = readFileSync("scripts/applyRlsPolicies.ts", "utf8");
 const routesSource = readFileSync("server/routes.ts", "utf8");
 
-test("IIFL cash-flow access requires the IIFL bucket within the authenticated tenant", () => {
-  assert.match(routesSource, /case "IIFL": table = equityLineHoldings/);
+test("equity-line cash-flow access requires its exact bucket within the authenticated tenant", () => {
+  assert.match(routesSource, /case "PROMOTER":[\s\S]*case "IIFL": table = equityLineHoldings/);
   assert.match(routesSource, /eq\(table\.tenantId, tenantId\)/);
-  assert.match(routesSource, /assetClass === "IIFL" && row\.bucket !== "IIFL"\) return null/);
-  assert.match(routesSource, /assetClass === "PRIVATE_EQUITY" \|\| assetClass === "IIFL"/);
+  assert.match(routesSource, /assetClass === "IIFL" \|\| assetClass === "PROMOTER"\) && row\.bucket !== assetClass/);
+  assert.match(routesSource, /assetClass === "PRIVATE_EQUITY" \|\| assetClass === "IIFL" \|\| assetClass === "PROMOTER"/);
   assert.match(routesSource, /deleteIiflWithoutManualHistory/);
-  assert.match(schemaSource, /manual_asset_flows_class_check[^\n]*'IIFL'/);
+  assert.match(schemaSource, /manual_asset_flows_class_check[^\n]*'PROMOTER','IIFL'/);
 });
 
 test("manual asset cash flows are tenant-scoped, constrained, and append-only under forced RLS", () => {

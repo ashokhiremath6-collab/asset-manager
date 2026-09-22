@@ -1446,7 +1446,7 @@ export const manualAssetCashFlows = pgTable("manual_asset_cash_flows", {
   index("idx_manual_asset_flows_boundary").on(t.tenantId, t.assetClass, t.assetId, t.currency, t.date),
   index("idx_manual_asset_flows_entity").on(t.tenantId, t.entityId, t.date),
   uniqueIndex("uq_manual_asset_flows_supersedes").on(t.supersedesId),
-  check("manual_asset_flows_class_check", sql`${t.assetClass} IN ('DEBT_FUND','FIXED_INCOME','REAL_ESTATE','INSURANCE_INVESTMENT','PRIVATE_EQUITY','PRIVATE_INVESTMENT','IIFL')`),
+  check("manual_asset_flows_class_check", sql`${t.assetClass} IN ('DEBT_FUND','FIXED_INCOME','REAL_ESTATE','INSURANCE_INVESTMENT','PRIVATE_EQUITY','PRIVATE_INVESTMENT','PROMOTER','IIFL')`),
   check("manual_asset_flows_date_check", sql`${t.date} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
   check("manual_asset_flows_amount_check", sql`${t.amount} > 0`),
   check("manual_asset_flows_gross_check", sql`${t.grossAmount} IS NULL OR ${t.grossAmount} > 0`),
