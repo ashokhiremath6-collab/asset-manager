@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-for (const width of [390, 1280]) test(`debt dated positions and movement report at ${width}px`, async ({ page }) => {
+for (const asset of ["debt", "short-term"]) for (const width of [390, 1280]) test(`${asset} dated positions and movement report at ${width}px`, async ({ page }) => {
+  const title = asset === "debt" ? "Debt Funds" : "Short-Term Funds";
   await page.setViewportSize({ width, height: 844 });
   await page.clock.setFixedTime(new Date("2026-09-22T12:00:00Z"));
   const row = { key: "debt", name: "Example Bond Fund", assetClass: "DEBT_FUND", entityId: "owner", entityName: "Owner",
@@ -18,7 +19,7 @@ for (const width of [390, 1280]) test(`debt dated positions and movement report 
     if (path === "/api/family-groups") return route.fulfill({ json: { groups: [], members: [] } });
     if (path === "/api/entities") return route.fulfill({ json: [{ id: "owner", name: "Owner" }] });
     if (path === "/api/portfolios/mf-consolidated") return route.fulfill({ json: { holdings: [] } });
-    if (path === "/api/debt-funds/history") {
+    if (path === `/api/${asset}-funds/history`) {
       requests.push(u.search);
       return route.fulfill({ json: { from: u.searchParams.get("from"), to: u.searchParams.get("to"), investments: [
         row, { ...row, key: "missing", name: "Debt history needing review", status: "unavailable",
@@ -28,11 +29,11 @@ for (const width of [390, 1280]) test(`debt dated positions and movement report 
     }
     return route.fulfill({ json: [] });
   });
-  await page.goto("/debt-funds");
+  await page.goto(`/${asset}-funds`);
   const panel = page.getByTestId("dated-mf-history");
   await panel.locator("summary").click();
-  await expect(panel.locator("summary")).toHaveText("Historical positions & Debt Funds bridge");
-  await expect(panel).toContainText("cash-flow-only entries cannot establish units");
+  await expect(panel.locator("summary")).toHaveText(`Historical positions & ${title} bridge`);
+  await expect(panel).toContainText(asset === "debt" ? "cash-flow-only entries cannot establish units" : "Removing an entry is not a sale");
   await panel.getByLabel("Fund history to date").fill("2026-09-18");
   await panel.getByRole("button", { name: "Show fund history", exact: true }).click();
   await expect(panel).toContainText("Known subtotal — 1 unresolved");
@@ -52,5 +53,6 @@ for (const width of [390, 1280]) test(`debt dated positions and movement report 
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
   } else await expect(panel.getByTestId("mf-history-desktop")).toBeVisible();
-  await panel.screenshot({ path: `/tmp/debt-history-${width}.png` });
+  await panel.locator("summary").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `/tmp/${asset}-history-${width}.png` });
 });

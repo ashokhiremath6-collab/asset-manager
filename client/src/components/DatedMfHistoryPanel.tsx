@@ -6,11 +6,12 @@ import { usePrivacy } from "@/contexts/PrivacyContext";
 import { aggregatePeriodRows } from "@shared/period-report";
 import type { DatedMfRow } from "../../../server/mf-dated-history";
 
-export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false, debtFunds = false }: {
+export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false, debtFunds = false, shortTermFunds = false }: {
   matches: (row: { entityId?: string | null; entityName?: string | null }) => boolean;
   scopeLabel: string;
   equityEtfs?: boolean;
   debtFunds?: boolean;
+  shortTermFunds?: boolean;
 }) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const [bridge, setBridge] = useState(false);
@@ -18,15 +19,17 @@ export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false, d
   const [range, setRange] = useState<{ from: string; to: string; bridge: boolean } | null>(null);
   const { privacyMode } = usePrivacy();
   const query = useQuery<{ from: string; to: string; investments: DatedMfRow[] }>({
-    queryKey: [debtFunds ? "debt-funds" : "mf-consolidated", "dated-history", equityEtfs, range], enabled: !!range, retry: false, staleTime: 0,
+    queryKey: [shortTermFunds ? "/api/short-term-funds" : debtFunds ? "debt-funds" : "mf-consolidated", "dated-history", equityEtfs, range], enabled: !!range, retry: false, staleTime: 0,
     queryFn: async () => {
       const params = new URLSearchParams({ historyFrom: range!.from, historyTo: range!.to });
-      const endpoint = debtFunds
+      const endpoint = shortTermFunds
+        ? `/api/short-term-funds/history?${new URLSearchParams({ from: range!.from, to: range!.to })}`
+        : debtFunds
         ? `/api/debt-funds/history?${new URLSearchParams({ from: range!.from, to: range!.to })}`
         : `/api/portfolios/mf-consolidated?${params}`;
       const response = await fetch(endpoint, { credentials: "include" });
       const result = await response.json();
-      const history = debtFunds ? result : equityEtfs ? result.datedEtfHistory : result.datedHistory;
+      const history = debtFunds || shortTermFunds ? result : equityEtfs ? result.datedEtfHistory : result.datedHistory;
       if (!response.ok || !history) throw new Error(result.message || "Could not load fund history.");
       return history;
     },
@@ -38,7 +41,7 @@ export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false, d
   const valid = !!to && to <= today && (!bridge || (!!from && from <= to));
   const rows = (query.data?.investments || []).filter(matches);
   const totals = [...new Set(rows.map(r => r.currency))].map(c =>
-    aggregatePeriodRows(rows.filter(r => r.currency === c), debtFunds ? "DEBT_FUND" : equityEtfs ? "EQUITY_ETF" : "MUTUAL_FUND", c, range?.from || to, range?.to || to));
+    aggregatePeriodRows(rows.filter(r => r.currency === c), shortTermFunds ? "SHORT_TERM_FUNDS" : debtFunds ? "DEBT_FUND" : equityEtfs ? "EQUITY_ETF" : "MUTUAL_FUND", c, range?.from || to, range?.to || to));
   const display = rows.filter(r => bridge || r.closingUnits !== 0 || r.status !== "ok");
   const unresolved = rows.filter(r => r.status !== "ok");
   const retryable = unresolved.filter(r => r.retryable);
@@ -51,9 +54,11 @@ export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false, d
     if (JSON.stringify(next) === JSON.stringify(range)) void query.refetch(); else setRange(next);
   };
   return <details className="min-w-0 max-w-full rounded-lg border bg-card p-4" data-testid="dated-mf-history">
-    <summary className="cursor-pointer font-semibold">Historical positions &amp; {debtFunds ? "Debt Funds" : equityEtfs ? "Equity ETFs" : "Equity Mutual Funds"} bridge</summary>
+    <summary className="cursor-pointer font-semibold">Historical positions &amp; {shortTermFunds ? "Short-Term Funds" : debtFunds ? "Debt Funds" : equityEtfs ? "Equity ETFs" : "Equity Mutual Funds"} bridge</summary>
     <div className="mt-4 space-y-4">
-      <p className="text-sm">Scope: {scopeLabel}. {debtFunds
+      <p className="text-sm">Scope: {scopeLabel}. {shortTermFunds
+        ? "Uses only the Short-Term Funds register and its related transactions, separate from Debt Funds, equity funds and ETFs. Recorded exits remain in history. Removing an entry is not a sale. Historical values require exact-scheme NAVs; an update timestamp is not a valuation date."
+        : debtFunds
         ? "Uses only the Debt Funds register and its related debt transactions, including recorded exits needing review. Other asset registers are separate. Historical values require exact-scheme NAVs; cash-flow-only entries cannot establish units."
         : equityEtfs
         ? "Includes recorded exited equity ETFs; excludes mutual funds, Liquid BeES, debt and commodity ETFs. Dated values use exact-scheme NAVs, not exchange execution prices."

@@ -1833,6 +1833,24 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
   });
 
   if (bucket === "STF") {
+    app.get(`${prefix}/history`, async (req: Request, res: Response) => {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const from = String(req.query.from || ""), to = String(req.query.to || "");
+      const valid = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+        Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+      if (!valid(from) || !valid(to) || from > to || to > today) {
+        res.status(400).json({ message: "Choose valid short-term fund history dates in order, on or before today." }); return;
+      }
+      try {
+        const { loadDatedStfHistory } = await import("./stf-dated-history-store");
+        const history = await loadDatedStfHistory((req.user as any).id, tenantId, from, to, today);
+        res.setHeader("Cache-Control", "private, no-store");
+        res.json(history);
+      } catch {
+        res.status(500).json({ message: "Could not load short-term fund history. Please retry." });
+      }
+    });
     app.post(`${prefix}/manual-transaction`, async (req: Request, res: Response) => {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -11760,6 +11778,9 @@ export async function registerRoutes(
         const { connectDebtBridge } = await import("./debt-bridge-contribution");
         const debtHistory = await loadDatedDebtHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst);
         connectDebtBridge(report, debtHistory, matchesEntity);
+        const { loadDatedStfHistory } = await import("./stf-dated-history-store");
+        const stfHistory = await loadDatedStfHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst);
+        connectDebtBridge(report, stfHistory, matchesEntity, "SHORT_TERM_FUNDS");
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>

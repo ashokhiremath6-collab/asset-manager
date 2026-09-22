@@ -6,6 +6,7 @@ export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   EQUITY_ETF: "Equity ETFs",
   BANK_CASH: "Bank Cash",
   DEBT_FUND: "Debt Funds",
+  SHORT_TERM_FUNDS: "Short-Term Funds",
   FOREIGN_STOCKS: "LRS",
   PMS: "PMS",
   PROMOTER_IIFL_EQUITY_LINES: "Promoter / IIFL",

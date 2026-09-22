@@ -6,6 +6,7 @@ import { selectLatestActiveManualValuation } from "./manual-asset-ledger";
 type Input = {
   from: string; to: string; today: string; funds: any[]; transactions: any[];
   cashFlows: any[]; valuations: any[]; ownerNames: Map<string, string>;
+  assetClass?: "DEBT_FUND" | "SHORT_TERM_FUNDS";
   value?: Parameters<typeof buildDatedMfHistory>[0]["value"];
 };
 
@@ -26,7 +27,7 @@ export async function buildDatedDebtHistory(input: Input) {
     const flows = input.cashFlows.filter(f => f.assetId === fund.id);
     const valuations = input.valuations.filter(v => v.assetId === fund.id);
     const selected = selectLatestActiveManualValuation(valuations);
-    const reasons: string[] = [];
+    const reasons: string[] = [...(fund.historyBlockers || [])];
     if (flows.length) reasons.push("Recorded debt cash flows lack verified unit movements. Reconcile them before reconstructing dated positions; saved entries have not replaced this history.");
     if (unlinked.length) reasons.push("Related debt transactions have no verified position link. Review their identity and opening units; saved entries have not replaced this history.");
     if (own.some(t => (t.entityId || null) !== (fund.entityId || null)))
@@ -41,7 +42,7 @@ export async function buildDatedDebtHistory(input: Input) {
     const rawCode = String(fund.schemeCode || "").trim();
     const holding = {
       id: fund.id, portfolioId, companyName: fund.fundName,
-      entityId: fund.entityId || null, entityName: input.ownerNames.get(fund.entityId) || "",
+      entityId: fund.entityId || null, entityName: input.ownerNames.get(fund.entityId) || fund.entityName || "",
       currency: "INR", quantity: fund.units, purchaseValue: fund.investedAmount,
       purchaseDate: fund.purchaseDate, currentValue: fund.currentValue,
       isin: fund.sourceIsin || (/^[A-Z]{2}[A-Z0-9]{10}$/.test(rawCode) ? rawCode : null),
@@ -72,7 +73,7 @@ export async function buildDatedDebtHistory(input: Input) {
         String(f.fundName).trim().toUpperCase() === String(trades[0].name || "").trim().toUpperCase()))) continue;
     const t = trades[0], id = `unlinked-debt:${key}`, portfolioId = `debt:${id}`;
     const h = { id, portfolioId, companyName: t.name || "Debt transaction requiring review",
-      entityId: t.entityId || null, entityName: input.ownerNames.get(t.entityId) || "",
+      entityId: t.entityId || null, entityName: input.ownerNames.get(t.entityId) || t.entityName || "",
       currency: t.currency || "INR", quantity: NaN, currentValue: null,
       datedHistoryReasons: ["Debt transaction history has no current position record. Opening and closing holdings need evidence; no zero balance or acquisition has been assumed."] };
     holdings.push(h);
@@ -93,9 +94,15 @@ export async function buildDatedDebtHistory(input: Input) {
     positions.push({ ...holding, valuationDate: null, ledgerIds: [], flows: null, reason: holding.datedHistoryReasons[0] });
   }
   const result = await buildDatedMfHistory({ from: input.from, to: input.to, today: input.today,
-    assetClass: "DEBT_FUND", holdings, positions, transactions, value: input.value });
+    assetClass: input.assetClass || "DEBT_FUND", holdings, positions, transactions, value: input.value });
   for (const row of result.investments) if (row.key.startsWith("unlinked-debt")) {
     row.currentHoldingId = null; row.currentUnits = null; row.currentValue = null;
+  }
+  if (input.assetClass === "SHORT_TERM_FUNDS") for (const row of result.investments) {
+    row.reasons = row.reasons.map(reason => reason.replace(/\bdebt\b/gi, "short-term fund"));
+    if (input.funds.some(f => f.id === row.key && f.removedFromCurrentHoldings)) {
+      row.currentHoldingId = null; row.currentUnits = null; row.currentValue = null;
+    }
   }
   return result;
 }

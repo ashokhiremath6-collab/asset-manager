@@ -4,16 +4,18 @@ import type { DatedMfRow } from "./mf-dated-history";
 
 export function connectDebtBridge(report: DashboardBridgeInput,
   history: { from: string; to: string; investments: DatedMfRow[] },
-  matches: (entityId?: string | null, entityName?: string | null) => boolean) {
+  matches: (entityId?: string | null, entityName?: string | null) => boolean,
+  assetClass: "DEBT_FUND" | "SHORT_TERM_FUNDS" = "DEBT_FUND") {
+  const label = assetClass === "DEBT_FUND" ? "Debt Funds" : "Short-Term Funds";
   if (history.from !== report.openingDate || history.to !== report.endDate)
-    throw new Error("Debt fund bridge boundaries do not match the requested dates.");
+    throw new Error(`${label} bridge boundaries do not match the requested dates.`);
   const rows = history.investments.filter(r => matches(r.entityId, r.entityName));
-  report.investments = [...report.investments.filter(r => r.assetClass !== "DEBT_FUND"), ...rows];
-  report.excludedAssetClasses = report.excludedAssetClasses.filter(r => r.assetClass !== "DEBT_FUND");
+  report.investments = [...report.investments.filter(r => r.assetClass !== assetClass), ...rows];
+  report.excludedAssetClasses = report.excludedAssetClasses.filter(r => r.assetClass !== assetClass);
   if (rows.some(r => r.historyBasis === "saved_entries")) report.warnings.push(
-    "Debt Funds use the same disclosed saved-unit, purchase-date and cost assumptions as the debt section where no related ledger exists. Historical values require exact-scheme NAVs within seven days before the selected date.");
+    `${label} use the same disclosed saved-unit, purchase-date and cost assumptions as their register section where no related ledger exists. Historical values require exact-scheme NAVs within seven days before the selected date.`);
   if (rows.some(r => r.status !== "ok")) report.warnings.push(
-    "Debt Funds: unresolved dates, units, cash-flow history or valuations are excluded from the known subtotal. Open the Debt Funds row for names and reasons.");
+    `${label}: unresolved dates, units, cash-flow history or valuations are excluded from the known subtotal. Open the ${label} row for names and reasons.`);
   const currencies = [...new Set(report.investments.map(r => r.currency))];
   report.assetClasses = [...new Set(report.investments.map(r => r.assetClass))].flatMap(asset =>
     currencies.flatMap(currency => {

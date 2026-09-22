@@ -27,7 +27,13 @@ test("Dashboard bridge displays fund and ETF contributions, assumptions and excl
       complete: true, excludedCount: 0, details: [
         { key: "etf", name: "Nifty ETF", status: "ok", entityName: "Owner A",
           startValue: 100, endValue: 120, gain: 20, reasons: [] },
-      ] }, { ...totals, assetClass: "Debt Funds", startValue: 100, endValue: 120, gain: 20, totalDelta: 20,
+      ] }, { ...totals, assetClass: "Short-Term Funds", startValue: 100, endValue: 120, gain: 20, totalDelta: 20,
+        details: [
+          { key: "stf", name: "Verified Liquid Fund", status: "ok", entityName: "Owner A",
+            startValue: 100, endValue: 120, gain: 20, reasons: [] },
+          { key: "stf-gap", name: "Unresolved Short-Term Fund", status: "unavailable", entityName: "Owner A",
+            startValue: null, endValue: null, gain: null, reasons: ["This entry was removed, not sold."] },
+        ] }, { ...totals, assetClass: "Debt Funds", startValue: 100, endValue: 120, gain: 20, totalDelta: 20,
         details: [
           { key: "debt", name: "Verified Bond Fund", status: "ok", entityName: "Owner A",
             startValue: 100, endValue: 120, gain: 20, reasons: [] },
@@ -47,6 +53,9 @@ test("Dashboard bridge displays fund and ETF contributions, assumptions and excl
   await page.getByRole("button", { name: /Debt Funds/ }).click();
   await expect(page.getByText("Verified Bond Fund", { exact: true })).toBeVisible();
   await expect(page.getByText("Recorded debt cash flows lack verified unit movements.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Short-Term Funds/ }).click();
+  await expect(page.getByText("Verified Liquid Fund", { exact: true })).toBeVisible();
+  await expect(page.getByText("This entry was removed, not sold.", { exact: true })).toBeVisible();
   await page.screenshot({ path: "/tmp/mf-total-bridge.png", fullPage: true });
 });
 

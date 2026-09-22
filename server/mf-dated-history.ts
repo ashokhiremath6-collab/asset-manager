@@ -29,12 +29,12 @@ export type DatedMfRow = PeriodInvestmentRow & {
 export async function buildDatedMfHistory(input: {
   from: string; to: string; today: string;
   holdings: any[]; positions: MfPortfolioPosition[]; transactions: Trade[];
-  assetClass?: "MUTUAL_FUND" | "EQUITY_ETF" | "DEBT_FUND";
+  assetClass?: "MUTUAL_FUND" | "EQUITY_ETF" | "DEBT_FUND" | "SHORT_TERM_FUNDS";
   value?: (holding: any, units: number, date: string) => Promise<HistoricalHoldingValue | null>;
 }) {
   const active = selectCurrentLedgerVersions(input.transactions);
   const assetClass = input.assetClass || "MUTUAL_FUND";
-  const positions = input.positions.filter(p => assetClass === "DEBT_FUND" ||
+  const positions = input.positions.filter(p => assetClass === "DEBT_FUND" || assetClass === "SHORT_TERM_FUNDS" ||
     isEquityEtfHolding(p) === (assetClass === "EQUITY_ETF"));
   const claims = new Map<string, number>();
   for (const p of positions) for (const id of new Set(p.ledgerIds)) claims.set(id, (claims.get(id) || 0) + 1);

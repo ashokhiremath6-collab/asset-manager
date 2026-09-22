@@ -27,6 +27,12 @@ Debt cash-flow-only history must not be treated as a verified unit ledger. Name-
 
 **How to apply:** Keep these positions visible as unresolved, including orphaned exit history. Use corrected saved purchase entries only in the absence of related history, or require reconciled, explicitly linked unit transactions. Historical debt prices follow the same exact-scheme and seven-day rules as other funds.
 
+For Short-Term Funds, distinguish a complete linked exit from a record-only removal. A complete purchase/redemption unit ledger can establish zero terminal units; a removed entry's retained snapshot cannot establish an exit.
+
+**Why:** This register has both transaction-driven exits and fresh-entry removals. Treating their shared absence from current holdings as the same event would manufacture proceeds or erase unresolved history. Older owner-name-only transactions must also block saved-entry assumptions when they could belong to the position.
+
+**How to apply:** Resolve owner names only when uniquely matched, never use names to establish position or pricing identity, and retain unresolved removal evidence. Use explicit statement/mark dates for current comparison; the register's edit timestamp is not a valuation date.
+
 Use the provider's bounded startDate/endDate query for single-date valuations, not full fund history or a current-NAV overlay.
 
 **Why:** Repeated production Canara full-history timeouts persisted after adding retries. The same exact scheme's seven-day range returned the requested historical NAV in under a second in the application check. Retrying oversized requests alone did not solve the underlying cost.

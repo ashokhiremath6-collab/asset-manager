@@ -1,4 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { DatedMfHistoryPanel } from "@/components/DatedMfHistoryPanel";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
@@ -106,7 +107,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const totalGainPct = totalPurchase > 0 ? (totalGain / totalPurchase) * 100 : null;
 
   return (
-    <div className="max-w-6xl mx-auto p-6 space-y-6" data-testid={`page-equity-${config.bucket.toLowerCase()}`}>
+    <div className="min-w-0 w-full max-w-6xl mx-auto p-6 space-y-6" data-testid={`page-equity-${config.bucket.toLowerCase()}`}>
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2" data-testid="text-page-title">
@@ -212,6 +213,9 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
       </div>
 
       <ValuationCoverageNotice coverage={valuationCoverage as any} />
+      {config.bucket === "STF" && <DatedMfHistoryPanel shortTermFunds
+        matches={row => globalEntityFilter.matchesName(row.entityName)}
+        scopeLabel={globalEntityFilter.label} />}
 
       {isIifl && <ManualCashFlowEntryPanel
         title="IIFL distributions and cash flows"
