@@ -18,6 +18,7 @@ import { Home, Plus, Edit2, Loader2, TrendingUp, TrendingDown, List, LayoutGrid 
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { PropertyDocumentVault } from "@/components/PropertyDocumentVault";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
+import { RealEstateHistoryPanel } from "@/components/RealEstateHistoryPanel";
 import type { RealEstateProperty } from "@shared/schema";
 
 function fmtINR(val: number | null | undefined) {
@@ -156,6 +157,7 @@ export default function RealEstate() {
         </AssetEntryMenu>
       </div>
 
+      <RealEstateHistoryPanel matches={id => globalEntityFilter.matchesId(id)} scopeLabel={globalEntityFilter.label} />
       <ManualCashFlowEntryPanel title="Property cash-flow entry" targets={properties.map((property) => ({ assetClass: "REAL_ESTATE" as const, id: property.id, name: property.propertyName, currency: "INR" }))} />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

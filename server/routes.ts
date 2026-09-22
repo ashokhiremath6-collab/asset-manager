@@ -11789,6 +11789,10 @@ export async function registerRoutes(
         const { connectPrivateEquityBridge } = await import("./private-equity-bridge");
         connectPrivateEquityBridge(report, await loadPrivateEquityHistory(getUserId(req), tenantId,
           report.openingDate, report.endDate, todayIst), matchesEntity);
+        const { loadRealEstateHistory } = await import("./real-estate-dated-history-store");
+        const { connectRealEstateBridge } = await import("./real-estate-bridge");
+        connectRealEstateBridge(report, await loadRealEstateHistory(getUserId(req), tenantId,
+          report.openingDate, report.endDate, todayIst), matchesEntity);
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
@@ -20283,6 +20287,22 @@ Respond with ONLY valid JSON:
       }
     }
     res.json(await overlayHoldingRead(req, tenantId, "real_estate", properties));
+  });
+
+  app.get("/api/real-estate/history", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const from = String(req.query.from || ""), to = String(req.query.to || "");
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    if (!strictManualLedgerIsoDate(from) || !strictManualLedgerIsoDate(to) || from > to || to > today) {
+      res.status(400).json({ message: "Choose valid dates in order, on or before today." }); return;
+    }
+    try {
+      const { loadRealEstateHistory } = await import("./real-estate-dated-history-store");
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(await loadRealEstateHistory(getUserId(req), tenantId, from, to, today));
+    } catch {
+      res.status(500).json({ message: "Could not load real-estate history. Please retry." });
+    }
   });
 
   app.get("/api/real-estate/:id", async (req: Request, res: Response) => {

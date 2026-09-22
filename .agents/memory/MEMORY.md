@@ -97,3 +97,4 @@
 - [MF dated valuation policy](mf-dated-valuation-policy.md) — stock stale-close approval does not extend to funds; preserve seven-day historical NAV limits and current mark dates.
 - [Fixed-income dated evidence](fixed-income-dated-evidence.md) — exact dated marks, not coupon/face-value assumptions; recorded income does not prove complete coupon coverage.
 - [Private-equity dated evidence](private-equity-dated-evidence.md) — exact fund marks and explicit flows; cumulative commitment, calls, distributions and reported ratios are not period history.
+- [Real-estate dated evidence](real-estate-dated-evidence.md) — exact property marks and explicit flows; purchase, rent, debt and status fields never manufacture dated history.

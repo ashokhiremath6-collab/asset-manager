@@ -8,6 +8,7 @@ export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   DEBT_FUND: "Debt Funds",
   FIXED_INCOME: "Fixed Income",
   PRIVATE_EQUITY: "Private Equity",
+  REAL_ESTATE: "Real Estate",
   SHORT_TERM_FUNDS: "Short-Term Funds",
   FOREIGN_STOCKS: "LRS",
   PMS: "PMS",
