@@ -2,6 +2,38 @@ import { expect, test, type Page } from "@playwright/test";
 
 const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
 
+test("Dashboard bridge displays fund contribution, assumptions and excluded fund evidence", async ({ page }) => {
+  await commonRoutes(page);
+  await page.route("**/api/dashboard*", route => route.fulfill(json({
+    hasSnapshot: true, totalValue: 2000, knownValueInr: 2000, valuationComplete: true,
+    portfolioCount: 1, holdingsCount: 2, privateInvestmentsCount: 0,
+    typeBreakdown: {}, entityBreakdown: {}, portfolioBreakdown: [],
+  })));
+  await page.route("**/api/dashboard/activity*", route => route.fulfill(json({ items: [] })));
+  await page.route("**/api/dashboard/classification*", route => route.fulfill(json({})));
+  const totals = { currency: "INR", startValue: 1000, endValue: 2000, invested: 0,
+    withdrawn: 0, gain: 1000, totalDelta: 1000, investmentCount: 1, excludedCount: 1, complete: false };
+  await page.route("**/api/dashboard/bridge*", route => route.fulfill(json({
+    startDate: "2025-09-22", openingDate: "2025-09-22", endDate: "2026-09-02",
+    totals, currencyTotals: [totals], excludedAssetClasses: [],
+    warnings: ["Equity Mutual Funds: 2 positions use saved units, purchase dates and values. This is the same basis as the fund section; no transactions were created."],
+    assetClasses: [{ ...totals, assetClass: "Mutual Funds", details: [
+      { key: "fund", name: "Verified Test Fund", status: "ok", entityName: "Owner A",
+        startValue: 1000, endValue: 2000, gain: 1000, reasons: [] },
+      { key: "gap", name: "UTI MEPUS", status: "unavailable", entityName: "Owner A",
+        startValue: null, endValue: null, gain: null, reasons: ["Verified NAV unavailable on or within seven days before the requested date."] },
+    ] }],
+  })));
+  await page.goto("/wealth-coverage-test.html?view=dashboard");
+  await page.getByRole("button", { name: "Reco", exact: true }).click();
+  await expect(page.getByText(/Equity Mutual Funds: 2 positions use saved units/)).toBeVisible();
+  await page.getByRole("button", { name: /Mutual Funds.*needs review/ }).click();
+  await expect(page.getByText("Verified Test Fund", { exact: true })).toBeVisible();
+  await expect(page.getByText("UTI MEPUS", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Verified NAV unavailable on or within seven days/)).toBeVisible();
+  await page.screenshot({ path: "/tmp/mf-total-bridge.png", fullPage: true });
+});
+
 async function commonRoutes(page: Page) {
   await page.route("**/api/**", route => route.fulfill(json({})));
   await page.route("**/api/entities", route => route.fulfill(json([])));

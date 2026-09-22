@@ -5577,16 +5577,15 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/portfolios/mf-consolidated", async (req: Request, res: Response) => {
-    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    try {
-      const historyFrom = typeof req.query.historyFrom === "string" ? req.query.historyFrom : "";
-      const historyTo = typeof req.query.historyTo === "string" ? req.query.historyTo : "";
-      const historyRequested = req.query.historyFrom !== undefined || req.query.historyTo !== undefined;
+  // One source projection for the fund register and its contribution to the wealth bridge.
+  const loadConsolidatedMf = async (req: Request, tenantId: string, dates?: { from: string; to: string }) => {
+      const historyFrom = dates?.from ?? "";
+      const historyTo = dates?.to ?? "";
+      const historyRequested = !!dates;
       const historyToday = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
       if (historyRequested && (!isValidIso(historyFrom) || !isValidIso(historyTo) ||
         historyFrom > historyTo || historyTo > historyToday)) {
-        res.status(400).json({ message: "Choose valid dates in order, on or before today." }); return;
+        throw Object.assign(new Error("Choose valid dates in order, on or before today."), { status: 400 });
       }
       const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       // Deduplicate by name — portfolios are ordered by createdAt ASC so last entry wins (most recent)
@@ -5596,7 +5595,7 @@ export async function registerRoutes(
       }
       const mfPortfolios = Array.from(mfPortfolioMap.values());
       if (mfPortfolios.length === 0) {
-        res.json({
+        return {
           holdings: [], totalValue: 0, totalSchemes: 0, entityBreakdown: {}, portfolioCount: 0,
           valuationCoverage: aggregateValuationMarks([]),
           navFreshness: {
@@ -5611,8 +5610,7 @@ export async function registerRoutes(
           valuationDate: null,
           terminalXirrAsOf: null,
           ...(historyRequested ? { datedHistory: { from: historyFrom, to: historyTo, investments: [], totals: [] } } : {}),
-        });
-        return;
+        };
       }
 
       const allEntities = await storage.getEntities(undefined, tenantId);
@@ -5766,7 +5764,7 @@ export async function registerRoutes(
           allPortfolios.filter(p => p.type === "MUTUAL_FUND"), allEntities),
         transactions: mfTransactions,
       }) : undefined;
-      res.json({
+      return {
         holdings: allHoldings,
         totalValue,
         totalSchemes: allHoldings.length,
@@ -5788,9 +5786,19 @@ export async function registerRoutes(
           refreshPending: false,
           cacheState: liveNavOverlay.cacheState,
         },
-      });
+      };
+  };
+
+  app.get("/api/portfolios/mf-consolidated", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const requested = req.query.historyFrom !== undefined || req.query.historyTo !== undefined;
+      res.json(await loadConsolidatedMf(req, tenantId, requested ? {
+        from: typeof req.query.historyFrom === "string" ? req.query.historyFrom : "",
+        to: typeof req.query.historyTo === "string" ? req.query.historyTo : "",
+      } : undefined));
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      res.status(err.status === 400 ? 400 : 500).json({ error: err.message, message: err.message });
     }
   });
 
@@ -11703,7 +11711,8 @@ export async function registerRoutes(
         endDate,
         portfolios: (intelligence && intelligence.intent.assetClass !== "ALL"
           ? dbData.ports.filter(p => p.type === intelligence.intent.assetClass) : dbData.ports)
-          .filter(p => p.type !== "DIRECT_EQUITY"),
+          .filter(p => p.type !== "DIRECT_EQUITY" &&
+            !(req.path.endsWith("/dashboard/bridge") && p.type === "MUTUAL_FUND")),
         snapshots: dbData.snaps,
         getHoldings: async (snapshotId: string) => dbData.holdings.get(snapshotId) || [],
         // Stored text enum columns are wider than the report's literal unions.
@@ -11732,6 +11741,13 @@ export async function registerRoutes(
         });
         report.totals = [...new Set(report.investments.map(row => row.currency))].map(currency =>
           aggregatePeriodRows(report.investments.filter(row => row.currency === currency), "ALL", currency, report.openingDate, report.endDate));
+      }
+
+      if (req.path.endsWith("/dashboard/bridge")) {
+        const funds = await loadConsolidatedMf(req, tenantId, { from: report.openingDate, to: report.endDate });
+        if (!funds.datedHistory) throw new Error("Mutual fund dated history was not returned.");
+        const { connectMfBridge } = await import("./mf-bridge-contribution");
+        connectMfBridge(report, funds.datedHistory, funds.holdings, matchesEntity);
       }
 
       const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]

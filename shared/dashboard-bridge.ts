@@ -3,6 +3,7 @@ import type { PeriodAggregateRow, PeriodInvestmentRow } from "./period-report";
 export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   DIRECT_EQUITY: "Direct Equity",
   MUTUAL_FUND: "Mutual Funds",
+  EQUITY_ETF: "Equity ETFs",
   FOREIGN_STOCKS: "LRS",
   PMS: "PMS",
   PROMOTER_IIFL_EQUITY_LINES: "Promoter / IIFL",

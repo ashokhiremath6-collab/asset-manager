@@ -26,3 +26,9 @@ Use the provider's bounded startDate/endDate query for single-date valuations, n
 **Why:** Repeated production Canara full-history timeouts persisted after adding retries. The same exact scheme's seven-day range returned the requested historical NAV in under a second in the application check. Retrying oversized requests alone did not solve the underlying cost.
 
 **How to apply:** Keep range responses separate from full-history performance caches; validate returned scheme identity and still enforce date eligibility locally even if the provider ignores range parameters.
+
+The total wealth bridge must consume the same effective fund source projection and dated calculator as the Equity Mutual Fund section, replacing its legacy fund contribution rather than adding a second one.
+
+**Why:** The user validated the fund-section results and explicitly asked for those results to form the fund contribution to the total date-to-date bridge. A separately reconstructed snapshot calculation would reintroduce different values and assumptions.
+
+**How to apply:** Filter owners before aggregation, use the selected closing dates without an extra opening-day shift, preserve native currencies and visible saved-entry assumptions, and carry unresolved positions into the total's incomplete coverage. Equity ETFs remain a separate, explicitly unconnected class rather than silently joining fund totals.
