@@ -95,3 +95,4 @@
 - [Investment history lineage](investment-history-lineage.md) — snapshot rows are evidence, not permanent positions; rejected links and complete correction chains must survive every calculation stage.
 - [Workspace update delivery](workspace-update-delivery.md) — shared post-save signals, ordered source/total refreshes and bounded recovery; never replay writes or regenerate signed reviews.
 - [MF dated valuation policy](mf-dated-valuation-policy.md) — stock stale-close approval does not extend to funds; preserve seven-day historical NAV limits and current mark dates.
+- [Fixed-income dated evidence](fixed-income-dated-evidence.md) — exact dated marks, not coupon/face-value assumptions; recorded income does not prove complete coupon coverage.

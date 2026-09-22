@@ -27,7 +27,13 @@ test("Dashboard bridge displays fund and ETF contributions, assumptions and excl
       complete: true, excludedCount: 0, details: [
         { key: "etf", name: "Nifty ETF", status: "ok", entityName: "Owner A",
           startValue: 100, endValue: 120, gain: 20, reasons: [] },
-      ] }, { ...totals, assetClass: "Short-Term Funds", startValue: 100, endValue: 120, gain: 20, totalDelta: 20,
+      ] }, { ...totals, assetClass: "Fixed Income", startValue: 100, endValue: 120, gain: 20, totalDelta: 20,
+        details: [
+          { key: "fixed", name: "Verified Government Bond", status: "ok", entityName: "Owner A",
+            startValue: 100, endValue: 120, gain: 20, reasons: [] },
+          { key: "fixed-gap", name: "Unresolved Deposit", status: "unavailable", entityName: "Owner A",
+            startValue: null, endValue: null, gain: null, reasons: ["Recorded fixed-income valuation unavailable."] },
+        ] }, { ...totals, assetClass: "Short-Term Funds", startValue: 100, endValue: 120, gain: 20, totalDelta: 20,
         details: [
           { key: "stf", name: "Verified Liquid Fund", status: "ok", entityName: "Owner A",
             startValue: 100, endValue: 120, gain: 20, reasons: [] },
@@ -56,6 +62,9 @@ test("Dashboard bridge displays fund and ETF contributions, assumptions and excl
   await page.getByRole("button", { name: /Short-Term Funds/ }).click();
   await expect(page.getByText("Verified Liquid Fund", { exact: true })).toBeVisible();
   await expect(page.getByText("This entry was removed, not sold.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Fixed Income/ }).click();
+  await expect(page.getByText("Verified Government Bond", { exact: true })).toBeVisible();
+  await expect(page.getByText("Recorded fixed-income valuation unavailable.", { exact: true })).toBeVisible();
   await page.screenshot({ path: "/tmp/mf-total-bridge.png", fullPage: true });
 });
 

@@ -1,4 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { FixedIncomeHistoryPanel } from "@/components/FixedIncomeHistoryPanel";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -525,6 +526,7 @@ export default function FixedIncome() {
         </AssetEntryMenu>
       </div>
 
+      <FixedIncomeHistoryPanel matches={id => globalEntityFilter.matchesId(id)} scopeLabel={globalEntityFilter.label} />
       <ManualCashFlowEntryPanel title="Fixed-income cash-flow entry" targets={holdings.map((holding) => ({ assetClass: "FIXED_INCOME" as const, id: holding.id, name: holding.instrumentName, currency: "INR" }))} />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
