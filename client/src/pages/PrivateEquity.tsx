@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
+import { PrivateEquityHistoryPanel } from "@/components/PrivateEquityHistoryPanel";
 
 const STRATEGIES = [
   "Buyout", "Growth Equity", "Venture Capital", "Distressed", "Mezzanine",
@@ -578,7 +579,8 @@ export default function PrivateEquity() {
         </AssetEntryMenu>
       </div>
 
-      <ManualCashFlowEntryPanel title="Private-equity cash-flow entry" targets={filteredFunds.map((fund: any) => ({ assetClass: "PRIVATE_EQUITY" as const, id: fund.id, name: fund.fundName, currency: fund.currency || "INR" }))} />
+      <PrivateEquityHistoryPanel matches={id => globalEntityFilter.matchesId(id)} scopeLabel={globalEntityFilter.label} />
+      <ManualCashFlowEntryPanel title="Private-equity cash-flow entry" targets={globallyFilteredFunds.map((fund: any) => ({ assetClass: "PRIVATE_EQUITY" as const, id: fund.id, name: fund.fundName, currency: fund.currency || "INR" }))} />
 
       {/* Import Preview Dialog */}
       <Dialog open={showImport} onOpenChange={(open) => { if (!open) { setShowImport(false); setImportData(null); setImportSelected(new Set()); } }}>
