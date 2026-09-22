@@ -26,3 +26,9 @@ Premium and cover currencies must remain independent; selecting a currency label
 **Why:** Travel policies can charge an INR premium while insuring a USD amount. A single policy-wide currency would mislabel one of these, and using cover currency for investment value would corrupt net worth.
 
 **How to apply:** Preserve both currency choices through edits and renewals, default older records to INR, and keep native-currency totals separate unless an explicit dated FX conversion is requested.
+
+Investment-linked historical reporting requires exact dated fund or surrender values and explicit cash movements. Protection policies never enter it. Premium amount/frequency, cover, policy dates, units, NAV, maturity, status and document timestamps do not establish a dated valuation or transaction.
+
+**Why:** Register fields describe policy terms and a current redeemable value. They do not prove which premiums were paid, the investment/protection split, withdrawals, benefits, surrender or maturity proceeds, taxes, or prior values.
+
+**How to apply:** Use the same fund-value-first fallback as current net worth only to reconcile today's exact mark. Count active recorded cash-flow chains after the opening date through the closing date. Archived, expired, matured or removed policies remain historical evidence but never imply proceeds or zero value. Disclose that premium and benefit completeness is unverified.

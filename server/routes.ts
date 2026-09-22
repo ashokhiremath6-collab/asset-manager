@@ -11793,6 +11793,10 @@ export async function registerRoutes(
         const { connectRealEstateBridge } = await import("./real-estate-bridge");
         connectRealEstateBridge(report, await loadRealEstateHistory(getUserId(req), tenantId,
           report.openingDate, report.endDate, todayIst), matchesEntity);
+        const { loadInsuranceInvestmentHistory } = await import("./insurance-investment-dated-history-store");
+        const { connectInsuranceInvestmentBridge } = await import("./insurance-investment-bridge");
+        connectInsuranceInvestmentBridge(report, await loadInsuranceInvestmentHistory(
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
@@ -20006,6 +20010,22 @@ Respond with ONLY valid JSON:
       })),
     );
     res.json(withDocumentMetadata);
+  });
+
+  app.get("/api/insurance-policies/investment-history", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const from = String(req.query.from || ""), to = String(req.query.to || "");
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    if (!strictManualLedgerIsoDate(from) || !strictManualLedgerIsoDate(to) || from > to || to > today) {
+      res.status(400).json({ message: "Choose valid dates in order, on or before today." }); return;
+    }
+    try {
+      const { loadInsuranceInvestmentHistory } = await import("./insurance-investment-dated-history-store");
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(await loadInsuranceInvestmentHistory(getUserId(req), tenantId, from, to, today));
+    } catch {
+      res.status(500).json({ message: "Could not load investment-policy history. Please retry." });
+    }
   });
 
   app.get("/api/insurance-policies/:id", async (req: Request, res: Response) => {
