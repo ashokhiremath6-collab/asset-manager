@@ -17302,12 +17302,21 @@ RULES:
   app.post("/api/private-equity/bulk-create", async (req: Request, res: Response) => {
     try {
       const { funds } = req.body;
+      const asOfDate = req.body.asOfDate == null || req.body.asOfDate === ""
+        ? null : String(req.body.asOfDate);
       if (!Array.isArray(funds) || funds.length === 0) {
         res.status(400).json({ message: "No funds to import" });
         return;
       }
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      if (asOfDate && (!strictManualLedgerIsoDate(asOfDate) || asOfDate > todayIsoIst)) {
+        return res.status(400).json({ message: "The Private Equity statement date must be a valid date on or before today" });
+      }
+      if (funds.some((fund: any) => fund?.nav != null) && !asOfDate) {
+        return res.status(400).json({ message: "An exact statement date is required when importing Private Equity NAVs" });
+      }
       const created = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
         const destinations = new Map<string, { entityKey: string; normalizedName: string }>();
         for (const fund of funds) {
@@ -17338,22 +17347,45 @@ RULES:
             (e) => normalizedPrivateEquityName(e.fundName) === normalizedPrivateEquityName(fund.fundName)
               && (e.entityId || null) === (fund.entityId || null)
           );
+          let savedFund: any;
+          let latestValuationDate: string | null = null;
           if (existing) {
+            const priorMarks = await tx.select().from(assetValuationObservations).where(and(
+              eq(assetValuationObservations.tenantId, tenantId),
+              eq(assetValuationObservations.assetClass, "PRIVATE_EQUITY"),
+              eq(assetValuationObservations.assetId, existing.id),
+            ));
+            const activeMarks = selectLatestActiveManualValuation(priorMarks).active;
+            latestValuationDate = activeMarks
+              .map(mark => mark.valuationDate)
+              .filter(strictManualLedgerIsoDate)
+              .sort()
+              .at(-1) || null;
+          }
+          const promoteStatement = !asOfDate || !latestValuationDate || asOfDate >= latestValuationDate;
+          if (existing) {
+            const importedCurrency = String(fund.currency || existing.currency || "INR").trim().toUpperCase();
+            const existingCurrency = String(existing.currency || "INR").trim().toUpperCase();
+            if (importedCurrency !== existingCurrency) {
+              throw new Error(`The imported currency for ${existing.fundName} does not match its existing currency.`);
+            }
             const mergeData: any = {};
             if (fund.committedCapital != null) mergeData.committedCapital = fund.committedCapital;
-            if (fund.calledCapital != null) mergeData.calledCapital = fund.calledCapital;
-            if (fund.distributions != null) mergeData.distributions = fund.distributions;
-            if (fund.nav != null) mergeData.nav = fund.nav;
-            if (fund.irr != null) mergeData.irr = fund.irr;
             if (fund.fundManager) mergeData.fundManager = fund.fundManager;
             if (fund.strategy) mergeData.strategy = fund.strategy;
             if (fund.vintageYear) mergeData.vintageYear = fund.vintageYear;
-            if (fund.currency) mergeData.currency = fund.currency;
-            if (fund.status) mergeData.status = fund.status;
             if (fund.investmentDate) mergeData.investmentDate = fund.investmentDate;
+            if (promoteStatement) {
+              if (fund.calledCapital != null) mergeData.calledCapital = fund.calledCapital;
+              if (fund.distributions != null) mergeData.distributions = fund.distributions;
+              if (fund.nav != null) mergeData.nav = fund.nav;
+              if (fund.irr != null) mergeData.irr = fund.irr;
+              if (fund.status) mergeData.status = fund.status;
+            }
             const merged = { ...existing, ...mergeData };
             const metrics = computePEMetrics(merged);
             const updated = await storage.updatePrivateEquityFund(existing.id, { ...mergeData, ...metrics }, tx);
+            savedFund = updated;
             results.push({ ...updated, action: "updated" });
           } else {
             const data: any = {
@@ -17373,8 +17405,48 @@ RULES:
             };
             const metrics = computePEMetrics(data);
             const createdFund = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req), tenantId }, tx);
+            savedFund = createdFund;
             allExistingFunds.push(createdFund);
             results.push({ ...createdFund, action: "created" });
+          }
+          if (asOfDate && fund.nav != null) {
+            const amount = Number(fund.nav);
+            if (!Number.isFinite(amount) || amount < 0) {
+              throw new Error("Every imported Private Equity NAV must be a non-negative number");
+            }
+            const currency = String(savedFund.currency || fund.currency || "INR").trim().toUpperCase();
+            const exactMarks = await tx.select().from(assetValuationObservations).where(and(
+              eq(assetValuationObservations.tenantId, tenantId),
+              eq(assetValuationObservations.assetClass, "PRIVATE_EQUITY"),
+              eq(assetValuationObservations.assetId, savedFund.id),
+              eq(assetValuationObservations.valuationDate, asOfDate),
+              eq(assetValuationObservations.currency, currency),
+            ));
+            const activeExact = selectLatestActiveManualValuation(exactMarks).active;
+            if (activeExact.some(mark => Math.abs(Number(mark.amount) - amount) > 0.01)) {
+              throw new Error(`A different ${asOfDate} valuation already exists for ${savedFund.fundName}. Correct that evidence instead of overwriting it.`);
+            }
+            if (!activeExact.length) {
+              await tx.insert(assetValuationObservations).values({
+                tenantId,
+                entityId: savedFund.entityId || null,
+                assetClass: "PRIVATE_EQUITY",
+                assetId: savedFund.id,
+                assetName: savedFund.fundName,
+                valuationDate: asOfDate,
+                amount: String(amount),
+                externalInflows: "0",
+                externalOutflows: "0",
+                currency,
+                sourceType: "STATEMENT",
+                evidenceReference: `Private Equity import dated ${asOfDate}`,
+                evidenceMetadata: { statementDate: asOfDate },
+                sourceFingerprint: `private-equity-statement:${savedFund.id}:${asOfDate}:${currency}`,
+                entryKind: "ORIGINAL",
+                supersedesId: null,
+                actorUserId: getUserId(req),
+              });
+            }
           }
         }
         return results;
@@ -17384,6 +17456,9 @@ RULES:
       console.error("[pe-bulk-create] Error:", err);
       if (isPrivateEquityIdentityConflict(err)) {
         return res.status(409).json({ message: "A Private Equity fund with this name and owner already exists" });
+      }
+      if (/different .* valuation already exists|imported currency .* does not match/i.test(err?.message || "")) {
+        return res.status(409).json({ message: err.message });
       }
       res.status(500).json({ message: err.message });
     }

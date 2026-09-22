@@ -743,8 +743,8 @@ export const api = {
     }
     return res.json();
   },
-  bulkCreatePrivateEquityFunds: (funds: any[]) =>
-    fetchAPI("/private-equity/bulk-create", { method: "POST", body: JSON.stringify({ funds }) }),
+  bulkCreatePrivateEquityFunds: (funds: any[], asOfDate: string | null) =>
+    fetchAPI("/private-equity/bulk-create", { method: "POST", body: JSON.stringify({ funds, asOfDate }) }),
   getPrivateEquityFunds: () => fetchAPI("/private-equity"),
   getPrivateEquitySummary: () => fetchAPI("/private-equity/summary"),
   getPrivateEquityFund: (id: string) => fetchAPI(`/private-equity/${id}`),

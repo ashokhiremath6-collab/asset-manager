@@ -162,7 +162,8 @@ export default function PrivateEquity() {
   };
 
   const importMutation = useMutation({
-    mutationFn: (funds: any[]) => api.bulkCreatePrivateEquityFunds(funds),
+    mutationFn: ({ funds, asOfDate }: { funds: any[]; asOfDate: string | null }) =>
+      api.bulkCreatePrivateEquityFunds(funds, asOfDate),
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["private-equity"] });
       queryClient.invalidateQueries({ queryKey: ["private-equity-summary"] });
@@ -201,6 +202,7 @@ export default function PrivateEquity() {
       investmentDate: fund.investmentDate ? assetDateToIso(fund.investmentDate) : null,
       maturityDate: fund.maturityDate ? assetDateToIso(fund.maturityDate) : null,
     }));
+    const asOfDate = importData.asOfDate ? assetDateToIso(importData.asOfDate) : null;
     if (selected.length === 0) {
       toast({ title: "No funds selected", variant: "destructive" });
       return;
@@ -212,7 +214,15 @@ export default function PrivateEquity() {
       toast({ title: "Invalid imported date", description: "Review the investment and maturity dates before saving.", variant: "destructive" });
       return;
     }
-    importMutation.mutate(selected);
+    if (selected.some((fund: any) => fund.nav != null) && !asOfDate) {
+      toast({
+        title: "Statement date required",
+        description: "The imported NAV cannot be saved without its exact statement date.",
+        variant: "destructive",
+      });
+      return;
+    }
+    importMutation.mutate({ funds: selected, asOfDate });
   };
 
   const toggleImportSelect = (idx: number) => {

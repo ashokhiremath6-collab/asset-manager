@@ -25,3 +25,9 @@ Treat currently saved MF history as the working record, not a history-certificat
 **Why:** The user explicitly wants calculations to accept saved history as it stands and adapt when they add, edit or remove transactions.
 
 **How to apply:** Use effective current ledger versions; with none, use saved dated purchase value and NAV. Explain the basis neutrally rather than repeatedly warning about hypothetical unrecorded flows. Still reject invalid dates, mixed currencies or contradictory units; never invent missing numeric inputs.
+
+Private Equity statement imports must commit each NAV together with the exact extracted statement date as retained valuation evidence. An older statement may add history but must not replace a newer current NAV.
+
+**Why:** The legacy PE importer displayed `asOfDate` during review but discarded it on confirmation, leaving current NAVs that could not be used by the dated bridge.
+
+**How to apply:** Require a valid statement date whenever an imported PE row has NAV, save the dated mark atomically with the fund update, reject conflicting same-date values, and never infer dates from creation or edit timestamps.

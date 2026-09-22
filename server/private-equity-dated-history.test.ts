@@ -142,7 +142,16 @@ test("owner-scoped dashboard bridge replaces legacy PE once and uses identical b
   assert.throws(() =>
     connectPrivateEquityBridge({ ...report, endDate: today }, history, () => true), /boundaries/);
   const routes = readFileSync("server/routes.ts", "utf8");
+  const page = readFileSync("client/src/pages/PrivateEquity.tsx", "utf8");
+  const api = readFileSync("client/src/lib/api.ts", "utf8");
   assert.equal((routes.match(/await loadPrivateEquityHistory\(/g) || []).length, 2);
   assert.ok(routes.indexOf('app.get("/api/private-equity/history"') <
     routes.indexOf('app.get("/api/private-equity/:id"'));
+  assert.match(page, /bulkCreatePrivateEquityFunds\(funds, asOfDate\)/);
+  assert.match(page, /Statement date required/);
+  assert.match(api, /JSON\.stringify\(\{ funds, asOfDate \}\)/);
+  assert.match(routes, /An exact statement date is required when importing Private Equity NAVs/);
+  assert.match(routes, /sourceType: "STATEMENT"/);
+  assert.match(routes, /sourceFingerprint: `private-equity-statement:/);
+  assert.match(routes, /asOfDate >= latestValuationDate/);
 });
