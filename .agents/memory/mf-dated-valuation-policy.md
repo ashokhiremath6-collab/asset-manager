@@ -21,6 +21,12 @@ Provider failures and report-budget exhaustion are retryable coverage failures, 
 
 **How to apply:** Preserve the distinction through caching and the user-facing result. Never relax the exact-scheme/seven-day rule to make a retry succeed, and never cache a failed lookup as a permanent missing valuation.
 
+Debt cash-flow-only history must not be treated as a verified unit ledger. Name-only redemption records may identify a potential conflict, but cannot authorize linking or reconstruct an opening purchase.
+
+**Why:** Debt register exits can retain a redemption without enough opening-position evidence; manual cash-flow entries also do not establish unit movements. Applying the saved-current-unit assumption over either would fabricate history.
+
+**How to apply:** Keep these positions visible as unresolved, including orphaned exit history. Use corrected saved purchase entries only in the absence of related history, or require reconciled, explicitly linked unit transactions. Historical debt prices follow the same exact-scheme and seven-day rules as other funds.
+
 Use the provider's bounded startDate/endDate query for single-date valuations, not full fund history or a current-NAV overlay.
 
 **Why:** Repeated production Canara full-history timeouts persisted after adding retries. The same exact scheme's seven-day range returned the requested historical NAV in under a second in the application check. Retrying oversized requests alone did not solve the underlying cost.

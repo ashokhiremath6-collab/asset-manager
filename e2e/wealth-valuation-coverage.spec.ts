@@ -27,7 +27,13 @@ test("Dashboard bridge displays fund and ETF contributions, assumptions and excl
       complete: true, excludedCount: 0, details: [
         { key: "etf", name: "Nifty ETF", status: "ok", entityName: "Owner A",
           startValue: 100, endValue: 120, gain: 20, reasons: [] },
-      ] }],
+      ] }, { ...totals, assetClass: "Debt Funds", startValue: 100, endValue: 120, gain: 20, totalDelta: 20,
+        details: [
+          { key: "debt", name: "Verified Bond Fund", status: "ok", entityName: "Owner A",
+            startValue: 100, endValue: 120, gain: 20, reasons: [] },
+          { key: "debt-gap", name: "Unresolved Debt Fund", status: "unavailable", entityName: "Owner A",
+            startValue: null, endValue: null, gain: null, reasons: ["Recorded debt cash flows lack verified unit movements."] },
+        ] }],
   })));
   await page.goto("/wealth-coverage-test.html?view=dashboard");
   await page.getByRole("button", { name: "Reco", exact: true }).click();
@@ -38,6 +44,9 @@ test("Dashboard bridge displays fund and ETF contributions, assumptions and excl
   await expect(page.getByText(/Verified NAV unavailable on or within seven days/)).toBeVisible();
   await page.getByRole("button", { name: /Equity ETFs/ }).click();
   await expect(page.getByText("Nifty ETF", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Debt Funds/ }).click();
+  await expect(page.getByText("Verified Bond Fund", { exact: true })).toBeVisible();
+  await expect(page.getByText("Recorded debt cash flows lack verified unit movements.", { exact: true })).toBeVisible();
   await page.screenshot({ path: "/tmp/mf-total-bridge.png", fullPage: true });
 });
 

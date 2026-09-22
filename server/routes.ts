@@ -11756,6 +11756,10 @@ export async function registerRoutes(
         const { connectMfBridge } = await import("./mf-bridge-contribution");
         if (!funds.datedEtfHistory) throw new Error("Equity ETF dated history was not returned.");
         connectMfBridge(report, funds.datedHistory, funds.holdings, matchesEntity, funds.datedEtfHistory);
+        const { loadDatedDebtHistory } = await import("./debt-dated-history-store");
+        const { connectDebtBridge } = await import("./debt-bridge-contribution");
+        const debtHistory = await loadDatedDebtHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst);
+        connectDebtBridge(report, debtHistory, matchesEntity);
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
@@ -20970,6 +20974,22 @@ Respond with ONLY valid JSON:
   });
 
   // ─── Debt Funds ─────────────────────────────────────────
+  app.get("/api/debt-funds/history", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const from = String(req.query.from || ""), to = String(req.query.to || "");
+    if (!isValidIso(from) || !isValidIso(to) || from > to || to > today) {
+      res.status(400).json({ message: "Choose valid debt history dates in order, on or before today." }); return;
+    }
+    try {
+      const { loadDatedDebtHistory } = await import("./debt-dated-history-store");
+      const history = await loadDatedDebtHistory(getUserId(req), tenantId, from, to, today);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(history);
+    } catch {
+      res.status(500).json({ message: "Could not load debt fund history. Please retry." });
+    }
+  });
   app.get("/api/debt-funds", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const funds = await storage.getDebtFunds(undefined, tenantId);

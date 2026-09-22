@@ -1,4 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { DatedMfHistoryPanel } from "@/components/DatedMfHistoryPanel";
 import { useState, useRef, useEffect, useCallback, Fragment } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
@@ -687,15 +688,15 @@ export default function DebtFunds() {
   }
 
   return (
-    <div className="p-4 space-y-4" data-testid="debt-funds-page">
-      <div className="flex items-center justify-between">
+    <div className="min-w-0 max-w-full p-4 space-y-4" data-testid="debt-funds-page">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold flex items-center gap-2" data-testid="page-title-debt-funds">
             <Banknote className="h-5 w-5 text-blue-600" />
             Debt Funds
           </h1>
         </div>
-        <div className="flex items-center gap-2"><FundRedemptionImport file={redemptionFile} onClose={() => setRedemptionFile(null)} /><AssetEntryMenu>
+        <div className="flex flex-wrap items-center gap-2"><FundRedemptionImport file={redemptionFile} onClose={() => setRedemptionFile(null)} /><AssetEntryMenu>
           <input ref={redemptionInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => { setRedemptionFile(e.target.files?.[0] || null); e.target.value = ""; }} />
           <Button variant="outline" onClick={() => redemptionInputRef.current?.click()}>Import redemption statement</Button>
           <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf" className="hidden" onChange={handleExcelUpload} data-testid="input-debt-excel-upload" />
@@ -720,6 +721,8 @@ export default function DebtFunds() {
       </div>
 
       <ManualCashFlowEntryPanel title="Debt fund cash-flow entry" targets={funds.map((fund: any) => ({ assetClass: "DEBT_FUND" as const, id: fund.id, name: fund.fundName, currency: "INR" }))} />
+      <DatedMfHistoryPanel debtFunds matches={row => globalEntityFilter.matchesId(row.entityId)}
+        scopeLabel={globalEntityFilter.label} />
 
       {closedPositionCount > 0 && <p className="text-sm text-muted-foreground" data-testid="debt-closed-positions-notice">
         {closedPositionCount} fully exited {closedPositionCount === 1 ? "position is" : "positions are"} excluded from current holdings.{" "}

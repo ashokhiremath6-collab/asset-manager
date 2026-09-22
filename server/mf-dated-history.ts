@@ -29,12 +29,13 @@ export type DatedMfRow = PeriodInvestmentRow & {
 export async function buildDatedMfHistory(input: {
   from: string; to: string; today: string;
   holdings: any[]; positions: MfPortfolioPosition[]; transactions: Trade[];
-  assetClass?: "MUTUAL_FUND" | "EQUITY_ETF";
+  assetClass?: "MUTUAL_FUND" | "EQUITY_ETF" | "DEBT_FUND";
   value?: (holding: any, units: number, date: string) => Promise<HistoricalHoldingValue | null>;
 }) {
   const active = selectCurrentLedgerVersions(input.transactions);
   const assetClass = input.assetClass || "MUTUAL_FUND";
-  const positions = input.positions.filter(p => isEquityEtfHolding(p) === (assetClass === "EQUITY_ETF"));
+  const positions = input.positions.filter(p => assetClass === "DEBT_FUND" ||
+    isEquityEtfHolding(p) === (assetClass === "EQUITY_ETF"));
   const claims = new Map<string, number>();
   for (const p of positions) for (const id of new Set(p.ledgerIds)) claims.set(id, (claims.get(id) || 0) + 1);
   const current = new Map(input.holdings.map(h => [h.id, h]));
@@ -62,14 +63,14 @@ export async function buildDatedMfHistory(input: {
           (tradeCashFlowIdentityKey(t) === identity ||
             (!!t.name && t.name.trim().toUpperCase() === String(p.companyName || "").trim().toUpperCase()))));
       const purchaseDate = assetDateToIso(h.purchaseDate);
-      const savedEntries = !p.closed && !owned.length && !relatedHistory &&
+       const savedEntries = !h.datedHistoryReasons?.length && !p.closed && !owned.length && !relatedHistory &&
         !!purchaseDate && purchaseDate <= input.today &&
         typeof h.purchaseValue === "number" && Number.isFinite(h.purchaseValue) && h.purchaseValue > 0 &&
         typeof h.quantity === "number" && Number.isFinite(h.quantity) && h.quantity > 0;
       const basisNote = savedEntries
         ? "Based on current entries: treats the saved current units as acquired on the saved purchase date for the saved purchase value, with no intervening unit movements. This is an assumption, not a verified transaction ledger."
         : null;
-      const reasons: string[] = [];
+       const reasons: string[] = [...(h.datedHistoryReasons || [])];
       if (!owned.length && !savedEntries) reasons.push(relatedHistory
         ? "Existing transaction history needs a valid position link or review; saved entries have not replaced it."
         : "A valid saved purchase date, purchase value and current units, or dated transaction history, are required.");
