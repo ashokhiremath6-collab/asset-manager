@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
+import { PrivateInvestmentHistoryPanel } from "@/components/PrivateInvestmentHistoryPanel";
 
 const STAGES = ["Pre-Seed", "Seed", "Series A", "Series B", "Series C", "Series D+", "Pre-IPO", "Growth", "Buyout", "Other"];
 const INSTRUMENTS = ["Equity", "CCPS", "CCD", "SAFE", "Convertible Note", "Preference Shares", "Warrants", "Other"];
@@ -630,6 +631,7 @@ export default function PrivateInvestments() {
         </AssetEntryMenu>
       </div>
 
+      <PrivateInvestmentHistoryPanel matches={id => globalEntityFilter.matchesId(id)} scopeLabel={globalEntityFilter.label} />
       <ManualCashFlowEntryPanel title="Private investment cash-flow entry" targets={filteredInvestments.map((investment: any) => ({ assetClass: "PRIVATE_INVESTMENT" as const, id: investment.id, name: investment.companyName, currency: investment.currency || "INR" }))} />
 
       {/* Import Preview Dialog */}

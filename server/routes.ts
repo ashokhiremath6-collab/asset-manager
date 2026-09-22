@@ -11797,6 +11797,10 @@ export async function registerRoutes(
         const { connectInsuranceInvestmentBridge } = await import("./insurance-investment-bridge");
         connectInsuranceInvestmentBridge(report, await loadInsuranceInvestmentHistory(
           getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
+        const { loadPrivateInvestmentHistory } = await import("./private-investment-dated-history-store");
+        const { connectPrivateInvestmentBridge } = await import("./private-investment-bridge");
+        connectPrivateInvestmentBridge(report, await loadPrivateInvestmentHistory(
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
@@ -16713,6 +16717,21 @@ export async function registerRoutes(
       res.json(investments);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/private-investments/history", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const from = String(req.query.from || ""), to = String(req.query.to || "");
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    if (!strictManualLedgerIsoDate(from) || !strictManualLedgerIsoDate(to) || from > to || to > today)
+      return res.status(400).json({ message: "Choose valid dates in order, on or before today." });
+    try {
+      const { loadPrivateInvestmentHistory } = await import("./private-investment-dated-history-store");
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(await loadPrivateInvestmentHistory(getUserId(req), tenantId, from, to, today));
+    } catch {
+      res.status(500).json({ message: "Could not load private-investment history. Please retry." });
     }
   });
 

@@ -20,3 +20,9 @@ Only records with explicit manual provenance may be overwritten directly. Import
 **Why:** Older rows cannot prove whether they came from evidence-bearing statements, while newly created manual rows need a functional direct-edit path.
 
 **How to apply:** Set provenance at creation/import boundaries and preserve correction overlays as deltas rather than copied full rows.
+
+Historical reporting requires exact dated valuations and explicit cash movements in each investment's native currency. Current unit-price rules may reconcile today's mark, but investment amount/date, units, prices, stake, status, exit fields, MOIC and reported XIRR cannot manufacture history.
+
+**Why:** Cumulative register metrics do not prove prior values or the dates and amounts of contributions, distributions, partial exits, taxes or final proceeds. An exit or write-off label alone also does not establish cash received or a zero closing balance.
+
+**How to apply:** Resolve active correction chains, use open-after/closed-through cash-flow boundaries, keep currencies separate, and require today's mark to match the current valuation only for Active or Partially Exited records. Preserve explicit zero. Keep exited, written-off and removed records unavailable at today unless explicit evidence establishes their outcome.
