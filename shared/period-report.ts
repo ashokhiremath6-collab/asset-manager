@@ -25,6 +25,9 @@ export interface PeriodInvestmentRow {
   /** Actual dates the boundary values are as of (statement or price date). */
   startValuationDate: string | null;
   endValuationDate: string | null;
+  /** Position statement dates when quantities came from an earlier checkpoint. */
+  startPositionDate?: string | null;
+  endPositionDate?: string | null;
   /** Older stock closes carried forward to the requested boundaries by explicit policy. */
   valuationEstimated?: boolean;
   invested: number;   // money put in during the period

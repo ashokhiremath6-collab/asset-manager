@@ -787,7 +787,7 @@ export default function ForeignStocks() {
           {wealthStep === "upload" && (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                 Upload your DBS Wealth Register Report in Excel or PDF format, or a DBS Consolidated Investment Statement PDF containing Portfolio Details. Supported international investments will be prepared for review before import.
+                 Upload your DBS Wealth Register Report in Excel or PDF format, or a DBS Consolidated Investment Statement PDF containing Portfolio Details. Older statements retain their statement dates and can support historical Dashboard Bridge positions without replacing newer statements.
               </p>
               <div
                 className={`border-2 border-dashed border-muted rounded-lg p-8 text-center transition-colors ${wealthUploading ? "cursor-not-allowed opacity-70" : "cursor-pointer hover:border-primary/50"}`}

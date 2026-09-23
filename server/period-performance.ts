@@ -92,6 +92,8 @@ export interface PeriodPerformanceOptions {
    */
   maxPmsSnapshotAgeDays?: number;
   maxSnapshotAgeDays?: number;
+  /** Per-class checkpoint age limits; LRS supports quarterly position statements. */
+  maxSnapshotAgeDaysByClass?: Partial<Record<(typeof SNAPSHOT_CLASSES)[number], number>>;
   /** Workspace entities, used to attach display names to per-entity rows. */
   entities?: Array<{ id: string; name: string }>;
   /** A net-worth bridge must not relabel older PMS statement values as exact boundaries. */
@@ -164,6 +166,7 @@ export function periodIrrPct(
 interface BoundaryHoldingValue {
   value: number;
   valuationDate: string;
+  statementDate: string;
 }
 
 type BoundaryResult =
@@ -277,6 +280,7 @@ export async function buildPeriodPerformanceReport(
     matchesEntity,
     valueHolding = historicalHoldingValue,
     maxSnapshotAgeDays = 7,
+    maxSnapshotAgeDaysByClass = { FOREIGN_STOCKS: 100 },
     maxPmsSnapshotAgeDays = 100,
     entities = [],
     requireExactPmsBoundaries = false,
@@ -310,11 +314,16 @@ export async function buildPeriodPerformanceReport(
       };
     }
     const snapshotDate = parseSnapshotAsOf(snapshot.asOfDate)!;
-    if (snapshotDate < addDaysIso(boundary, -maxSnapshotAgeDays)) {
+    const allowedSnapshotAgeDays = maxSnapshotAgeDaysByClass[portfolio.type as (typeof SNAPSHOT_CLASSES)[number]]
+      ?? maxSnapshotAgeDays;
+    if (snapshotDate < addDaysIso(boundary, -allowedSnapshotAgeDays)) {
       return {
         status: "failed",
-        reason: `${portfolio.name}: latest statement (${snapshotDate}) is more than ${maxSnapshotAgeDays} days before ${boundary}`,
+        reason: `${portfolio.name}: latest statement (${snapshotDate}) is more than ${allowedSnapshotAgeDays} days before ${boundary}`,
       };
+    }
+    if (portfolio.type === "FOREIGN_STOCKS" && snapshotDate < boundary) {
+      warnings.add(`${portfolio.name}: ${boundary} positions use the latest LRS statement on or before that date (${snapshotDate}).`);
     }
     const holdings = (await getHoldings(snapshot.id)).filter((h) =>
       matchesEntity(h.entityId ?? portfolio.entityId, null) && h.quantity > 0);
@@ -384,6 +393,7 @@ export async function buildPeriodPerformanceReport(
       values.set(bkey, {
         value: (existing?.value || 0) + value,
         valuationDate: existing && existing.valuationDate < valuationDate ? existing.valuationDate : valuationDate,
+        statementDate: existing && existing.statementDate < snapshotDate ? existing.statementDate : snapshotDate,
       });
     }
     // Positions traded after the statement but absent from it (for example
@@ -500,6 +510,9 @@ export async function buildPeriodPerformanceReport(
             valuationDate: state.start && state.start.valuationDate < boundaryValue.valuationDate
               ? state.start.valuationDate
               : boundaryValue.valuationDate,
+            statementDate: state.start && state.start.statementDate < boundaryValue.statementDate
+              ? state.start.statementDate
+              : boundaryValue.statementDate,
           };
         } else {
           state.end = {
@@ -507,6 +520,9 @@ export async function buildPeriodPerformanceReport(
             valuationDate: state.end && state.end.valuationDate < boundaryValue.valuationDate
               ? state.end.valuationDate
               : boundaryValue.valuationDate,
+            statementDate: state.end && state.end.statementDate < boundaryValue.statementDate
+              ? state.end.statementDate
+              : boundaryValue.statementDate,
           };
         }
       }
@@ -788,6 +804,8 @@ export async function buildPeriodPerformanceReport(
       endValue: status === "ok" ? endValue : null,
       startValuationDate: status === "ok" && state.startKnown ? openingDate : null,
       endValuationDate: status === "ok" && state.endKnown ? endDate : null,
+      startPositionDate: status === "ok" && state.startKnown ? state.start?.statementDate ?? null : null,
+      endPositionDate: status === "ok" && state.endKnown ? state.end?.statementDate ?? null : null,
       invested,
       withdrawn,
       gain,

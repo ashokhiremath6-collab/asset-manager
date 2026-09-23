@@ -54,6 +54,7 @@ type BridgeDetail = {
   key: string; name: string; entityName?: string | null; accountName?: string | null; status?: string | null;
   reasons?: string[]; startValue: number | null; endValue: number | null; invested: number; withdrawn: number; gain: number | null;
   startValuationDate?: string | null; endValuationDate?: string | null;
+  startPositionDate?: string | null; endPositionDate?: string | null;
 };
 type BridgeClass = {
   assetClass: string; currency: string; startValue: number | null; endValue: number | null; invested: number | null; withdrawn: number | null;
@@ -371,7 +372,16 @@ export default function Dashboard() {
                        {open && <div className="border-t border-border bg-muted/25 px-3 py-2">
                          {asset.assetClass === "Bank Cash" && <p className="mb-2 text-xs text-muted-foreground">Capital is credits minus debits. Cash movement is not investment profit; zero gain here is a reconciliation convention, not a claim of zero interest earned.</p>}
                          {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b border-border/60 py-2 last:border-0">
-                           <div className="min-w-0"><p className="truncate text-xs font-medium">{detail.name}</p><p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>{detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}</div>
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-medium">{detail.name}</p>
+                              <p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>
+                              {(detail.startPositionDate || detail.endPositionDate) && (
+                                <p className="mt-0.5 text-[10px] text-muted-foreground">
+                                  Position statements: {detail.startPositionDate ? formatAssetDate(detail.startPositionDate) : "not held"} → {detail.endPositionDate ? formatAssetDate(detail.endPositionDate) : "not held"}
+                                </p>
+                              )}
+                              {detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}
+                            </div>
                             <span className="self-center text-right text-[11px] font-mono">{detail.startValue == null ? "—" : <AmountWithTooltip value={detail.startValue} currency={asset.currency} />}</span>
                             <span className="self-center text-right text-[11px] font-mono">{detail.endValue == null ? "—" : <AmountWithTooltip value={detail.endValue} currency={asset.currency} />}</span>
                             <span className="self-center text-right text-[11px]">{detail.gain == null ? "—" : <SignedAmount value={detail.gain} currency={asset.currency} />}</span>

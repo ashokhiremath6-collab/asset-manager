@@ -37,6 +37,55 @@ const equityPortfolio: GainsPortfolio = {
   id: "p1", name: "Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1",
 };
 
+const lrsPortfolio: GainsPortfolio = {
+  id: "lrs1", name: "DBS LRS", type: "FOREIGN_STOCKS", currency: "USD", entityId: "e1",
+};
+
+test("quarterly LRS statements supply past positions without looking ahead", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    startDate: "2026-04-16",
+    endDate: "2026-08-15",
+    portfolios: [lrsPortfolio],
+    snapshots: [
+      { id: "mar", portfolioId: "lrs1", asOfDate: "2026-03-31", createdAt: new Date("2026-04-05") },
+      { id: "jun", portfolioId: "lrs1", asOfDate: "2026-06-30", createdAt: new Date("2026-07-05") },
+      { id: "sep", portfolioId: "lrs1", asOfDate: "2026-09-30", createdAt: new Date("2026-10-05") },
+    ],
+    getHoldings: async (id) => [holding({
+      companyName: "Global Co",
+      isin: "US0000000001",
+      currency: "USD",
+      quantity: id === "mar" ? 10 : id === "jun" ? 12 : 99,
+      currentValue: id === "mar" ? 1000 : id === "jun" ? 1440 : 9999,
+    })],
+  }));
+
+  const row = report.investments.find((candidate) => candidate.name === "Global Co")!;
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 1000);
+  assert.equal(row.endValue, 1440);
+  assert.equal(row.startPositionDate, "2026-03-31");
+  assert.equal(row.endPositionDate, "2026-06-30");
+  assert.ok(report.warnings.some((warning) => warning.includes("2026-08-15") && warning.includes("2026-06-30")));
+});
+
+test("LRS statements older than one quarter remain unavailable", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    startDate: "2026-05-01",
+    endDate: "2026-08-15",
+    portfolios: [lrsPortfolio],
+    snapshots: [
+      { id: "old", portfolioId: "lrs1", asOfDate: "2025-12-31", createdAt: new Date("2026-01-05") },
+    ],
+    getHoldings: async () => [holding({
+      companyName: "Global Co", isin: "US0000000001", currency: "USD", quantity: 10, currentValue: 1000,
+    })],
+  }));
+
+  assert.ok(report.warnings.some((warning) => warning.includes("more than 100 days")));
+  assert.equal(report.investments.length, 0);
+});
+
 test("merger shares are non-cash; fractional cash is a receipt and an undone receipt is excluded", async () => {
   const base = { portfolioId: "p1", entityId: "e1", name: "Acme Ltd", isin: "INE000000001", assetType: "equity", currency: "INR", tradeDate: "2026-03-01" };
   const cash = { ...base, id: "fractional-cash", action: "MERGER_CASH", quantity: 0, amount: 240 };
