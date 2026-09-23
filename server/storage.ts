@@ -1550,13 +1550,17 @@ export class DatabaseStorage implements IStorage {
   }
   // ─── Fixed Income Holdings ─────────────────────────────
   async getFixedIncomeHoldings(userId?: UserIdFilter, tenantId?: string): Promise<FixedIncomeHolding[]> {
-    if (tenantId) return db.select().from(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.tenantId, tenantId)).orderBy(desc(fixedIncomeHoldings.currentValue));
+    if (tenantId) return db.select().from(fixedIncomeHoldings).where(and(
+      eq(fixedIncomeHoldings.tenantId, tenantId), isNull(fixedIncomeHoldings.reclassifiedAt),
+    )).orderBy(desc(fixedIncomeHoldings.currentValue));
     const w = userIdWhere(fixedIncomeHoldings.userId, userId);
-    if (w) return db.select().from(fixedIncomeHoldings).where(w).orderBy(desc(fixedIncomeHoldings.currentValue));
-    return db.select().from(fixedIncomeHoldings).orderBy(desc(fixedIncomeHoldings.currentValue));
+    if (w) return db.select().from(fixedIncomeHoldings).where(and(w, isNull(fixedIncomeHoldings.reclassifiedAt))).orderBy(desc(fixedIncomeHoldings.currentValue));
+    return db.select().from(fixedIncomeHoldings).where(isNull(fixedIncomeHoldings.reclassifiedAt)).orderBy(desc(fixedIncomeHoldings.currentValue));
   }
   async getFixedIncomeHolding(id: string): Promise<FixedIncomeHolding | undefined> {
-    const [row] = await db.select().from(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.id, id));
+    const [row] = await db.select().from(fixedIncomeHoldings).where(and(
+      eq(fixedIncomeHoldings.id, id), isNull(fixedIncomeHoldings.reclassifiedAt),
+    ));
     return row;
   }
   async createFixedIncomeHolding(data: InsertFixedIncomeHolding): Promise<FixedIncomeHolding> {
@@ -1571,7 +1575,9 @@ export class DatabaseStorage implements IStorage {
     await db.delete(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.id, id));
   }
   async deleteAllFixedIncomeHoldings(tenantId: string): Promise<number> {
-    const rows = await db.delete(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.tenantId, tenantId)).returning({ id: fixedIncomeHoldings.id });
+    const rows = await db.delete(fixedIncomeHoldings).where(and(
+      eq(fixedIncomeHoldings.tenantId, tenantId), isNull(fixedIncomeHoldings.reclassifiedAt),
+    )).returning({ id: fixedIncomeHoldings.id });
     return rows.length;
   }
   // ─── Insurance Policies ──────────────────────────────────

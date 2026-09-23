@@ -1738,6 +1738,10 @@ export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
   creditRating: text("credit_rating"),
   interestFrequency: text("interest_frequency"),
   notes: text("notes"),
+  // Cross-register moves retain the source row as audit evidence. Current
+  // Fixed Income readers exclude archived rows after the atomic transfer.
+  reclassifiedToPortfolioId: varchar("reclassified_to_portfolio_id").references(() => portfolios.id),
+  reclassifiedAt: timestamp("reclassified_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
   tenantId: varchar("tenant_id").references(() => tenants.id),

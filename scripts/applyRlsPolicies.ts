@@ -827,6 +827,18 @@ async function apply() {
     await client.query(`DROP POLICY IF EXISTS pms_cash_flows_update_policy ON pms_cash_flows`);
     await client.query(`DROP POLICY IF EXISTS pms_cash_flows_delete_policy ON pms_cash_flows`);
     await client.query(`ALTER TABLE pms_cash_flows DISABLE ROW LEVEL SECURITY`);
+    // Keep the database constraint aligned with the native Alternatives ledger.
+    // Older databases only admitted contribution/distribution rows and rejected
+    // valid income and principal-repayment history during cross-register moves.
+    await client.query(`ALTER TABLE pms_cash_flows DROP CONSTRAINT IF EXISTS pms_flows_type_check`);
+    await client.query(`
+      ALTER TABLE pms_cash_flows ADD CONSTRAINT pms_flows_type_check CHECK (
+        type IN (
+          'CONTRIBUTION', 'WITHDRAWAL', 'CAPITAL_DISTRIBUTION', 'TAX_PAYMENT',
+          'INVESTMENT', 'DISTRIBUTION', 'INTEREST', 'DIVIDEND', 'PRINCIPAL_REPAYMENT'
+        )
+      )
+    `);
     await client.query(`
       UPDATE pms_cash_flows AS flow
       SET
