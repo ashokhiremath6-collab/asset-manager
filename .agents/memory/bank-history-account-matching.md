@@ -1,0 +1,10 @@
+---
+name: Bank history account matching
+description: Defines which identity evidence controls the destination of a reviewed bank-history import.
+---
+
+For a reviewed bank-history section, an exact full account-number and currency match to one saved account is the destination. A differing saved bank label must not reject that match.
+
+**Why:** Saved account labels can be stale or manually entered, while the importer already verifies the source statement and matches the complete account number. Rechecking a hardcoded bank label after auto-selection caused valid imports to fail.
+
+**How to apply:** Keep tenant, full account number, and currency checks mandatory. Continue blocking ambiguous, missing, cross-tenant, wrong-number, and wrong-currency selections. Do not weaken source-document parser validation.

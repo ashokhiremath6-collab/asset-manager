@@ -144,6 +144,14 @@ test("repeat import is idempotent and legacy balance-only uploads can gain their
     assert.equal(repaired[0].duplicate, false);
   });
 });
+test("an exact reviewed account-number and currency match is not rejected by its saved bank label", async () => {
+  await withBankCashTenantDbContext(userId, tenantId, async tx => {
+    await tx.update(bankCashAccounts).set({ bankName: "ICICI Bank Ltd-Savings" })
+      .where(and(eq(bankCashAccounts.id, accountId), eq(bankCashAccounts.tenantId, tenantId)));
+    const result = await storeBankHistoryBatch(tx, tenantId, userId, [{ ...upload("saved-bank-label"), accountId }]);
+    assert.equal(result[0].accountId, accountId);
+  });
+});
 test("bad second file rolls back the first file; account mismatches are rejected", async () => {
   await assert.rejects(withBankCashTenantDbContext(userId, tenantId, tx => storeBankHistoryBatch(tx, tenantId, userId, [
     { ...upload("rollback-first"), accountId }, { ...upload("rollback-second", { ...history, accountNumber: "WRONG" }), accountId },

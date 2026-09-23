@@ -102,4 +102,5 @@
 - [Debt redemption history](debt-redemption-history.md) — exited debt funds may recover saved opening evidence from correction audits only when units reconcile exactly to linked redemptions.
 - [Unassigned Alternatives ledgers](unassigned-alternatives-ledgers.md) — PMS cash-flow guards must allow null ownership only when the parent portfolio is also unassigned.
 - [Bank legacy statement linkage](bank-legacy-statement-linkage.md) — link legacy cash evidence only through explicit statement review; validate legacy rows before entering the bank-only DB role.
+- [Bank history account matching](bank-history-account-matching.md) — exact reviewed account number + currency owns the destination; a stale saved bank label must not reject that match.
 - [PMS parser deadline](pms-parser-deadline.md) — all AI passes for one statement share one deadline; disable SDK retries and let the user retry the same selected file.

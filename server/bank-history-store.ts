@@ -39,8 +39,8 @@ export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, us
     }
     if (!account && matches.length) throw new Error("This account already exists. Review and select the existing account instead of creating a duplicate.");
     if (account && (normalizedBankNumber(account.accountNumber) !== h.accountNumber
-      || account.currency !== h.currency || !/kotak/i.test(account.bankName))) {
-      throw new Error("Statement account number, currency or bank does not match the selected account.");
+      || account.currency !== h.currency)) {
+      throw new Error("Statement account number or currency does not match the selected account.");
     }
     if (account && upload.legacyHoldingId) {
       if (account.entityId !== upload.entityId) throw new Error("The statement owner does not match the selected legacy cash row.");
