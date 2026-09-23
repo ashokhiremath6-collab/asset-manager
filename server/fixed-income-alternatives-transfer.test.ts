@@ -16,6 +16,7 @@ import {
   users,
 } from "@shared/schema";
 import { db } from "./db";
+import { storage } from "./storage";
 import { FixedIncomeTransferError, transferFixedIncomeToAlternatives } from "./fixed-income-alternatives-transfer";
 import { withTenantDbContext } from "./tenantContext";
 
@@ -180,8 +181,12 @@ test("moves an unassigned holding and its unassigned ledger without weakening pa
   const [destination] = await withTenantDbContext(userId, tenantId, tx =>
     tx.select().from(portfolios).where(eq(portfolios.provenance, `fixed_income:${ids[4]}`)));
   assert.equal(destination.entityId, null);
-  const [migratedFlow] = await withTenantDbContext(userId, tenantId, tx =>
+  const nativeFlows = await withTenantDbContext(userId, tenantId, tx =>
     tx.select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, destination.id)));
+  assert.equal(nativeFlows.length, 0);
+  const [migratedFlow] = await withTenantDbContext(userId, tenantId, tx =>
+    storage.getPmsCashFlows(destination.id, tx));
   assert.equal(migratedFlow.entityId, null);
   assert.equal(migratedFlow.tenantId, tenantId);
+  assert.match(migratedFlow.id, /^fixed_income:/);
 });

@@ -167,7 +167,13 @@ export async function transferFixedIncomeToAlternatives(
     const fundGroupKey = buildPmsFundGroupKey({
       name: source.instrumentName, entityId: source.entityId || null, currency: "INR",
     });
-    const pendingFlows = [...flows];
+    // Production may retain an older immutable-ledger trigger that rejects a
+    // null entity even when both source and destination are intentionally
+    // unassigned. In that case the original append-only Fixed Income ledger
+    // remains authoritative and is projected through the destination portfolio
+    // at read time. Never assign a fabricated owner just to satisfy that trigger.
+    const projectSourceLedger = !source.entityId && flows.length > 0;
+    const pendingFlows = projectSourceLedger ? [] : [...flows];
     const destinationFlowIds = new Map<string, string>();
     while (pendingFlows.length) {
       const index = pendingFlows.findIndex((row: any) =>
@@ -187,7 +193,7 @@ export async function transferFixedIncomeToAlternatives(
       }).returning({ id: pmsCashFlows.id });
       destinationFlowIds.set(row.id, createdFlow.id);
     }
-    if (activeCashFlows(flows).length && !destinationFlowIds.size) {
+    if (!projectSourceLedger && activeCashFlows(flows).length && !destinationFlowIds.size) {
       throw new FixedIncomeTransferError(`Cash-flow history for "${source.instrumentName}" could not be migrated.`);
     }
     if (matchedTrades.length) {

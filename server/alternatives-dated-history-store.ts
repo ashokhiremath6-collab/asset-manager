@@ -1,7 +1,8 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { entities, pmsCashFlows, portfolios, snapshots } from "@shared/schema";
+import { entities, portfolios, snapshots } from "@shared/schema";
 import { withTenantDbContext } from "./tenantContext";
 import { buildAlternativesHistory } from "./alternatives-dated-history";
+import { storage } from "./storage";
 
 export async function loadAlternativesHistory(userId: string, tenantId: string,
   from: string, to: string, today: string) {
@@ -14,8 +15,7 @@ export async function loadAlternativesHistory(userId: string, tenantId: string,
     const ids = alternatives.map(portfolio => portfolio.id);
     const [datedSnapshots, cashFlows] = ids.length ? await Promise.all([
       tx.select().from(snapshots).where(inArray(snapshots.portfolioId, ids)),
-      tx.select().from(pmsCashFlows).where(and(
-        eq(pmsCashFlows.tenantId, tenantId), inArray(pmsCashFlows.portfolioId, ids))),
+      Promise.all(ids.map(id => storage.getPmsCashFlows(id, tx))).then(rows => rows.flat()),
     ]) : [[], []];
     return buildAlternativesHistory({
       from, to, today, portfolios: alternatives, snapshots: datedSnapshots, cashFlows,

@@ -33,6 +33,7 @@ import {
   mfPerformanceTrackers, type MfPerformanceTracker, type InsertMfPerformanceTracker,
   mfPerformanceCheckpoints, type MfPerformanceCheckpoint, type InsertMfPerformanceCheckpoint,
   pmsCashFlows, type PmsCashFlow, type InsertPmsCashFlow,
+  manualAssetCashFlows,
   pmsIndustrySchemes, type PmsIndustryScheme, type InsertPmsIndustryScheme,
   pmsSchemeOverrides, type PmsSchemeOverride, type InsertPmsSchemeOverride,
   peIndustryFunds, type PeIndustryFund, type InsertPeIndustryFund,
@@ -1285,7 +1286,43 @@ export class DatabaseStorage implements IStorage {
   }
   // ─── PMS Cash Flows ──────────────────────────────────
   async getPmsCashFlows(portfolioId: string, tx?: DbClient): Promise<PmsCashFlow[]> {
-    return (tx ?? db).select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, portfolioId)).orderBy(desc(pmsCashFlows.date));
+    const client = tx ?? db;
+    const native = await client.select().from(pmsCashFlows)
+      .where(eq(pmsCashFlows.portfolioId, portfolioId)).orderBy(desc(pmsCashFlows.date));
+    if (native.length) return native;
+    const [portfolio] = await client.select().from(portfolios).where(eq(portfolios.id, portfolioId));
+    const provenance = String(portfolio?.provenance || "");
+    if (portfolio?.type !== "ALTERNATIVES" || !provenance.startsWith("fixed_income:")) return native;
+    const sourceId = provenance.slice("fixed_income:".length);
+    const source = await client.select().from(manualAssetCashFlows).where(and(
+      eq(manualAssetCashFlows.tenantId, portfolio.tenantId!),
+      eq(manualAssetCashFlows.assetClass, "FIXED_INCOME"),
+      eq(manualAssetCashFlows.assetId, sourceId),
+    )).orderBy(desc(manualAssetCashFlows.date));
+    return source.map((row): PmsCashFlow => ({
+      id: `fixed_income:${row.id}`,
+      portfolioId,
+      date: row.date,
+      amount: Number(row.amount),
+      grossAmount: row.grossAmount == null ? null : Number(row.grossAmount),
+      withholdingTax: row.withholdingTax == null ? null : Number(row.withholdingTax),
+      taxJurisdiction: null,
+      type: row.type,
+      financialYear: null,
+      description: row.description,
+      createdAt: row.createdAt,
+      tenantId: row.tenantId,
+      entityId: row.entityId,
+      fundGroupKey: `${portfolio.name.trim().replace(/\s+/g, " ").toUpperCase()}::${portfolio.entityId || ""}::${String(portfolio.currency || "INR").toUpperCase()}`,
+      currency: row.currency,
+      sourceType: row.sourceType,
+      evidenceReference: row.evidenceReference,
+      evidenceMetadata: { projectedFrom: "FIXED_INCOME", sourceAssetId: sourceId, sourceCashFlowId: row.id },
+      evidenceIdentity: row.entryKind === "ORIGINAL" ? `fixed_income:cash_flow:${row.id}` : null,
+      entryKind: row.entryKind,
+      supersedesId: row.supersedesId ? `fixed_income:${row.supersedesId}` : null,
+      actorUserId: row.actorUserId,
+    }));
   }
   async getPmsCashFlow(id: string, tx?: DbClient): Promise<PmsCashFlow | undefined> {
     const [row] = await (tx ?? db).select().from(pmsCashFlows).where(eq(pmsCashFlows.id, id));
