@@ -31,7 +31,7 @@ export function PmsCapitalFlowsReview({
   currencySymbol: string;
 }) {
   if (flows.length === 0) return <p className="text-xs text-muted-foreground" data-testid="capital-history-retained">
-    No usable dated cash-flow rows were extracted from the supplied file. This does not mean they are absent from the original statement. Previously saved history is retained; the closing value is not a new investment.
+    This statement will add a dated holdings snapshot only. Your manually recorded investment history remains unchanged.
   </p>;
 
   const fmtAmt = (v: number) => {

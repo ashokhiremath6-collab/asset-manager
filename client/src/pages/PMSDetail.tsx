@@ -754,10 +754,22 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
       setCapitalFlows(flows);
       setFlowsSelected(flows.map(() => true));
 
-      if (r.errors && r.errors.length > 0) {
-        setParseWarning({ type: "partial", message: r.errors.join(" ") });
+      const reviewErrors: string[] = Array.isArray(r.errors) ? r.errors : [];
+      const visibleErrors = r.capitalEvidence?.statementKind === "holdings"
+        ? reviewErrors.filter((message) =>
+            !/securities cost is not initial capital/i.test(message) &&
+            !/no usable dated cash flows were extracted/i.test(message) &&
+            !/does not establish that the manager statement lacks history/i.test(message))
+        : reviewErrors;
+      if (visibleErrors.length > 0) {
+        setParseWarning({ type: "partial", message: visibleErrors.join(" ") });
       } else {
-        toast({ title: "Extracted", description: "Review the figures below, then save." });
+        toast({
+          title: r.capitalEvidence?.statementKind === "holdings" ? "Holdings snapshot ready" : "Extracted",
+          description: r.capitalEvidence?.statementKind === "holdings"
+            ? "Review the statement date and closing value, then save. Existing investment history will not change."
+            : "Review the figures below, then save.",
+        });
       }
     } catch (err: any) {
       setParseWarning({ type: "wrong_doc", message: err.message || "Could not read the statement." });
@@ -867,7 +879,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
                 data-testid="input-pms-asofdate"
               />
             </div>
-            <div className="space-y-1">
+            {statementReview?.capitalEvidence?.statementKind !== "holdings" && <div className="space-y-1">
               <Label className="text-xs" htmlFor="pms-invested">Initial investment ({sym})</Label>
               <Input
                 id="pms-invested"
@@ -878,8 +890,8 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
                 onChange={(e) => setForm({ ...form, invested: e.target.value })}
                 data-testid="input-pms-invested"
               />
-            </div>
-            <div className="space-y-1">
+            </div>}
+            <div className={`space-y-1 ${statementReview?.capitalEvidence?.statementKind === "holdings" ? "col-span-2" : ""}`}>
               <Label className="text-xs" htmlFor="pms-current">Current value ({sym})</Label>
               <Input
                 id="pms-current"
@@ -891,7 +903,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
               />
             </div>
             <div className="space-y-1 col-span-2">
-              <Label className="text-xs" htmlFor="pms-irr">Statement XIRR (%)</Label>
+              <Label className="text-xs" htmlFor="pms-irr">Statement-reported XIRR (optional, %)</Label>
               <Input
                 id="pms-irr"
                 inputMode="decimal"
@@ -904,22 +916,29 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
           </div>
 
           <PmsCapitalReview evidence={statementReview?.capitalEvidence} />
-          <p className="text-[11px] font-medium text-muted-foreground">Period returns — from the statement (optional, %)</p>
-          <div className="grid grid-cols-3 gap-2">
-            {([["r1m","1M"],["r3m","3M"],["r1y","1Y"],["r3y","3Y"],["r5y","5Y"],["rSI","SI"]] as const).map(([key, label]) => (
-              <div key={key} className="space-y-1">
-                <Label className="text-xs" htmlFor={`pms-${key}`}>{label}</Label>
-                <Input
-                  id={`pms-${key}`}
-                  inputMode="decimal"
-                  placeholder="—"
-                  value={(form as any)[key]}
-                  onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-                  data-testid={`input-pms-${key}`}
-                />
-              </div>
-            ))}
-          </div>
+          <details className="rounded-md border px-3 py-2">
+            <summary className="cursor-pointer text-xs font-medium">
+              Statement-reported interval returns (optional — no action required)
+            </summary>
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              Complete these only when the statement explicitly reports them. They are reference figures and are not required to save the snapshot or use manually recorded investment history.
+            </p>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              {([["r1m","1M"],["r3m","3M"],["r1y","1Y"],["r3y","3Y"],["r5y","5Y"],["rSI","SI"]] as const).map(([key, label]) => (
+                <div key={key} className="space-y-1">
+                  <Label className="text-xs" htmlFor={`pms-${key}`}>{label}</Label>
+                  <Input
+                    id={`pms-${key}`}
+                    inputMode="decimal"
+                    placeholder="—"
+                    value={(form as any)[key]}
+                    onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+                    data-testid={`input-pms-${key}`}
+                  />
+                </div>
+              ))}
+            </div>
+          </details>
 
           <PmsCapitalFlowsReview
             flows={capitalFlows}
