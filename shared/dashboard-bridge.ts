@@ -14,6 +14,7 @@ export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   SHORT_TERM_FUNDS: "Short-Term Funds",
   FOREIGN_STOCKS: "LRS",
   PMS: "PMS",
+  ALTERNATIVES: "Alternatives",
   PROMOTER: "Promoter Investments",
   IIFL: "IIFL",
 };

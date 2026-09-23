@@ -9,6 +9,12 @@ Dashboard activity feeds and net-worth bridges must be computed on demand from e
 
 **How to apply:** Keep rolling-window behavior in queries and presentation, not retention. Require exact valuation boundaries where an older statement would pull pre-period flows into the bridge; mark unavailable rather than relabeling. Keep each native currency separate and render unavailable values as unknown, never zero.
 
+Alternatives bridge rows use exact dated portfolio snapshots plus the native Alternatives cash-flow ledger. Acquisition cost, latest value, and reported XIRR cannot fill a missing opening or closing boundary; corrections and reversals must resolve before period movements are calculated.
+
+**Why:** Alternatives can contain statement marks, manual valuations, migrated Fixed Income history, and corrected cash flows. Mixing current-only fields with dated evidence would manufacture gains or count transferred history twice.
+
+**How to apply:** Resolve active cash-flow revision chains, preserve contribution/return/income/tax signs, enforce owner/currency/portfolio scope, and reject conflicting same-date snapshot totals. Replace any generic Alternatives report rows idempotently after entity filtering.
+
 Develop the dashboard change bridge one asset class at a time. The target is a table with Start date value, End date value, and Change: net worth at the top, each asset class beneath, and a total change matching the net-worth change.
 
 **Why:** The user rejected another all-at-once bridge after a previous attempt failed and confirmed the target layout in a reference workbook on 2026-09-21. The workbook is direction for eventual consolidation, not authorization to build every asset class at once.

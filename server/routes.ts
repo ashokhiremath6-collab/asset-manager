@@ -11829,6 +11829,10 @@ export async function registerRoutes(
         const { connectPrivateInvestmentBridge } = await import("./private-investment-bridge");
         connectPrivateInvestmentBridge(report, await loadPrivateInvestmentHistory(
           getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
+        const { loadAlternativesHistory } = await import("./alternatives-dated-history-store");
+        const { connectAlternativesBridge } = await import("./alternatives-bridge");
+        connectAlternativesBridge(report, await loadAlternativesHistory(
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
         const { loadPromoterHistory } = await import("./promoter-dated-history-store");
         const { connectPromoterBridge } = await import("./promoter-bridge");
         connectPromoterBridge(report, await loadPromoterHistory(
