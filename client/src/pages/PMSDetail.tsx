@@ -1095,7 +1095,7 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                   <th className="px-4 py-2.5 text-right font-medium">1M</th>
                   <th className="px-4 py-2.5 text-right font-medium">3M</th>
                   <th className="px-4 py-2.5 text-right font-medium">1Y</th>
-                  <th className="px-4 py-2.5 text-right font-medium">SI / XIRR</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Statement SI / XIRR</th>
                   <th className="px-4 py-2.5 w-10 sticky right-0 bg-card shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.08)]" />
                 </tr>
               </thead>
@@ -1104,6 +1104,7 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                   const gain = s.gainValue;
                   const gainPct = s.gainPct;
                   const isWR = s.source === "wealth-register";
+                  const isCorpus = s.source === "manual-corpus";
                   return (
                     <Fragment key={s.snapshotId}>
                     <tr className="hover:bg-muted/30 transition-colors" data-testid={`row-statement-${s.snapshotId}`}>
@@ -1113,6 +1114,8 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                       <td className="px-4 py-2.5">
                         {isWR
                           ? <span className="inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[10px] font-medium px-2 py-0.5 ring-1 ring-inset ring-amber-500/20">Wealth Register</span>
+                          : isCorpus
+                            ? <span className="inline-flex items-center rounded-full bg-violet-500/10 text-violet-400 text-[10px] font-medium px-2 py-0.5 ring-1 ring-inset ring-violet-500/20">Corpus update</span>
                           : <span className="inline-flex items-center rounded-full bg-blue-500/10 text-blue-400 text-[10px] font-medium px-2 py-0.5 ring-1 ring-inset ring-blue-500/20">Statement</span>}
                       </td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground" data-private>
@@ -1140,12 +1143,12 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                         </td>
                       ))}
                       <td className="px-4 py-2.5 text-right tabular-nums text-xs">
-                        {/* Show rSI if available, fall back to irrPct */}
+                        {/* Only statement evidence belongs in this column. */}
                         {(s.rSI ?? s.irrPct) != null
                           ? <span className={(s.rSI ?? s.irrPct) >= 0 ? "text-emerald-500" : "text-red-400"}>{(s.rSI ?? s.irrPct).toFixed(2)}%</span>
                           : <span className="text-muted-foreground/40">—</span>}
                         {/* Nudge when all period returns are missing — prompt the user to use the edit (pencil) button */}
-                        {!isWR && s.rSI == null && s.r1m == null && s.r3m == null && s.r1y == null && (
+                        {!isWR && !isCorpus && s.rSI == null && s.r1m == null && s.r3m == null && s.r1y == null && (
                           <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[9px] font-medium px-1.5 py-0.5 ring-1 ring-inset ring-amber-500/20" title="Click the pencil icon to enter period returns from this statement">enter returns ✏</span>
                         )}
                       </td>

@@ -246,7 +246,6 @@ import {
 } from "./snapshot-import-policy";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
-import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
@@ -7888,14 +7887,6 @@ export async function registerRoutes(
       const gainValue = currentValue - invested;
       const gainPct = invested > 0 ? (gainValue / invested) * 100 : null;
       const purchaseDate = latestHolding?.purchaseDate || portfolio.purchaseDate || null;
-      const irrPct = computePmsCorpusXirrPct({
-        priorInvested,
-        purchaseDate,
-        topUpAmount: amount,
-        topUpDate: date,
-        currentValue,
-        fallbackIrrPct: latestHolding?.irr ?? null,
-      });
 
       const result = await withTenantDbContext(getUserId(req), tenantId, async (tx: any) => {
         const snapshot = await storage.createSnapshot({
@@ -7922,11 +7913,13 @@ export async function registerRoutes(
           currentValue,
           gainValue,
           gainPct,
-          irr: irrPct,
+          // A same-day corpus addition is a cash flow, not an independent
+          // terminal valuation. It cannot establish or carry forward XIRR.
+          irr: null,
           purchaseDate,
           needsReview: false,
           rawHoldingText: portfolio.name,
-          rawRowJson: { irr: irrPct, asOfDate: date, source: "manual-pms-corpus", isPmsMandate: true },
+          rawRowJson: { irr: null, asOfDate: date, source: "manual-pms-corpus", isPmsMandate: true },
         }, tx);
         const { buildPmsFundGroupKey } = await import("./pms-cash-flow-xirr");
         const [flow] = await tx.insert(pmsCashFlows).values({
@@ -7952,7 +7945,7 @@ export async function registerRoutes(
       });
 
       invalidateScorecardCache(tenantId);
-      res.json({ ok: true, ...result, invested, currentValue, irrPct });
+      res.json({ ok: true, ...result, invested, currentValue, irrPct: null });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to add PMS corpus" });
     }
@@ -7986,7 +7979,11 @@ export async function registerRoutes(
         const h = holdings[0];
         const invested = h?.purchaseValue ?? h?.avgCost ?? null;
         const currentValue = s.totalValue ?? h?.currentValue ?? null;
-        const irrPct = h?.irr ?? (h?.rawRowJson as any)?.irr ?? null;
+        // Historical corpus projections may contain a synthetic IRR from an
+        // older implementation. Never present it as statement evidence.
+        const irrPct = s.sourceName === "Manual PMS corpus"
+          ? null
+          : h?.irr ?? (h?.rawRowJson as any)?.irr ?? null;
         const gainValue = invested != null && currentValue != null ? currentValue - invested : null;
         const gainPct = invested != null && invested > 0 && gainValue != null
           ? (gainValue / invested) * 100 : null;

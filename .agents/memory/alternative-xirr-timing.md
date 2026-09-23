@@ -11,6 +11,12 @@ Coupon-bearing LRS holdings must not silently substitute a statement-reported or
 
 Alternative investment XIRR treats investments/contributions as outflows and interest, dividends, distributions, withdrawals, and principal repayments as inflows. An explicit investment ledger replaces any inferred opening investment.
 
+A PMS corpus addition is only a dated cash flow. Adding it to the prior corpus on the same date does not create an independent terminal valuation, so it must not calculate, carry forward, or display a new XIRR.
+
+**Why:** Treating prior invested cost plus a same-day top-up as complete history produced a plausible synthetic XIRR and the history table mislabeled it as statement evidence.
+
+**How to apply:** Record the contribution and projected corpus, but leave its XIRR empty. Use the next independent statement valuation with the complete active ledger for calculated XIRR; label corpus rows separately from statements.
+
 Alternatives headline and category XIRRs require all included investments to have usable recorded cash flows, one currency, and a common terminal valuation date. Do not average individual rates or substitute statement-reported returns. Main returns use net receipts; keep reported and pre-tax comparisons separate.
 
 An Alternatives ledger starting after a known purchase date is incomplete opening-history evidence, even if it contains an entry labelled Investment. Do not manufacture the missing opening flow or cap the resulting rate to conceal the problem.
