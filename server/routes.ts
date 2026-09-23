@@ -20793,6 +20793,27 @@ Respond with ONLY valid JSON:
     res.json((await overlayHoldingRead(req, tenantId, "fixed_income", [holding]))[0]);
   });
 
+  app.post("/api/fixed-income/move-to-alternatives", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+      const valuationDate = typeof req.body?.valuationDate === "string" ? req.body.valuationDate : "";
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      if (!strictManualLedgerIsoDate(valuationDate) || valuationDate > today) {
+        return res.status(400).json({ message: "Choose a valid value date on or before today." });
+      }
+      const { transferFixedIncomeToAlternatives } = await import("./fixed-income-alternatives-transfer");
+      const result = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        transferFixedIncomeToAlternatives(tx, { tenantId, userId: getUserId(req), ids, valuationDate }));
+      res.json(result);
+    } catch (err: any) {
+      const { FixedIncomeTransferError } = await import("./fixed-income-alternatives-transfer");
+      res.status(err instanceof FixedIncomeTransferError ? err.status : 500)
+        .json({ message: err.message || "Could not move Fixed Income entries." });
+    }
+  });
+
   app.post("/api/fixed-income", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;

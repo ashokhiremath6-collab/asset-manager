@@ -16,7 +16,7 @@ import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
-import { Scale, Plus, Pencil, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X, List, LayoutGrid } from "lucide-react";
+import { Scale, Plus, Pencil, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X, List, LayoutGrid, ArrowRightLeft } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
@@ -36,6 +36,8 @@ interface FixedIncomeHolding {
   creditRating: string | null;
   interestFrequency: string | null;
   notes: string | null;
+  purchaseDate: string | null;
+  entityId: string | null;
   createdAt: string;
 }
 
@@ -123,6 +125,8 @@ export default function FixedIncome() {
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
+  const [moveHolding, setMoveHolding] = useState<FixedIncomeHolding | null>(null);
+  const [moveDate, setMoveDate] = useState(() => new Date().toLocaleDateString("en-CA"));
 
   const globalEntityFilter = useEntityFilter();
   const { data: allFiHoldings = [], isLoading } = useQuery<FixedIncomeHolding[]>({
@@ -196,6 +200,25 @@ export default function FixedIncome() {
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       toast({ title: "Deleted" });
     },
+  });
+
+  const moveMut = useMutation({
+    mutationFn: async ({ id, valuationDate }: { id: string; valuationDate: string }) => {
+      const res = await fetch("/api/fixed-income/move-to-alternatives", {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: [id], valuationDate }),
+      });
+      if (!res.ok) { const error = await res.json().catch(() => ({})); throw new Error(error.message || "Transfer failed"); }
+      return res.json();
+    },
+    onSuccess: () => {
+      for (const queryKey of [["/api/fixed-income"], ["/api/fixed-income/history"], ["alternatives-list"], ["/api/portfolios"], ["/api/dashboard"]]) {
+        queryClient.invalidateQueries({ queryKey });
+      }
+      setMoveHolding(null);
+      toast({ title: "Moved to Alternatives", description: "The Fixed Income entry is now an Alternatives portfolio." });
+    },
+    onError: (error: any) => toast({ title: "Transfer failed", description: error.message, variant: "destructive" }),
   });
 
   const excelInputRef = useRef<HTMLInputElement | null>(null);
@@ -338,7 +361,10 @@ export default function FixedIncome() {
         "Maturity Date": formatAssetDate((h as any).maturityDate),
         Notes: (h as any).notes,
       },
-      detailActions: [],
+      detailActions: [{ label: "Move to Alternatives", onClick: () => {
+        setMoveHolding(h);
+        setMoveDate(new Date().toLocaleDateString("en-CA"));
+      } }],
     };
   });
 
@@ -394,6 +420,32 @@ export default function FixedIncome() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+      <Dialog open={!!moveHolding} onOpenChange={(open) => { if (!open && !moveMut.isPending) setMoveHolding(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Move to Alternatives</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              This creates a separate Alternatives portfolio for <strong className="text-foreground">{moveHolding?.instrumentName}</strong> and removes it from Fixed Income. Values and ownership are preserved.
+            </p>
+            <div className="space-y-2">
+              <Label htmlFor="fixed-income-transfer-date">Current value as of</Label>
+              <Input id="fixed-income-transfer-date" type="date" value={moveDate}
+                max={new Date().toLocaleDateString("en-CA")} onChange={event => setMoveDate(event.target.value)}
+                data-testid="input-fixed-income-transfer-date" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setMoveHolding(null)} disabled={moveMut.isPending}>Cancel</Button>
+            <Button onClick={() => moveHolding && moveMut.mutate({ id: moveHolding.id, valuationDate: moveDate })}
+              disabled={!moveDate || moveMut.isPending} data-testid="button-confirm-fixed-income-transfer">
+              {moveMut.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <ArrowRightLeft className="h-4 w-4 mr-2" />}
+              Move entry
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2" data-testid="text-fixed-income-title">
