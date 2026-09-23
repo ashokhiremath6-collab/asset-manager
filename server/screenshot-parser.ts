@@ -377,6 +377,11 @@ export async function parsePmsStatement(
   originalName?: string,
   expectedFundName?: string,
 ): Promise<PmsStatementParseResult> {
+  const deadlineSignal = AbortSignal.timeout(90_000);
+  const requestOptions = (signal?: AbortSignal) => ({
+    signal: signal ? AbortSignal.any([deadlineSignal, signal]) : deadlineSignal,
+    maxRetries: 0,
+  });
   const empty = (errors: string[], documentType: string | null = null): PmsStatementParseResult => ({
     fundName: null, asOfDate: null, invested: null, currentValue: null, irrPct: null,
     r1m: null, r3m: null, r1y: null, r3y: null, r5y: null, rSI: null,
@@ -399,7 +404,7 @@ export async function parsePmsStatement(
     return readPmsExtractionJson(await openai.chat.completions.create({
       model: "gpt-5", messages: [{ role: "user", content }],
       max_completion_tokens: 16000, reasoning_effort: "low", response_format: { type: "json_object" },
-    }, { signal, maxRetries: 0 }));
+    }, requestOptions(signal)));
   });
   try {
     if (isImage) {
@@ -419,7 +424,7 @@ export async function parsePmsStatement(
         max_completion_tokens: 8192,
         reasoning_effort: "low",
         response_format: { type: "json_object" },
-      });
+      }, requestOptions());
       const responseText = response.choices[0]?.message?.content || "";
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
       if (!jsonMatch) return empty([response.choices[0]?.finish_reason === "length"
@@ -464,7 +469,7 @@ export async function parsePmsStatement(
           response_format: { type: "json_object" },
           max_completion_tokens: 24000,
           reasoning_effort: "low",
-        });
+        }, requestOptions());
         textParsed = readPmsExtractionJson(resp);
       }
 
@@ -497,7 +502,7 @@ export async function parsePmsStatement(
               max_completion_tokens: 24000,
               reasoning_effort: "low",
               response_format: { type: "json_object" },
-            });
+            }, requestOptions());
             const vText = vResp.choices[0]?.message?.content || "";
             const vMatch = vText.match(/\{[\s\S]*\}/);
             const visionParsed = vMatch ? readPmsExtractionJson(vResp) : null;
@@ -548,6 +553,9 @@ export async function parsePmsStatement(
     }
   } catch (err: any) {
     console.error("[pms-statement-parser] error:", err.message);
+    if (deadlineSignal.aborted || err?.name === "AbortError" || err?.name === "TimeoutError") {
+      return empty(["Statement reading timed out. Nothing was saved. Please retry the same file once; if it times out again, use a smaller account-level statement of at most 30 pages."]);
+    }
     return empty([`AI processing failed: ${err.message}`]);
   }
 

@@ -2,6 +2,27 @@ import { queryClient } from "./queryClient";
 import { submitReviewedPmsStatement } from "./pms-statement-submit";
 
 const API_BASE = "/api";
+const PMS_PARSE_TIMEOUT_MS = 105_000;
+
+async function parsePmsStatementRequest(url: string, formData: FormData) {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), PMS_PARSE_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { method: "POST", body: formData, signal: controller.signal });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: "Upload failed" }));
+      throw new Error(err.message);
+    }
+    return res.json();
+  } catch (error: any) {
+    if (error?.name === "AbortError") {
+      throw new Error("Statement reading timed out. Nothing was saved. Retry the same file once.");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 async function fetchAPI(path: string, options?: RequestInit) {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -441,27 +462,14 @@ export const api = {
   parsePmsStatementFile: async (file: File) => {
     const formData = new FormData();
     formData.append("file", file);
-    const res = await fetch(`${API_BASE}/pms/statement/parse`, { method: "POST", body: formData });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: "Upload failed" }));
-      throw new Error(err.message);
-    }
-    return res.json();
+    return parsePmsStatementRequest(`${API_BASE}/pms/statement/parse`, formData);
   },
 
   parsePmsStatement: async (portfolioId: string, file: File, expectedFundName?: string) => {
     const formData = new FormData();
     formData.append("file", file);
     if (expectedFundName) formData.append("expectedFundName", expectedFundName);
-    const res = await fetch(`${API_BASE}/pms/${portfolioId}/statement/parse`, {
-      method: "POST",
-      body: formData,
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: "Upload failed" }));
-      throw new Error(err.message);
-    }
-    return res.json();
+    return parsePmsStatementRequest(`${API_BASE}/pms/${portfolioId}/statement/parse`, formData);
   },
 
   addPmsStatement: async (portfolioId: string, data: { statementReceipt?: string; asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null; r1m?: number | null; r3m?: number | null; r1y?: number | null; r3y?: number | null; r5y?: number | null; rSI?: number | null; capitalFlows?: Array<{ date: string; type: string; amount: number; description: string | null }>; file?: File | null }) => {

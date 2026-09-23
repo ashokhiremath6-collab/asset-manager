@@ -844,6 +844,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
               accept=".pdf,image/*"
               className="hidden"
               data-testid="input-pms-statement-file"
+              onClick={(e) => { e.currentTarget.value = ""; }}
               onChange={(e) => handleFile(e.target.files?.[0])}
             />
             <span className="text-sm font-medium">{parsing ? "Reading…" : "Drop statement or click to upload"}</span>

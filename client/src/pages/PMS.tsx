@@ -1223,6 +1223,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
               accept=".pdf,image/*"
               className="hidden"
               data-testid="input-pms-statement-file-list"
+              onClick={(e) => { e.currentTarget.value = ""; }}
               onChange={(e) => handleFile(e.target.files?.[0])}
             />
             {parsing
