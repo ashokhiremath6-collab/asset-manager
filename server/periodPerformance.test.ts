@@ -69,6 +69,36 @@ test("quarterly LRS statements supply past positions without looking ahead", asy
   assert.ok(report.warnings.some((warning) => warning.includes("2026-08-15") && warning.includes("2026-06-30")));
 });
 
+test("quarterly LRS statements support a three-year lookback from 2023", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    startDate: "2023-09-24",
+    endDate: "2026-09-23",
+    portfolios: [lrsPortfolio],
+    snapshots: [
+      { id: "jun-2023", portfolioId: "lrs1", asOfDate: "2023-06-30", createdAt: new Date("2023-07-05") },
+      { id: "sep-2023", portfolioId: "lrs1", asOfDate: "2023-09-30", createdAt: new Date("2023-10-05") },
+      { id: "jun-2026", portfolioId: "lrs1", asOfDate: "2026-06-30", createdAt: new Date("2026-07-05") },
+      { id: "sep-2026", portfolioId: "lrs1", asOfDate: "2026-09-30", createdAt: new Date("2026-10-05") },
+    ],
+    getHoldings: async (id) => [holding({
+      companyName: "Three Year Global Note",
+      isin: "US0000000002",
+      currency: "USD",
+      quantity: id === "jun-2023" ? 100 : id === "jun-2026" ? 125 : 999,
+      currentValue: id === "jun-2023" ? 10_000 : id === "jun-2026" ? 15_000 : 999_999,
+    })],
+  }));
+
+  const row = report.investments.find((candidate) => candidate.name === "Three Year Global Note")!;
+  assert.equal(row.status, "ok");
+  assert.equal(row.startPositionDate, "2023-06-30");
+  assert.equal(row.endPositionDate, "2026-06-30");
+  assert.equal(row.startValue, 10_000);
+  assert.equal(row.endValue, 15_000);
+  assert.ok(report.warnings.some((warning) => warning.includes("2023-09-23") && warning.includes("2023-06-30")));
+  assert.ok(report.warnings.some((warning) => warning.includes("2026-09-23") && warning.includes("2026-06-30")));
+});
+
 test("LRS statements older than one quarter remain unavailable", async () => {
   const report = await buildPeriodPerformanceReport(baseOptions({
     startDate: "2026-05-01",
