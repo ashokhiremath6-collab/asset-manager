@@ -8,3 +8,9 @@ For a reviewed bank-history section, an exact full account-number and currency m
 **Why:** Saved account labels can be stale or manually entered, while the importer already verifies the source statement and matches the complete account number. Rechecking a hardcoded bank label after auto-selection caused valid imports to fail.
 
 **How to apply:** Keep tenant, full account number, and currency checks mandatory. Continue blocking ambiguous, missing, cross-tenant, wrong-number, and wrong-currency selections. Do not weaken source-document parser validation.
+
+An account with retained statements must be reassigned to the correct canonical entity rather than deleted and recreated. Entity creation must remain available at the point where an account or statement owner is selected.
+
+**Why:** Deleting would discard the stable account identity and retained audit history; forcing a user to choose the wrong existing owner when the correct entity is absent corrupts ownership instead.
+
+**How to apply:** Permit tenant-valid entity changes without moving statement history. Explain the deletion block in the editor, and allow a missing entity to be created and immediately selected during account edit and statement review.

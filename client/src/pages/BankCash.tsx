@@ -145,9 +145,10 @@ function AccountRow({ account, privacyMode, onDetail, onEdit, onImport, onDelete
           </p>
           {account.crnMasked && <p className="mt-1 font-mono text-xs text-muted-foreground">CRN {account.crnMasked}</p>}
           {account.legacy && <p className="mt-1 text-xs text-muted-foreground">Needs account identity review</p>}
+          {account.hasRetainedStatements && <p className="mt-1 text-xs text-muted-foreground">Statement history retained · edit the account to change its entity</p>}
         </div>
       </div>
-      <div className="flex items-center justify-between gap-5 md:justify-end"><div className="text-left md:text-right"><p className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground">Latest balance</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums">{privacyMode ? "••••••" : money(account.latestBalance, account.currency)}</p><p className="text-xs text-muted-foreground">{date(account.balanceDate)}</p></div><div className="flex items-center gap-1"><Button variant="ghost" size="icon" title="View details" onClick={onDetail}><ChevronRight className="size-4" /></Button><Button variant="ghost" size="icon" title={account.legacy ? "Review and convert" : "Edit account"} onClick={onEdit}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" title="Review latest statement" onClick={onImport}><FileUp className="size-4" /></Button>{!account.legacy && <Button variant="ghost" size="icon" title="Remove account" onClick={onDelete}><Trash2 className="size-4 text-destructive" /></Button>}</div></div>
+      <div className="flex items-center justify-between gap-5 md:justify-end"><div className="text-left md:text-right"><p className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground">Latest balance</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums">{privacyMode ? "••••••" : money(account.latestBalance, account.currency)}</p><p className="text-xs text-muted-foreground">{date(account.balanceDate)}</p></div><div className="flex items-center gap-1"><Button variant="ghost" size="icon" title="View details" onClick={onDetail}><ChevronRight className="size-4" /></Button><Button variant="ghost" size="icon" title={account.legacy ? "Review and convert" : "Edit account"} onClick={onEdit}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" title="Review latest statement" onClick={onImport}><FileUp className="size-4" /></Button>{!account.legacy && !account.hasRetainedStatements && <Button variant="ghost" size="icon" title="Remove account" onClick={onDelete}><Trash2 className="size-4 text-destructive" /></Button>}</div></div>
     </CardContent>
   </Card>;
 }
@@ -245,7 +246,32 @@ function AccountForm({ account, onSaved }: { account?: BankCashAccount; onSaved:
       setSaving(false);
     }
   };
-  return <form onSubmit={submit} className="space-y-4"><div><Label>Entity *</Label><select required value={form.entityId} onChange={set("entityId")} className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Select verified entity</option>{entities.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select><p className="mt-1 text-xs text-muted-foreground">Names from a statement never assign ownership automatically.</p></div><div className="grid gap-4 sm:grid-cols-2"><Field label="Bank name *" value={form.bankName} onChange={set("bankName")} required /><Field label="Account type" value={form.accountType} onChange={set("accountType")} placeholder="Savings, current" /><Field label="Account number" value={form.accountNumber} onChange={set("accountNumber")} /><Field label="CRN" value={form.crn} onChange={set("crn")} /><Field label="Currency *" value={form.currency} onChange={set("currency")} required /><Field label={account ? "Latest balance" : "Opening balance"} value={form.openingBalance} onChange={set("openingBalance")} type="number" step="0.01" /><Field label="Balance date" value={form.balanceDate} onChange={set("balanceDate")} type="date" /></div><Button className="w-full" disabled={saving || !form.entityId}>{saving && <Loader2 className="mr-2 size-4 animate-spin" />}{account?.legacy ? "Convert legacy row" : account ? "Save changes" : "Add account"}</Button></form>;
+  return <form onSubmit={submit} className="space-y-4"><EntityPicker entities={entities} value={form.entityId} onChange={entityId => setForm(current => ({ ...current, entityId }))} /><p className="text-xs text-muted-foreground">Names from a statement never assign ownership automatically.</p>{account?.hasRetainedStatements && <div className="rounded-md border border-amber-300/70 bg-amber-50 p-3 text-xs text-amber-950">This account has retained statement history. Change its entity here instead of deleting and recreating the account.</div>}<div className="grid gap-4 sm:grid-cols-2"><Field label="Bank name *" value={form.bankName} onChange={set("bankName")} required /><Field label="Account type" value={form.accountType} onChange={set("accountType")} placeholder="Savings, current" /><Field label="Account number" value={form.accountNumber} onChange={set("accountNumber")} /><Field label="CRN" value={form.crn} onChange={set("crn")} /><Field label="Currency *" value={form.currency} onChange={set("currency")} required /><Field label={account ? "Latest balance" : "Opening balance"} value={form.openingBalance} onChange={set("openingBalance")} type="number" step="0.01" /><Field label="Balance date" value={form.balanceDate} onChange={set("balanceDate")} type="date" /></div><Button className="w-full" disabled={saving || !form.entityId}>{saving && <Loader2 className="mr-2 size-4 animate-spin" />}{account?.legacy ? "Convert legacy row" : account ? "Save changes" : "Add account"}</Button></form>;
+}
+function EntityPicker({ entities, value, onChange }: { entities: Array<{ id: string; name: string }>; value: string; onChange: (id: string) => void }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const create = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    try {
+      const entity = await api.createEntity({ name: trimmed });
+      await qc.invalidateQueries({ queryKey: ["/api/entities"] });
+      onChange(entity.id);
+      setName("");
+      setCreating(false);
+      toast({ title: "Entity created", description: `${entity.name} is now selected.` });
+    } catch (error) {
+      toast({ title: "Could not create entity", description: errText(error), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div><Label>Entity *</Label><div className="mt-1 flex gap-2"><select required value={value} onChange={event => onChange(event.target.value)} className="flex h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm"><option value="">Select verified entity</option>{entities.map(entity => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select><Button type="button" variant="outline" onClick={() => setCreating(current => !current)}><Plus className="mr-2 size-4" />New entity</Button></div>{creating && <div className="mt-2 flex gap-2"><Input autoFocus value={name} onChange={event => setName(event.target.value)} placeholder="Exact entity name" onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void create(); } }} /><Button type="button" disabled={busy || !name.trim()} onClick={() => void create()}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}<span className="ml-2">Create</span></Button></div>}</div>;
 }
 function Field({ label, value, onChange, type = "text", placeholder, required, step }: { label: string; value: string; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void; type?: string; placeholder?: string; required?: boolean; step?: string }) { return <div><Label>{label}</Label><Input className="mt-1" value={value} onChange={onChange} type={type} step={step ?? (type === "number" ? "any" : undefined)} placeholder={placeholder} required={required} /></div>; }
 
@@ -528,13 +554,7 @@ function StatementDialog({
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Bank name *" value={extract.bankName || ""} onChange={event => update("bankName", event.target.value)} required />
-                <div>
-                  <Label>Assign entity *</Label>
-                  <select required value={entityId} onChange={event => setEntityId(event.target.value)} className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
-                    <option value="">Select verified entity</option>
-                    {entities.map(entity => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
-                  </select>
-                </div>
+                <EntityPicker entities={entities} value={entityId} onChange={setEntityId} />
                 <Field label="Account holder (reference)" value={extract.accountHolder || ""} onChange={event => update("accountHolder", event.target.value)} />
                 <Field label="Account type" value={extract.accountType || ""} onChange={event => update("accountType", event.target.value)} />
                 <Field label="Account number" value={extract.accountNumber || ""} onChange={event => update("accountNumber", event.target.value)} />

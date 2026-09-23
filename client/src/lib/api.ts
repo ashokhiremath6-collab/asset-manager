@@ -51,6 +51,7 @@ export type BankCashAccount = {
   latestBalance: string | null;
   balanceDate: string | null;
   source?: string | null;
+  hasRetainedStatements?: boolean;
   balanceHistory?: Array<{
     id: string;
     balanceDate: string;

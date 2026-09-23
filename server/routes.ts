@@ -2492,6 +2492,12 @@ async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, cl
   const balances = accountIds.length
     ? await client.select().from(bankCashBalances).where(and(eq(bankCashBalances.tenantId, tenantId), inArray(bankCashBalances.accountId, accountIds))).orderBy(desc(bankCashBalances.balanceDate), desc(bankCashBalances.createdAt))
     : [];
+  const retainedImports = accountIds.length
+    ? await client.select({ accountId: bankCashStatementImports.accountId }).from(bankCashStatementImports)
+      .where(and(eq(bankCashStatementImports.tenantId, tenantId), inArray(bankCashStatementImports.accountId, accountIds),
+        sql`${bankCashStatementImports.fileData} IS NOT NULL`))
+    : [];
+  const accountsWithRetainedStatements = new Set(retainedImports.map((row: any) => row.accountId));
   const latest = latestBankBalancesByAccount(balances);
   const entityIds = Array.from(new Set<string>(accounts.map((a: any) => a.entityId)));
   const accountEntities = entityIds.length ? await client.select().from(entities).where(and(eq(entities.tenantId, tenantId), inArray(entities.id, entityIds))) : [];
@@ -2503,7 +2509,7 @@ async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, cl
       bankName: a.bankName, accountType: a.accountType, accountNumber: a.accountNumber,
       accountNumberMasked: maskIdentifier(a.accountNumber), crn: a.crn, crnMasked: maskIdentifier(a.crn),
       currency: a.currency, latestBalance: balance?.latestBalance ?? null, balanceDate: balance?.balanceDate ?? null,
-      source: balance?.source || a.source,
+      source: balance?.source || a.source, hasRetainedStatements: accountsWithRetainedStatements.has(a.id),
     };
   });
   if (!includeLegacy) return rows;
@@ -2522,7 +2528,8 @@ async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, cl
       id: `legacy:${holding.id}`, legacy: true, entityId: resolved?.id || null, entityName: holding.entityName || null,
       bankName: holding.name, accountType: null, accountNumber: null, accountNumberMasked: null, crn: null, crnMasked: null,
       currency: holding.rawRowJson && typeof holding.rawRowJson === "object" ? (holding.rawRowJson as any).currency || "INR" : "INR",
-      latestBalance: holding.currentValue == null ? null : Number(holding.currentValue).toFixed(2), balanceDate: holding.purchaseDate, source: holding.source || "legacy CASH",
+      latestBalance: holding.currentValue == null ? null : Number(holding.currentValue).toFixed(2), balanceDate: holding.purchaseDate,
+      source: holding.source || "legacy CASH", hasRetainedStatements: false,
     });
   }
   return rows;
