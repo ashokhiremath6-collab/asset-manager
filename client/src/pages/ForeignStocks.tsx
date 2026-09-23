@@ -302,7 +302,11 @@ export default function ForeignStocks() {
       currentValueInr,
       gainValue: nativeGainValue,
       gainValueInr: h.gainValueInr ?? (currentValueInr != null && purchaseValueInr != null ? currentValueInr - purchaseValueInr : null),
-      gainPct: h.gainPct ?? null,
+      gainPct: h.gainPct ?? (
+        nativePurchaseValue != null && Number(nativePurchaseValue) > 0 && nativeCurrentValue != null
+          ? ((Number(nativeCurrentValue) - Number(nativePurchaseValue)) / Number(nativePurchaseValue)) * 100
+          : null
+      ),
       performance: {
         rateUnit: "percentage-points" as const,
         reportedXirr: null,

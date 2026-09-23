@@ -4895,8 +4895,8 @@ export async function registerRoutes(
             nativeGainValue,
             gainValueInr,
             gainPct: displayMetrics?.gainPct ??
-              ((livePrice && currentValue != null && displayHolding.purchaseValue)
-                ? ((currentValue - displayHolding.purchaseValue) / displayHolding.purchaseValue) * 100
+              (nativePurchaseValue != null && nativePurchaseValue > 0 && nativeCurrentValue != null
+                ? ((nativeCurrentValue - nativePurchaseValue) / nativePurchaseValue) * 100
                 : (displayHolding.gainPct ?? null)),
             accountId: h.accountId || null,
             irr: lrsXirr?.status === "calculated"
