@@ -6,7 +6,7 @@ import { hasRetainedBankReplacement, optimizeBankPdfs } from "./bank-pdf-retenti
 
 export type BankHistoryUpload = {
   hash: string; fileName: string; fileData: Buffer; history: BankStatementHistory;
-  accountId?: string; entityId?: string;
+  accountId?: string; entityId?: string; legacyHoldingId?: string;
 };
 export const normalizedBankNumber = (value: string | null) => (value || "").replace(/[\s-]/g, "");
 
@@ -20,9 +20,18 @@ export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, us
   const saved: Array<{ accountId: string; statementId: string; duplicate: boolean }> = [];
   for (const upload of uploads) {
     const h = upload.history;
+    if (upload.accountId && upload.legacyHoldingId) throw new Error("Choose either a reviewed account or one legacy row, not both.");
+    if (upload.legacyHoldingId && !upload.entityId) throw new Error("The legacy cash row must have a verified owner before it can be linked.");
     const existingAccounts = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
     const matches = existingAccounts.filter(a => normalizedBankNumber(a.accountNumber) === h.accountNumber);
-    const selectedId = upload.accountId || batchCreated.get(h.accountNumber);
+    const [prior] = await tx.select({
+      id: bankCashStatementImports.id, accountId: bankCashStatementImports.accountId,
+      history: bankCashStatementImports.history,
+      hasFile: sql<boolean>`${bankCashStatementImports.fileData} IS NOT NULL`,
+    }).from(bankCashStatementImports).where(and(
+      eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.statementHash, upload.hash),
+    ));
+    const selectedId = upload.accountId || batchCreated.get(h.accountNumber) || (upload.legacyHoldingId ? prior?.accountId : undefined);
     let account = selectedId ? existingAccounts.find(a => a.id === selectedId) : undefined;
     if (selectedId && !account) throw new Error("Selected account is not available in this workspace.");
     if (account && !upload.accountId && upload.entityId && account.entityId !== upload.entityId) {
@@ -33,6 +42,16 @@ export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, us
       || account.currency !== h.currency || !/kotak/i.test(account.bankName))) {
       throw new Error("Statement account number, currency or bank does not match the selected account.");
     }
+    if (account && upload.legacyHoldingId) {
+      if (account.entityId !== upload.entityId) throw new Error("The statement owner does not match the selected legacy cash row.");
+      if (account.legacyHoldingId && account.legacyHoldingId !== upload.legacyHoldingId) {
+        throw new Error("This statement account is already linked to a different legacy row.");
+      }
+      [account] = await tx.update(bankCashAccounts).set({
+        legacyHoldingId: upload.legacyHoldingId,
+        updatedAt: new Date(),
+      }).where(and(eq(bankCashAccounts.id, account.id), eq(bankCashAccounts.tenantId, tenantId))).returning();
+    }
     if (!account) {
       if (!upload.entityId) throw new Error("Choose the owner for the new account.");
       const [owner] = await tx.select({ id: entities.id }).from(entities)
@@ -42,16 +61,10 @@ export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, us
         tenantId, createdBy: userId, entityId: owner.id, bankName: "Kotak Mahindra Bank Ltd.",
         accountNumber: h.accountNumber, accountType: h.accountType || "UNKNOWN",
         crn: h.crn || null, currency: h.currency, source: "statement_import",
+        legacyHoldingId: upload.legacyHoldingId || null,
       }).returning();
       batchCreated.set(h.accountNumber, account.id);
     }
-    const [prior] = await tx.select({
-      id: bankCashStatementImports.id, accountId: bankCashStatementImports.accountId,
-      history: bankCashStatementImports.history,
-      hasFile: sql<boolean>`${bankCashStatementImports.fileData} IS NOT NULL`,
-    }).from(bankCashStatementImports).where(and(
-      eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.statementHash, upload.hash),
-    ));
     if (prior && prior.accountId !== account.id) throw new Error("This statement is already linked to another account.");
     if (prior?.history && (prior.hasFile || (prior.history.pdfRetention
       && await hasRetainedBankReplacement(tx, tenantId, account.id, prior.id)))) {

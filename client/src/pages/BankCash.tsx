@@ -359,6 +359,7 @@ function StatementDialog({
       await api.confirmBankStatement({
         sessionId,
         accountId: targetAccountId || undefined,
+        legacyHoldingId: account?.legacy ? account.id.replace("legacy:", "") : undefined,
         entityId,
         bankName: extract.bankName,
         accountType: extract.accountType,

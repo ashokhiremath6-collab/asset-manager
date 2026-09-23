@@ -2469,6 +2469,7 @@ const bankAccountPatchSchema = bankAccountBodySchema.partial().extend({
 const bankConfirmSchema = bankAccountBodySchema.extend({
   sessionId: sifZ.string().uuid(),
   accountId: sifZ.string().uuid().optional(),
+  legacyHoldingId: sifZ.string().uuid().optional(),
   accountType: sifZ.string().trim().min(1).max(100).nullable().optional(),
   currency: sifZ.string().trim().length(3),
   balanceDate: isoDate,
@@ -2690,8 +2691,20 @@ function registerBankCashRoutes(app: Express) {
       if (!parsed.success) return res.status(400).json({ message: "Invalid statement confirmation", errors: parsed.error.flatten() });
       const data = parsed.data; const userId = (req.user as any).id; const session = getBankParseSession(data.sessionId);
       if (!bankParseSessionBelongsTo(session, tenantId, userId)) return res.status(400).json({ message: "Statement parse session is missing, expired, or unavailable" });
+      await withTenantDbContext(userId, tenantId, async (tx) => {
+        const owner = await tenantEntity(data.entityId, tenantId, tx);
+        if (!owner) throw new Error("Entity is not in the active tenant");
+        if (data.legacyHoldingId) {
+          const legacy = await storage.getEquityLineHolding(data.legacyHoldingId, tx);
+          if (!legacy || legacy.bucket !== "CASH" || legacy.tenantId !== tenantId) {
+            throw new Error("Legacy cash holding not found");
+          }
+          if (owner.name.trim().toLowerCase() !== String(legacy.entityName || "").trim().toLowerCase()) {
+            throw new Error("The statement owner does not match the selected legacy cash row.");
+          }
+        }
+      });
       const result = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
-        if (!await tenantEntity(data.entityId, tenantId, tx)) throw new Error("Entity is not in the active tenant");
         // A parse-time exact match is only a suggestion. The reviewed client
         // must explicitly send accountId before an existing account is updated.
         return persistBankStatementConfirmation(tx, {

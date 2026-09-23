@@ -3,9 +3,9 @@ import multer from "multer";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
-import { bankCashAccounts, bankCashStatementImports } from "@shared/schema";
+import { bankCashAccounts, bankCashStatementImports, entities, equityLineHoldings } from "@shared/schema";
 import { mergeBankHistory, compareBankHistory } from "@shared/bank-statement-history";
-import { resolveActiveTenantId, checkTenantRole, withBankCashTenantDbContext } from "./tenantContext";
+import { resolveActiveTenantId, checkTenantRole, withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { parseKotakBankHistories } from "./kotak-bank-history-parser";
 import { normalizedBankNumber, storeBankHistoryBatch, type BankHistoryUpload } from "./bank-history-store";
 import { optimizeBankPdfs } from "./bank-pdf-retention";
@@ -99,7 +99,7 @@ export function registerBankHistoryRoutes(app: Express) {
         if (!files?.length || files.reduce((n, file) => n + file.size, 0) > 30 * 1024 * 1024) {
           throw new Error("Select statements totalling no more than 30 MB.");
         }
-        let choices: Array<{ hash: string; accountId?: string; entityId?: string }> = [];
+        let choices: Array<{ hash: string; accountId?: string; entityId?: string; legacyHoldingId?: string }> = [];
         if (stage === "confirm") {
           choices = JSON.parse(req.body.selections || "[]");
           if (!Array.isArray(choices)) throw new Error("Review every account section before saving.");
@@ -120,11 +120,30 @@ export function registerBankHistoryRoutes(app: Express) {
             if (stage === "confirm" && choice?.hash !== hash) throw new Error("The selected files or account sections changed. Review them again.");
             parsed.push({ hash, history, fileData: file.buffer,
               fileName: path.basename(file.originalname).replace(/[\r\n"]/g, "_").slice(0, 255),
-              accountId: choice?.accountId, entityId: choice?.entityId });
+              accountId: choice?.accountId, entityId: choice?.entityId, legacyHoldingId: choice?.legacyHoldingId });
           }
         }
         if (parsed.length > 80) throw new Error("Import no more than 80 account sections at a time.");
         if (stage === "confirm" && choices.length !== parsed.length) throw new Error("Review every account section before saving.");
+        if (stage === "confirm" && parsed.some(item => item.legacyHoldingId)) {
+          await withTenantDbContext(userId, tenantId, async tx => {
+            for (const item of parsed.filter(candidate => candidate.legacyHoldingId)) {
+              const [legacy] = await tx.select().from(equityLineHoldings).where(and(
+                eq(equityLineHoldings.id, item.legacyHoldingId!),
+                eq(equityLineHoldings.tenantId, tenantId),
+                eq(equityLineHoldings.bucket, "CASH"),
+              ));
+              const [owner] = item.entityId ? await tx.select().from(entities).where(and(
+                eq(entities.id, item.entityId), eq(entities.tenantId, tenantId),
+              )) : [];
+              if (!legacy) throw new Error("The selected legacy cash row is not available in this workspace.");
+              if (!owner || owner.name.trim().toLowerCase() !== String(legacy.entityName || "").trim().toLowerCase()) {
+                throw new Error("The statement owner does not match the selected legacy cash row.");
+              }
+              if (!/kotak/i.test(legacy.name)) throw new Error("The selected legacy row is not a Kotak account.");
+            }
+          });
+        }
         const result = await withBankCashTenantDbContext(userId, tenantId, async tx => {
           if (stage === "confirm") return { saved: await storeBankHistoryBatch(tx, tenantId, userId, parsed), fileCount: files.length };
           const accounts = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));

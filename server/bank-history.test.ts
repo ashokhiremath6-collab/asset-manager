@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import express from "express";
 import type { Server } from "node:http";
 import { db } from "./db";
-import { users, tenants, tenantMembers, entities, bankCashAccounts, bankCashBalances, bankCashStatementImports } from "@shared/schema";
+import { users, tenants, tenantMembers, entities, equityLineHoldings, bankCashAccounts, bankCashBalances, bankCashStatementImports } from "@shared/schema";
 import { withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { storeBankHistoryBatch } from "./bank-history-store";
 import { registerBankHistoryRoutes } from "./bank-history-routes";
@@ -87,6 +87,7 @@ after(async () => {
   if (server) await new Promise<void>(resolve => server.close(() => resolve()));
   if (tenantId) {
     await withBankCashTenantDbContext(userId, tenantId, tx => tx.delete(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId)));
+    await withTenantDbContext(userId, tenantId, tx => tx.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId)));
     await withTenantDbContext(userId, tenantId, tx => tx.delete(entities).where(eq(entities.tenantId, tenantId)));
   }
   for (const id of [tenantId, otherTenant].filter(Boolean)) {
@@ -105,6 +106,33 @@ test("save retains bytes, overlapping history and dated balances atomically", as
   const response = await fetch(`${base}/api/bank-cash/${accountId}/statements/${statementId}`);
   assert.equal(await response.text(), "%PDF-synthetic-private-test");
   assert.match(response.headers.get("cache-control")!, /no-store/);
+});
+test("reviewed statement converts and links its selected legacy cash row", async () => {
+  const [legacy] = await withTenantDbContext(userId, tenantId, tx => tx.insert(equityLineHoldings).values({
+    tenantId,
+    userId,
+    bucket: "CASH",
+    name: "Kotak Bank Ltd.-Savings",
+    entityName: "TEST OWNER",
+    currentValue: 150,
+    source: "legacy",
+  }).returning());
+  const linkedHistory = { ...history, accountNumber: "987654321" };
+  const first = await withBankCashTenantDbContext(userId, tenantId, tx => storeBankHistoryBatch(tx, tenantId, userId, [{
+    ...upload("legacy-link", linkedHistory),
+    legacyHoldingId: legacy.id,
+  }]));
+  const linked = await withBankCashTenantDbContext(userId, tenantId, tx => tx.select().from(bankCashAccounts)
+    .where(and(eq(bankCashAccounts.id, first[0].accountId), eq(bankCashAccounts.tenantId, tenantId))));
+  assert.equal(linked[0].legacyHoldingId, legacy.id);
+  assert.equal(linked[0].source, "statement_import");
+
+  const repeated = await withBankCashTenantDbContext(userId, tenantId, tx => storeBankHistoryBatch(tx, tenantId, userId, [{
+    ...upload("legacy-link", linkedHistory),
+    legacyHoldingId: legacy.id,
+  }]));
+  assert.equal(repeated[0].duplicate, true);
+  assert.equal(repeated[0].accountId, first[0].accountId);
 });
 test("repeat import is idempotent and legacy balance-only uploads can gain their original file", async () => {
   await withBankCashTenantDbContext(userId, tenantId, async tx => {

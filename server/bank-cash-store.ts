@@ -11,6 +11,7 @@ export type BankStatementConfirmation = {
   userId: string;
   statementHash: string;
   accountId?: string;
+  legacyHoldingId?: string;
   entityId: string;
   bankName: string;
   accountType?: string | null;
@@ -55,6 +56,15 @@ export async function persistBankStatementConfirmation(
     )).for("update");
     if (!existing) throw new Error("The original statement account could not be found.");
     assertStatementAccountIdentity(existing, data);
+    if (data.legacyHoldingId) {
+      if (existing.legacyHoldingId && existing.legacyHoldingId !== data.legacyHoldingId) {
+        throw Object.assign(new Error("This statement account is already linked to another legacy row."), { status: 409 });
+      }
+      await tx.update(bankCashAccounts).set({
+        legacyHoldingId: data.legacyHoldingId,
+        updatedAt: new Date(),
+      }).where(and(eq(bankCashAccounts.id, existing.id), eq(bankCashAccounts.tenantId, data.tenantId)));
+    }
     return { accountId: already.accountId, duplicate: true };
   }
 
@@ -74,6 +84,7 @@ export async function persistBankStatementConfirmation(
       crn: data.crn || existing.crn,
       currency: data.currency.toUpperCase(),
       source: "statement_import",
+      ...(data.legacyHoldingId ? { legacyHoldingId: data.legacyHoldingId } : {}),
       updatedAt: new Date(),
     }).where(and(
       eq(bankCashAccounts.id, existing.id),
@@ -89,6 +100,7 @@ export async function persistBankStatementConfirmation(
       crn: data.crn ?? null,
       currency: data.currency.toUpperCase(),
       source: "statement_import",
+      legacyHoldingId: data.legacyHoldingId ?? null,
       createdBy: data.userId,
     }).returning();
   }

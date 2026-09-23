@@ -29,7 +29,7 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [review, setReview] = useState<Reviewed[]>([]);
-  const [choices, setChoices] = useState<Array<{ hash: string; accountId?: string; entityId?: string }>>([]);
+  const [choices, setChoices] = useState<Array<{ hash: string; accountId?: string; entityId?: string; legacyHoldingId?: string }>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -84,23 +84,29 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
           {s.candidateAccountId ? <p className="text-sm text-primary">Matched existing account: {accounts.find(a => a.id === s.candidateAccountId)?.bankName || "saved account"} · Owner: {accounts.find(a => a.id === s.candidateAccountId)?.entityName || "as recorded in the account"}. No duplicate account will be created.</p>
             : <label className="block text-sm">Link to account or choose a new owner
               <select aria-label={`Destination for ${s.fileName}`} className="mt-1 h-10 w-full rounded border bg-background" disabled={busy}
-                value={choices[i]?.accountId ? `account:${choices[i].accountId}` : choices[i]?.entityId ? `entity:${choices[i].entityId}` : ""}
+                value={choices[i]?.accountId ? `account:${choices[i].accountId}` : choices[i]?.legacyHoldingId ? `legacy:${choices[i].legacyHoldingId}` : choices[i]?.entityId ? `entity:${choices[i].entityId}` : ""}
                 onChange={e => setChoices(current => current.map((c, index) => index !== i
-                  && !(e.target.value.startsWith("entity:") && !c.accountId && !c.entityId
+                  && !(e.target.value.startsWith("entity:") && !c.accountId && !c.entityId && !c.legacyHoldingId
                     && review[index].history.accountHolder === s.history.accountHolder) ? c : {
                   hash: c.hash, accountId: e.target.value.startsWith("account:") ? e.target.value.slice(8) : undefined,
-                  entityId: e.target.value.startsWith("entity:") ? e.target.value.slice(7) : undefined,
+                  legacyHoldingId: e.target.value.startsWith("legacy:") ? e.target.value.slice(7) : undefined,
+                  entityId: e.target.value.startsWith("entity:") ? e.target.value.slice(7)
+                    : e.target.value.startsWith("legacy:")
+                      ? accounts.find(account => account.id === e.target.value)?.entityId || undefined
+                      : undefined,
                 }))}>
                 <option value="">Choose explicitly</option>
                 {accounts.filter(a => !a.legacy && a.accountNumber?.replace(/[\s-]/g, "") === s.history.accountNumber)
                   .map(a => <option key={a.id} value={`account:${a.id}`}>{a.entityName} — {a.bankName}</option>)}
+                {accounts.filter(a => a.legacy && !!a.entityId && /kotak/i.test(a.bankName))
+                  .map(a => <option key={a.id} value={a.id}>Link legacy row — {a.entityName} — {a.bankName}</option>)}
                 {entities.map(entity => <option key={entity.id} value={`entity:${entity.id}`}>New account — {entity.name}</option>)}
               </select>
             </label>}
         </div>)}
         {!!review.length && <>
           <p className="text-sm text-muted-foreground">Confirm the owners above. Choosing an owner also fills other unassigned sections for the same statement holder. Transactions, dated balances and audit details stay private and are always retained. Each account keeps its necessary PDFs; fully covered PDF copies are removed after verification and linked to their replacement. Partial overlaps and incomplete statements are kept. Negative and zero balances are preserved. Account types not stated in a PDF are not guessed.</p>
-          <Button disabled={busy || choices.some(c => !c.accountId && !c.entityId)} onClick={() => submit("confirm")}>
+          <Button disabled={busy || choices.some(c => !c.accountId && !c.entityId && !c.legacyHoldingId)} onClick={() => submit("confirm")}>
             {busy ? "Saving statements…" : "Confirm and save all statements"}
           </Button>
         </>}

@@ -73,6 +73,7 @@ export type BankStatementParseResponse = {
 export type BankStatementConfirmInput = {
   sessionId: string;
   accountId?: string;
+  legacyHoldingId?: string;
   entityId: string;
   bankName: string;
   accountType?: string | null;
