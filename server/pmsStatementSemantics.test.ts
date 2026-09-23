@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyPmsStatement, validatePmsValuation, choosePmsInitialCapital,
+import { assertPmsStatementDateAvailable, classifyPmsStatement, validatePmsValuation, choosePmsInitialCapital,
   issuePmsStatementReceipt, verifyPmsStatementReceipt } from "./pms-statement-semantics";
 
 test("account-performance opening capital is distinct from net capital and holdings cost", () => {
@@ -54,4 +54,16 @@ test("review evidence is bound to file, tenant, and actor and cannot be changed 
   assert.throws(() => verifyPmsStatementReceipt(receipt, file, "tenant-b", "actor-a"), /review/);
   assert.throws(() => verifyPmsStatementReceipt(receipt, file, "tenant-a", "actor-b"), /review/);
   assert.throws(() => verifyPmsStatementReceipt("tampered." + receipt.split(".")[1], file, "tenant-a", "actor-a"), /review/);
+});
+
+test("duplicate PMS statement dates are rejected before snapshots or cash flows can be added", () => {
+  assert.doesNotThrow(() => assertPmsStatementDateAvailable([
+    { asOfDate: "2026-03-31", sourceName: "PMS Statement" },
+  ], "2025-12-31"));
+  assert.throws(() => assertPmsStatementDateAvailable([
+    { asOfDate: "2025-12-31", sourceName: "PMS Statement" },
+  ], "2025-12-31"), (error: any) =>
+    error.status === 409
+    && error.code === "PMS_STATEMENT_DATE_EXISTS"
+    && /no cash flows were added/.test(error.message));
 });

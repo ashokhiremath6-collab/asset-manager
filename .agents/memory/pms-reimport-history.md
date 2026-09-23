@@ -7,7 +7,7 @@ Importing a PMS/AIF statement (confirm-wealth-register, and each new statement u
 
 **Rule:** Any code that needs a PMS fund's dated value-series (e.g. scorecard period returns) must GROUP all PMS portfolios by dedup key (name + entityId + currency) and UNION their snapshots, then dedupe to one point per asOfDate. Do not rely on a single portfolio's snapshots — you'll only ever see 1 point and period returns will never build.
 
-**Newest-wins tie-break:** snapshots sort newest-first by asOfDate; break same-date ties by `createdAt` (snapshots.createdAt), because portfolio iteration order (createdAt asc) is not the import order you want. Without the createdAt tie-break, same-date collisions can resolve to an older import.
+**Same-date policy:** historical readers still break legacy same-date collisions by newest `createdAt`, but new direct PMS statement uploads must reject an existing statement date across the name+entityId+currency group before writing anything. Corrections need an explicit replacement workflow, never a silent second snapshot.
 
 **Why:** re-imports scatter one mandate's history across portfolio rows, while same-named mandates in different currencies must remain separate. This grouping is the only way period returns build without cross-currency contamination.
 

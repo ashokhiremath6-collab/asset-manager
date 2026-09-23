@@ -1,7 +1,7 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
 import { diagnostic, traceOperation } from "./diagnostic-log";
 import { pmsHistorySchema, reconcilePmsHistory } from "@shared/pms-history-entry";
-import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, validatePmsFlowSelection, PmsStatementValidationError } from "./pms-statement-semantics";
+import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, validatePmsFlowSelection, assertPmsStatementDateAvailable, PmsStatementDuplicateError, PmsStatementValidationError } from "./pms-statement-semantics";
 import { reviewPmsContinuity } from "./pms-continuity-review";
 import { PmsContinuityReviewRequired } from "./pms-continuity";
 import { calculatePmsStatementPerformance, buildPmsXirrReview } from "./pms-statement-performance";
@@ -7663,6 +7663,29 @@ export async function registerRoutes(
       }
 
       const saved = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        if (portfolio.type === "PMS") {
+          const statementGroupKey = [
+            portfolio.name.trim().toUpperCase(),
+            portfolio.entityId || "",
+            String(portfolio.currency || "INR").toUpperCase(),
+          ].join("|");
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${tenantId}:pms-statement:${statementGroupKey}`}, 0))`);
+          const groupIds = (await tx.select().from(portfolios).where(and(
+            eq(portfolios.tenantId, tenantId),
+            eq(portfolios.type, "PMS"),
+          ))).filter(candidate => [
+            candidate.name.trim().toUpperCase(),
+            candidate.entityId || "",
+            String(candidate.currency || "INR").toUpperCase(),
+          ].join("|") === statementGroupKey).map(candidate => candidate.id);
+          const sameGroupStatements = groupIds.length
+            ? await tx.select({
+                asOfDate: snapshots.asOfDate,
+                sourceName: snapshots.sourceName,
+              }).from(snapshots).where(inArray(snapshots.portfolioId, groupIds))
+            : [];
+          assertPmsStatementDateAvailable(sameGroupStatements, asOfDate);
+        }
         const capitalEvidence = req.file && portfolio.type === "PMS"
           ? verifyPmsStatementReceipt(req.body?.statementReceipt, req.file.buffer, tenantId, getUserId(req)) : null;
         if (capitalEvidence) {
@@ -7796,7 +7819,9 @@ export async function registerRoutes(
       if (err instanceof PmsContinuityReviewRequired) {
         res.status(409).json({ code: err.code, message: err.message, issues: err.issues, token: err.token }); return;
       }
-      res.status(err instanceof PmsStatementValidationError ? 422 : 500).json({ message: err.message || "Failed to save statement" });
+      const status = err instanceof PmsStatementDuplicateError ? 409
+        : err instanceof PmsStatementValidationError ? 422 : 500;
+      res.status(status).json({ code: err.code, message: err.message || "Failed to save statement" });
     }
   });
 

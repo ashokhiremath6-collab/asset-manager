@@ -1,6 +1,21 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { normalizeExtractedCapitalFlows } from "./pms-capital-flows";
 export class PmsStatementValidationError extends Error { status = 422; }
+export class PmsStatementDuplicateError extends Error {
+  status = 409;
+  code = "PMS_STATEMENT_DATE_EXISTS";
+}
+
+export function assertPmsStatementDateAvailable(
+  existing: Array<{ asOfDate: string | null; sourceName: string | null }>,
+  asOfDate: string,
+) {
+  if (existing.some(row => row.asOfDate === asOfDate && row.sourceName === "PMS Statement")) {
+    throw new PmsStatementDuplicateError(
+      `A PMS statement dated ${asOfDate} is already on file. The duplicate was not saved and no cash flows were added.`,
+    );
+  }
+}
 
 export type PmsCapitalEvidence = {
   statementKind: "holdings" | "account_performance" | "capital_statement" | "mixed" | "unknown";
