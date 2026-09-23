@@ -369,6 +369,29 @@ test("PMS portfolio uses statement totals and cash flows, disclosing anchor date
   assert.ok(report.warnings.some((w) => w.includes("2025-12-15 statement")));
 });
 
+test("PMS quarterly statements can anchor requested dates within a full quarter", async () => {
+  const pms: GainsPortfolio = { id: "pms1", name: "Quarterly PMS", type: "PMS", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [pms],
+    snapshots: [
+      { id: "ps1", portfolioId: "pms1", asOfDate: "2025-10-01", createdAt: new Date("2025-10-05"), totalValue: 1000000 },
+      { id: "ps2", portfolioId: "pms1", asOfDate: "2026-04-01", createdAt: new Date("2026-04-05"), totalValue: 1120000 },
+    ],
+    pmsCashFlows: [
+      { portfolioId: "pms1", date: "2026-01-15", amount: 50000, type: "INVESTMENT" },
+    ],
+  }));
+
+  const row = report.investments.find((candidate) => candidate.assetClass === "PMS")!;
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValuationDate, "2025-10-01");
+  assert.equal(row.endValuationDate, "2026-04-01");
+  assert.equal(row.invested, 50000);
+  assert.equal(row.gain, 1120000 - 1000000 - 50000);
+  assert.ok(report.warnings.some((warning) => warning.includes("2025-10-01 statement")));
+  assert.ok(report.warnings.some((warning) => warning.includes("2026-04-01 statement")));
+});
+
 test("PMS with no statement near the start is unavailable unless it began in-period", async () => {
   const pms: GainsPortfolio = { id: "pms1", name: "Old PMS", type: "PMS", currency: "INR", entityId: "e1" };
   const stale = await buildPeriodPerformanceReport(baseOptions({

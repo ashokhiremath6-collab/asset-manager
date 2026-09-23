@@ -86,7 +86,10 @@ export interface PeriodPerformanceOptions {
     holding: GainsHolding,
     requestedDate: string,
   ) => Promise<HistoricalHoldingValue | null>;
-  /** PMS statements are monthly; allow an older boundary statement, disclosed. */
+  /**
+   * Historical PMS reports use the latest statement on or before each requested
+   * boundary and disclose its actual date. The default covers quarterly uploads.
+   */
   maxPmsSnapshotAgeDays?: number;
   maxSnapshotAgeDays?: number;
   /** Workspace entities, used to attach display names to per-entity rows. */
@@ -274,7 +277,7 @@ export async function buildPeriodPerformanceReport(
     matchesEntity,
     valueHolding = historicalHoldingValue,
     maxSnapshotAgeDays = 7,
-    maxPmsSnapshotAgeDays = 60,
+    maxPmsSnapshotAgeDays = 100,
     entities = [],
     requireExactPmsBoundaries = false,
   } = options;
