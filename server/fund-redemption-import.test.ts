@@ -5,7 +5,7 @@ import express from "express";
 import type { Server } from "node:http";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { users, tenants, tenantMembers, entities, debtFunds, tradeTransactions } from "@shared/schema";
+import { users, tenants, tenantMembers, entities, debtFunds, holdingCorrections, tradeTransactions } from "@shared/schema";
 import { withTenantDbContext } from "./tenantContext";
 import { parseRedemptions, redemptionPreview, confirmRedemptions, folioReviewAlias } from "./fund-redemption-import";
 import { registerFundRedemptionRoutes } from "./fund-redemption-routes";
@@ -59,7 +59,7 @@ before(async () => {
         const [fund] = await tx.insert(debtFunds).values({
           tenantId: t.id, userId: u.id, entityId: e.id, fundName: `Test Debt ${folio}`,
           sourceFolio: folio, sourceAsOfDate: folio === "F3" ? "2026-09-17" : "2026-09-01",
-          units: 100, nav: 12, investedAmount: 800, currentValue: 1200,
+          units: 100, nav: 12, investedAmount: 800, currentValue: 1200, purchaseDate: "2020-01-15",
         }).returning();
         if (other) foreignId = fund.id; else fundIds[folio] = fund.id;
       }
@@ -80,6 +80,7 @@ after(async () => {
   for (const [u, t] of [[userId, tenantId], [otherUserId, otherTenantId]]) if (u && t) {
     await withTenantDbContext(u, t, async tx => {
       await tx.delete(tradeTransactions).where(eq(tradeTransactions.tenantId, t));
+      await tx.delete(holdingCorrections).where(eq(holdingCorrections.tenantId, t));
       await tx.delete(debtFunds).where(eq(debtFunds.tenantId, t));
       await tx.delete(entities).where(eq(entities.tenantId, t));
     });
@@ -106,7 +107,8 @@ test("preview is read-only, exact matching excludes other workspaces and conflic
 test("atomic batch saves stated proceeds, reduces proportional cost/value, and concurrent retries skip duplicates", async () => {
   const rows = parseRedemptions(workbook([source(), source("F2")]))!;
   const choices = await review(rows);
-  const results = await Promise.all([1, 2].map(() => withTenantDbContext(userId, tenantId, tx => confirmRedemptions(tx, tenantId, rows, choices, "synthetic-file"))));
+  const results = await Promise.all([1, 2].map(() => withTenantDbContext(userId, tenantId,
+    tx => confirmRedemptions(tx, tenantId, userId, rows, choices, "synthetic-file"))));
   assert.deepEqual(results.map(r => r.saved).sort(), [0, 2]);
   for (const folio of ["F1", "F2"]) {
     const [fund] = await db.select().from(debtFunds).where(eq(debtFunds.id, fundIds[folio]));
@@ -119,17 +121,20 @@ test("atomic batch saves stated proceeds, reduces proportional cost/value, and c
 test("oversell in a later row rolls back the complete batch", async () => {
   const rows = parseRedemptions(workbook([source("F4"), source("F5", 101)]))!;
   const choices = await review(rows);
-  await assert.rejects(withTenantDbContext(userId, tenantId, tx => confirmRedemptions(tx, tenantId, rows, choices, "rollback")), /exceeds/);
+  await assert.rejects(withTenantDbContext(userId, tenantId,
+    tx => confirmRedemptions(tx, tenantId, userId, rows, choices, "rollback")), /exceeds/);
   const [fund] = await db.select().from(debtFunds).where(eq(debtFunds.id, fundIds.F4));
   assert.equal(fund.units, 100);
 });
 test("newer snapshots, foreign IDs, missing verification, changed reviews, and nonmembers are rejected", async () => {
   const rows = parseRedemptions(workbook([source("F3")]))!;
   const choices = await review(rows);
-  await assert.rejects(withTenantDbContext(userId, tenantId, tx => confirmRedemptions(tx, tenantId, rows, choices, "newer")), /on or after/);
+  await assert.rejects(withTenantDbContext(userId, tenantId,
+    tx => confirmRedemptions(tx, tenantId, userId, rows, choices, "newer")), /on or after/);
   const pending = parseRedemptions(workbook([source("F4")]))!, selection = await review(pending);
   for (const alteration of [{ fundId: foreignId }, { verified: false }, { version: "old" }, { fingerprint: "forged" }]) {
-    await assert.rejects(withTenantDbContext(userId, tenantId, tx => confirmRedemptions(tx, tenantId, pending, [{ ...selection[0], ...alteration }], "forged")));
+    await assert.rejects(withTenantDbContext(userId, tenantId,
+      tx => confirmRedemptions(tx, tenantId, userId, pending, [{ ...selection[0], ...alteration }], "forged")));
   }
   await assert.rejects(withTenantDbContext(otherUserId, tenantId, tx => redemptionPreview(tx, tenantId, pending)), /not an active member/);
 });
@@ -151,4 +156,11 @@ test("HTTP file preview and confirmation use authoritative bytes and allow a ful
   }
   const [fund] = await db.select().from(debtFunds).where(eq(debtFunds.id, fundIds.F6));
   assert.equal(fund.units, 0); assert.equal(fund.currentValue, 0); assert.equal(fund.investedAmount, 0);
+  const archives = await withTenantDbContext(userId, tenantId, tx => tx.select().from(holdingCorrections)
+    .where(eq(holdingCorrections.holdingId, fundIds.F6)));
+  assert.equal(archives.length, 1);
+  assert.equal(archives[0].correctionMode, "REDEMPTION_ARCHIVE");
+  assert.equal((archives[0].beforeValues as any).units, 100);
+  assert.equal((archives[0].beforeValues as any).investedAmount, 800);
+  assert.equal((archives[0].beforeValues as any).purchaseDate, "2020-01-15");
 });

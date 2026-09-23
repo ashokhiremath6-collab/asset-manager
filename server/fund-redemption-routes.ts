@@ -27,7 +27,8 @@ export function registerFundRedemptionRoutes(app: Express) {
           if (!Array.isArray(selections) || selections.some(c => !c || typeof c.fingerprint !== "string" || typeof c.fundId !== "string")) {
             throw new Error("Review all redemption rows first.");
           }
-          return confirmRedemptions(tx, tenantId, rows, selections, createHash("sha256").update(req.file!.buffer).digest("hex"));
+          return confirmRedemptions(tx, tenantId, (req.user as any).id, rows, selections,
+            createHash("sha256").update(req.file!.buffer).digest("hex"));
         });
         res.setHeader("Cache-Control", "private, no-store");
         res.json(result);

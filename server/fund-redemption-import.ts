@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { debtFunds, entities, tradeTransactions } from "@shared/schema";
+import { debtFunds, entities, holdingCorrections, tradeTransactions } from "@shared/schema";
 import { assetDateToIso } from "@shared/asset-date";
 import type { TenantDbTx } from "./tenantContext";
 
@@ -91,7 +91,7 @@ export async function redemptionPreview(tx: TenantDbTx, tenantId: string, rows: 
 }
 
 export async function confirmRedemptions(
-  tx: TenantDbTx, tenantId: string, rows: RedemptionRow[],
+  tx: TenantDbTx, tenantId: string, actorUserId: string, rows: RedemptionRow[],
   choices: Array<{ fingerprint: string; fundId: string; verified: boolean; version: string }>, fileHash: string,
 ) {
   if (choices.length !== rows.length || choices.some((c, i) => c.fingerprint !== rows[i].fingerprint)) {
@@ -101,6 +101,7 @@ export async function confirmRedemptions(
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`fund-redemption:${tenantId}`}))`);
   const versions = new Map<string, string>();
   for (const id of [...new Set(choices.map(c => c.fundId).filter(Boolean))].sort()) {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`holding-correction:${tenantId}:debt_fund:${id}`}))`);
     const [locked] = await tx.select({ id: debtFunds.id, updatedAt: debtFunds.updatedAt }).from(debtFunds)
       .where(and(eq(debtFunds.tenantId, tenantId), eq(debtFunds.id, id))).for("update");
     if (locked) versions.set(id, locked.updatedAt.toISOString());
@@ -133,6 +134,17 @@ export async function confirmRedemptions(
     const fraction = Math.abs(row.units - fund.units) <= unitTolerance ? 1 : Math.min(1, row.units / fund.units);
     const cost = fund.investedAmount * fraction;
     const owner = review.candidates.find(c => c.id === fund.id)!;
+    const correctionHistory = await tx.select({ version: holdingCorrections.version }).from(holdingCorrections).where(and(
+      eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "debt_fund"),
+      eq(holdingCorrections.holdingId, fund.id),
+    ));
+    const correctionVersion = correctionHistory.reduce((latest, correction) => Math.max(latest, correction.version), 0) + 1;
+    await tx.insert(holdingCorrections).values({
+      tenantId, actorUserId, holdingFamily: "debt_fund", holdingId: fund.id,
+      correctionMode: "REDEMPTION_ARCHIVE", version: correctionVersion,
+      beforeValues: fund, afterValues: {},
+      reason: "Pre-redemption debt position retained before applying a reviewed transaction statement.",
+    });
     await tx.update(debtFunds).set({
       units: fund.units * (1 - fraction), investedAmount: fund.investedAmount - cost,
       currentValue: fund.currentValue * (1 - fraction), updatedAt: new Date(),
