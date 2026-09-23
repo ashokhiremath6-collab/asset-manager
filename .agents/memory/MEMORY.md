@@ -100,3 +100,4 @@
 - [Real-estate dated evidence](real-estate-dated-evidence.md) — exact property marks and explicit flows; purchase, rent, debt and status fields never manufacture dated history.
 - [Promoter and IIFL separation](promoter-iifl-separation.md) — shared storage is incidental; never combine Promoter Investments with IIFL in calculations, reports, labels or exclusions.
 - [Debt redemption history](debt-redemption-history.md) — exited debt funds may recover saved opening evidence from correction audits only when units reconcile exactly to linked redemptions.
+- [Unassigned Alternatives ledgers](unassigned-alternatives-ledgers.md) — PMS cash-flow guards must allow null ownership only when the parent portfolio is also unassigned.

@@ -822,6 +822,47 @@ async function apply() {
     // Preserve tenant isolation for source-evidence tables retained across the
     // application rollback. The restored UI does not write these tables, but
     // publishing must neither drop their policies nor disable their RLS.
+    // A legacy shared reconciliation trigger rejected valid unassigned
+    // Alternatives cash flows because it required every ledger row to point to
+    // an entity. PMS/Alternatives ownership is inherited from the portfolio;
+    // null is valid only when both parent and child are unassigned.
+    await client.query(`
+      CREATE OR REPLACE FUNCTION enforce_pms_cash_flow_consistency()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = public
+      AS $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM portfolios
+          WHERE id = NEW.portfolio_id
+            AND tenant_id = NEW.tenant_id
+            AND entity_id IS NOT DISTINCT FROM NEW.entity_id
+        ) THEN
+          RAISE EXCEPTION 'Cash-flow portfolio, entity, and tenant do not match'
+            USING ERRCODE = '23514';
+        END IF;
+        IF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM pms_cash_flows
+          WHERE id = NEW.supersedes_id
+            AND portfolio_id = NEW.portfolio_id
+            AND tenant_id = NEW.tenant_id
+            AND entity_id IS NOT DISTINCT FROM NEW.entity_id
+        ) THEN
+          RAISE EXCEPTION 'Cash-flow correction parent, portfolio, entity, and tenant do not match'
+            USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+      END
+      $$
+    `);
+    await client.query(`DROP TRIGGER IF EXISTS pms_cash_flows_consistency ON pms_cash_flows`);
+    await client.query(`
+      CREATE TRIGGER pms_cash_flows_consistency
+      BEFORE INSERT OR UPDATE ON pms_cash_flows
+      FOR EACH ROW EXECUTE FUNCTION enforce_pms_cash_flow_consistency()
+    `);
     await client.query(`DROP POLICY IF EXISTS pms_cash_flows_select_policy ON pms_cash_flows`);
     await client.query(`DROP POLICY IF EXISTS pms_cash_flows_insert_policy ON pms_cash_flows`);
     await client.query(`DROP POLICY IF EXISTS pms_cash_flows_update_policy ON pms_cash_flows`);

@@ -40,6 +40,8 @@ before(async () => {
         quantity: 1, purchasePrice: 50000, currentValue: 52000 },
       { tenantId, userId, entityId, instrumentName: "Entry With History", instrumentType: "OTHER",
         quantity: 1, purchasePrice: 70000, currentValue: 71000 },
+      { tenantId, userId, entityId: null, instrumentName: "Unassigned Alternative", instrumentType: "OTHER",
+        quantity: 1, purchasePrice: 80000, currentValue: 82000 },
     ]).returning();
     ids.push(...rows.map(row => row.id));
     const [originalFlow] = await tx.insert(manualAssetCashFlows).values({
@@ -56,6 +58,11 @@ before(async () => {
       tenantId, actorUserId: userId, assetClass: "FIXED_INCOME", assetId: rows[1].id,
       entityId, currency: "INR", date: "2025-01-01", amount: "1000", type: "INTEREST",
       grossAmount: "1100", withholdingTax: "100",
+    });
+    await tx.insert(manualAssetCashFlows).values({
+      tenantId, actorUserId: userId, assetClass: "FIXED_INCOME", assetId: rows[4].id,
+      entityId: null, currency: "INR", date: "2025-01-01", amount: "8000", type: "INTEREST",
+      grossAmount: "8000", withholdingTax: "0",
     });
     await tx.insert(assetValuationObservations).values([
       { tenantId, actorUserId: userId, assetClass: "FIXED_INCOME", assetId: rows[0].id,
@@ -152,14 +159,29 @@ test("moves each selected Fixed Income entry to one Alternatives portfolio and r
 test("conflicting history in one selected entry blocks the entire batch without moving a clean entry", async () => {
   await assert.rejects(
     withTenantDbContext(userId, tenantId, tx =>
-      transferFixedIncomeToAlternatives(tx, { tenantId, userId, ids: ids.slice(2), valuationDate: "2026-09-23" })),
+      transferFixedIncomeToAlternatives(tx, { tenantId, userId, ids: ids.slice(2, 4), valuationDate: "2026-09-23" })),
     (error: any) => error instanceof FixedIncomeTransferError && /conflicting valuations/.test(error.message),
   );
-  const sources = await db.select().from(fixedIncomeHoldings).where(inArray(fixedIncomeHoldings.id, ids.slice(2)));
+  const sources = await db.select().from(fixedIncomeHoldings).where(inArray(fixedIncomeHoldings.id, ids.slice(2, 4)));
   assert.equal(sources.length, 2);
   assert.ok(sources.every(row => !row.reclassifiedAt));
   const destinations = await withTenantDbContext(userId, tenantId, tx => tx.select().from(portfolios).where(and(
-    eq(portfolios.tenantId, tenantId), inArray(portfolios.provenance, ids.slice(2).map(id => `fixed_income:${id}`)),
+    eq(portfolios.tenantId, tenantId), inArray(portfolios.provenance, ids.slice(2, 4).map(id => `fixed_income:${id}`)),
   )));
   assert.equal(destinations.length, 0);
+});
+
+test("moves an unassigned holding and its unassigned ledger without weakening parent consistency", async () => {
+  const result = await withTenantDbContext(userId, tenantId, tx =>
+    transferFixedIncomeToAlternatives(tx, {
+      tenantId, userId, ids: [ids[4]], valuationDate: "2026-09-23",
+    }));
+  assert.equal(result.moved, 1);
+  const [destination] = await withTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(portfolios).where(eq(portfolios.provenance, `fixed_income:${ids[4]}`)));
+  assert.equal(destination.entityId, null);
+  const [migratedFlow] = await withTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, destination.id)));
+  assert.equal(migratedFlow.entityId, null);
+  assert.equal(migratedFlow.tenantId, tenantId);
 });
