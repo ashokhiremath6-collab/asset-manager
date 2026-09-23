@@ -19,6 +19,9 @@ export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   IIFL: "IIFL",
 };
 
+export const dashboardAssetClassLabel = (assetClass: string): string =>
+  DASHBOARD_ASSET_CLASS_LABELS[assetClass] || assetClass;
+
 export type DashboardBridgeInput = {
   startDate: string;
   endDate: string;
@@ -44,19 +47,19 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
 
   const assetClasses: Array<Record<string, any>> = report.assetClasses.map((aggregate) => ({
     ...aggregate,
-    assetClass: DASHBOARD_ASSET_CLASS_LABELS[aggregate.assetClass] || aggregate.assetClass,
+    assetClass: dashboardAssetClassLabel(aggregate.assetClass),
     totalDelta: aggregate.endValue - aggregate.startValue,
     details: report.investments
       .filter((row) => row.assetClass === aggregate.assetClass && row.currency === aggregate.currency)
       .map((row) => ({
         ...row,
-        assetClass: DASHBOARD_ASSET_CLASS_LABELS[row.assetClass] || row.assetClass,
+        assetClass: dashboardAssetClassLabel(row.assetClass),
       })),
   }));
 
   for (const excluded of report.excludedAssetClasses) {
     assetClasses.push({
-      assetClass: DASHBOARD_ASSET_CLASS_LABELS[excluded.assetClass] || excluded.assetClass,
+      assetClass: dashboardAssetClassLabel(excluded.assetClass),
       currency: "INR",
       startValue: null,
       endValue: null,
@@ -71,7 +74,7 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
       details: [{
         key: `excluded:${excluded.assetClass}`,
         name: "Historical bridge unavailable",
-        assetClass: DASHBOARD_ASSET_CLASS_LABELS[excluded.assetClass] || excluded.assetClass,
+        assetClass: dashboardAssetClassLabel(excluded.assetClass),
         currency: "INR",
         entityId: null,
         entityName: null,

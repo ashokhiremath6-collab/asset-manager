@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDashboardBridge } from "@shared/dashboard-bridge";
+import {
+  buildDashboardBridge,
+  DASHBOARD_ASSET_CLASS_LABELS,
+} from "@shared/dashboard-bridge";
 import { currentIstIsoDate } from "@shared/ist-date";
 
 test("India business date does not depend on the runtime timezone", () => {
@@ -45,4 +48,61 @@ test("excluded historical classes remain visible and expandable", () => {
   assert.equal(report.assetClasses[0].complete, false);
   assert.equal(report.assetClasses[0].details[0].status, "unavailable");
   assert.equal(report.assetClasses[0].startValue, null);
+});
+
+test("every historically supported asset class is linked with its details", () => {
+  const supported = Object.keys(DASHBOARD_ASSET_CLASS_LABELS).filter((assetClass) => assetClass !== "IIFL");
+  const report = buildDashboardBridge({
+    startDate: "2026-03-31",
+    endDate: "2026-06-30",
+    openingDate: "2026-03-30",
+    investments: supported.map((assetClass, index) => ({
+      key: `row-${assetClass}`,
+      name: `${assetClass} position`,
+      assetClass,
+      currency: "INR",
+      entityId: "owner",
+      entityName: "Owner",
+      accountId: `account-${index}`,
+      accountName: `Account ${index}`,
+      status: "ok" as const,
+      reasons: [],
+      startValue: 100,
+      endValue: 110,
+      startValuationDate: "2026-03-30",
+      endValuationDate: "2026-06-30",
+      invested: 0,
+      withdrawn: 0,
+      gain: 10,
+      irrPct: null,
+      flows: [],
+    })),
+    assetClasses: supported.map((assetClass) => ({
+      assetClass,
+      currency: "INR",
+      startValue: 100,
+      endValue: 110,
+      invested: 0,
+      withdrawn: 0,
+      gain: 10,
+      irrPct: null,
+      investmentCount: 1,
+      excludedCount: 0,
+      complete: true,
+    })),
+    totals: [],
+    excludedAssetClasses: [{ assetClass: "IIFL", reason: "No dated position history" }],
+    warnings: [],
+  });
+
+  assert.equal(report.assetClasses.length, Object.keys(DASHBOARD_ASSET_CLASS_LABELS).length);
+  for (const assetClass of supported) {
+    const label = DASHBOARD_ASSET_CLASS_LABELS[assetClass];
+    const linked = report.assetClasses.find((row) => row.assetClass === label);
+    assert.ok(linked, `${label} is linked`);
+    assert.equal(linked.details.length, 1);
+    assert.equal(linked.details[0].name, `${assetClass} position`);
+  }
+  const iifl = report.assetClasses.find((row) => row.assetClass === "IIFL");
+  assert.equal(iifl?.details[0].status, "unavailable");
 });

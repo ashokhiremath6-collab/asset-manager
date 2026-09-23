@@ -20,6 +20,7 @@ import { Link } from "wouter";
 import { Input } from "@/components/ui/input";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "../../../shared/asset-date";
 import { currentIstIsoDate } from "../../../shared/ist-date";
+import { dashboardAssetClassLabel } from "../../../shared/dashboard-bridge";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -224,13 +225,17 @@ export default function Dashboard() {
     valuation: p.valuation,
   }));
   const valuationIncomplete = data.valuationComplete === false;
+  const linkedBridgeLabels = new Set(
+    (bridgeQuery.data?.assetClasses || []).map((row: BridgeClass) => dashboardAssetClassLabel(row.assetClass)),
+  );
   const bridgeAssetClasses: BridgeClass[] = bridgeQuery.data
     ? [
         ...(bridgeQuery.data.assetClasses || []),
         ...Object.keys(data.typeBreakdown || {})
-          .filter((name) => !(bridgeQuery.data.assetClasses || []).some((row: BridgeClass) => row.assetClass === name))
-          .map((name) => ({
-            assetClass: name,
+          .map((name) => dashboardAssetClassLabel(name))
+          .filter((label) => !linkedBridgeLabels.has(label))
+          .map((label) => ({
+            assetClass: label,
             currency: "INR",
             startValue: null,
             endValue: null,
@@ -242,10 +247,10 @@ export default function Dashboard() {
             excludedCount: 1,
             complete: false,
             details: [{
-              key: `unavailable:${name}`,
+              key: `unavailable:${label}`,
               name: "Historical bridge unavailable",
               status: "unavailable",
-              reasons: [`${name} does not yet have dated opening and closing history for this range.`],
+              reasons: [`${label} does not yet have dated opening and closing history for this range.`],
               startValue: null,
               endValue: null,
               invested: 0,
