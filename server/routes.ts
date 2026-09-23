@@ -3315,7 +3315,7 @@ export async function registerRoutes(
       .limit(1);
     if (!row) return null;
     if ((assetClass === "IIFL" || assetClass === "PROMOTER") && row.bucket !== assetClass) return null;
-    if (assetClass === "INSURANCE_INVESTMENT" && String(row.purpose || "").trim().toUpperCase() !== "INVESTMENT") {
+    if (assetClass === "INSURANCE_INVESTMENT" && resolvedInsurancePurpose(row) !== "INVESTMENT") {
       return null;
     }
     const rawCurrency = assetClass === "PRIVATE_EQUITY" || assetClass === "PRIVATE_INVESTMENT"

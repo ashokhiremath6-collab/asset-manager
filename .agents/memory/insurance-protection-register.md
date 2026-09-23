@@ -9,6 +9,12 @@ Classify insurance explicitly as Protection or Investment. Exclude all Protectio
 
 **How to apply:** Infer unclassified legacy rows as Investment only when fund/current value is positive; otherwise Protection. New policies require complete details and one private PDF/image atomically. Attribute investment value to the policy entity. Keep documents tenant-isolated and verify file bytes.
 
+Every insurance investment endpoint must use the shared legacy-safe purpose resolver, not a literal `purpose = INVESTMENT` check.
+
+**Why:** Legacy policies with positive fund/current value are correctly presented as investments by the UI and historical reports even when their newer purpose field is empty; literal server checks make those selectable policies fail with “Asset not found.”
+
+**How to apply:** Use the shared resolved purpose for ledger access, dated history, current aggregation and UI filtering so the same policy cannot be accepted by one surface and rejected by another.
+
 Renewals are explicit replacements, not inferred matches. Creating the replacement and its required document must atomically archive the old policy. Archived policies/documents are immutable and excluded from every wealth or AI aggregation; deletion guards belong at the storage boundary so alternate cleanup paths cannot erase history.
 
 **Why:** Policy numbers can change at renewal, concurrent renewals must not create multiple current records, and retained prior-year documents are the evidence for historical cover.

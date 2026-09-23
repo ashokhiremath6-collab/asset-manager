@@ -48,7 +48,10 @@ test("manual routes derive boundaries and only admit manual source records", () 
   assert.match(routes, /This endpoint accepts MANUAL source entries only/);
   assert.match(routes, /sourceType: "MANUAL"/);
   assert.match(routes, /eq\(manualAssetCashFlows\.sourceType, "MANUAL"\)/);
-  assert.match(routesSource, /purpose.*INVESTMENT/);
+  assert.match(
+    routesSource,
+    /assetClass === "INSURANCE_INVESTMENT" && resolvedInsurancePurpose\(row\) !== "INVESTMENT"/,
+  );
   assert.match(routes, /Entry date cannot be in the future/);
   assert.match(routes, /amount must equal grossAmount minus withholdingTax/);
   assert.match(routes, /kind: "VALUATION"/);
