@@ -207,6 +207,34 @@ test("a revised linked security suppresses its obsolete cash companion", () => {
   assert.equal(projection.cashFlows[0].date.toISOString().slice(0, 10), "2024-01-10");
 });
 
+test("coupon instruments retain authoritative linked settlement cash after notional price corrections", () => {
+  const transactions = [{
+    id: "corrected-security", action: "BUY", tradeDate: "2026-08-06", valueDate: "2026-08-07",
+    quantity: 200_000, price: 10.337896, amount: 2_067_579.2, signedCashAmount: null,
+    linkedEventId: "fixed-income-event", legKind: "SECURITY", parserVersion: null,
+  }, {
+    id: "statement-cash", action: "BUY", tradeDate: "2026-08-07", valueDate: "2026-08-07",
+    quantity: 0, price: null, amount: 19_633_732, signedCashAmount: -206_757.92,
+    linkedEventId: "fixed-income-event", legKind: "CASH", parserVersion: "dbs-lrs-v1",
+  }].map(row => ({
+    ...row, appliedHoldingId: holding.id, portfolioId: "portfolio-1",
+    entityId: holding.entityId, name: "Floating Rate Note", currency: "USD",
+  })) as any;
+
+  const equityStyle = projectHoldingLedger({
+    holding: { ...holding, quantity: 200_000 }, portfolioId: "portfolio-1",
+    transactions, allowIdentityMatch: false,
+  });
+  assert.equal(equityStyle?.cashFlows[0].amount, -2_067_579.2);
+
+  const couponInstrument = projectHoldingLedger({
+    holding: { ...holding, quantity: 200_000 }, portfolioId: "portfolio-1",
+    transactions, allowIdentityMatch: false, preferLinkedSettlementCash: true,
+  });
+  assert.equal(couponInstrument?.cashFlows[0].amount, -206_757.92);
+  assert.equal(couponInstrument?.cashFlows[0].date.toISOString().slice(0, 10), "2026-08-07");
+});
+
 test("ledger diagnostics preserve exact unit and monetary arithmetic for review", () => {
   let diagnostic: any;
   const transactions = [

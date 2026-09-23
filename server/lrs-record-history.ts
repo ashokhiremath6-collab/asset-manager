@@ -10,7 +10,11 @@ import {
   snapshots,
   tradeTransactions,
 } from "@shared/schema";
-import { isRecognizedLrsInvestmentType } from "@shared/lrs-entry";
+import {
+  isLrsCouponInstrument,
+  isRecognizedLrsInvestmentType,
+  toLrsDisplayInvestmentType,
+} from "@shared/lrs-entry";
 import { isLrsIncomeAction, type LrsRecordHistoryAction } from "@shared/lrs-record-history";
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import { normalizeDateToIso } from "./xirr";
@@ -678,6 +682,10 @@ export async function loadEffectiveLrsLedgerCashFlows(
     portfolioId: lineage.current.portfolio.id,
   }));
   const investmentCurrency = resolveInvestmentCurrency(terminal, lineage.current.portfolio);
+  const investmentType = toLrsDisplayInvestmentType(
+    lineage.current.metadata?.investmentType,
+    terminal.companyName,
+  );
   // Individual holding performance uses its native-currency evidence. The
   // category adapter opts into exactly that boundary; lifetime aggregation
   // retains its existing mixed-currency policy until separately reviewed.
@@ -700,6 +708,7 @@ export async function loadEffectiveLrsLedgerCashFlows(
       currency: investmentCurrency,
     },
     portfolioId: lineage.current.portfolio.id,
+    preferLinkedSettlementCash: isLrsCouponInstrument(investmentType),
     transactions: throughDate
       ? eligible.filter(row => {
           const date = row.valueDate || row.tradeDate;

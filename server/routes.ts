@@ -4706,7 +4706,11 @@ export async function registerRoutes(
           const isEln = !!investmentType?.startsWith("ELN");
           // Note counts and face/notional quantities are not interchangeable.
           // History must never multiply an ELN's authoritative statement value.
-          const historyProjection = isEln ? null : projectedLrsPosition(h.id, h.quantity, investmentCurrency);
+          // Bond quantities are often face/notional amounts. Do not derive
+          // purchase value by multiplying them like equity share units.
+          const historyProjection = isEln || isLrsCouponInstrument(investmentType)
+            ? null
+            : projectedLrsPosition(h.id, h.quantity, investmentCurrency);
           const sourceQuantity = Number(h.quantity);
           const projectedValueScale = historyProjection != null
             && Number.isFinite(sourceQuantity)
@@ -4818,6 +4822,7 @@ export async function registerRoutes(
             portfolioId: p.id,
             transactions: holdingLedgerRows,
             allowIdentityMatch,
+            preferLinkedSettlementCash: isLrsCouponInstrument(investmentType),
           };
           const ledgerCashFlows = buildHoldingLedgerCashFlows(ledgerOptions);
           const purchaseDate = deriveHoldingLedgerPurchaseDate(ledgerOptions) || h.purchaseDate || null;

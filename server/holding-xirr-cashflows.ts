@@ -143,6 +143,10 @@ type HoldingLedgerOptions = {
   portfolioId: string;
   transactions: LedgerTrade[];
   allowIdentityMatch: boolean;
+  // Coupon instruments often store face/notional quantity rather than
+  // equity-like units. Their linked settlement leg is the authoritative cash
+  // movement even when the security row's display quantity/price is corrected.
+  preferLinkedSettlementCash?: boolean;
 };
 
 export type HoldingLedgerDiagnostic = {
@@ -390,7 +394,7 @@ export function projectHoldingLedger(
     }
     const linkedCashLeg = row.linkedEventId
       && row.legKind === "SECURITY"
-      && /^dbs-/i.test(row.parserVersion || "")
+      && (opts.preferLinkedSettlementCash || /^dbs-/i.test(row.parserVersion || ""))
       ? candidates.find(candidate =>
         candidate.legKind === "CASH" &&
         candidate.linkedEventId === row.linkedEventId &&
