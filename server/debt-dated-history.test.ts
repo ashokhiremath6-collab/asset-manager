@@ -59,6 +59,21 @@ test("closed reconciled holdings are zero only after all units are redeemed", as
   assert.equal(result.investments[0].gain, 500);
   assert.equal(result.investments[0].currentHoldingId, null);
 });
+test("closed debt funds recover retained pre-redemption register evidence", async () => {
+  const closed = { ...fund, units: 0, investedAmount: 0, currentValue: 0, purchaseDate: null };
+  const result = await buildDatedDebtHistory({ ...baseInput, funds: [closed],
+    transactions: [trade("sell", "SELL", 100.125, 1500, "2026-09-16")],
+    corrections: [{ holdingId: fund.id, holdingFamily: "debt_fund", version: 1,
+      beforeValues: { ...fund, units: 100.125, investedAmount: 1000,
+        purchaseDate: "2020-08-01", sourceAsOfDate: null, updatedAt: "2026-08-28T00:00:00.000Z" } }] });
+  const row = result.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.historyBasis, "saved_entries");
+  assert.equal(row.openingUnits, 100.125);
+  assert.equal(row.closingUnits, 0);
+  assert.equal(row.redemptions, 1500);
+  assert.match(row.basisNote, /retained pre-redemption debt register/);
+});
 test("NAV timeout is retryable, stale NAV is rejected, manual conflicts and missing dates remain explicit", async () => {
   const timeout = await buildDatedDebtHistory({ ...baseInput, value: async () => { throw new RetryableMfNavError(); } });
   assert.equal(timeout.investments[0].retryable, true);

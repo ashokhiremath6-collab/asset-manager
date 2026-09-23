@@ -67,8 +67,11 @@ export async function buildDatedMfHistory(input: {
         !!purchaseDate && purchaseDate <= input.today &&
         typeof h.purchaseValue === "number" && Number.isFinite(h.purchaseValue) && h.purchaseValue > 0 &&
         typeof h.quantity === "number" && Number.isFinite(h.quantity) && h.quantity > 0;
+      const retainedSavedOpening = owned.some(t => String(t.id || "").startsWith("retained-debt-opening:"));
       const basisNote = savedEntries
         ? "Based on current entries: treats the saved current units as acquired on the saved purchase date for the saved purchase value, with no intervening unit movements. This is an assumption, not a verified transaction ledger."
+        : retainedSavedOpening
+          ? "Based on the retained pre-redemption debt register: restores the saved purchase date, units and purchase value preserved in the correction audit history, then applies the linked redemption."
         : null;
        const reasons: string[] = [...(h.datedHistoryReasons || [])];
       if (!owned.length && !savedEntries) reasons.push(relatedHistory
@@ -192,7 +195,7 @@ export async function buildDatedMfHistory(input: {
         startValue: start?.marketValue ?? null, endValue: end?.marketValue ?? null,
         startValuationDate: start?.priceDate ?? null, endValuationDate: end?.priceDate ?? null,
         purchases, redemptions, switchIn, switchOut, distributions, fees, invested, withdrawn, gain,
-        historyBasis: savedEntries ? "saved_entries" : "ledger", basisNote,
+        historyBasis: savedEntries || retainedSavedOpening ? "saved_entries" : "ledger", basisNote,
         marketMovement: status === "ok" ? end!.marketValue - start!.marketValue - purchases - switchIn + redemptions + switchOut : null,
         irrPct: rate == null ? null : rate * 100, flows });
     }

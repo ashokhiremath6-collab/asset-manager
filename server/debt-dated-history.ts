@@ -6,9 +6,44 @@ import { selectLatestActiveManualValuation } from "./manual-asset-ledger";
 type Input = {
   from: string; to: string; today: string; funds: any[]; transactions: any[];
   cashFlows: any[]; valuations: any[]; ownerNames: Map<string, string>;
+  corrections?: any[];
   assetClass?: "DEBT_FUND" | "SHORT_TERM_FUNDS";
   value?: Parameters<typeof buildDatedMfHistory>[0]["value"];
 };
+
+export function retainedOpeningTransaction(fund: any, own: any[], corrections: any[]) {
+  if (fund.units !== 0 || fund.currentValue !== 0 || fund.investedAmount !== 0) return null;
+  const incoming = own.filter(t => ["BUY", "SUBSCRIPTION", "SWITCH_IN"].includes(t.action));
+  const outgoing = own.filter(t => ["SELL", "REDEMPTION", "SWITCH_OUT"].includes(t.action));
+  if (incoming.length || !outgoing.length) return null;
+  const soldUnits = outgoing.reduce((sum, t) => sum + Number(t.quantity), 0);
+  if (!Number.isFinite(soldUnits) || soldUnits <= 0) return null;
+  const candidates = corrections
+    .filter(c => c.holdingId === fund.id && c.holdingFamily === "debt_fund")
+    .sort((a, b) => Number(b.version || 0) - Number(a.version || 0));
+  for (const correction of candidates) {
+    const before = correction.beforeValues;
+    if (!before || typeof before !== "object") continue;
+    const units = Number(before.units), amount = Number(before.investedAmount);
+    const purchaseDate = assetDateToIso(before.purchaseDate);
+    const rawEvidenceDate = before.sourceAsOfDate || before.updatedAt;
+    const evidenceDate = /^\d{4}-\d{2}-\d{2}T/.test(String(rawEvidenceDate || ""))
+      ? String(rawEvidenceDate).slice(0, 10)
+      : assetDateToIso(rawEvidenceDate);
+    const firstSale = outgoing.map(t => assetDateToIso(t.tradeDate)).filter(Boolean).sort()[0];
+    const tolerance = Math.max(0.02, Math.abs(units) * 1e-7);
+    if (!purchaseDate || !firstSale || purchaseDate > firstSale || !evidenceDate || evidenceDate > firstSale ||
+      !Number.isFinite(units) || units <= 0 || !Number.isFinite(amount) || amount <= 0 ||
+      Math.abs(units - soldUnits) > tolerance ||
+      (before.entityId || null) !== (fund.entityId || null)) continue;
+    return {
+      id: `retained-debt-opening:${fund.id}`, action: "BUY", quantity: units, amount,
+      tradeDate: purchaseDate, appliedHoldingId: fund.id, entityId: fund.entityId || null,
+      portfolioId: `debt:${fund.id}`, name: fund.fundName, currency: "INR",
+    };
+  }
+  return null;
+}
 
 /** Native debt register adapter. Names block unsafe assumptions, but never establish pricing or ledger identity. */
 export async function buildDatedDebtHistory(input: Input) {
@@ -18,6 +53,8 @@ export async function buildDatedDebtHistory(input: Input) {
   const claimed = new Set<string>();
   for (const fund of input.funds) {
     const own = input.transactions.filter(t => t.appliedHoldingId === fund.id);
+    const retainedOpening = retainedOpeningTransaction(fund, own, input.corrections || []);
+    if (retainedOpening) own.push(retainedOpening);
     const relatedIdentity = (t: any) =>
       (fund.sourceIsin && t.isin === fund.sourceIsin) ||
       String(t.name || "").trim().toUpperCase() === String(fund.fundName).trim().toUpperCase();
