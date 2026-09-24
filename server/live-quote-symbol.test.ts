@@ -32,6 +32,20 @@ test("normalizes common imported company-name variations", () => {
   assert.equal(normalizeQuoteCompanyName("Lemon Tree Hotels Limited"), "lemon tree hotels");
 });
 
+test("HEG's verified symbol change uses HEGAM without rewriting the holding", () => {
+  const holding = { companyName: "HEG Ltd.", isin: "INE545A01024", ticker: "HEG.NS" };
+  assert.equal(resolveVerifiedQuoteSymbol(holding), "HEGAM.NS");
+  assert.equal(resolveApprovedQuoteSymbol(holding, {
+    status: "listed", providerTicker: "HEG.NS", market: "India",
+  }), "HEGAM.NS");
+  assert.equal(resolveApprovedQuoteSymbol(holding, {
+    status: "listed", providerTicker: "HEGAM.NS", market: "India",
+  }), "HEGAM.NS");
+  assert.equal(resolveApprovedQuoteSymbol(holding, {
+    status: "private", providerTicker: "HEG.NS", market: "India",
+  }), undefined);
+});
+
 test("resolves known listed aliases used by direct-equity imports", () => {
   const map = buildCompanyTickerMap([]);
   assert.equal(resolveQuoteSymbol({ companyName: "Banco India" }, map, "India"), "BANCOINDIA.NS");

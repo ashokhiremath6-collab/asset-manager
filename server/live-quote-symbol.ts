@@ -34,7 +34,9 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "BHARTIARTL.NS", isin: "INE397D01024", names: ["Bharti Airtel", "Bharti Airtel Ltd"] },
   { ticker: "CORDSCABLE.NS", names: ["Cords Cable", "Cords Cable Industries"] },
   { ticker: "FAZE3Q.NS", names: ["Faze Three", "Faze Three Ltd"] },
-  { ticker: "HEG.NS", names: ["HEG", "HEG Ltd"] },
+  // NSE/CML/76359: the same listed issuer changed its symbol on 22 Sep 2026.
+  // Keep the old name first so the explicit bootstrap updates its existing identity.
+  { ticker: "HEGAM.NS", isin: "INE545A01024", names: ["HEG", "HEG Ltd", "HEG Advanced Materials Ltd"] },
   { ticker: "HCC.NS", names: ["Hindustan Construction Company", "Hindustan Construction Company Ltd"] },
   { ticker: "KSB.NS", names: ["KSB", "KSB Ltd"] },
   { ticker: "KPIGREEN.NS", isin: "INE542W01025", names: ["KPI Green Energy", "KPI Green Energy Limited"] },
@@ -350,6 +352,9 @@ export function quoteSymbolForProviderTicker(ticker: string, market?: string | n
   // directory rows retain the BSE code, but Yahoo serves this issuer by name.
   // Apply at read time too: production startup must not mutate canonical data.
   if (ticker.trim().toUpperCase() === "543782.BO") return "SEALMATIC.BO";
+  // The approved HEG listing changed ticker to HEGAM on 22 Sep 2026.
+  // Existing canonical rows may still carry HEG.NS until an explicit bootstrap.
+  if (ticker.trim().toUpperCase() === "HEG.NS") return "HEGAM.NS";
   return toYahooTicker(ticker, market || null);
 }
 
