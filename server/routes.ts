@@ -5026,6 +5026,78 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/lrs/statement-history", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const { buildLrsStatementBridge, lrsStatementDates } = await import("./lrs-statement-history");
+      const data = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const [portfolios, snapshots, entities] = await Promise.all([
+          storage.getPortfolios(undefined, tenantId, tx),
+          storage.getSnapshotsByTenantId(tenantId, tx),
+          storage.getEntities(undefined, tenantId, tx),
+        ]);
+        return { portfolios, snapshots, entities };
+      });
+      const rawIds = typeof req.query.entityIds === "string"
+        ? req.query.entityIds.split(",").filter(Boolean) : null;
+      const validIds = new Set(data.entities.map(entity => entity.id));
+      if (rawIds?.some(id => !validIds.has(id))) {
+        res.status(400).json({ message: "Unknown entity in LRS history scope" }); return;
+      }
+      const ids = rawIds ? new Set(rawIds) : null;
+      const portfolios = data.portfolios.filter(portfolio =>
+        portfolio.type === "FOREIGN_STOCKS" &&
+        (!ids || (portfolio.entityId ? ids.has(portfolio.entityId) : req.query.includeUnassigned === "1")));
+      const portfolioIds = new Set(portfolios.map(portfolio => portfolio.id));
+      const snapshots = data.snapshots.filter(snapshot =>
+        snapshot.portfolioId && portfolioIds.has(snapshot.portfolioId) &&
+        snapshot.sourceName?.startsWith("DBS Investment Statement:"));
+      const dates = lrsStatementDates(snapshots);
+      const from = typeof req.query.from === "string" ? req.query.from : "";
+      const to = typeof req.query.to === "string" ? req.query.to : "";
+      if (!from && !to) { res.json({ dates, bridge: null }); return; }
+      if (!isValidIso(from) || !isValidIso(to) || from >= to || !dates.includes(from) || !dates.includes(to)) {
+        res.status(400).json({ message: "Choose two different imported DBS statement dates in order" }); return;
+      }
+      const bridge = await buildLrsStatementBridge({
+        portfolios,
+        snapshots,
+        from, to,
+        getHoldings: snapshotId => withTenantDbContext(getUserId(req), tenantId, tx =>
+          storage.getHoldingsBySnapshot(snapshotId, tx)),
+        getFx: (currency, date) => getDatedFxRate(currency, date),
+      });
+      // These are evidence rows, NOT a reconciled external cash-flow series:
+      // security/cash/FX legs and repeated statement extracts may overlap.
+      // Never subtract their sum from the statement change as "investment gain."
+      const allowedHashes = new Set(snapshots
+        .filter(snapshot => {
+          const date = parseSnapshotAsOf(snapshot.asOfDate);
+          return date && date <= to;
+        })
+        .map(snapshot => snapshot.sourceName?.slice("DBS Investment Statement:".length))
+        .filter((hash): hash is string => !!hash && hash !== "unknown"));
+      const activityRows = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        storage.getTradeTransactions(tenantId, tx));
+      const activity = activityRows.filter(row => {
+        const date = normalizeDateToIso(row.tradeDate);
+        return row.portfolioId && portfolioIds.has(row.portfolioId) &&
+          row.parserVersion === "dbs-lrs-v1" &&
+          !!row.sourceFileHash && allowedHashes.has(row.sourceFileHash) &&
+          !!date && date > from && date <= to;
+      }).map(row => ({
+        date: normalizeDateToIso(row.tradeDate)!,
+        action: row.action, name: row.name, currency: row.currency || "INR",
+        nativeCash: row.signedCashAmount, legKind: row.legKind,
+        classification: row.statementClassification,
+      })).sort((a, b) => a.date.localeCompare(b.date));
+      res.json({ dates, bridge, activityCount: activity.length, activity: activity.slice(0, 200) });
+    } catch (err: any) {
+      console.error("[lrs-statement-history] Error:", err);
+      res.status(500).json({ message: "Could not load dated LRS statement history" });
+    }
+  });
+
   app.post("/api/lrs/entries", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -6739,6 +6811,7 @@ export async function registerRoutes(
         }
       }
       const dbsFxRates: Record<string, number> = { INR: 1 };
+      const dbsFxDates: Record<string, string> = { INR: asOfDate };
       if (isDbsStatement) {
         const currencies = new Set<string>();
         for (const group of selectedGroupsToImport) {
@@ -6750,14 +6823,15 @@ export async function registerRoutes(
           currencies.add(String(row.currency || "INR").toUpperCase());
         }
         for (const currency of Array.from(currencies)) {
-          const rate = currency === "INR" ? 1 : await getClosingExchangeRate(currency, "INR");
-          if (rate == null) {
+          const fx = await getDatedFxRate(currency, asOfDate);
+          if (fx.status !== "available" || fx.rateToInr == null || !fx.date) {
             res.status(503).json({
-              message: `Verified persisted ${currency}/INR daily rate is unavailable; DBS import was not saved`,
+              message: `Verified ${currency}/INR daily rate for ${asOfDate} is unavailable; DBS import was not saved`,
             });
             return;
           }
-          dbsFxRates[currency] = rate;
+          dbsFxRates[currency] = fx.rateToInr;
+          dbsFxDates[currency] = fx.date;
         }
       }
 
@@ -6790,7 +6864,11 @@ export async function registerRoutes(
           const nativeCurrency = String(holding.currency || group.currency || "INR").toUpperCase();
           const fxRate = dbsFxRates[nativeCurrency];
           if (fxRate == null) throw new Error(`Missing verified ${nativeCurrency}/INR rate`);
-          return convertDbsHoldingToInr(holding, group.classification, fxRate);
+          const converted = convertDbsHoldingToInr(holding, group.classification, fxRate);
+          return {
+            ...converted,
+            rawRowJson: { ...converted.rawRowJson, fxRateDate: dbsFxDates[nativeCurrency] },
+          };
         }) : group.holdings;
         const totalValue = convertedHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
         const selectedEntityId = isDbsStatement

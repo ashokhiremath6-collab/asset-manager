@@ -104,3 +104,4 @@
 - [Bank legacy statement linkage](bank-legacy-statement-linkage.md) — link legacy cash evidence only through explicit statement review; validate legacy rows before entering the bank-only DB role.
 - [Bank history account matching](bank-history-account-matching.md) — exact reviewed account number + currency owns the destination; a stale saved bank label must not reject that match.
 - [PMS parser deadline](pms-parser-deadline.md) — all AI passes for one statement share one deadline; disable SDK retries and let the user retry the same selected file.
+- [LRS historical statement FX](lrs-dated-statement-fx.md) — rebuild old INR marks from native values and report-date FX; never treat mixed statement legs as gain.

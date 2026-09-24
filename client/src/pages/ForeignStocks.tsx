@@ -29,6 +29,7 @@ import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { DbsStatementVault } from "@/components/DbsStatementVault";
 import { LrsEntryDialog } from "@/components/LrsEntryDialog";
 import { LrsRecordHistoryDialog } from "@/components/LrsRecordHistoryDialog";
+import { LrsStatementHistory } from "@/components/LrsStatementHistory";
 import { LrsDiagnosticsPanel, type LrsDiagnostics, type LrsHeadlineDiagnostics } from "@/components/LrsDiagnosticsPanel";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { lrsApi, LRS_INVESTMENT_TYPES, LRS_TYPE_GROUPS } from "@/lib/lrs-api";
@@ -397,6 +398,8 @@ export default function ForeignStocks() {
     queryClient.invalidateQueries({ queryKey: ["lrs-headline"] });
     queryClient.invalidateQueries({ queryKey: ["lrs-aggregate-xirr"] });
     queryClient.invalidateQueries({ queryKey: ["lrs-category-xirr"] });
+    queryClient.invalidateQueries({ queryKey: ["lrs-statement-history-dates"] });
+    queryClient.invalidateQueries({ queryKey: ["lrs-statement-history-bridge"] });
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     queryClient.invalidateQueries({ queryKey: ["family"] });
   };
@@ -1122,6 +1125,12 @@ export default function ForeignStocks() {
         </div>
       )}
       <ValuationCoverageNotice coverage={lrsValuationCoverage} />
+      <LrsStatementHistory
+        entityIds={globalEntityFilter.entityIds === null && localFilter.entityIds === null ? null : aggregateEntityIds}
+        includeUnassigned={(globalEntityFilter.entityIds === null || globalEntityFilter.includeUnassigned) &&
+          (localFilter.entityIds === null || localFilter.includeUnassigned)}
+        entities={entities || []}
+      />
       {diagnosticReviewLineages.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="lrs-diagnostics-review-notice" role="alert">
           <div>
