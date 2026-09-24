@@ -14,6 +14,18 @@ import {
   insurancePolicyCreateValidationError,
   insurancePolicyValidationError,
 } from "./insurance-policy-validation";
+import { totalInsurancePremiumPaid } from "@shared/insurance-premium";
+
+test("confirmed paid years calculate total separately from annual premium", () => {
+  assert.equal(totalInsurancePremiumPaid(100_000, 5), 500_000);
+  assert.equal(totalInsurancePremiumPaid(100_000, 1), 100_000);
+  assert.equal(totalInsurancePremiumPaid(100_000, null), null);
+  assert.equal(totalInsurancePremiumPaid(100_000, 0), null);
+  assert.equal(totalInsurancePremiumPaid(100_000, 1.5), null);
+  assert.equal(insurancePolicyValidationError({ premiumPaidYears: 5 }), null);
+  assert.equal(insurancePolicyValidationError({ premiumPaidYears: 1.5 }), "premiumPaidYears must be a whole number between 1 and 150");
+  assert.equal(insurancePolicyValidationError({ premiumPaidYears: "5" }), "premiumPaidYears must be a whole number between 1 and 150");
+});
 
 test("insurance policy dates require valid ISO values and an ordered range", () => {
   assert.equal(insurancePolicyValidationError({ startDate: "2025-02-29" }), "Start date must be a valid YYYY-MM-DD date");

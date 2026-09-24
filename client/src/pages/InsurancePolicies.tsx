@@ -30,6 +30,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { InsurancePolicy } from "@shared/schema";
+import { totalInsurancePremiumPaid } from "@shared/insurance-premium";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import {
   insuranceInvestmentValue,
@@ -90,11 +91,13 @@ function fmtPolicyAmount(value: number | null | undefined, currency = "INR") {
   }).format(value);
 }
 
-function currencyTotals(policies: RegisterPolicy[], field: "premium" | "cover") {
+function currencyTotals(policies: RegisterPolicy[], field: "premium" | "cover" | "paidTotal") {
   const totals = new Map<string, number>();
   for (const policy of policies) {
-    const currency = (field === "premium" ? policy.premiumCurrency : policy.sumInsuredCurrency) || "INR";
-    const value = field === "premium" ? policyPremium(policy) : policyCover(policy);
+    const currency = (field === "cover" ? policy.sumInsuredCurrency : policy.premiumCurrency) || "INR";
+    const value = field === "premium" ? policyPremium(policy)
+      : field === "paidTotal" ? totalInsurancePremiumPaid(policyPremium(policy), policy.premiumPaidYears)
+      : policyCover(policy);
     totals.set(currency, (totals.get(currency) || 0) + (value || 0));
   }
   return totals.size ? [...totals].sort(([a], [b]) => a.localeCompare(b))
@@ -220,6 +223,9 @@ export default function InsurancePolicies() {
   const protectionPolicies = currentPolicies.filter((policy) => resolvedInsurancePurpose(policy) === "PROTECTION");
   const investmentPolicies = currentPolicies.filter((policy) => resolvedInsurancePurpose(policy) === "INVESTMENT");
   const totalPremium = currencyTotals(currentPolicies, "premium");
+  const missingPaidYears = currentPolicies.filter(policy =>
+    totalInsurancePremiumPaid(policyPremium(policy), policy.premiumPaidYears) == null).length;
+  const totalPaid = missingPaidYears ? "Unavailable" : currencyTotals(currentPolicies, "paidTotal");
   const totalCover = currencyTotals(protectionPolicies, "cover");
   const totalInvestmentValue = investmentPolicies.reduce((sum, policy) => sum + insuranceInvestmentValue(policy), 0);
   const activeCount = currentPolicies.filter((policy) => policyState(policy) === "Active").length;
@@ -258,9 +264,12 @@ export default function InsurancePolicies() {
       <InsuranceInvestmentHistoryPanel matches={id => globalEntityFilter.matchesId(id)} scopeLabel={globalEntityFilter.label} />
       <ManualCashFlowEntryPanel title="Investment policy cash-flow entry" targets={investmentPolicies.map((policy) => ({ assetClass: "INSURANCE_INVESTMENT" as const, id: policy.id, name: policy.policyName, currency: "INR" }))} />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <SummaryCard label="Current policies" value={String(currentPolicies.length)} detail={`${activeCount} active · ${archivedPolicies.length} archived`} testId="text-total-policies" />
         <SummaryCard label="Annual premium paid" value={totalPremium} detail="Separate totals by currency" privateValue testId="text-total-premium" />
+        <SummaryCard label="Total premium paid" value={totalPaid}
+          detail={missingPaidYears ? `Add paid years for ${missingPaidYears} ${missingPaidYears === 1 ? "policy" : "policies"} to calculate this` : "Annual premium × paid years · separate currencies"}
+          privateValue testId="text-total-premium-paid" />
         <SummaryCard label="Protection cover" value={totalCover} detail="Separate currencies · Excluded from net worth" privateValue testId="text-total-cover" />
         <SummaryCard label="Investment value" value={fmtINR(totalInvestmentValue)} detail="Included in net worth" privateValue testId="text-investment-value" />
       </div>
@@ -461,7 +470,8 @@ function PolicySection({
                   <th className="px-4 py-3 font-medium">Policy</th>
                   <th className="px-4 py-3 font-medium">Covered item</th>
                   <th className="px-4 py-3 font-medium">Period</th>
-                  <th className="px-4 py-3 text-right font-medium">Premium paid</th>
+                  <th className="px-4 py-3 text-right font-medium">Annual premium paid</th>
+                  <th className="px-4 py-3 text-right font-medium">Total premium paid</th>
                   <th className="px-4 py-3 text-right font-medium">Sum insured</th>
                   {showInvestmentValue && <th className="px-4 py-3 text-right font-medium">Current value</th>}
                   {showInvestmentValue && <th className="px-4 py-3 font-medium">Performance</th>}
@@ -532,6 +542,10 @@ function PolicyTableRow(props: PolicyDisplayProps) {
         <div>{formatAssetDate(policyEndDate(policy))}</div>
       </td>
       <td className="whitespace-nowrap px-4 py-4 text-right font-medium" data-private>{fmtPolicyAmount(policyPremium(policy), policy.premiumCurrency || "INR")}</td>
+      <td className="whitespace-nowrap px-4 py-4 text-right" data-private>
+        {fmtPolicyAmount(totalInsurancePremiumPaid(policyPremium(policy), policy.premiumPaidYears), policy.premiumCurrency || "INR")}
+        {policy.premiumPaidYears == null && <span className="block text-xs text-muted-foreground">Add paid years</span>}
+      </td>
       <td className="whitespace-nowrap px-4 py-4 text-right font-semibold" data-private>{fmtPolicyAmount(policyCover(policy), policy.sumInsuredCurrency || "INR")}</td>
       {showInvestmentValue && <td className="whitespace-nowrap px-4 py-4 text-right font-semibold text-blue-700 dark:text-blue-300" data-private>{fmtINR(insuranceInvestmentValue(policy))}</td>}
       {showInvestmentValue && <td className="px-4 py-4"><InsurancePerformanceDialog policy={policy} readOnly={readOnly} /></td>}
@@ -584,7 +598,15 @@ function PolicyCard(props: PolicyDisplayProps) {
       {policyDescription(policy) && <p className="text-sm text-muted-foreground">{policyDescription(policy)}</p>}
       <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
         <div><p className="text-xs text-muted-foreground">Cover period</p><p>{formatAssetDate(policy.startDate)} – {formatAssetDate(policyEndDate(policy))}</p></div>
-        <div className="text-right" data-private><p className="text-xs text-muted-foreground">Premium paid</p><p className="font-medium">{fmtPolicyAmount(policyPremium(policy), policy.premiumCurrency || "INR")}</p></div>
+        <div className="text-right" data-private><p className="text-xs text-muted-foreground">Annual premium paid</p><p className="font-medium">{fmtPolicyAmount(policyPremium(policy), policy.premiumCurrency || "INR")}</p></div>
+        <div className="text-right" data-private>
+          <p className="text-xs text-muted-foreground">Total premium paid</p>
+          <p className="font-medium" data-testid={`text-policy-total-premium-${policy.id}`}>
+            {fmtPolicyAmount(totalInsurancePremiumPaid(policyPremium(policy), policy.premiumPaidYears), policy.premiumCurrency || "INR")}
+          </p>
+          {policy.premiumPaidYears == null && <p className="text-xs text-muted-foreground">Add paid years to calculate</p>}
+          {policy.premiumPaidYears != null && <p className="text-xs text-muted-foreground">{policy.premiumPaidYears} paid {policy.premiumPaidYears === 1 ? "year" : "years"}</p>}
+        </div>
         <div data-private><p className="text-xs text-muted-foreground">Sum insured</p><p className="font-semibold">{fmtPolicyAmount(policyCover(policy), policy.sumInsuredCurrency || "INR")}</p></div>
         {showInvestmentValue && <div className="text-right" data-private><p className="text-xs text-muted-foreground">Current fund / surrender value</p><p className="font-semibold text-blue-700 dark:text-blue-300">{fmtINR(insuranceInvestmentValue(policy))}</p></div>}
       </div>
@@ -770,6 +792,7 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
     insurer: seedPolicy?.insurer || "",
     description: seedPolicy ? policyDescription(seedPolicy) : "",
     premiumPaid: seedPolicy ? policyPremium(seedPolicy)?.toString() || "" : "",
+    premiumPaidYears: renewFrom ? "1" : policy ? policy.premiumPaidYears?.toString() || "" : "1",
     premiumCurrency: seedPolicy?.premiumCurrency || "INR",
     sumInsured: seedPolicy ? policyCover(seedPolicy)?.toString() || "" : "",
     sumInsuredCurrency: seedPolicy?.sumInsuredCurrency || "INR",
@@ -819,6 +842,7 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
         endDate,
         // Keep legacy API columns populated while deployments migrate.
         premiumAmount: premiumPaid,
+        premiumPaidYears: form.premiumPaidYears ? Number(form.premiumPaidYears) : null,
         premiumCurrency: form.premiumCurrency,
         sumAssured: sumInsured,
         sumInsuredCurrency: form.sumInsuredCurrency,
@@ -922,6 +946,20 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
             <option value="USD">USD — US dollar ($)</option>
           </select>
           <Input type="number" min="0" step="0.01" value={form.premiumPaid} onChange={set("premiumPaid")} required={!policy} data-testid="input-premium" />
+        </div>
+        <div>
+          <Label htmlFor="premium-paid-years">Paid years {policy ? "" : "*"}</Label>
+          <Input id="premium-paid-years" type="number" min="1" max="150" step="1"
+            value={form.premiumPaidYears} onChange={set("premiumPaidYears")}
+            required={!policy} data-testid="input-premium-paid-years" />
+          <p className="mt-1 text-xs text-muted-foreground">
+            Count only years whose annual premium was actually paid. For older policies, enter the confirmed count; policy dates alone do not prove payment.
+          </p>
+          {form.premiumPaidYears && form.premiumPaid && (
+            <p className="mt-1 text-sm font-medium" data-private>
+              Total paid: {fmtPolicyAmount(totalInsurancePremiumPaid(Number(form.premiumPaid), Number(form.premiumPaidYears)), form.premiumCurrency)}
+            </p>
+          )}
         </div>
         <div>
           <Label>Sum insured *</Label>

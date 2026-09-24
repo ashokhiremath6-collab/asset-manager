@@ -1256,6 +1256,9 @@ export const insurancePolicies = pgTable("insurance_policies", {
   policyType: text("policy_type"),
   planName: text("plan_name"),
   premiumAmount: real("premium_amount"),
+  // Confirmed number of annual premiums paid; null on legacy records with
+  // unknown payment history. Do not derive from the policy start date.
+  premiumPaidYears: integer("premium_paid_years"),
   premiumCurrency: text("premium_currency").notNull().default("INR"),
   sumAssured: real("sum_assured"),
   sumInsuredCurrency: text("sum_insured_currency").notNull().default("INR"),

@@ -38,3 +38,9 @@ Investment-linked historical reporting requires exact dated fund or surrender va
 **Why:** Register fields describe policy terms and a current redeemable value. They do not prove which premiums were paid, the investment/protection split, withdrawals, benefits, surrender or maturity proceeds, taxes, or prior values.
 
 **How to apply:** Use the same fund-value-first fallback as current net worth only to reconcile today's exact mark. Count active recorded cash-flow chains after the opening date through the closing date. Archived, expired, matured or removed policies remain historical evidence but never imply proceeds or zero value. Disclose that premium and benefit completeness is unverified.
+
+Total premium paid is annual premium multiplied by the *confirmed number of paid years*, entered by the user. Existing policy dates alone must never populate that count.
+
+**Why:** The user chose paid-year calculation rather than separately entering a lifetime total. Policy duration does not prove a payment was made on each anniversary; confusing the annual premium with total paid overstates cash outflow.
+
+**How to apply:** Show annual premium separately. Leave lifetime total unavailable on legacy policies until paid years are confirmed; keep premium and cover currencies independent and do not include premiums in net worth.

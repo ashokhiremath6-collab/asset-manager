@@ -16,6 +16,10 @@ const PURPOSES = new Set(["PROTECTION", "INVESTMENT"]);
 const CATEGORIES = new Set(["CARS", "HOME", "MEDICLAIM", "TRAVEL", "OTHER"]);
 
 export function insurancePolicyValidationError(body: Record<string, unknown>): string | null {
+  if (body.premiumPaidYears !== undefined && body.premiumPaidYears !== null &&
+    (!Number.isInteger(body.premiumPaidYears) || Number(body.premiumPaidYears) < 1 || Number(body.premiumPaidYears) > 150)) {
+    return "premiumPaidYears must be a whole number between 1 and 150";
+  }
   for (const field of ["premiumCurrency", "sumInsuredCurrency"]) {
     if (body[field] !== undefined && body[field] !== "INR" && body[field] !== "USD") {
       return `${field} must be INR or USD`;
