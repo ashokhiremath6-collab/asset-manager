@@ -1648,13 +1648,19 @@ export const equityLineHoldings = pgTable("equity_line_holdings", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
   tenantId: varchar("tenant_id").references(() => tenants.id),
   securityId: varchar("security_id").references(() => securityMaster.id, { onDelete: "set null" }),
+  // Retain imported CASH evidence after an atomic move to Fixed Income.
+  reclassifiedToFixedIncomeId: varchar("reclassified_to_fixed_income_id").references(() => fixedIncomeHoldings.id),
+  reclassifiedAt: timestamp("reclassified_at"),
 }, (t) => [
   index("idx_equity_line_tenant_id").on(t.tenantId),
   index("idx_equity_line_tenant_bucket").on(t.tenantId, t.bucket),
   index("idx_equity_line_security_id").on(t.securityId),
+  uniqueIndex("uq_equity_line_reclassified_fd").on(t.reclassifiedToFixedIncomeId),
 ]);
 
-export const insertEquityLineHoldingSchema = createInsertSchema(equityLineHoldings).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertEquityLineHoldingSchema = createInsertSchema(equityLineHoldings).omit({
+  id: true, createdAt: true, updatedAt: true, reclassifiedToFixedIncomeId: true, reclassifiedAt: true,
+});
 export type EquityLineHolding = typeof equityLineHoldings.$inferSelect;
 export type InsertEquityLineHolding = z.infer<typeof insertEquityLineHoldingSchema>;
 
@@ -1734,7 +1740,7 @@ export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
   faceValuePerUnit: real("face_value_per_unit"),
   purchasePrice: real("purchase_price"),
   purchaseDate: text("purchase_date"),
-  currentValue: real("current_value").notNull(),
+  currentValue: doublePrecision("current_value").notNull(),
   couponRate: text("coupon_rate"),
   maturityDate: text("maturity_date"),
   issuer: text("issuer"),

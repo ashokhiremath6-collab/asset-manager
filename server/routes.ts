@@ -2545,6 +2545,48 @@ function registerBankCashRoutes(app: Express) {
     const userId = (req.user as any).id;
     res.json(await withBankCashTenantDbContext(userId, tenantId, (tx) => bankAccountSummaries(tenantId, true, tx)));
   });
+  app.get("/api/bank-cash/legacy/:sourceId/fixed-income-preview", async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const { previewLegacyCashFixedDeposit } = await import("./legacy-cash-fixed-income-transfer");
+      const preview = await withTenantDbContext((req.user as any).id, tenantId, tx =>
+        previewLegacyCashFixedDeposit(tx, tenantId, param(req, "sourceId")));
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(preview);
+    } catch (err: any) {
+      const { LegacyCashTransferError } = await import("./legacy-cash-fixed-income-transfer");
+      res.status(err instanceof LegacyCashTransferError ? err.status : 500)
+        .json({ message: err instanceof LegacyCashTransferError ? err.message : "Could not review this cash row." });
+    }
+  });
+  app.post("/api/bank-cash/legacy/:sourceId/move-to-fixed-income", async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const body = sifZ.object({
+        ownerId: sifZ.string().uuid(),
+        expectedAmount: sifZ.number().finite().positive(),
+        instrumentName: sifZ.string().trim().min(3).max(200),
+        depositSuffix: sifZ.string().trim().regex(/^[A-Za-z0-9]{4}$/, "Enter the last four characters of the verified deposit reference."),
+        valuationDate: sifZ.string(),
+      }).parse(req.body);
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      if (!strictManualLedgerIsoDate(body.valuationDate) || body.valuationDate > today) {
+        return res.status(400).json({ message: "Enter a verified balance date on or before today." });
+      }
+      const { transferLegacyCashFixedDeposit } = await import("./legacy-cash-fixed-income-transfer");
+      const result = await withTenantDbContext((req.user as any).id, tenantId, tx =>
+        transferLegacyCashFixedDeposit(tx, {
+          tenantId, userId: (req.user as any).id, sourceId: param(req, "sourceId"), ...body,
+        }));
+      res.json(result);
+    } catch (err: any) {
+      const { LegacyCashTransferError } = await import("./legacy-cash-fixed-income-transfer");
+      res.status(err instanceof LegacyCashTransferError ? err.status : err?.name === "ZodError" ? 400 : 500)
+        .json({ message: err instanceof LegacyCashTransferError ? err.message
+          : err?.name === "ZodError" ? "Check the deposit details and try again." : "Could not transfer this cash row." });
+    }
+  });
   app.get("/api/bank-cash/:id", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const userId = (req.user as any).id;
@@ -2586,7 +2628,8 @@ function registerBankCashRoutes(app: Express) {
       const data = parsed.data; const userId = (req.user as any).id;
       if (data.legacyHoldingId) {
         const legacy = await storage.getEquityLineHolding(data.legacyHoldingId);
-        if (!legacy || legacy.bucket !== "CASH" || legacy.tenantId !== tenantId) return res.status(400).json({ message: "Legacy cash holding not found" });
+        if (!legacy || legacy.bucket !== "CASH" || legacy.tenantId !== tenantId || legacy.reclassifiedToFixedIncomeId)
+          return res.status(400).json({ message: "Legacy cash holding is unavailable or was moved to Fixed Income" });
       }
       const summary = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
         if (!await tenantEntity(data.entityId, tenantId, tx)) throw new Error("Entity is not in the active tenant");
@@ -2704,8 +2747,8 @@ function registerBankCashRoutes(app: Express) {
         if (!owner) throw new Error("Entity is not in the active tenant");
         if (data.legacyHoldingId) {
           const legacy = await storage.getEquityLineHolding(data.legacyHoldingId, tx);
-          if (!legacy || legacy.bucket !== "CASH" || legacy.tenantId !== tenantId) {
-            throw new Error("Legacy cash holding not found");
+          if (!legacy || legacy.bucket !== "CASH" || legacy.tenantId !== tenantId || legacy.reclassifiedToFixedIncomeId) {
+            throw new Error("Legacy cash holding is unavailable or was moved to Fixed Income");
           }
           if (owner.name.trim().toLowerCase() !== String(legacy.entityName || "").trim().toLowerCase()) {
             throw new Error("The statement owner does not match the selected legacy cash row.");

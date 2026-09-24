@@ -136,7 +136,8 @@ export function registerBankHistoryRoutes(app: Express) {
               const [owner] = item.entityId ? await tx.select().from(entities).where(and(
                 eq(entities.id, item.entityId), eq(entities.tenantId, tenantId),
               )) : [];
-              if (!legacy) throw new Error("The selected legacy cash row is not available in this workspace.");
+              if (!legacy || legacy.reclassifiedToFixedIncomeId)
+                throw new Error("The selected legacy cash row is not available or was moved to Fixed Income.");
               if (!owner || owner.name.trim().toLowerCase() !== String(legacy.entityName || "").trim().toLowerCase()) {
                 throw new Error("The statement owner does not match the selected legacy cash row.");
               }

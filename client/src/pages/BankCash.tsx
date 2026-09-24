@@ -11,6 +11,7 @@ import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
 import { BankHistoryImport, BankHistoryDetail } from "@/components/BankStatementHistory";
 import { BankCashBridge } from "@/components/BankCashBridge";
+import { LegacyCashFixedDepositTransfer } from "@/components/LegacyCashFixedDepositTransfer";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -68,6 +69,7 @@ export default function BankCash() {
   const [detail, setDetail] = useState<BankCashAccount | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [statementAccount, setStatementAccount] = useState<BankCashAccount | null>(null);
+  const [fdTransfer, setFdTransfer] = useState<BankCashAccount | null>(null);
   const { data, isLoading, isError, error, refetch } = useQuery<BankCashAccount[]>({ queryKey: ["/api/bank-cash"], queryFn: api.getBankCash });
   const accounts = useMemo(() => (data || []).filter(a => filter.matchesId(a.entityId) && filter.matchesName(a.entityName)), [data, filter]);
   const totals = useMemo(() => {
@@ -112,12 +114,13 @@ export default function BankCash() {
       {isError && <Card className="border-destructive/30 bg-destructive/5"><CardContent className="flex items-center justify-between gap-4 py-7"><div><p className="font-medium">The cash register could not be loaded.</p><p className="mt-1 text-sm text-muted-foreground">{errText(error)}</p></div><Button variant="outline" onClick={() => refetch()}><RefreshCw className="mr-2 size-4" />Retry</Button></CardContent></Card>}
       {!isLoading && !isError && accounts.length === 0 && <Card className="border-dashed"><CardContent className="flex flex-col items-center py-16 text-center"><Landmark className="mb-4 size-10 text-primary/50" /><h2 className="font-semibold">No cash accounts in this view</h2><p className="mt-2 max-w-sm text-sm text-muted-foreground">Add an account or review a bank statement. Entity assignment is always explicit.</p><Button className="mt-5" onClick={() => setEditor("new")}><Plus className="mr-2 size-4" />Add first account</Button></CardContent></Card>}
       <div className="grid gap-3">
-        {accounts.map((account, serialIndex) => <AccountRow key={account.id} serialNumber={serialIndex + 1} account={account} privacyMode={privacyMode} onDetail={() => setDetail(account)} onEdit={() => setEditor(account)} onImport={() => { setStatementAccount(account); setImportOpen(true); }} onDelete={() => { if (!account.legacy && window.confirm(`Remove ${account.bankName}?`)) remove.mutate(account.id); }} />)}
+        {accounts.map((account, serialIndex) => <AccountRow key={account.id} serialNumber={serialIndex + 1} account={account} privacyMode={privacyMode} onDetail={() => setDetail(account)} onEdit={() => setEditor(account)} onImport={() => { setStatementAccount(account); setImportOpen(true); }} onMove={() => setFdTransfer(account)} onDelete={() => { if (!account.legacy && window.confirm(`Remove ${account.bankName}?`)) remove.mutate(account.id); }} />)}
       </div>
       <BankCashBridge accounts={accounts} onOpen={setDetail} />
       <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-3.5 text-primary" /> Import statements & transactions retains necessary PDFs privately; verified fully covered copies are removed while history and audit details remain. The separate balance-only review does not retain files.</p>
       <Dialog open={!!editor} onOpenChange={open => !open && setEditor(null)}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>{editor === "new" ? "Add bank account" : "Edit bank account"}</DialogTitle><DialogDescription>{editor === "new" ? "Enter verified identity fields and, if available, an opening balance." : "Update verified identity fields or append a dated manual balance correction."}</DialogDescription></DialogHeader>{editor && <AccountForm account={editor === "new" ? undefined : editor} onSaved={onSaved} />}</DialogContent></Dialog>
-      <Dialog open={!!detail} onOpenChange={open => !open && setDetail(null)}><DialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl">{detail && <AccountDetail account={detail} privacyMode={privacyMode} onEdit={() => { setDetail(null); setEditor(detail); }} onImport={() => { setStatementAccount(detail); setDetail(null); setImportOpen(true); }} />}</DialogContent></Dialog>
+      <Dialog open={!!detail} onOpenChange={open => !open && setDetail(null)}><DialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl">{detail && <AccountDetail account={detail} privacyMode={privacyMode} onEdit={() => { setDetail(null); setEditor(detail); }} onImport={() => { setStatementAccount(detail); setDetail(null); setImportOpen(true); }} onMove={() => { setDetail(null); setFdTransfer(detail); }} />}</DialogContent></Dialog>
+      <LegacyCashFixedDepositTransfer account={fdTransfer} privacyMode={privacyMode} onClose={() => setFdTransfer(null)} />
       <StatementDialog open={importOpen} account={statementAccount} accounts={data || []} onClose={() => { setImportOpen(false); setStatementAccount(null); }} onDone={() => { setImportOpen(false); setStatementAccount(null); qc.invalidateQueries({ queryKey: ["/api/bank-cash"] }); }} />
     </div>
   );
@@ -127,7 +130,7 @@ function Metric({ label, value, note }: { label: string; value: string; note: st
   return <Card className="bg-card/70"><CardContent className="py-5"><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">{label}</p><p className="mt-2 font-mono text-2xl font-semibold tabular-nums">{value}</p><p className="mt-1 text-xs text-muted-foreground">{note}</p></CardContent></Card>;
 }
 function Skeleton() { return <div className="h-28 animate-pulse rounded-xl border border-border/50 bg-muted/40" />; }
-function AccountRow({ account, privacyMode, onDetail, onEdit, onImport, onDelete, serialNumber }: { account: BankCashAccount; privacyMode: boolean; onDetail: () => void; onEdit: () => void; onImport: () => void; onDelete: () => void; serialNumber: number }) {
+function AccountRow({ account, privacyMode, onDetail, onEdit, onImport, onMove, onDelete, serialNumber }: { account: BankCashAccount; privacyMode: boolean; onDetail: () => void; onEdit: () => void; onImport: () => void; onMove: () => void; onDelete: () => void; serialNumber: number }) {
   const accountNumber = account.accountNumber?.trim() || account.accountNumberMasked?.trim();
   const displayedAccountNumber = accountNumber
     ? (privacyMode ? mask(accountNumber) : accountNumber)
@@ -148,7 +151,7 @@ function AccountRow({ account, privacyMode, onDetail, onEdit, onImport, onDelete
           {account.hasRetainedStatements && <p className="mt-1 text-xs text-muted-foreground">Statement history retained · edit the account to change its entity</p>}
         </div>
       </div>
-      <div className="flex items-center justify-between gap-5 md:justify-end"><div className="text-left md:text-right"><p className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground">Latest balance</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums">{privacyMode ? "••••••" : money(account.latestBalance, account.currency)}</p><p className="text-xs text-muted-foreground">{date(account.balanceDate)}</p></div><div className="flex items-center gap-1"><Button variant="ghost" size="icon" title="View details" onClick={onDetail}><ChevronRight className="size-4" /></Button><Button variant="ghost" size="icon" title={account.legacy ? "Review and convert" : "Edit account"} onClick={onEdit}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" title="Review latest statement" onClick={onImport}><FileUp className="size-4" /></Button>{!account.legacy && !account.hasRetainedStatements && <Button variant="ghost" size="icon" title="Remove account" onClick={onDelete}><Trash2 className="size-4 text-destructive" /></Button>}</div></div>
+      <div className="flex items-center justify-between gap-5 md:justify-end"><div className="text-left md:text-right"><p className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground">Latest balance</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums">{privacyMode ? "••••••" : money(account.latestBalance, account.currency)}</p><p className="text-xs text-muted-foreground">{date(account.balanceDate)}</p></div><div className="flex flex-wrap items-center gap-1"><Button variant="ghost" size="icon" title="View details" onClick={onDetail}><ChevronRight className="size-4" /></Button><Button variant="ghost" size="icon" title={account.legacy ? "Review and convert" : "Edit account"} onClick={onEdit}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" title="Review latest statement" onClick={onImport}><FileUp className="size-4" /></Button>{account.legacy && <Button variant="outline" size="sm" title="Move a verified fixed deposit to Fixed Income" onClick={onMove}><Banknote className="mr-1 size-4" />Move FD</Button>}{!account.legacy && !account.hasRetainedStatements && <Button variant="ghost" size="icon" title="Remove account" onClick={onDelete}><Trash2 className="size-4 text-destructive" /></Button>}</div></div>
     </CardContent>
   </Card>;
 }
@@ -164,7 +167,7 @@ function AccountDetail(props: React.ComponentProps<typeof AccountDetailBody>) {
   </>;
 }
 
-function AccountDetailBody({ account, privacyMode, onEdit, onImport }: { account: BankCashAccount; privacyMode: boolean; onEdit: () => void; onImport: () => void }) {
+function AccountDetailBody({ account, privacyMode, onEdit, onImport, onMove }: { account: BankCashAccount; privacyMode: boolean; onEdit: () => void; onImport: () => void; onMove: () => void }) {
   const { data: detailed } = useQuery<BankCashAccount>({
     queryKey: ["/api/bank-cash", account.id],
     queryFn: () => api.getBankCashAccount(account.id),
@@ -176,7 +179,46 @@ function AccountDetailBody({ account, privacyMode, onEdit, onImport }: { account
     manual_update: "Manual correction",
     manual_opening: "Opening balance",
   }[source] || source);
-  return <><DialogHeader><div className="flex items-center gap-2"><DialogTitle>{current.bankName}</DialogTitle>{current.legacy && <Badge variant="outline" className="border-amber-400 text-amber-700">Legacy row</Badge>}</div><DialogDescription>{current.entityName || "Unassigned entity"} · {current.currency}</DialogDescription></DialogHeader><div className="space-y-5"><div className="rounded-xl bg-primary/5 p-5"><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Latest balance</p><p className="mt-2 font-mono text-3xl font-semibold">{privacyMode ? "••••••" : money(current.latestBalance, current.currency)}</p><p className="mt-1 text-xs text-muted-foreground">As of {date(current.balanceDate)} · {current.source ? sourceLabel(current.source) : "Manual register"}</p></div><div className="grid grid-cols-2 gap-4 text-sm"><Info label="Account type" value={current.accountType || "Not recorded"} /><Info label="Account number" value={privacyMode ? mask(current.accountNumberMasked || current.accountNumber) : current.accountNumber || current.accountNumberMasked || "Not recorded"} /><Info label="CRN" value={privacyMode ? mask(current.crnMasked || current.crn) : current.crn || current.crnMasked || "Not recorded"} /><Info label="Entity" value={current.entityName || "Not assigned"} /></div>{current.balanceHistory && current.balanceHistory.length > 0 && <div><p className="mb-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Balance history</p><div className="max-h-52 divide-y overflow-y-auto rounded-lg border">{current.balanceHistory.map(balance => <div key={balance.id} className="flex items-center justify-between gap-4 px-3 py-2.5 text-sm"><div><p className="font-medium">{date(balance.balanceDate)}</p><p className="text-xs text-muted-foreground">{sourceLabel(balance.source)}</p></div><p className="font-mono font-semibold tabular-nums">{privacyMode ? "••••••" : money(balance.latestBalance, current.currency)}</p></div>)}</div></div>}{current.legacy && <div className="flex gap-3 rounded-lg border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 size-4 shrink-0" /><p>This is a legacy cash holding. Review it to assign a verified entity and account identity; do not treat missing fields as complete.</p></div>}<div className="flex justify-end gap-2"><Button variant="outline" onClick={onEdit}><Pencil className="mr-2 size-4" />{current.legacy ? "Review / convert" : "Edit account"}</Button><Button onClick={onImport}><FileUp className="mr-2 size-4" />Review statement</Button></div></div></>;
+  return <>
+    <DialogHeader>
+      <div className="flex items-center gap-2">
+        <DialogTitle>{current.bankName}</DialogTitle>
+        {current.legacy && <Badge variant="outline" className="border-amber-400 text-amber-700">Legacy row</Badge>}
+      </div>
+      <DialogDescription>{current.entityName || "Unassigned entity"} · {current.currency}</DialogDescription>
+    </DialogHeader>
+    <div className="space-y-5">
+      <div className="rounded-xl bg-primary/5 p-5">
+        <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Latest balance</p>
+        <p className="mt-2 font-mono text-3xl font-semibold">{privacyMode ? "••••••" : money(current.latestBalance, current.currency)}</p>
+        <p className="mt-1 text-xs text-muted-foreground">As of {date(current.balanceDate)} · {current.source ? sourceLabel(current.source) : "Manual register"}</p>
+      </div>
+      <div className="grid grid-cols-2 gap-4 text-sm">
+        <Info label="Account type" value={current.accountType || "Not recorded"} />
+        <Info label="Account number" value={privacyMode ? mask(current.accountNumberMasked || current.accountNumber) : current.accountNumber || current.accountNumberMasked || "Not recorded"} />
+        <Info label="CRN" value={privacyMode ? mask(current.crnMasked || current.crn) : current.crn || current.crnMasked || "Not recorded"} />
+        <Info label="Entity" value={current.entityName || "Not assigned"} />
+      </div>
+      {current.balanceHistory && current.balanceHistory.length > 0 && <div>
+        <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Balance history</p>
+        <div className="max-h-52 divide-y overflow-y-auto rounded-lg border">
+          {current.balanceHistory.map(balance => <div key={balance.id} className="flex items-center justify-between gap-4 px-3 py-2.5 text-sm">
+            <div><p className="font-medium">{date(balance.balanceDate)}</p><p className="text-xs text-muted-foreground">{sourceLabel(balance.source)}</p></div>
+            <p className="font-mono font-semibold tabular-nums">{privacyMode ? "••••••" : money(balance.latestBalance, current.currency)}</p>
+          </div>)}
+        </div>
+      </div>}
+      {current.legacy && <div className="flex gap-3 rounded-lg border border-amber-300/70 bg-amber-50 p-3 text-sm text-amber-900">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+        <p>This is a legacy cash holding. Review its identity before converting it to a bank account or fixed deposit.</p>
+      </div>}
+      <div className="flex flex-wrap justify-end gap-2">
+        {current.legacy && <Button variant="outline" onClick={onMove}><Banknote className="mr-2 size-4" />Move confirmed FD</Button>}
+        <Button variant="outline" onClick={onEdit}><Pencil className="mr-2 size-4" />{current.legacy ? "Review / convert" : "Edit account"}</Button>
+        <Button onClick={onImport}><FileUp className="mr-2 size-4" />Review statement</Button>
+      </div>
+    </div>
+  </>;
 }
 function Info({ label, value }: { label: string; value: string }) { return <div><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 break-words font-medium">{value}</p></div>; }
 

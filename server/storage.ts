@@ -1775,13 +1775,14 @@ export class DatabaseStorage implements IStorage {
   }
   async getEquityLineHoldings(bucket: string, userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<EquityLineHolding[]> {
     const client = tx ?? db;
+    const current = bucket === "CASH" ? isNull(equityLineHoldings.reclassifiedToFixedIncomeId) : undefined;
     if (tenantId) {
       return client.select().from(equityLineHoldings)
-        .where(and(eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, bucket)))
+        .where(and(eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, bucket), current))
         .orderBy(desc(equityLineHoldings.currentValue));
     }
     const w = userIdWhere(equityLineHoldings.userId, userId);
-    const cond = w ? and(w, eq(equityLineHoldings.bucket, bucket)) : eq(equityLineHoldings.bucket, bucket);
+    const cond = and(w, eq(equityLineHoldings.bucket, bucket), current);
     return client.select().from(equityLineHoldings).where(cond).orderBy(desc(equityLineHoldings.currentValue));
   }
   async getEquityLineHolding(id: string, tx?: DbClient): Promise<EquityLineHolding | undefined> {
