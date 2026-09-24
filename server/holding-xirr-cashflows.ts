@@ -196,6 +196,9 @@ export function selectCurrentLedgerVersions<T extends Pick<
   | "tenantId" | "portfolioId" | "appliedHoldingId" | "entityId" | "currency"
   | "sourceFileHash" | "linkedEventId" | "legKind" | "quantity" | "action"
 >>(transactions: T[]): T[] {
+  const byId = new Map(transactions
+    .filter((trade) => !!trade.id)
+    .map((trade) => [trade.id!, trade]));
   const supersededIds = new Set(
     transactions.flatMap((trade) => [
       trade.reversalOfTransactionId,
@@ -210,16 +213,38 @@ export function selectCurrentLedgerVersions<T extends Pick<
   // evidence when there is no surviving security leg for that exact event.
   // Do this before callers discard reversal rows, not by guessing from a
   // replacement trade's amount/date (which the user may have corrected).
+  const reversedIds = new Set(transactions
+    .map(trade => trade.reversalOfTransactionId).filter(Boolean));
+  // Manual corrections retain the imported linked event but may not copy its
+  // file hash. Follow only the exact correction chain so its cash companion
+  // remains attached; another statement with the same event ID stays distinct.
+  const sourceHash = (trade: T): string | null => {
+    if (trade.sourceFileHash) return trade.sourceFileHash;
+    const visited = new Set<string>();
+    let cursor = trade;
+    while (cursor.correctionOfTransactionId && !visited.has(cursor.correctionOfTransactionId)) {
+      visited.add(cursor.correctionOfTransactionId);
+      const predecessor = byId.get(cursor.correctionOfTransactionId);
+      if (!predecessor || predecessor.tenantId !== trade.tenantId
+        || predecessor.portfolioId !== trade.portfolioId
+        || predecessor.appliedHoldingId !== trade.appliedHoldingId
+        || predecessor.entityId !== trade.entityId
+        || predecessor.currency !== trade.currency
+        || predecessor.linkedEventId !== trade.linkedEventId
+        || predecessor.legKind !== trade.legKind) break;
+      if (predecessor.sourceFileHash) return predecessor.sourceFileHash;
+      cursor = predecessor;
+    }
+    return null;
+  };
   const eventKey = (trade: T): string | null =>
     trade.linkedEventId && trade.appliedHoldingId && trade.portfolioId
       ? JSON.stringify([
           trade.tenantId || null, trade.portfolioId, trade.appliedHoldingId,
           trade.entityId || null, trade.linkedEventId,
-          (trade.currency || "").toUpperCase(), trade.sourceFileHash || null,
+          (trade.currency || "").toUpperCase(), sourceHash(trade),
         ])
       : null;
-  const reversedIds = new Set(transactions
-    .map(trade => trade.reversalOfTransactionId).filter(Boolean));
   const retiredEvents = new Set(transactions
     .filter(trade => trade.id && reversedIds.has(trade.id) && trade.legKind === "SECURITY")
     .map(eventKey).filter((key): key is string => key != null));

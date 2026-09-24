@@ -75,6 +75,52 @@ test("a surviving linked security keeps its settlement evidence after reversal o
   assert.equal(result.cashFlows[1].date.toISOString().slice(0, 10), "2026-08-26");
 });
 
+test("multi-step corrections without file hashes retain the imported bond settlement", () => {
+  const common = {
+    tenantId: "tenant-1", appliedHoldingId: holding.id, portfolioId: "portfolio-1",
+    entityId: holding.entityId, currency: "USD", linkedEventId: "sumitomo-event",
+    entryMode: "HISTORY_ONLY",
+  };
+  const original = {
+    ...common, id: "original", action: "BUY", quantity: 200_000,
+    price: null, amount: 19_633_732, signedCashAmount: -206_757.92,
+    sourceFileHash: "statement-1", legKind: "SECURITY",
+    tradeDate: "2026-08-06", valueDate: "2026-08-07",
+  };
+  const cash = {
+    ...original, id: "cash", quantity: 0, legKind: "CASH",
+    tradeDate: "2026-08-07",
+  };
+  const reversal = {
+    ...original, id: "reversal-original", action: "SELL",
+    reversalOfTransactionId: original.id,
+  };
+  const corrected = {
+    ...original, id: "corrected", sourceFileHash: null,
+    price: 100.98, amount: 20_196_000, signedCashAmount: null,
+    correctionOfTransactionId: original.id,
+  };
+  const reversalCorrected = {
+    ...corrected, id: "reversal-corrected", action: "SELL",
+    reversalOfTransactionId: corrected.id,
+  };
+  const latest = {
+    ...corrected, id: "latest", price: 10.337896, amount: 2_067_579.2,
+    correctionOfTransactionId: corrected.id,
+  };
+  const current = selectCurrentLedgerVersions([
+    cash, original, reversal, corrected, reversalCorrected, latest,
+  ]);
+  assert.deepEqual(current.map(row => row.id), ["cash", "latest"]);
+  assert.deepEqual(selectCurrentLedgerVersions(current), current);
+  const projection = projectHoldingLedger({
+    holding: { ...holding, quantity: 200_000 }, portfolioId: "portfolio-1",
+    transactions: current, allowIdentityMatch: false, preferLinkedSettlementCash: true,
+  });
+  assert.equal(projection?.cashFlows[0].amount, -206_757.92);
+  assert.equal(projection?.cashFlows[0].date.toISOString().slice(0, 10), "2026-08-07");
+});
+
 test("unmatched settlement cash still blocks calculation instead of being silently dropped", () => {
   const { cash, buy, sale } = reversedSettlementFixture();
   let reason: string | null = null;
