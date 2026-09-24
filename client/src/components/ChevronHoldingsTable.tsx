@@ -73,6 +73,8 @@ export interface ChevronRow {
   purchaseValueInr?: number | null;
   currentValue?: number | null;
   currentValueInr?: number | null;
+  /** Visible when the source supplied an INR mark without a native valuation. */
+  currentValueNote?: string | null;
   gainValue?: number | null;
   gainValueInr?: number | null;
   gainPct?: number | null;
@@ -1117,6 +1119,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                           className="max-w-[10rem] justify-end font-sans"
                         />
                       )}
+                      {h.currentValueNote && <div role="status" className="max-w-48 whitespace-normal text-[10px] font-sans text-amber-800 dark:text-amber-400">{h.currentValueNote}</div>}
                     </td>
                     {showInrColumns && <td className="px-1.5 py-1.5 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-inr-${h.id}`}>{h.currentValueInr != null ? fmtMoney(h.currentValueInr, "INR") : "—"}</td>}
                     <td className={`px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValue ?? 0)}`} data-private data-testid={showInrColumns ? `text-${testIdPrefix}-gain-native-${h.id}` : undefined}>

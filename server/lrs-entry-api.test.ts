@@ -1325,6 +1325,53 @@ test("bond and ELN coupon CRUD recalculates XIRR, preserves balances and enforce
   }
 });
 
+test("a linked full bond sale removes its stale statement mark from current values without deleting history", async () => {
+  const advisor = await request("/api/lrs/advisors", { method: "POST", body: { name: `${TAG}-bond-exit` } });
+  assert.equal(advisor.status, 201);
+  const created = await request("/api/lrs/entries", { method: "POST", body: {
+    ...entryBody("BONDS & DEBENTURES", ownerA, `${TAG}-exited-bond`, 19_532_750, advisor.body.id),
+    currency: "INR", quantity: 200, purchaseValue: 16_798_018, avgCost: 83_990.09,
+    marketPrice: 97_663.75, valuationDate: "2026-06-30",
+  } });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const id = created.body.id;
+  // Imported bond has an INR-wrapped statement mark but USD-denominated
+  // history, like legacy Wealth Register records.
+  const [stored] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, id));
+  await db.update(equityHoldings).set({
+    rawRowJson: { ...(stored.rawRowJson as Record<string, unknown> || {}), investmentCurrency: "USD", valuationDate: "2026-06-30" },
+  }).where(eq(equityHoldings.id, id));
+  const path = `/api/lrs/entries/${id}/history`;
+  const headlinePath = `/api/lrs/headline?advisorId=${advisor.body.id}`;
+  const before = await request(headlinePath);
+  assert.equal(before.body.totalValueInr, 19_532_750);
+  assert.equal(before.body.nativeValueReviewCount, 1);
+  const beforeRow = (await request("/api/portfolios/lrs-holdings")).body.find((row: any) => row.id === id);
+  assert.equal(beforeRow?.nativeCurrentValue, null);
+  assert.match(beforeRow?.nativeValueReviewReason, /INR-only statement value/);
+  const buy = await request(path, { method: "POST", body: {
+    action: "BUY", tradeDate: "2023-03-22", currency: "USD", quantity: 200, price: 102.133, fees: 0,
+  } });
+  assert.equal(buy.status, 201, JSON.stringify(buy.body));
+  const partial = await request(path, { method: "POST", body: {
+    action: "SELL", tradeDate: "2026-08-04", currency: "USD", quantity: 100, price: 99.54, fees: 0,
+  } });
+  assert.equal(partial.status, 201, JSON.stringify(partial.body));
+  assert.equal((await request("/api/portfolios/lrs-holdings")).body.find((row: any) => row.id === id)?.currentValueInr, 19_532_750,
+    "partial bond exits cannot scale face-value statement marks");
+  const rest = await request(path, { method: "POST", body: {
+    action: "SELL", tradeDate: "2026-08-04", currency: "USD", quantity: 100, price: 99.54, fees: 0,
+  } });
+  assert.equal(rest.status, 201, JSON.stringify(rest.body));
+  assert.equal((await request("/api/portfolios/lrs-holdings")).body.some((row: any) => row.id === id), false);
+  assert.equal((await request(headlinePath)).body.totalValueInr, 0);
+  assert.equal((await request(path)).body.transactions.filter((row: any) => row.action === "SELL").length, 2);
+  const removed = await request(`${path}/${rest.body.transaction.id}`, { method: "DELETE", body: { version: 1 } });
+  assert.equal(removed.status, 204);
+  assert.equal((await request("/api/portfolios/lrs-holdings")).body.some((row: any) => row.id === id), true);
+  assert.equal((await request(headlinePath)).body.totalValueInr, 19_532_750);
+});
+
 test("reversed imported security sale does not leave its linked cash companion in LRS XIRR", async () => {
   const holdingName = `${TAG}-reversed-linked-settlement`;
   const created = await request("/api/lrs/entries", {

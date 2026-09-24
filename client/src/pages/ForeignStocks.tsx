@@ -301,6 +301,7 @@ export default function ForeignStocks() {
       purchaseValueInr,
       currentValue: nativeCurrentValue,
       currentValueInr,
+       currentValueNote: h.nativeValueReviewReason ?? null,
       gainValue: nativeGainValue,
       gainValueInr: h.gainValueInr ?? (currentValueInr != null && purchaseValueInr != null ? currentValueInr - purchaseValueInr : null),
       gainPct: h.gainPct ?? (
@@ -1058,6 +1059,11 @@ export default function ForeignStocks() {
                 </div>
               ) : (
                  <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-value" data-private><AmountWithTooltip value={visibleSummary.totalValueInr} display={fmtCr(visibleSummary.totalValueInr)} /></p>
+              )}
+              {!lrsHeadlineLoading && !lrsHeadlineError && (lrsHeadline?.nativeValueReviewCount ?? 0) > 0 && (
+                <p className="mt-2 text-xs text-amber-800 dark:text-amber-400" role="status" data-testid="lrs-native-value-review" data-private>
+                  Includes {fmtCr(lrsHeadline!.nativeValueReviewInr)} across {lrsHeadline!.nativeValueReviewCount} INR-only statement holding{lrsHeadline!.nativeValueReviewCount === 1 ? "" : "s"} with no native-currency current value. Check the flagged rows against their source statements; this is not proof of zero holdings.
+                </p>
               )}
                <p className="text-xs text-muted-foreground mt-1">Across {visibleSummary.portfolioCount} portfolios · same source as Dashboard</p>
             </CardContent>

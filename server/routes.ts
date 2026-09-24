@@ -4753,6 +4753,9 @@ export async function registerRoutes(
           // History must never multiply an ELN's authoritative statement value.
           // Bond quantities are often face/notional amounts. Do not derive
           // purchase value by multiplying them like equity share units.
+          const couponExitProjection = !isEln && isLrsCouponInstrument(investmentType)
+            ? projectedLrsPosition(h.id, h.quantity, investmentCurrency)
+            : null;
           const historyProjection = isEln || isLrsCouponInstrument(investmentType)
             ? null
             : projectedLrsPosition(h.id, h.quantity, investmentCurrency);
@@ -4776,7 +4779,11 @@ export async function registerRoutes(
           // A reconciled full sale closes the current position. Keep the
           // append-only transaction history, but do not render a zero holding
           // in the current LRS register.
-          if (historyProjection?.quantity === 0) continue;
+          // For coupon bonds a unit may mean a note count while another
+          // statement uses face/notional quantity. Never scale a partial bond
+          // valuation from units. An exact, linked full exit with complete
+          // purchase history does close the current holding, however.
+          if (historyProjection?.quantity === 0 || couponExitProjection?.quantity === 0) continue;
           const quote = !isEln && sym ? quotes[sym] : undefined;
           const valuationHolding = {
             ...displayHolding,
@@ -4837,6 +4844,17 @@ export async function registerRoutes(
           const avgCostInr = nativeAvgCost != null && rateToInr != null ? nativeAvgCost * rateToInr : null;
           const purchaseValueInr = nativePurchaseValue != null && rateToInr != null ? nativePurchaseValue * rateToInr : null;
           const currentValueInr = finite(liveValuation.currentValueInr);
+          // Legacy Wealth Register rows may carry an INR statement mark but
+          // no native-currency valuation. Keep the source mark for audit and
+          // totals, but never present it as a fully reconciled native holding.
+          const nativeValueReviewReason = storedCurrency === "INR"
+            && investmentCurrency !== "INR"
+            && investmentCurrency != null
+            && nativeCurrentValue == null
+            && currentValueInr != null
+            && currentValueInr !== 0
+            ? `INR-only statement value; ${investmentCurrency} current value was not supplied. Verify against the source statement.`
+            : null;
           const nativeGainValue = nativeCurrentValue != null && nativePurchaseValue != null
             ? nativeCurrentValue - nativePurchaseValue
             : null;
@@ -4953,6 +4971,7 @@ export async function registerRoutes(
             currentValue,
             nativeCurrentValue,
             currentValueInr,
+            nativeValueReviewReason,
             livePriced: !!quote && !liveValuation.livePricingUnavailableReason,
             valuationSource: metadata?.isManualEntry ? "manual" : liveQuoteDate ? "cached" : "statement",
             priceDate: valuation.asOfDate,
@@ -5048,6 +5067,8 @@ export async function registerRoutes(
         knownValueInr: headline.valueInr,
         valuationComplete: headline.valuationComplete,
         missingInrValuations: headline.missingInrValuations,
+        nativeValueReviewCount: headline.nativeValueReviewCount,
+        nativeValueReviewInr: headline.nativeValueReviewInr,
         holdingsCount: headline.rows.length,
         portfolioCount: headline.portfolioCount,
         portfolioBreakdown: headline.portfolios.map((portfolio) => ({

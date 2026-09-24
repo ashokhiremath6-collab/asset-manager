@@ -40,6 +40,19 @@ test("missing FX is surfaced and no FOREIGN_STOCKS header residual is invented",
   assert.equal(result.portfolios[0].valueInr, 850);
 });
 
+test("INR-only foreign statement marks stay in the reported value but are visibly counted for review", () => {
+  const result = calculateAuthoritativeLrsHeadline([
+    { id: "bond", portfolioId: "p", entityId: "a", currency: "INR", currentValue: 19_532_750, currentValueInr: 19_532_750, nativeValueReviewReason: "INR-only statement value" },
+    { id: "verified", portfolioId: "p", entityId: "b", currency: "USD", currentValue: 10, currentValueInr: 850 },
+  ]);
+  assert.equal(result.valueInr, 19_533_600);
+  assert.equal(result.nativeValueReviewCount, 1);
+  assert.equal(result.nativeValueReviewInr, 19_532_750);
+  const scoped = calculateAuthoritativeLrsHeadline(result.rows, { entityIds: new Set(["b"]), includeUnassigned: false });
+  assert.equal(scoped.nativeValueReviewCount, 0);
+  assert.equal(scoped.nativeValueReviewInr, 0);
+});
+
 test("tombstones stay removed after supersession and corrections", () => {
   // The authoritative row builder emits only the corrected successor. This
   // aggregation cannot resurrect either superseded or tombstoned evidence.

@@ -57,6 +57,8 @@ export type LrsHeadlineDiagnostics = {
   knownValueInr: number;
   valuationComplete: boolean;
   missingInrValuations: number;
+  nativeValueReviewCount: number;
+  nativeValueReviewInr: number;
   holdingsCount: number;
   portfolioCount: number;
   portfolioBreakdown: Array<{

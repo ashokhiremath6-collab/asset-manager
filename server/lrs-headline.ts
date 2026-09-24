@@ -10,6 +10,7 @@ export type AuthoritativeLrsRow = {
   currency?: string | null;
   currentValue?: number | null;
   currentValueInr?: number | null;
+  nativeValueReviewReason?: string | null;
   asOfDate?: string | null;
   valuationSource?: "cached" | "statement";
   priceDate?: string | null;
@@ -39,6 +40,8 @@ export type LrsHeadline = {
   valueInr: number;
   valuationComplete: boolean;
   missingInrValuations: number;
+  nativeValueReviewCount: number;
+  nativeValueReviewInr: number;
   portfolioCount: number;
   rows: AuthoritativeLrsRow[];
   portfolios: LrsHeadlinePortfolio[];
@@ -74,12 +77,18 @@ export function calculateAuthoritativeLrsHeadline(
   });
   let valueInr = 0;
   let missingInrValuations = 0;
+  let nativeValueReviewCount = 0;
+  let nativeValueReviewInr = 0;
   const grouped = new Map<string, LrsHeadlinePortfolio>();
   for (const row of rows) {
     const currentValueInr = finite(row.currentValueInr);
     const currentValue = finite(row.currentValue) ?? 0;
     if (currentValueInr != null) valueInr += currentValueInr;
     else if (currentValue !== 0) missingInrValuations++;
+    if (row.nativeValueReviewReason && currentValueInr != null) {
+      nativeValueReviewCount++;
+      nativeValueReviewInr += currentValueInr;
+    }
 
     const portfolioId = row.portfolioId || "__unassigned_portfolio__";
     const currency = String(row.currency || "INR").toUpperCase();
@@ -122,6 +131,8 @@ export function calculateAuthoritativeLrsHeadline(
     valueInr,
     valuationComplete: missingInrValuations === 0,
     missingInrValuations,
+    nativeValueReviewCount,
+    nativeValueReviewInr,
     portfolioCount: new Set(rows.map((row) => row.portfolioId || "__unassigned_portfolio__")).size,
     rows,
     portfolios: Array.from(grouped.values()),
