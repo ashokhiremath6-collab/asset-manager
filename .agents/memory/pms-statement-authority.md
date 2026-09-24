@@ -50,3 +50,15 @@ Finding headline returns or a few flows in PDF text does not establish cash-flow
 **Why:** Manager PDFs can mix selectable summary text with image-only cash-flow tables and later continuation pages. A text-first success shortcut misses those tables while appearing successful.
 
 **How to apply:** Independently account for every supplied page, retain review coverage with the signed source evidence, and keep failed/partial extraction visibly distinct from a complete history. Never let posted flow values replace reviewed source facts.
+
+Historical statement rows must keep source holdings cost, contributed capital, and calculated XIRR separate. A dated XIRR belongs to one effective closing snapshot, not every upload with the same report date. A correction to a holding's market value changes the read-time closing value while preserving any unallocated amount in the original statement headline.
+
+**Why:** Historical uploads exposed original capital in the cost column and implied an incorrect gain. Date-only lookup can attach a newer upload's XIRR to an older duplicate; replacing a headline with the sum of corrected holdings can discard legitimate residual value.
+
+**How to apply:** Show retained holdings cost as the basis for statement unrealised gain without changing capital or cash flows. Bind historical XIRR to its terminal snapshot and label it separately from a manager-reported return. Preserve the uncorrected headline residual when applying explicit holding-value corrections.
+
+Repeated cash-flow tables are not additional contributions, but repeated identical rows within one table can be separate real movements. A complete newer extraction for a reporting date replaces its earlier partial extraction.
+
+**Why:** Counting every document repeats history; reducing all rows to a unique date/type/amount key silently loses valid duplicates. Carrying an older failed extraction into a complete same-date re-import leaves XIRR blocked after its evidence is repaired.
+
+**How to apply:** Require the greatest same-row multiplicity from an authoritative table, not the sum across repeated reports. Reconcile to distinct active ledger rows (including correction lineages) and select the newest valid extraction per report date.

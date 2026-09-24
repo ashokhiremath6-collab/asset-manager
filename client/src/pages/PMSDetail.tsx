@@ -94,7 +94,7 @@ export default function PMSDetail() {
         <PerformanceTaxSection portfolioId={portfolioId} fundName={portfolio.name} ownerName={portfolio.entityName} currency={portfolio.currency || "INR"} assetLabel={assetLabel} />
       )}
 
-      <StatementHistory portfolioId={portfolioId} currency={portfolio.currency || "INR"} />
+      <StatementHistory portfolioId={portfolioId} currency={portfolio.currency || "INR"} isPms={!isAlternative} />
       <UploadStatementDialog alt={showAlternativeValuation && isAlternative ? { id: portfolioId, name: portfolio.name, currency: portfolio.currency || "INR" } : null} onClose={() => setShowAlternativeValuation(false)} />
 
       <Portfolio
@@ -961,7 +961,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
 }
 
 // ─── Statement History ────────────────────────────────────────────────────────
-function StatementHistory({ portfolioId, currency }: { portfolioId: string; currency: string }) {
+function StatementHistory({ portfolioId, currency, isPms }: { portfolioId: string; currency: string; isPms: boolean }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -1076,6 +1076,12 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
             </span>
           )}
         </CardTitle>
+        {statements.some((s: any) => s.holdingsCost != null) && (
+          <p className="text-xs text-muted-foreground">
+            Cost is the holdings cost on the uploaded statement; capital is the recorded contribution basis.
+            Calculated XIRR uses saved dated cash flows and is separate from a return reported by the manager.
+          </p>
+        )}
       </CardHeader>
       <CardContent className="p-0">
         {isLoading ? (
@@ -1089,12 +1095,13 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                 <tr className="border-b border-border/60 text-xs uppercase tracking-wide text-muted-foreground">
                   <th className="px-4 py-2.5 text-left font-medium">Date</th>
                   <th className="px-4 py-2.5 text-left font-medium">Source</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Invested</th>
+                  <th className="px-4 py-2.5 text-right font-medium">{isPms ? "Cost / Capital" : "Invested"}</th>
                   <th className="px-4 py-2.5 text-right font-medium">Current Value</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Gain / Loss</th>
+                  <th className="px-4 py-2.5 text-right font-medium">{isPms ? "Value − Basis" : "Gain / Loss"}</th>
                   <th className="px-4 py-2.5 text-right font-medium">1M</th>
                   <th className="px-4 py-2.5 text-right font-medium">3M</th>
                   <th className="px-4 py-2.5 text-right font-medium">1Y</th>
+                  {isPms && <th className="px-4 py-2.5 text-right font-medium">Calculated XIRR</th>}
                   <th className="px-4 py-2.5 text-right font-medium">Statement SI / XIRR</th>
                   <th className="px-4 py-2.5 w-10 sticky right-0 bg-card shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.08)]" />
                 </tr>
@@ -1119,7 +1126,8 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                           : <span className="inline-flex items-center rounded-full bg-blue-500/10 text-blue-400 text-[10px] font-medium px-2 py-0.5 ring-1 ring-inset ring-blue-500/20">Statement</span>}
                       </td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground" data-private>
-                        {fmt(s.invested)}
+                        {fmt(s.holdingsCost ?? s.invested)}
+                        {isPms && <span className="block text-[10px]">{s.holdingsCost != null ? "Holdings cost" : "Contributed capital"}</span>}
                       </td>
                       <td className="px-4 py-2.5 text-right tabular-nums font-semibold" data-private>
                         {fmt(s.currentValue)}
@@ -1131,6 +1139,9 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                             {gainPct != null && (
                               <span className="ml-1 text-xs opacity-75">({gainPct >= 0 ? "+" : ""}{gainPct.toFixed(2)}%)</span>
                             )}
+                            {isPms && <span className="block text-[10px] text-muted-foreground">
+                              {s.holdingsCost != null ? "Unrealised vs holdings cost" : "Versus capital; not a return"}
+                            </span>}
                           </span>
                         ) : "—"}
                       </td>
@@ -1142,14 +1153,21 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                             : <span className="text-muted-foreground/40">—</span>}
                         </td>
                       ))}
+                      {isPms && <td className="px-4 py-2.5 text-right tabular-nums text-xs" data-private>
+                        {s.calculatedXirrPct != null
+                          ? <span className={s.calculatedXirrPct >= 0 ? "text-emerald-500" : "text-red-400"}>
+                              {s.calculatedXirrPct.toFixed(2)}%
+                            </span>
+                          : <span className="text-muted-foreground" title={s.xirrUnavailableReason || "No complete dated cash-flow calculation for this statement"}>Unavailable</span>}
+                      </td>}
                       <td className="px-4 py-2.5 text-right tabular-nums text-xs">
                         {/* Only statement evidence belongs in this column. */}
                         {(s.rSI ?? s.irrPct) != null
                           ? <span className={(s.rSI ?? s.irrPct) >= 0 ? "text-emerald-500" : "text-red-400"}>{(s.rSI ?? s.irrPct).toFixed(2)}%</span>
                           : <span className="text-muted-foreground/40">—</span>}
-                        {/* Nudge when all period returns are missing — prompt the user to use the edit (pencil) button */}
+                        {/* A missing source return is distinct from a calculated XIRR. */}
                         {!isWR && !isCorpus && s.rSI == null && s.r1m == null && s.r3m == null && s.r1y == null && (
-                          <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[9px] font-medium px-1.5 py-0.5 ring-1 ring-inset ring-amber-500/20" title="Click the pencil icon to enter period returns from this statement">enter returns ✏</span>
+                          <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[9px] font-medium px-1.5 py-0.5 ring-1 ring-inset ring-amber-500/20" title="No statement return was saved. Enter a verified figure from the source using the pencil icon, if available.">statement return missing</span>
                         )}
                       </td>
                       <td className="px-4 py-2.5 text-right sticky right-0 bg-card shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.08)]">

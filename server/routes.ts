@@ -5,6 +5,8 @@ import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuati
 import { reviewPmsContinuity } from "./pms-continuity-review";
 import { PmsContinuityReviewRequired } from "./pms-continuity";
 import { calculatePmsStatementPerformance, buildPmsXirrReview } from "./pms-statement-performance";
+import { pmsStatementValuationDate } from "./pms-statement-date";
+import { pmsEffectiveStatementValue, pmsStatementCostAndGain } from "./pms-statement-row";
 import { buildPmsFundGroupKey } from "./pms-cash-flow-xirr";
 import { preservePmsInitialCapital } from "./pms-initial-capital";
 import { investorApiBoundary } from "./investor-access-policy";
@@ -5373,7 +5375,7 @@ export async function registerRoutes(
           const ownerEntries = entries
             .map((entry) => {
               const holdings = entry.holdings.filter((holding: any) => (holding.entityId || null) === ownerId);
-              return { latest: { ...entry.latest, totalValue: canonicalSnapshotBaseValue({
+              return { latest: { ...entry.latest, totalValue: pmsEffectiveStatementValue({
                 latest: entry.latest, holdings, partial: holdings.length !== entry.holdings.length,
               }) }, holdings };
             })
@@ -8050,15 +8052,60 @@ export async function registerRoutes(
       if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
 
-      const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
+      // A mandate can have several portfolio records after historical imports.
+      // The visible history must use the same owner/currency-scoped group as XIRR.
+      const groupPortfolios = portfolio.type === "PMS"
+        ? (await storage.getPortfolios(undefined, tenantId)).filter(p =>
+            p.type === "PMS" && buildPmsFundGroupKey(p) === buildPmsFundGroupKey(portfolio))
+        : [];
+      const snaps = (await Promise.all((groupPortfolios.length ? groupPortfolios : [portfolio])
+        .map(p => storage.getSnapshotsByPortfolio(p.id)))).flat();
       const PMS_SOURCES = ["PMS Statement", "Wealth Register Report", "Manual PMS corpus"];
       // All PMS-relevant snapshots (statements + wealth register imports), newest first
       const stmtSnaps = snaps
         .filter((s: any) => PMS_SOURCES.includes(s.sourceName))
         .sort((a: any, b: any) => {
-          const d = new Date(b.asOfDate || 0).getTime() - new Date(a.asOfDate || 0).getTime();
+          const d = (assetDateToIso(b.asOfDate) || "").localeCompare(assetDateToIso(a.asOfDate) || "");
           return d !== 0 ? d : new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
         });
+
+      // The statement return is independent of a cash-flow-calculated XIRR.
+      // Reuse the same owner/currency-scoped, correction-aware history as the
+      // PMS overview, including earlier statements held by a sibling record.
+      const groupIds = groupPortfolios.map(p => p.id);
+      const entriesByPortfolio: Map<string, { latest: any; holdings: any[] }[]> = groupIds.length
+        ? await loadDashboardSnapshotEntries(groupIds, tenantId, getUserId(req))
+        : new Map();
+      const allGroupHoldings = Array.from(entriesByPortfolio.values())
+        .flatMap(entries => entries.flatMap(entry => entry.holdings));
+      const correctedGroupHoldings = allGroupHoldings.length
+        ? await overlayHoldingRead(req, tenantId, "equity_holding", allGroupHoldings)
+        : [];
+      const ownerId = portfolio.entityId || null;
+      const ownerEntries = groupPortfolios.flatMap(p => {
+        const correctedEntries = applyCanonicalHoldingCorrections(
+          entriesByPortfolio.get(p.id) || [], correctedGroupHoldings,
+        );
+        return materializePortfolioHoldingOwners(correctedEntries, p.entityId)
+          .map(entry => {
+            const holdings = entry.holdings.filter((h: any) => (h.entityId || null) === ownerId);
+            return { latest: { ...entry.latest, totalValue: pmsEffectiveStatementValue({
+              latest: entry.latest, holdings, partial: holdings.length !== entry.holdings.length,
+            }) }, holdings };
+          }).filter(entry => entry.holdings.length > 0);
+      });
+      const ownerEntryBySnapshot = new Map(ownerEntries.map(entry => [entry.latest.id, entry]));
+      const groupFlows = groupIds.length
+        ? (await withTenantDbContext(getUserId(req), tenantId, async tx =>
+            Promise.all(groupIds.map(id => storage.getPmsCashFlows(id, tx))))).flat()
+        : [];
+      const inceptionDate = selectPmsInceptionDate(portfolio.purchaseDate,
+        [...groupPortfolios.map(p => p.purchaseDate), ...ownerEntries.flatMap(entry =>
+          entry.holdings.map((h: any) => h.purchaseDate))]);
+      const xirrByDate = new Map(buildPmsXirrReview({
+        entries: ownerEntries, flows: groupFlows, purchaseDate: inceptionDate,
+        currency: portfolio.currency || "INR", entityId: ownerId, reportingFundName: portfolio.name,
+      }).map(review => [review.date, review]));
 
       // Merge holding-level figures (invested, irr) into each snapshot row
       const result = await Promise.all(stmtSnaps.map(async (s: any) => {
@@ -8066,22 +8113,31 @@ export async function registerRoutes(
           storage.getHoldingsBySnapshot(s.id),
           storage.hasStatementAttachment(s.id),
         ]);
-        const h = holdings[0];
+        const effectiveEntry = ownerEntryBySnapshot.get(s.id);
+        const h = effectiveEntry?.holdings[0] ?? holdings[0];
         const invested = h?.purchaseValue ?? h?.avgCost ?? null;
-        const currentValue = s.totalValue ?? h?.currentValue ?? null;
+        const currentValue = effectiveEntry?.latest.totalValue ?? s.totalValue ?? h?.currentValue ?? null;
+        const { holdingsCost, gainValue, gainPct } = pmsStatementCostAndGain(
+          h?.rawRowJson, invested, currentValue, portfolio.type === "PMS",
+        );
         // Historical corpus projections may contain a synthetic IRR from an
         // older implementation. Never present it as statement evidence.
         const irrPct = s.sourceName === "Manual PMS corpus"
           ? null
           : h?.irr ?? (h?.rawRowJson as any)?.irr ?? null;
-        const gainValue = invested != null && currentValue != null ? currentValue - invested : null;
-        const gainPct = invested != null && invested > 0 && gainValue != null
-          ? (gainValue / invested) * 100 : null;
+        const datedReview = xirrByDate.get(pmsStatementValuationDate(s, portfolio.name).date || "");
+        const xirrReview = datedReview?.snapshotId === s.id ? datedReview : null;
         const source = s.sourceName === "Wealth Register Report"
           ? "wealth-register"
           : s.sourceName === "Manual PMS corpus" ? "manual-corpus" : "statement";
         return { snapshotId: s.id, asOfDate: s.asOfDate, createdAt: s.createdAt,
-                 currentValue, invested, irrPct, gainValue, gainPct, hasAttachment, source,
+                 currentValue, invested, holdingsCost, irrPct, gainValue, gainPct, hasAttachment, source,
+                 calculatedXirrPct: portfolio.type === "PMS" && source !== "manual-corpus"
+                   ? xirrReview?.calculatedXirrPct ?? null : null,
+                 xirrUnavailableReason: portfolio.type === "PMS" && source !== "manual-corpus"
+                   ? xirrReview?.unavailableReason ?? (datedReview
+                     ? "A newer statement owns this valuation date; its closing value is used for calculated XIRR."
+                     : null) : null,
                  r1m: s.r1m ?? null, r3m: s.r3m ?? null, r1y: s.r1y ?? null,
                  r3y: s.r3y ?? null, r5y: s.r5y ?? null, rSI: s.rSI ?? null };
       }));

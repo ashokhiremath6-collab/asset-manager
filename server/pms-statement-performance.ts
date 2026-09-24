@@ -10,7 +10,8 @@ export function buildPmsXirrReview(input: Parameters<typeof calculatePmsStatemen
     .map(e => pmsStatementValuationDate(e.latest, input.reportingFundName).date).filter((date): date is string => !!date))).sort().reverse();
   return dates.map(date => {
     const result = calculatePmsStatementPerformance({ ...input, closingDate: date });
-    return { date, calculationStatus: result.calculationStatus,
+    return { date, snapshotId: result.terminalSnapshotId, calculationStatus: result.calculationStatus,
+      calculatedXirrPct: result.calculatedPostTaxXirr == null ? null : result.calculatedPostTaxXirr * 100,
       calculationCurrency: result.calculationCurrency, calculationAsOfDate: result.asOfDate,
       unavailableReason: result.unavailableReason, xirrCashFlows: result.xirrCashFlows || [],
       currentValue: result.currentValue, includedFlowCount: result.includedFlowCount,
@@ -47,12 +48,11 @@ export function calculatePmsStatementPerformance(input: {
   const terminalDate = terminalDating.date;
   const value = terminal?.latest.totalValue;
   const active = activeCashFlows(input.flows);
-  const activeKeys = new Map(active.map(flow => [key(flow), flow]));
   const byId = new Map(input.flows.filter(flow => flow.id).map(flow => [flow.id!, flow]));
-  function covered(flow: any) {
-    if (activeKeys.has(key(flow))) return activeKeys.get(key(flow));
+  function matchingActive(flow: any) {
     const originals = new Set(input.flows.filter(row => key(row) === key(flow)).map(row => row.id).filter(Boolean));
-    return active.find(row => {
+    return active.filter(row => {
+      if (key(row) === key(flow)) return true;
       let id = row.supersedesId;
       const seen = new Set<string>();
       while (id && !seen.has(id)) {
@@ -63,7 +63,8 @@ export function calculatePmsStatementPerformance(input: {
     });
   }
   let missingExtractedFlows = 0;
-  let unreadableFlowRows = 0;
+  const droppedByDate = new Map<string, number>();
+  const expectedFlows = new Map<string, { flow: any; count: number }>();
   const reviewedDates = new Set<string>();
   let explicitOpening: string | null = null;
   for (const entry of ordered) {
@@ -74,16 +75,30 @@ export function calculatePmsStatementPerformance(input: {
     const evidence = entry.holdings.map(row => row.rawRowJson?.capitalEvidence?.cashFlowEvidence)
       .find(proof => proof && (proof.flows?.length || proof.droppedRows));
     if (!evidence || reviewedDates.has(date)) continue;
+    // ordered is newest-first; a complete corrected report for this date
+    // replaces an older partial extraction rather than inheriting its gaps.
     reviewedDates.add(date);
-    unreadableFlowRows += evidence.droppedRows || 0;
+    droppedByDate.set(date, evidence.droppedRows || 0);
+    // Statements can repeat the full history. Retain the highest multiplicity
+    // for each exact economic row, not a sum across documents or a mere Set.
+    const inThisStatement = new Map<string, { flow: any; count: number }>();
     for (const flow of evidence.flows || []) {
       if (flow.date > terminalDate) continue;
-      const retained = covered(flow);
-      if (!retained) missingExtractedFlows++;
-      if (flow.type === "INVESTMENT" && /\binitial\b|\bopening\b/i.test(flow.description || "")) {
-        const date = retained?.type === "INVESTMENT" ? retained.date : flow.date;
-        if (!explicitOpening || date < explicitOpening) explicitOpening = date;
-      }
+      const id = key(flow);
+      const previous = inThisStatement.get(id);
+      inThisStatement.set(id, { flow, count: (previous?.count || 0) + 1 });
+    }
+    for (const [id, candidate] of inThisStatement) {
+      if (candidate.count > (expectedFlows.get(id)?.count || 0)) expectedFlows.set(id, candidate);
+    }
+  }
+  const unreadableFlowRows = Array.from(droppedByDate.values()).reduce((sum, count) => sum + count, 0);
+  for (const { flow, count } of expectedFlows.values()) {
+    const retained = matchingActive(flow);
+    missingExtractedFlows += Math.max(0, count - retained.length);
+    if (flow.type === "INVESTMENT" && /\binitial\b|\bopening\b/i.test(flow.description || "")) {
+      const date = retained.find(row => row.type === "INVESTMENT")?.date || flow.date;
+      if (!explicitOpening || date < explicitOpening) explicitOpening = date;
     }
   }
   const reportedHoldings = (holdings: any[]) => holdings.map(row => ({ ...row, irr: row.irr ?? row.rawRowJson?.irr ?? null }));
@@ -147,6 +162,7 @@ export function calculatePmsStatementPerformance(input: {
     calculationWarnings,
     calculationBasis: ["All recorded dated cash flows for this fund, owner and currency through the terminal statement, plus its closing value once. Earlier closing values are not cash flows. Unrecorded activity would change this result.", terminalDating.assumption, ...calculationWarnings].filter(Boolean).join(" "),
     sourceStatementDate: terminalDating.sourceDate, valuationDateAssumption: terminalDating.assumption,
+    terminalSnapshotId: terminal?.latest.id || null,
     currentValue: value ?? null, asOfDate: terminalDate, reportedAsOfDate: reported.valuePct != null ? terminalDating.sourceDate : null,
     reportedXirrSource: reported.source, latestReported, calculationCurrency: input.currency,
     missingExtractedFlows, unreadableFlowRows, rateUnit: "fraction",

@@ -46,6 +46,7 @@ test("later cash movements are excluded and earlier closing values appear only o
   const january = result.find(e => e.date === "2026-01-01")!;
   assert.equal(january.afterValuationFlowCount, 1);
   assert.deepEqual(january.xirrCashFlows.map(f => f.amount), [-100, 110]);
+  assert.ok(Math.abs(january.calculatedXirrPct! - 10) < 0.01);
 });
 test("latest ledger gap remains visible even when target valuation is missing", () => {
   const result = reviewPmsXirr([row("a", evidence([entry("2026-02-01", 110)])), row("b", evidence(undefined, []))]);
@@ -62,4 +63,32 @@ test("later statements can expose missing earlier flows at a historical boundary
   const january = evidence([earlier, later]).find(e => e.date === "2026-01-01")!;
   assert.equal(january.missingExtractedFlows, 1);
   assert.equal(january.calculationStatus, "incomplete");
+  assert.equal(january.calculatedXirrPct, null);
+});
+
+test("identical same-day source rows require two saved movements, not one matching key", () => {
+  const flow = { date: "2025-01-01", type: "INVESTMENT", amount: 100 };
+  const report = { ...entry("2026-01-01", 220), holdings: [{ rawRowJson: {
+    capitalEvidence: { cashFlowEvidence: { flows: [flow, flow], droppedRows: 0 } },
+  } }] };
+  const review = evidence([report], [flow])[0];
+  assert.equal(review.missingExtractedFlows, 1);
+  assert.equal(review.calculatedXirrPct, null);
+  assert.deepEqual(review.xirrCashFlows, []);
+});
+
+test("repeated source history is not counted twice, and a duplicate date belongs to one snapshot", () => {
+  const flow = { date: "2025-01-01", type: "INVESTMENT", amount: 100 };
+  const withEvidence = (id: string, createdAt: string, value: number) => ({
+    latest: { id, asOfDate: "2026-01-01", createdAt, sourceName: "PMS Statement", totalValue: value },
+    holdings: [{ rawRowJson: { capitalEvidence: { cashFlowEvidence: { flows: [flow] } } } }],
+  });
+  const result = evidence([
+    withEvidence("older", "2026-01-01", 120),
+    withEvidence("newer", "2026-01-02", 110),
+  ], [flow]);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].snapshotId, "newer");
+  assert.equal(result[0].missingExtractedFlows, 0);
+  assert.ok(Math.abs(result[0].calculatedXirrPct! - 10) < 0.01);
 });
