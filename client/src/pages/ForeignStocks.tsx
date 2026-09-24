@@ -1107,13 +1107,18 @@ export default function ForeignStocks() {
         </div>
       )}
       {Object.keys(nativeTotals).length > 0 && (
-        <div className="flex flex-wrap gap-2" data-testid="lrs-native-totals">
-          {Object.entries(nativeTotals).map(([currency, value]) => (
-            <div key={currency} className="rounded-md border bg-card px-3 py-2">
-              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Current value · {currency}</p>
-              <p className="font-mono text-sm font-semibold" data-private>{Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
-            </div>
-          ))}
+        <div data-testid="lrs-native-totals">
+          <div className="flex flex-wrap gap-2">
+            {Object.entries(nativeTotals).map(([currency, value]) => (
+              <div key={currency} className="rounded-md border bg-card px-3 py-2">
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Holdings subtotal · {currency}</p>
+                <p className="font-mono text-sm font-semibold" data-private>{Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            These subtotals are in their shown currencies (including statement values stored in INR). They cannot be added together; Total Value converts each holding to INR using its verified rate.
+          </p>
         </div>
       )}
       <ValuationCoverageNotice coverage={lrsValuationCoverage} />
