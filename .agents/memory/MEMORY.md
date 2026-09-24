@@ -105,3 +105,4 @@
 - [Bank history account matching](bank-history-account-matching.md) — exact reviewed account number + currency owns the destination; a stale saved bank label must not reject that match.
 - [PMS parser deadline](pms-parser-deadline.md) — all AI passes for one statement share one deadline; disable SDK retries and let the user retry the same selected file.
 - [LRS historical statement FX](lrs-dated-statement-fx.md) — rebuild old INR marks from native values and report-date FX; never treat mixed statement legs as gain.
+- [DBS accrued interest](dbs-accrued-interest.md) — statement investment totals can include bond accrual beyond imported holding market value; reconcile separately, not as a gain.
