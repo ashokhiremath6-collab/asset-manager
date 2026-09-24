@@ -280,3 +280,23 @@ test("one current PMS statement can still expose several owner slices", () => {
     [["owner-a", 70], ["owner-b", 40]],
   );
 });
+
+test("value corrections adjust complete snapshot headlines without losing residuals or other owners", () => {
+  const corrected = {
+    entityId: "owner-a",
+    currentValue: 115,
+    correction: { correctedFields: ["currentValue"], sourceValues: { currentValue: 100 } },
+  };
+  const statement = {
+    latest: { id: "corrected", asOfDate: "2026-08-31", totalValue: 160 },
+    holdings: [corrected, { entityId: "owner-b", currentValue: 40 }],
+  };
+  assert.equal(canonicalSnapshotBaseValue(statement), 175, "retains the original 20 residual and applies the 15 correction");
+  assert.equal(canonicalSnapshotBaseValue({ ...statement, partial: true }), 155);
+  assert.equal(canonicalSnapshotBaseValue({ ...statement, authoritativeValue: 200 }), 200);
+  const slices = selectCanonicalOwnerSlices({ type: "MUTUAL_FUND", entityId: "owner-a" }, [statement]);
+  assert.deepEqual(
+    slices.map(slice => [slice.entityId, canonicalSnapshotBaseValue(slice)]).sort(),
+    [["owner-a", 135], ["owner-b", 40]],
+  );
+});

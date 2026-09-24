@@ -14,3 +14,9 @@ For LRS, Dashboard must consume the register's authoritative row calculation, no
 **Why:** Matching tombstone and residual rules still left the two surfaces disagreeing because only the register applied the effective ledger projection. Independent recalculation repeatedly required publishing without proving parity.
 
 **How to apply:** Verify exact non-zero equality through the real headline and Dashboard endpoints, including corrections and deletions. Currency slices are not additional portfolios. Diagnostic evidence must be visible in the app and enumerate all blockers, not merely log the first failure.
+
+For a complete statement with a corrected holding value, the effective headline is the original statement headline plus the explicit current-value correction delta. Keep the original difference between the statement headline and listed holdings; do not replace the headline with the row sum or let the old headline cancel a correction. For a partial/owner-merged selection, sum only retained corrected holdings instead. Any older summary endpoint must consume the same authoritative current rows as the main register rather than re-evaluating source snapshots independently.
+
+**Why:** Independent summaries could preserve the uncorrected headline even when the holding was corrected, and a legacy foreign summary could resurrect a bond after the authoritative register had closed it from linked sales.
+
+**How to apply:** Test complete and partial selections with corrections, including multi-owner residual allocation; compare every legacy/compatibility summary against the authoritative current-row result after a verified full exit.

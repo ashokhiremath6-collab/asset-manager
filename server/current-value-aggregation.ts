@@ -172,7 +172,7 @@ export function selectCanonicalOwnerSlices(
   // residual versus its owner-tagged holdings to the portfolio owner fallback,
   // matching Family Summary. A cross-date merged selection is holdings-only.
   if (!groupSelection.partial && slices.length > 1) {
-    const groupValue = groupSelection.latest.totalValue || 0;
+    const groupValue = canonicalSnapshotBaseValue(groupSelection);
     const holdingsValue = slices.reduce(
       (sum, slice) =>
         sum + slice.holdings.reduce(
@@ -244,14 +244,31 @@ export function materializePortfolioHoldingOwners<
 /** Snapshot headline unless selection/owner merging made holdings authoritative. */
 export function canonicalSnapshotBaseValue(entry: {
   latest: { totalValue?: number | null };
-  holdings: Array<{ currentValue?: number | null }>;
+  holdings: Array<{
+    currentValue?: number | null;
+    correction?: {
+      correctedFields?: string[];
+      sourceValues?: { currentValue?: number | null };
+    };
+  }>;
   partial?: boolean;
   authoritativeValue?: number;
 }): number {
   if (typeof entry.authoritativeValue === "number") return entry.authoritativeValue;
-  return entry.partial
-    ? entry.holdings.reduce((sum, holding) => sum + (holding.currentValue || 0), 0)
-    : (entry.latest.totalValue || 0);
+  if (entry.partial) {
+    return entry.holdings.reduce((sum, holding) => sum + (holding.currentValue || 0), 0);
+  }
+  // The statement headline is source evidence, not a recalculated sum. Keep
+  // its legitimate residual but apply explicit corrections to listed rows.
+  const correctionDelta = entry.holdings.reduce((sum, holding) => {
+    if (!holding.correction?.correctedFields?.includes("currentValue")) return sum;
+    const before = holding.correction.sourceValues?.currentValue;
+    const after = holding.currentValue;
+    return typeof before === "number" && Number.isFinite(before)
+      && typeof after === "number" && Number.isFinite(after)
+      ? sum + after - before : sum;
+  }, 0);
+  return (entry.latest.totalValue || 0) + correctionDelta;
 }
 
 export type FxLookup = (currency: string) => Promise<number | null | undefined>;

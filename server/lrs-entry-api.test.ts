@@ -1346,6 +1346,8 @@ test("a linked full bond sale removes its stale statement mark from current valu
   const before = await request(headlinePath);
   assert.equal(before.body.totalValueInr, 19_532_750);
   assert.equal(before.body.nativeValueReviewCount, 1);
+  const foreignBefore = await request("/api/portfolios/foreign-summary");
+  assert.equal(foreignBefore.status, 200);
   const beforeRow = (await request("/api/portfolios/lrs-holdings")).body.find((row: any) => row.id === id);
   assert.equal(beforeRow?.nativeCurrentValue, null);
   assert.match(beforeRow?.nativeValueReviewReason, /INR-only statement value/);
@@ -1365,6 +1367,10 @@ test("a linked full bond sale removes its stale statement mark from current valu
   assert.equal(rest.status, 201, JSON.stringify(rest.body));
   assert.equal((await request("/api/portfolios/lrs-holdings")).body.some((row: any) => row.id === id), false);
   assert.equal((await request(headlinePath)).body.totalValueInr, 0);
+  const foreignAfter = await request("/api/portfolios/foreign-summary");
+  assert.equal(foreignAfter.status, 200);
+  assert.ok(Math.abs(foreignBefore.body.knownValueInr - foreignAfter.body.knownValueInr - 19_532_750) < 0.01,
+    "the compatibility summary must remove the same exited bond as the current register");
   assert.equal((await request(path)).body.transactions.filter((row: any) => row.action === "SELL").length, 2);
   const removed = await request(`${path}/${rest.body.transaction.id}`, { method: "DELETE", body: { version: 1 } });
   assert.equal(removed.status, 204);

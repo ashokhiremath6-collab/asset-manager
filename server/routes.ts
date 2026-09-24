@@ -4214,145 +4214,41 @@ export async function registerRoutes(
   app.get("/api/portfolios/foreign-summary", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
-      const allPortfolios = await storage.getPortfolios(undefined, tenantId);
-      const isConsolidated = (name: string) => {
-        const n = (name || "").trim().toUpperCase();
-        return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
-      };
       // Optional master entity filter (?entityIds=a,b&includeUnassigned=1).
       const fsIdsRaw = typeof req.query.entityIds === "string" ? req.query.entityIds.trim() : "";
       const fsIds = fsIdsRaw ? new Set(fsIdsRaw.split(",").map(s => s.trim()).filter(Boolean)) : null;
       const fsIncludeUnassigned = req.query.includeUnassigned === "1" || req.query.includeUnassigned === "true";
-      const fsMatches = (entityId: string | null | undefined) =>
-        !fsIds || (entityId ? fsIds.has(entityId) : fsIncludeUnassigned);
-      const foreignPortfolios = allPortfolios.filter((p: any) =>
-        p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name) && fsMatches(p.entityId));
-      const fsMetadata = await withTenantDbContext(getUserId(req), tenantId, tx =>
-        tx.select().from(lrsEntryMetadata).where(eq(lrsEntryMetadata.tenantId, tenantId)));
-      const fsMetadataByHolding = new Map(fsMetadata.map((row) => [row.holdingId, row]));
-      const fsSecurityResolver = await loadSecurityQuoteResolver();
-      // Gather every portfolio's latest holdings first, then fetch ALL live
-      // quotes in one batch — no per-portfolio Yahoo calls.
-      const fsCandidates = (await Promise.all(foreignPortfolios.map(async (fp: any) => {
-        const current = await loadCurrentPortfolioHoldingsAcrossOwners(fp);
-        return current ? { portfolio: fp, ...current } : null;
-      }))).filter(Boolean) as any[];
-      const correctedFsHoldings = await overlayHoldingRead(
-        req,
-        tenantId,
-        "equity_holding",
-        fsCandidates.flatMap((candidate) => candidate.holdings),
+      // This compatibility endpoint must use the same current-position
+      // projection as the register, headline, Dashboard and Family Summary.
+      // Reconstructing from snapshot headers resurrected fully sold bonds.
+      const headline = calculateAuthoritativeLrsHeadline(
+        await loadAuthoritativeLrsHoldings(tenantId, getUserId(req)),
+        { entityIds: fsIds, includeUnassigned: fsIncludeUnassigned },
       );
-      const correctedFsById = new Map(correctedFsHoldings.map((holding) => [holding.id, holding]));
-      const fsCurrent = applyLrsCurrentView(fsCandidates.map((candidate) => ({
-        ...candidate,
-        holdings: candidate.holdings.map((holding: any) => correctedFsById.get(holding.id) || holding),
-      }))) as any[];
-      const fsData: Array<{
-        fp: any;
-        total: number;
-        holdings: any[];
-        symByHolding: Map<string, string>;
-        valuations: any[];
-      }> = [];
-      for (const current of fsCurrent) {
-        const fp = current.portfolio;
-        const { latest } = current;
-        const hadRemoval = current.holdings.some((holding: any) => !!fsMetadataByHolding.get(holding.id)?.deletedAt);
-        const holdings = current.holdings.filter((holding: any) => !fsMetadataByHolding.get(holding.id)?.deletedAt);
-        const hadCorrection = holdings.some((holding: any) => !!holding.correction);
-        const symByHolding = new Map<string, string>();
-        for (const h of holdings as any[]) {
-          if (fsMetadataByHolding.get(h.id)?.isManualEntry || !isLiveQuoteEligibleHolding(h, fp.type)) continue;
-          const sym = resolveDatabaseFirstQuoteSymbol(h, fsSecurityResolver, fp.market);
-          if (sym) symByHolding.set(h.id, sym);
-        }
-        const holdingTotal = holdings.reduce((sum: number, holding: any) => sum + (holding.currentValue || 0), 0);
-        fsData.push({
-          fp,
-          total: current.partial || hadRemoval || hadCorrection ? holdingTotal : (latest.totalValue || holdingTotal),
-          holdings,
-          symByHolding,
-          valuations: [],
-        });
-      }
-      const fsAllSymbols = Array.from(new Set(fsData.flatMap((d) => Array.from(d.symByHolding.values()))));
-      const fsQuotes = fsAllSymbols.length > 0 ? await getLiveQuotes(fsAllSymbols) : {};
-      const fsCurrencies = new Set<string>();
-      for (const { fp, holdings } of fsData) {
-        const headerCurrency = normalizeInvestmentCurrency(fp.currency || "INR");
-        if (headerCurrency && headerCurrency !== "INR") fsCurrencies.add(headerCurrency);
-        for (const holding of holdings) {
-          const currency = resolveInvestmentCurrency(holding, fp);
-          if (currency && currency !== "INR") fsCurrencies.add(currency);
-        }
-      }
-      const fsFx = new Map<string, Awaited<ReturnType<typeof getDatedFxRate>>>();
-      await Promise.all(Array.from(fsCurrencies).map(async (currency) => {
-        fsFx.set(currency, await getPersistedClosingFxRate(currency));
-      }));
-      let totalValue = 0;
-      let knownValueInr = 0;
-      let valuationComplete = true;
-      let totalStocks = 0;
-      let portfolioCount = 0;
-      const currencies = new Set<string>();
-      const warnings: string[] = [];
-      for (const { fp, total, holdings, symByHolding, valuations } of fsData) {
-        let val = 0;
-        const valuedHoldings: any[] = [];
-        for (const h of holdings as any[]) {
-          const sym = symByHolding.get(h.id);
-          const investmentCurrency = resolveInvestmentCurrency(h, fp);
-          const valued = valueLiveHolding(
-            {
-              ...h,
-              asOfDate: h.__snapshotAsOfDate || h.asOfDate || undefined,
-            },
-            fp,
-            sym ? fsQuotes[sym] : undefined,
-            investmentCurrency ? fsFx.get(investmentCurrency) : undefined,
-            { quoteSymbol: sym },
-          );
-          valuedHoldings.push(valued);
-          valuations.push(valued.valuation);
-          val += Number(valued.currentValue ?? h.currentValue ?? 0);
-          if (valued.currentValueInr == null) {
-            warnings.push(`${h.companyName}: ${valued.livePricingUnavailableReason || "INR valuation unavailable"}`);
-          }
-        }
-        if (holdings.length === 0) val = total;
-        totalValue += val;
-        const headerCurrency = String(fp.currency || "USD").toUpperCase();
-        const projection = aggregateHoldingInrProjection({
-          holdings: valuedHoldings,
-          snapshotValue: total,
-          snapshotCurrency: headerCurrency,
-          snapshotFxRate: headerCurrency === "INR" ? 1 : fsFx.get(headerCurrency)?.rateToInr,
-        });
-        knownValueInr += projection.knownValueInr;
-        if (!projection.valuationComplete) valuationComplete = false;
-        for (const h of holdings) {
-          const currency = resolveInvestmentCurrency(h, fp);
-          if (currency) currencies.add(currency);
-        }
-        totalStocks += holdings.length;
-        portfolioCount++;
-      }
+      const warnings = headline.rows.flatMap((row: any) => {
+        const issue = row.nativeValueReviewReason
+          || (row.currentValueInr == null && Number(row.currentValue ?? 0) !== 0
+            ? row.livePricingUnavailableReason || "INR valuation unavailable"
+            : null);
+        return issue ? [`${row.name || row.companyName || "Holding"}: ${issue}`] : [];
+      });
       res.json({
-        totalValue,
-        totalValueInr: valuationComplete ? knownValueInr : null,
-        knownValueInr,
-        valuationComplete,
-        totalStocks, portfolioCount,
-        portfolioValuations: fsData.map(({ fp, total, valuations }) => ({
-          portfolioId: fp.id,
-          portfolioName: fp.name,
-          value: total,
-          currency: String(fp.currency || "INR").toUpperCase(),
-          valuations,
+        totalValue: headline.portfolios.reduce((sum, portfolio) => sum + portfolio.value, 0),
+        totalValueInr: headline.valuationComplete ? headline.valueInr : null,
+        knownValueInr: headline.valueInr,
+        valuationComplete: headline.valuationComplete,
+        totalStocks: headline.rows.length,
+        portfolioCount: headline.portfolioCount,
+        portfolioValuations: headline.portfolios.map((portfolio) => ({
+          portfolioId: portfolio.portfolioId,
+          portfolioName: portfolio.portfolioName,
+          value: portfolio.value,
+          currency: portfolio.currency,
+          valuations: portfolio.rows.map((row: any) => row.valuation).filter(Boolean),
         })),
-        currencies: Array.from(currencies), warnings: Array.from(new Set(warnings)),
+        currencies: Array.from(new Set(headline.rows.map((row: any) =>
+          row.investmentCurrency || row.currency || "INR"))),
+        warnings: Array.from(new Set(warnings)),
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });

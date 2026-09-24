@@ -10,16 +10,7 @@ export function pmsEffectiveStatementValue(entry: {
   partial?: boolean;
   authoritativeValue?: number;
 }) {
-  const base = canonicalSnapshotBaseValue(entry);
-  if (entry.partial || entry.authoritativeValue != null) return base;
-  const delta = entry.holdings.reduce((sum, holding) => {
-    if (!holding.correction?.correctedFields?.includes("currentValue")) return sum;
-    const before = holding.correction.sourceValues?.currentValue;
-    const after = holding.currentValue;
-    return before != null && after != null && Number.isFinite(before) && Number.isFinite(after)
-      ? sum + after - before : sum;
-  }, 0);
-  return base + delta;
+  return canonicalSnapshotBaseValue(entry);
 }
 
 /** A holdings report's security cost is not the mandate's contributed capital. */
