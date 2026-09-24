@@ -32,3 +32,9 @@ Unidentified Indian listed holdings should be resolved automatically before the 
 **Why:** requiring source-code mappings for every newly listed or newly imported stock does not scale, while trusting one tenant-provided name as a global alias creates cross-tenant poisoning risk.
 
 **How to apply:** require high name agreement, exchange agreement, exact NSE base-symbol agreement (or validated BSE result), and runner-up separation. Promote only the corroborated ticker under the global identity lock; create no tenant-derived global alias, and link only unchanged triggering holding rows.
+
+For already approved NSE listings with a verified ISIN, use the official exchange equity directory as a dated, read-time symbol overlay; do not let a normal refresh rewrite the canonical security master.
+
+**Why:** An exchange rename can freeze the old provider quote while the holding's ISIN is unchanged. A tenant-provided ISIN alone is insufficient authority to redirect a different canonical security, and autoscale startup must remain read-only for global identities.
+
+**How to apply:** Validate the downloaded exchange directory's shape, row count, and ISIN uniqueness; persist the dated directory as market-data cache. Match an approved listing's ISIN (or a curated exact reference), reject conflicting identities, and retain the old mapping on fetch failure or ambiguous evidence. Corporate actions that change the ISIN still need separate review.

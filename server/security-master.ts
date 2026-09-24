@@ -9,6 +9,7 @@ import {
 import { db } from "./db";
 import { LISTED_SECURITY_REFERENCES, normalizeQuoteCompanyName } from "./live-quote-symbol";
 import { getCompanyTickerMap } from "./seed-entities";
+import { loadOfficialNseSymbols } from "./nse-symbol-directory";
 
 type DbClient = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -302,12 +303,14 @@ export type SecurityQuoteResolver = {
   byIsin: Map<string, SecurityMaster>;
   byTicker: Map<string, SecurityMaster>;
   byAlias: Map<string, SecurityMaster>;
+  officialNseSymbols?: ReadonlyMap<string, string>;
 };
 
 export async function loadSecurityQuoteResolver(client: DbClient = db): Promise<SecurityQuoteResolver> {
-  const [securities, aliases] = await Promise.all([
+  const [securities, aliases, officialNseSymbols] = await Promise.all([
     client.select().from(securityMaster),
     client.select().from(securityAliases),
+    loadOfficialNseSymbols(),
   ]);
   const byId = new Map(securities.map((row) => [row.id, row]));
   const byIsin = new Map(securities.filter((row) => row.normalizedIsin).map((row) => [row.normalizedIsin!, row]));
@@ -325,7 +328,7 @@ export async function loadSecurityQuoteResolver(client: DbClient = db): Promise<
     const security = byId.get(alias.securityId);
     if (security) byAlias.set(alias.normalizedAlias, security);
   }
-  return { byId, byIsin, byTicker, byAlias };
+  return { byId, byIsin, byTicker, byAlias, officialNseSymbols };
 }
 
 export function resolveSecurityFromDatabase(

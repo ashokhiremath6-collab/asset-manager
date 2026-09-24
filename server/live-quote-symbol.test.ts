@@ -46,6 +46,30 @@ test("HEG's verified symbol change uses HEGAM without rewriting the holding", ()
   }), undefined);
 });
 
+test("an official ISIN match updates only an approved NSE listing", () => {
+  const official = new Map([["INE545A01024", "HEGAM.NS"], ["INE213C01025", "BANCOINDIA.NS"]]);
+  assert.equal(resolveApprovedQuoteSymbol(
+    { isin: "INE545A01024", ticker: "HEG.NS" },
+    { status: "listed", normalizedIsin: "INE545A01024", providerTicker: "HEG.NS", exchange: "NSE" },
+    "India", official,
+  ), "HEGAM.NS");
+  assert.equal(resolveApprovedQuoteSymbol(
+    { isin: "INE545A01024" },
+    { status: "listed", normalizedIsin: "INE213C01025", providerTicker: "BANCOINDIA.NS", exchange: "NSE" },
+    "India", official,
+  ), "BANCOINDIA.NS");
+  assert.equal(resolveApprovedQuoteSymbol(
+    { isin: "INE545A01024" },
+    { status: "private", normalizedIsin: "INE545A01024", providerTicker: "HEG.NS" },
+    "India", official,
+  ), undefined);
+  assert.equal(resolveApprovedQuoteSymbol(
+    { isin: "INE545A01024" },
+    { status: "listed", providerTicker: "BANCOINDIA.NS", exchange: "NSE" },
+    "India", official,
+  ), "BANCOINDIA.NS");
+});
+
 test("resolves known listed aliases used by direct-equity imports", () => {
   const map = buildCompanyTickerMap([]);
   assert.equal(resolveQuoteSymbol({ companyName: "Banco India" }, map, "India"), "BANCOINDIA.NS");

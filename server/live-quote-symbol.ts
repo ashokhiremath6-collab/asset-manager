@@ -360,16 +360,36 @@ export function quoteSymbolForProviderTicker(ticker: string, market?: string | n
 
 export function resolveApprovedQuoteSymbol(
   holding: any,
-  approvedSecurity: { status?: string | null; providerTicker?: string | null; market?: string | null } | null,
+  approvedSecurity: {
+    status?: string | null; providerTicker?: string | null; market?: string | null;
+    exchange?: string | null; normalizedIsin?: string | null;
+  } | null,
   market?: string | null,
+  officialNseSymbols?: ReadonlyMap<string, string>,
 ): string | undefined {
+  if (approvedSecurity && approvedSecurity.status !== "listed") return undefined;
+  const rawIsin = holding?.isin || holding?.rawRowJson?.ISIN;
+  const holdingIsin = typeof rawIsin === "string"
+    ? rawIsin.replace(/[^a-z0-9]/gi, "").toUpperCase() : "";
+  const canonicalIsin = approvedSecurity?.normalizedIsin?.toUpperCase();
+  const approvedTicker = approvedSecurity?.providerTicker
+    ? quoteSymbolForProviderTicker(approvedSecurity.providerTicker, approvedSecurity.market || market)
+    : undefined;
+  // Only use the official list for a trusted listed identity: either its
+  // canonical ISIN or an exact curated ISIN with the same approved ticker.
+  // A tenant-supplied ISIN alone cannot redirect an unrelated linked security.
+  const curated = LISTED_SECURITY_REFERENCES.find((reference) =>
+    reference.isin === holdingIsin && reference.ticker?.endsWith(".NS"));
+  const verifiedIsin = canonicalIsin && (!holdingIsin || canonicalIsin === holdingIsin) &&
+    (approvedSecurity?.exchange === "NSE" || approvedTicker?.endsWith(".NS"))
+    ? canonicalIsin
+    : curated && (!approvedSecurity || !approvedTicker || approvedTicker === curated.ticker)
+      ? holdingIsin : null;
+  const officialTicker = verifiedIsin && officialNseSymbols?.get(verifiedIsin);
+  if (officialTicker && /^[A-Z0-9&-]+\.NS$/.test(officialTicker)) return officialTicker;
   if (approvedSecurity) {
-    if (approvedSecurity.status !== "listed") return undefined;
     if (approvedSecurity.providerTicker) {
-      return quoteSymbolForProviderTicker(
-        approvedSecurity.providerTicker,
-        approvedSecurity.market || market,
-      );
+      return approvedTicker;
     }
   }
   const verifiedTicker = resolveVerifiedQuoteSymbol(holding);

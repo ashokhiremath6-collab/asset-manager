@@ -24,6 +24,7 @@ import { calculateMfHoldingPerformance } from "./mf-holding-performance";
 import { mfStatementCoversTrade, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
 import { retainDailyQuoteProvenance, expectedQuoteDate, isQuoteCurrent, quoteDate, shouldReplaceQuote, type DailyQuote } from "./daily-quote";
+import { refreshOfficialNseSymbols } from "./nse-symbol-directory";
 import { valueEquityLine } from "./equity-line-valuation";
 import {
   insertSifMasterSchema,
@@ -745,7 +746,7 @@ const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
 const LIVE_QUOTE_LEASE_CACHE_KEY = `${LIVE_QUOTE_DB_CACHE_KEY}:lease`;
 // Revision 16 includes raw Yahoo GBp/GBX handling. Older persisted London
 // GBP bytes are unit-ambiguous and must not be used for valuation.
-const LIVE_QUOTE_RESOLVER_VERSION = 17;
+const LIVE_QUOTE_RESOLVER_VERSION = 18;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -859,7 +860,7 @@ function resolveDatabaseFirstQuoteSymbol(
   market?: string | null,
 ): string | undefined {
   const security = resolveSecurityFromDatabase(holding, resolver);
-  return resolveApprovedQuoteSymbol(holding, security ?? null, market);
+  return resolveApprovedQuoteSymbol(holding, security ?? null, market, resolver.officialNseSymbols);
 }
 
 async function loadPersistedLiveQuotes(): Promise<void> {
@@ -26783,6 +26784,18 @@ Respond with ONLY valid JSON:
           expected: number;
           equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }>;
         };
+        // Use the official exchange's current symbol for each approved ISIN.
+        // Failure leaves verified cached mappings intact; it never mutates holdings.
+        try {
+          await withRefreshBudget(
+            refreshOfficialNseSymbols(),
+            "NSE security directory refresh",
+            7_000,
+            refreshContext,
+          );
+        } catch (err: any) {
+          console.warn("[nse-symbols] Directory refresh unavailable:", err?.message || err);
+        }
         try {
           quoteResult = await withRefreshBudget(
             refreshClosingQuoteSnapshot(refreshContext),

@@ -24,7 +24,7 @@ export function datedStockPriceHolding(security: CompleteHistorySecurity, book: 
   const approved = resolveSecurityFromDatabase(holding, resolver);
   // An explicitly unlisted security must not fall through to a similarly named listing.
   if (approved && approved.status !== "listed") return null;
-  const ticker = resolveApprovedQuoteSymbol(holding, approved ?? null, book.market);
+  const ticker = resolveApprovedQuoteSymbol(holding, approved ?? null, book.market, resolver.officialNseSymbols);
   return { ...holding, ticker: ticker || holding.ticker, market: approved?.market || book.market };
 }
 
