@@ -5,6 +5,8 @@ export function isWorkspaceWrite(method: string, pathname: string): boolean {
   if (/^\/api\/(auth|login|logout|register|forgot-password|reset-password|user|telemetry|analytics)(\/|$)/.test(pathname)) return false;
   if (method.toUpperCase() !== "POST") return true;
   if (/^\/api\/(portfolio-intelligence|mf-decision-engine|forecast)(\/|$)/.test(pathname)) return false;
+  // Both endpoints only prepare a review; neither commits a statement.
+  if (/^\/api\/snapshots\/(?:upload|recheck)-wealth-register$/.test(pathname)) return false;
   return !/(?:^|[/-])(preview|parse|search|calculate|chat|ask|query|download|export|compare|suggest-peers|summary)(?:\/|$)/.test(pathname);
 }
 

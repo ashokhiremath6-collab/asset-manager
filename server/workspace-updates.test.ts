@@ -9,6 +9,7 @@ test("create, edit, deletion, ledger batches and final import applications signa
     ["POST", "/api/contract-notes/a/apply-holdings"],
     ["POST", "/api/manual-assets/FIXED_INCOME/a/cash-flows/batch"],
     ["POST", "/api/mutual-funds/bulk-confirm"], ["POST", "/api/pms/statement/import-new"],
+    ["POST", "/api/snapshots/confirm-wealth-register"],
   ]) assert.equal(isWorkspaceWrite(method, url), true, `${method} ${url}`);
 });
 
@@ -19,6 +20,7 @@ test("reads, signed reviews, authentication and analytical POSTs never create re
     ["POST", "/api/pms/statement/parse"], ["POST", "/api/mf/compare"],
     ["POST", "/api/portfolio-intelligence"], ["POST", "/api/bridge/compare"],
     ["POST", "/api/mf-decision-engine/top-market"], ["POST", "/api/forecast/TICKER/ai-analysis"],
+    ["POST", "/api/snapshots/upload-wealth-register"], ["POST", "/api/snapshots/recheck-wealth-register"],
   ]) assert.equal(isWorkspaceWrite(method, url), false, `${method} ${url}`);
 });
 

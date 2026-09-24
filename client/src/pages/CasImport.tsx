@@ -264,22 +264,16 @@ export function CasImport({ embedded = false }: { embedded?: boolean }) {
 
       const importResult = await importResponse.json();
 
-      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/snapshots"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/debt-funds"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/cas/statements"] });
-       await queryClient.fetchQuery({ queryKey: ["dashboard"], queryFn: () => api.getDashboard(), staleTime: 0 });
-
       const categories = (importResult.imported || []).map((imp: any) => ({
         name: imp.portfolioName,
         count: imp.holdingsCount,
         value: imp.totalValue || 0,
       }));
+      // Release the parsed review and show completion before the shared
+      // coordinator refreshes source rows and derived totals in the background.
+      setCasResult(null);
       setImportedSummary({ categories, totalAccounts: importResult.totalAccounts });
-
-       toast({ title: "CAS assets imported", description: `Successfully imported ${importResult.totalAccounts} category(s)` });
+      toast({ title: "CAS assets imported", description: `Successfully imported ${importResult.totalAccounts} category(s)` });
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     } finally {
