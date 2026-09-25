@@ -51,6 +51,9 @@ export interface ChevronRow {
   subLabel?: string | null;
   /** An explicit label promotes the subtitle above explanatory captions. */
   subLabelTitle?: string;
+  /** Optional prominent owner control for holdings whose owner is corrected in this table. */
+  ownerLabel?: string | null;
+  ownerEditable?: boolean;
   groupId: string;
   groupLabel: string;
   irr?: number | null;
@@ -144,7 +147,7 @@ function fmtMoneyFull(val: number, cur?: string | null) {
 }
 
 /** Detail dialog: everything we know about one holding + its recorded trades. */
-function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date", onEdit, onDelete }: { row: ChevronRow | null; onClose: () => void; purchaseDateLabel?: string; onEdit?: (row: ChevronRow) => void; onDelete?: (row: ChevronRow) => void }) {
+function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date", onEdit, onEditOwner, onDelete }: { row: ChevronRow | null; onClose: () => void; purchaseDateLabel?: string; onEdit?: (row: ChevronRow) => void; onEditOwner?: (row: ChevronRow) => void; onDelete?: (row: ChevronRow) => void }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [editingFolio, setEditingFolio] = useState(false);
@@ -228,6 +231,17 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </div>
           )}
         </DialogHeader>
+        {row.ownerEditable && (
+          <div className="flex items-center justify-between gap-3 rounded-md border p-3" data-testid="holding-detail-owner">
+            <div className="min-w-0">
+              <p className="text-xs text-muted-foreground">Owner</p>
+              <p className="truncate text-sm font-medium">{row.ownerLabel || "Unassigned"}</p>
+            </div>
+            {onEditOwner && <Button variant="outline" size="sm" onClick={() => { onClose(); onEditOwner(row); }} data-testid="button-detail-edit-owner">
+              {row.ownerLabel ? "Change owner" : "Add owner"}
+            </Button>}
+          </div>
+        )}
         {(
           <div className="rounded-md border bg-muted/30 p-3">
             <InvestmentHistoryAccess name={row.name} onOpen={historyAction ? () => { onClose(); historyAction.onClick(); } : undefined}>
@@ -660,6 +674,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const [detailRow, setDetailRow] = useState<ChevronRow | null>(null);
   const [deleteRow, setDeleteRow] = useState<ChevronRow | null>(null);
   const [editRow, setEditRow] = useState<ChevronRow | null>(null);
+  const [ownerEditRow, setOwnerEditRow] = useState<ChevronRow | null>(null);
   const [isinEditRow, setIsinEditRow] = useState<ChevronRow | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dateInput, setDateInput] = useState("");
@@ -895,6 +910,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           onClose={() => setDetailRow(null)}
           purchaseDateLabel={purchaseDateLabel}
           onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}
+          onEditOwner={editable && detailRow?.ownerEditable && editFields?.some(field => field.key === "entityId") && !detailRow.editDisabledReason ? (r) => setOwnerEditRow(r) : undefined}
           onDelete={deletable && !detailRow?.deleteDisabledReason ? (r) => setDeleteRow(r) : undefined}
         />
         {editRow && editEndpoint && editFields && (
@@ -907,6 +923,19 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
             saveLabel={editSaveLabel}
             correctionFamily={correctionFamily}
             onClose={() => setEditRow(null)}
+          />
+        )}
+        {ownerEditRow && editEndpoint && editFields && (
+          <EditRowDialog
+            key={`owner-${ownerEditRow.id}`}
+            row={ownerEditRow}
+            fields={editFields.filter(field => field.key === "entityId")}
+            endpoint={editEndpoint}
+            method={editMethod}
+            notice={editNotice}
+            saveLabel="Save owner"
+            correctionFamily={correctionFamily}
+            onClose={() => setOwnerEditRow(null)}
           />
         )}
         <ConfirmDialog
@@ -1282,7 +1311,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         row={detailRow ? rows.find(row => row.id === detailRow.id) || detailRow : null}
         onClose={() => setDetailRow(null)}
         purchaseDateLabel={purchaseDateLabel}
-          onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}
+        onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}
+        onEditOwner={editable && detailRow?.ownerEditable && editFields?.some(field => field.key === "entityId") && !detailRow.editDisabledReason ? (r) => setOwnerEditRow(r) : undefined}
         onDelete={deletable && !detailRow?.deleteDisabledReason ? (r) => setDeleteRow(r) : undefined}
       />
       {editRow && editable && (
@@ -1296,6 +1326,19 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           saveLabel={editSaveLabel}
           correctionFamily={correctionFamily}
           onClose={() => setEditRow(null)}
+        />
+      )}
+      {ownerEditRow && editable && (
+        <EditRowDialog
+          key={`owner-${ownerEditRow.id}`}
+          row={ownerEditRow}
+          fields={editFields!.filter(field => field.key === "entityId")}
+          endpoint={editEndpoint!}
+          method={editMethod}
+          notice={editNotice}
+          saveLabel="Save owner"
+          correctionFamily={correctionFamily}
+          onClose={() => setOwnerEditRow(null)}
         />
       )}
       {isinEditRow && editable && (
