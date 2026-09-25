@@ -88,7 +88,9 @@ test("stock removal is owner-scoped, archives exact evidence, excludes old flows
     const [archive] = await tx.select().from(holdingCorrections).where(eq(holdingCorrections.holdingId, original.id));
     assert.equal((archive.beforeValues.sourceHolding as any).purchaseValue, 1700);
     assert.deepEqual((archive.afterValues.archivedTransactionIds as string[]), [oldTrade.id]);
-    assert.equal((await tx.select().from(tradeTransactions)).length, 2, "source transactions are not deleted");
+    assert.deepEqual((await tx.select({ id: tradeTransactions.id }).from(tradeTransactions)
+      .where(eq(tradeTransactions.tenantId, tenant.id))).map(row => row.id).sort(),
+      [oldTrade.id, otherTrade.id].sort(), "source transactions are not deleted");
     assert.deepEqual((await storage.getTradeTransactions(tenant.id, tx)).map(row => row.id), [otherTrade.id]);
     assert.equal(await storage.getTradeTransaction(oldTrade.id, tx), undefined, "archived transactions cannot be edited as active entries");
     const oldSnapshot = { id: "older", asOfDate: "2026-08-25" };

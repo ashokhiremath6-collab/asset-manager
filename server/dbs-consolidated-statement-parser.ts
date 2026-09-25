@@ -151,6 +151,13 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   )?.line || "");
   const customer = explicitCustomer || firstPageCustomer;
   const portfolio = clean(rawText.match(/Portfolio (?:No\.?|Number)\s*:?\s*([A-Z0-9-]+)/i)?.[1] || "");
+  const printedPortfolios = all.flatMap(row => {
+    const match = row.line.match(/Portfolio (?:No\.?|Number)\s*:?\s*([A-Z0-9-]+)/i);
+    return match ? [match[1].toUpperCase()] : [];
+  });
+  if (new Set(printedPortfolios).size > 1) {
+    throw new Error("DBS pages identify different portfolio numbers. Nothing was staged.");
+  }
   const groups = new Map<string, { section: string; classification: string; subcategory: string; asOfDate: string | null; currency: string; holdings: unknown[] }>();
   const expectedReportingTotals = new Map<string, number>();
   const parsedReportingTotals = new Map<string, number>();

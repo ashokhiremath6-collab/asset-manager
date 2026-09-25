@@ -388,15 +388,22 @@ test("archive-first reconciliation exposes one run-owned vault row and reuses ar
   });
   assert.equal(repeatedReconciliation.status, 409);
   assert.equal(repeatedReconciliation.body.sourceDocumentRestored, true);
+  const importFund = {
+    isin: "INF000000001", schemeName: "Archive reuse fixture", folioNo: "FIXTURE-1",
+    units: 1, avgCost: 1, totalCost: 1, currentNav: 1, currentValue: 1,
+    unrealisedGain: 0, annualisedReturn: null,
+  };
+  const importSessionId = cacheCasSession(tenantA, userA, {
+    statementDate: "07-Jul-2026", holderName: "Fixture", panNumber: null,
+    dpAccounts: [], dematMutualFunds: [], fixedIncomeHoldings: [], insurancePolicies: [],
+    mutualFunds: { folios: [importFund], totalValue: 1 }, errors: [], portfolioValue: 1,
+  }, computeFileHash(source), "archive-first.pdf", "application/pdf", source);
   const normalImport = await api("/api/cas/import", {
     method: "POST",
     json: {
-      reconciliationSessionId: sessionId,
+      reconciliationSessionId: importSessionId,
       asOfDate: "2026-07-07",
-      importMutualFunds: [{
-        schemeName: "Archive reuse fixture", folioNumber: "FIXTURE-1",
-        units: 1, nav: 1, currentValue: 1,
-      }],
+      importMutualFunds: [{ ...importFund, isDebtFund: false }],
     },
   });
   assert.equal(normalImport.status, 200);
@@ -404,6 +411,35 @@ test("archive-first reconciliation exposes one run-owned vault row and reuses ar
     tx.select().from(casStatementDocuments).where(eq(casStatementDocuments.fileSha256, computeFileHash(source))))).length, 1);
   assert.equal((await withTenantDbContext(userA, tenantA, tx =>
     tx.select().from(mfReconciliationDocuments).where(eq(mfReconciliationDocuments.runId, runId)))).length, 0);
+});
+
+test("CAS HTTP confirmation rejects changed selected fund, bond or policy before writing", async () => {
+  const original = validPdf("synthetic-cas-selection");
+  const fund = {
+    isin: "INF000000001", schemeName: "Synthetic Fund", folioNo: "TEST-1",
+    units: 10, avgCost: 10, totalCost: 100, currentNav: 12, currentValue: 120,
+    unrealisedGain: 20, annualisedReturn: null,
+  };
+  const sessionId = cacheCasSession(tenantA, userA, {
+    statementDate: "07-Jul-2026", holderName: "TEST OWNER", panNumber: null,
+    dpAccounts: [], dematMutualFunds: [], errors: [], portfolioValue: 120,
+    mutualFunds: { folios: [fund], totalValue: 120 },
+    fixedIncomeHoldings: [], insurancePolicies: [],
+  }, computeFileHash(original), "synthetic-cas.pdf", "application/pdf", original);
+  const before = await db.select({ id: portfolios.id }).from(portfolios).where(eq(portfolios.tenantId, tenantA));
+  const unchanged = await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingId));
+  const forged = await api("/api/cas/import", {
+    method: "POST",
+    json: {
+      reconciliationSessionId: sessionId, entityId: entityA, asOfDate: "2026-07-07",
+      dpAccounts: [], importMutualFunds: [{ ...fund, currentValue: 12000 }],
+      importFixedIncome: [], importInsurance: [],
+    },
+  });
+  assert.equal(forged.status, 422);
+  assert.match(forged.body.message, /differs from the parsed statement/);
+  assert.deepEqual(await db.select().from(equityHoldings).where(eq(equityHoldings.id, holdingId)), unchanged);
+  assert.deepEqual(await db.select({ id: portfolios.id }).from(portfolios).where(eq(portfolios.tenantId, tenantA)), before);
 });
 
 test("an archived original also attaches to a legacy run matched by the exact parsed hash", async () => {

@@ -2,6 +2,7 @@ import { activeCashFlows } from "./pms-cash-flow-xirr";
 import { diagnostic, traceOperation } from "./diagnostic-log";
 import { pmsHistorySchema, reconcilePmsHistory } from "@shared/pms-history-entry";
 import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, validatePmsFlowSelection, assertPmsStatementDateAvailable, PmsStatementDuplicateError, PmsStatementValidationError } from "./pms-statement-semantics";
+import { CasImportSelectionError, selectCasImportRows } from "./cas-import-selection";
 import { reviewPmsContinuity } from "./pms-continuity-review";
 import { PmsContinuityReviewRequired } from "./pms-continuity";
 import { calculatePmsStatementPerformance, buildPmsXirrReview } from "./pms-statement-performance";
@@ -7439,6 +7440,7 @@ export async function registerRoutes(
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const userId = (req.user as any)?.id as string;
+      if (!req.file) { res.status(400).json({ message: "Upload the reviewed statement before importing it." }); return; }
       if (!await unlockReqPdfs(req, res, tenantId)) return;
 
       const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
@@ -7516,6 +7518,19 @@ export async function registerRoutes(
 
       const schema = await import("@shared/schema");
       const result = await withTenantDbContext(userId, tenantId, async (tx) => {
+        const statementGroupKey = [name.trim().toUpperCase(), entityId || "", currency.toUpperCase()].join("|");
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${tenantId}:pms-statement:${statementGroupKey}`}, 0))`);
+        const groupIds = (await tx.select().from(portfolios).where(and(
+          eq(portfolios.tenantId, tenantId), eq(portfolios.type, "PMS"),
+        ))).filter(candidate => [
+          candidate.name.trim().toUpperCase(), candidate.entityId || "",
+          String(candidate.currency || "INR").toUpperCase(),
+        ].join("|") === statementGroupKey).map(candidate => candidate.id);
+        const sameGroupStatements = groupIds.length
+          ? await tx.select({ asOfDate: snapshots.asOfDate, sourceName: snapshots.sourceName })
+            .from(snapshots).where(inArray(snapshots.portfolioId, groupIds))
+          : [];
+        assertPmsStatementDateAvailable(sameGroupStatements, asOfDate);
         const capitalEvidence = req.file
           ? verifyPmsStatementReceipt(req.body?.statementReceipt, req.file.buffer, tenantId, userId) : null;
         if (capitalEvidence) {
@@ -7633,7 +7648,8 @@ export async function registerRoutes(
       if (err instanceof PmsContinuityReviewRequired) {
         res.status(409).json({ code: err.code, message: err.message, issues: err.issues, token: err.token }); return;
       }
-      res.status(err instanceof PmsStatementValidationError ? 422 : 500).json({ message: err.message || "Failed to import statement" });
+      res.status(err instanceof PmsStatementDuplicateError ? 409 : err instanceof PmsStatementValidationError ? 422 : 500)
+        .json({ message: err.message || "Failed to import statement" });
     }
   });
 
@@ -22713,7 +22729,8 @@ Respond with ONLY valid JSON:
         );
         entityMatch = await computeEntityMatchForCas(result, tenantId);
       } catch (e: any) {
-        console.warn("[cas-parse] Reconciliation session cache failed:", e?.message);
+        console.warn("[cas-parse] Reconciliation session cache failed");
+        throw new Error("The statement was parsed but its secure review could not be saved. Retry the upload before importing.");
       }
 
       res.json({ ...result, reconciliationSessionId, entityMatch });
@@ -22732,7 +22749,7 @@ Respond with ONLY valid JSON:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const userId = getUserId(req);
-      const {
+      let {
         dpAccounts,
         mutualFunds,
         asOfDate,
@@ -22756,6 +22773,8 @@ Respond with ONLY valid JSON:
         res.status(400).json({ message: "The CAS import preview is missing, expired, or belongs to another workspace" });
         return;
       }
+      ({ mutualFunds: importMutualFunds, fixedIncome: importFixedIncome, insurance: importInsurance } =
+        selectCasImportRows(casImportSession.result, importMutualFunds, importFixedIncome, importInsurance));
       if (entityId && !await withTenantDbContext(userId, tenantId, tx => tenantEntity(entityId, tenantId, tx))) {
         res.status(404).json({ message: "Entity not found in the active workspace" });
         return;
@@ -23296,7 +23315,8 @@ Respond with ONLY valid JSON:
       res.json({ imported: results, totalAccounts: results.length });
     } catch (err: any) {
       console.error("[cas-import] Error:", err);
-      res.status(500).json({ message: err.message || "Failed to import CAS data" });
+      res.status(err instanceof CasImportSelectionError ? 422 : 500)
+        .json({ message: err.message || "Failed to import CAS data" });
     }
   });
 

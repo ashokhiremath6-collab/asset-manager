@@ -13,8 +13,13 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import express from "express";
 import { db } from "./db";
 import { withTenantDbContext } from "./tenantContext";
+import { registerRoutes } from "./routes";
+import { classifyPmsStatement, issuePmsStatementReceipt } from "./pms-statement-semantics";
+import { classicPdf } from "./test-fixtures/kotak-classic";
 import {
   users, tenants, tenantMembers, portfolios, snapshots, equityHoldings, statementAttachments,
 } from "@shared/schema";
@@ -22,6 +27,7 @@ import { eq, inArray } from "drizzle-orm";
 
 const TAG = `pms-import-test-${Date.now()}`;
 let userId: string, tenantId: string;
+let server: Server, baseUrl: string;
 
 before(async () => {
   const [u] = await db.insert(users).values({ username: TAG, password: "x" }).returning();
@@ -29,9 +35,28 @@ before(async () => {
   const [t] = await db.insert(tenants).values({ name: TAG, slug: TAG }).returning();
   tenantId = t.id;
   await db.insert(tenantMembers).values({ tenantId, userId, role: "owner", status: "active" });
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: userId, username: TAG, password: "test-only" };
+    req.isAuthenticated = () => true;
+    (req as any).session = {};
+    next();
+  });
+  server = createServer(app);
+  await registerRoutes(server, app);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  baseUrl = `http://127.0.0.1:${address.port}`;
 });
 
 after(async () => {
+  if (server?.listening) await new Promise<void>((resolve, reject) =>
+    server.close(error => error ? reject(error) : resolve()));
   const ps = await db.select({ id: portfolios.id }).from(portfolios).where(eq(portfolios.tenantId, tenantId));
   const pids = ps.map(p => p.id);
   if (pids.length) {
@@ -91,4 +116,44 @@ test("a successful import commits portfolio, snapshot, holding, and attachment t
   assert.equal(holds.length, 1);
   const atts = await db.select().from(statementAttachments).where(eq(statementAttachments.snapshotId, snaps[0].id));
   assert.equal(atts.length, 1);
+});
+
+test("PMS HTTP confirmation binds the reviewed PDF, saves atomically and rejects a same-date retry", async () => {
+  const name = `${TAG}-http`;
+  const file = classicPdf([{ page: 1, lines: [{
+    page: 1, y: 600, items: [{ x: 30, text: "SYNTHETIC PMS TEST STATEMENT" }],
+    line: "SYNTHETIC PMS TEST STATEMENT",
+  }] }]);
+  const altered = classicPdf([{ page: 1, lines: [{
+    page: 1, y: 600, items: [{ x: 30, text: "ALTERED PMS TEST STATEMENT" }],
+    line: "ALTERED PMS TEST STATEMENT",
+  }] }]);
+  const evidence = classifyPmsStatement({
+    statementKind: "holdings", holdingsCost: 100, unrealizedGain: 20,
+  });
+  const receipt = issuePmsStatementReceipt(evidence, file, tenantId, userId);
+  const send = async (bytes: Buffer | null, review = receipt) => {
+    const form = new FormData();
+    form.append("name", name);
+    form.append("asOfDate", "2026-09-01");
+    form.append("currentValue", "120");
+    form.append("statementReceipt", review);
+    if (bytes) form.append("file", new Blob([new Uint8Array(bytes)], { type: "application/pdf" }), "synthetic-pms.pdf");
+    return fetch(`${baseUrl}/api/pms/statement/import-new`, { method: "POST", body: form });
+  };
+  assert.equal((await send(null)).status, 400);
+  assert.equal((await send(altered)).status, 422);
+  assert.equal((await db.select().from(portfolios).where(eq(portfolios.name, name))).length, 0);
+
+  const response = await send(file);
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const saved = await response.json();
+  const [portfolio] = await db.select().from(portfolios).where(eq(portfolios.id, saved.portfolioId));
+  assert.equal(portfolio.name, name);
+  assert.equal((await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, saved.snapshotId))).length, 1);
+  const [attachment] = await db.select().from(statementAttachments).where(eq(statementAttachments.snapshotId, saved.snapshotId));
+  assert.deepEqual(attachment.fileData, file);
+  const repeat = await send(file);
+  assert.equal(repeat.status, 409, JSON.stringify(await repeat.clone().json()));
+  assert.equal((await db.select().from(portfolios).where(eq(portfolios.name, name))).length, 1);
 });

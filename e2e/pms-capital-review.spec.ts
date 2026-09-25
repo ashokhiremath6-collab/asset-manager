@@ -57,11 +57,15 @@ for (const kind of ["account_performance", "holdings"]) {
     await expect(dialog.getByTestId("pms-history-coverage")).toContainText(kind === "holdings" ? "Extraction needs review" : "All supplied pages reviewed");
     await expect(dialog.getByTestId("checkbox-capital-flow-0")).toBeChecked();
     await expect(dialog.getByTestId("checkbox-capital-flow-1")).toBeChecked();
-    await expect(dialog.getByTestId("pms-capital-review")).toContainText(kind.replace(/_/g, " "));
+    await expect(dialog.getByTestId("pms-capital-review")).toContainText(
+      kind === "holdings" ? "Holdings snapshot ready to save" : kind.replace(/_/g, " "),
+    );
     const field = dialog.getByTestId("input-stmt-import-invested");
     await expect(field).toHaveValue(initial == null ? "" : String(initial));
     await expect(field).toHaveAttribute("readonly");
-    if (kind === "holdings") await expect(dialog.getByTestId("pms-capital-review")).toContainText("Previously recorded capital will be preserved");
+    if (kind === "holdings") await expect(dialog.getByTestId("pms-capital-review")).toContainText(
+      "Previously recorded capital and manually entered investment history will be preserved",
+    );
     await dialog.getByTestId("button-save-stmt-import").click();
     await expect.poll(() => attempts).toBe(1);
     await expect(dialog).toBeVisible();

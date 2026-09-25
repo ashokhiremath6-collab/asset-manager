@@ -126,7 +126,7 @@ export default function FixedIncome() {
   const [form, setForm] = useState(emptyForm);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const [moveHolding, setMoveHolding] = useState<FixedIncomeHolding | null>(null);
-  const [moveDate, setMoveDate] = useState(() => new Date().toLocaleDateString("en-CA"));
+  const [moveDate, setMoveDate] = useState(() => formatAssetDate(new Date().toLocaleDateString("en-CA")));
 
   const globalEntityFilter = useEntityFilter();
   const { data: allFiHoldings = [], isLoading } = useQuery<FixedIncomeHolding[]>({
@@ -432,15 +432,17 @@ export default function FixedIncome() {
             </p>
             <div className="space-y-2">
               <Label htmlFor="fixed-income-transfer-date">Current value as of</Label>
-              <Input id="fixed-income-transfer-date" type="date" value={moveDate}
-                max={new Date().toLocaleDateString("en-CA")} onChange={event => setMoveDate(event.target.value)}
+              <Input id="fixed-income-transfer-date" type="text" value={assetDateInputValue(moveDate)}
+                placeholder="DD-MM-YY" onChange={event => setMoveDate(event.target.value)}
                 data-testid="input-fixed-income-transfer-date" />
+              {moveDate && (!assetDateToIso(moveDate) || assetDateToIso(moveDate)! > new Date().toLocaleDateString("en-CA")) &&
+                <p className="text-xs text-destructive">Enter a valid date that is not in the future.</p>}
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setMoveHolding(null)} disabled={moveMut.isPending}>Cancel</Button>
-            <Button onClick={() => moveHolding && moveMut.mutate({ id: moveHolding.id, valuationDate: moveDate })}
-              disabled={!moveDate || moveMut.isPending} data-testid="button-confirm-fixed-income-transfer">
+            <Button onClick={() => moveHolding && assetDateToIso(moveDate) && moveMut.mutate({ id: moveHolding.id, valuationDate: assetDateToIso(moveDate)! })}
+              disabled={!assetDateToIso(moveDate) || assetDateToIso(moveDate)! > new Date().toLocaleDateString("en-CA") || moveMut.isPending} data-testid="button-confirm-fixed-income-transfer">
               {moveMut.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <ArrowRightLeft className="h-4 w-4 mr-2" />}
               Move entry
             </Button>

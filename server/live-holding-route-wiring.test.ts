@@ -11,8 +11,10 @@ const section = (start: string, end: string) => {
 };
 
 test("portfolio-facing live routes share persisted FX valuation and never call dated provider", () => {
+  const foreignRoute = section('app.get("/api/portfolios/foreign-summary"', 'const lrsEntryBodySchema');
+  assert.match(foreignRoute, /calculateAuthoritativeLrsHeadline\(\s*await loadAuthoritativeLrsHoldings/);
+  assert.doesNotMatch(foreignRoute, /getDatedFxRate|totalValue:\s*.*snapshot\.totalValue/);
   const routes = [
-    section('app.get("/api/portfolios/foreign-summary"', 'const lrsEntryBodySchema'),
     section('const loadAuthoritativeLrsHoldings =', 'app.get("/api/portfolios/lrs-holdings"'),
     section('app.get("/api/snapshots/:id/holdings"', 'app.delete("/api/snapshots/:id"'),
     section('app.get("/api/dashboard"', '// ─── Performance Scorecard'),

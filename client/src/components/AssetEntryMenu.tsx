@@ -57,7 +57,7 @@ export function AssetEntryMenu({ children }: { children: ReactNode }) {
       data-testid="button-asset-entry-menu">
       <Plus className="size-4" />Add / update<ChevronDown className="size-4" />
     </summary>
-    <div className="absolute right-0 z-50 mt-2 grid max-h-[min(65dvh,34rem)] w-80 max-w-[calc(100vw-2rem)] gap-0 overflow-y-auto rounded-lg border bg-popover p-3 text-popover-foreground shadow-lg">
+    <div className="fixed inset-x-4 z-50 mt-2 grid max-h-[min(65dvh,34rem)] gap-0 overflow-y-auto rounded-lg border bg-popover p-3 text-popover-foreground shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:w-80">
       <p className="mb-2 text-xs font-semibold">Choose an entry action</p>
       <div className="grid gap-2 [&>button]:w-full [&>button]:justify-start">{children}</div>
       <div ref={context?.setSlot} className="mt-2 grid gap-2 empty:hidden [&>div]:grid [&_button]:w-full [&_button]:justify-start" />

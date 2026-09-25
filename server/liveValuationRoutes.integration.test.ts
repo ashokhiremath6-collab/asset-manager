@@ -156,21 +156,20 @@ after(async () => {
   }
 });
 
-test("foreign summary converts a snapshot-only USD portfolio with persisted daily FX", async () => {
+test("foreign summary does not invent a foreign position from a snapshot header", async () => {
   const response = await fetch(`${baseUrl}/api/portfolios/foreign-summary`);
   assert.equal(response.status, 200);
   const body = await response.json() as any;
-  assert.equal(body.portfolioCount, 1);
+  assert.equal(body.portfolioCount, 0);
   assert.equal(body.totalStocks, 0);
-  assert.equal(body.knownValueInr, 850);
-  assert.equal(body.totalValueInr, 850);
+  assert.equal(body.knownValueInr, 0);
+  assert.equal(body.totalValueInr, 0);
   assert.equal(body.valuationComplete, true);
   assert.deepEqual(body.warnings, []);
 });
 
 test("dashboard and family handlers expose incomplete valuation with known INR subtotal", async () => {
-  // The canonical LRS register needs a real position, unlike the separate
-  // snapshot-only foreign-summary case above.
+  // The canonical LRS register needs a real position.
   [foreignHoldingId] = (await db.insert(equityHoldings).values({
     snapshotId, entityId, companyName: `${TAG}-usd-position`, currency: "USD",
     quantity: 1, currentValue: 10, purchaseValue: 8,

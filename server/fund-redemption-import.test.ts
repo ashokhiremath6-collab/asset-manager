@@ -168,7 +168,7 @@ test("equity redemption requires exact PAN, ISIN and folio, and updates value on
     assert.equal(snapshot.totalValue, 2000, "imported source total remains intact; readers apply the correction once");
     const trades = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.appliedHoldingId, equityHoldingId));
     assert.equal(trades.length, 2);
-    assert.deepEqual(trades.map(t => t.amount), [200, 400]);
+    assert.deepEqual(trades.map(t => t.amount).sort((a, b) => a - b), [200, 400]);
     assert.ok(trades.every(t => t.portfolioType === "MUTUAL_FUND" && t.action === "SELL"));
     assert.deepEqual(await confirmRedemptions(tx, tenantId, userId, rows, selections, "equity-fixture"), { saved: 0, duplicates: 2 });
   });
