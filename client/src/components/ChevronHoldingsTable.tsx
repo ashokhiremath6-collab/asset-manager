@@ -75,6 +75,8 @@ export interface ChevronRow {
   /** Legacy source marker retained while older endpoints roll out valuation. */
   valuationSource?: "live" | "cached" | "nav" | "market-close" | "statement" | "manual";
   purchaseValue?: number | null;
+  /** Imported pre-redemption cost, distinct from the cost basis of the remaining units. */
+  sourcePurchaseValue?: number | null;
   purchaseValueInr?: number | null;
   currentValue?: number | null;
   currentValueInr?: number | null;
@@ -164,9 +166,12 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
     },
     onError: (e: any) => toast({ title: "Could not save folio number", description: String(e?.message || e), variant: "destructive" }),
   });
+  const isFund = !!row?.statementHistoryHoldingId;
   const { data: allTrades = [], isLoading: tradesLoading, isError: tradesError } = useQuery<any[]>({
-    queryKey: ["trade-transactions"],
-    queryFn: async () => (await apiRequest("GET", "/api/trade-transactions")).json(),
+    queryKey: ["trade-transactions", isFund ? row?.statementHistoryHoldingId : "all"],
+    queryFn: async () => (await apiRequest("GET", isFund
+      ? `/api/trade-transactions?positionHoldingId=${encodeURIComponent(row!.statementHistoryHoldingId!)}`
+      : "/api/trade-transactions")).json(),
     enabled: !!row,
   });
   const performanceEndpoint = row?.performanceEndpoint
@@ -181,6 +186,8 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
   // share name prefixes), further narrowed by entity when both sides know it.
   const trades = useMemo(() => {
     if (!row) return [];
+    if (row.statementHistoryHoldingId) return allTrades.filter((t: any) =>
+      t.resolvedHoldingId === row.id || (t.resolvedHoldingId === undefined && t.appliedHoldingId === row.id));
     const target = norm(row.name);
     const rowEntity = row.entityName ? norm(row.entityName) : null;
     return allTrades.filter((t: any) => {
@@ -204,8 +211,12 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
     unavailableReason: "This asset does not yet have complete authoritative dated cash-flow history. The stored return is kept separate and no XIRR is inferred from purchase value.",
   };
   const fields: Array<[string, React.ReactNode]> = [
-    [purchaseDateLabel, formatAssetDate(row.purchaseDate)],
-    ["Purchase Value", row.purchaseValue != null ? fmtMoneyFull(row.purchaseValue, cur) : "—"],
+    [isFund ? "Earliest purchase date (import)" : purchaseDateLabel, formatAssetDate(row.purchaseDate)],
+    ...(isFund && row.sourcePurchaseValue != null && row.sourcePurchaseValue > (row.purchaseValue ?? 0)
+      ? [["Imported total purchase cost", fmtMoneyFull(row.sourcePurchaseValue, cur)]] as Array<[string, React.ReactNode]>
+      : []),
+    [isFund && row.sourcePurchaseValue != null && row.sourcePurchaseValue > (row.purchaseValue ?? 0)
+      ? "Remaining cost basis" : "Purchase Value", row.purchaseValue != null ? fmtMoneyFull(row.purchaseValue, cur) : "—"],
     ["Current Value", row.currentValue != null ? (
       <span className="inline-flex flex-col items-end gap-0.5">
         <span>{fmtMoneyFull(row.currentValue, cur)}{row.priceDate ? ` (as on ${formatAssetDate(row.priceDate)})` : ""}</span>
@@ -220,7 +231,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
   ];
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="dialog-holding-detail">
+      <DialogContent className={`${isFund ? "sm:max-w-5xl" : "max-w-2xl"} max-h-[90vh] overflow-y-auto`} data-testid="dialog-holding-detail">
         <DialogHeader>
           <DialogTitle className="pr-6 leading-snug">{row.name}</DialogTitle>
           {row.subLabelTitle && <p className="text-sm font-medium">{row.subLabelTitle}: {row.subLabel || "Unassigned"}</p>}
@@ -242,7 +253,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </Button>}
           </div>
         )}
-        {(
+        {!isFund && (
           <div className="rounded-md border bg-muted/30 p-3">
             <InvestmentHistoryAccess name={row.name} onOpen={historyAction ? () => { onClose(); historyAction.onClick(); } : undefined}>
               {row.manualCashFlowTarget ? (
@@ -312,7 +323,6 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
           )}
         </div>
         <div className="border-t pt-4">
-          {row.statementHistoryHoldingId && <div className="mb-3"><MfStatementHistoryReview holdingId={row.statementHistoryHoldingId} onReconciled={onClose} /></div>}
           <AssetPerformanceComparisonCard
             performance={performance}
             isLoading={performanceLoading}
@@ -326,7 +336,24 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             />
           </div>
         )}
-        <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />
+        {isFund ? <section className="mt-4 space-y-3 rounded-md border p-3" data-testid="fund-transactions">
+          <div>
+            <h3 className="text-base font-semibold">Transactions</h3>
+            <p className="text-xs text-muted-foreground">
+              Enter purchases, redemptions, switches and income here. Imported position totals are not substitute transaction rows.
+            </p>
+          </div>
+          {!tradesLoading && !tradesError && trades.some(t => !t.historySuperseded && ["SELL", "SWITCH_OUT"].includes(t.action))
+            && !trades.some(t => !t.historySuperseded && ["BUY", "SWITCH_IN"].includes(t.action))
+            && <p role="status" className="rounded border border-amber-500/50 bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+              Purchase lots are missing from the recorded transactions. Add the dated purchases from the source statement; do not re-enter the redemptions.
+            </p>}
+          <div className="flex flex-wrap items-center gap-2">
+            {row.historyTools}
+            <MfStatementHistoryReview holdingId={row.statementHistoryHoldingId!} onReconciled={onClose} />
+          </div>
+          <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />
+        </section> : <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />}
         {((row.detailActions?.length || 0) > 0 || onEdit || onDelete) && (
           <div className="flex justify-end gap-2 mt-2">
             {onDelete && (

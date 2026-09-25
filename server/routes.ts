@@ -9828,7 +9828,11 @@ export async function registerRoutes(
       const qty = Number(quantity);
       const px = price != null && price !== "" ? Number(price) : null;
       const dividendAmount = input.amount != null && input.amount !== "" ? Number(input.amount) : px;
+      const statedAmount = input.amount != null && input.amount !== "" ? Number(input.amount) : null;
       if (action !== "DIVIDEND" && (!Number.isFinite(qty) || qty <= 0)) { rowError(index, "quantity must be a positive number"); return; }
+      if (action !== "DIVIDEND" && statedAmount != null && (!Number.isFinite(statedAmount) || statedAmount <= 0)) {
+        rowError(index, "total amount must be a positive number"); return;
+      }
       if (action === "DIVIDEND" && (!Number.isFinite(dividendAmount) || dividendAmount! <= 0)) {
         rowError(index, "amount must be a positive number for Dividend Received"); return;
       }
@@ -9854,7 +9858,7 @@ export async function registerRoutes(
       }).replace(/ /g, "-");
       const pairId = input.switchPairId ?? input.pairId ?? input.pairedTransactionId;
       normalized.push({ index, portfolio, action, holdingId, name, ticker,
-        qty: action === "DIVIDEND" ? 0 : qty, px, dividendAmount, entityId, currency,
+        qty: action === "DIVIDEND" ? 0 : qty, px, dividendAmount, statedAmount, entityId, currency,
         notes: typeof input.notes === "string" ? input.notes.trim() || null : null,
         categoryId, newCategoryName,
         todayIso, todayStr, pairId: pairId == null || pairId === "" ? null : String(pairId) });
@@ -9979,6 +9983,12 @@ export async function registerRoutes(
       // to a statement's already-closed unit balance.
       if (action !== "DIVIDEND" && (px == null || px <= 0))
         throw new RowValidationError(index, 400, "Historical fund transactions require their actual dated NAV.");
+      if (action !== "DIVIDEND" && row.statedAmount != null) {
+        const decimals = String(px).split(".")[1]?.length ?? 0;
+        const rounding = qty * 0.5 * 10 ** -decimals + 0.02;
+        if (Math.abs(row.statedAmount - qty * px) > rounding)
+          throw new RowValidationError(index, 400, "Total amount does not reconcile with units and the entered NAV.");
+      }
       ledgerRow = {
         portfolioId: portfolio.id, portfolioName: portfolio.name, portfolioType: portfolio.type,
         entityId: historyHolding.entityId || portfolio.entityId || null,
@@ -9986,7 +9996,7 @@ export async function registerRoutes(
         action, name: historyHolding.companyName, ticker: historyHolding.ticker || null,
         isin: historyHolding.isin || null, assetType: ledgerAssetType,
         quantity: action === "DIVIDEND" ? 0 : qty, price: action === "DIVIDEND" ? null : px,
-        amount: action === "DIVIDEND" ? dividendAmount : qty * px!,
+        amount: action === "DIVIDEND" ? dividendAmount : row.statedAmount ?? qty * px!,
         currency: ledgerCurrency, tradeDate: todayIso, notes, entryMode: "HISTORY_ONLY",
         switchPairId: pairId, switchLinkState: switchLinkState(action, pairId),
         appliedSnapshotId: snapshot.id, appliedHoldingId: historyHolding.id,

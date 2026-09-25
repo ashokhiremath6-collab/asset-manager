@@ -76,47 +76,20 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
     result.calculationBasis = "Calculated from the currently saved transactions and dated NAV valuation. Updates when you change the saved history.";
     result.unavailableReason = "The saved transactions contain a units, currency or date inconsistency. Correct the affected records to calculate XIRR.";
     if (eligible.every(trade => trade.currency?.toUpperCase() === holding.currency?.toUpperCase())) {
-      flows = buildHoldingLedgerCashFlows({ ...options, transactions: eligible }, diagnostic => {
+      // Large imported MF quantities are stored as REAL. Compare separately
+      // recorded lots against the corrected balance within one source tick.
+      const sourceUnits = Number(holding.correction?.sourceValues?.quantity);
+      const quantityTolerance = Number.isFinite(sourceUnits) && sourceUnits > 0
+        ? Math.max(1e-6, 2 ** (Math.floor(Math.log2(sourceUnits)) - 23))
+        : undefined;
+      flows = buildHoldingLedgerCashFlows({ ...options, transactions: eligible, quantityTolerance }, diagnostic => {
         if (diagnostic.reasonCode === "purchase_cash_flow_missing") {
           result.unavailableReason = "No purchase is linked to this holding's XIRR history. Open Reconcile history with statement and explicitly keep the existing purchase and valid redemptions. Do not re-enter them.";
         }
       });
     }
-    // A source-backed holding can predate the first recorded redemption. Use
-    // the original saved balance as opening evidence ONLY when every linked
-    // movement follows that snapshot and the units reconcile within one
-    // float32 tick (the database stores quantities as REAL). This is a
-    // read-time assumption, not a newly recorded purchase transaction.
-    const source = holding.correction?.sourceValues;
-    const purchaseDate = assetDateToIso(holding.purchaseDate);
-    const snapshotDate = assetDateToIso(options.statementDate);
-    const sourceUnits = Number(source?.quantity);
-    const sourceCost = Number(source?.purchaseValue);
-    const sales = active.reduce((sum, trade) => sum + Number(trade.quantity), 0);
-    const unitTick = sourceUnits > 0 ? 2 ** (Math.floor(Math.log2(sourceUnits)) - 23) : 0;
-    const unitTolerance = Math.max(1e-6, unitTick);
-    if (!flows && source && purchaseDate && snapshotDate && purchaseDate < snapshotDate
-      && snapshotDate < terminalDate && sourceUnits > 0 && sourceCost > 0
-      && Number.isFinite(sourceUnits) && Number.isFinite(sourceCost)
-      && active.length === eligible.length
-      && active.every(trade => ["SELL", "REDEMPTION"].includes(trade.action || "")
-        && !!assetDateToIso(trade.tradeDate) && assetDateToIso(trade.tradeDate)! > snapshotDate
-        && trade.currency?.toUpperCase() === holding.currency?.toUpperCase())
-      && Number.isFinite(sales) && Number.isFinite(holding.quantity)
-      && Math.abs(sourceUnits - sales - Number(holding.quantity)) <= unitTolerance) {
-      flows = buildHoldingLedgerCashFlows({
-        ...options, transactions: [
-          { action: "BUY", appliedHoldingId: holding.id, portfolioId: options.portfolioId,
-            entityId: holding.entityId, currency: holding.currency, tradeDate: purchaseDate,
-            quantity: sourceUnits, amount: sourceCost },
-          ...eligible,
-        ], quantityTolerance: unitTolerance,
-      });
-      if (flows) {
-        result.calculationBasis = "Calculated from the saved single-date purchase and original cost, linked redemptions, and dated NAV. The purchase is stored on the imported holding rather than as a separate transaction row.";
-        result.historyReviewNote = "The imported holding supplies one opening purchase; the transaction list contains the later redemptions. No duplicate purchase was added.";
-      }
-    }
+    // A position summary can aggregate several purchase lots while retaining
+    // only the earliest purchase date. Never synthesize one BUY from its total.
   } else {
     const purchaseDate = assetDateToIso(holding.purchaseDate);
     const purchaseValue = holding.purchaseValue;

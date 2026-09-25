@@ -89,18 +89,19 @@ test("inline units/price edit validates, supports cancellation and keeps drafts 
   await expect(page.getByTestId("history-transaction-corrected")).toContainText("100");
 });
 
-test("fund detail opens history and entry without writing or changing displayed values", async ({ page }) => {
+test("fund detail shows one transaction area and opens entry without writing", async ({ page }) => {
   const state = await setup(page);
   const writes: string[] = [];
   page.on("request", req => { if (["POST", "PATCH", "PUT", "DELETE"].includes(req.method())) writes.push(req.url()); });
   await page.goto("/mutual-funds-cas-import-test.html");
   await page.getByTestId("row-mf-holding-holding-meta").click();
   const detail = page.getByTestId("dialog-holding-detail");
-  const before = await detail.innerText();
-  await expect(detail.getByTestId("button-detail-reconstruct-history")).toBeInViewport();
-  await detail.getByTestId("button-detail-reconstruct-history").click();
-  const history = page.getByTestId("dialog-investment-history");
+  await expect(detail.getByTestId("button-detail-reconstruct-history")).toHaveCount(0);
+  const history = detail.getByTestId("fund-transactions");
   await expect(history.getByTestId("history-transaction-trade-a")).toBeVisible();
+  await expect(history.getByRole("columnheader", { name: "Transaction date" })).toBeVisible();
+  await expect(detail.getByText("Loading independent performance check…")).toHaveCount(0);
+  const before = await detail.innerText();
   await history.getByTestId("button-trade-open").click();
   await expect(page.getByRole("heading", { name: "Record transactions", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -109,6 +110,27 @@ test("fund detail opens history and entry without writing or changing displayed 
   expect(await detail.innerText()).toBe(before);
   expect(writes).toEqual([]);
   expect(state.writes).toEqual([]);
+});
+
+test("fund transaction view keeps separate purchase lots and redemptions with exact amounts", async ({ page }) => {
+  const state = await setup(page);
+  state.trades = [
+    { id: "lot-2022", action: "BUY", tradeDate: "2022-06-28", quantity: 881829.01, price: 11.34, amount: 10000000 },
+    { id: "lot-feb", action: "BUY", tradeDate: "2024-02-19", quantity: 702002.73, price: 20.80, amount: 14600000 },
+    { id: "lot-jul", action: "BUY", tradeDate: "2024-07-02", quantity: 438107.09, price: 24.38, amount: 10679000 },
+    { id: "redemption", action: "SELL", tradeDate: "2026-09-15", quantity: 881829, price: 20.63, amount: 18194866 },
+  ].map(t => ({ ...t, portfolioId: "portfolio-meta", portfolioType: "MUTUAL_FUND",
+    assetType: "mutual_fund", appliedHoldingId: "holding-meta",
+    name: "Fixture Debt Fund", entityId: "owner-a", entityName: "Fixture Owner", currency: "INR" }));
+  await page.goto("/mutual-funds-cas-import-test.html");
+  await page.getByTestId("row-mf-holding-holding-meta").click();
+  const history = page.getByTestId("fund-transactions");
+  await expect(history.locator("tbody tr")).toHaveCount(4);
+  await expect(history.getByTestId("history-transaction-lot-2022")).toContainText("₹1,00,00,000");
+  await expect(history.getByTestId("history-transaction-lot-feb")).toContainText("₹1,46,00,000");
+  await expect(history.getByTestId("history-transaction-lot-jul")).toContainText("₹1,06,79,000");
+  await expect(history.getByTestId("history-transaction-redemption")).toContainText("Redemption");
+  await expect(history.getByTestId("button-trade-open")).toHaveCount(1);
 });
 
 test("old stock-history links open fund history without stock labels or reconstruction", async ({ page }) => {

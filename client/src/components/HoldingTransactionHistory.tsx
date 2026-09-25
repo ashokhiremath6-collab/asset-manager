@@ -22,7 +22,8 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
   const { toast } = useToast();
   const activeIds = new Set(activeTradeRows(allTrades).map(t => t.id));
   const current = trades.filter(t => activeIds.has(t.id));
-  const visible = audit ? trades : current;
+  const visible = [...(audit ? trades : current)].sort((a, b) =>
+    String(b.tradeDate || "").localeCompare(String(a.tradeDate || "")) || String(a.id).localeCompare(String(b.id)));
   const remove = useMutation({
     mutationFn: async () => {
       if (!removing) throw new Error("Choose a transaction first.");
@@ -68,7 +69,7 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
     <EditTradeTransactionDialog txn={editingTransaction} open={!!editingTransaction} inline onOpenChange={open => { if (!open) setEditingTransaction(null); }} />
     {loading ? <p className="text-xs">Loading transactions…</p> : error ? <p role="alert" className="text-sm text-destructive">Transaction history could not be loaded. Retry before editing or exporting.</p> : !visible.length ? <p className="text-xs text-muted-foreground">No {audit ? "recorded" : "effective"} transactions. Earlier transactions appear only when imported or entered.</p> : <div className="overflow-x-auto"><table className="w-full text-xs">
       <thead><tr className="border-b text-muted-foreground">
-        {["Date", "Type", "Units", "Price", "Amount", "Realized Gain", ...(audit ? ["Status"] : ["Actions"])].map(label => <th key={label} className="p-1 text-left font-medium">{label}</th>)}
+        {["Transaction date", "Type", "Units", "Price / NAV", "Total amount", "Income", "Realized gain", ...(audit ? ["Status"] : ["Actions"])].map(label => <th key={label} className="p-1 text-left font-medium">{label}</th>)}
       </tr></thead>
       <tbody>{visible.map(t => <tr key={t.id} data-testid={`history-transaction-${t.id}`} className="border-b">
         <td className="p-1 whitespace-nowrap">{formatAssetDate(t.tradeDate)}</td>
@@ -76,6 +77,7 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
         <td className="p-1 text-right" data-private>{t.quantity == null ? "—" : Number(t.quantity).toLocaleString("en-IN", { maximumFractionDigits: 4 })}</td>
         <td className="p-1 text-right" data-private>{t.price == null ? "—" : Number(t.price).toLocaleString("en-IN", { maximumFractionDigits: 4 })}</td>
         <td className="p-1 text-right whitespace-nowrap" data-private>{t.amount == null ? "—" : money(t.amount, t.currency)}</td>
+        <td className="p-1 text-right whitespace-nowrap" data-private>{t.action === "DIVIDEND" && t.amount != null ? money(t.amount, t.currency) : "—"}</td>
         <td className={`p-1 text-right ${t.realizedGain == null ? "" : t.realizedGain >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`} data-private>{t.realizedGain == null ? "—" : money(t.realizedGain, t.currency)}</td>
         {audit && <td className="p-1">{activeIds.has(t.id) ? "Current" : t.reversalOfTransactionId ? "Reversal" : "Removed / superseded"}</td>}
         {!audit && <td><div className="flex items-center gap-1">

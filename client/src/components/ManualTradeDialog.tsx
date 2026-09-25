@@ -721,7 +721,7 @@ export function ManualTradeDialog({
             data-testid={`button-${testIdPrefix}-open`}
             aria-expanded={open}
           >
-            <ArrowLeftRight className="mr-2 size-4" /> Record Buy / Sell
+             <ArrowLeftRight className="mr-2 size-4" /> {isMutualFund ? "Add transaction" : "Record Buy / Sell"}
           </Button>
         </div>
         {open && (
@@ -739,7 +739,7 @@ export function ManualTradeDialog({
     <Dialog open={open} onOpenChange={(value) => { if (mutation.isPending) return; setOpen(value); if (!value) reset(); }}>
       <DialogTrigger asChild>
         <Button variant="outline" data-testid={`button-${testIdPrefix}-open`}>
-          <ArrowLeftRight className="mr-2 size-4" /> Record Buy / Sell
+           <ArrowLeftRight className="mr-2 size-4" /> {isMutualFund ? "Add transaction" : "Record Buy / Sell"}
         </Button>
       </DialogTrigger>
       <DialogContent className={cn("flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0", compact ? "sm:max-w-6xl" : "sm:max-w-3xl")}>

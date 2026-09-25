@@ -440,6 +440,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       valuationSource: h.livePriced ? "nav" : "statement",
       purchaseDate: h.purchaseDate ?? null,
       purchaseValue: h.purchaseValue ?? null,
+      sourcePurchaseValue: h.correction?.sourceValues?.purchaseValue ?? null,
       currentValue: h.currentValue ?? null,
       gainValue: h.gainValue ?? null,
       gainPct: h.gainPct ?? null,

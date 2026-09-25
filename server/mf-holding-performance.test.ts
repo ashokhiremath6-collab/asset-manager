@@ -60,7 +60,7 @@ test("reconciled ledger takes precedence; partial or wrong-currency history cann
     assert.equal(calculateMfHoldingPerformance({ ...options, transactions: [row] }).calculatedXirr, null);
   }
 });
-test("a saved opening MF balance plus later linked redemptions can value a fractional remainder", () => {
+test("an aggregate opening summary cannot replace missing purchase lots after linked redemptions", () => {
   const opening = { ...options.holding, quantity: 0.068, purchaseValue: 1.186,
     purchaseDate: "28-06-2022", correction: {
       sourceValues: { quantity: 2021938.9, purchaseValue: 35279000 },
@@ -74,12 +74,22 @@ test("a saved opening MF balance plus later linked redemptions can value a fract
   const input = { ...options, holding: opening, transactions: redemptions,
     currentValue: 1.42732, statementDate: "04-Sep-2026", valuationDate: "24-Sep-2026" };
   const result = calculateMfHoldingPerformance(input);
-  assert.equal(result.calculationStatus, "ok");
-  assert.ok(result.calculatedXirr! > 3 && result.calculatedXirr! < 6);
-  assert.equal(result.includedFlowCount, 5);
-  assert.match(result.calculationBasis, /saved single-date purchase and original cost/);
-  assert.match(result.historyReviewNote!, /No duplicate purchase was added/);
+  assert.equal(result.calculatedXirr, null);
+  assert.match(result.unavailableReason!, /No purchase is linked/);
   assert.deepEqual(result.ledgerIds, ["sale-1", "sale-2", "sale-3"]);
+  const purchases = [
+    { id: "lot-1", quantity: 881829.01, amount: 10000000, tradeDate: "2022-06-28" },
+    { id: "lot-2", quantity: 702002.73, amount: 14600000, tradeDate: "2024-02-19" },
+    { id: "lot-3", quantity: 438107.09, amount: 10679000, tradeDate: "2024-07-02" },
+  ].map(lot => ({ ...lot, action: "BUY", appliedHoldingId: "fund",
+    portfolioId: "portfolio", entityId: "owner", currency: "INR" }));
+  const withLots = calculateMfHoldingPerformance({ ...input, transactions: [...purchases, ...redemptions] });
+  assert.equal(withLots.calculationStatus, "ok");
+  assert.equal(withLots.includedFlowCount, 7);
+  assert.deepEqual(withLots.ledgerIds, ["lot-1", "lot-2", "lot-3", "sale-1", "sale-2", "sale-3"]);
+  assert.equal(calculateMfHoldingPerformance({
+    ...input, transactions: [{ ...purchases[0], quantity: purchases[0].quantity - 1 }, ...purchases.slice(1), ...redemptions],
+  }).calculatedXirr, null);
   for (const changed of [
     { ...input, holding: { ...opening, correction: null } },
     { ...input, holding: { ...opening, quantity: 2 } },
