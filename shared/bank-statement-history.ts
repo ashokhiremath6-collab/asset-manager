@@ -4,6 +4,7 @@ export type BankHistoryTransaction = {
 };
 export type BankStatementHistory = {
   version: 1; accountNumber: string; accountHolder: string; accountType: string | null; currency: string;
+  bankName?: string; coverageBasis?: "LISTED_TRANSACTIONS";
   crn?: string; branch?: string;
   startDate: string; endDate: string; completeThrough: string;
   openingBalance: string; closingBalance: string; transactions: BankHistoryTransaction[];

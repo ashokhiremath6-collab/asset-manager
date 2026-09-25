@@ -23,6 +23,9 @@ function completeAndReconciled(h: BankStatementHistory): boolean {
 
 /** One retained original must cover the entire old source; never stitch partial PDFs. */
 export function bankPdfFullyCovered(old: BankStatementHistory, replacement: BankStatementHistory): boolean {
+  // A transaction-list export has no printed statement period. Its inferred
+  // first/last dates must never authorize irreversible PDF removal.
+  if (old.coverageBasis === "LISTED_TRANSACTIONS" || replacement.coverageBasis === "LISTED_TRANSACTIONS") return false;
   if (!completeAndReconciled(old) || !completeAndReconciled(replacement)
     || old.accountNumber !== replacement.accountNumber || old.currency !== replacement.currency
     || identity(old.accountHolder) !== identity(replacement.accountHolder)

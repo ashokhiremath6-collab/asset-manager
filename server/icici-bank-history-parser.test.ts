@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { DbsPositionedPage } from "./dbs-consolidated-statement-parser";
+import { parseIciciHistoryPages } from "./icici-bank-history-parser";
+import { bankPdfFullyCovered } from "@shared/bank-pdf-retention";
+
+function page(): DbsPositionedPage[] {
+  const rows: Array<[number, Array<[number, string]>]> = [
+    [1200, [[370, "DETAILED STATEMENT"]]],
+    [1093, [[220, "Transactions List - -TEST OWNER (INR) - 123456789012"]]],
+    [1072, [[8, "No."], [106, "Value Date"], [695, "Cr/Dr"], [745, "Transaction"], [842, "Available"]]],
+    [1009, [[40, "S12345678 29-04-2026"], [417, "TRANSFER"]]],
+    [1002, [[15, "1"], [704, "CR"], [766, "2,50,000.00"], [836, "3,77,614.45"]]],
+    [995, [[417, "SOURCE"]]],
+    [810, [[40, "S87654321 15-06-2026"], [417, "TRANSFER"]]],
+    [803, [[15, "2"], [704, "CR"], [752, "1,43,11,917.59"], [826, "1,46,89,532.0"]]],
+    [789, [[417, "SECOND"], [892, "4"]]],
+  ];
+  return [{ page: 1, lines: rows.map(([y, entries]) => ({
+    page: 1, y, items: entries.map(([x, text]) => ({ x, text })),
+    line: entries.map(([, text]) => text).join(" "),
+  })) }];
+}
+
+test("ICICI transaction list reconciles each row and limits coverage to observed dates", () => {
+  const parsed = parseIciciHistoryPages(page());
+  assert.equal(parsed.bankName, "ICICI Bank Ltd.");
+  assert.equal(parsed.accountNumber, "123456789012");
+  assert.equal(parsed.openingBalance, "127614.45");
+  assert.equal(parsed.closingBalance, "14689532.04");
+  assert.equal(parsed.transactions[1].reference, "S87654321");
+  assert.equal(parsed.startDate, "2026-04-29");
+  assert.equal(parsed.completeThrough, "2026-06-15");
+  assert.equal(bankPdfFullyCovered(parsed, parsed), false);
+});
+
+test("ICICI missing rows and inconsistent balances fail closed", () => {
+  const missing = page();
+  missing[0].lines.splice(3, 3);
+  assert.throws(() => parseIciciHistoryPages(missing), /incomplete or out of order/);
+  const bad = page();
+  bad[0].lines[7].items.at(-1)!.text = "1,46,89,533.0";
+  assert.throws(() => parseIciciHistoryPages(bad), /does not reconcile/);
+});

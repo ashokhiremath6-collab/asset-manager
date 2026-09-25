@@ -61,7 +61,7 @@ export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, us
         .where(and(eq(entities.id, upload.entityId), eq(entities.tenantId, tenantId)));
       if (!owner) throw new Error("Owner is not in this workspace.");
       [account] = await tx.insert(bankCashAccounts).values({
-        tenantId, createdBy: userId, entityId: owner.id, bankName: "Kotak Mahindra Bank Ltd.",
+        tenantId, createdBy: userId, entityId: owner.id, bankName: h.bankName || "Kotak Mahindra Bank Ltd.",
         accountNumber: h.accountNumber, accountType: h.accountType || "UNKNOWN",
         crn: h.crn || null, currency: h.currency, source: "statement_import",
         legacyHoldingId: upload.legacyHoldingId || null,

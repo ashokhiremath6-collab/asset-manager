@@ -67,7 +67,7 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
     <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value); }}>
       <DialogContent className="max-h-[90dvh] max-w-3xl overflow-y-auto">
         <DialogHeader><DialogTitle>Import bank history and retain statements</DialogTitle>
-          <DialogDescription>Select up to 12 unlocked INR Kotak PDFs, including multi-account statements. Each account is reviewed separately and matched by its full account number. All files save together; older statements do not replace newer dated balances. Redundant PDF copies are permanently removed only after a retained replacement fully covers and reconciles their financial history.</DialogDescription></DialogHeader>
+          <DialogDescription>Select up to 12 INR Kotak PDFs or single-page ICICI Detailed Statements. Each account is reviewed separately and matched by its full account number. ICICI reports without a printed period cover only the first through last listed transaction dates, not the full financial year. All files save together; older statements do not replace newer dated balances. Redundant PDF copies are permanently removed only after a retained replacement fully covers and reconciles their financial history.</DialogDescription></DialogHeader>
         {saved && <p role="status" className="rounded-md bg-primary/10 p-3">{saved}</p>}
         {error && <p role="alert" className="rounded-md border border-destructive p-3 text-destructive">{error}</p>}
         <Input ref={fileInput} aria-label="Bank statement PDFs" type="file" accept="application/pdf,.pdf" multiple disabled={busy}
