@@ -10,6 +10,7 @@ import { storeBankHistoryBatch } from "./bank-history-store";
 import { registerBankHistoryRoutes } from "./bank-history-routes";
 import { parseKotakHistoryPages } from "./kotak-bank-history-parser";
 import { classicPdf } from "./test-fixtures/kotak-classic";
+import { iciciPages, iciciPdf } from "./test-fixtures/icici-transaction-list";
 import { compareBankHistory, mergeBankHistory, type BankStatementHistory } from "@shared/bank-statement-history";
 
 const history: BankStatementHistory = {
@@ -197,6 +198,62 @@ test("multi-account PDF preview and confirmation require every section, retain b
   const repeated = await fetch(`${base}/api/bank-cash/history/confirm`, { method: "POST", body: form(repeatChoices) });
   assert.equal(repeated.status, 200);
   assert.equal((await repeated.json()).saved.every((s: any) => s.duplicate), true);
+});
+test("three-page ICICI upload reviews, reconciles and saves once; altered rows or files save nothing", async () => {
+  const bytes = iciciPdf();
+  const form = (file: Buffer, selections?: unknown[]) => {
+    const data = new FormData();
+    data.append("files", new Blob([new Uint8Array(file)], { type: "application/pdf" }), "example-icici.pdf");
+    if (selections) data.append("selections", JSON.stringify(selections));
+    return data;
+  };
+  const previewResponse = await fetch(`${base}/api/bank-cash/history/preview`,
+    { method: "POST", body: form(bytes) });
+  assert.equal(previewResponse.status, 200);
+  const preview = await previewResponse.json();
+  assert.equal(preview.statements.length, 1);
+  const { hash, history: parsed } = preview.statements[0];
+  assert.equal(parsed.coverageBasis, "LISTED_TRANSACTIONS");
+  assert.equal(parsed.accountNumber, "123456789012");
+  assert.equal(parsed.startDate, "2025-04-03");
+  assert.equal(parsed.endDate, "2026-03-31");
+  assert.equal(parsed.openingBalance, "100.00");
+  assert.equal(parsed.closingBalance, "140.00");
+  assert.deepEqual(parsed.transactions.map((row: any) => [row.sequence, row.reference, row.balance]),
+    [[1, "S12345678", "150.00"], [2, "S87654321", "120.00"], [3, "S11223344", "140.00"]]);
+  const choices = [{ hash, entityId }];
+  const originalCount = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(bankCashStatementImports).where(eq(bankCashStatementImports.statementHash, hash)));
+  assert.equal(originalCount.length, 0, "preview must not save a document");
+
+  const damaged = iciciPages();
+  damaged[1].lines[0].items.find(item => item.x === 836)!.text = "121.00";
+  const damagedBytes = iciciPdf(damaged);
+  const rejected = await fetch(`${base}/api/bank-cash/history/preview`,
+    { method: "POST", body: form(damagedBytes) });
+  assert.equal(rejected.status, 400);
+  assert.match((await rejected.json()).message, /does not reconcile/i);
+  const swapped = await fetch(`${base}/api/bank-cash/history/confirm`,
+    { method: "POST", body: form(damagedBytes, choices) });
+  assert.equal(swapped.status, 400);
+  assert.equal((await withBankCashTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(bankCashStatementImports).where(eq(bankCashStatementImports.statementHash, hash)))).length, 0);
+
+  const confirmed = await fetch(`${base}/api/bank-cash/history/confirm`,
+    { method: "POST", body: form(bytes, choices) });
+  assert.equal(confirmed.status, 200, JSON.stringify(await confirmed.clone().json()));
+  const { saved } = await confirmed.json();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].duplicate, false);
+  const stored = await fetch(`${base}/api/bank-cash/${saved[0].accountId}/history`);
+  assert.equal(stored.status, 200);
+  assert.equal((await stored.json()).transactions.length, 3);
+  const retained = await fetch(`${base}/api/bank-cash/${saved[0].accountId}/statements/${saved[0].statementId}`);
+  assert.deepEqual(Buffer.from(await retained.arrayBuffer()), bytes);
+  const repeat = await fetch(`${base}/api/bank-cash/history/confirm`,
+    { method: "POST", body: form(bytes, [{ hash, accountId: saved[0].accountId }]) });
+  assert.equal(repeat.status, 200);
+  assert.equal((await repeat.json()).saved[0].duplicate, true);
 });
 test("older history preserves the newer balance and known account type", async () => {
   const older = { ...history, startDate: "2026-07-01", endDate: "2026-07-31", completeThrough: "2026-07-31",

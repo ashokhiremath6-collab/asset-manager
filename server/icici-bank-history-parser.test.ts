@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { DbsPositionedPage } from "./dbs-consolidated-statement-parser";
 import { parseIciciHistoryPages } from "./icici-bank-history-parser";
 import { bankPdfFullyCovered } from "@shared/bank-pdf-retention";
+import { iciciPages } from "./test-fixtures/icici-transaction-list";
 
 function page(): DbsPositionedPage[] {
   const rows: Array<[number, Array<[number, string]>]> = [
@@ -56,4 +57,19 @@ test("ICICI pages reconcile together when a transaction ID and date print on sep
   const gap = structuredClone(pages);
   gap[1].lines[1].items.find(item => item.x < 30)!.text = "3";
   assert.throws(() => parseIciciHistoryPages(gap), /incomplete or out of order/);
+});
+test("ICICI pages cannot silently skip a page or combine different account headings", () => {
+  const pages = iciciPages();
+  assert.equal(parseIciciHistoryPages(pages).transactions.length, 3);
+  assert.throws(() => parseIciciHistoryPages([pages[0], pages[2]]), /incomplete or out of order/);
+  const blank = structuredClone(pages);
+  blank[1].lines = [];
+  assert.throws(() => parseIciciHistoryPages(blank), /no recognizable transaction rows/);
+  const mixed = structuredClone(pages);
+  mixed[1].lines.unshift({
+    page: 2, y: 1200,
+    items: [{ x: 220, text: "Transactions List - -OTHER OWNER (INR) - 999999999999" }],
+    line: "Transactions List - -OTHER OWNER (INR) - 999999999999",
+  });
+  assert.throws(() => parseIciciHistoryPages(mixed), /different accounts or owners/);
 });

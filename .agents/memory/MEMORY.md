@@ -88,6 +88,7 @@
 - [Imported return provenance](imported-return-provenance.md) — snapshot dates are not document dates; imported percentages do not establish verified XIRR or vault files.
 - [Stock XIRR valuation parity](stock-xirr-valuation-parity.md) — bundle returns with displayed dated values; separate stale performance responses must not override them.
 - [TypeScript release checks](typescript-release-check.md) — fresh checks avoid stale compiler diagnostics; preserve strictness and audit provenance.
+- [TSX test glob expansion](tsx-test-globs.md) — tsx expands unmatched shell globs itself; verify runner behavior before claiming tests were skipped.
 - [Stock entry removal](stock-entry-removal.md) — archive instead of inventing a sale; preserve owner markers, use new replacement IDs, and await source refetches.
 - [Merger share accounting](stock-merger-accounting.md) — non-cash exchanges carry cost; undo both sides together; never synthesize purchase flows from transferred cost.
 - [Integration test global state](integration-test-global-state.md) — separate test processes and synthetic tenants still share database-backed market caches.

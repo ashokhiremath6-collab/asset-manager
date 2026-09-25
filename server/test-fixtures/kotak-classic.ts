@@ -36,7 +36,7 @@ export function classicPages(combined = false): DbsPositionedPage[] {
 }
 
 /** Minimal valid text PDF for real multipart route tests. */
-export function classicPdf(pages = classicPages()): Buffer {
+export function classicPdf(pages = classicPages(), size = { width: 720, height: 840 }): Buffer {
   const fontId = 3 + 2 * pages.length;
   const objects: string[] = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -46,7 +46,7 @@ export function classicPdf(pages = classicPages()): Buffer {
     const content = pages[i].lines.flatMap(line => line.items.map(item =>
       `BT /F1 9 Tf ${item.x} ${line.y} Td (${item.text.replace(/([\\()])/g, "\\$1")}) Tj ET`,
     )).join("\n");
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 840] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${4 + 2 * i} 0 R >>`,
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${size.width} ${size.height}] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${4 + 2 * i} 0 R >>`,
       `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`);
   }
   objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");

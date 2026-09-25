@@ -18,9 +18,20 @@ export function parseIciciHistoryPages(pages: DbsPositionedPage[]): BankStatemen
       line.items.some(item => /Cr\/Dr/.test(item.text)))) {
     throw new Error("This is not a supported ICICI INR transaction table.");
   }
+  const isRowStart = (line: DbsPositionedPage["lines"][number]) => line.items.some(item =>
+    item.x >= 30 && item.x < 150 &&
+    (datePattern.test(item.text) || separateDatePattern.test(item.text)));
+  if (pages.some(page => !page.lines.some(isRowStart))) {
+    throw new Error("An ICICI page has no recognizable transaction rows. Nothing was imported.");
+  }
+  const headings = lines.map(line =>
+    line.line.match(/Transactions List\s*-\s*-\s*(.+?)\s*\(INR\)\s*-\s*(\d{8,})/i))
+    .filter((match): match is RegExpMatchArray => !!match);
+  if (headings.some(match => match[1].trim() !== heading[1].trim() || match[2] !== heading[2])) {
+    throw new Error("ICICI pages identify different accounts or owners. Nothing was imported.");
+  }
   const starts = lines.flatMap((line, index) =>
-    line.items.some(item => item.x >= 30 && item.x < 150 &&
-      (datePattern.test(item.text) || separateDatePattern.test(item.text))) ? [index] : []);
+    isRowStart(line) ? [index] : []);
   if (!starts.length || starts.length > 200) throw new Error("ICICI statement must have 1–200 complete transaction rows.");
   const transactions: BankHistoryTransaction[] = [];
   for (const [rowIndex, start] of starts.entries()) {

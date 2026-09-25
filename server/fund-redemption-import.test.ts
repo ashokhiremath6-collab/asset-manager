@@ -217,6 +217,59 @@ test("Short Term Fund sale opens explicit review when folio is absent and record
       "the source row and permanent sale history survive a full exit");
   });
 });
+test("corrected Short Term Fund goes through HTTP review, confirmation and safe retry", async () => {
+  const [holding] = await withTenantDbContext(userId, tenantId, async tx => {
+    const [created] = await tx.insert(equityLineHoldings).values({
+      tenantId, userId, bucket: "STF", name: "Example Liquid Fund(G)-Direct", entityName: "TEST OWNER",
+      quantity: 100, purchaseValue: 1000, currentValue: 2000, avgCost: 10, marketPrice: 20,
+      rawRowJson: { entityId, asOfDate: "2026-09-01" },
+    }).returning();
+    await tx.insert(holdingCorrections).values({
+      tenantId, actorUserId: userId, holdingFamily: "equity_line", holdingId: created.id,
+      correctionMode: "DIRECT", version: 1, beforeValues: created,
+      afterValues: { updatedAt: created.updatedAt.toISOString() },
+      reason: "A stored correction contains a JSON date string.",
+    });
+    return [created];
+  });
+  const row = stfRow(10);
+  row[3] = "Example Liquid Fund - Direct Plan Growth Plan - Growth Option ( INF789F1AUT6)";
+  row[10] = "17-Sep-2026";
+  const bytes = sectioned([row]);
+  const form = (file: Buffer, selections?: unknown) => {
+    const data = new FormData();
+    data.append("file", new Blob([new Uint8Array(file)]), "example-redemptions.xlsx");
+    if (selections) data.append("selections", JSON.stringify(selections));
+    return data;
+  };
+  const reviewed = await fetch(`${base}/api/fund-redemptions/preview`,
+    { method: "POST", body: form(bytes) });
+  assert.equal(reviewed.status, 200, JSON.stringify(await reviewed.clone().json()));
+  const { rows } = await reviewed.json();
+  assert.equal(rows.length, 1);
+  const candidate = rows[0].candidates.find((c: any) => c.id === holding.id);
+  assert.equal(candidate?.kind, "STF");
+  assert.equal(rows[0].suggestedId, "", "a missing folio needs a human selection");
+  assert.equal((await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, holding.id)))[0].quantity, 100);
+  const selections = [{ fingerprint: rows[0].fingerprint, fundId: holding.id, version: candidate.version, verified: true }];
+  const changedRow = [...row]; changedRow[12] = 201;
+  const changed = await fetch(`${base}/api/fund-redemptions/confirm`,
+    { method: "POST", body: form(sectioned([changedRow]), selections) });
+  assert.equal(changed.status, 400, "changed evidence must not reuse an old review");
+  assert.equal((await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, holding.id)))[0].quantity, 100);
+  for (const expected of [1, 0]) {
+    const confirmed = await fetch(`${base}/api/fund-redemptions/confirm`,
+      { method: "POST", body: form(bytes, selections) });
+    assert.equal(confirmed.status, 200, JSON.stringify(await confirmed.clone().json()));
+    assert.equal((await confirmed.json()).saved, expected);
+  }
+  const [effective] = await withTenantDbContext(userId, tenantId, async tx => overlayHoldingRows(tx, tenantId,
+    "equity_line", await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, holding.id))));
+  assert.equal(effective.quantity, 90);
+  assert.equal(effective.currentValue, 1800);
+  assert.equal((await withTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(tradeTransactions).where(eq(tradeTransactions.appliedHoldingId, holding.id)))).length, 1);
+});
 async function review(rows: NonNullable<ReturnType<typeof parseRedemptions>>) {
   return withTenantDbContext(userId, tenantId, async tx => (await redemptionPreview(tx, tenantId, rows)).map(r => ({
     fingerprint: r.fingerprint, fundId: r.suggestedId, verified: true,
