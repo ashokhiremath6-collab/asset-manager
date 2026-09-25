@@ -2,13 +2,14 @@ import { bankCents, bankDecimal, mergeBankHistory, validBankDate, type BankState
 import type { DbsPositionedPage } from "./dbs-consolidated-statement-parser";
 
 const datePattern = /^S(\d+)\s+(\d{2})-(\d{2})-(\d{4})$/;
+const separateDatePattern = /^(\d{2})-(\d{2})-(\d{4})$/;
 const amountPattern = /^[\d,]+\.\d{2}$/;
 const cents = (value: string) => bankCents(value.replace(/,/g, ""));
 
-/** Only the positioned, single-page ICICI "Detailed Statement / Transactions List" layout. */
+/** Positioned ICICI "Detailed Statement / Transactions List" pages, reconciled as one ledger. */
 export function parseIciciHistoryPages(pages: DbsPositionedPage[]): BankStatementHistory {
-  if (pages.length !== 1) throw new Error("This ICICI layout needs a single-page transaction table. Nothing was imported.");
-  const lines = pages[0].lines;
+  if (!pages.length) throw new Error("This ICICI PDF contains no transaction pages. Nothing was imported.");
+  const lines = pages.flatMap(page => page.lines);
   const text = lines.map(line => line.line).join("\n");
   const heading = text.match(/Transactions List\s*-\s*-\s*(.+?)\s*\(INR\)\s*-\s*(\d{8,})/i);
   if (!/DETAILED STATEMENT/i.test(text) || !heading ||
@@ -18,13 +19,18 @@ export function parseIciciHistoryPages(pages: DbsPositionedPage[]): BankStatemen
     throw new Error("This is not a supported ICICI INR transaction table.");
   }
   const starts = lines.flatMap((line, index) =>
-    line.items.some(item => item.x >= 30 && item.x < 150 && datePattern.test(item.text)) ? [index] : []);
+    line.items.some(item => item.x >= 30 && item.x < 150 &&
+      (datePattern.test(item.text) || separateDatePattern.test(item.text))) ? [index] : []);
   if (!starts.length || starts.length > 200) throw new Error("ICICI statement must have 1–200 complete transaction rows.");
   const transactions: BankHistoryTransaction[] = [];
   for (const [rowIndex, start] of starts.entries()) {
     const segment = lines.slice(start, starts[rowIndex + 1] ?? lines.length);
-    const headingItem = lines[start].items.find(item => item.x >= 30 && item.x < 150 && datePattern.test(item.text));
+    const headingItem = lines[start].items.find(item => item.x >= 30 && item.x < 150 &&
+      (datePattern.test(item.text) || separateDatePattern.test(item.text)));
     const match = headingItem?.text.match(datePattern);
+    const separateDate = headingItem?.text.match(separateDatePattern);
+    const separateIds = segment.flatMap(line => line.items.filter(item =>
+      item.x >= 30 && item.x < 150 && /^S\d+$/.test(item.text)));
     const serials = segment.flatMap(line => line.items.filter(item => item.x < 30 && /^\d+$/.test(item.text)));
     const directions = segment.flatMap(line => line.items.filter(item => item.x >= 690 && item.x < 735 && /^(CR|DR)$/.test(item.text)));
     const amounts = segment.flatMap(line => line.items.filter(item => item.x >= 735 && item.x < 825 && amountPattern.test(item.text)));
@@ -32,8 +38,10 @@ export function parseIciciHistoryPages(pages: DbsPositionedPage[]): BankStatemen
     // export. Rejoin only tokens printed within the balance column.
     const balanceTokens = segment.flatMap(line => line.items.filter(item => item.x >= 825 && item.x < 900 && /^[\d,.]+$/.test(item.text)));
     const balanceText = balanceTokens.map(item => item.text).join("");
-    const date = match ? `${match[4]}-${match[3]}-${match[2]}` : "";
-    if (!validBankDate(date) || serials.length !== 1 || Number(serials[0].text) !== rowIndex + 1 ||
+    const date = match ? `${match[4]}-${match[3]}-${match[2]}` :
+      separateDate ? `${separateDate[3]}-${separateDate[2]}-${separateDate[1]}` : "";
+    if (!validBankDate(date) || (match ? separateIds.length !== 0 : separateIds.length !== 1) ||
+      serials.length !== 1 || Number(serials[0].text) !== rowIndex + 1 ||
       directions.length !== 1 || amounts.length !== 1 || !amountPattern.test(balanceText) ||
       (transactions.length > 0 && date < transactions[transactions.length - 1].date)) {
       throw new Error(`ICICI transaction row ${rowIndex + 1} is incomplete or out of order. Nothing was imported.`);
@@ -42,7 +50,7 @@ export function parseIciciHistoryPages(pages: DbsPositionedPage[]): BankStatemen
     const balance = bankDecimal(cents(balanceText));
     transactions.push({
       sequence: rowIndex + 1, date,
-      reference: `S${match![1]}`,
+      reference: match ? `S${match[1]}` : separateIds[0].text,
       description: segment.flatMap(line => line.items.filter(item => item.x >= 390 && item.x < 690)
         .map(item => item.text)).join(" ").trim(),
       debit: directions[0].text === "DR" ? amount : "0.00",

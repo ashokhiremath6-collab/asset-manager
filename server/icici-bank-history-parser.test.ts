@@ -42,3 +42,18 @@ test("ICICI missing rows and inconsistent balances fail closed", () => {
   bad[0].lines[7].items.at(-1)!.text = "1,46,89,533.0";
   assert.throws(() => parseIciciHistoryPages(bad), /does not reconcile/);
 });
+
+test("ICICI pages reconcile together when a transaction ID and date print on separate lines", () => {
+  const pages = page();
+  const continuation = pages[0].lines.splice(6);
+  continuation[0].items[0] = { x: 108, text: "15-06-2026" };
+  continuation[1].items.push({ x: 43, text: "S87654321" });
+  pages.push({ page: 2, lines: continuation.map(line => ({ ...line, page: 2 })) });
+  const parsed = parseIciciHistoryPages(pages);
+  assert.equal(parsed.transactions.length, 2);
+  assert.equal(parsed.transactions[1].reference, "S87654321");
+  assert.equal(parsed.closingBalance, "14689532.04");
+  const gap = structuredClone(pages);
+  gap[1].lines[1].items.find(item => item.x < 30)!.text = "3";
+  assert.throws(() => parseIciciHistoryPages(gap), /incomplete or out of order/);
+});
