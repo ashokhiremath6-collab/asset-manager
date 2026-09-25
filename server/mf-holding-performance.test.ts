@@ -60,6 +60,35 @@ test("reconciled ledger takes precedence; partial or wrong-currency history cann
     assert.equal(calculateMfHoldingPerformance({ ...options, transactions: [row] }).calculatedXirr, null);
   }
 });
+test("a saved opening MF balance plus later linked redemptions can value a fractional remainder", () => {
+  const opening = { ...options.holding, quantity: 0.068, purchaseValue: 1.186,
+    purchaseDate: "28-06-2022", correction: {
+      sourceValues: { quantity: 2021938.9, purchaseValue: 35279000 },
+    } };
+  const redemptions = [
+    { id: "sale-1", action: "SELL", quantity: 881829, amount: 18194866 },
+    { id: "sale-2", action: "SELL", quantity: 702002.75, amount: 14484493 },
+    { id: "sale-3", action: "SELL", quantity: 438107.1, amount: 9039507 },
+  ].map(row => ({ ...row, appliedHoldingId: "fund", portfolioId: "portfolio",
+    entityId: "owner", currency: "INR", tradeDate: "2026-09-15" }));
+  const input = { ...options, holding: opening, transactions: redemptions,
+    currentValue: 1.42732, statementDate: "04-Sep-2026", valuationDate: "24-Sep-2026" };
+  const result = calculateMfHoldingPerformance(input);
+  assert.equal(result.calculationStatus, "ok");
+  assert.ok(result.calculatedXirr! > 3 && result.calculatedXirr! < 6);
+  assert.equal(result.includedFlowCount, 5);
+  assert.match(result.calculationBasis, /Estimated from the saved opening purchase/);
+  assert.match(result.historyReviewNote!, /not a verified purchase transaction/);
+  assert.deepEqual(result.ledgerIds, ["sale-1", "sale-2", "sale-3"]);
+  for (const changed of [
+    { ...input, holding: { ...opening, correction: null } },
+    { ...input, holding: { ...opening, quantity: 2 } },
+    { ...input, transactions: [{ ...redemptions[0], tradeDate: "2026-08-30" }, ...redemptions.slice(1)] },
+    { ...input, transactions: [{ ...redemptions[0], action: "BUY" }, ...redemptions.slice(1)] },
+  ]) {
+    assert.equal(calculateMfHoldingPerformance(changed).calculatedXirr, null);
+  }
+});
 test("XIRR follows added, corrected and removed current transactions without history certification", () => {
   const baseline = calculateMfHoldingPerformance(options);
   const added = calculateMfHoldingPerformance({ ...options, transactions: [buy] });

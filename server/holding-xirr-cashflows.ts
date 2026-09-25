@@ -143,6 +143,8 @@ type HoldingLedgerOptions = {
   portfolioId: string;
   transactions: LedgerTrade[];
   allowIdentityMatch: boolean;
+  /** Only for a separately verified saved opening balance; never relax ordinary ledger reconciliation. */
+  quantityTolerance?: number;
   // Coupon instruments often store face/notional quantity rather than
   // equity-like units. Their linked settlement leg is the authoritative cash
   // movement even when the security row's display quantity/price is corrected.
@@ -505,7 +507,7 @@ export function buildHoldingLedgerCashFlows(
   });
   if (!projection) return null;
   const currentQuantity = Number(opts.holding.quantity || 0);
-  const tolerance = Math.max(1e-6, Math.abs(currentQuantity) * 1e-5);
+  const tolerance = Math.max(1e-6, Math.abs(currentQuantity) * 1e-5, opts.quantityTolerance || 0);
   if (Math.abs(projection.netQuantity - currentQuantity) > tolerance) {
     onDiagnostic?.({
       ...(projectionDiagnostic || {

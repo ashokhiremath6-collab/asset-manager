@@ -1070,7 +1070,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     </td>
                     <td className="px-1.5 py-1.5 text-right">
                       {h.irr != null ? (
-                        <span data-testid={`text-${testIdPrefix}-xirr-${h.id}`} className={`font-mono text-xs tabular-nums ${showBenchmark ? benchmarkXirrColour(h.irr, comparableBenchmarkXirr(h.performance)) : posNeg(h.irr)}`}>{h.irr.toFixed(2)}%</span>
+                        <span data-testid={`text-${testIdPrefix}-xirr-${h.id}`} title={h.performance?.historyReviewNote || undefined} className={`font-mono text-xs tabular-nums ${showBenchmark ? benchmarkXirrColour(h.irr, comparableBenchmarkXirr(h.performance)) : posNeg(h.irr)}`}>{h.irr.toFixed(2)}%</span>
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
                     {showCurrentHoldingsXirr && <td className="px-1.5 py-1.5 text-right" title={h.currentHoldingsXirrReason || "Purchases, partial sales and dividends since the last full exit, plus the current dated value."}>
@@ -1136,10 +1136,12 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     </td>
                     {!hide.has("quantity") && (
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground">
-                      {h.quantity != null ? (isLiquidBeesHolding(h)
+                      {h.quantity != null ? (isLiquidBeesHolding(h) || (h.quantity !== 0 && Math.round(h.quantity) === 0)
                         ? h.quantity.toLocaleString("en-IN", { maximumFractionDigits: 6 })
                         : Math.round(h.quantity).toLocaleString("en-IN")) : "—"}
                       {isLiquidBeesResidual(h) && <span className="block text-[10px] font-sans text-muted-foreground" title="Fractional Liquid BeES units retained after selling the whole units.">Residual holding</span>}
+                      {h.quantity != null && h.quantity !== 0 && Math.round(h.quantity) === 0 && !isLiquidBeesResidual(h)
+                        && <span className="block text-[10px] font-sans text-muted-foreground">Fractional units</span>}
                     </td>
                     )}
                     {!hide.has("avgCost") && (
