@@ -113,8 +113,8 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
         ], quantityTolerance: unitTolerance,
       });
       if (flows) {
-        result.calculationBasis = "Estimated from the saved opening purchase date and cost, linked redemptions, and dated NAV. No original purchase transaction is recorded.";
-        result.historyReviewNote = "The opening cost and date come from the imported holding, not a verified purchase transaction. The redemption units reconcile within the precision of the saved units.";
+        result.calculationBasis = "Calculated from the saved single-date purchase and original cost, linked redemptions, and dated NAV. The purchase is stored on the imported holding rather than as a separate transaction row.";
+        result.historyReviewNote = "The imported holding supplies one opening purchase; the transaction list contains the later redemptions. No duplicate purchase was added.";
       }
     }
   } else {

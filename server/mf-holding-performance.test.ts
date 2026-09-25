@@ -77,8 +77,8 @@ test("a saved opening MF balance plus later linked redemptions can value a fract
   assert.equal(result.calculationStatus, "ok");
   assert.ok(result.calculatedXirr! > 3 && result.calculatedXirr! < 6);
   assert.equal(result.includedFlowCount, 5);
-  assert.match(result.calculationBasis, /Estimated from the saved opening purchase/);
-  assert.match(result.historyReviewNote!, /not a verified purchase transaction/);
+  assert.match(result.calculationBasis, /saved single-date purchase and original cost/);
+  assert.match(result.historyReviewNote!, /No duplicate purchase was added/);
   assert.deepEqual(result.ledgerIds, ["sale-1", "sale-2", "sale-3"]);
   for (const changed of [
     { ...input, holding: { ...opening, correction: null } },
