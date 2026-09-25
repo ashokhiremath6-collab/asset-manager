@@ -30,3 +30,30 @@ test("bank descriptions identify same-name accounts, flag missing numbers and re
   await expect(page.getByTestId("bank-account-second").getByTestId("bank-account-number")).toHaveText("Account no. ••••••••1234");
   await expect(page.getByText("001234567890", { exact: false })).toHaveCount(0);
 });
+
+test("bank accounts are grouped alphabetically by holder, with unassigned last", async ({ page }) => {
+  const account = (id: string, holder: string | null) => ({
+    id, bankName: `Bank ${id}`, entityName: holder, entityId: holder,
+    accountType: "SAVINGS", accountNumber: id, crn: null,
+    currency: "INR", latestBalance: "100.00", balanceDate: "2026-08-28", legacy: false,
+  });
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/user") return route.fulfill({ json: { id: "test-user", username: "example" } });
+    if (path === "/api/workspace/revision") return route.fulfill({ json: { scope: "test", revision: "0" } });
+    if (path === "/api/bank-cash") return route.fulfill({ json: [
+      account("z1", "Zoe Holder"), account("a1", "Alice Holder"),
+      account("missing", null), account("z2", "Zoe Holder"), account("a2", "Alice Holder"),
+    ] });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/bank-cash");
+  const groups = page.getByTestId("bank-account-groups").locator("section");
+  await expect(groups.locator(":scope > div:first-child > h2")).toHaveText(["Alice Holder", "Zoe Holder", "Unassigned"]);
+  await expect(groups.nth(0).getByTestId("bank-account-a1")).toBeVisible();
+  await expect(groups.nth(0).getByTestId("bank-account-a2")).toBeVisible();
+  await expect(groups.nth(1).getByTestId("bank-account-z1")).toBeVisible();
+  await expect(groups.nth(1).getByTestId("bank-account-z2")).toBeVisible();
+  await expect(groups.nth(2).getByTestId("bank-account-missing")).toBeVisible();
+  await expect(page.getByText("5 visible accounts")).toBeVisible();
+});

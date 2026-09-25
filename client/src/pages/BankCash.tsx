@@ -72,6 +72,23 @@ export default function BankCash() {
   const [fdTransfer, setFdTransfer] = useState<BankCashAccount | null>(null);
   const { data, isLoading, isError, error, refetch } = useQuery<BankCashAccount[]>({ queryKey: ["/api/bank-cash"], queryFn: api.getBankCash });
   const accounts = useMemo(() => (data || []).filter(a => filter.matchesId(a.entityId) && filter.matchesName(a.entityName)), [data, filter]);
+  const accountGroups = useMemo(() => {
+    const groups = new Map<string, { holder: string; accounts: BankCashAccount[] }>();
+    for (const account of accounts) {
+      const holder = account.entityName?.trim().replace(/\s+/g, " ") || "Unassigned";
+      const key = holder === "Unassigned" ? "" : holder.toLocaleLowerCase("en");
+      if (!groups.has(key)) groups.set(key, { holder, accounts: [] });
+      groups.get(key)!.accounts.push(account);
+    }
+    let firstSerial = 1;
+    return Array.from(groups, ([key, group]) => ({ key, ...group }))
+      .sort((a, b) => !a.key ? 1 : !b.key ? -1 : a.holder.localeCompare(b.holder, "en", { sensitivity: "base" }))
+      .map(group => {
+        const result = { ...group, firstSerial };
+        firstSerial += group.accounts.length;
+        return result;
+      });
+  }, [accounts]);
   const totals = useMemo(() => {
     const byCurrency = new Map<string, bigint>();
     for (const account of accounts) {
@@ -113,8 +130,16 @@ export default function BankCash() {
       {isLoading && <div className="grid gap-3"><Skeleton /><Skeleton /><Skeleton /></div>}
       {isError && <Card className="border-destructive/30 bg-destructive/5"><CardContent className="flex items-center justify-between gap-4 py-7"><div><p className="font-medium">The cash register could not be loaded.</p><p className="mt-1 text-sm text-muted-foreground">{errText(error)}</p></div><Button variant="outline" onClick={() => refetch()}><RefreshCw className="mr-2 size-4" />Retry</Button></CardContent></Card>}
       {!isLoading && !isError && accounts.length === 0 && <Card className="border-dashed"><CardContent className="flex flex-col items-center py-16 text-center"><Landmark className="mb-4 size-10 text-primary/50" /><h2 className="font-semibold">No cash accounts in this view</h2><p className="mt-2 max-w-sm text-sm text-muted-foreground">Add an account or review a bank statement. Entity assignment is always explicit.</p><Button className="mt-5" onClick={() => setEditor("new")}><Plus className="mr-2 size-4" />Add first account</Button></CardContent></Card>}
-      <div className="grid gap-3">
-        {accounts.map((account, serialIndex) => <AccountRow key={account.id} serialNumber={serialIndex + 1} account={account} privacyMode={privacyMode} onDetail={() => setDetail(account)} onEdit={() => setEditor(account)} onImport={() => { setStatementAccount(account); setImportOpen(true); }} onMove={() => setFdTransfer(account)} onDelete={() => { if (!account.legacy && window.confirm(`Remove ${account.bankName}?`)) remove.mutate(account.id); }} />)}
+      <div className="space-y-7" data-testid="bank-account-groups">
+        {accountGroups.map(group => <section key={group.key} aria-label={`${group.holder} bank accounts`} className="space-y-3">
+          <div className="flex items-center justify-between gap-3 border-b pb-2">
+            <h2 className="text-base font-semibold">{group.holder}</h2>
+            <span className="text-xs text-muted-foreground">{group.accounts.length} {group.accounts.length === 1 ? "account" : "accounts"}</span>
+          </div>
+          <div className="grid gap-3">
+            {group.accounts.map((account, index) => <AccountRow key={account.id} serialNumber={group.firstSerial + index} account={account} privacyMode={privacyMode} onDetail={() => setDetail(account)} onEdit={() => setEditor(account)} onImport={() => { setStatementAccount(account); setImportOpen(true); }} onMove={() => setFdTransfer(account)} onDelete={() => { if (!account.legacy && window.confirm(`Remove ${account.bankName}?`)) remove.mutate(account.id); }} />)}
+          </div>
+        </section>)}
       </div>
       <BankCashBridge accounts={accounts} onOpen={setDetail} />
       <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-3.5 text-primary" /> Import statements & transactions retains necessary PDFs privately; verified fully covered copies are removed while history and audit details remain. The separate balance-only review does not retain files.</p>
