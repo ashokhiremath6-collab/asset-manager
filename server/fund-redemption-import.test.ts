@@ -176,6 +176,13 @@ test("equity redemption requires exact PAN, ISIN and folio, and updates value on
 test("Short Term Fund sale opens explicit review when folio is absent and records only verified proceeds", async () => {
   const rows = parseRedemptions(sectioned([stfRow(10), stfRow(20)]))!;
   await withTenantDbContext(userId, tenantId, async tx => {
+    const [initial] = await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, stfHoldingId));
+    await tx.insert(holdingCorrections).values({
+      tenantId, actorUserId: userId, holdingFamily: "equity_line", holdingId: stfHoldingId,
+      correctionMode: "DIRECT", version: 1, beforeValues: initial,
+      afterValues: { updatedAt: initial.updatedAt.toISOString() },
+      reason: "A saved correction serializes dates as JSON text.",
+    });
     const preview = await redemptionPreview(tx, tenantId, rows);
     assert.equal(preview[0].suggestedId, "", "a missing register folio must not auto-link");
     const candidate = preview[0].candidates.find(c => c.kind === "STF");

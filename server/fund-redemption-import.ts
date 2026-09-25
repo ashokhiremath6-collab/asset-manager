@@ -49,11 +49,17 @@ async function shortTermCandidates(tx: TenantDbTx, tenantId: string, rows: Redem
       (holding.isin && (!row.isin || norm(holding.isin) !== row.isin)) ||
       (folio && norm(folio) !== row.folio && !alias) ||
       holding.quantity == null || holding.quantity < 0) return [];
+    // A correction's JSON overlay can contain a string-valued updatedAt.
+    // Version against the actual source row timestamp instead of calling
+    // Date methods on an overlaid JSON value.
+    const sourceUpdatedAt = holding.correction?.sourceValues?.updatedAt ?? holding.updatedAt;
+    const updatedAt = sourceUpdatedAt instanceof Date ? sourceUpdatedAt : new Date(String(sourceUpdatedAt));
+    if (Number.isNaN(updatedAt.getTime())) throw new Error("Short Term Fund holding has an invalid update date. Correct the holding before importing.");
     return [{
       id: holding.id, kind: "STF" as const, entityId: owner.id,
       name: holding.name, owner: owner.name, folio: folio || null, units: holding.quantity,
       asOfDate: String(raw.asOfDate || "") || null,
-      version: `${holding.updatedAt.toISOString()}:${holding.quantity}:${holding.correction?.version || 0}`,
+      version: `${updatedAt.toISOString()}:${holding.quantity}:${holding.correction?.version || 0}`,
       folioAlias: alias, exact: !!holding.isin && !!folio && norm(folio) === row.folio,
     }];
   })]));
