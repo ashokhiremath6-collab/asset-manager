@@ -334,6 +334,7 @@ export default function FixedIncome() {
     const gainPctVal = purchaseValue != null && purchaseValue !== 0 && h.currentValue != null ? ((h.currentValue - purchaseValue) / purchaseValue) * 100 : null;
     return {
       id: h.id,
+      entityId: h.entityId,
       name: h.instrumentName,
       subLabel: [(h as any).entityId ? entityMap.get((h as any).entityId) : null, typeLabel].filter(Boolean).join(" · ") || null,
       groupId: bucket.id,
@@ -653,7 +654,7 @@ export default function FixedIncome() {
           {viewMode === "chevron" ? (
             <Card>
               <CardContent className="p-0">
-                <ChevronHoldingsTable testIdPrefix="fi" rows={chevronRows} editEndpoint={(id) => `/api/fixed-income/${id}`} editMethod="POST" correctionFamily="fixed_income" editNotice="This imported holding is corrected as an immutable overlay. The source statement is retained and downstream value and return calculations will refresh." editFields={[{ key: "name", apiKey: "instrumentName" }, { key: "quantity", apiKey: "quantity" }, { key: "currentValue", apiKey: "currentValue" }]} />
+                <ChevronHoldingsTable testIdPrefix="fi" rows={chevronRows} editEndpoint={(id) => `/api/fixed-income/${id}`} editMethod="POST" correctionFamily="fixed_income" editNotice="This imported holding is corrected as an immutable overlay. The source statement is retained and downstream value and return calculations will refresh." editFields={[{ key: "name", apiKey: "instrumentName" }, { key: "entityId", apiKey: "entityId" }, { key: "quantity", apiKey: "quantity" }, { key: "currentValue", apiKey: "currentValue" }]} />
               </CardContent>
             </Card>
           ) : (

@@ -12,6 +12,7 @@ import { MfStatementHistoryReview } from "@/components/MfStatementHistoryReview"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
@@ -37,6 +38,7 @@ import { isLiquidBeesHolding, isLiquidBeesResidual } from "@shared/liquid-bees-r
  */
 export interface ChevronRow {
   id: string;
+  entityId?: string | null;
   statementHistoryHoldingId?: string;
   deleteDisabledReason?: string | null;
   deleteRequestBody?: Record<string, unknown>;
@@ -342,7 +344,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
 /** One editable field in the row "⋮ → Edit entry" dialog. */
 export interface ChevronEditField {
   /** Which ChevronRow value pre-fills the input. */
-  key: "name" | "folio" | "isin" | "purchaseDate" | "quantity" | "avgCost" | "marketPrice" | "purchaseValue" | "currentValue" | "irr";
+  key: "name" | "entityId" | "folio" | "isin" | "purchaseDate" | "quantity" | "avgCost" | "marketPrice" | "purchaseValue" | "currentValue" | "irr";
   /** Field name sent in the PATCH/PUT body (backing table's column, e.g. "companyName"). */
   apiKey: string;
   label?: string;
@@ -350,6 +352,7 @@ export interface ChevronEditField {
 
 const EDIT_FIELD_DEFAULTS: Record<ChevronEditField["key"], { label: string; numeric: boolean }> = {
   name: { label: "Name", numeric: false },
+  entityId: { label: "Entity", numeric: false },
   folio: { label: "Folio Number", numeric: false },
   isin: { label: "ISIN", numeric: false },
   purchaseDate: { label: "Purchase Date", numeric: false },
@@ -384,6 +387,12 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
   }, [row, configuredFields]);
   const [draft, setDraft] = useState<Record<string, string>>(initial);
   const [reason, setReason] = useState("");
+  const hasEntityField = configuredFields.some((field) => field.key === "entityId");
+  const { data: entityChoices = [], isLoading: entitiesLoading, error: entitiesError, refetch: retryEntities } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["holding-correction-entities"],
+    queryFn: async ({ signal }) => (await apiRequest("GET", "/api/entities", undefined, AbortSignal.any([signal, AbortSignal.timeout(15_000)]))).json(),
+    enabled: hasEntityField,
+  });
   const { data: correctionState, isLoading: correctionStateLoading, isFetching: correctionStateFetching, error: correctionStateError, refetch: retryCorrectionState } = useQuery<{
     version: number;
     sourceKind?: string;
@@ -522,18 +531,43 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
             return (
               <div key={f.key}>
                 <label htmlFor={`holding-edit-${f.key}`} className="block text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{f.label || def.label}{readOnly && <span className="ml-2 normal-case tracking-normal">(read-only)</span>}</label>
-                <Input
-                  id={`holding-edit-${f.key}`}
-                  value={readOnly ? initial[f.key] ?? "" : draft[f.key] ?? ""}
-                  readOnly={readOnly}
-                  disabled={!!correctionFamily && correctionStateLoading}
-                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: f.key === "isin" ? e.target.value.toUpperCase() : e.target.value }))}
-                  inputMode={def.numeric ? "decimal" : "text"}
-                  className={`h-8 text-sm font-mono ${readOnly ? "bg-muted text-muted-foreground" : ""}`}
-                  data-testid={`input-edit-${f.key}`}
-                  placeholder={f.key === "purchaseDate" ? "DD-MM-YY" : f.key === "folio" ? "e.g. 12345678/90" : f.key === "isin" ? "e.g. INF000A01023" : undefined}
-                  maxLength={f.key === "purchaseDate" ? 10 : f.key === "folio" ? 60 : f.key === "isin" ? 12 : undefined}
-                />
+                {f.key === "entityId" ? (
+                  <>
+                    <Select
+                      value={draft.entityId || "__none__"}
+                      onValueChange={(value) => setDraft((d) => ({ ...d, entityId: value === "__none__" ? "" : value }))}
+                      disabled={readOnly || entitiesLoading || !!entitiesError || (!!correctionFamily && correctionStateLoading)}
+                    >
+                      <SelectTrigger id="holding-edit-entityId" className="h-8 text-sm" data-testid="select-edit-entity">
+                        <SelectValue placeholder="Choose an entity" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">Unassigned</SelectItem>
+                        {entityChoices.map((entity) => (
+                          <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {entitiesError && (
+                      <div role="alert" className="mt-1 text-xs text-destructive">
+                        Could not load entities. <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => void retryEntities()}>Retry</Button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <Input
+                    id={`holding-edit-${f.key}`}
+                    value={readOnly ? initial[f.key] ?? "" : draft[f.key] ?? ""}
+                    readOnly={readOnly}
+                    disabled={!!correctionFamily && correctionStateLoading}
+                    onChange={(e) => setDraft((d) => ({ ...d, [f.key]: f.key === "isin" ? e.target.value.toUpperCase() : e.target.value }))}
+                    inputMode={def.numeric ? "decimal" : "text"}
+                    className={`h-8 text-sm font-mono ${readOnly ? "bg-muted text-muted-foreground" : ""}`}
+                    data-testid={`input-edit-${f.key}`}
+                    placeholder={f.key === "purchaseDate" ? "DD-MM-YY" : f.key === "folio" ? "e.g. 12345678/90" : f.key === "isin" ? "e.g. INF000A01023" : undefined}
+                    maxLength={f.key === "purchaseDate" ? 10 : f.key === "folio" ? 60 : f.key === "isin" ? 12 : undefined}
+                  />
+                )}
                 {f.key === "isin" && (
                   <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
                     Enter the exact 12-character ISIN from your statement. This identifies the security or fund plan; it is not the folio number.
@@ -551,7 +585,7 @@ function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClos
         </div>
         <div className="flex justify-end gap-2 mt-2">
           <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" disabled={saveMut.isPending || (!!correctionFamily && (correctionStateLoading || correctionStateFetching || !!correctionStateError || !correctionState))} onClick={save} data-testid="button-save-edit">
+          <Button size="sm" disabled={saveMut.isPending || (hasEntityField && (entitiesLoading || !!entitiesError)) || (!!correctionFamily && (correctionStateLoading || correctionStateFetching || !!correctionStateError || !correctionState))} onClick={save} data-testid="button-save-edit">
             {saveMut.isPending ? "Saving…" : saveLabel}
           </Button>
         </div>
