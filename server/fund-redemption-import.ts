@@ -2,13 +2,14 @@ import * as XLSX from "xlsx";
 import { createHash } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
-  debtFunds, entities, equityHoldings, holdingCorrections, portfolios,
+  debtFunds, entities, equityHoldings, equityLineHoldings, holdingCorrections, portfolios,
   snapshots, tradeTransactions,
 } from "@shared/schema";
 import { assetDateToIso } from "@shared/asset-date";
 import { overlayHoldingRows } from "./holding-corrections";
 import { selectCanonicalSnapshot } from "./current-value-aggregation";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
+import { stfTradeIdentityLockKey } from "./stf-trade";
 import type { TenantDbTx } from "./tenantContext";
 
 const norm = (value: unknown) => String(value ?? "").trim().replace(/\s+/g, " ").toUpperCase();
@@ -29,7 +30,34 @@ export type RedemptionRow = {
 type RedemptionCandidate = {
   id: string; name: string; owner: string; folio: string | null; units: number | null;
   asOfDate: string | null; version: string; folioAlias: boolean; exact: boolean;
-} & ({ kind: "DEBT_FUND" } | { kind: "EQUITY_MF"; portfolioId: string; snapshotId: string; entityId: string });
+} & ({ kind: "DEBT_FUND" } | { kind: "STF"; entityId: string } | { kind: "EQUITY_MF"; portfolioId: string; snapshotId: string; entityId: string });
+
+const schemeKey = (value: string) => norm(value).replace(/\bINF[A-Z0-9]{9}\b/g, "")
+  .replace(/\b(DIRECT|PLAN|GROWTH|OPTION|ISIN)\b|\(G\)/g, "").replace(/[^A-Z0-9]/g, "");
+
+async function shortTermCandidates(tx: TenantDbTx, tenantId: string, rows: RedemptionRow[], owners: (typeof entities.$inferSelect)[]) {
+  const holdings = await overlayHoldingRows(tx, tenantId, "equity_line", await tx.select().from(equityLineHoldings)
+    .where(and(eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, "STF"))));
+  return new Map(rows.map((row, index) => [index, holdings.flatMap(holding => {
+    const raw = (holding.rawRowJson || {}) as Record<string, unknown>;
+    const owner = owners.find(o => o.id === raw.entityId) || owners.find(o => norm(o.name) === norm(holding.entityName));
+    const folio = String(raw.accountId || raw.folioNo || "").trim();
+    const alias = !!folio && folioReviewAlias(folio, row.folio);
+    // Missing register identifiers require an explicit choice, never auto-link.
+    if (!owner || norm(owner.panNumber) !== row.pan || !schemeKey(holding.name) ||
+      schemeKey(holding.name) !== schemeKey(row.scheme) ||
+      (holding.isin && (!row.isin || norm(holding.isin) !== row.isin)) ||
+      (folio && norm(folio) !== row.folio && !alias) ||
+      holding.quantity == null || holding.quantity < 0) return [];
+    return [{
+      id: holding.id, kind: "STF" as const, entityId: owner.id,
+      name: holding.name, owner: owner.name, folio: folio || null, units: holding.quantity,
+      asOfDate: String(raw.asOfDate || "") || null,
+      version: `${holding.updatedAt.toISOString()}:${holding.quantity}:${holding.correction?.version || 0}`,
+      folioAlias: alias, exact: !!holding.isin && !!folio && norm(folio) === row.folio,
+    }];
+  })]));
+}
 
 /** null means this is not a transaction workbook; malformed transactions never fall back to holdings. */
 export function parseRedemptions(buffer: Buffer): RedemptionRow[] | null {
@@ -177,6 +205,7 @@ export async function redemptionPreview(tx: TenantDbTx, tenantId: string, rows: 
   const funds = await tx.select().from(debtFunds).where(eq(debtFunds.tenantId, tenantId));
   const trades = await tx.select().from(tradeTransactions).where(and(eq(tradeTransactions.tenantId, tenantId), eq(tradeTransactions.action, "SELL")));
   const equityCandidates = await equityMfCandidates(tx, tenantId, rows, owners);
+  const stfCandidates = await shortTermCandidates(tx, tenantId, rows, owners);
   return rows.map((row, index) => {
     const duplicate = trades.some(t => t.rowFingerprint === row.fingerprint);
     const candidates: RedemptionCandidate[] = funds.flatMap(f => {
@@ -190,6 +219,7 @@ export async function redemptionPreview(tx: TenantDbTx, tenantId: string, rows: 
         exact: norm(owner.panNumber) === row.pan && norm(f.sourceFolio) === row.folio && norm(f.fundName) === norm(row.scheme) }];
     });
     candidates.push(...(equityCandidates.get(index) || []));
+    candidates.push(...(stfCandidates.get(index) || []));
     const exact = candidates.filter(c => c.exact);
     return { ...row, evidence: undefined, duplicate, candidates, suggestedId: exact.length === 1 ? exact[0].id : "" };
   });
@@ -220,6 +250,17 @@ export async function confirmRedemptions(
       const [locked] = await tx.select({ id: equityHoldings.id }).from(equityHoldings)
         .where(eq(equityHoldings.id, id)).for("update");
       if (locked) versions.set(id, candidate.version);
+    } else if (candidate.kind === "STF") {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`holding-correction:${tenantId}:equity_line:${id}`}))`);
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${stfTradeIdentityLockKey({
+        tenantId, requestedName: candidate.name, requestedEntityName: candidate.owner,
+      })}))`);
+      const [locked] = await tx.select({ id: equityLineHoldings.id }).from(equityLineHoldings)
+        .where(and(eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.id, id))).for("update");
+      if (locked) {
+        const fresh = (await redemptionPreview(tx, tenantId, rows)).flatMap(r => r.candidates).find(c => c.id === id);
+        if (fresh) versions.set(id, fresh.version);
+      }
     } else {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`holding-correction:${tenantId}:debt_fund:${id}`}))`);
       const [locked] = await tx.select({ id: debtFunds.id, updatedAt: debtFunds.updatedAt }).from(debtFunds)
@@ -298,6 +339,62 @@ export async function confirmRedemptions(
         notes: "Reviewed redemption statement. Printed proceeds retained; NAV rounding may differ. Not a bank credit.",
       });
       processed.add(stored.id);
+      saved++;
+      continue;
+    }
+    if (candidate.kind === "STF") {
+      const [stored] = await tx.select().from(equityLineHoldings).where(and(
+        eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.id, choice.fundId),
+        eq(equityLineHoldings.bucket, "STF"),
+      ));
+      if (!stored) throw new Error(`${row.scheme}: the selected Short Term Fund is no longer available.`);
+      const [fund] = await overlayHoldingRows(tx, tenantId, "equity_line", [stored]);
+      const asOfText = (fund.rawRowJson as any)?.asOfDate;
+      const asOf = assetDateToIso(asOfText);
+      if (asOfText && !asOf) throw new Error(`${row.scheme}: the holding's statement date is invalid.`);
+      if (asOf && asOf >= row.date) throw new Error(`${row.scheme}: the holding statement is on or after this redemption. Reconcile history first.`);
+      const unitTolerance = Math.max(0.00001, (fund.quantity || 0) * 0.0000001);
+      if (!fund.quantity || fund.quantity <= 0 || row.units > fund.quantity + unitTolerance)
+        throw new Error(`${row.scheme}: redemption exceeds the currently recorded Short Term Fund units.`);
+      const existing = await tx.select().from(tradeTransactions).where(and(
+        eq(tradeTransactions.tenantId, tenantId), eq(tradeTransactions.entityId, candidate.entityId),
+        eq(tradeTransactions.tradeDate, row.date), eq(tradeTransactions.action, "SELL"),
+      ));
+      if (existing.some(t => (t.appliedHoldingId === fund.id || (norm(t.isin) === row.isin && norm(t.accountId) === row.folio)) &&
+        Math.abs(t.quantity - row.units) < Math.max(.001, row.units * 1e-7) &&
+        Math.abs((t.amount ?? 0) - row.amount) < Math.max(.02, row.amount * 1e-7)))
+        throw new Error(`${row.scheme}: a matching sale already exists in the ledger. Review it before importing.`);
+      const remaining = Math.abs(row.units - fund.quantity) <= unitTolerance ? 0 : fund.quantity - row.units;
+      const ratio = remaining / fund.quantity;
+      const oldCost = fund.purchaseValue;
+      const oldValue = fund.currentValue;
+      const unitCost = fund.avgCost ?? (oldCost != null ? oldCost / fund.quantity : null);
+      const next = {
+        quantity: remaining, purchaseValue: remaining === 0 ? 0 : oldCost == null ? null : oldCost * ratio,
+        currentValue: remaining === 0 ? 0 : oldValue == null ? null : oldValue * ratio, irrPct: null,
+      };
+      await tx.insert(holdingCorrections).values({
+        tenantId, actorUserId, holdingFamily: "equity_line", holdingId: fund.id,
+        correctionMode: "DIRECT", version: (fund.correction?.version || 0) + 1,
+        beforeValues: fund, afterValues: next,
+        reason: "Applied a reviewed Short Term Fund redemption; retained the previous holding evidence.",
+      });
+      await tx.update(equityLineHoldings).set({ ...next, updatedAt: new Date() }).where(and(
+        eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.id, fund.id),
+      ));
+      await tx.insert(tradeTransactions).values({
+        tenantId, entityId: candidate.entityId, entityName: candidate.owner, originalEntityName: row.owner,
+        portfolioName: "Short Term Funds", portfolioType: "SHORT_TERM_FUNDS",
+        action: "SELL", assetType: "short_term_fund", name: fund.name,
+        isin: fund.isin || row.isin || null, accountId: candidate.folio || row.folio,
+        tradeDate: row.date, quantity: row.units, price: row.price, amount: row.amount,
+        signedCashAmount: row.amount, avgCostAtSale: unitCost,
+        realizedGain: unitCost == null ? null : row.amount - row.units * unitCost,
+        currency: "INR", appliedHoldingId: fund.id, rowFingerprint: row.fingerprint,
+        sourceFileHash: fileHash, parserVersion: "fund-redemption-v1", evidenceJson: row.evidence,
+        notes: "Reviewed redemption statement. Printed proceeds retained; NAV rounding may differ. Not a bank credit.",
+      });
+      processed.add(fund.id);
       saved++;
       continue;
     }

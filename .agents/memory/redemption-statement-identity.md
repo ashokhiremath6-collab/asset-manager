@@ -26,3 +26,9 @@ Sectioned gain reports can put subscriptions and outflows on the same row under 
 **Why:** Broker outflow reports can contain a three-decimal indicative NAV that differs slightly from proceeds ÷ units, and can repeat an identical redemption row without a distinct transaction identifier.
 
 **How to apply:** Detect sectioned outflows before holdings parsing; retain printed proceeds rather than recalculating from displayed NAV. Permit only immaterial NAV display discrepancies, and fail closed with the source row numbers when two economic rows have identical identity, date, units and proceeds. Never silently deduplicate them.
+
+Older Short Term Fund register rows may have no stored folio or ISIN even when a broker's redemption workbook provides both. Such a row can be offered for explicit manual review only when its owner has the same verified PAN and its normalized scheme name agrees; it must never be auto-selected.
+
+**Why:** Treating the workbook as a fresh holdings snapshot creates false zero-valued positions; refusing every otherwise plausible sale solely because the legacy register lacks folio evidence prevents legitimate redemptions.
+
+**How to apply:** Route recognized redemption workbooks from Short Term Funds to the transaction review. Reject known identity conflicts, require the user to check the statement folio against source records when the register lacks it, and preserve the original row plus transaction ledger after a full exit.

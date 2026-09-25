@@ -2390,6 +2390,9 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       const file = req.file;
       if (!file) return res.status(400).json({ message: "No file uploaded" });
       if (!await unlockReqPdfs(req, res, tenantId)) return;
+      if (bucket === "STF" && !file.originalname?.toLowerCase().endsWith(".pdf") && parseRedemptions(file.buffer)) {
+        return res.json({ kind: "redemption_statement" });
+      }
       const rows = await parseEquityBucketFile(file.buffer, file.originalname || "", file.mimetype || "", bucket);
       res.json({ rows });
     } catch (err: any) {

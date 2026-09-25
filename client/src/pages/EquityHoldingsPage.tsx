@@ -18,6 +18,7 @@ import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
 import { ContractNotePanel } from "@/components/ContractNotePanel";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { EquityLineTradeDialog } from "@/components/EquityLineTradeDialog";
+import { FundRedemptionImport } from "@/components/FundRedemptionImport";
 import { Briefcase, Building2, Wallet, Clock, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid, Copy, Trash2 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
@@ -65,6 +66,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const queryClient = useQueryClient();
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [redemptionFile, setRedemptionFile] = useState<File | null>(null);
   const [showContractNote, setShowContractNote] = useState(false);
   const [showStatement, setShowStatement] = useState(false);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
@@ -76,9 +78,13 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
     refetchInterval: 60_000,
     staleTime: 60_000,
   });
-  const allLineHoldings: EquityLineHolding[] = Array.isArray(holdingsPayload)
+  const storedLineHoldings: EquityLineHolding[] = Array.isArray(holdingsPayload)
     ? holdingsPayload
     : holdingsPayload?.holdings || [];
+  // Keep fully redeemed Short Term Funds in the source and trade history,
+  // without displaying an exhausted zero-unit position as a current holding.
+  const allLineHoldings = storedLineHoldings.filter(h => config.bucket !== "STF" ||
+    !(h.quantity === 0 && h.purchaseValue === 0 && h.currentValue === 0));
   const payloadValuationCoverage = Array.isArray(holdingsPayload) ? undefined : holdingsPayload?.valuationCoverage || holdingsPayload?.coverage;
   const globalEntityFilter = useEntityFilter();
   const holdings = allLineHoldings.filter((h) => globalEntityFilter.matchesName((h as any).entityName));
@@ -129,11 +135,14 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               <DialogHeader>
                 <DialogTitle>Import {config.title}</DialogTitle>
                 <DialogDescription>
-                  Upload the Wealth Register Excel (.xlsx) or a CSV. Review the extracted rows before importing.
+                  {config.bucket === "STF"
+                    ? "Upload a Wealth Register holdings snapshot or an Excel redemption statement. Sales open a separate transaction review and do not replace holdings."
+                    : "Upload the Wealth Register Excel (.xlsx) or a CSV. Review the extracted rows before importing."}
                 </DialogDescription>
               </DialogHeader>
               <ImportPanel
                 config={config}
+                onRedemption={file => { setShowImport(false); setRedemptionFile(file); }}
                 onDone={() => {
                   setShowImport(false);
                   queryClient.invalidateQueries({ queryKey: [config.queryKey] });
@@ -212,6 +221,8 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           </Dialog>
         </AssetEntryMenu>
       </div>
+      {config.bucket === "STF" && <FundRedemptionImport file={redemptionFile}
+        onClose={() => { setRedemptionFile(null); queryClient.invalidateQueries({ queryKey: [config.queryKey] }); }} />}
 
       <ValuationCoverageNotice coverage={valuationCoverage as any} />
       {config.bucket === "STF" && <DatedMfHistoryPanel shortTermFunds
@@ -474,7 +485,7 @@ type ParsedRow = {
   source?: string | null;
 };
 
-function ImportPanel({ config, onDone }: { config: BucketConfig; onDone: () => void }) {
+function ImportPanel({ config, onDone, onRedemption }: { config: BucketConfig; onDone: () => void; onRedemption: (file: File) => void }) {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [parsing, setParsing] = useState(false);
@@ -494,6 +505,7 @@ function ImportPanel({ config, onDone }: { config: BucketConfig; onDone: () => v
       const res = await fetch(`${config.apiBase}/parse`, { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Could not parse file");
+      if (data.kind === "redemption_statement") { onRedemption(file); return; }
       const parsed: ParsedRow[] = data.rows || [];
       if (parsed.length === 0) {
         toast({ title: "No holdings found", description: "Couldn't detect any holdings for this section in that file.", variant: "destructive" });

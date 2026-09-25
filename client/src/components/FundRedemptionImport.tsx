@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 
-type Candidate = { id: string; kind: "EQUITY_MF" | "DEBT_FUND"; name: string; owner: string; folio: string | null; units: number | null; asOfDate: string | null; exact: boolean; version: string; folioAlias: boolean };
+type Candidate = { id: string; kind: "EQUITY_MF" | "DEBT_FUND" | "STF"; name: string; owner: string; folio: string | null; units: number | null; asOfDate: string | null; exact: boolean; version: string; folioAlias: boolean };
 type Row = { fingerprint: string; owner: string; pan: string; folio: string; scheme: string; date: string; units: number; amount: number; price: number; duplicate: boolean; candidates: Candidate[]; suggestedId: string };
 const money = (value: number) => `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -49,7 +49,7 @@ export function FundRedemptionImport({ file, onClose }: { file: File | null; onC
   return <Dialog open={!!file} onOpenChange={open => { if (!open && !saving) onClose(); }}>
     <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto" data-testid="redemption-import">
       <DialogHeader><DialogTitle>Review redemption statement</DialogTitle><DialogDescription>
-        Equity and debt mutual-fund transactions, not a holdings replacement. Confirm the owner, folio and scheme for every row.
+        Equity, debt and Short Term Fund transactions, not a holdings replacement. Confirm the owner, folio and scheme for every row.
         All new rows save together. A newer holdings statement or conflicting transaction may block the import. No bank credit is created.
       </DialogDescription></DialogHeader>
       <p className="text-sm">{file?.name}</p>
@@ -67,16 +67,19 @@ export function FundRedemptionImport({ file, onClose }: { file: File | null; onC
               value={choices[r.fingerprint]?.fundId || ""}
               onChange={e => setChoices(c => ({ ...c, [r.fingerprint]: { fundId: e.target.value, verified: false, version: r.candidates.find(f => f.id === e.target.value)?.version || "" } }))}>
               <option value="">Choose the matching owner and fund</option>
-              {r.candidates.map(c => <option key={c.id} value={c.id}>{c.kind === "EQUITY_MF" ? "Equity Mutual Funds" : "Debt Funds"} — {c.owner} — {c.name} — Folio {c.folio || "not recorded"} — {c.units ?? "unknown"} units</option>)}
+              {r.candidates.map(c => <option key={c.id} value={c.id}>{c.kind === "EQUITY_MF" ? "Equity Mutual Funds" : c.kind === "STF" ? "Short Term Funds" : "Debt Funds"} — {c.owner} — {c.name} — Folio {c.folio || "not recorded"} — {c.units ?? "unknown"} units</option>)}
             </select>
           </label>
-          {!r.candidates.length && <p className="text-sm text-destructive">No eligible holding. Check the recorded owner/PAN, ISIN, folio and units in Equity Mutual Funds or Debt Funds; nothing can be saved until matched.</p>}
+          {!r.candidates.length && <p className="text-sm text-destructive">No eligible holding. Check the recorded owner/PAN, scheme, folio and units in Equity Mutual Funds, Debt Funds or Short Term Funds; nothing can be saved until matched.</p>}
           <p className="text-xs text-muted-foreground">Different PANs or unrelated folios are excluded. Equity fund matches require exact ISIN and verified PAN. Names alone are not an automatic match. A newer holdings statement may already include this redemption; such imports are blocked.</p>
           {r.candidates.find(c => c.id === choices[r.fingerprint]?.fundId)?.folioAlias && <p className="text-sm text-amber-700">Folio format differs: the statement and holding share the same numeric base, but only one includes a suffix. The PAN matches. Verify both refer to the same folio before confirming.</p>}
+          {r.candidates.find(c => c.id === choices[r.fingerprint]?.fundId)?.kind === "STF" &&
+            !r.candidates.find(c => c.id === choices[r.fingerprint]?.fundId)?.folio &&
+            <p className="text-sm text-amber-700">This Short Term Fund holding has no recorded folio. Verify the statement's folio, owner and scheme against your source records before confirming; it was not matched automatically.</p>}
           <label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={saving || !choices[r.fingerprint]?.fundId}
             checked={choices[r.fingerprint]?.verified || false}
             onChange={e => setChoices(c => ({ ...c, [r.fingerprint]: { ...c[r.fingerprint], verified: e.target.checked } }))} />
-            I verified this owner, folio and scheme against the selected holding, and this redemption is not already reflected in its units.
+            I verified this owner, folio and scheme against the selected holding and source records, and this redemption is not already reflected in its units.
           </label>
         </>}
       </section>)}

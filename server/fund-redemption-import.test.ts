@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import {
   users, tenants, tenantMembers, entities, debtFunds, holdingCorrections, tradeTransactions,
-  portfolios, snapshots, equityHoldings,
+  portfolios, snapshots, equityHoldings, equityLineHoldings,
 } from "@shared/schema";
 import { overlayHoldingRows } from "./holding-corrections";
 import { withTenantDbContext } from "./tenantContext";
@@ -34,6 +34,9 @@ function sectioned(rows: unknown[][]) {
 }
 const equityRow = (units = 10, folio = "123456") => ["108", "Test AMC", folio,
   "Test Index Fund - Direct Plan - ISIN : INF789F1AUT5", "Purchase", "01-Sep-2026", 100, 0, 0,
+  "Redemption", "15-Sep-2026", units, units * 20, 20];
+const stfRow = (units = 10, folio = "STF123") => ["108", "Test AMC", folio,
+  "Test Liquid Fund - Direct Plan Growth Plan - Growth Option ( INF789F1AUT6)", "Purchase", "01-Sep-2026", 100, 0, 0,
   "Redemption", "15-Sep-2026", units, units * 20, 20];
 test("parses redemption evidence, signed amounts, dates and exact monetary proceeds", () => {
   const rows = parseRedemptions(workbook([source()]))!;
@@ -76,7 +79,7 @@ const tag = `redemption-${Date.now()}`;
 let userId = "", tenantId = "", entityId = "", otherUserId = "", otherTenantId = "", foreignId = "";
 let server: Server, base = "";
 const fundIds: Record<string, string> = {};
-let equityPortfolioId = "", equitySnapshotId = "", equityHoldingId = "";
+let equityPortfolioId = "", equitySnapshotId = "", equityHoldingId = "", stfHoldingId = "";
 before(async () => {
   for (const other of [false, true]) {
     const suffix = other ? "-other" : "";
@@ -111,6 +114,12 @@ before(async () => {
       accountId: "123456", quantity: 100, purchaseValue: 1000, currentValue: 2000, avgCost: 10,
     }).returning();
     equityHoldingId = holding.id;
+    const [shortTerm] = await tx.insert(equityLineHoldings).values({
+      tenantId, userId, bucket: "STF", name: "Test Liquid Fund(G)-Direct", entityName: "TEST OWNER",
+      quantity: 100, purchaseValue: 1000, currentValue: 2000, avgCost: 10, marketPrice: 20,
+      rawRowJson: { entityId, asOfDate: "2026-09-01" },
+    }).returning();
+    stfHoldingId = shortTerm.id;
   });
   const app = express();
   app.use((req, _res, next) => {
@@ -128,6 +137,7 @@ after(async () => {
     await withTenantDbContext(u, t, async tx => {
       await tx.delete(tradeTransactions).where(eq(tradeTransactions.tenantId, t));
       await tx.delete(holdingCorrections).where(eq(holdingCorrections.tenantId, t));
+      await tx.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, t));
       await tx.delete(equityHoldings).where(eq(equityHoldings.snapshotId, equitySnapshotId));
       await tx.delete(snapshots).where(eq(snapshots.id, equitySnapshotId));
       await tx.delete(portfolios).where(eq(portfolios.id, equityPortfolioId));
@@ -161,6 +171,43 @@ test("equity redemption requires exact PAN, ISIN and folio, and updates value on
     assert.deepEqual(trades.map(t => t.amount), [200, 400]);
     assert.ok(trades.every(t => t.portfolioType === "MUTUAL_FUND" && t.action === "SELL"));
     assert.deepEqual(await confirmRedemptions(tx, tenantId, userId, rows, selections, "equity-fixture"), { saved: 0, duplicates: 2 });
+  });
+});
+test("Short Term Fund sale opens explicit review when folio is absent and records only verified proceeds", async () => {
+  const rows = parseRedemptions(sectioned([stfRow(10), stfRow(20)]))!;
+  await withTenantDbContext(userId, tenantId, async tx => {
+    const preview = await redemptionPreview(tx, tenantId, rows);
+    assert.equal(preview[0].suggestedId, "", "a missing register folio must not auto-link");
+    const candidate = preview[0].candidates.find(c => c.kind === "STF");
+    assert.equal(candidate?.id, stfHoldingId);
+    assert.equal(candidate?.folio, null);
+    const choices = preview.map(r => ({
+      fingerprint: r.fingerprint, fundId: stfHoldingId, version: candidate!.version, verified: true,
+    }));
+    assert.deepEqual(await confirmRedemptions(tx, tenantId, userId, rows, choices, "stf-fixture"),
+      { saved: 2, duplicates: 0 });
+    const [stored] = await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, stfHoldingId));
+    const [effective] = await overlayHoldingRows(tx, tenantId, "equity_line", [stored]);
+    assert.equal(effective.quantity, 70);
+    assert.equal(effective.purchaseValue, 700);
+    assert.equal(effective.currentValue, 1400);
+    const trades = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.appliedHoldingId, stfHoldingId));
+    assert.deepEqual(trades.map(t => t.amount), [200, 400]);
+    assert.ok(trades.every(t => t.portfolioType === "SHORT_TERM_FUNDS" && t.action === "SELL" && t.signedCashAmount === t.amount));
+    assert.deepEqual(await confirmRedemptions(tx, tenantId, userId, rows, choices, "stf-fixture"),
+      { saved: 0, duplicates: 2 });
+    const exitedRows = parseRedemptions(sectioned([stfRow(70)]))!;
+    const [exitReview] = await redemptionPreview(tx, tenantId, exitedRows);
+    const exitCandidate = exitReview.candidates.find(c => c.id === stfHoldingId)!;
+    assert.deepEqual(await confirmRedemptions(tx, tenantId, userId, exitedRows, [{
+      fingerprint: exitReview.fingerprint, fundId: stfHoldingId, version: exitCandidate.version, verified: true,
+    }], "stf-exit"), { saved: 1, duplicates: 0 });
+    const [exitedSource] = await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, stfHoldingId));
+    assert.equal(exitedSource.quantity, 0);
+    assert.equal(exitedSource.currentValue, 0);
+    assert.equal(exitedSource.purchaseValue, 0);
+    assert.equal((await tx.select().from(tradeTransactions).where(eq(tradeTransactions.appliedHoldingId, stfHoldingId))).length, 3,
+      "the source row and permanent sale history survive a full exit");
   });
 });
 async function review(rows: NonNullable<ReturnType<typeof parseRedemptions>>) {
