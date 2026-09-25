@@ -372,6 +372,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
 
   const filteredHoldings = useMemo(() => {
     return (mfConsolidated?.holdings || []).filter((h: any) =>
+      !(h.quantity === 0 && h.currentValue === 0 && !(Number(h.purchaseValue) > 0)) &&
       isEquityEtfHolding(h) === equityEtfs &&
       (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
       (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));

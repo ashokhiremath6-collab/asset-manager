@@ -20,3 +20,9 @@ Transaction discovery should cover all retained dates by default, independently 
 **Why:** A current-financial-year default made older exits appear absent even though their permanent ledger records remained intact. Expanding search must not silently expand gain calculations or entity access.
 
 **How to apply:** Keep an explicit all-dates versus statement-period search choice, preserve entity/workspace scoping before searching, and leave the gain-statement interval unchanged.
+
+Sectioned gain reports can put subscriptions and outflows on the same row under two repeated “Trxn.Type” headers. The redemption is the outflow-side date, units, printed proceeds and NAV; treating the sheet as holdings produces false zero-valued positions.
+
+**Why:** Broker outflow reports can contain a three-decimal indicative NAV that differs slightly from proceeds ÷ units, and can repeat an identical redemption row without a distinct transaction identifier.
+
+**How to apply:** Detect sectioned outflows before holdings parsing; retain printed proceeds rather than recalculating from displayed NAV. Permit only immaterial NAV display discrepancies, and fail closed with the source row numbers when two economic rows have identical identity, date, units and proceeds. Never silently deduplicate them.

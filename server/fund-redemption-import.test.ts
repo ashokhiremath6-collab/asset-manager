@@ -5,7 +5,11 @@ import express from "express";
 import type { Server } from "node:http";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { users, tenants, tenantMembers, entities, debtFunds, holdingCorrections, tradeTransactions } from "@shared/schema";
+import {
+  users, tenants, tenantMembers, entities, debtFunds, holdingCorrections, tradeTransactions,
+  portfolios, snapshots, equityHoldings,
+} from "@shared/schema";
+import { overlayHoldingRows } from "./holding-corrections";
 import { withTenantDbContext } from "./tenantContext";
 import { parseRedemptions, redemptionPreview, confirmRedemptions, folioReviewAlias } from "./fund-redemption-import";
 import { registerFundRedemptionRoutes } from "./fund-redemption-routes";
@@ -17,6 +21,20 @@ function workbook(rows: unknown[][]) {
   return XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
 const source = (folio = "F1", units = 10) => ["Test AMC", "TEST OWNER", "AAAAA1234A", folio, `Test Debt ${folio}`, "Bond", "16-SEP-2026", "Redemption", -units * 10, -units, 10, "Broker"];
+function sectioned(rows: unknown[][]) {
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+    ["Name : TEST OWNER"], ["Pan : AAAAA1234A"],
+    ["", "", "", "", "Section A :Subscriptions", "", "", "", "", "Section B : Outflows"],
+    ["Fund", "Fund Name", "Folio Number", "Scheme Name", "Trxn.Type", "Date", "Current Units",
+      "Grandfathered NAV", "Grandfathered Cost", "Trxn.Type ", "Date ", "Units", "Amount", "Price"],
+    ...rows,
+  ]), "Sheet1");
+  return XLSX.write(book, { type: "buffer", bookType: "xlsx" }) as Buffer;
+}
+const equityRow = (units = 10, folio = "123456") => ["108", "Test AMC", folio,
+  "Test Index Fund - Direct Plan - ISIN : INF789F1AUT5", "Purchase", "01-Sep-2026", 100, 0, 0,
+  "Redemption", "15-Sep-2026", units, units * 20, 20];
 test("parses redemption evidence, signed amounts, dates and exact monetary proceeds", () => {
   const rows = parseRedemptions(workbook([source()]))!;
   assert.equal(rows[0].date, "2026-09-16");
@@ -40,11 +58,25 @@ test("folio suffix variations are narrowly recognized for explicit review, not f
   assert.equal(folioReviewAlias("123456/66", "123456/67"), false);
   assert.equal(folioReviewAlias("123456/66", "123457"), false);
 });
+test("recognizes sectioned redemption workbooks rather than treating their rows as holdings", () => {
+  const [row] = parseRedemptions(sectioned([equityRow()]))!;
+  assert.equal(row.owner, "TEST OWNER");
+  assert.equal(row.pan, "AAAAA1234A");
+  assert.equal(row.isin, "INF789F1AUT5");
+  assert.equal(row.amount, 200);
+  assert.equal(row.evidence.redemptionType, "Redemption");
+  const roundedNav = equityRow(); roundedNav[13] = 19.995;
+  assert.equal(parseRedemptions(sectioned([roundedNav]))![0].amount, 200);
+  const wrongNav = equityRow(); wrongNav[13] = 19;
+  assert.throws(() => parseRedemptions(sectioned([wrongNav])), /differ materially/);
+  assert.throws(() => parseRedemptions(sectioned([equityRow(), equityRow()])), /identical redemption rows.*rows 5 and 6/);
+});
 
 const tag = `redemption-${Date.now()}`;
 let userId = "", tenantId = "", entityId = "", otherUserId = "", otherTenantId = "", foreignId = "";
 let server: Server, base = "";
 const fundIds: Record<string, string> = {};
+let equityPortfolioId = "", equitySnapshotId = "", equityHoldingId = "";
 before(async () => {
   for (const other of [false, true]) {
     const suffix = other ? "-other" : "";
@@ -65,6 +97,21 @@ before(async () => {
       }
     });
   }
+  await withTenantDbContext(userId, tenantId, async tx => {
+    const [portfolio] = await tx.insert(portfolios).values({
+      tenantId, userId, entityId, name: "Test index fund", type: "MUTUAL_FUND",
+    }).returning();
+    equityPortfolioId = portfolio.id;
+    const [snapshot] = await tx.insert(snapshots).values({
+      portfolioId: portfolio.id, asOfDate: "2026-09-01", totalValue: 2000, sourceName: "Test statement",
+    }).returning();
+    equitySnapshotId = snapshot.id;
+    const [holding] = await tx.insert(equityHoldings).values({
+      snapshotId: snapshot.id, entityId, companyName: "Test index fund", isin: "INF789F1AUT5",
+      accountId: "123456", quantity: 100, purchaseValue: 1000, currentValue: 2000, avgCost: 10,
+    }).returning();
+    equityHoldingId = holding.id;
+  });
   const app = express();
   app.use((req, _res, next) => {
     req.user = { id: req.headers["x-test-user"] || userId } as any;
@@ -81,6 +128,9 @@ after(async () => {
     await withTenantDbContext(u, t, async tx => {
       await tx.delete(tradeTransactions).where(eq(tradeTransactions.tenantId, t));
       await tx.delete(holdingCorrections).where(eq(holdingCorrections.tenantId, t));
+      await tx.delete(equityHoldings).where(eq(equityHoldings.snapshotId, equitySnapshotId));
+      await tx.delete(snapshots).where(eq(snapshots.id, equitySnapshotId));
+      await tx.delete(portfolios).where(eq(portfolios.id, equityPortfolioId));
       await tx.delete(debtFunds).where(eq(debtFunds.tenantId, t));
       await tx.delete(entities).where(eq(entities.tenantId, t));
     });
@@ -88,6 +138,30 @@ after(async () => {
     await db.delete(tenants).where(eq(tenants.id, t));
     await db.delete(users).where(eq(users.id, u));
   }
+});
+test("equity redemption requires exact PAN, ISIN and folio, and updates value once", async () => {
+  const bytes = sectioned([equityRow(10), equityRow(20)]);
+  const rows = parseRedemptions(bytes)!;
+  // Two distinct economic transactions; same-day rows are each reviewed and applied.
+  const selections = await review(rows);
+  assert.equal(selections.length, 2);
+  assert.equal(selections[0].fundId, equityHoldingId);
+  await withTenantDbContext(userId, tenantId, async tx => {
+    const mismatched = parseRedemptions(sectioned([equityRow(10, "654321")]))!;
+    assert.equal((await redemptionPreview(tx, tenantId, mismatched))[0].candidates.some(c => c.kind === "EQUITY_MF"), false);
+    await confirmRedemptions(tx, tenantId, userId, rows, selections, "equity-fixture");
+    const [source] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, equityHoldingId));
+    const [effective] = await overlayHoldingRows(tx, tenantId, "equity_holding", [source]);
+    assert.equal(effective.quantity, 70);
+    assert.equal(effective.currentValue, 1400);
+    const [snapshot] = await tx.select().from(snapshots).where(eq(snapshots.id, equitySnapshotId));
+    assert.equal(snapshot.totalValue, 2000, "imported source total remains intact; readers apply the correction once");
+    const trades = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.appliedHoldingId, equityHoldingId));
+    assert.equal(trades.length, 2);
+    assert.deepEqual(trades.map(t => t.amount), [200, 400]);
+    assert.ok(trades.every(t => t.portfolioType === "MUTUAL_FUND" && t.action === "SELL"));
+    assert.deepEqual(await confirmRedemptions(tx, tenantId, userId, rows, selections, "equity-fixture"), { saved: 0, duplicates: 2 });
+  });
 });
 async function review(rows: NonNullable<ReturnType<typeof parseRedemptions>>) {
   return withTenantDbContext(userId, tenantId, async tx => (await redemptionPreview(tx, tenantId, rows)).map(r => ({
@@ -114,7 +188,7 @@ test("atomic batch saves stated proceeds, reduces proportional cost/value, and c
     const [fund] = await db.select().from(debtFunds).where(eq(debtFunds.id, fundIds[folio]));
     assert.equal(fund.units, 90); assert.equal(fund.investedAmount, 720); assert.equal(fund.currentValue, 1080);
   }
-  const trades = await withTenantDbContext(userId, tenantId, tx => tx.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId)));
+  const trades = await withTenantDbContext(userId, tenantId, tx => tx.select().from(tradeTransactions).where(eq(tradeTransactions.portfolioType, "DEBT_FUND")));
   assert.equal(trades.length, 2); assert.equal(trades[0].amount, 100); assert.equal(trades[0].realizedGain, 20);
   assert.equal(trades[0].evidenceJson.AMOUNT, -100);
 });

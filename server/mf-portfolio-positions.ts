@@ -9,6 +9,7 @@ export function buildMfPortfolioPositions(holdings: any[], transactions: Transac
   const positions: MfPortfolioPosition[] = holdings.map(h => ({
     ...h, id: h.id, companyName: h.companyName, entityName: h.entityName || "Unknown",
     currency: h.currency || portfolios.find(p => p.id === h.portfolioId)?.currency || "",
+    closed: h.quantity === 0 && h.currentValue === 0 && !(Number(h.purchaseValue) > 0),
     valuationDate: h.performance.asOfDate, flows: h.performance.aggregateFlows,
     ledgerIds: h.performance.ledgerIds, reason: h.performance.unavailableReason,
   }));
