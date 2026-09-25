@@ -23,6 +23,9 @@ export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, us
     if (upload.accountId && upload.legacyHoldingId) throw new Error("Choose either a reviewed account or one legacy row, not both.");
     if (upload.legacyHoldingId && !upload.entityId) throw new Error("The legacy cash row must have a verified owner before it can be linked.");
     const existingAccounts = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
+    if (existingAccounts.some(a => a.reclassifiedAt && normalizedBankNumber(a.accountNumber) === h.accountNumber)) {
+      throw new Error("This account was moved to Fixed Income. Reconcile the deposit history before importing another bank statement.");
+    }
     const matches = existingAccounts.filter(a => normalizedBankNumber(a.accountNumber) === h.accountNumber);
     const [prior] = await tx.select({
       id: bankCashStatementImports.id, accountId: bankCashStatementImports.accountId,

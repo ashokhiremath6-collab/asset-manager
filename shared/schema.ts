@@ -1678,6 +1678,8 @@ export const bankCashAccounts = pgTable("bank_cash_accounts", {
   currency: text("currency").notNull().default("INR"),
   source: text("source").notNull().default("manual"),
   legacyHoldingId: varchar("legacy_holding_id").references(() => equityLineHoldings.id, { onDelete: "set null" }),
+  reclassifiedToFixedIncomeId: varchar("reclassified_to_fixed_income_id").references(() => fixedIncomeHoldings.id),
+  reclassifiedAt: timestamp("reclassified_at"),
   createdBy: varchar("created_by").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -1685,6 +1687,7 @@ export const bankCashAccounts = pgTable("bank_cash_accounts", {
   index("idx_bank_cash_accounts_tenant").on(t.tenantId),
   index("idx_bank_cash_accounts_tenant_entity").on(t.tenantId, t.entityId),
   uniqueIndex("uq_bank_cash_accounts_legacy_holding").on(t.legacyHoldingId),
+  uniqueIndex("uq_bank_cash_accounts_reclassified_fd").on(t.reclassifiedToFixedIncomeId),
   ...bankCashTenantPolicies("bank_cash_accounts"),
 ]).enableRLS();
 
@@ -1722,7 +1725,10 @@ export const bankCashStatementImports = pgTable("bank_cash_statement_imports", {
   ...bankCashTenantPolicies("bank_cash_statement_imports"),
 ]).enableRLS();
 
-export const insertBankCashAccountSchema = createInsertSchema(bankCashAccounts).omit({ id: true, tenantId: true, createdBy: true, createdAt: true, updatedAt: true });
+export const insertBankCashAccountSchema = createInsertSchema(bankCashAccounts).omit({
+  id: true, tenantId: true, createdBy: true, createdAt: true, updatedAt: true,
+  reclassifiedToFixedIncomeId: true, reclassifiedAt: true,
+});
 export const insertBankCashBalanceSchema = createInsertSchema(bankCashBalances).omit({ id: true, tenantId: true, createdAt: true });
 export type BankCashAccount = typeof bankCashAccounts.$inferSelect;
 export type BankCashBalance = typeof bankCashBalances.$inferSelect;

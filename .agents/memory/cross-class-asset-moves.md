@@ -10,3 +10,9 @@ Cross-class moves must create the destination from the source's correction-overl
 **How to apply:** Lock by tenant and source record, reject destination duplicates, project active dated valuations and complete correction/reversal cash-flow chains into the destination's native ledgers, relink related trade evidence, then archive the source from current totals before commit. Keep original source and correction rows as immutable audit evidence. A malformed, contradictory, or ambiguous history row must roll back the whole move—never omit, invent, or double-count it.
 
 Destination identity uniqueness must be normalized and database-enforced, not just checked before insert. Source and destination “current” status policies must also agree so a move cannot change net worth solely because the status label changes.
+
+Reviewed Bank & Cash → Fixed Income transfers are only safe for a single verified dated balance with no linked statement or competing balance history. Keep the original account as audit evidence, but remove it from current and bank-only historical aggregation once the same dated value is placed in Fixed Income.
+
+**Why:** A bank statement is a chain of cash movements, not just a deposit mark. Reclassifying a reviewed account with transaction coverage or multiple balances as one FD observation loses that evidence or double-counts it in historical totals.
+
+**How to apply:** Require exact account-reference confirmation and owner/value/date revalidation under one transaction; reject linked histories until a dedicated history-reconciliation path can move them without inference. Block later statement imports and manual recreation against an archived account identity.

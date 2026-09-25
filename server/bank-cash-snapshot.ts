@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { bankCashAccounts, bankCashStatementImports } from "@shared/schema";
 import { bankBalanceAsOf, buildBankRunningStatement, totalBankCashReports } from "@shared/bank-running-statement";
 import { compareBankHistory, validBankDate } from "@shared/bank-statement-history";
@@ -8,7 +8,8 @@ import type { TenantDbTx } from "./tenantContext";
 export async function bankCashSnapshot(tx: TenantDbTx, tenantId: string, dates: { asOf?: string; from?: string; to?: string }) {
   for (const date of Object.values(dates)) if (date && !validBankDate(date)) throw new Error("Choose valid bank cash dates.");
   const accounts = await tx.select({ id: bankCashAccounts.id, entityId: bankCashAccounts.entityId,
-    bankName: bankCashAccounts.bankName, currency: bankCashAccounts.currency }).from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
+    bankName: bankCashAccounts.bankName, currency: bankCashAccounts.currency }).from(bankCashAccounts)
+    .where(and(eq(bankCashAccounts.tenantId, tenantId), isNull(bankCashAccounts.reclassifiedAt)));
   const sources = await tx.select({ id: bankCashStatementImports.id, accountId: bankCashStatementImports.accountId,
     history: bankCashStatementImports.history }).from(bankCashStatementImports)
     .where(eq(bankCashStatementImports.tenantId, tenantId));

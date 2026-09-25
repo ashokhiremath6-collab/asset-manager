@@ -55,6 +55,7 @@ export async function persistBankStatementConfirmation(
       eq(bankCashAccounts.tenantId, data.tenantId), eq(bankCashAccounts.id, already.accountId),
     )).for("update");
     if (!existing) throw new Error("The original statement account could not be found.");
+    if (existing.reclassifiedAt) throw new Error("This account has been moved to Fixed Income and cannot accept bank statements.");
     assertStatementAccountIdentity(existing, data);
     if (data.legacyHoldingId) {
       if (existing.legacyHoldingId && existing.legacyHoldingId !== data.legacyHoldingId) {
@@ -75,6 +76,7 @@ export async function persistBankStatementConfirmation(
       eq(bankCashAccounts.tenantId, data.tenantId),
     )).for("update");
     if (!existing) throw new Error("Account not found");
+    if (existing.reclassifiedAt) throw new Error("This account has been moved to Fixed Income and cannot accept bank statements.");
     assertStatementAccountIdentity(existing, data);
     [account] = await tx.update(bankCashAccounts).set({
       entityId: data.entityId,
@@ -91,6 +93,17 @@ export async function persistBankStatementConfirmation(
       eq(bankCashAccounts.tenantId, data.tenantId),
     )).returning();
   } else {
+    if (data.accountNumber) {
+      const retired = await tx.select({ accountNumber: bankCashAccounts.accountNumber })
+        .from(bankCashAccounts).where(and(
+          eq(bankCashAccounts.tenantId, data.tenantId),
+          sql`${bankCashAccounts.reclassifiedAt} IS NOT NULL`,
+        ));
+      if (retired.some(row =>
+        row.accountNumber?.replace(/[\s-]/g, "") === data.accountNumber?.replace(/[\s-]/g, ""))) {
+        throw new Error("This account was moved to Fixed Income. Reconcile its deposit history before importing another bank statement.");
+      }
+    }
     [account] = await tx.insert(bankCashAccounts).values({
       tenantId: data.tenantId,
       entityId: data.entityId,

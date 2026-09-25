@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 
 type Preview = {
   sourceId: string; name: string; ownerId: string; ownerName: string;
-  amount: number; currency: string; source: string | null; sourceDate: string | null;
+  amount: number; currency: string; source?: string | null; sourceDate: string | null;
+  accountType?: string | null;
 };
 
 async function apiJson(url: string, init?: RequestInit) {
@@ -24,10 +25,14 @@ export function LegacyCashFixedDepositTransfer({ account, privacyMode, onClose }
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const sourceId = account?.legacy ? account.id.replace(/^legacy:/, "") : null;
+  const legacy = !!account?.legacy;
+  const sourceId = account ? legacy ? account.id.replace(/^legacy:/, "") : account.id : null;
+  const baseUrl = legacy
+    ? `/api/bank-cash/legacy/${encodeURIComponent(sourceId || "")}`
+    : `/api/bank-cash/${encodeURIComponent(sourceId || "")}`;
   const { data: preview, isLoading, error } = useQuery<Preview>({
-    queryKey: ["legacy-cash-fd-preview", sourceId],
-    queryFn: () => apiJson(`/api/bank-cash/legacy/${encodeURIComponent(sourceId!)}/fixed-income-preview`),
+    queryKey: ["bank-cash-fd-preview", legacy, sourceId],
+    queryFn: () => apiJson(`${baseUrl}/fixed-income-preview`),
     enabled: !!sourceId,
     staleTime: 0,
     refetchOnMount: "always",
@@ -39,11 +44,11 @@ export function LegacyCashFixedDepositTransfer({ account, privacyMode, onClose }
   useEffect(() => {
     setInstrumentName(preview?.name || "");
     setDepositSuffix("");
-    setValuationDate("");
+    setValuationDate(legacy ? "" : preview?.sourceDate || "");
     setConfirmed(false);
-  }, [preview?.sourceId, preview?.amount, preview?.name]);
+  }, [preview?.sourceId, preview?.amount, preview?.name, preview?.sourceDate, legacy]);
   const move = useMutation({
-    mutationFn: () => apiJson(`/api/bank-cash/legacy/${encodeURIComponent(sourceId!)}/move-to-fixed-income`, {
+    mutationFn: () => apiJson(`${baseUrl}/move-to-fixed-income`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -61,7 +66,7 @@ export function LegacyCashFixedDepositTransfer({ account, privacyMode, onClose }
         queryClient.invalidateQueries({ queryKey: ["/api/portfolio"] }),
         queryClient.invalidateQueries({ queryKey: ["family-summary"] }),
       ]);
-      toast({ title: "Moved to Fixed Income", description: "The original cash row remains available as audit evidence." });
+      toast({ title: "Moved to Fixed Income", description: "The original bank record remains available as audit evidence." });
       onClose();
     },
     onError: (e: Error) => toast({ title: "Transfer not completed", description: e.message, variant: "destructive" }),
@@ -72,7 +77,7 @@ export function LegacyCashFixedDepositTransfer({ account, privacyMode, onClose }
       <DialogHeader>
         <DialogTitle>Move confirmed fixed deposit</DialogTitle>
         <DialogDescription>
-          Review this legacy cash row against a deposit certificate or statement. No account will be matched by name alone.
+          Review {legacy ? "this legacy cash row" : "this reviewed bank account"} against a deposit certificate or statement. No account will be matched by name alone.
         </DialogDescription>
       </DialogHeader>
       {isLoading && <p className="text-sm text-muted-foreground">Checking the source row…</p>}
@@ -84,7 +89,8 @@ export function LegacyCashFixedDepositTransfer({ account, privacyMode, onClose }
           <div><strong>Recorded value:</strong> {privacyMode ? "••••••" : new Intl.NumberFormat("en-IN", { style: "currency", currency: preview.currency }).format(preview.amount)}</div>
           <div><strong>Source date:</strong> {preview.sourceDate || "Not recorded — enter the date verified on your document"}</div>
           {privacyMode && <p className="mt-2 text-xs text-muted-foreground">Turn off privacy mode to review the value before transferring.</p>}
-          <p className="mt-2 text-xs text-muted-foreground">This amount is a legacy recorded value, not verified principal or accrued interest. No opening date, interest rate, or maturity date will be inferred.</p>
+          {!legacy && <p className="mt-2 text-xs text-muted-foreground">Currently classified as {preview.accountType || "bank cash"}. Confirm from your deposit document that this is a fixed deposit; the account name alone is not proof. Accounts with linked statement history cannot be moved by this action.</p>}
+          <p className="mt-2 text-xs text-muted-foreground">This amount is a recorded balance, not verified principal or accrued interest. No opening date, interest rate, or maturity date will be inferred.</p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="fd-transfer-name">Fixed deposit name</Label>
@@ -98,14 +104,14 @@ export function LegacyCashFixedDepositTransfer({ account, privacyMode, onClose }
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="fd-transfer-date">Date this value was verified</Label>
-          <Input id="fd-transfer-date" type="date" max={today} value={valuationDate}
+          <Input id="fd-transfer-date" type="date" max={today} value={valuationDate} readOnly={!legacy}
             onChange={e => setValuationDate(e.target.value)} />
         </div>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} className="mt-1" />
-          <span>I checked the document: this is a fixed deposit belonging to {preview.ownerName}, with this reference and value on the date entered. It is not already recorded in Fixed Income or a reviewed bank account.</span>
+          <span>I checked the document: this is a fixed deposit belonging to {preview.ownerName}, with this reference and value on the date shown. It is not already recorded in Fixed Income{legacy ? " or a reviewed bank account" : ""}.</span>
         </label>
-        <p className="text-xs text-muted-foreground">After transfer, the row leaves the current Bank & Cash list and appears under Fixed Income → FDs. Its original Wealth Register record is retained.</p>
+        <p className="text-xs text-muted-foreground">After transfer, the row leaves current Bank & Cash totals and appears under Fixed Income → FDs. Its original {legacy ? "Wealth Register" : "bank"} record is retained.</p>
       </div>}
       <DialogFooter>
         <Button variant="outline" onClick={onClose} disabled={move.isPending}>Cancel</Button>

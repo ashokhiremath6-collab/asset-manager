@@ -2489,8 +2489,9 @@ async function tenantEntity(entityId: string, tenantId: string, client: any = db
 }
 
 async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, client: any) {
-  const accounts = await client.select().from(bankCashAccounts)
+  const allAccounts = await client.select().from(bankCashAccounts)
     .where(eq(bankCashAccounts.tenantId, tenantId)).orderBy(desc(bankCashAccounts.updatedAt));
+  const accounts = allAccounts.filter((account: any) => !account.reclassifiedAt);
   const accountIds = accounts.map((a: any) => a.id);
   const balances = accountIds.length
     ? await client.select().from(bankCashBalances).where(and(eq(bankCashBalances.tenantId, tenantId), inArray(bankCashBalances.accountId, accountIds))).orderBy(desc(bankCashBalances.balanceDate), desc(bankCashBalances.createdAt))
@@ -2516,7 +2517,7 @@ async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, cl
     };
   });
   if (!includeLegacy) return rows;
-  const converted = new Set(accounts.map((a: any) => a.legacyHoldingId).filter(Boolean));
+  const converted = new Set(allAccounts.map((a: any) => a.legacyHoldingId).filter(Boolean));
   const holdings = await storage.getEquityLineHoldings("CASH", undefined, tenantId);
   const tenantEntities = await client.select().from(entities).where(eq(entities.tenantId, tenantId));
   const byExactName = new Map<string, any>();
@@ -2588,6 +2589,44 @@ function registerBankCashRoutes(app: Express) {
           : err?.name === "ZodError" ? "Check the deposit details and try again." : "Could not transfer this cash row." });
     }
   });
+  app.get("/api/bank-cash/:id/fixed-income-preview", async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const { previewReviewedBankFd } = await import("./reviewed-bank-fd-transfer");
+      const preview = await withTenantDbContext((req.user as any).id, tenantId, tx =>
+        previewReviewedBankFd(tx, tenantId, param(req, "id")));
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(preview);
+    } catch (err: any) {
+      const { ReviewedBankFdTransferError } = await import("./reviewed-bank-fd-transfer");
+      res.status(err instanceof ReviewedBankFdTransferError ? err.status : 500)
+        .json({ message: err instanceof ReviewedBankFdTransferError ? err.message : "Could not review this bank account." });
+    }
+  });
+  app.post("/api/bank-cash/:id/move-to-fixed-income", async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const body = sifZ.object({
+        ownerId: sifZ.string().uuid(),
+        expectedAmount: sifZ.number().finite().positive(),
+        instrumentName: sifZ.string().trim().min(3).max(200),
+        depositSuffix: sifZ.string().trim().regex(/^[A-Za-z0-9]{4}$/),
+        valuationDate: sifZ.string(),
+      }).parse(req.body);
+      const { transferReviewedBankFd, ReviewedBankFdTransferError } = await import("./reviewed-bank-fd-transfer");
+      const result = await withTenantDbContext((req.user as any).id, tenantId, tx =>
+        transferReviewedBankFd(tx, {
+          tenantId, userId: (req.user as any).id, sourceId: param(req, "id"), ...body,
+        }));
+      res.json(result);
+    } catch (err: any) {
+      const { ReviewedBankFdTransferError } = await import("./reviewed-bank-fd-transfer");
+      res.status(err instanceof ReviewedBankFdTransferError ? err.status : err?.name === "ZodError" ? 400 : 500)
+        .json({ message: err instanceof ReviewedBankFdTransferError ? err.message
+          : err?.name === "ZodError" ? "Check the deposit details and try again." : "Could not transfer this bank account." });
+    }
+  });
   app.get("/api/bank-cash/:id", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const userId = (req.user as any).id;
@@ -2634,6 +2673,16 @@ function registerBankCashRoutes(app: Express) {
       }
       const summary = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
         if (!await tenantEntity(data.entityId, tenantId, tx)) throw new Error("Entity is not in the active tenant");
+        if (data.accountNumber) {
+          const retired = await tx.select({ accountNumber: bankCashAccounts.accountNumber })
+            .from(bankCashAccounts).where(and(
+              eq(bankCashAccounts.tenantId, tenantId), isNotNull(bankCashAccounts.reclassifiedAt),
+            ));
+          if (retired.some(row =>
+            row.accountNumber?.replace(/[\s-]/g, "") === data.accountNumber?.replace(/[\s-]/g, ""))) {
+            throw new Error("This account was moved to Fixed Income. Review that deposit rather than adding it again as cash.");
+          }
+        }
         const [created] = await tx.insert(bankCashAccounts).values({
           tenantId, entityId: data.entityId, bankName: data.bankName, accountType: data.accountType || "SAVINGS",
           accountNumber: data.accountNumber ?? null, crn: data.crn ?? null, currency: (data.currency || "INR").toUpperCase(),
@@ -2675,7 +2724,8 @@ function registerBankCashRoutes(app: Express) {
           updatedAt: new Date(),
         };
         const [updated] = await tx.update(bankCashAccounts).set(accountPatch)
-          .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId))).returning();
+          .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId),
+            isNull(bankCashAccounts.reclassifiedAt))).returning();
         if (!updated) return null;
         if (latestBalance != null && balanceDate) {
           await tx.insert(bankCashBalances).values({
@@ -2700,12 +2750,14 @@ function registerBankCashRoutes(app: Express) {
     const deleted = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
       // The account lock serializes deletion against statement insertion (FK).
       await tx.select({ id: bankCashAccounts.id }).from(bankCashAccounts)
-        .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId))).for("update");
+        .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId),
+          isNull(bankCashAccounts.reclassifiedAt))).for("update");
       const [retained] = await tx.select({ id: bankCashStatementImports.id }).from(bankCashStatementImports)
         .where(and(eq(bankCashStatementImports.accountId, id), eq(bankCashStatementImports.tenantId, tenantId),
           sql`${bankCashStatementImports.fileData} IS NOT NULL`)).limit(1);
       if (retained) return null;
-      return tx.delete(bankCashAccounts).where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId)))
+      return tx.delete(bankCashAccounts).where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId),
+        isNull(bankCashAccounts.reclassifiedAt)))
         .returning({ id: bankCashAccounts.id });
     });
     if (!deleted) return res.status(409).json({ message: "This account has retained statements. It cannot be deleted through ordinary account removal." });
@@ -2727,7 +2779,8 @@ function registerBankCashRoutes(app: Express) {
         const [priorImport] = await tx.select().from(bankCashStatementImports)
           .where(and(eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.statementHash, statementHash)));
         if (priorImport) return { prior: priorImport, candidateAccountId: priorImport.accountId };
-        const accounts = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
+        const accounts = await tx.select().from(bankCashAccounts).where(and(
+          eq(bankCashAccounts.tenantId, tenantId), isNull(bankCashAccounts.reclassifiedAt)));
         const candidate = findExactBankAccountCandidate(accounts, parsed.extracted.accountNumber, parsed.extracted.crn);
         return { prior: null, candidateAccountId: candidate?.id || null };
       });
