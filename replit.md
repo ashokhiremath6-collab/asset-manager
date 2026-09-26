@@ -13,6 +13,13 @@ Equity Decision Desk is a professional equity portfolio management application d
 - **Number formatting standard (app-wide)**: Monetary AMOUNTS (invested, current value, totals, gain/loss, market value, corpus value, AUM, market cap, contributions) display as WHOLE NUMBERS with NO decimals when in plain/absolute form (e.g. ₹3,45,000, $3M). EXCEPTION: any amount rendered in Indian compact crore/lakh form (Cr, L, "L Cr", "k/K Cr") displays to exactly 2 decimal places (e.g. ₹27.00 Cr, ₹5.50 L). RETURNS and ALLOCATIONS (return %, CAGR, IRR/XIRR, gain/loss %, YTM, allocation/weight %, % of portfolio, credit-quality %, expense ratio) display to exactly 2 decimal places. Do NOT round per-unit values (NAV, share price, EPS, book value, dividend per share) or durations (yrs) and ratios (Sharpe, P/E, beta) — leave their existing precision.
 - **Returns by fund age**: For any fund, PMS, ETF, MF, SIF, or PE scheme younger than the period being shown (i.e. fund age < 1Y / 3Y / 5Y / 10Y as applicable), do NOT populate that return column — display "—" / "N/A" instead. Always include a "Since Inception" (SI) returns column alongside period columns so newer funds remain comparable. For composite scoring (e.g. PMS league table), renormalize remaining weights when a period return is unavailable due to fund age — never let a young fund's score be unfairly penalized by treating missing 3Y/5Y as a zero contribution. Tag young funds with an "<3yr" badge in league tables for transparency.
 
+## Working agreement for small changes
+- Make the smallest change that answers the request. Do not expand it into related investigations, refactors, or new features without a concrete blocker or an explicit request.
+- Do not delegate narrow fixes to subagents. Use them only when substantial, independent work genuinely benefits from parallel work.
+- Check the affected behavior once with a focused test and the necessary build/type check. Do not repeat passing checks or run the full suite for a small fix unless the change warrants it.
+- If two genuinely different attempts fail, stop and report the exact blocker instead of continuing to iterate. State clearly what is done, what is unverified, and whether anything has been published.
+- When asked to stop, stop immediately: do not run one more check, restart, or background task. Give a concise status instead.
+
 ## Multi-Tenant Architecture Rules (apply to all NEW work; do NOT refactor existing routes/old code unless explicitly asked)
 
 1. Tenant-owned/private data must include `tenant_id`.
