@@ -1,0 +1,10 @@
+---
+name: Fund transaction workbook review
+description: Guardrails for importing mutual-fund transaction spreadsheets lacking investor and folio identity
+---
+
+An AMC transaction sheet with scheme, description, date, NAV, units and amount may contain real transactions but no owner, PAN, folio or ISIN. Never assign it by filename or scheme name alone; require explicit selection of the current holding and owner. Match manually entered rows one-to-one by side, date, units and rounded economics so a repeat import neither drops distinct split redemptions nor duplicates saved rows.
+
+**Why:** In a real workbook, 40 switch-ins and six redemption lines included two separate lines for each of two SWP installments. The existing holding agreed with the file through its dated closing statement, but two later redemption lines were not yet reflected. Treating every new row as history-only would leave the current balance too high; applying every historical row would double-count the statement.
+
+**How to apply:** Require either a current balance that already reconciles to the complete source, or a proven bridge from the dated authoritative statement balance plus existing applied trades. Only still-missing post-statement redemptions may alter current units; older lines are history-only. Keep source switch-ins unpaired until matching source-fund evidence is available; do not claim complete cross-fund performance from a one-sided switch.

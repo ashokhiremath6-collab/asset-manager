@@ -1,0 +1,270 @@
+import * as XLSX from "xlsx";
+import { createHash } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { portfolios, tradeTransactions, entities, holdingCorrections } from "@shared/schema";
+import { assetDateToIso } from "@shared/asset-date";
+import { mfStoredUnitRoundingTolerance } from "@shared/mf-history-review";
+import { overlayHoldingRows } from "./holding-corrections";
+import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
+import { storage } from "./storage";
+import type { TenantDbTx } from "./tenantContext";
+
+const norm = (s: unknown) => String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const headers = ["SCHEME NAME", "TRANSACTION DESCRIPTION", "DATE", "NAV", "UNITS", "AMOUNT"];
+
+export type FundHistoryRow = {
+  sheet: string; row: number; scheme: string; description: string; date: string;
+  action: "SWITCH_IN" | "BUY" | "SELL"; units: number; nav: number; amount: number;
+  fingerprint: string;
+};
+
+/** Only the six-column transaction layout, never a holdings summary. */
+export function parseFundHistory(buffer: Buffer) {
+  const book = XLSX.read(buffer, { type: "buffer", cellDates: false });
+  const fileHash = createHash("sha256").update(buffer).digest("hex");
+  const rows: FundHistoryRow[] = [];
+  let nonFinancial = 0;
+  let recognized = false;
+  for (const sheet of book.SheetNames) {
+    const grid = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[sheet], { header: 1, defval: "" });
+    const header = grid.findIndex(cells => headers.every(h => cells.map(norm).includes(h)));
+    if (header < 0) continue;
+    recognized = true;
+    const columns = grid[header].map(norm);
+    for (let i = header + 1; i < grid.length; i++) {
+      const cells = grid[i];
+      if (cells.every(cell => !String(cell ?? "").trim())) continue;
+      const field = (key: string) => cells[columns.indexOf(key)];
+      const scheme = String(field("SCHEME NAME") ?? "").trim();
+      const description = String(field("TRANSACTION DESCRIPTION") ?? "").trim();
+      const fail = (message: string): never => { throw new Error(`${sheet}, row ${i + 1}: ${message}`); };
+      if (!scheme || !description) fail("scheme or transaction description is missing");
+      const units = Number(String(field("UNITS") ?? "").replace(/,/g, ""));
+      const nav = Number(String(field("NAV") ?? "").replace(/,/g, ""));
+      const amount = Number(String(field("AMOUNT") ?? "").replace(/,/g, ""));
+      if (![units, nav, amount].every(Number.isFinite)) fail("invalid units, NAV or amount");
+      if (units === 0 && amount === 0 && nav === 0 && /^SWP\s*REGISTERED\b/i.test(description)) {
+        nonFinancial++;
+        continue;
+      }
+      const date = assetDateToIso(String(field("DATE") ?? "")) || fail("invalid transaction date");
+      if (date > new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }))
+        fail("transaction date is in the future");
+      const action: FundHistoryRow["action"] =
+        /^SWITCH[-\s]?IN\b/i.test(description) ? "SWITCH_IN" :
+        /^(?:PURCHASE|SUBSCRIPTION|SIP)\b/i.test(description) ? "BUY" :
+        /^\*?REDEMPTION\b|^(?:SWP|SYS\. WITHDRAWAL)\b/i.test(description) ? "SELL" :
+        fail(`unsupported transaction type "${description}"`);
+      if (nav <= 0 || units === 0 || amount === 0 ||
+          Math.sign(units) !== Math.sign(amount) ||
+          (action === "SELL" ? units >= 0 : units <= 0)) fail("invalid direction, units, NAV or amount");
+      if (![units, nav, amount].every(n => Number.isFinite(Math.fround(n))))
+        fail("units, NAV or amount exceed supported storage precision");
+      // NAV and units are printed to three decimals; redemptions additionally
+      // print net proceeds after STT (0.001% of gross for equity funds).
+      if (Math.abs(Math.abs(units * nav) - Math.abs(amount)) >
+        0.02 + Math.abs(units) * 0.0005 + nav * 0.0005 +
+        (action === "SELL" ? Math.abs(amount) * 0.00001 : 0))
+        fail("units × NAV does not reconcile with the printed amount");
+      rows.push({ sheet, row: i + 1, scheme, description, date, action,
+        units: Math.abs(units), nav, amount: Math.abs(amount),
+        fingerprint: sha(`${fileHash}:${sheet}:${i + 1}`) });
+      if (rows.length > 250) throw new Error("This file exceeds the 250-transaction review limit.");
+    }
+  }
+  if (!recognized || !rows.length) throw new Error("No supported six-column mutual-fund transactions were found.");
+  if (new Set(rows.map(row => norm(row.scheme))).size !== 1)
+    throw new Error("This import supports one scheme at a time. Split the statement by scheme first.");
+  return { fileHash, rows, nonFinancial, scheme: rows[0].scheme };
+}
+
+function sameSide(a: string, b: FundHistoryRow["action"]) {
+  return b === "SELL" ? a === "SELL" || a === "REDEMPTION"
+    : a === "BUY" || a === "SWITCH_IN";
+}
+
+export function reconcileFundHistory(rows: FundHistoryRow[], transactions: (typeof tradeTransactions.$inferSelect)[]) {
+  const used = new Set<string>();
+  return rows.map(row => {
+    const sameDay = transactions.filter(t => !used.has(t.id) && t.tradeDate === row.date && sameSide(t.action, row.action));
+    const sameUnits = sameDay.filter(t => Math.abs(t.quantity - row.units) <=
+      Math.max(0.001, mfStoredUnitRoundingTolerance(row.units)));
+    const matches = sameUnits.filter(t => t.rowFingerprint === row.fingerprint ||
+      (t.amount != null && Math.abs(t.amount - row.amount) <=
+        2 + row.units * 0.0005 + row.nav * 0.0005 &&
+        (t.price == null || Math.abs(t.price - row.nav) <= 0.01)));
+    if (matches.length > 1) return { ...row, status: "CONFLICT" as const,
+      reason: "Multiple saved entries could match this statement line." };
+    if (matches.length === 1) {
+      used.add(matches[0].id);
+      return { ...row, status: "MATCHED" as const, matchedId: matches[0].id };
+    }
+    if (sameUnits.length) return { ...row, status: "CONFLICT" as const,
+      reason: "A saved entry has the same date, side and units but different NAV or amount." };
+    return { ...row, status: "NEW" as const };
+  });
+}
+
+/** A complete file can be attached without a balance write, or bridged from
+ * an authoritative dated holding by applying only still-missing later sells. */
+export function planFundHistoryBalance(
+  rows: ReturnType<typeof reconcileFundHistory>,
+  relevant: (typeof tradeTransactions.$inferSelect)[],
+  candidate: { units: number | null; snapshotDate: string | null; sourceName: string | null },
+) {
+  const matchedIds = new Set(rows.flatMap(r => r.status === "MATCHED" ? [r.matchedId] : []));
+  const extraTransactions = relevant.filter(t =>
+    ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT"].includes(t.action) && !matchedIds.has(t.id)).length;
+  const expectedUnits = rows.reduce((n, r) => n + (r.action === "SELL" ? -r.units : r.units), 0);
+  const tolerance = Math.max(0.02, mfStoredUnitRoundingTolerance(Math.max(candidate.units || 0, expectedUnits)));
+  const atFullBalance = candidate.units != null && Math.abs(candidate.units - expectedUnits) <= tolerance;
+  const cutoff = candidate.snapshotDate;
+  const matchedAfter = rows.reduce((sum, row) => {
+    if (row.status !== "MATCHED" || !cutoff || row.date <= cutoff) return sum;
+    const match = relevant.find(t => t.id === row.matchedId);
+    return sum + (match?.entryMode === "APPLIED" ? (row.action === "SELL" ? -row.units : row.units) : 0);
+  }, 0);
+  const unappliedMatchedAfter = rows.some(row =>
+    row.status === "MATCHED" && !!cutoff && row.date > cutoff &&
+    relevant.find(t => t.id === row.matchedId)?.entryMode !== "APPLIED");
+  const statementBalance = cutoff ? rows.filter(r => r.date <= cutoff)
+    .reduce((sum, row) => sum + (row.action === "SELL" ? -row.units : row.units), 0) : null;
+  const atStatementBalance = cutoff != null && candidate.units != null &&
+    Math.abs(candidate.units - (statementBalance! + matchedAfter)) <= tolerance;
+  const applyRows = !atFullBalance && atStatementBalance
+    ? rows.filter(r => r.status === "NEW" && r.date > cutoff) : [];
+  const canApply = applyRows.every(r => r.action === "SELL") &&
+    !!candidate.sourceName && !/^manual entry$/i.test(candidate.sourceName.trim()) &&
+    applyRows.reduce((sum, r) => sum + r.units, 0) <= (candidate.units || 0) + tolerance;
+  const balanced = extraTransactions === 0 && (atFullBalance || (atStatementBalance && !unappliedMatchedAfter && canApply &&
+    rows.every(r => r.status !== "NEW" || r.date <= cutoff! || r.action === "SELL")));
+  return { expectedUnits, extraTransactions, balanced, applyRows,
+    projectedUnits: candidate.units == null ? null : candidate.units -
+      applyRows.reduce((sum, row) => sum + row.units, 0) };
+}
+
+export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source: ReturnType<typeof parseFundHistory>,
+  selectedHoldingId?: string) {
+  const allPortfolios = await tx.select().from(portfolios).where(eq(portfolios.tenantId, tenantId));
+  const funds = allPortfolios.filter(p => p.type === "MUTUAL_FUND" || p.type === "EQUITY_MF");
+  const owners = await tx.select().from(entities).where(eq(entities.tenantId, tenantId));
+  const candidates = [];
+  for (const portfolio of funds) {
+    const allSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id, tx);
+    const current = allSnapshots.filter(s => s.evidenceKind !== "HISTORY_ONLY")
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    if (!current) continue;
+    const holdings = await overlayHoldingRows(tx, tenantId, "equity_holding",
+      await storage.getHoldingsBySnapshot(current.id, tx));
+    for (const holding of holdings) {
+      const ownerId = holding.entityId || portfolio.entityId || null;
+      candidates.push({
+        holdingId: holding.id, portfolioId: portfolio.id, snapshotId: current.id,
+        name: holding.companyName, portfolioName: portfolio.name, portfolioType: portfolio.type, entityId: ownerId,
+        owner: owners.find(e => e.id === ownerId)?.name || "Unassigned",
+        units: holding.quantity, isin: holding.isin || null, folio: holding.accountId || null,
+        currency: holding.currency || portfolio.currency || "INR",
+        snapshotDate: assetDateToIso(current.asOfDate), sourceName: current.sourceName,
+        purchaseValue: holding.purchaseValue, currentValue: holding.currentValue,
+        avgCost: holding.avgCost, correctionVersion: holding.correction?.version || 0,
+      });
+    }
+  }
+  if (!selectedHoldingId) return { candidates, rows: source.rows, nonFinancial: source.nonFinancial, scheme: source.scheme };
+  const candidate = candidates.find(c => c.holdingId === selectedHoldingId);
+  if (!candidate) throw new Error("The selected current fund holding is no longer available.");
+  if (candidate.currency !== "INR") throw new Error("This statement uses INR; select an INR fund holding.");
+  const sourcePrefix = norm(source.scheme).replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).slice(0, 3).join(" ");
+  const holdingPrefix = norm(candidate.name).replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).slice(0, 3).join(" ");
+  if (sourcePrefix !== holdingPrefix)
+    throw new Error("The selected holding is not the same fund scheme as the statement.");
+  const all = selectCurrentLedgerVersions(await storage.getTradeTransactions(tenantId, tx));
+  const relevant = all.filter(t => t.portfolioId === candidate.portfolioId && (t.entityId || null) === candidate.entityId
+    && norm(t.currency || "INR") === "INR" &&
+    (t.appliedHoldingId === candidate.holdingId ||
+      (!!candidate.isin && !!candidate.folio && norm(t.isin) === norm(candidate.isin) &&
+        norm(t.accountId) === norm(candidate.folio))));
+  const rows = reconcileFundHistory(source.rows, relevant);
+  const { expectedUnits, extraTransactions, balanced, applyRows, projectedUnits } =
+    planFundHistoryBalance(rows, relevant, candidate);
+  // Bind confirmation to file, target, present balance and effective ledger.
+  const receipt = sha(JSON.stringify([source.fileHash, candidate, relevant.map(t => [
+    t.id, t.action, t.tradeDate, t.quantity, t.price, t.amount, t.rowFingerprint,
+  ]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]));
+  return { candidates, rows, scheme: source.scheme, nonFinancial: source.nonFinancial,
+    candidate, expectedUnits, balanced, extraTransactions, receipt,
+    applyCount: applyRows.length, projectedUnits };
+}
+
+export async function confirmFundHistory(tx: TenantDbTx, tenantId: string, source: ReturnType<typeof parseFundHistory>,
+  actorUserId: string, holdingId: string, receipt: string, verified: boolean) {
+  if (!verified) throw new Error("Confirm the fund, owner and statement balance before importing.");
+  const initial = await fundHistoryReview(tx, tenantId, source, holdingId);
+  await acquirePortfolioWriteLock(tx, tenantId, initial.candidate!.portfolioId);
+  const review = await fundHistoryReview(tx, tenantId, source, holdingId);
+  if (review.receipt !== receipt) throw new Error("The fund or ledger changed. Review the file again before importing.");
+  if (!review.balanced) throw new Error("Statement units do not match the current holding. No history was imported.");
+  if (review.rows.some(r => r.status === "CONFLICT")) throw new Error("Resolve conflicting saved transactions before importing.");
+  const { candidate } = review;
+  const applying = review.applyCount > 0;
+  const appliedRows = applying ? review.rows.filter(r => r.status === "NEW" && r.date > candidate!.snapshotDate!) : [];
+  if (applying) {
+    let units = candidate!.units!;
+    let cost = candidate!.purchaseValue;
+    let value = candidate!.currentValue;
+    for (const row of appliedRows) {
+      if (row.action !== "SELL" || units < row.units)
+        throw new Error("A post-statement transaction cannot be safely applied to the holding.");
+      const ratio = (units - row.units) / units;
+      units -= row.units;
+      cost = cost == null ? null : cost * ratio;
+      value = value == null ? null : value * ratio;
+    }
+    const after = {
+      quantity: units, purchaseValue: cost, currentValue: value,
+      gainValue: cost == null || value == null ? null : value - cost,
+      gainPct: cost && value != null ? (value - cost) / cost * 100 : null,
+      irr: null,
+    };
+    await tx.insert(holdingCorrections).values({
+      tenantId, actorUserId, holdingFamily: "equity_holding", holdingId: candidate!.holdingId,
+      correctionMode: "OVERLAY", version: candidate!.correctionVersion + 1,
+      beforeValues: { quantity: candidate!.units, purchaseValue: candidate!.purchaseValue,
+        currentValue: candidate!.currentValue },
+      afterValues: after,
+      reason: "Applied reviewed post-statement redemptions from a mutual-fund transaction history file.",
+    });
+  }
+  let saved = 0;
+  for (const row of review.rows) {
+    if (row.status !== "NEW") continue;
+    const apply = appliedRows.includes(row);
+    await tx.insert(tradeTransactions).values({
+      tenantId, portfolioId: candidate!.portfolioId,
+      portfolioName: candidate!.portfolioName,
+      portfolioType: candidate!.portfolioType, entityId: candidate!.entityId,
+      entityName: candidate!.owner === "Unassigned" ? null : candidate!.owner,
+      action: row.action, assetType: "mutual_fund", name: candidate!.name,
+      isin: candidate!.isin, accountId: candidate!.folio,
+      tradeDate: row.date, quantity: row.units, price: row.nav, amount: row.amount,
+      currency: "INR", entryMode: apply ? "APPLIED" : "HISTORY_ONLY",
+      signedCashAmount: row.action === "SELL" ? row.amount : null,
+      avgCostAtSale: apply && candidate!.purchaseValue != null && candidate!.units
+        ? candidate!.purchaseValue / candidate!.units : null,
+      realizedGain: apply && candidate!.purchaseValue != null && candidate!.units
+        ? row.amount - row.units * candidate!.purchaseValue / candidate!.units : null,
+      switchLinkState: row.action === "SWITCH_IN" ? "UNLINKED" : "NOT_APPLICABLE",
+      appliedSnapshotId: candidate!.snapshotId, appliedHoldingId: candidate!.holdingId,
+      rowFingerprint: row.fingerprint, sourceFileHash: source.fileHash,
+      parserVersion: "fund-history-six-column-v1",
+      evidenceJson: { sheet: row.sheet, row: row.row, scheme: row.scheme,
+        description: row.description, printedNav: row.nav, printedUnits: row.units, printedAmount: row.amount },
+      notes: row.description,
+    });
+    saved++;
+  }
+  return { saved, matched: review.rows.length - saved, applied: appliedRows.length,
+    nonFinancial: source.nonFinancial };
+}

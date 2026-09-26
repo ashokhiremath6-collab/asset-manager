@@ -98,6 +98,7 @@
 - [Correction overlay Date values](correction-overlay-date-values.md) — JSON corrections can turn Date fields into strings; version against raw source timestamps.
 - [Workspace update delivery](workspace-update-delivery.md) — shared post-save signals, ordered source/total refreshes and bounded recovery; never replay writes or regenerate signed reviews.
 - [MF dated valuation policy](mf-dated-valuation-policy.md) — stock stale-close approval does not extend to funds; preserve seven-day historical NAV limits and current mark dates.
+- [Fund transaction workbook review](fund-transaction-workbook-review.md) — identifier-less sheets need explicit holding selection; bridge dated statement units before applying later redemptions.
 - [Fixed-income dated evidence](fixed-income-dated-evidence.md) — exact dated marks, not coupon/face-value assumptions; recorded income does not prove complete coupon coverage.
 - [Private-equity dated evidence](private-equity-dated-evidence.md) — exact fund marks and explicit flows; cumulative commitment, calls, distributions and reported ratios are not period history.
 - [Real-estate dated evidence](real-estate-dated-evidence.md) — exact property marks and explicit flows; purchase, rent, debt and status fields never manufacture dated history.

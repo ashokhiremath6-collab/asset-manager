@@ -3,6 +3,7 @@ import multer from "multer";
 import { createHash } from "node:crypto";
 import { checkTenantRole, resolveActiveTenantId, withTenantDbContext } from "./tenantContext";
 import { confirmRedemptions, parseRedemptions, redemptionPreview } from "./fund-redemption-import";
+import { confirmFundHistory, fundHistoryReview, parseFundHistory } from "./fund-history-import";
 
 export function registerFundRedemptionRoutes(app: Express) {
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 1 } });
@@ -34,6 +35,40 @@ export function registerFundRedemptionRoutes(app: Express) {
         res.json(result);
       } catch (error) {
         res.status(400).json({ message: error instanceof Error ? error.message : "Redemption import failed. Nothing was saved." });
+      }
+    });
+  }
+
+  const historyUpload = multer({ storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 3 } });
+  for (const stage of ["preview", "confirm"] as const) {
+    app.post(`/api/fund-history/${stage}`, async (req, res, next) => {
+      const tenantId = await resolveActiveTenantId(req, res);
+      if (!tenantId || !await checkTenantRole(req, res, tenantId, "analyst")) return;
+      res.locals.historyTenant = tenantId;
+      historyUpload.single("file")(req, res, error => {
+        if (error) { res.status(400).json({ message: "Upload one transaction spreadsheet under 5 MB." }); return; }
+        next();
+      });
+    }, async (req, res) => {
+      try {
+        if (!req.file || !/\.xlsx$/i.test(req.file.originalname))
+          throw new Error("Choose an Excel .xlsx transaction statement.");
+        const source = parseFundHistory(req.file.buffer);
+        const tenantId = res.locals.historyTenant as string;
+        const result = await withTenantDbContext((req.user as any).id, tenantId, async tx => {
+          if (stage === "preview") return fundHistoryReview(tx, tenantId, source,
+            typeof req.body.holdingId === "string" ? req.body.holdingId : undefined);
+          if (typeof req.body.holdingId !== "string" || typeof req.body.receipt !== "string")
+            throw new Error("Review and select the matching holding first.");
+          return confirmFundHistory(tx, tenantId, source, (req.user as any).id,
+            req.body.holdingId, req.body.receipt,
+            req.body.verified === "true");
+        });
+        res.setHeader("Cache-Control", "private, no-store");
+        res.json(result);
+      } catch (error) {
+        res.status(400).json({ message: error instanceof Error ? error.message : "Import failed. Nothing was saved." });
       }
     });
   }
