@@ -55,7 +55,8 @@ export function qualifyMfPositionRoundoff(options: LedgerOptions & {
     || trade.positionLinkHistorical
     || trade.legKind === "CASH"
     || String(trade.currency || "").toUpperCase() !== "INR"
-    || !["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE"].includes(trade.action || ""))) {
+     || !["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SWITCH_IN", "SWITCH_OUT",
+       "DIVIDEND", "INTEREST", "FEE"].includes(trade.action || ""))) {
     return null;
   }
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -66,7 +67,7 @@ export function qualifyMfPositionRoundoff(options: LedgerOptions & {
       || trade.tradeDate > today || (trade.valueDate && trade.valueDate > today)) return null;
     const quantity = Number(trade.quantity);
     if (!Number.isFinite(quantity)
-      || (["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION"].includes(trade.action || "") && quantity <= 0)
+       || (["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SWITCH_IN", "SWITCH_OUT"].includes(trade.action || "") && quantity <= 0)
       || (["DIVIDEND", "INTEREST", "FEE"].includes(trade.action || "") && quantity !== 0)) return null;
   }
   const ledgerOptions = { ...options, transactions: related, allowIdentityMatch: false };
@@ -87,8 +88,8 @@ export function qualifyMfPositionRoundoff(options: LedgerOptions & {
   const daily = new Map<string, number>();
   for (const trade of selected) {
     const action = trade.action || "";
-    const delta = ["BUY", "SUBSCRIPTION"].includes(action) ? Number(trade.quantity)
-      : ["SELL", "REDEMPTION"].includes(action) ? -Number(trade.quantity) : 0;
+    const delta = ["BUY", "SUBSCRIPTION", "SWITCH_IN"].includes(action) ? Number(trade.quantity)
+      : ["SELL", "REDEMPTION", "SWITCH_OUT"].includes(action) ? -Number(trade.quantity) : 0;
     daily.set(trade.tradeDate!, (daily.get(trade.tradeDate!) || 0) + delta);
   }
   let running = 0;
@@ -168,8 +169,8 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
   let flows: XirrCashFlow[] | null = null;
   if (active.length) {
     result.calculationBasis = "Calculated from the currently saved transactions and dated NAV valuation. Updates when you change the saved history.";
-    result.unavailableReason = "The saved transactions contain a units, currency or date inconsistency. Correct the affected records to calculate XIRR.";
-    if (eligible.every(trade => trade.currency?.toUpperCase() === holding.currency?.toUpperCase())) {
+     result.unavailableReason = "The saved transactions cannot be reconciled with this holding. Review its dated history.";
+     if (eligible.every(trade => trade.currency?.toUpperCase() === holding.currency?.toUpperCase())) {
       // Large imported MF quantities are stored as REAL. Compare separately
       // recorded lots against the corrected balance within one source tick.
       const sourceUnits = Number(holding.correction?.sourceValues?.quantity);
@@ -179,9 +180,19 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
           : undefined;
       flows = buildHoldingLedgerCashFlows({ ...options, transactions: eligible, quantityTolerance }, diagnostic => {
         if (diagnostic.reasonCode === "purchase_cash_flow_missing") {
-          result.unavailableReason = "No purchase is linked to this holding's XIRR history. Open Reconcile history with statement and explicitly keep the existing purchase and valid redemptions. Do not re-enter them.";
+           result.unavailableReason = "No purchase is linked to this holding's XIRR history. Import or reconcile the dated purchase transactions from a statement; do not duplicate the saved redemptions.";
+         } else if (diagnostic.reasonCode === "terminal_quantity_mismatch"
+           && diagnostic.terminalQuantity != null && diagnostic.projectedQuantity != null) {
+           const units = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 3 });
+           result.unavailableReason = `Saved transactions net to ${units(diagnostic.projectedQuantity)} units, but the current holding has ${units(diagnostic.terminalQuantity)} units. Reconcile the missing or incorrect transactions with a statement to calculate XIRR.`;
+         } else if (diagnostic.reasonCode === "invalid_trade_date" || diagnostic.reasonCode === "invalid_cash_date") {
+           result.unavailableReason = `A saved ${diagnostic.failingRow?.action || "transaction"} has an invalid date. Correct that transaction to calculate XIRR.`;
+         } else if (diagnostic.reasonCode === "invalid_unit_quantity" || diagnostic.reasonCode === "invalid_cash_amount") {
+           result.unavailableReason = `A saved ${diagnostic.failingRow?.action || "transaction"} on ${diagnostic.failingRow?.tradeDate || "an unknown date"} has an invalid ${diagnostic.reasonCode === "invalid_unit_quantity" ? "unit quantity" : "cash amount"}. Correct it to calculate XIRR.`;
         }
       });
+     } else {
+       result.unavailableReason = `Saved transactions use a different currency from this ${holding.currency} holding. Correct their currency to calculate XIRR.`;
     }
     // A position summary can aggregate several purchase lots while retaining
     // only the earliest purchase date. Never synthesize one BUY from its total.

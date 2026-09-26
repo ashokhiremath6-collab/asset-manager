@@ -271,7 +271,8 @@ export function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
   // the received shares' carried cost as a new dated purchase.
   const candidates = activeTransactions
     .filter((trade) => [
-      "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE", "SPLIT", "MERGER_IN", "MERGER_OUT", "MERGER_CASH",
+      "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SWITCH_IN", "SWITCH_OUT",
+      "DIVIDEND", "INTEREST", "FEE", "SPLIT", "MERGER_IN", "MERGER_OUT", "MERGER_CASH",
     ].includes(trade.action || ""))
     .filter((trade) => matchesHolding(trade, opts.holding, opts.portfolioId, opts.allowIdentityMatch))
     .sort((a, b) => {
@@ -468,7 +469,7 @@ export function projectHoldingLedger(
       continue;
     }
     if (!Number.isFinite(quantity) || quantity <= 0) return fail("invalid_unit_quantity", row);
-    const isBuy = row.action === "BUY" || row.action === "SUBSCRIPTION";
+    const isBuy = row.action === "BUY" || row.action === "SUBSCRIPTION" || row.action === "SWITCH_IN";
     netQuantity += isBuy ? quantity : -quantity;
     if (isBuy) purchasedQuantity += quantity;
     else soldQuantity += quantity;

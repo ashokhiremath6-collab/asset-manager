@@ -56,9 +56,33 @@ test("reconciled ledger takes precedence; partial or wrong-currency history cann
   const result = calculateMfHoldingPerformance({ ...options, transactions: [buy] });
   assert.ok(result.calculatedXirr! > 0);
   assert.match(result.calculationBasis, /currently saved transactions/);
+  const partial = calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, quantity: 50 }] });
+  assert.match(partial.unavailableReason!, /net to 50 units, but the current holding has 100 units/);
   for (const row of [{ ...buy, quantity: 50 }, { ...buy, currency: "USD" }, { ...buy, tradeDate: "invalid" }]) {
     assert.equal(calculateMfHoldingPerformance({ ...options, transactions: [row] }).calculatedXirr, null);
   }
+  assert.match(calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, currency: "USD" }] }).unavailableReason!, /currency/);
+  assert.match(calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, tradeDate: "invalid" }] }).unavailableReason!, /invalid date/);
+});
+test("fund switch legs contribute their dated cash and units to XIRR", () => {
+  const switched = calculateMfHoldingPerformance({ ...options,
+    holding: { ...options.holding, quantity: 75 },
+    transactions: [
+      { ...buy, id: "switch-in", action: "SWITCH_IN", quantity: 100 },
+      { ...buy, id: "redemption", action: "SELL", quantity: 25, amount: 300, tradeDate: "2025-09-30" },
+    ],
+  });
+  assert.equal(switched.calculationStatus, "ok");
+  assert.deepEqual(switched.aggregateFlows?.map(f => f.amount), [-800, 300, 900]);
+  const switchedOut = calculateMfHoldingPerformance({ ...options,
+    holding: { ...options.holding, quantity: 75 },
+    transactions: [
+      buy,
+      { ...buy, id: "switch-out", action: "SWITCH_OUT", quantity: 25, amount: 300, tradeDate: "2025-09-30" },
+    ],
+  });
+  assert.equal(switchedOut.calculationStatus, "ok");
+  assert.deepEqual(switchedOut.aggregateFlows?.map(f => f.amount), [-800, 300, 900]);
 });
 test("an aggregate opening summary cannot replace missing purchase lots after linked redemptions", () => {
   const opening = { ...options.holding, quantity: 0.068, purchaseValue: 1.186,

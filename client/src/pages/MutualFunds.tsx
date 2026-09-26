@@ -941,6 +941,12 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {portfolioXirr.reason || `Combined dated cash flows · ${portfolioXirr.positionCount} investments, including exited positions`}
                   </p>
+                  {(portfolioXirr.reason?.includes("Saved transactions net to")
+                    || portfolioXirr.reason?.includes("No purchase is linked")) && !equityEtfs && (
+                    <Button variant="link" size="sm" className="mt-1 h-auto px-0 text-xs" onClick={() => historyInputRef.current?.click()}>
+                      Import missing transaction history
+                    </Button>
+                  )}
                   {portfolioXirr.value != null && <p className="mt-1 text-xs text-muted-foreground">Uses saved transactions, or saved purchase details where no transactions exist.</p>}
                   {portfolioXirr.estimated && <p className="mt-1 text-xs text-muted-foreground" data-testid="text-mf-xirr-estimate">{portfolioXirr.description}</p>}
                 </CardContent>
@@ -957,6 +963,12 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {currentHoldingsXirr.reason || `Combined dated cash flows · ${currentHoldingsXirr.positionCount} still-held investments; excludes exited funds`}
                   </p>
+                  {(currentHoldingsXirr.reason?.includes("Saved transactions net to")
+                    || currentHoldingsXirr.reason?.includes("No purchase is linked")) && !equityEtfs && (
+                    <Button variant="link" size="sm" className="mt-1 h-auto px-0 text-xs" onClick={() => historyInputRef.current?.click()}>
+                      Import missing transaction history
+                    </Button>
+                  )}
                   {currentHoldingsXirr.estimated && <p className="mt-1 text-xs text-muted-foreground">{currentHoldingsXirr.description}</p>}
                 </CardContent>
               </Card>
