@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { mfStoredUnitRoundingTolerance } from "@shared/mf-history-review";
 import { transactionLabel } from "@shared/transaction-label";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 
@@ -64,7 +65,8 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
     balance = 0;
   }
   if (!balanceIssue && ordered.length && terminalUnits != null && Number.isFinite(terminalUnits)
-    && Math.abs(balance - terminalUnits) > 1e-4) {
+    && Math.abs(balance - terminalUnits) > Math.max(1e-4,
+      mfStoredUnitRoundingTolerance(Math.max(Math.abs(balance), Math.abs(terminalUnits))))) {
     balanceIssue = `Recorded transactions calculate ${balance.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units; the saved holding has ${terminalUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units. The saved balance may have counted a transaction already included in a statement. Use Reconcile history with statement to review and restore the statement balance. No units have been changed automatically.`;
   }
   if (wentNegative && !roundedFinal) {

@@ -9,7 +9,8 @@ import { checkMfHistoryUnits, mfHistoryNeedsDecision } from "@shared/mf-history-
 
 type Decision = "KEEP" | "REVERSE" | "SKIP" | "";
 type Review = {
-  receipt: string; date: string; holdingName: string; currentUnits: number; statementUnits: number;
+  receipt: string; date: string; holdingName: string; currentUnits: number; statementUnits: number; projectedUnits: number;
+  laterTransactions: { id: string; action: string; date: string; quantity: number }[];
   transactions: { id: string; name: string; action: string; date: string; quantity: number;
     amount: number | null; linked: boolean; alreadyHistory: boolean }[];
 };
@@ -39,8 +40,8 @@ export function MfStatementHistoryReview({ holdingId, onReconciled }: { holdingI
       setOpen(false);
       await client.invalidateQueries();
       onReconciled?.();
-      toast({ title: `Statement balance restored: ${units(result.quantity)} units`,
-        description: "The original entries, reversals and corrected history remain in the audit trail. Returns have been refreshed." });
+      toast({ title: `Reviewed balance saved: ${units(result.quantity)} units`,
+        description: "Statement history and later transactions remain in the audit trail. Returns have been refreshed." });
     },
   });
   const unitCheck = checkMfHistoryUnits(
@@ -55,8 +56,8 @@ export function MfStatementHistoryReview({ holdingId, onReconciled }: { holdingI
     <Dialog open={open} onOpenChange={value => { if (!save.isPending) setOpen(value); }}>
       <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Reconcile fund history</DialogTitle><DialogDescription>
-          Restore the applied MF Central statement balance and keep earlier transactions as history only.
-          This does not delete audit evidence or invent missing transactions.
+          Restore the applied MF Central closing balance, keep earlier transactions as history,
+          and retain verified later transactions in the current balance. No audit evidence is deleted.
         </DialogDescription></DialogHeader>
         {review.isLoading && <p>Loading statement evidence…</p>}
         {review.error && <p role="alert" className="text-sm text-destructive">{review.error.message}</p>}
@@ -65,6 +66,7 @@ export function MfStatementHistoryReview({ holdingId, onReconciled }: { holdingI
             <p className="font-semibold">{review.data.holdingName}</p>
             <p>Statement: {formatAssetDate(review.data.date)} · Closing units: <strong>{units(review.data.statementUnits)}</strong></p>
             <p>Currently saved: {units(review.data.currentUnits)} units</p>
+            <p>Expected now after later transactions: <strong>{units(review.data.projectedUnits)}</strong> units</p>
             <p>Selected transaction balance: {units(ledgerUnits)} units · Difference from statement: {units(ledgerUnits - review.data.statementUnits)}</p>
           </div>
           <p role="status" className={`rounded border p-3 text-sm ${unitCheck.complete ? "border-green-600" : "border-amber-600"}`}>
@@ -74,6 +76,13 @@ export function MfStatementHistoryReview({ holdingId, onReconciled }: { holdingI
             {undecided} same-name unlinked {undecided === 1 ? "entry needs" : "entries need"} your decision before saving. They are not included automatically.
           </p>}
           <p className="text-sm">Linked entries are kept without deducting units again. For unlinked entries, explicitly choose which belong to this fund and which are erroneous or duplicated. Leave other funds unchanged.</p>
+          {review.data.laterTransactions.length > 0 && <section className="rounded border p-3 text-sm space-y-1">
+            <h3 className="font-semibold">After the statement — preserved in the current balance</h3>
+            {review.data.laterTransactions.map(t => <p key={t.id}>
+              {formatAssetDate(t.date)} · {t.action} · {units(t.quantity)} units
+            </p>)}
+            <p className="text-xs text-muted-foreground">These entries are not part of the statement-date history review and will not be reversed.</p>
+          </section>}
           {[false, true].map(linked => <section key={String(linked)} className="space-y-2">
             <h3 className="font-semibold text-sm">{linked ? "Already linked to this holding" : "Unlinked entries — choose which belong to this fund"}</h3>
             {!linked && <p className="text-xs text-muted-foreground">A matching name is only a suggestion. Confirm the owner, fund and folio before choosing Keep.</p>}
@@ -99,7 +108,7 @@ export function MfStatementHistoryReview({ holdingId, onReconciled }: { holdingI
           </label>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={confirmed} disabled={save.isPending} onChange={e => setConfirmed(e.target.checked)} />
-            I reviewed these entries against this owner, fund and folio. Restore the statement balance and apply my history corrections.
+            I reviewed these entries against this owner, fund and folio. Restore the statement-date balance, retain later transactions, and apply my history corrections.
           </label>
           {save.error && <p role="alert" className="text-sm text-destructive">{save.error.message} No partial changes were saved.</p>}
           <div className="flex justify-end gap-2">

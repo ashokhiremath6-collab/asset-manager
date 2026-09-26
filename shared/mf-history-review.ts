@@ -1,5 +1,11 @@
 export type MfHistoryUnitRow = { action: string; quantity: number | null };
 
+/** PostgreSQL real columns can lose fractional units at large balances. */
+export function mfStoredUnitRoundingTolerance(units: number) {
+  const magnitude = Math.max(1, Math.abs(units));
+  return 2 ** (Math.floor(Math.log2(magnitude)) - 22);
+}
+
 /** A name suggests a review decision; it never proves identity or auto-links. */
 export function mfHistoryNeedsDecision(row: { name: string; linked: boolean }, holdingName: string) {
   const normalize = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]/g, "");

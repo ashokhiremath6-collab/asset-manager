@@ -5,7 +5,7 @@ import { equityHoldings, snapshots, portfolios, mfReconciliationItems, mfReconci
 import { assetDateToIso } from "@shared/asset-date";
 import { storage } from "./storage";
 import { buildHoldingLedgerCashFlows, selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
-import { checkMfHistoryUnits, mfHistoryNeedsDecision } from "@shared/mf-history-review";
+import { checkMfHistoryUnits, mfHistoryNeedsDecision, mfStoredUnitRoundingTolerance } from "@shared/mf-history-review";
 import { oppositeFundAction } from "./fund-transaction-domain";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
 
@@ -32,11 +32,46 @@ export type MfHistoryDecision = { id: string; decision: "KEEP" | "REVERSE" | "SK
 
 export function validateMfStatementBalance(current: number, baseline: number, applied: any[]) {
   const delta = applied.reduce((sum, t) => sum + (t.action === "BUY" ? 1 : t.action === "SELL" ? -1 : 0) * Number(t.quantity), 0);
-  // PostgreSQL's existing real columns round large unit balances. This is only
-  // a restoration check, not permission to invent or adjust transaction units.
-  const tolerance = Math.max(0.02, Math.abs(baseline) * 1e-7);
+  // Two float32 ULPs cover rounding at both the statement and saved balance;
+  // this check is not permission to invent or adjust transaction units.
+  const magnitude = Math.max(Math.abs(current), Math.abs(baseline), 1);
+  const tolerance = Math.max(0.02, Math.abs(baseline) * 1e-7,
+    mfStoredUnitRoundingTolerance(magnitude));
   if (![current, baseline, delta].every(Number.isFinite) || Math.abs(current - baseline - delta) > tolerance)
     throw new Error("The statement and saved balance cannot be reconciled by these entries alone. No changes were made.");
+}
+
+/** Reapply only verified transactions AFTER the imported closing date. */
+export function projectMfStatementBalance(
+  source: { sourceUnits: number; sourceValue: number; sourceNav: number; sourceTotalCost: number },
+  later: { action: string; quantity: number; price?: number | null; tradeDate: string }[],
+) {
+  let units = source.sourceUnits;
+  let cost = source.sourceTotalCost;
+  let value = source.sourceValue;
+  for (const row of [...later].sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))) {
+    if (row.action === "DIVIDEND") continue;
+    const qty = Number(row.quantity);
+    if (!Number.isFinite(qty) || qty <= 0 || !["BUY", "SELL"].includes(row.action))
+      throw new Error("A later transaction has invalid units or type. No changes were made.");
+    const next = units + (row.action === "BUY" ? qty : -qty);
+    if (next < -1e-6) throw new Error("Later redemptions exceed the statement units. No changes were made.");
+    if (row.action === "BUY") {
+      if (row.price == null || !Number.isFinite(Number(row.price)) || Number(row.price) <= 0)
+        throw new Error("A later purchase needs its actual NAV. No changes were made.");
+      cost += qty * Number(row.price);
+    } else {
+      cost *= Math.max(0, next) / units;
+    }
+    units = Math.max(0, next);
+    value = units * source.sourceNav;
+  }
+  if (![units, cost, value].every(Number.isFinite))
+    throw new Error("The later transactions cannot be valued. No changes were made.");
+  const gain = value - cost;
+  return { quantity: units, purchaseValue: cost, currentValue: value,
+    marketPrice: source.sourceNav, avgCost: units ? cost / units : null,
+    gainValue: gain, gainPct: cost > 0 ? gain / cost * 100 : null, irr: null };
 }
 
 export async function reviewMfStatementHistory(tx: any, tenantId: string, holdingId: string) {
@@ -59,10 +94,10 @@ export async function reviewMfStatementHistory(tx: any, tenantId: string, holdin
     || !h.accountId || clean(h.accountId) !== clean(source.item.sourceFolio)
     || clean(h.currency || portfolio.currency) !== "INR")
     throw new Error("Statement ownership, ISIN, folio or currency does not match this position.");
-  const later = await tx.select({ holding: equityHoldings, snapshot: snapshots }).from(equityHoldings)
+  const laterHoldings = await tx.select({ holding: equityHoldings, snapshot: snapshots }).from(equityHoldings)
     .innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
     .where(eq(snapshots.portfolioId, portfolio.id));
-  if (later.some((r: any) => r.snapshot.id !== snapshot.id && r.snapshot.evidenceKind !== "HISTORY_ONLY"
+  if (laterHoldings.some((r: any) => r.snapshot.id !== snapshot.id && r.snapshot.evidenceKind !== "HISTORY_ONLY"
     && new Date(r.snapshot.createdAt) > new Date(snapshot.createdAt)
     && (r.holding.entityId || portfolio.entityId || null) === owner))
     throw new Error("A newer statement exists. Refresh and review the current holding.");
@@ -75,27 +110,40 @@ export async function reviewMfStatementHistory(tx: any, tenantId: string, holdin
   const linked = active.filter((t: any) => t.appliedHoldingId === h.id);
   if (linked.some((t: any) => t.isin && clean(t.isin) !== clean(h.isin)))
     throw new Error("A linked entry identifies another security. Review its identity first.");
-  if (linked.some((t: any) => !assetDateToIso(t.valueDate || t.tradeDate) || (t.valueDate || t.tradeDate) > date
-    || t.switchPairId || !["BUY", "SELL", "DIVIDEND"].includes(t.action)))
-    throw new Error("Later transactions or switches require a separate balance review before statement restoration.");
-  const covered = linked.filter((t: any) => t.entryMode !== "HISTORY_ONLY");
-  if (covered.some((t: any) => t.appliedSnapshotId !== snapshot.id
+  if (linked.some((t: any) => !assetDateToIso(t.valueDate || t.tradeDate)
+    || t.switchPairId || !["BUY", "SELL", "DIVIDEND"].includes(t.action)
+    || (t.accountId && clean(t.accountId) !== clean(h.accountId))))
+    throw new Error("A linked transaction has an invalid date, switch, folio or type. Review it separately.");
+  const before = linked.filter((t: any) => (t.valueDate || t.tradeDate) <= date);
+  const later = linked.filter((t: any) => (t.valueDate || t.tradeDate) > date);
+  if (later.some((t: any) => t.entryMode !== "APPLIED"))
+    throw new Error("A later history-only transaction requires a separate balance review.");
+  const covered = before.filter((t: any) => t.entryMode !== "HISTORY_ONLY");
+  if ([...covered, ...later].some((t: any) => t.appliedSnapshotId !== snapshot.id
     || new Date(t.createdAt) < new Date(snapshot.createdAt)))
     throw new Error("The original balance effect cannot be proved for every linked transaction.");
   const { item } = source;
   if ([item.sourceUnits, item.sourceValue, item.sourceNav, item.sourceTotalCost].some(v =>
     v == null || !Number.isFinite(v) || v < 0)) throw new Error("The statement needs units, value, NAV and purchase cost before it can restore this balance.");
-  validateMfStatementBalance(Number(h.quantity), item.sourceUnits!, covered);
+  const projected = projectMfStatementBalance({
+    sourceUnits: item.sourceUnits!, sourceValue: item.sourceValue!,
+    sourceNav: item.sourceNav!, sourceTotalCost: item.sourceTotalCost!,
+  }, later);
+  validateMfStatementBalance(Number(h.quantity), item.sourceUnits!, [...covered, ...later]);
   // Unlinked rows are suggestions for explicit human review, never name-based
   // assignments. Include all legacy entries in this owner/book boundary.
   const unlinked = active.filter((t: any) => !t.appliedHoldingId && !t.appliedSnapshotId
-    && !t.switchPairId && ["BUY", "SELL", "DIVIDEND"].includes(t.action));
-   const candidates = [...unlinked, ...linked];
+    && !t.switchPairId && ["BUY", "SELL", "DIVIDEND"].includes(t.action)
+    && assetDateToIso(t.valueDate || t.tradeDate) && (t.valueDate || t.tradeDate) <= date);
+  const candidates = [...unlinked, ...before];
   const receipt = createHash("sha256").update(JSON.stringify({ h, snapshot, item,
     transactions: [...all].sort((a, b) => a.id.localeCompare(b.id)), corrections })).digest("hex");
-  return { record, source, covered, candidates, receipt, date,
+  return { record, source, covered, later, projected, candidates, receipt, date,
     publicReview: { receipt, date, holdingName: h.companyName, currentUnits: h.quantity,
-      statementUnits: item.sourceUnits, purchaseValue: item.sourceTotalCost,
+      statementUnits: item.sourceUnits, projectedUnits: projected.quantity,
+      purchaseValue: item.sourceTotalCost,
+      laterTransactions: later.map((t: any) => ({ id: t.id, action: t.action,
+        date: t.tradeDate, quantity: t.quantity })),
       transactions: candidates.map((t: any) => ({ id: t.id, name: t.name, action: t.action,
         date: t.tradeDate, quantity: t.quantity, amount: t.amount,
         linked: t.appliedHoldingId === h.id, alreadyHistory: t.entryMode === "HISTORY_ONLY" })) } };
@@ -134,10 +182,10 @@ export async function applyMfStatementHistory(tx: any, tenantId: string, actorId
      .map((t: any) => ({ ...t, appliedHoldingId: h.id, appliedSnapshotId: snapshot.id, isin: h.isin }));
    const unitCheck = checkMfHistoryUnits(kept, review.source.item.sourceUnits!);
    if (!unitCheck.complete) throw new Error(unitCheck.message!);
-   const cashFlows = buildHoldingLedgerCashFlows({
+    const cashFlows = buildHoldingLedgerCashFlows({
      holding: { ...h, entityId: h.entityId || portfolio.entityId, currency: h.currency || portfolio.currency,
-       quantity: review.source.item.sourceUnits },
-     portfolioId: portfolio.id, transactions: kept, allowIdentityMatch: false,
+        quantity: review.projected.quantity },
+      portfolioId: portfolio.id, transactions: [...kept, ...review.later], allowIdentityMatch: false,
    });
    if (!cashFlows) throw new Error("The selected history still contains an invalid amount, date or currency. No changes were saved.");
   for (const [id, decision] of selected) {
@@ -164,21 +212,15 @@ export async function applyMfStatementHistory(tx: any, tenantId: string, actorId
       correctedByUserId: actorId, destinationKey: null, rowFingerprint: null, contractNoteImportId: null,
     }, tx);
   }
-  const item = review.source.item;
-  const gain = item.sourceValue! - item.sourceTotalCost!;
-  const updated = await storage.updateHolding(h.id, {
-    quantity: item.sourceUnits, purchaseValue: item.sourceTotalCost,
-    currentValue: item.sourceValue, marketPrice: item.sourceNav, avgCost: item.sourceAvgCost,
-    gainValue: gain, gainPct: item.sourceTotalCost! > 0 ? gain / item.sourceTotalCost! * 100 : null,
-    irr: null,
-  }, tx);
+   const item = review.source.item;
+   const updated = await storage.updateHolding(h.id, review.projected, tx);
   const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
   await storage.updateSnapshotTotalValue(snapshot.id, holdings.reduce((s, h) => s + (h.currentValue || 0), 0), tx);
   await tx.insert(mfReconciliationEvents).values({
     tenantId, runId: review.source.run.id, itemId: item.id, actorUserId: actorId,
     action: "RECONCILE_TRANSACTION_HISTORY", beforeStateJson: { holding: h },
-    afterStateJson: { holding: updated }, evidenceJson: { reason, decisions: [...selected],
-      statementDate: review.date, receipt },
+     afterStateJson: { holding: updated }, evidenceJson: { reason, decisions: [...selected],
+       statementDate: review.date, laterTransactionIds: review.later.map((t: any) => t.id), receipt },
   });
-  return { ok: true, quantity: item.sourceUnits, reviewedTransactions: selected.size };
+   return { ok: true, quantity: review.projected.quantity, reviewedTransactions: selected.size };
 }

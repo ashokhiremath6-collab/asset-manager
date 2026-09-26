@@ -6,7 +6,7 @@ import { db } from "./db";
 import { storage } from "./storage";
 import { users, tenants, entities, portfolios, snapshots, equityHoldings, tradeTransactions,
   mfReconciliationRuns, mfReconciliationItems, mfReconciliationEvents } from "@shared/schema";
-import { mfStatementCoversTrade, correctedMfHistoryMode, validateMfStatementBalance, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
+import { mfStatementCoversTrade, correctedMfHistoryMode, validateMfStatementBalance, projectMfStatementBalance, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { calculateMfHoldingPerformance } from "./mf-holding-performance";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
@@ -60,6 +60,16 @@ test("restoration permits real-column rounding, not unexplained balance differen
   assert.throws(() => validateMfStatementBalance(203100, 209009.98, [
     { action: "SELL", quantity: 2894.1064 }, { action: "SELL", quantity: 2973.8604 },
   ]), /cannot be reconciled/);
+  // At 525k units a float32 ULP is 0.0625, larger than the prior fixed guard.
+  validateMfStatementBalance(525636.375, 528870.5,
+    [{ action: "SELL", quantity: 3234.18505859375 }]);
+  assert.throws(() => validateMfStatementBalance(525630, 528870.5,
+    [{ action: "SELL", quantity: 3234.18505859375 }]), /cannot be reconciled/);
+  const projected = projectMfStatementBalance({
+    sourceUnits: 528870.5, sourceValue: 21112510, sourceNav: 39.92, sourceTotalCost: 21118854,
+  }, [{ action: "SELL", quantity: 3234.18505859375, tradeDate: "2026-09-10" }]);
+  assert.ok(Math.abs(projected.quantity - 525636.315) < .001);
+  assert.ok(Math.abs(projected.purchaseValue - 20989706.54) < .01);
 });
 
 test("the actual fractional-unit history passes existing XIRR tolerance without changing evidence", () => {
@@ -149,6 +159,40 @@ test("audited reconciliation restores statement once and agrees across holding a
   assert.equal((await tx.select().from(mfReconciliationEvents).where(eq(mfReconciliationEvents.tenantId, f.tenant.id))).length, 1);
   await assert.rejects(() => applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id,
     preview.receipt, decisions, "Do not apply this review twice."), /records changed/);
+}));
+
+test("statement review preserves a later applied redemption and restores only the statement-date history", async () => fixture(async (tx, f) => {
+  const [later] = await tx.insert(tradeTransactions).values({
+    tenantId: f.tenant.id, portfolioId: f.portfolio.id, portfolioName: f.portfolio.name,
+    portfolioType: "MUTUAL_FUND", entityId: f.owner?.id || f.item.assignedEntityId,
+    assetType: "mutual_fund", currency: "INR", name: f.holding.companyName,
+    isin: f.holding.isin, action: "SELL", quantity: 50, price: 11,
+    amount: 550, tradeDate: "2026-09-10", entryMode: "APPLIED",
+    appliedHoldingId: f.holding.id, appliedSnapshotId: f.snapshot.id,
+    createdAt: new Date("2026-09-11"),
+  }).returning();
+  await tx.update(equityHoldings).set({ quantity: 1889.27, purchaseValue: 18892.7,
+    currentValue: 22671.24 }).where(eq(equityHoldings.id, f.holding.id));
+  const preview = await reviewMfStatementHistory(tx, f.tenant.id, f.holding.id);
+  assert.equal(preview.publicReview.laterTransactions.length, 1);
+  assert.equal(preview.publicReview.laterTransactions[0].id, later.id);
+  assert.ok(Math.abs(preview.publicReview.projectedUnits - 1919.27) < .001);
+  assert.ok(!preview.publicReview.transactions.some((t: any) => t.id === later.id));
+  await assert.rejects(() => applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id,
+    preview.receipt, [{ id: later.id, decision: "REVERSE" }], "Never reverse a later redemption here."),
+  /outside this review/);
+  await applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id, preview.receipt,
+    f.rows.map((r: any, i: number) => ({ id: r.id, decision: i === 2 || i === 3 ? "REVERSE" : "KEEP" })),
+    "Confirmed source history and preserved later sale.");
+  const [holding] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, f.holding.id));
+  assert.ok(Math.abs(holding.quantity - 1919.27) < .001);
+  assert.ok(Math.abs(holding.purchaseValue - 19692.7 * 1919.27 / 1969.27) < .01);
+  const evidence = await storage.getTradeTransactions(f.tenant.id, tx);
+  assert.equal(selectCurrentLedgerVersions(evidence).find(t => t.id === later.id)?.entryMode, "APPLIED");
+  const repeated = await reviewMfStatementHistory(tx, f.tenant.id, f.holding.id);
+  await applyMfStatementHistory(tx, f.tenant.id, f.user.id, f.holding.id,
+    repeated.receipt, [], "Rechecked unchanged statement history and later redemption.");
+  assert.equal((await storage.getTradeTransactions(f.tenant.id, tx)).length, evidence.length);
 }));
 
 test("cross-tenant, changed-folio, and stale reviews fail closed without altering evidence", async () => fixture(async (tx, f) => {
