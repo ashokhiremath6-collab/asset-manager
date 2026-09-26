@@ -6,7 +6,7 @@ import { db } from "./db";
 import { storage } from "./storage";
 import { users, tenants, entities, portfolios, snapshots, equityHoldings, tradeTransactions,
   mfReconciliationRuns, mfReconciliationItems, mfReconciliationEvents } from "@shared/schema";
-import { mfStatementCoversTrade, validateMfStatementBalance, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
+import { mfStatementCoversTrade, correctedMfHistoryMode, validateMfStatementBalance, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { calculateMfHoldingPerformance } from "./mf-holding-performance";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
@@ -21,6 +21,29 @@ test("imported statement dates separate history from new holding effects", () =>
   assert.equal(mfStatementCoversTrade(statement, "2026-09-06"), false);
   assert.equal(mfStatementCoversTrade({ ...statement, sourceName: "Manual entry" }, "2026-09-01"), false);
   assert.equal(mfStatementCoversTrade({ ...statement, asOfDate: "unknown" }, "2026-09-01"), false);
+});
+
+test("a corrected redemption inside its statement remains current history without reducing saved units again", () => {
+  const snapshot = { id: "statement", asOfDate: "05-Sep-2026", sourceName: "MF Reconciliation Link" };
+  const original = { id: "old-sale", action: "SELL", quantity: 2047.89,
+    tradeDate: "2026-09-26", portfolioType: "MUTUAL_FUND", entryMode: "APPLIED",
+    appliedSnapshotId: snapshot.id };
+  assert.equal(correctedMfHistoryMode(original, snapshot, "2025-06-28"), "HISTORY_ONLY");
+  assert.equal(correctedMfHistoryMode(original, snapshot, "2026-09-06"), null);
+  assert.equal(correctedMfHistoryMode(original, { ...snapshot, id: "other" }, "2025-06-28"), null);
+  const current = selectCurrentLedgerVersions([
+    { id: "purchase", action: "BUY", quantity: 11388.87 },
+    { id: "first-sale", action: "SELL", quantity: 3008.7 },
+    original,
+    { id: "old-sale-reversal", action: "BUY", quantity: 2047.89, reversalOfTransactionId: original.id },
+    { id: "corrected-sale", action: "SELL", quantity: 2047.89,
+      correctionOfTransactionId: original.id, entryMode: "HISTORY_ONLY" },
+    { id: "last-sale", action: "SELL", quantity: 2102.29 },
+  ]);
+  assert.equal(current.length, 4);
+  assert.equal(checkMfHistoryUnits(current, 4229.987).complete, true);
+  assert.equal(Math.round(checkMfHistoryUnits(current, 4229.987).netUnits * 100) / 100, 4229.99);
+  validateMfStatementBalance(2182.097, 4229.987, [{ action: "SELL", quantity: 2047.89 }]);
 });
 
 test("fund history accepts income corrections without relaxing stock identity restrictions", () => {

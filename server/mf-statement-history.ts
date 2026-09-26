@@ -16,6 +16,17 @@ export function mfStatementCoversTrade(snapshot: { asOfDate?: string | null; sou
     && !!snapshot.sourceName && !/^manual entry$/i.test(snapshot.sourceName.trim());
 }
 
+/** An edit moved an applied MF transaction inside its linked statement's closing balance. */
+export function correctedMfHistoryMode(
+  row: { portfolioType?: string | null; entryMode?: string | null; appliedSnapshotId?: string | null },
+  snapshot: { id: string; asOfDate?: string | null; sourceName?: string | null } | null | undefined,
+  correctedDate: string,
+): "HISTORY_ONLY" | null {
+  return row.portfolioType === "MUTUAL_FUND" && row.entryMode !== "HISTORY_ONLY"
+    && !!row.appliedSnapshotId && snapshot?.id === row.appliedSnapshotId
+    && mfStatementCoversTrade(snapshot, correctedDate) ? "HISTORY_ONLY" : null;
+}
+
 const clean = (v: unknown) => String(v || "").trim().toUpperCase();
 export type MfHistoryDecision = { id: string; decision: "KEEP" | "REVERSE" | "SKIP" };
 

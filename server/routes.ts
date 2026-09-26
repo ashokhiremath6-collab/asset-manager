@@ -22,7 +22,7 @@ import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import { bootstrapCanonicalData } from "./canonical-bootstrap";
 import { alternativePurchaseSummary } from "./alternative-purchase-summary";
 import { calculateMfHoldingPerformance, qualifyMfPositionRoundoff } from "./mf-holding-performance";
-import { mfStatementCoversTrade, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
+import { mfStatementCoversTrade, correctedMfHistoryMode, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
 import { retainDailyQuoteProvenance, expectedQuoteDate, isQuoteCurrent, quoteDate, shouldReplaceQuote, type DailyQuote } from "./daily-quote";
 import { refreshOfficialNseSymbols } from "./nse-symbol-directory";
@@ -11586,9 +11586,8 @@ export async function registerRoutes(
         // A backdated redemption is already included in an imported closing
         // position. Undo the old applied effect, but keep its replacement as
         // cash-flow history rather than deducting its units a second time.
-        if (linkedSnapshot && mfStatementCoversTrade(linkedSnapshot, replacement.tradeDate)) {
-          replacement.entryMode = "HISTORY_ONLY";
-        }
+        replacement.entryMode = correctedMfHistoryMode(row, linkedSnapshot, replacement.tradeDate)
+          || replacement.entryMode;
       }
        const updated = isRebasableDirectEquityRow(row)
          ? await rebaseDirectEquityCorrection(tx, tenantId, getUserId(req), row, replacement, "Corrected by analyst")
