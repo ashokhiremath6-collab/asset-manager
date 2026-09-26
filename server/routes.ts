@@ -11579,6 +11579,17 @@ export async function registerRoutes(
         patch.switchLinkState = "UNLINKED";
       }
       const replacement = { ...row, ...patch };
+      if (row.portfolioType === "MUTUAL_FUND" && row.entryMode !== "HISTORY_ONLY"
+        && row.appliedSnapshotId && row.portfolioId) {
+        const linkedSnapshot = (await storage.getSnapshotsByPortfolio(row.portfolioId, tx))
+          .find(snapshot => snapshot.id === row.appliedSnapshotId);
+        // A backdated redemption is already included in an imported closing
+        // position. Undo the old applied effect, but keep its replacement as
+        // cash-flow history rather than deducting its units a second time.
+        if (linkedSnapshot && mfStatementCoversTrade(linkedSnapshot, replacement.tradeDate)) {
+          replacement.entryMode = "HISTORY_ONLY";
+        }
+      }
        const updated = isRebasableDirectEquityRow(row)
          ? await rebaseDirectEquityCorrection(tx, tenantId, getUserId(req), row, replacement, "Corrected by analyst")
          : await (async () => {

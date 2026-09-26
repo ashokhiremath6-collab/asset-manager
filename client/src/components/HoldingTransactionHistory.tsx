@@ -65,7 +65,7 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
   }
   if (!balanceIssue && ordered.length && terminalUnits != null && Number.isFinite(terminalUnits)
     && Math.abs(balance - terminalUnits) > 1e-4) {
-    balanceIssue = `Recorded transactions end at ${balance.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units, but the saved holding shows ${terminalUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units. Review the transaction units; this balance has not been adjusted to match.`;
+    balanceIssue = `Recorded transactions calculate ${balance.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units; the saved holding has ${terminalUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units. The saved balance may have counted a transaction already included in a statement. Use Reconcile history with statement to review and restore the statement balance. No units have been changed automatically.`;
   }
   if (wentNegative && !roundedFinal) {
     balanceIssue = `${balanceIssue ? `${balanceIssue} ` : ""}The recorded balance goes below zero; check the purchase lots, transaction dates and redemption units.`;

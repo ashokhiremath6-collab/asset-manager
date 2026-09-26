@@ -142,7 +142,7 @@ test("fund transaction view keeps separate purchase lots and redemptions with ex
   await expect(history.getByTestId("balance-after-sale-1")).toHaveText("11,40,109.83");
   await expect(history.getByTestId("balance-after-sale-2")).toHaveText("7,02,002.73");
   await expect(history.getByTestId("balance-after-sale-3")).toHaveText("-0.02");
-  await expect(history.getByTestId("transaction-balance-warning")).toContainText("saved holding shows 0.068 units");
+  await expect(history.getByTestId("transaction-balance-warning")).toContainText("the saved holding has 0.068 units");
   const downloadEvent = page.waitForEvent("download");
   await history.getByRole("button", { name: "Download final CSV" }).click();
   const download = await downloadEvent;
