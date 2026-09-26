@@ -89,6 +89,28 @@ test("fully redeemed funds appear before exit and have zero units afterward", as
   assert.equal(r.investments[0].openingUnits, 100); assert.equal(r.investments[0].endValue, 0);
   assert.equal(r.investments[0].gain, 300); assert.equal(r.investments[0].currentHoldingId, null);
 });
+test("approved INR fund roundoff reconciles a tiny final unit residual to a zero terminal value", async () => {
+  const roundoff = { savedUnits: 0.068, savedValue: 1.45, savedPurchaseValue: 1.186,
+    ledgerUnits: -0.02, terminalDate: "2026-09-15" };
+  const holdingRow = { ...holding, quantity: 0, currentValue: 0, purchaseValue: 0, roundoff,
+    valuation: { asOfDate: roundoff.terminalDate } };
+  const txns = [
+    trade("lot-1", "BUY", "2022-06-02", 881992.8, 10001799),
+    trade("lot-2", "BUY", "2024-02-19", 701923.06, 14600000),
+    trade("lot-3", "BUY", "2024-07-02", 438022.97, 10679000),
+    trade("sale-1", "SELL", "2026-09-15", 881829, 18194866),
+    trade("sale-2", "SELL", "2026-09-15", 438107.1, 9039507),
+    trade("sale-3", "SELL", "2026-09-15", 702002.75, 14484493),
+  ];
+  const r = await run({ holding: holdingRow, transactions: txns,
+    position: { closed: true, valuationDate: roundoff.terminalDate } });
+  const row = r.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.openingUnits, 2021938.83);
+  assert.equal(row.closingUnits, 0);
+  assert.equal(row.endValue, 0);
+  assert.equal(r.totals[0].complete, true);
+});
 test("missing purchases, negative daily balances, currencies and corporate actions fail closed", async () => {
   for (const transactions of [[], [trades[1]], [trade("buy", "BUY", "2026-09-10", 100, 1000), trades[1]],
     [{ ...trades[0], currency: "USD" }, trades[1]], [...trades, trade("split", "SPLIT", "2026-09-10", 1, 0)]]) {

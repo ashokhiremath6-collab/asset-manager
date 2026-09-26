@@ -10,11 +10,20 @@ import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { transactionLabel } from "@shared/transaction-label";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 
-export function HoldingTransactionHistory({ trades, allTrades, loading, error, money, showRunningBalance = false, terminalUnits }: {
+export type FundRoundoff = {
+  savedUnits: number;
+  savedValue: number;
+  savedPurchaseValue: number;
+  ledgerUnits: number;
+  terminalDate: string;
+};
+
+export function HoldingTransactionHistory({ trades, allTrades, loading, error, money, showRunningBalance = false, terminalUnits, roundoff }: {
   trades: any[]; allTrades: any[]; loading: boolean; error: boolean;
   money: (amount: number, currency?: string | null) => string;
   showRunningBalance?: boolean;
   terminalUnits?: number | null;
+  roundoff?: FundRoundoff | null;
 }) {
   const [audit, setAudit] = useState(false);
   const [removing, setRemoving] = useState<any>(null);
@@ -48,11 +57,17 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
       balances.set(trade.id, balance);
     }
   }
+  const roundedFinal = !!roundoff && !balanceIssue && ordered.length > 0
+    && Math.abs(balance - roundoff.ledgerUnits) < 1e-4;
+  if (roundedFinal) {
+    balances.set(ordered[ordered.length - 1].trade.id, 0);
+    balance = 0;
+  }
   if (!balanceIssue && ordered.length && terminalUnits != null && Number.isFinite(terminalUnits)
     && Math.abs(balance - terminalUnits) > 1e-4) {
     balanceIssue = `Recorded transactions end at ${balance.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units, but the saved holding shows ${terminalUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units. Review the transaction units; this balance has not been adjusted to match.`;
   }
-  if (wentNegative) {
+  if (wentNegative && !roundedFinal) {
     balanceIssue = `${balanceIssue ? `${balanceIssue} ` : ""}The recorded balance goes below zero; check the purchase lots, transaction dates and redemption units.`;
   }
   const visible = audit
@@ -79,9 +94,12 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
       return `"${(/^\s*[=+@]/.test(text) || /^[\t\r]/.test(text) || (text.startsWith("-") && !Number.isFinite(Number(text))) ? "'" : "") + text.replace(/"/g, '""')}"`;
     };
     const lines = [
-      ["Date", "Type", "Holding", "Owner", "Units", ...(showRunningBalance ? ["Balance after (units)"] : []), "Price", "Amount", "Currency", "Realized gain", "Transaction ID"],
+      ["Date", "Type", "Holding", "Owner", "Units", ...(showRunningBalance ? ["Balance after (units)", "Balance note"] : []), "Price", "Amount", "Currency", "Realized gain", "Transaction ID"],
       ...ordered.slice().reverse().map(({ trade: t }) => [t.tradeDate, transactionLabel(t), t.name, t.entityName, t.quantity,
-        ...(showRunningBalance ? [balances.get(t.id) ?? ""] : []), t.price, t.amount, t.currency, t.realizedGain, t.id]),
+        ...(showRunningBalance ? [balances.get(t.id) ?? "",
+          roundedFinal && t.id === ordered[ordered.length - 1].trade.id
+            ? `Rounded from ${roundoff!.ledgerUnits} units; saved units ${roundoff!.savedUnits}, saved value ${roundoff!.savedValue}. Original transactions retained.`
+            : ""] : []), t.price, t.amount, t.currency, t.realizedGain, t.id]),
     ];
     const url = URL.createObjectURL(new Blob(["\uFEFF" + lines.map(line => line.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
@@ -104,6 +122,9 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
     {!audit && <p className="text-xs text-muted-foreground">Click Edit beside a transaction to change its date, units or price here. Original records remain in audit history.</p>}
     {showRunningBalance && !audit && !loading && !error && ordered.length > 0 && <>
       <p className="text-xs text-muted-foreground">Balance after each transaction is calculated from the final recorded rows, oldest first. Same-day rows follow their saved order.</p>
+      {roundedFinal && <p role="status" data-testid="transaction-roundoff-note" className="rounded border border-amber-500/50 bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200" data-private>
+        The final recorded balance of {roundoff!.ledgerUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units and saved residual of {roundoff!.savedUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units ({money(roundoff!.savedValue, "INR")}) are treated as zero for this fully redeemed fund. The original transactions and saved values remain in the audit record.
+      </p>}
       {balanceIssue && <p role="status" data-testid="transaction-balance-warning" className="rounded border border-amber-500/50 bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">{balanceIssue}</p>}
     </>}
     <EditTradeTransactionDialog txn={editingTransaction} open={!!editingTransaction} inline onOpenChange={open => { if (!open) setEditingTransaction(null); }} />

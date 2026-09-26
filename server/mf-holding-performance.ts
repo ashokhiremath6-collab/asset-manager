@@ -1,11 +1,104 @@
 import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { isEquityEtfHolding } from "@shared/equity-etf";
 import type { AssetPerformanceComparison } from "@shared/asset-performance";
 import { calculateXIRR, type XirrCashFlow } from "@shared/xirr";
 import { parseLenientNumber } from "./excel-parser";
-import { buildHoldingLedgerCashFlows, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey, selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import {
+  buildHoldingLedgerCashFlows, holdingCashFlowIdentityKey, tradeCashFlowIdentityKey,
+  selectCurrentLedgerVersions, selectHoldingLedgerRows, projectHoldingLedger,
+} from "./holding-xirr-cashflows";
 import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./investment-history-association";
 
 type LedgerOptions = Parameters<typeof buildHoldingLedgerCashFlows>[0];
+export const MF_ROUNDOFF_UNIT_LIMIT = 0.1;
+export const MF_ROUNDOFF_VALUE_LIMIT_INR = 2;
+
+export type MfPositionRoundoff = {
+  savedUnits: number;
+  savedValue: number;
+  savedPurchaseValue: number;
+  ledgerUnits: number;
+  terminalDate: string;
+};
+
+/** Approve only a fully evidenced, nearly-zero INR MF position for read-time closure. */
+export function qualifyMfPositionRoundoff(options: LedgerOptions & {
+  holding: LedgerOptions["holding"] & { currentValue?: number | null; purchaseValue?: number | null };
+  portfolioCurrency?: string | null;
+  currentValue: number | null;
+}): MfPositionRoundoff | null {
+  const { holding, currentValue } = options;
+  const savedUnits = Number(holding.quantity);
+  const pricedValue = Number(currentValue);
+  const savedValue = Number(holding.currentValue);
+  const savedPurchaseValue = Number(holding.purchaseValue);
+  if (isEquityEtfHolding({ companyName: holding.companyName })
+    || String(holding.currency || "").toUpperCase() !== "INR"
+    || String(options.portfolioCurrency || holding.currency || "").toUpperCase() !== "INR"
+    || !Number.isFinite(savedUnits) || savedUnits <= 0 || savedUnits > MF_ROUNDOFF_UNIT_LIMIT
+    || !Number.isFinite(pricedValue) || pricedValue <= 0 || pricedValue > MF_ROUNDOFF_VALUE_LIMIT_INR
+    || !Number.isFinite(savedValue) || savedValue <= 0 || savedValue > MF_ROUNDOFF_VALUE_LIMIT_INR
+    || !Number.isFinite(savedPurchaseValue) || savedPurchaseValue <= 0
+    || savedPurchaseValue > MF_ROUNDOFF_VALUE_LIMIT_INR) return null;
+
+  const current = selectCurrentLedgerVersions(options.transactions);
+  const identity = holdingCashFlowIdentityKey(holding);
+  const related = current.filter(trade =>
+    trade.appliedHoldingId === holding.id
+    || (trade.portfolioId === options.portfolioId
+      && (trade.entityId || null) === (holding.entityId || null)
+      && tradeCashFlowIdentityKey(trade) === identity));
+  if (!related.length || related.some(trade =>
+    explicitInvestmentLinkIssue(trade, holding, options.portfolioId)
+    || trade.appliedHoldingId !== holding.id
+    || trade.positionLinkBlocked
+    || trade.positionLinkHistorical
+    || trade.legKind === "CASH"
+    || String(trade.currency || "").toUpperCase() !== "INR"
+    || !["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE"].includes(trade.action || ""))) {
+    return null;
+  }
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  for (const trade of related) {
+    if (!trade.tradeDate || !/^\d{4}-\d{2}-\d{2}$/.test(trade.tradeDate)
+      || assetDateToIso(trade.tradeDate) !== trade.tradeDate
+      || (trade.valueDate && assetDateToIso(trade.valueDate) !== trade.valueDate)
+      || trade.tradeDate > today || (trade.valueDate && trade.valueDate > today)) return null;
+    const quantity = Number(trade.quantity);
+    if (!Number.isFinite(quantity)
+      || (["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION"].includes(trade.action || "") && quantity <= 0)
+      || (["DIVIDEND", "INTEREST", "FEE"].includes(trade.action || "") && quantity !== 0)) return null;
+  }
+  const ledgerOptions = { ...options, transactions: related, allowIdentityMatch: false };
+  const selected = selectHoldingLedgerRows(ledgerOptions).rows;
+  if (selected.length !== related.length) return null;
+  const projection = projectHoldingLedger(ledgerOptions);
+  if (!projection || projection.purchasedQuantity <= 0 || projection.soldQuantity <= 0
+    || projection.soldQuantity < projection.purchasedQuantity - MF_ROUNDOFF_UNIT_LIMIT
+    || Math.abs(projection.netQuantity) > MF_ROUNDOFF_UNIT_LIMIT
+    || Math.abs(projection.netQuantity - savedUnits) > MF_ROUNDOFF_UNIT_LIMIT
+    || projection.cashFlows.length !== related.length) return null;
+  const terminalDate = projection.cashFlows
+    .map(flow => flow.date.toISOString().slice(0, 10)).sort().at(-1);
+  if (!terminalDate || terminalDate > today) return null;
+
+  // Transactions on one date are reconciled as a daily batch. A tiny final
+  // precision residual is allowed; an earlier oversell is not.
+  const daily = new Map<string, number>();
+  for (const trade of selected) {
+    const action = trade.action || "";
+    const delta = ["BUY", "SUBSCRIPTION"].includes(action) ? Number(trade.quantity)
+      : ["SELL", "REDEMPTION"].includes(action) ? -Number(trade.quantity) : 0;
+    daily.set(trade.tradeDate!, (daily.get(trade.tradeDate!) || 0) + delta);
+  }
+  let running = 0;
+  for (const [date, delta] of [...daily].sort(([a], [b]) => a.localeCompare(b))) {
+    running += delta;
+    if (running < -(date === terminalDate ? MF_ROUNDOFF_UNIT_LIMIT : 0.0001)) return null;
+  }
+  return { savedUnits, savedValue, savedPurchaseValue, ledgerUnits: projection.netQuantity, terminalDate };
+}
+
 export function calculateMfHoldingPerformance(options: LedgerOptions & {
   holding: LedgerOptions["holding"] & {
     purchaseDate?: string | null; purchaseValue?: number | null; irr?: number | null;
@@ -16,9 +109,10 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
   valuationDate: string | null;
   statementDate: string | null;
   sourceName?: string | null;
+  roundoff?: MfPositionRoundoff | null;
 }): AssetPerformanceComparison & { calculationBasis: string; aggregateFlows: Array<{ date: string; amount: number }> | null; ledgerIds: string[] } {
   const { holding } = options;
-  const terminalDate = assetDateToIso(options.valuationDate);
+  const terminalDate = options.roundoff?.terminalDate || assetDateToIso(options.valuationDate);
   const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
     ? Object.entries(holding.rawRowJson) : [];
   const rowValuationDate = raw.find(([key]) => /^\s*valuation\s+date\s*$/i.test(key))?.[1];
@@ -79,9 +173,10 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
       // Large imported MF quantities are stored as REAL. Compare separately
       // recorded lots against the corrected balance within one source tick.
       const sourceUnits = Number(holding.correction?.sourceValues?.quantity);
-      const quantityTolerance = Number.isFinite(sourceUnits) && sourceUnits > 0
-        ? Math.max(1e-6, 2 ** (Math.floor(Math.log2(sourceUnits)) - 23))
-        : undefined;
+      const quantityTolerance = options.roundoff ? MF_ROUNDOFF_UNIT_LIMIT
+        : Number.isFinite(sourceUnits) && sourceUnits > 0
+          ? Math.max(1e-6, 2 ** (Math.floor(Math.log2(sourceUnits)) - 23))
+          : undefined;
       flows = buildHoldingLedgerCashFlows({ ...options, transactions: eligible, quantityTolerance }, diagnostic => {
         if (diagnostic.reasonCode === "purchase_cash_flow_missing") {
           result.unavailableReason = "No purchase is linked to this holding's XIRR history. Open Reconcile history with statement and explicitly keep the existing purchase and valid redemptions. Do not re-enter them.";

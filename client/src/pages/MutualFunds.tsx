@@ -372,7 +372,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
 
   const filteredHoldings = useMemo(() => {
     return (mfConsolidated?.holdings || []).filter((h: any) =>
-      !(h.quantity === 0 && h.currentValue === 0 && !(Number(h.purchaseValue) > 0)) &&
+      (h.roundoff || !(h.quantity === 0 && h.currentValue === 0 && !(Number(h.purchaseValue) > 0))) &&
       isEquityEtfHolding(h) === equityEtfs &&
       (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
       (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
@@ -394,6 +394,9 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
     return () => clearInterval(timer);
   }, []);
   const portfolioXirr = useMemo(() => calculateMfPortfolioXirr(performancePositions, xirrNow), [performancePositions, xirrNow]);
+  const currentHoldingsXirr = useMemo(() => calculateMfPortfolioXirr(
+    performancePositions.filter(position => !position.closed), xirrNow,
+  ), [performancePositions, xirrNow]);
   const ownerXirr = useMemo(() => {
     const grouped = new Map<string, MfPortfolioPosition[]>();
     for (const position of performancePositions) {
@@ -418,7 +421,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       id: h.id,
       deleteRequestBody: {
         expectedVersion: h.correction?.version || 0,
-        expectedQuantity: Number(h.quantity || 0),
+        expectedQuantity: Number(h.roundoff?.savedUnits ?? h.quantity ?? 0),
         expectedEntityId: h.entityId || allPortfolios?.find((p: any) => p.id === h.portfolioId)?.entityId || null,
         expectedName: h.companyName,
       },
@@ -426,7 +429,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         ? "Open an individual holding to remove its entry." : null,
       deleteConfirmText: `Remove ${h.companyName} (${h.entityName || "Unassigned"}) from this mutual fund snapshot and current totals? Source evidence and linked transaction records are retained for audit; linked transactions are excluded from the working ledger. Other asset categories are not removed. This is not a sale and creates no proceeds.`,
       name: h.companyName,
-      nameCaption: h.isin ? `ISIN: ${h.isin}` : null,
+       nameCaption: [h.roundoff ? "Closed · small residual rounded to zero" : null, h.isin ? `ISIN: ${h.isin}` : null].filter(Boolean).join(" · "),
       subLabel: h.portfolioName || null,
       groupId: h.entityName && h.entityName !== "Unknown" ? h.entityName : "Unassigned",
       groupLabel: h.entityName && h.entityName !== "Unknown" ? h.entityName : "Unassigned",
@@ -440,11 +443,12 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       valuationSource: h.livePriced ? "nav" : "statement",
       purchaseDate: h.purchaseDate ?? null,
       purchaseValue: h.purchaseValue ?? null,
+       roundoff: h.roundoff ?? null,
       sourcePurchaseValue: h.correction?.sourceValues?.purchaseValue ?? null,
       currentValue: h.currentValue ?? null,
       gainValue: h.gainValue ?? null,
       gainPct: h.gainPct ?? null,
-      performanceEndpoint: `/api/holdings/${h.id}/performance`,
+       performanceEndpoint: h.roundoff ? undefined : `/api/holdings/${h.id}/performance`,
       currency: h.currency ?? null,
       entityName: h.entityName && h.entityName !== "Unknown" ? h.entityName : null,
       isin: h.isin ?? null,
@@ -452,9 +456,15 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       folio: h.accountId ?? null,
       extraFields: {
         ...(h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : {}),
+         ...(h.roundoff ? {
+           "Saved residual units (audit)": h.roundoff.savedUnits,
+           "Saved residual value (audit)": h.roundoff.savedValue,
+           "Recorded ledger remainder (audit)": h.roundoff.ledgerUnits,
+         } : {}),
         "XIRR basis": h.performance?.calculationBasis,
         "XIRR unavailable reason": h.performance?.unavailableReason,
       },
+       provenance: h.roundoff ? "A fully redeemed fund's negligible residual units and value are shown as zero. Source balances and transactions are retained." : null,
       statementHistoryHoldingId: h.id,
       historyTools: h.portfolioId ? <ManualTradeDialog initialHolding={{ id: h.id, entityId: h.entityId }} portfolios={[{ id: h.portfolioId, name: h.portfolioName || h.companyName, type: "MUTUAL_FUND" }]} unitLabel="Units" priceLabel="NAV" nameLabel="Fund" /> : undefined,
       detailActions: h.portfolioId ? [{ label: "Open portfolio", onClick: () => { window.location.href = `/mutual-funds/${h.portfolioId}`; } }] : undefined,
@@ -867,13 +877,14 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         const total = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.currentValue) || 0), 0);
         const invested = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.purchaseValue) || 0), 0);
         const gain = total - invested;
-        const liveRows = filteredHoldings.filter((h: any) => h.livePriced || h.valuation?.source === "nav");
+        const activeHoldings = filteredHoldings.filter((h: any) => !h.roundoff);
+        const liveRows = activeHoldings.filter((h: any) => h.livePriced || h.valuation?.source === "nav");
         const liveHoldings = liveRows.filter((h: any) =>
           h.valuation
             ? h.valuation.status === "current" && h.valuation.source === "nav"
             : h.livePriced,
         ).length;
-        const statementFallbackHoldings = filteredHoldings.length - liveHoldings;
+        const statementFallbackHoldings = activeHoldings.length - liveHoldings;
         const freshness = mfConsolidated?.navFreshness;
         const latestLiveRow = liveRows.reduce((latest: any, h: any) =>
           (Number(h.liveNavDateMs) || 0) > (Number(latest?.liveNavDateMs) || 0) ? h : latest, null);
@@ -883,7 +894,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         const fmt = (v: number) => Math.abs(v) >= 1e7 ? `₹${(v / 1e7).toFixed(2)} Cr` : Math.abs(v) >= 1e5 ? `₹${(v / 1e5).toFixed(2)} L` : `₹${Math.round(v).toLocaleString("en-IN")}`;
         return (
           <div className="space-y-3" data-testid="card-mf-summary">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <Card className="border-border/60">
                 <CardContent className="px-5 py-4">
                   <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{equityEtfs ? "Total Equity ETFs" : "Total Mutual Funds"}</p>
@@ -927,6 +938,21 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                   </p>
                   {portfolioXirr.value != null && <p className="mt-1 text-xs text-muted-foreground">Uses saved transactions, or saved purchase details where no transactions exist.</p>}
                   {portfolioXirr.estimated && <p className="mt-1 text-xs text-muted-foreground" data-testid="text-mf-xirr-estimate">{portfolioXirr.description}</p>}
+                </CardContent>
+              </Card>
+              <Card className="border-border/60">
+                <CardContent className="px-5 py-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Current holdings XIRR</p>
+                  <p className={`mt-1.5 text-2xl font-bold font-mono tracking-tight ${
+                    currentHoldingsXirr.value == null ? "text-muted-foreground" :
+                      currentHoldingsXirr.value >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"
+                  }`} data-testid="text-mf-current-holdings-xirr">
+                    {currentHoldingsXirr.value == null ? "Unavailable" : `${currentHoldingsXirr.value.toFixed(2)}%`}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {currentHoldingsXirr.reason || `Combined dated cash flows · ${currentHoldingsXirr.positionCount} still-held investments; excludes exited funds`}
+                  </p>
+                  {currentHoldingsXirr.estimated && <p className="mt-1 text-xs text-muted-foreground">{currentHoldingsXirr.description}</p>}
                 </CardContent>
               </Card>
               <Card className="border-border/60">

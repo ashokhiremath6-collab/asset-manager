@@ -408,22 +408,67 @@ export interface LiveDeltaResult {
  * partially-matched portfolios keep snapshot residuals. Optionally mutates
  * each matched holding's currentValue/marketPrice in place (mirrors the
  * dashboard's live-equity behavior so downstream breakdowns stay consistent).
+ * A caller may supply a ledger-backed qualifier for a closed residual; only
+ * that explicit approval can zero its units/value and subtract its snapshot
+ * contribution.
  */
 export function computeMfLiveDelta(
   overlay: MfLiveNavOverlay,
   holdings: any[],
-  opts: { mutateHoldings?: boolean; portfolioCurrency?: string | null; now?: Date } = {},
+  opts: {
+    mutateHoldings?: boolean;
+    portfolioCurrency?: string | null;
+    now?: Date;
+    qualifyRoundoff?: (holding: any, currentValue: number | null) => {
+      savedUnits: number;
+      savedValue: number;
+      savedPurchaseValue: number;
+      ledgerUnits: number;
+      terminalDate: string;
+    } | null;
+  } = {},
 ): LiveDeltaResult {
   let delta = 0;
-  const eligibleHoldings = holdings.filter((h) => typeof h.quantity === "number" && h.quantity > 0).length;
+  let eligibleHoldings = holdings.filter((h) => typeof h.quantity === "number" && h.quantity > 0).length;
   let pricedLive = 0;
   let latestNavDate: string | null = null;
   const now = opts.now ?? new Date();
   const expectedDate = expectedAmfiDate(now);
+  const applyRoundoff = (holding: any, currentValue: number | null): boolean => {
+    if (!opts.mutateHoldings) return false;
+    const roundoff = opts.qualifyRoundoff?.(holding, currentValue);
+    if (!roundoff) return false;
+    const storedValue = typeof holding.currentValue === "number" && Number.isFinite(holding.currentValue)
+      ? holding.currentValue
+      : 0;
+    delta -= storedValue;
+    if (typeof holding.quantity === "number" && holding.quantity > 0) eligibleHoldings--;
+    holding.statementCurrentValue = storedValue;
+    holding.quantity = 0;
+    holding.purchaseValue = 0;
+    holding.currentValue = 0;
+    holding.currentValueInr = 0;
+    holding.nativeCurrentValue = 0;
+    holding.gainValue = 0;
+    holding.gainPct = null;
+    holding.roundoff = roundoff;
+    holding.valuation = buildValuationMark({
+      value: 0,
+      currency: "INR",
+      asOfDate: roundoff.terminalDate,
+      source: "statement",
+      expectedDate: null,
+      reason: null,
+    }, now);
+    return true;
+  };
   // Even an inactive feed gets an explicit statement/manual mark.  Consumers
   // can then distinguish "no live NAV" from a zero or silently undated value.
   for (const h of holdings) h.valuation = statementMark(h, now, expectedDate);
-  if (!overlay.active) return { delta, eligibleHoldings, pricedLive, latestNavDate };
+  if (!overlay.active) {
+    for (const h of holdings) applyRoundoff(h, h.currentValue ?? null);
+    return { delta, eligibleHoldings, pricedLive, latestNavDate };
+  }
   // AMFI publishes Indian mutual-fund NAVs in INR. Never apply that price to
   // a foreign-currency portfolio and then run it through FX conversion.
   if ((opts.portfolioCurrency || "INR").toUpperCase() !== "INR") {
@@ -431,7 +476,10 @@ export function computeMfLiveDelta(
   }
   for (const h of holdings) {
     const hit = overlay.lookup(h);
-    if (!hit) continue;
+    if (!hit) {
+      applyRoundoff(h, h.currentValue ?? null);
+      continue;
+    }
     const navDate = amfiDateToIso(hit.date);
     const navTime = navDate ? Date.parse(`${navDate}T00:00:00.000Z`) : NaN;
     const statementAsOf = statementDate(h);
@@ -440,11 +488,15 @@ export function computeMfLiveDelta(
     // A NAV from before a dated statement is not an improvement.  In
     // particular, never replace a corrected/fresher statement row with an
     // older feed date.
-    if (!validNav || (statementAsOf != null && navDate < statementAsOf)) continue;
+    if (!validNav || (statementAsOf != null && navDate < statementAsOf)) {
+      applyRoundoff(h, h.currentValue ?? null);
+      continue;
+    }
     const liveValue = h.quantity * hit.nav;
     const storedValue = typeof h.currentValue === "number" && Number.isFinite(h.currentValue)
       ? h.currentValue
       : 0;
+    if (applyRoundoff(h, liveValue)) continue;
     delta += liveValue - storedValue;
     pricedLive++;
     if (!latestNavDate || parseAmfiDate(hit.date) > parseAmfiDate(latestNavDate)) latestNavDate = hit.date;
@@ -457,6 +509,7 @@ export function computeMfLiveDelta(
       reason: null,
     }, now);
     if (opts.mutateHoldings) {
+      h.statementCurrentValue ??= storedValue;
       h.currentValue = Math.round(liveValue * 100) / 100;
       h.marketPrice = hit.nav;
     }

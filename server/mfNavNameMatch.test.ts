@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { normalizeMfName, __testMatchSchemes, isAmfiNavDateStale, computeMfLiveDelta, type MfLiveNavOverlay } from "./mfLiveNav";
+import { aggregateHoldingInrProjection } from "./live-holding-valuation";
 
 // Miniature AMFI feed covering the failure modes we guard against.
 const FEED: Array<[code: string, name: string, nav: number]> = [
@@ -124,6 +125,73 @@ test("zero-unit MF rows do not make a fully cached portfolio look mixed", () => 
   assert.equal(result.eligibleHoldings, 1);
   assert.equal(result.pricedLive, 1);
   assert.equal(result.pricedLive >= result.eligibleHoldings, true);
+});
+
+test("shared MF NAV totals subtract only approved roundoff and retain nonqualifying small rows", () => {
+  const roundoff = { savedUnits: 0.068, savedValue: 1.45, savedPurchaseValue: 1.186,
+    ledgerUnits: -0.02, terminalDate: "2026-09-15" };
+  const closed: any = { quantity: 0.068, currentValue: 1.45, purchaseValue: 1.186 };
+  const overlay: MfLiveNavOverlay = {
+    active: true,
+    cacheState: "fresh",
+    cacheUpdatedAt: null,
+    refreshPending: false,
+    lookup: () => ({ nav: 22, date: "15-Sep-2026" }),
+  };
+  const result = computeMfLiveDelta(overlay, [closed], {
+    mutateHoldings: true,
+    portfolioCurrency: "INR",
+    now: new Date("2026-09-18T12:00:00Z"),
+    qualifyRoundoff: () => roundoff,
+  });
+  assert.equal(result.delta, -1.45);
+  assert.equal(result.eligibleHoldings, 0);
+  assert.equal(result.pricedLive, 0);
+  assert.equal(closed.quantity, 0);
+  assert.equal(closed.currentValue, 0);
+  assert.equal(closed.purchaseValue, 0);
+  assert.equal(closed.statementCurrentValue, 1.45);
+  assert.equal(closed.roundoff, roundoff);
+  assert.equal(closed.valuation?.asOfDate, roundoff.terminalDate);
+  const familyTotal = aggregateHoldingInrProjection({
+    holdings: [closed], snapshotValue: 1.45, snapshotCurrency: "INR", snapshotFxRate: 1,
+  });
+  assert.equal(familyTotal.knownValueInr, 0);
+  assert.equal(familyTotal.residualValueInr, 0);
+
+  const inactiveHolding: any = { quantity: 0.068, currentValue: 1.45, purchaseValue: 1.186 };
+  const offline = computeMfLiveDelta({ ...overlay, active: false }, [inactiveHolding], {
+    mutateHoldings: true,
+    portfolioCurrency: "INR",
+    now: new Date("2026-09-18T12:00:00Z"),
+    qualifyRoundoff: () => roundoff,
+  });
+  assert.equal(offline.delta, -1.45);
+  assert.equal(inactiveHolding.currentValue, 0);
+  assert.equal(inactiveHolding.quantity, 0);
+
+  const unqualified = { quantity: 0.068, currentValue: 1.45, purchaseValue: 1.186 };
+  const unchanged = computeMfLiveDelta(overlay, [unqualified], {
+    mutateHoldings: true,
+    portfolioCurrency: "INR",
+    now: new Date("2026-09-18T12:00:00Z"),
+    qualifyRoundoff: () => null,
+  });
+  assert.ok(Math.abs(unchanged.delta - 0.046) < 1e-9);
+  assert.equal(unchanged.eligibleHoldings, 1);
+  assert.equal(unchanged.pricedLive, 1);
+  assert.equal(unqualified.quantity, 0.068);
+  assert.equal(unqualified.purchaseValue, 1.186);
+  assert.equal(unqualified.currentValue, 1.5);
+  assert.equal(unqualified.statementCurrentValue, 1.45);
+  const foreignHolding: any = { quantity: 0.068, currentValue: 1.45, purchaseValue: 1.186 };
+  computeMfLiveDelta(overlay, [foreignHolding], {
+    mutateHoldings: true,
+    portfolioCurrency: "USD",
+    qualifyRoundoff: () => roundoff,
+  });
+  assert.equal(foreignHolding.currentValue, 1.45);
+  assert.equal(foreignHolding.quantity, 0.068);
 });
 
 test("an older NAV keeps a fresher dated statement value and emits statement metadata", () => {

@@ -9,7 +9,8 @@ async function setup(page: Page, terminalUnits?: number) {
     tradeDate: "2026-09-11", quantity: 17224.47, price: 43.81, amount: 754604.06,
     currency: "INR", entryMode: "APPLIED",
   };
-  const state = { trades: [original] as any[], writes: [] as any[], reject: false };
+  const state = { trades: [original] as any[], writes: [] as any[], reject: false,
+    additionalHoldings: [] as any[], performancePositions: [] as any[] };
   const holding = {
     id: "holding-meta", companyName: original.name, entityId: "owner-a", entityName: original.entityName,
     portfolioId: "portfolio-meta", portfolioName: "Fixture Funds", snapshotId: "snapshot-meta",
@@ -24,7 +25,8 @@ async function setup(page: Page, terminalUnits?: number) {
     { id: "portfolio-meta", name: "Fixture Funds", type: "MUTUAL_FUND", entityId: "owner-a", currency: "INR" },
   ] }));
   await page.route("**/api/portfolios/mf-consolidated", route => route.fulfill({ json: {
-    holdings: [holding], totalValue: holding.currentValue, totalSchemes: 1, entityBreakdown: {}, portfolioCount: 1,
+    holdings: [holding, ...state.additionalHoldings], totalValue: holding.currentValue, totalSchemes: 1,
+    performancePositions: state.performancePositions, entityBreakdown: {}, portfolioCount: 1,
   } }));
   await page.route("**/api/snapshots/snapshot-meta/holdings", route => route.fulfill({ json: [holding] }));
   await page.route("**/api/trade-transactions", route => route.fulfill({ json: state.trades }));
@@ -39,7 +41,7 @@ async function setup(page: Page, terminalUnits?: number) {
     ];
     return route.fulfill({ json: state.trades[2] });
   });
-  return state;
+  return Object.assign(state, { holding });
 }
 
 test("edit a fund date directly inside its holding popup, preserve amount, refresh and retain audit", async ({ page }) => {
@@ -161,6 +163,45 @@ test("fund history without an opening purchase does not invent running balances"
   const history = page.getByTestId("fund-transactions");
   await expect(history.getByTestId("balance-after-only-sale")).toHaveText("—");
   await expect(history.getByTestId("transaction-balance-warning")).toContainText("No recorded purchase");
+});
+
+test("rounded closed fund shows zero final units and leaves current-holdings XIRR to open funds", async ({ page }) => {
+  const state = await setup(page, 0);
+  Object.assign(state.holding, { purchaseValue: 0, currentValue: 0, roundoff: {
+    savedUnits: 0.068, savedValue: 1.45, savedPurchaseValue: 1.186,
+    ledgerUnits: -0.02, terminalDate: "2026-09-15",
+  } });
+  state.trades = [
+    { id: "buy", action: "BUY", tradeDate: "2022-06-02", quantity: 100.01, amount: 100 },
+    { id: "sell", action: "SELL", tradeDate: "2026-09-15", quantity: 100.03, amount: 150 },
+  ].map(t => ({ ...t, portfolioId: "portfolio-meta", portfolioType: "MUTUAL_FUND",
+    assetType: "mutual_fund", appliedHoldingId: "holding-meta",
+    name: "Fixture Debt Fund", entityId: "owner-a", entityName: "Fixture Owner", currency: "INR" }));
+  state.additionalHoldings.push({ ...state.holding, id: "holding-open", companyName: "Open Fund",
+    quantity: 1, currentValue: 120, purchaseValue: 100, roundoff: null });
+  state.performancePositions.push(
+    { id: "holding-meta", companyName: "Fixture Debt Fund", entityName: "Fixture Owner",
+      portfolioId: "portfolio-meta", currency: "INR", closed: true, valuationDate: "2026-09-15",
+      flows: [{ date: "2025-01-01", amount: -100 }, { date: "2026-09-15", amount: 150 }],
+      ledgerIds: ["buy", "sell"], reason: null },
+    { id: "holding-open", companyName: "Open Fund", entityName: "Fixture Owner",
+      portfolioId: "portfolio-meta", currency: "INR", closed: false, valuationDate: "2026-09-25",
+      flows: [{ date: "2025-09-25", amount: -100 }, { date: "2026-09-25", amount: 120 }],
+      ledgerIds: ["open-buy"], reason: null },
+  );
+  await page.goto("/mutual-funds-cas-import-test.html");
+  await expect(page.getByTestId("text-mf-current-holdings-xirr")).toHaveText("20.00%");
+  await expect(page.getByTestId("text-mf-portfolio-xirr")).not.toHaveText("20.00%");
+  await page.getByTestId("row-mf-holding-holding-meta").click();
+  const history = page.getByTestId("fund-transactions");
+  await expect(history.getByTestId("balance-after-sell")).toHaveText("0");
+  await expect(history.getByTestId("transaction-roundoff-note")).toContainText("saved residual of 0.068 units");
+  await expect(history.getByTestId("transaction-balance-warning")).toHaveCount(0);
+  const downloadEvent = page.waitForEvent("download");
+  await history.getByRole("button", { name: "Download final CSV" }).click();
+  const csv = await readFile((await (await downloadEvent).path())!, "utf8");
+  expect(csv).toContain("Rounded from -0.02 units");
+  expect(csv).toContain('"0"');
 });
 
 test("old stock-history links open fund history without stock labels or reconstruction", async ({ page }) => {

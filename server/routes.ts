@@ -21,7 +21,7 @@ import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToT
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import { bootstrapCanonicalData } from "./canonical-bootstrap";
 import { alternativePurchaseSummary } from "./alternative-purchase-summary";
-import { calculateMfHoldingPerformance } from "./mf-holding-performance";
+import { calculateMfHoldingPerformance, qualifyMfPositionRoundoff } from "./mf-holding-performance";
 import { mfStatementCoversTrade, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
 import { retainDailyQuoteProvenance, expectedQuoteDate, isQuoteCurrent, quoteDate, shouldReplaceQuote, type DailyQuote } from "./daily-quote";
@@ -5842,46 +5842,65 @@ export async function registerRoutes(
           }
 
           // ── Live NAV overlay (shared with dashboard / family summary) ──
-          if (typeof h.quantity === "number" && h.quantity > 0) eligibleHoldings++;
           // AMFI publishes Indian mutual-fund NAVs in INR. Foreign-currency
           // portfolios retain their imported statement values.
           const liveNav = (p.currency || "INR").toUpperCase() === "INR"
             ? liveNavOverlay.lookup(h)
             : null;
 
-          const currentValue = liveNav ? h.quantity * liveNav.nav : (h.currentValue ?? null);
+          const rawCurrentValue = liveNav ? h.quantity * liveNav.nav : (h.currentValue ?? null);
+          const roundoff = qualifyMfPositionRoundoff({
+            holding: { ...h, id: h.id, currency: h.currency || p.currency },
+            portfolioId: p.id,
+            portfolioCurrency: p.currency,
+            transactions: portfolioTransactions,
+            allowIdentityMatch: identityCounts.get(holdingCashFlowIdentityKey({ ...h, id: h.id })) === 1,
+            currentValue: rawCurrentValue,
+          });
+          const displayHolding = roundoff
+            ? { ...h, quantity: 0, purchaseValue: 0, roundoff }
+            : h;
+          const displayQuantity = displayHolding.quantity;
+          const displayPurchaseValue = displayHolding.purchaseValue;
+          const currentValue = roundoff ? 0 : rawCurrentValue;
           const marketPrice = liveNav ? liveNav.nav : (h.marketPrice ?? null);
           const statementDate = h.__snapshotAsOfDate || latest.asOfDate || null;
+          const valuationDate = roundoff?.terminalDate || (liveNav ? amfiDateToIso(liveNav.date) : snapshotDateToIso(statementDate));
           const valuation = buildValuationMark({
             value: currentValue == null ? null : Number(currentValue),
             currency: String(h.currency || p.currency || "INR").toUpperCase(),
-            asOfDate: liveNav ? amfiDateToIso(liveNav.date) : snapshotDateToIso(statementDate),
-            source: liveNav ? "nav" : (
+            asOfDate: valuationDate,
+            source: roundoff ? "statement" : liveNav ? "nav" : (
               h.valuationSource === "manual" || h.source === "manual" || h.sourceKind === "manual"
                 ? "manual"
                 : "statement"
             ),
-            expectedDate: liveNav ? amfiDateToIso(liveNav.date) || expectedNavDate : expectedNavDate,
-            reason: liveNav ? null : "No matching dated AMFI NAV available",
+            expectedDate: roundoff ? null : liveNav ? amfiDateToIso(liveNav.date) || expectedNavDate : expectedNavDate,
+            reason: roundoff || liveNav ? null : "No matching dated AMFI NAV available",
           });
           valuationMarks.push(valuation);
+          if (typeof displayQuantity === "number" && displayQuantity > 0) eligibleHoldings++;
           if (liveNav) {
-            pricedLive++;
-            if (!liveNavDate || parseAmfiDate(liveNav.date) > parseAmfiDate(liveNavDate)) liveNavDate = liveNav.date;
-            // Adjust the snapshot-based total by the live repricing delta so
-            // partially-matched portfolios keep snapshot-level residuals.
+            if (!roundoff) {
+              pricedLive++;
+              if (!liveNavDate || parseAmfiDate(liveNav.date) > parseAmfiDate(liveNavDate)) liveNavDate = liveNav.date;
+            }
+          }
+          if (liveNav || roundoff) {
+            // Apply live repricing and approved tiny closed-position roundoff
+            // as deltas from the same effective holding baseline.
             totalValue += (currentValue || 0) - (h.currentValue || 0);
           }
           entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (currentValue || 0);
           const performance = calculateMfHoldingPerformance({
-            holding: { ...h, id: h.id, currency: h.currency || p.currency },
+            holding: { ...displayHolding, id: h.id, currency: h.currency || p.currency },
             portfolioId: p.id, transactions: portfolioTransactions,
             allowIdentityMatch: identityCounts.get(holdingCashFlowIdentityKey({ ...h, id: h.id })) === 1,
-            currentValue, valuationDate: liveNav ? liveNav.date : statementDate,
-            statementDate, sourceName: latest.sourceName,
+            currentValue, valuationDate: roundoff ? roundoff.terminalDate : liveNav ? liveNav.date : statementDate,
+            statementDate, sourceName: latest.sourceName, roundoff,
           });
           allHoldings.push({
-            ...h,
+            ...displayHolding,
              // The same strict ISIN/name match that authorizes today's AMFI
              // overlay also authorizes this exact scheme for bounded history.
              // Preserve an imported/stored code when no live match exists.
@@ -5899,18 +5918,18 @@ export async function registerRoutes(
             entityName,
             portfolioName: p.name,
             portfolioId: p.id,
-            gainValue: (currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null),
+            gainValue: (currentValue != null && displayPurchaseValue != null) ? currentValue - displayPurchaseValue : (h.gainValue ?? null),
             gainPct: currentValue != null && Number.isFinite(currentValue)
-              && h.purchaseValue != null && Number.isFinite(h.purchaseValue) && h.purchaseValue > 0
-              ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
+              && displayPurchaseValue != null && Number.isFinite(displayPurchaseValue) && displayPurchaseValue > 0
+              ? ((currentValue - displayPurchaseValue) / displayPurchaseValue) * 100
               : null,
             asOfDate: valuation.asOfDate,
             priceDate: valuation.asOfDate,
             terminalXirrAsOf: performance.calculatedXirr != null ? valuation.asOfDate : null,
             valuation,
-            livePriced: !!liveNav,
-            liveNavDateMs: liveNav ? parseAmfiDate(liveNav.date) : null,
-            liveNavStale: liveNav ? isAmfiNavDateStale(liveNav.date) : null,
+            livePriced: !!liveNav && !roundoff,
+            liveNavDateMs: liveNav && !roundoff ? parseAmfiDate(liveNav.date) : null,
+            liveNavStale: liveNav && !roundoff ? isAmfiNavDateStale(liveNav.date) : null,
           });
         }
       }
@@ -9103,29 +9122,44 @@ export async function registerRoutes(
           return parsed ? new Date(parsed).toISOString().slice(0, 10) : null;
         };
       const expectedNavDate = expectedQuoteDate("NSE.NS");
-        const currentValue = live ? holding.quantity * live.nav : holding.currentValue;
+        const rawCurrentValue = live ? holding.quantity * live.nav : holding.currentValue;
+        const linkedTransactions = await withTenantDbContext(getUserId(req), tenantId, tx =>
+          resolveInvestmentPositionLinks(tx, tenantId, siblings.map(h => ({
+            ...h, portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null,
+            currency: h.currency || portfolio.currency || "INR",
+          })), transactions));
+        const allowIdentityMatch = siblings.filter(candidate =>
+          holdingCashFlowIdentityKey({ ...candidate, id: candidate.id, entityId: candidate.entityId || portfolio.entityId || null })
+            === holdingCashFlowIdentityKey(mfHolding)).length === 1;
+        const roundoff = qualifyMfPositionRoundoff({
+          holding: mfHolding,
+          portfolioId: portfolio.id,
+          portfolioCurrency: portfolio.currency,
+          transactions: linkedTransactions,
+          allowIdentityMatch,
+          currentValue: rawCurrentValue,
+        });
+        const displayHolding = roundoff
+          ? { ...mfHolding, quantity: 0, purchaseValue: 0, roundoff }
+          : mfHolding;
+        const currentValue = roundoff ? 0 : rawCurrentValue;
         const valuation = buildValuationMark({
           value: currentValue == null ? null : Number(currentValue),
           currency: String(holding.currency || portfolio.currency || "INR").toUpperCase(),
-          asOfDate: live ? amfiDateToIso(live.date) : snapshotDateToIso(snapshot.asOfDate),
-          source: live ? "nav" : "statement",
-          expectedDate: expectedNavDate,
-          reason: live ? null : "No matching dated AMFI NAV available",
+          asOfDate: roundoff?.terminalDate || (live ? amfiDateToIso(live.date) : snapshotDateToIso(snapshot.asOfDate)),
+          source: roundoff ? "statement" : live ? "nav" : "statement",
+          expectedDate: roundoff ? null : expectedNavDate,
+          reason: roundoff || live ? null : "No matching dated AMFI NAV available",
         });
         const performance = calculateMfHoldingPerformance({
-          holding: mfHolding,
+          holding: displayHolding,
           portfolioId: portfolio.id,
-          transactions: await withTenantDbContext(getUserId(req), tenantId, tx =>
-            resolveInvestmentPositionLinks(tx, tenantId, siblings.map(h => ({
-              ...h, portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null,
-              currency: h.currency || portfolio.currency || "INR",
-            })), transactions)),
-          allowIdentityMatch: siblings.filter(candidate =>
-            holdingCashFlowIdentityKey({ ...candidate, id: candidate.id, entityId: candidate.entityId || portfolio.entityId || null })
-              === holdingCashFlowIdentityKey(mfHolding)).length === 1,
+          transactions: linkedTransactions,
+          allowIdentityMatch,
           currentValue,
-          valuationDate: live ? live.date : snapshot.asOfDate, statementDate: snapshot.asOfDate,
-          sourceName: snapshot.sourceName,
+          valuationDate: roundoff ? roundoff.terminalDate : live ? live.date : snapshot.asOfDate,
+          statementDate: snapshot.asOfDate,
+          sourceName: snapshot.sourceName, roundoff,
         });
         return res.json({ ...performance, valuation });
       }
@@ -14524,6 +14558,31 @@ export async function registerRoutes(
     // /api/portfolios/mf-consolidated so Dashboard MF totals stay in sync.
     const hasMfPortfolios = portfolioEntries.some(e => e.portfolio.type === "MUTUAL_FUND");
     const mfOverlay = hasMfPortfolios ? await buildMfLiveNavOverlay() : null;
+    const dashboardMfContext = hasMfPortfolios
+      ? await withTenantDbContext(getUserId(req), tenantId, async tx => {
+          const sourceRows = dedupedPortfolioEntries
+            .filter(({ portfolio }) => portfolio.type === "MUTUAL_FUND")
+            .flatMap(({ portfolio, holdings }) => holdings.map((holding: any) => ({
+              ...holding,
+              portfolioId: portfolio.id,
+              entityId: holding.entityId || portfolio.entityId || null,
+              currency: holding.currency || portfolio.currency || "INR",
+            })));
+          const [effectiveRows, tenantTransactions] = await Promise.all([
+            overlayHoldingRows(tx, tenantId, "equity_holding", sourceRows),
+            storage.getTradeTransactions(tenantId, tx),
+          ]);
+          return {
+            rows: effectiveRows,
+            transactions: await resolveInvestmentPositionLinks(tx, tenantId, effectiveRows, tenantTransactions),
+          };
+        })
+      : { rows: [], transactions: [] };
+    const dashboardMfHoldingContexts = new Map(dashboardMfContext.rows.map((holding: any) => [
+      holding.id, { holding, portfolioId: holding.portfolioId,
+        portfolioCurrency: dedupedPortfolioEntries.find(entry =>
+          entry.portfolio.id === holding.portfolioId)?.portfolio.currency },
+    ]));
     phase("market_overlays");
 
     // One consolidated dashboard line per Alternatives subcategory (e.g. all
@@ -14620,6 +14679,19 @@ export async function registerRoutes(
           mutateHoldings: true,
           portfolioCurrency: portfolio.currency,
           now: valuationNow,
+          qualifyRoundoff: (holding, currentValue) => {
+            const context = dashboardMfHoldingContexts.get(holding.id);
+            return context
+              ? qualifyMfPositionRoundoff({
+                  holding: context.holding,
+                  portfolioId: context.portfolioId,
+                  portfolioCurrency: context.portfolioCurrency,
+                  transactions: dashboardMfContext.transactions,
+                  allowIdentityMatch: false,
+                  currentValue,
+                })
+              : null;
+          },
         });
         pValue = base + delta;
         valuationSource = classifyValuationSource(pricedLive, eligibleHoldings);
@@ -25784,6 +25856,32 @@ Respond with ONLY valid JSON:
           __snapshotAsOfDate: holding.__snapshotAsOfDate || entry.latest?.asOfDate || null,
         })),
       }));
+      const hasFamilyMfPortfolios = canonicalFamilySelections.some(({ portfolio }) => portfolio.type === "MUTUAL_FUND");
+      const familyMfContext = hasFamilyMfPortfolios
+        ? await withTenantDbContext(getUserId(req), tenantId, async tx => {
+            const sourceRows = canonicalFamilySelections
+              .filter(({ portfolio }) => portfolio.type === "MUTUAL_FUND")
+              .flatMap(({ portfolio, holdings }) => holdings.map((holding: any) => ({
+                ...holding,
+                portfolioId: portfolio.id,
+                entityId: holding.entityId || portfolio.entityId || null,
+                currency: holding.currency || portfolio.currency || "INR",
+              })));
+            const [effectiveRows, tenantTransactions] = await Promise.all([
+              overlayHoldingRows(tx, tenantId, "equity_holding", sourceRows),
+              storage.getTradeTransactions(tenantId, tx),
+            ]);
+            return {
+              rows: effectiveRows,
+              transactions: await resolveInvestmentPositionLinks(tx, tenantId, effectiveRows, tenantTransactions),
+            };
+          })
+        : { rows: [], transactions: [] };
+      const familyMfHoldingContexts = new Map(familyMfContext.rows.map((holding: any) => [
+        holding.id, { holding, portfolioId: holding.portfolioId,
+          portfolioCurrency: canonicalFamilySelections.find(entry =>
+            entry.portfolio.id === holding.portfolioId)?.portfolio.currency },
+      ]));
       const familyLiveSymbolSet = new Set<string>();
       for (const selected of canonicalFamilySelections) {
         const p = selected.portfolio;
@@ -25836,6 +25934,19 @@ Respond with ONLY valid JSON:
             mutateHoldings: true,
             portfolioCurrency: p.currency,
             now: valuationNow,
+            qualifyRoundoff: (holding, currentValue) => {
+              const context = familyMfHoldingContexts.get(holding.id);
+              return context
+                ? qualifyMfPositionRoundoff({
+                    holding: context.holding,
+                    portfolioId: context.portfolioId,
+                    portfolioCurrency: context.portfolioCurrency,
+                    transactions: familyMfContext.transactions,
+                    allowIdentityMatch: false,
+                    currentValue,
+                  })
+                : null;
+            },
           });
           // For a merged/partial selection the base must be the retained
           // holdings only; otherwise a different owner's snapshot residual

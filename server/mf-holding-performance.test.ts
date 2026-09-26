@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateMfHoldingPerformance } from "./mf-holding-performance";
+import { calculateMfHoldingPerformance, qualifyMfPositionRoundoff } from "./mf-holding-performance";
 import { assetDateToIso } from "@shared/asset-date";
 
 const options = {
@@ -98,6 +98,79 @@ test("an aggregate opening summary cannot replace missing purchase lots after li
   ]) {
     assert.equal(calculateMfHoldingPerformance(changed).calculatedXirr, null);
   }
+});
+
+test("a fully redeemed INR fund's tiny, evidenced residual is rounded only in read-time XIRR", () => {
+  const holding = { ...options.holding, quantity: 0.06799999991199002,
+    currentValue: 1.4504875949536282, purchaseValue: 1.1864710634406885 };
+  const transactions = [
+    { id: "lot-1", action: "BUY", quantity: 881992.8, amount: 10001799, tradeDate: "2022-06-02" },
+    { id: "lot-2", action: "BUY", quantity: 701923.06, amount: 14600000, tradeDate: "2024-02-19" },
+    { id: "lot-3", action: "BUY", quantity: 438022.97, amount: 10679000, tradeDate: "2024-07-02" },
+    { id: "sale-1", action: "SELL", quantity: 881829, amount: 18194866, tradeDate: "2026-09-15" },
+    { id: "sale-2", action: "SELL", quantity: 438107.1, amount: 9039507, tradeDate: "2026-09-15" },
+    { id: "sale-3", action: "SELL", quantity: 702002.75, amount: 14484493, tradeDate: "2026-09-15" },
+  ].map(row => ({ ...row, appliedHoldingId: "fund", portfolioId: "portfolio",
+    entityId: "owner", currency: "INR" }));
+  const before = JSON.stringify({ holding, transactions });
+  const input = { ...options, holding, transactions, currentValue: 1.4504875949536282,
+    valuationDate: "2026-09-24" };
+  const roundoff = qualifyMfPositionRoundoff(input);
+  assert.equal(roundoff?.savedUnits, holding.quantity);
+  assert.equal(roundoff?.savedValue, input.currentValue);
+  assert.equal(roundoff?.savedPurchaseValue, holding.purchaseValue);
+  assert.ok(Math.abs(roundoff!.ledgerUnits + 0.02) < 1e-9);
+  assert.equal(roundoff?.terminalDate, "2026-09-15");
+  const performance = calculateMfHoldingPerformance({
+    ...input,
+    holding: { ...holding, quantity: 0, purchaseValue: 0 },
+    currentValue: 0, valuationDate: roundoff!.terminalDate, roundoff,
+  });
+  assert.equal(performance.calculationStatus, "ok");
+  assert.equal(performance.asOfDate, "2026-09-15");
+  assert.equal(performance.aggregateFlows?.at(-1)?.amount, 0);
+  assert.equal(performance.includedFlowCount, 7);
+  assert.equal(JSON.stringify({ holding, transactions }), before);
+});
+
+test("tiny-position roundoff rejects incomplete, oversold, ambiguous, future and non-INR evidence", () => {
+  const holding = { ...options.holding, quantity: 0.068, currentValue: 1.45, purchaseValue: 1.186 };
+  const transactions = [
+    { id: "lot-1", action: "BUY", quantity: 881992.8, amount: 10001799, tradeDate: "2022-06-02" },
+    { id: "lot-2", action: "BUY", quantity: 701923.06, amount: 14600000, tradeDate: "2024-02-19" },
+    { id: "lot-3", action: "BUY", quantity: 438022.97, amount: 10679000, tradeDate: "2024-07-02" },
+    { id: "sale-1", action: "SELL", quantity: 881829, amount: 18194866, tradeDate: "2026-09-15" },
+    { id: "sale-2", action: "SELL", quantity: 438107.1, amount: 9039507, tradeDate: "2026-09-15" },
+    { id: "sale-3", action: "SELL", quantity: 702002.75, amount: 14484493, tradeDate: "2026-09-15" },
+  ].map(row => ({ ...row, appliedHoldingId: "fund", portfolioId: "portfolio",
+    entityId: "owner", currency: "INR" }));
+  const input = { ...options, holding, transactions, currentValue: 1.45 };
+  const rejected = [
+    { ...input, transactions: transactions.slice(0, -1) },
+    { ...input, holding: { ...holding, quantity: 0.101 } },
+    { ...input, currentValue: 2.01 },
+    { ...input, holding: { ...holding, purchaseValue: 2.01 } },
+    { ...input, holding: { ...holding, currency: "USD" } },
+    { ...input, portfolioCurrency: "USD" },
+    { ...input, holding: { ...holding, companyName: "Nifty Equity ETF" } },
+    { ...input, transactions: transactions.map((row, index) =>
+      index === 3 ? { ...row, tradeDate: "2020-01-01" } : row) },
+    { ...input, transactions: transactions.map((row, index) =>
+      index === 5 ? { ...row, appliedHoldingId: "another-folio" } : row) },
+    { ...input, transactions: transactions.map((row, index) =>
+      index === 5 ? { ...row, entityId: "another-owner" } : row) },
+    { ...input, transactions: transactions.map((row, index) =>
+      index === 5 ? { ...row, portfolioId: "another-portfolio" } : row) },
+    { ...input, transactions: transactions.map(row => ({ ...row, currency: "USD" })) },
+    { ...input, transactions: transactions.map((row, index) =>
+      index === 5 ? { ...row, tradeDate: "2999-01-01" } : row) },
+    { ...input, transactions: [...transactions, { ...transactions[0], id: "split", action: "SPLIT" }] },
+    { ...input, transactions: transactions.map((row, index) =>
+      index === 5 ? { ...row, positionLinkBlocked: true } : row) },
+    { ...input, transactions: transactions.map((row, index) =>
+      index === 5 ? { ...row, amount: 0, price: null } : row) },
+  ];
+  for (const candidate of rejected) assert.equal(qualifyMfPositionRoundoff(candidate), null);
 });
 test("XIRR follows added, corrected and removed current transactions without history certification", () => {
   const baseline = calculateMfHoldingPerformance(options);

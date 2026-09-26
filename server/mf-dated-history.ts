@@ -120,17 +120,23 @@ export async function buildDatedMfHistory(input: {
       const incoming = ["BUY", "SUBSCRIPTION", "SWITCH_IN"];
       const outgoing = ["SELL", "REDEMPTION", "SWITCH_OUT"];
       const delta = (e: typeof events[number]) => incoming.includes(e.action) ? e.units : outgoing.includes(e.action) ? -e.units : 0;
-      const tolerance = Math.max(0.000001, Math.abs(Number(h.quantity)) * 0.00001);
+      const normalTolerance = Math.max(0.000001, Math.abs(Number(h.quantity)) * 0.00001);
       const daily = new Map<string, number>();
       for (const e of events) if (e.date) daily.set(e.date, (daily.get(e.date) || 0) + delta(e));
       let balance = 0;
-      for (const [, units] of [...daily].sort(([a], [b]) => a.localeCompare(b))) {
+      for (const [date, units] of [...daily].sort(([a], [b]) => a.localeCompare(b))) {
         balance += units;
-        if (balance < -tolerance) reasons.push("Redemptions exceed acquired units; opening evidence is missing.");
+        const terminalRoundoffTolerance = h.roundoff?.terminalDate === date ? 0.1 : normalTolerance;
+        if (balance < -terminalRoundoffTolerance) reasons.push("Redemptions exceed acquired units; opening evidence is missing.");
       }
-      if (!Number.isFinite(Number(h.quantity)) || Math.abs(balance - Number(h.quantity)) > tolerance)
+      const terminalUnitsTolerance = h.roundoff ? 0.1 : normalTolerance;
+      if (!Number.isFinite(Number(h.quantity)) || Math.abs(balance - Number(h.quantity)) > terminalUnitsTolerance)
         reasons.push("Recorded unit movements do not reconcile to the current position.");
-      const at = (date: string) => Math.max(0, events.filter(e => e.date && e.date <= date).reduce((n, e) => n + delta(e), 0));
+      const at = (date: string) => {
+        const units = events.filter(e => e.date && e.date <= date).reduce((n, e) => n + delta(e), 0);
+        return h.roundoff && date >= h.roundoff.terminalDate && Math.abs(units) <= 0.1
+          ? 0 : Math.max(0, units);
+      };
       const valid = reasons.length === 0;
       const openingUnits = valid ? at(input.from) : null, closingUnits = valid ? at(input.to) : null;
       const retryDates = new Set<string>();

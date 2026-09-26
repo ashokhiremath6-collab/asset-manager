@@ -7,7 +7,7 @@ import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, purchaseDateToIso, todayIsoInIst } from "@/lib/purchaseDate";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 import { benchmarkXirrColour, comparableBenchmarkXirr } from "@shared/asset-performance";
-import { HoldingTransactionHistory } from "@/components/HoldingTransactionHistory";
+import { HoldingTransactionHistory, type FundRoundoff } from "@/components/HoldingTransactionHistory";
 import { MfStatementHistoryReview } from "@/components/MfStatementHistoryReview";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,7 @@ export interface ChevronRow {
   id: string;
   entityId?: string | null;
   statementHistoryHoldingId?: string;
+  roundoff?: FundRoundoff | null;
   deleteDisabledReason?: string | null;
   deleteRequestBody?: Record<string, unknown>;
   deleteConfirmText?: string;
@@ -352,7 +353,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             {row.historyTools}
             <MfStatementHistoryReview holdingId={row.statementHistoryHoldingId!} onReconciled={onClose} />
           </div>
-          <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} showRunningBalance terminalUnits={row.quantity} />
+          <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} showRunningBalance terminalUnits={row.quantity} roundoff={row.roundoff} />
         </section> : <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />}
         {((row.detailActions?.length || 0) > 0 || onEdit || onDelete) && (
           <div className="flex justify-end gap-2 mt-2">
