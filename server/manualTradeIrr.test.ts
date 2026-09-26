@@ -46,6 +46,14 @@ test("same-day trades return null — annualized intraday is meaningless", () =>
   }), null);
 });
 
+test("a finite but unrepresentable short-period XIRR does not reject manual trades", () => {
+  const result = computeOpenPositionIrr({
+    oldPurchaseValue: 1000, purchaseDate: isoDaysAgo(2),
+    tradeAmount: null, tradeDateIso: null, newCurrentValue: 2000,
+  });
+  assert.equal(result, null);
+});
+
 test("unparseable purchase date with no trade flow clears IRR (null)", () => {
   assert.equal(computeOpenPositionIrr({
     oldPurchaseValue: 100000, purchaseDate: "garbage",

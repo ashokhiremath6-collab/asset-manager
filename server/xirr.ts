@@ -51,5 +51,12 @@ export function computeOpenPositionIrr(opts: {
   if (now.getTime() - earliest < 24 * 3600 * 1000) return null;
   flows.push({ date: now, amount: newCurrentValue });
   const r = calculateXIRR(flows);
-  return r == null || !isFinite(r) ? null : r * 100;
+  if (r == null || !Number.isFinite(r)) return null;
+  const percentage = r * 100;
+  // This is a supplemental estimate stored in a PostgreSQL real column.
+  // A short holding period can produce a finite but unrepresentable XIRR;
+  // do not let that estimate roll back otherwise valid transaction entries.
+  const stored = Math.fround(percentage);
+  return Number.isFinite(percentage) && Number.isFinite(stored)
+    && (stored !== 0 || percentage === 0) ? percentage : null;
 }
