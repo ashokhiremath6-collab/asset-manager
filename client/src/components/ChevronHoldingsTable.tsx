@@ -352,7 +352,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             {row.historyTools}
             <MfStatementHistoryReview holdingId={row.statementHistoryHoldingId!} onReconciled={onClose} />
           </div>
-          <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />
+          <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} showRunningBalance terminalUnits={row.quantity} />
         </section> : <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />}
         {((row.detailActions?.length || 0) > 0 || onEdit || onDelete) && (
           <div className="flex justify-end gap-2 mt-2">

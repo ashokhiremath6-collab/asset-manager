@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 
-async function setup(page: Page) {
+async function setup(page: Page, terminalUnits?: number) {
   const original = {
     id: "trade-a", portfolioId: "portfolio-meta", appliedHoldingId: "holding-meta",
     name: "Fixture Debt Fund", entityId: "owner-a", entityName: "Fixture Owner",
@@ -12,7 +13,7 @@ async function setup(page: Page) {
   const holding = {
     id: "holding-meta", companyName: original.name, entityId: "owner-a", entityName: original.entityName,
     portfolioId: "portfolio-meta", portfolioName: "Fixture Funds", snapshotId: "snapshot-meta",
-    quantity: original.quantity, avgCost: original.price, purchaseValue: original.amount,
+    quantity: terminalUnits ?? original.quantity, avgCost: original.price, purchaseValue: original.amount,
     marketPrice: original.price, currentValue: original.amount, currency: "INR",
   };
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
@@ -113,24 +114,53 @@ test("fund detail shows one transaction area and opens entry without writing", a
 });
 
 test("fund transaction view keeps separate purchase lots and redemptions with exact amounts", async ({ page }) => {
-  const state = await setup(page);
+  const state = await setup(page, 0.068);
   state.trades = [
     { id: "lot-2022", action: "BUY", tradeDate: "2022-06-28", quantity: 881829.01, price: 11.34, amount: 10000000 },
     { id: "lot-feb", action: "BUY", tradeDate: "2024-02-19", quantity: 702002.73, price: 20.80, amount: 14600000 },
     { id: "lot-jul", action: "BUY", tradeDate: "2024-07-02", quantity: 438107.09, price: 24.38, amount: 10679000 },
-    { id: "redemption", action: "SELL", tradeDate: "2026-09-15", quantity: 881829, price: 20.63, amount: 18194866 },
+    { id: "sale-1", action: "SELL", tradeDate: "2026-09-15", quantity: 881829, price: 20.63, amount: 18194866 },
+    { id: "sale-2", action: "SELL", tradeDate: "2026-09-15", quantity: 438107.1, price: 20.63, amount: 9039507 },
+    { id: "sale-3", action: "SELL", tradeDate: "2026-09-15", quantity: 702002.75, price: 20.63, amount: 14484493 },
   ].map(t => ({ ...t, portfolioId: "portfolio-meta", portfolioType: "MUTUAL_FUND",
     assetType: "mutual_fund", appliedHoldingId: "holding-meta",
     name: "Fixture Debt Fund", entityId: "owner-a", entityName: "Fixture Owner", currency: "INR" }));
   await page.goto("/mutual-funds-cas-import-test.html");
   await page.getByTestId("row-mf-holding-holding-meta").click();
   const history = page.getByTestId("fund-transactions");
-  await expect(history.locator("tbody tr")).toHaveCount(4);
+  await expect(history.locator("tbody tr")).toHaveCount(6);
   await expect(history.getByTestId("history-transaction-lot-2022")).toContainText("₹1,00,00,000");
   await expect(history.getByTestId("history-transaction-lot-feb")).toContainText("₹1,46,00,000");
   await expect(history.getByTestId("history-transaction-lot-jul")).toContainText("₹1,06,79,000");
-  await expect(history.getByTestId("history-transaction-redemption")).toContainText("Redemption");
+  await expect(history.getByRole("columnheader", { name: "Balance after (units)" })).toBeVisible();
+  await expect(history.getByTestId("history-transaction-sale-1")).toContainText("Redemption");
+  await expect(history.getByTestId("balance-after-lot-2022")).toHaveText("8,81,829.01");
+  await expect(history.getByTestId("balance-after-lot-feb")).toHaveText("15,83,831.74");
+  await expect(history.getByTestId("balance-after-lot-jul")).toHaveText("20,21,938.83");
+  await expect(history.getByTestId("balance-after-sale-1")).toHaveText("11,40,109.83");
+  await expect(history.getByTestId("balance-after-sale-2")).toHaveText("7,02,002.73");
+  await expect(history.getByTestId("balance-after-sale-3")).toHaveText("-0.02");
+  await expect(history.getByTestId("transaction-balance-warning")).toContainText("saved holding shows 0.068 units");
+  const downloadEvent = page.waitForEvent("download");
+  await history.getByRole("button", { name: "Download final CSV" }).click();
+  const download = await downloadEvent;
+  const csv = await readFile((await download.path())!, "utf8");
+  expect(csv).toContain("Balance after (units)");
+  expect(csv).toContain('"-0.02"');
+  await history.getByRole("button", { name: "Show audit history" }).click();
+  await expect(history.getByRole("columnheader", { name: "Balance after (units)" })).toHaveCount(0);
   await expect(history.getByTestId("button-trade-open")).toHaveCount(1);
+});
+
+test("fund history without an opening purchase does not invent running balances", async ({ page }) => {
+  const state = await setup(page, 0.068);
+  state.trades = [{ ...state.trades[0], id: "only-sale", action: "SELL",
+    quantity: 50, tradeDate: "2026-09-15" }];
+  await page.goto("/mutual-funds-cas-import-test.html");
+  await page.getByTestId("row-mf-holding-holding-meta").click();
+  const history = page.getByTestId("fund-transactions");
+  await expect(history.getByTestId("balance-after-only-sale")).toHaveText("—");
+  await expect(history.getByTestId("transaction-balance-warning")).toContainText("No recorded purchase");
 });
 
 test("old stock-history links open fund history without stock labels or reconstruction", async ({ page }) => {

@@ -6,13 +6,15 @@ import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { formatAssetDate } from "@shared/asset-date";
+import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { transactionLabel } from "@shared/transaction-label";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 
-export function HoldingTransactionHistory({ trades, allTrades, loading, error, money }: {
+export function HoldingTransactionHistory({ trades, allTrades, loading, error, money, showRunningBalance = false, terminalUnits }: {
   trades: any[]; allTrades: any[]; loading: boolean; error: boolean;
   money: (amount: number, currency?: string | null) => string;
+  showRunningBalance?: boolean;
+  terminalUnits?: number | null;
 }) {
   const [audit, setAudit] = useState(false);
   const [removing, setRemoving] = useState<any>(null);
@@ -22,8 +24,41 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
   const { toast } = useToast();
   const activeIds = new Set(activeTradeRows(allTrades).map(t => t.id));
   const current = trades.filter(t => activeIds.has(t.id));
-  const visible = [...(audit ? trades : current)].sort((a, b) =>
-    String(b.tradeDate || "").localeCompare(String(a.tradeDate || "")) || String(a.id).localeCompare(String(b.id)));
+  const ordered = current.map((trade, index) => ({ trade, index })).sort((a, b) =>
+    String(assetDateToIso(a.trade.tradeDate) || "").localeCompare(String(assetDateToIso(b.trade.tradeDate) || "")) ||
+    String(a.trade.createdAt || "").localeCompare(String(b.trade.createdAt || "")) || a.index - b.index);
+  const balances = new Map<string, number>();
+  const hasOpeningPurchase = ordered.some(({ trade }) => ["BUY", "SWITCH_IN"].includes(trade.action));
+  let balance = 0;
+  let wentNegative = false;
+  let balanceIssue: string | null = !hasOpeningPurchase && ordered.length
+    ? "No recorded purchase establishes the opening unit balance." : null;
+  for (const { trade } of ordered) {
+    const quantity = Number(trade.quantity);
+    const direction = ["BUY", "SWITCH_IN"].includes(trade.action) ? 1
+      : ["SELL", "SWITCH_OUT"].includes(trade.action) ? -1
+      : trade.action === "DIVIDEND" ? 0 : null;
+    if (!assetDateToIso(trade.tradeDate) || direction == null ||
+      !Number.isFinite(quantity) || (direction !== 0 && quantity <= 0)) {
+      balanceIssue = "A transaction has an invalid date, type or unit quantity.";
+    }
+    if (!balanceIssue) {
+      balance = Math.round((balance + direction! * quantity) * 1e6) / 1e6;
+      if (balance < -1e-4) wentNegative = true;
+      balances.set(trade.id, balance);
+    }
+  }
+  if (!balanceIssue && ordered.length && terminalUnits != null && Number.isFinite(terminalUnits)
+    && Math.abs(balance - terminalUnits) > 1e-4) {
+    balanceIssue = `Recorded transactions end at ${balance.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units, but the saved holding shows ${terminalUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units. Review the transaction units; this balance has not been adjusted to match.`;
+  }
+  if (wentNegative) {
+    balanceIssue = `${balanceIssue ? `${balanceIssue} ` : ""}The recorded balance goes below zero; check the purchase lots, transaction dates and redemption units.`;
+  }
+  const visible = audit
+    ? trades.slice().sort((a, b) => String(b.tradeDate || "").localeCompare(String(a.tradeDate || "")) ||
+        String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || String(b.id).localeCompare(String(a.id)))
+    : ordered.slice().reverse().map(({ trade }) => trade);
   const remove = useMutation({
     mutationFn: async () => {
       if (!removing) throw new Error("Choose a transaction first.");
@@ -44,8 +79,9 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
       return `"${(/^\s*[=+@]/.test(text) || /^[\t\r]/.test(text) || (text.startsWith("-") && !Number.isFinite(Number(text))) ? "'" : "") + text.replace(/"/g, '""')}"`;
     };
     const lines = [
-      ["Date", "Type", "Holding", "Owner", "Units", "Price", "Amount", "Currency", "Realized gain", "Transaction ID"],
-      ...current.map(t => [t.tradeDate, transactionLabel(t), t.name, t.entityName, t.quantity, t.price, t.amount, t.currency, t.realizedGain, t.id]),
+      ["Date", "Type", "Holding", "Owner", "Units", ...(showRunningBalance ? ["Balance after (units)"] : []), "Price", "Amount", "Currency", "Realized gain", "Transaction ID"],
+      ...ordered.slice().reverse().map(({ trade: t }) => [t.tradeDate, transactionLabel(t), t.name, t.entityName, t.quantity,
+        ...(showRunningBalance ? [balances.get(t.id) ?? ""] : []), t.price, t.amount, t.currency, t.realizedGain, t.id]),
     ];
     const url = URL.createObjectURL(new Blob(["\uFEFF" + lines.map(line => line.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
@@ -66,15 +102,22 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
       </div>
     </div>
     {!audit && <p className="text-xs text-muted-foreground">Click Edit beside a transaction to change its date, units or price here. Original records remain in audit history.</p>}
+    {showRunningBalance && !audit && !loading && !error && ordered.length > 0 && <>
+      <p className="text-xs text-muted-foreground">Balance after each transaction is calculated from the final recorded rows, oldest first. Same-day rows follow their saved order.</p>
+      {balanceIssue && <p role="status" data-testid="transaction-balance-warning" className="rounded border border-amber-500/50 bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">{balanceIssue}</p>}
+    </>}
     <EditTradeTransactionDialog txn={editingTransaction} open={!!editingTransaction} inline onOpenChange={open => { if (!open) setEditingTransaction(null); }} />
     {loading ? <p className="text-xs">Loading transactions…</p> : error ? <p role="alert" className="text-sm text-destructive">Transaction history could not be loaded. Retry before editing or exporting.</p> : !visible.length ? <p className="text-xs text-muted-foreground">No {audit ? "recorded" : "effective"} transactions. Earlier transactions appear only when imported or entered.</p> : <div className="overflow-x-auto"><table className="w-full text-xs">
       <thead><tr className="border-b text-muted-foreground">
-        {["Transaction date", "Type", "Units", "Price / NAV", "Total amount", "Income", "Realized gain", ...(audit ? ["Status"] : ["Actions"])].map(label => <th key={label} className="p-1 text-left font-medium">{label}</th>)}
+        {["Transaction date", "Type", "Units", ...(showRunningBalance && !audit ? ["Balance after (units)"] : []), "Price / NAV", "Total amount", "Income", "Realized gain", ...(audit ? ["Status"] : ["Actions"])].map(label => <th key={label} className="p-1 text-left font-medium">{label}</th>)}
       </tr></thead>
       <tbody>{visible.map(t => <tr key={t.id} data-testid={`history-transaction-${t.id}`} className="border-b">
         <td className="p-1 whitespace-nowrap">{formatAssetDate(t.tradeDate)}</td>
         <td className="p-1">{transactionLabel(t)}</td>
         <td className="p-1 text-right" data-private>{t.quantity == null ? "—" : Number(t.quantity).toLocaleString("en-IN", { maximumFractionDigits: 4 })}</td>
+        {showRunningBalance && !audit && <td className="p-1 text-right font-medium tabular-nums whitespace-nowrap" data-private data-testid={`balance-after-${t.id}`}>
+          {balances.has(t.id) ? balances.get(t.id)!.toLocaleString("en-IN", { maximumFractionDigits: 6 }) : "—"}
+        </td>}
         <td className="p-1 text-right" data-private>{t.price == null ? "—" : Number(t.price).toLocaleString("en-IN", { maximumFractionDigits: 4 })}</td>
         <td className="p-1 text-right whitespace-nowrap" data-private>{t.amount == null ? "—" : money(t.amount, t.currency)}</td>
         <td className="p-1 text-right whitespace-nowrap" data-private>{t.action === "DIVIDEND" && t.amount != null ? money(t.amount, t.currency) : "—"}</td>
