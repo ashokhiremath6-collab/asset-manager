@@ -25,7 +25,7 @@ Resolve complete correction/reversal chains before separating consumed current-p
 
 An imported closing balance is not the starting balance for backfilled transactions dated through that statement. Those transactions can supply XIRR cash flows without applying their unit effect again.
 
-**Why:** Entering genuine older redemptions after reconciling a newer statement deducted the same units twice. Correct transaction dates and amounts do not imply the current balance should change.
+**Why:** Entering genuine older redemptions after reconciling a newer statement deducted the same units twice. Correct transaction dates and amounts do not imply the current balance should change. The user confirmed that audited statement restoration corrected an affected saved balance; a future-write fix alone had not repaired it.
 
 **How to apply:** Keep statement coverage separate from ledger cash-flow eligibility. Restore an affected balance only against authoritative owner/ISIN/folio/currency-matched statement evidence and a proved balance delta, with explicit review and append-only corrections. Expose unlinked legacy name variants during review; never silently merge or exclude them.
 
