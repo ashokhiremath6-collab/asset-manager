@@ -14,6 +14,7 @@ Equity Decision Desk is a professional equity portfolio management application d
 - **Returns by fund age**: For any fund, PMS, ETF, MF, SIF, or PE scheme younger than the period being shown (i.e. fund age < 1Y / 3Y / 5Y / 10Y as applicable), do NOT populate that return column — display "—" / "N/A" instead. Always include a "Since Inception" (SI) returns column alongside period columns so newer funds remain comparable. For composite scoring (e.g. PMS league table), renormalize remaining weights when a period return is unavailable due to fund age — never let a young fund's score be unfairly penalized by treating missing 3Y/5Y as a zero contribution. Tag young funds with an "<3yr" badge in league tables for transparency.
 
 ## Working agreement for small changes
+- Own the stopping point. Before editing, identify the exact requested outcome and the minimum check that will confirm it. When the change and check are complete, report the result and stop automatically; the user should not need to monitor progress or ask you to stop.
 - Make the smallest change that answers the request. Do not expand it into related investigations, refactors, or new features without a concrete blocker or an explicit request.
 - Do not delegate narrow fixes to subagents. Use them only when substantial, independent work genuinely benefits from parallel work.
 - Check the affected behavior once with a focused test and the necessary build/type check. Do not repeat passing checks or run the full suite for a small fix unless the change warrants it.
