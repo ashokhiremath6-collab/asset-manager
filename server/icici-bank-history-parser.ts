@@ -1,7 +1,7 @@
 import { bankCents, bankDecimal, mergeBankHistory, validBankDate, type BankStatementHistory, type BankHistoryTransaction } from "@shared/bank-statement-history";
 import type { DbsPositionedPage } from "./dbs-consolidated-statement-parser";
 
-const datePattern = /^S(\d+)\s+(\d{2})-(\d{2})-(\d{4})$/;
+const datePattern = /^([SC]\d+)\s+(\d{2})-(\d{2})-(\d{4})$/;
 const separateDatePattern = /^(\d{2})-(\d{2})-(\d{4})$/;
 const amountPattern = /^[\d,]+\.\d{2}$/;
 const cents = (value: string) => bankCents(value.replace(/,/g, ""));
@@ -41,7 +41,7 @@ export function parseIciciHistoryPages(pages: DbsPositionedPage[]): BankStatemen
     const match = headingItem?.text.match(datePattern);
     const separateDate = headingItem?.text.match(separateDatePattern);
     const separateIds = segment.flatMap(line => line.items.filter(item =>
-      item.x >= 30 && item.x < 150 && /^S\d+$/.test(item.text)));
+      item.x >= 30 && item.x < 150 && /^[SC]\d+$/.test(item.text)));
     const serials = segment.flatMap(line => line.items.filter(item => item.x < 30 && /^\d+$/.test(item.text)));
     const directions = segment.flatMap(line => line.items.filter(item => item.x >= 690 && item.x < 735 && /^(CR|DR)$/.test(item.text)));
     const amounts = segment.flatMap(line => line.items.filter(item => item.x >= 735 && item.x < 825 && amountPattern.test(item.text)));
@@ -61,7 +61,7 @@ export function parseIciciHistoryPages(pages: DbsPositionedPage[]): BankStatemen
     const balance = bankDecimal(cents(balanceText));
     transactions.push({
       sequence: rowIndex + 1, date,
-      reference: match ? `S${match[1]}` : separateIds[0].text,
+      reference: match ? match[1] : separateIds[0].text,
       description: segment.flatMap(line => line.items.filter(item => item.x >= 390 && item.x < 690)
         .map(item => item.text)).join(" ").trim(),
       debit: directions[0].text === "DR" ? amount : "0.00",
