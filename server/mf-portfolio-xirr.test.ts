@@ -30,6 +30,15 @@ test("scope, mixed currency, inconsistent dates, duplicate ledger allocation and
   ]) assert.equal(calculateMfPortfolioXirr([row, bad]).status, "unavailable");
   assert.equal(calculateMfPortfolioXirr([{ ...row, ledgerIds: ["trade"] }, { ...row, id: "other", ledgerIds: ["trade"] }]).status, "unavailable");
 });
+test("portfolio XIRR warning identifies the owner when two entities hold the same fund", () => {
+  const cellular = { ...position("uti", "2022-06-02", 1000, 1200), entityName: "Cellular Family Trust" };
+  const chitra = { ...position("uti", "2024-02-19", 500, 0), entityName: "Chitra Hiremath",
+    flows: null, reason: "The saved transactions cannot be reconciled with this holding. Review its dated history." };
+  const result = calculateMfPortfolioXirr([cellular, chitra]);
+  assert.equal(result.status, "unavailable");
+  assert.equal(result.reason,
+    "uti (Chitra Hiremath): The saved transactions cannot be reconciled with this holding. Review its dated history.");
+});
 const portfolios = [{ id: "p", currency: "INR" }];
 const owners = [{ id: "owner", name: "Owner" }];
 const buy = { id: "buy", portfolioId: "p", entityId: "owner", name: "Exited", isin: "INF000000001",
