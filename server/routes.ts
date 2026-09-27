@@ -1835,7 +1835,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     res.json(await overlayHoldingRead(req, tenantId, "equity_line", rows));
   });
 
-  if (bucket === "PROMOTER") {
+  if (bucket === "PROMOTER" || bucket === "IIFL") {
     app.get(`${prefix}/history`, async (req: Request, res: Response) => {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -1843,11 +1843,20 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       if (!strictManualLedgerIsoDate(from) || !strictManualLedgerIsoDate(to) || from > to || to > today)
         return res.status(400).json({ message: "Choose valid dates in order, on or before today." });
       try {
-        const { loadPromoterHistory } = await import("./promoter-dated-history-store");
+        const { loadPromoterHistory, loadIiflHistory } = await import("./promoter-dated-history-store");
         res.setHeader("Cache-Control", "private, no-store");
-        res.json(await loadPromoterHistory((req.user as any).id, tenantId, from, to, today));
-      } catch {
-        res.status(500).json({ message: "Could not load promoter history. Please retry." });
+        if (bucket === "IIFL") {
+          const entityIds = typeof req.query.entityIds === "string"
+            ? [...new Set(req.query.entityIds.split(",").map(id => id.trim()).filter(Boolean))] : null;
+          res.json(await loadIiflHistory((req.user as any).id, tenantId, from, to, today, {
+            entityIds, includeUnassigned: req.query.includeUnassigned === "1",
+          }));
+        } else {
+          res.json(await loadPromoterHistory((req.user as any).id, tenantId, from, to, today));
+        }
+      } catch (err: any) {
+        if (err.status === 400) return res.status(400).json({ message: err.message });
+        res.status(500).json({ message: `Could not load ${bucket === "IIFL" ? "IIFL" : "promoter"} history. Please retry.` });
       }
     });
   }
@@ -12105,6 +12114,10 @@ export async function registerRoutes(
         const { connectPromoterBridge } = await import("./promoter-bridge");
         connectPromoterBridge(report, await loadPromoterHistory(
           getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
+        const { loadIiflHistory } = await import("./promoter-dated-history-store");
+        const { connectIiflBridge } = await import("./promoter-bridge");
+        connectIiflBridge(report, await loadIiflHistory(
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
@@ -12115,7 +12128,8 @@ export async function registerRoutes(
 
       const unsupportedRows = dbData.iiflRows
         .filter((row) => matchesEntity(null, row.entityName));
-      if (unsupportedRows.length > 0 && (!intelligence || intelligence.intent.assetClass === "ALL")) {
+      if (!req.path.endsWith("/dashboard/bridge") &&
+          unsupportedRows.length > 0 && (!intelligence || intelligence.intent.assetClass === "ALL")) {
         report.excludedAssetClasses.push({
           assetClass: "IIFL",
           reason: `${unsupportedRows.length} IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,

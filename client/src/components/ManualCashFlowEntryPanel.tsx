@@ -54,7 +54,7 @@ export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry", a
   const sym = symbol(target?.currency);
   const saveMutation = useMutation({
     mutationFn: async () => (await apiRequest("POST", manualCashFlowEndpoint(target!, "cash-flows/batch"), { entries: staged })).json(),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["manual-cash-flows", target?.assetClass, target?.id] }); queryClient.invalidateQueries({ queryKey: ["asset-performance", performanceEndpoint] }); setStaged([]); toast({ title: "Cash-flow history saved", description: "All staged entries were recorded together." }); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["manual-cash-flows", target?.assetClass, target?.id] }); queryClient.invalidateQueries({ queryKey: ["asset-performance", performanceEndpoint] }); if (target?.assetClass === "IIFL" || target?.assetClass === "PROMOTER") queryClient.invalidateQueries({ queryKey: [target.assetClass === "IIFL" ? "/api/iifl-investments/history" : "/api/promoter-investments/history"] }); queryClient.invalidateQueries({ queryKey: ["dashboard-bridge"] }); setStaged([]); toast({ title: "Cash-flow history saved", description: "All staged entries were recorded together." }); },
     onError: (error: Error) => toast({ title: "Could not save cash-flow history", description: error.message, variant: "destructive" }),
   });
   const addDraft = () => {

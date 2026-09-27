@@ -8,6 +8,7 @@ export type PromoterHistoryRow = PeriodInvestmentRow & {
   currentValue: number | null;
 };
 type Input = { from: string; to: string; today: string; holdings: any[]; cashFlows: any[]; valuations: any[] };
+export type EquityLineHistoryClass = "PROMOTER" | "IIFL";
 const outgoing = new Set(["INVESTMENT", "CONTRIBUTION", "TAX_PAYMENT"]);
 const returned = new Set(["WITHDRAWAL", "CAPITAL_DISTRIBUTION", "PRINCIPAL_REPAYMENT"]);
 const income = new Set(["DISTRIBUTION", "DIVIDEND", "INTEREST"]);
@@ -18,17 +19,20 @@ function active(rows: any[]) {
 }
 
 /** Exact recorded position values and explicit owner-scoped movements only. */
-export function buildPromoterHistory(input: Input) {
+export function buildEquityLineHistory(input: Input, assetClass: EquityLineHistoryClass) {
+  const label = assetClass === "IIFL" ? "IIFL" : "promoter-holding";
   const records = input.holdings.map(row => ({ ...row, orphan: false }));
   const ids = new Set(records.map(row => row.id));
   for (const evidence of [...input.cashFlows, ...input.valuations]) {
     if (ids.has(evidence.assetId)) continue;
     ids.add(evidence.assetId);
-    records.push({ id: evidence.assetId, name: evidence.assetName || "Removed promoter holding",
+    records.push({ id: evidence.assetId, name: evidence.assetName || `Removed ${label} holding`,
       entityId: evidence.entityId || null, entityName: null, currentValue: null, orphan: true });
   }
   const investments: PromoterHistoryRow[] = records.map(record => {
     const reasons: string[] = [], currency = "INR";
+    if (assetClass === "IIFL" && record.ownerAmbiguous)
+      reasons.push("The holding owner is ambiguous; resolve its entity before using dated evidence.");
     const cashFlows = active(input.cashFlows.filter(row => row.assetId === record.id));
     const selected = selectLatestActiveManualValuation(input.valuations.filter(row => row.assetId === record.id));
     const marks = selected.active;
@@ -54,7 +58,7 @@ export function buildPromoterHistory(input: Input) {
     function boundary(date: string) {
       const same = marks.filter(mark => mark.valuationDate === date);
       if (!same.length) {
-        reasons.push(`Recorded promoter-holding value unavailable for ${date}. Add the exact dated total using Promoter cash-flow entry; units, prices, purchase value, current value, reported XIRR and edit dates are not substituted.`);
+        reasons.push(`Recorded ${label} value unavailable for ${date}. Add the exact dated total using ${assetClass === "IIFL" ? "IIFL" : "Promoter"} cash-flow entry; units, prices, purchase value, current value, reported XIRR and edit dates are not substituted.`);
         return null;
       }
       if (new Set(same.map(mark => Number(mark.amount))).size > 1) {
@@ -65,7 +69,7 @@ export function buildPromoterHistory(input: Input) {
       if (!money(same[0].amount) || value < 0) return null;
       if (date === input.today && (record.orphan || !money(record.currentValue) ||
         Math.abs(value - Number(record.currentValue)) > 0.01)) {
-        reasons.push("The dated valuation does not reconcile to the current promoter-holding value.");
+        reasons.push(`The dated valuation does not reconcile to the current ${label} value.`);
         return null;
       }
       return value;
@@ -93,7 +97,7 @@ export function buildPromoterHistory(input: Input) {
       ...flows.map(flow => ({ date: new Date(flow.date), amount: flow.amount })),
       { date: new Date(input.to), amount: endValue! },
     ]) : null;
-    return { key: record.id, name: record.name, assetClass: "PROMOTER", currency,
+    return { key: record.id, name: record.name, assetClass, currency,
       entityId: record.entityId || null, entityName: record.entityName || null, accountId: null, accountName: null,
       status, reasons: [...new Set(reasons)], startValue, endValue,
       startValuationDate: startValue == null ? null : input.from,
@@ -103,6 +107,9 @@ export function buildPromoterHistory(input: Input) {
       netIncome, grossIncome, withholdingTax, taxPayments, currentValue: record.currentValue ?? null };
   });
   return { from: input.from, to: input.to, investments,
-    totals: [aggregatePeriodRows(investments, "PROMOTER", "INR", input.from, input.to)],
-    basis: "Exact dated promoter-holding totals and recorded cash flows only. Units, prices, purchase value, current value, reported XIRR and edit dates are not substituted for period evidence." };
+    totals: [aggregatePeriodRows(investments, assetClass, "INR", input.from, input.to)],
+    basis: `Exact dated ${label} totals and recorded cash flows only. Units, prices, purchase value, current value, reported XIRR and edit dates are not substituted for period evidence.` };
 }
+
+export const buildPromoterHistory = (input: Input) => buildEquityLineHistory(input, "PROMOTER");
+export const buildIiflHistory = (input: Input) => buildEquityLineHistory(input, "IIFL");

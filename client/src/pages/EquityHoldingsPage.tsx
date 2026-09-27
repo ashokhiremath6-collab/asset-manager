@@ -228,13 +228,16 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
       {config.bucket === "STF" && <DatedMfHistoryPanel shortTermFunds
         matches={row => globalEntityFilter.matchesName(row.entityName)}
         scopeLabel={globalEntityFilter.label} />}
-      {config.bucket === "PROMOTER" && <PromoterHistoryPanel
+      {(config.bucket === "PROMOTER" || isIifl) && <PromoterHistoryPanel
+        assetClass={isIifl ? "IIFL" : "PROMOTER"}
         matches={name => globalEntityFilter.matchesName(name)}
+        entityIds={globalEntityFilter.entityIds}
+        includeUnassigned={globalEntityFilter.includeUnassigned}
         scopeLabel={globalEntityFilter.label} />}
 
       {(isIifl || config.bucket === "PROMOTER") && <ManualCashFlowEntryPanel
-        title={isIifl ? "IIFL distributions and cash flows" : "Promoter cash-flow entry"}
-        actionLabel={isIifl ? "Record distribution / cash flow" : "Record promoter cash flow / valuation"}
+        title={isIifl ? "IIFL dated values and cash flows" : "Promoter cash-flow entry"}
+        actionLabel={isIifl ? "Record IIFL cash flow / valuation" : "Record promoter cash flow / valuation"}
         targets={holdings.map(h => ({
           assetClass: config.bucket as "IIFL" | "PROMOTER", id: h.id,
           name: `${h.name}${h.entityName ? ` — ${h.entityName}` : ""}`, currency: "INR",
