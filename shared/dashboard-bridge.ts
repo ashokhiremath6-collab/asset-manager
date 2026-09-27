@@ -20,7 +20,8 @@ export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
 };
 
 export const dashboardAssetClassLabel = (assetClass: string): string =>
-  DASHBOARD_ASSET_CLASS_LABELS[assetClass] || assetClass;
+  assetClass === "Short Term Funds" ? DASHBOARD_ASSET_CLASS_LABELS.SHORT_TERM_FUNDS :
+    DASHBOARD_ASSET_CLASS_LABELS[assetClass] || assetClass;
 
 export type DashboardBridgeInput = {
   startDate: string;
@@ -102,6 +103,9 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
     assetClasses,
     totals: primaryTotal,
     currencyTotals,
+    complete: report.assetClasses.length > 0 && report.totals.length > 0 &&
+      report.excludedAssetClasses.length === 0 &&
+      report.assetClasses.every(row => row.complete) && report.totals.every(row => row.complete),
     warnings,
     excludedAssetClasses: report.excludedAssetClasses,
     storagePolicy: "computed-on-demand" as const,
