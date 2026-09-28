@@ -387,7 +387,10 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       validationErrors.push("A cash activity row does not map to exactly one debit or credit column.");
       continue;
     }
-    if (!cash && (!classification || !securityCode || !securityName || !(quantity > 0) || amount === null)) {
+    // A printed stock split changes share count without a settlement amount.
+    // Other security activity still requires a monetary settlement.
+    if (!cash && (!classification || !securityCode || !securityName || !(quantity > 0) ||
+      (amount === null && rowAction !== "SPLIT"))) {
       validationErrors.push("A security activity row has unresolved classification, identity, quantity, or settlement amount.");
       continue;
     }

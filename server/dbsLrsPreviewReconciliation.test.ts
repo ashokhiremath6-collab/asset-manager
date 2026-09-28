@@ -54,3 +54,36 @@ test("mismatch diagnostics retain the full quantity equation", () => {
   });
   assert.match(result.exceptions[0], /sec1: opening 200000, selected movement 0, closing 130000, difference 70000/);
 });
+
+test("DBS split and ticker change reconcile through the same printed ISIN", () => {
+  const result = reconcileDbsPreviewGroup({
+    group: { ...group, holdings: [
+      { ...group.holdings[0], quantity: 300, securityCode: "GOOGL UW", isin: "US02079K3059" },
+      { ...group.holdings[0], quantity: 60, securityCode: "META UW", isin: "US30303M1027" },
+    ] },
+    reportDate: "2022-07-31",
+    transactions: [{ ...row("BUY", 285), action: "SPLIT", securityCode: "GOOGL UW", signedCashAmount: 0 }],
+    evidence: scoped("entity-1",
+      [{ id: "prior", portfolioId: "one", asOfDate: "2022-04-30", sourceName: "DBS Investment Statement:prior" }],
+      [
+        { snapshotId: "prior", accountId: "ACC-1", companyName: "Alphabet", quantity: 15, rawRowJson: { statementClassification: "Equity", securityCode: "GOOGL UW", isin: "US02079K3059" } },
+        { snapshotId: "prior", accountId: "ACC-1", companyName: "Meta", quantity: 60, rawRowJson: { statementClassification: "Equity", securityCode: "FB UW", ISIN: "US30303M1027" } },
+      ]),
+  });
+  assert.equal(result.status, "RECONCILED");
+  assert.equal(result.holdings.instruments.length, 2);
+});
+
+test("a renamed ticker without an ISIN or a missing split remains blocked", () => {
+  const result = reconcileDbsPreviewGroup({
+    group: { ...group, holdings: [{ ...group.holdings[0], quantity: 300, securityCode: "GOOGL UW", isin: "US02079K3059" }] },
+    reportDate: "2022-07-31",
+    transactions: [],
+    evidence: scoped("entity-1",
+      [{ id: "prior", portfolioId: "one", asOfDate: "2022-04-30", sourceName: "DBS Investment Statement:prior" }],
+      [{ snapshotId: "prior", accountId: "ACC-1", companyName: "Alphabet", quantity: 15, rawRowJson: { statementClassification: "Equity", securityCode: "GOOGL UW", isin: "US02079K3059" } }]),
+  });
+  assert.equal(result.status, "MISMATCH");
+  assert.match(result.exceptions[0], /difference -285/);
+  assert.match(result.exceptions.at(-1)!, /2022-04-30.*date order/);
+});

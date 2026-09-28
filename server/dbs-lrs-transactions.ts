@@ -57,6 +57,7 @@ export interface DbsLrsTransaction {
 
 export interface LrsOpeningHolding {
   securityCode?: string | null;
+  isin?: string | null;
   securityName: string;
   quantity: number;
 }
@@ -185,11 +186,32 @@ export function reconcileLrsHoldings(
   rows: DbsLrsTransaction[],
 ) {
   if (!opening) return { available: false as const, reconciled: false, exceptions: ["Prior trusted statement is unavailable."], instruments: [] };
-  const keys = new Set([...opening, ...closing].map(row => identity(row.securityCode || null, row.securityName)));
+  // Ticker changes may preserve an ISIN (FB UW -> META UW). Link codes to an
+  // ISIN only when the statement holdings give one unambiguous identity.
+  const codeIsins = new Map<string, Set<string>>();
+  for (const holding of [...opening, ...closing]) {
+    const code = identity(holding.securityCode || null, holding.securityName);
+    const isin = holding.isin?.trim().toUpperCase();
+    if (code && isin && /^[A-Z]{2}[A-Z0-9]{9,15}$/.test(isin)) {
+      const known = codeIsins.get(code) || new Set<string>();
+      known.add(isin);
+      codeIsins.set(code, known);
+    }
+  }
+  const keyFor = (code: string | null | undefined, name: string, isin?: string | null) => {
+    const value = isin?.trim().toUpperCase();
+    if (value && /^[A-Z]{2}[A-Z0-9]{9,15}$/.test(value)) return identity(value, "");
+    const fallback = identity(code || null, name);
+    const matches = codeIsins.get(fallback);
+    return matches?.size === 1 ? identity([...matches][0], "") : fallback;
+  };
+  const keys = new Set([...opening, ...closing].map(row => keyFor(row.securityCode, row.securityName, row.isin)));
   const instruments = Array.from(keys).map(key => {
-    const open = opening.find(row => identity(row.securityCode || null, row.securityName) === key)?.quantity ?? 0;
-    const close = closing.find(row => identity(row.securityCode || null, row.securityName) === key)?.quantity ?? 0;
-    const movement = rows.filter(row => row.legKind === "SECURITY" && identity(row.securityCode, row.securityName) === key)
+    const open = opening.filter(row => keyFor(row.securityCode, row.securityName, row.isin) === key)
+      .reduce((sum, row) => sum + row.quantity, 0);
+    const close = closing.filter(row => keyFor(row.securityCode, row.securityName, row.isin) === key)
+      .reduce((sum, row) => sum + row.quantity, 0);
+    const movement = rows.filter(row => row.legKind === "SECURITY" && keyFor(row.securityCode, row.securityName) === key)
       .reduce((sum, row) => sum + (
         row.action === "BUY" || row.action === "SUBSCRIPTION" ? row.quantity :
         row.action === "SELL" || row.action === "REDEMPTION" ? -row.quantity :
@@ -198,8 +220,14 @@ export function reconcileLrsHoldings(
     const difference = open + movement - close;
     return { identity: key, opening: open, movement, closing: close, difference, reconciled: Math.abs(difference) <= Math.max(1e-6, Math.abs(close) * 1e-5) };
   });
+  // A security transaction without a matching opening/closing identity must
+  // never disappear from the balance equation.
+  const unmatched = rows.filter(row => row.legKind === "SECURITY" &&
+    !keys.has(keyFor(row.securityCode, row.securityName)) &&
+    ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT"].includes(row.action));
   const exceptions = instruments.filter(row => !row.reconciled).map(row =>
     `${row.identity}: opening ${row.opening}, selected movement ${row.movement}, closing ${row.closing}, difference ${row.difference}.`);
+  if (unmatched.length) exceptions.push(`${unmatched.length} selected security movement(s) have no matched holding identity.`);
   return { available: true as const, reconciled: exceptions.length === 0, exceptions, instruments };
 }
 

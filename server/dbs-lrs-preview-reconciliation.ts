@@ -100,10 +100,12 @@ export function reconcileDbsPreviewGroup(input: {
     };
   }
   const openingHoldings: LrsOpeningHolding[] = priorRows.map(row => ({
-    securityCode: securityCode(row), securityName: row.companyName, quantity: Number(row.quantity || 0),
+    securityCode: securityCode(row), isin: row.rawRowJson?.isin || row.rawRowJson?.ISIN || null,
+    securityName: row.companyName, quantity: Number(row.quantity || 0),
   }));
   const closingHoldings: LrsOpeningHolding[] = input.group.holdings.map(row => ({
-    securityCode: row.securityCode || row.isin || null, securityName: row.companyName, quantity: Number(row.quantity || 0),
+    securityCode: row.securityCode || row.isin || null, isin: row.isin || null,
+    securityName: row.companyName, quantity: Number(row.quantity || 0),
   }));
   const openingCash: Record<string, number> = {};
   const closingCash: Record<string, number> = {};
@@ -133,5 +135,8 @@ export function reconcileDbsPreviewGroup(input: {
   const exceptions = isCashGroup(input.group)
     ? [...cash.exceptions, ...(ambiguousCashAlias ? ["Multiple closing cash accounts share a currency; MCSA account mapping requires review."] : [])]
     : holdings.exceptions;
+  if (!reconciled) exceptions.push(
+    `Compared with the last saved DBS statement dated ${prior.asOfDate}. If statements between that date and ${input.reportDate} are missing, import them in date order first.`,
+  );
   return { key, status: reconciled ? "RECONCILED" : "MISMATCH", requiresAcknowledgment: false, priorSnapshotId: prior.id, holdings, cash, exceptions };
 }

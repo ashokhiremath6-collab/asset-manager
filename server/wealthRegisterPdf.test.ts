@@ -793,6 +793,17 @@ test("deterministically parses positioned DBS holding blocks and physical transa
     normalized.transactionEvents?.map(row => row.classification),
     ["Equity", "Mutual Fund", "Equity", "Mutual Fund"],
   );
+  const splitPages = structuredClone(positionedPages);
+  splitPages[2].lines.splice(8, 0,
+    line(3, 730, [[40, "18-JUL-2022"], [144, "18-JUL-2022"], [246, "SPLT UW"], [349, "Synthetic Split Security"], [642, "285"], [770, "USD"]]),
+    line(3, 725, [[40, "652000003"], [144, "Split"]]));
+  const splitParsed = parseDbsConsolidatedPositionedPages(splitPages);
+  assert.equal(splitParsed.recognized, true);
+  if (splitParsed.recognized) {
+    const split = (splitParsed.extraction as { transactions: Array<{ action: string; amount: number | null }> })
+      .transactions.find(row => row.action === "SPLIT");
+    assert.equal(split?.amount, null);
+  }
   const incompletePages = structuredClone(positionedPages);
   incompletePages[0].lines[4].items = incompletePages[0].lines[4].items.filter(item => item.x !== 735);
   assert.throws(
