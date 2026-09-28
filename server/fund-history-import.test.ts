@@ -3,6 +3,32 @@ import assert from "node:assert/strict";
 import * as XLSX from "xlsx";
 import { parseFundHistory, planFundHistoryBalance, reconcileFundHistory } from "./fund-history-import";
 
+test("pasted six-column text reviews SIPs without importing a failed same-day instalment", () => {
+  const text = `From Date\t01-Jan-2023
+To Date\t28-Sep-2026
+Scheme Name\tTransaction Description\tDate\tNAV\tUnits\tAmount
+Sample Flexi Cap Fund
+Systematic Purchase (Continuous Offer) - Instalment 11/934
+25-JAN-2023\t50.000\t400.000\t20,000
+Sample Flexi Cap Fund
+Systematic Purchase (Continuous Offer)84/ER04: Insufficient Balance - Instalment No 12
+25-FEB-2023\t50.000\t-400.000\t-20,000
+Sample Flexi Cap Fund
+Systematic Purchase (Continuous Offer) - Instalment 12/934
+25-FEB-2023\t50.000\t400.000\t20,000`;
+  const source = parseFundHistory(Buffer.from(text), "history.txt");
+  assert.equal(source.rows.length, 1);
+  assert.equal(source.rows[0].date, "2023-01-25");
+  assert.equal(source.nonFinancial, 2);
+  assert.match(source.coverageNote!, /installment 11/);
+  assert.throws(() => parseFundHistory(Buffer.from(text.replace(
+    "25-FEB-2023\t50.000\t400.000\t20,000",
+    "26-FEB-2023\t50.000\t400.000\t20,000")), "history.txt"), /Unpaired/);
+  assert.throws(() => parseFundHistory(Buffer.from(text.replace(
+    "25-JAN-2023\t50.000\t400.000\t20,000",
+    "25-JAN-2023\t50.000\t400.000")), "history.txt"), /expected a scheme/);
+});
+
 const columns = ["Scheme Name", "Transaction Description", "Date", "NAV", "Units", "Amount"];
 const scheme = "HDFC Balanced Advantage Fund - Direct Plan - Growth Option";
 function workbook(lines: unknown[][]) {

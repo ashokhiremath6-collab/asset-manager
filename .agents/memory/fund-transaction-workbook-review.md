@@ -8,3 +8,9 @@ An AMC transaction sheet with scheme, description, date, NAV, units and amount m
 **Why:** In a real workbook, 40 switch-ins and six redemption lines included two separate lines for each of two SWP installments. The existing holding agreed with the file through its dated closing statement, but two later redemption lines were not yet reflected. Treating every new row as history-only would leave the current balance too high; applying every historical row would double-count the statement.
 
 **How to apply:** Require either a current balance that already reconciles to the complete source, or a proven bridge from the dated authoritative statement balance plus existing applied trades. Only still-missing post-statement redemptions may alter current units; older lines are history-only. Keep source switch-ins unpaired until matching source-fund evidence is available; do not claim complete cross-fund performance from a one-sided switch.
+
+Pasted transaction histories may start at an installment number greater than one and include a negative "insufficient balance" line followed by an otherwise identical positive purchase. Treat the exact same-scheme, same-date, same-units/NAV/amount pair as net zero, not a redemption and purchase; reject unmatched or ambiguous reversals.
+
+**Why:** A supplied text history began at installment 11 and included such a pair. Neither its private header nor the partial transaction sequence establishes the current folio or a complete balance.
+
+**How to apply:** Do not infer ownership from the text header. Flag incomplete coverage, require explicit holding/owner selection and unit reconciliation, and never import a partial history merely because the individual rows parse.

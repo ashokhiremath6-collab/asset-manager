@@ -14,6 +14,25 @@ const norm = (s: unknown) => String(s ?? "").trim().replace(/\s+/g, " ").toUpper
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const headers = ["SCHEME NAME", "TRANSACTION DESCRIPTION", "DATE", "NAV", "UNITS", "AMOUNT"];
 
+function flatTextGrid(buffer: Buffer): unknown[][] {
+  const lines = new TextDecoder("utf-8", { fatal: true }).decode(buffer)
+    .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const header = lines.findIndex(line => headers.every(label =>
+    line.toUpperCase().replace(/\s+/g, " ").includes(label)));
+  if (header < 0) throw new Error("No supported six-column mutual-fund transactions were found.");
+  const grid: unknown[][] = [[...headers, "SOURCE LINE"]];
+  for (let i = header + 1; i < lines.length; i += 3) {
+    if (i + 2 >= lines.length) throw new Error(`Text line ${i + 1}: incomplete transaction record`);
+    const scheme = lines[i].replace(/\t/g, " ").trim();
+    const description = lines[i + 1].replace(/\t/g, " ").trim();
+    const values = lines[i + 2].match(/^(\d{2}-[A-Z]{3}-\d{4})\s+(-?[\d,]+\.\d+)\s+(-?[\d,]+(?:\.\d+)?)\s+(-?[\d,]+(?:\.\d+)?)$/i);
+    if (!values || !scheme || !description || /\t/.test(scheme) || /\t/.test(description))
+      throw new Error(`Text line ${i + 1}: expected a scheme, description and dated NAV/units/amount line`);
+    grid.push([scheme, description, ...values.slice(1), i + 4]);
+  }
+  return grid;
+}
+
 export type FundHistoryRow = {
   sheet: string; row: number; scheme: string; description: string; date: string;
   action: "SWITCH_IN" | "BUY" | "SELL"; units: number; nav: number; amount: number;
@@ -21,14 +40,17 @@ export type FundHistoryRow = {
 };
 
 /** Only the six-column transaction layout, never a holdings summary. */
-export function parseFundHistory(buffer: Buffer) {
-  const book = XLSX.read(buffer, { type: "buffer", cellDates: false });
+export function parseFundHistory(buffer: Buffer, fileName = "history.xlsx") {
+  const textFile = /\.txt$/i.test(fileName);
+  const book = textFile ? null : XLSX.read(buffer, { type: "buffer", cellDates: false });
   const fileHash = createHash("sha256").update(buffer).digest("hex");
   const rows: FundHistoryRow[] = [];
+  const failedInstallments: FundHistoryRow[] = [];
   let nonFinancial = 0;
   let recognized = false;
-  for (const sheet of book.SheetNames) {
-    const grid = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[sheet], { header: 1, defval: "" });
+  for (const sheet of textFile ? ["Text statement"] : book!.SheetNames) {
+    const grid = textFile ? flatTextGrid(buffer)
+      : XLSX.utils.sheet_to_json<unknown[]>(book!.Sheets[sheet], { header: 1, defval: "" });
     const header = grid.findIndex(cells => headers.every(h => cells.map(norm).includes(h)));
     if (header < 0) continue;
     recognized = true;
@@ -39,7 +61,8 @@ export function parseFundHistory(buffer: Buffer) {
       const field = (key: string) => cells[columns.indexOf(key)];
       const scheme = String(field("SCHEME NAME") ?? "").trim();
       const description = String(field("TRANSACTION DESCRIPTION") ?? "").trim();
-      const fail = (message: string): never => { throw new Error(`${sheet}, row ${i + 1}: ${message}`); };
+      const sourceRow = Number(field("SOURCE LINE")) || i + 1;
+      const fail = (message: string): never => { throw new Error(`${sheet}, row ${sourceRow}: ${message}`); };
       if (!scheme || !description) fail("scheme or transaction description is missing");
       const units = Number(String(field("UNITS") ?? "").replace(/,/g, ""));
       const nav = Number(String(field("NAV") ?? "").replace(/,/g, ""));
@@ -54,12 +77,14 @@ export function parseFundHistory(buffer: Buffer) {
         fail("transaction date is in the future");
       const action: FundHistoryRow["action"] =
         /^SWITCH[-\s]?IN\b/i.test(description) ? "SWITCH_IN" :
-        /^(?:PURCHASE|SUBSCRIPTION|SIP)\b/i.test(description) ? "BUY" :
+        /^(?:PURCHASE|SUBSCRIPTION|SIP|SYSTEMATIC PURCHASE)\b/i.test(description) ? "BUY" :
         /^\*?REDEMPTION\b|^(?:SWP|SYS\. WITHDRAWAL)\b/i.test(description) ? "SELL" :
         fail(`unsupported transaction type "${description}"`);
+      const failedSip = action === "BUY" && /INSUFFICIENT BALANCE/i.test(description) &&
+        units < 0 && amount < 0;
       if (nav <= 0 || units === 0 || amount === 0 ||
           Math.sign(units) !== Math.sign(amount) ||
-          (action === "SELL" ? units >= 0 : units <= 0)) fail("invalid direction, units, NAV or amount");
+          (action === "SELL" ? units >= 0 : units <= 0 && !failedSip)) fail("invalid direction, units, NAV or amount");
       if (![units, nav, amount].every(n => Number.isFinite(Math.fround(n))))
         fail("units, NAV or amount exceed supported storage precision");
       // NAV and units are printed to three decimals; redemptions additionally
@@ -68,16 +93,32 @@ export function parseFundHistory(buffer: Buffer) {
         0.02 + Math.abs(units) * 0.0005 + nav * 0.0005 +
         (action === "SELL" ? Math.abs(amount) * 0.00001 : 0))
         fail("units × NAV does not reconcile with the printed amount");
-      rows.push({ sheet, row: i + 1, scheme, description, date, action,
+      const parsedRow = { sheet, row: sourceRow, scheme, description, date, action,
         units: Math.abs(units), nav, amount: Math.abs(amount),
-        fingerprint: sha(`${fileHash}:${sheet}:${i + 1}`) });
-      if (rows.length > 250) throw new Error("This file exceeds the 250-transaction review limit.");
+        fingerprint: sha(`${fileHash}:${sheet}:${sourceRow}`) };
+      if (failedSip) failedInstallments.push(parsedRow);
+      else rows.push(parsedRow);
+      if (rows.length + failedInstallments.length > 250) throw new Error("This file exceeds the 250-transaction review limit.");
     }
+  }
+  for (const failed of failedInstallments) {
+    const matches = rows.filter(row => row.scheme === failed.scheme && row.date === failed.date &&
+      row.action === "BUY" && row.units === failed.units && row.nav === failed.nav &&
+      row.amount === failed.amount && !/INSUFFICIENT BALANCE/i.test(row.description));
+    if (matches.length !== 1) throw new Error(
+      `Unpaired or ambiguous insufficient-balance reversal on ${failed.date}; no history can be imported.`);
+    rows.splice(rows.indexOf(matches[0]), 1);
+    nonFinancial += 2;
   }
   if (!recognized || !rows.length) throw new Error("No supported six-column mutual-fund transactions were found.");
   if (new Set(rows.map(row => norm(row.scheme))).size !== 1)
     throw new Error("This import supports one scheme at a time. Split the statement by scheme first.");
-  return { fileHash, rows, nonFinancial, scheme: rows[0].scheme };
+  const firstInstallment = rows.map(row => Number(row.description.match(/\bInstalment\s+(\d+)\s*\//i)?.[1]))
+    .filter(Number.isFinite).sort((a, b) => a - b)[0];
+  const coverageNote = firstInstallment > 1
+    ? `This file begins at installment ${firstInstallment}; earlier installments are not present. Current units must reconcile with the saved holding before import.`
+    : null;
+  return { fileHash, rows, nonFinancial, scheme: rows[0].scheme, coverageNote };
 }
 
 function sameSide(a: string, b: FundHistoryRow["action"]) {
@@ -172,7 +213,8 @@ export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source
       });
     }
   }
-  if (!selectedHoldingId) return { candidates, rows: source.rows, nonFinancial: source.nonFinancial, scheme: source.scheme };
+  if (!selectedHoldingId) return { candidates, rows: source.rows, nonFinancial: source.nonFinancial,
+    scheme: source.scheme, coverageNote: source.coverageNote };
   const candidate = candidates.find(c => c.holdingId === selectedHoldingId);
   if (!candidate) throw new Error("The selected current fund holding is no longer available.");
   if (candidate.currency !== "INR") throw new Error("This statement uses INR; select an INR fund holding.");
@@ -194,6 +236,7 @@ export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source
     t.id, t.action, t.tradeDate, t.quantity, t.price, t.amount, t.rowFingerprint,
   ]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]));
   return { candidates, rows, scheme: source.scheme, nonFinancial: source.nonFinancial,
+    coverageNote: source.coverageNote,
     candidate, expectedUnits, balanced, extraTransactions, receipt,
     applyCount: applyRows.length, projectedUnits };
 }

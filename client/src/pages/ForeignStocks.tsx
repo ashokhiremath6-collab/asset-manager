@@ -545,6 +545,8 @@ export default function ForeignStocks() {
       setWealthStep("done");
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["/api/lrs/statements"] });
+      queryClient.invalidateQueries({ queryKey: ["lrs-statement-history-dates"] });
+      queryClient.invalidateQueries({ queryKey: ["lrs-statement-history-bridge"] });
       queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
       invalidateLrsValues();
     } catch (err: any) {
@@ -1136,6 +1138,7 @@ export default function ForeignStocks() {
         includeUnassigned={(globalEntityFilter.entityIds === null || globalEntityFilter.includeUnassigned) &&
           (localFilter.entityIds === null || localFilter.includeUnassigned)}
         entities={entities || []}
+        onImportHistorical={() => { resetWealthDialog(); setShowWealthImport(true); }}
       />
       {diagnosticReviewLineages.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="lrs-diagnostics-review-notice" role="alert">

@@ -46,10 +46,12 @@ export function LrsStatementHistory({
   entityIds,
   includeUnassigned,
   entities,
+  onImportHistorical,
 }: {
   entityIds: string[] | null;
   includeUnassigned: boolean;
   entities: Array<{ id: string; name: string }>;
+  onImportHistorical: () => void;
 }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -100,6 +102,16 @@ export function LrsStatementHistory({
   const entityName = new Map(entities.map(entity => [entity.id, entity.name]));
 
   return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
+        <div>
+          <p className="text-sm font-semibold">Have earlier DBS quarterly statements?</p>
+          <p className="text-xs text-muted-foreground">Add them by statement date for the historical value bridge.</p>
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={onImportHistorical} data-testid="button-import-historic-lrs">
+          Upload historic DBS statement
+        </Button>
+      </div>
     <details className="rounded-lg border bg-card p-4" data-testid="lrs-statement-history">
       <summary className="cursor-pointer font-semibold">DBS quarterly statement history &amp; value bridge</summary>
       <div className="mt-4 space-y-4 text-sm">
@@ -108,6 +120,7 @@ export function LrsStatementHistory({
           and its dated INR exchange rates, not today’s prices or today’s FX rate. This is statement evidence,
           not a replacement for the live LRS total.
         </p>
+        <p className="text-xs text-muted-foreground">Review the statement date, owner, holdings and reconciliation before importing. Older dates are retained as history and do not replace newer valuations.</p>
         {datesQuery.isError && <p role="alert" className="text-destructive">{(datesQuery.error as Error).message}</p>}
         {datesQuery.isLoading && <p>Loading statement dates…</p>}
         {!datesQuery.isLoading && dates.length < 2 && (
@@ -233,5 +246,6 @@ export function LrsStatementHistory({
         )}
       </div>
     </details>
+    </div>
   );
 }

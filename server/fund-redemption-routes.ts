@@ -52,9 +52,9 @@ export function registerFundRedemptionRoutes(app: Express) {
       });
     }, async (req, res) => {
       try {
-        if (!req.file || !/\.xlsx$/i.test(req.file.originalname))
-          throw new Error("Choose an Excel .xlsx transaction statement.");
-        const source = parseFundHistory(req.file.buffer);
+        if (!req.file || !/\.(xlsx|txt)$/i.test(req.file.originalname))
+          throw new Error("Choose an Excel .xlsx or supported .txt transaction statement.");
+        const source = parseFundHistory(req.file.buffer, req.file.originalname);
         const tenantId = res.locals.historyTenant as string;
         const result = await withTenantDbContext((req.user as any).id, tenantId, async tx => {
           if (stage === "preview") return fundHistoryReview(tx, tenantId, source,

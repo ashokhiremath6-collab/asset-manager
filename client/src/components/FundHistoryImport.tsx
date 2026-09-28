@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
+import { useQueryClient } from "@tanstack/react-query";
 
 type Candidate = {
   holdingId: string; name: string; owner: string; folio: string | null;
@@ -15,7 +16,7 @@ type Row = {
 type Review = {
   scheme: string; nonFinancial: number; candidates: Candidate[]; candidate?: Candidate;
   rows: Row[]; expectedUnits?: number; balanced?: boolean; extraTransactions?: number;
-  applyCount?: number; projectedUnits?: number | null; receipt?: string;
+  applyCount?: number; projectedUnits?: number | null; receipt?: string; coverageNote?: string | null;
 };
 
 export function FundHistoryImport({ file, onClose }: { file: File | null; onClose: () => void }) {
@@ -26,6 +27,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const { toast } = useToast();
+  const queryClient = useQueryClient();
 
   useEffect(() => { setHoldingId(""); setReview(null); setVerified(false); setError(""); }, [file]);
   useEffect(() => {
@@ -59,6 +61,11 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
       const response = await fetch("/api/fund-history/confirm", { method: "POST", body });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "The import failed. Nothing was saved.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["mf-consolidated"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]);
       toast({ title: "Fund history imported",
         description: `${result.saved} new transactions recorded (${result.applied} later redemptions applied to units); ${result.matched} already saved and not duplicated.` });
       onClose();
@@ -87,11 +94,12 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
       {error && <p role="alert" className="rounded border border-destructive p-3 text-sm text-destructive">{error}</p>}
       {review && <>
         <p className="text-sm font-medium">{review.scheme}</p>
-        <p className="text-sm">{rows.length} financial lines · {review.nonFinancial} non-financial rows ignored
+        <p className="text-sm">{rows.length} financial lines · {review.nonFinancial} cancelled or zero-value rows excluded
           {holdingId && <> · {matched} already saved · {newCount} new · {conflicts} conflicts</>}
         </p>
+        {review.coverageNote && <p role="status" className="rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">{review.coverageNote}</p>}
         <p className="text-xs text-muted-foreground">
-          This spreadsheet has no holder ID, folio or ISIN. Choose the correct fund and owner from your records; the filename is not proof of ownership.
+          This file does not establish a verified folio or ISIN. Choose the correct fund and owner from your records; a name or filename is not proof of ownership.
         </p>
         <label className="block space-y-1 text-sm">
           <span>Current mutual-fund holding to attach this history to</span>
