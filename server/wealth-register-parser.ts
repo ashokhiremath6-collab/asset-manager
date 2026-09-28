@@ -62,7 +62,10 @@ export interface WealthTransactionEvent {
   quantity: number;
   price: number | null;
   currency: string;
-  signedCashAmount: number;
+  signedCashAmount: number | null;
+  settlementStatus?: "SETTLED" | "PENDING" | "UNPRICED" | "NEEDS_ACTION" | "NONCASH";
+  pendingAfterClose?: boolean;
+  printedAmount?: number | null;
   nativeDebit: number | null;
   nativeCredit: number | null;
   cashAccount: string | null;

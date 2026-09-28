@@ -35,3 +35,43 @@ export function dbsPages(): DbsPositionedPage[] {
 export function dbsPdf(pages = dbsPages()): Buffer {
   return classicPdf(pages, { width: 900, height: 1315 });
 }
+
+/** Synthetic positioned tables for actual upload/confirm regression tests. */
+export function dbsSettlementPages(kind: "pending" | "unpriced" | "unclear"): DbsPositionedPage[] {
+  const pages = dbsPages();
+  const lines = pages[0].lines;
+  const add = (y: number, items: Array<[number, string]>) => lines.push({
+    page: 1, y, items: items.map(([x, text]) => ({ x, text })),
+    line: items.map(([, text]) => text).join(" "),
+  });
+  lines.splice(lines.findIndex(row => row.line.includes("Additional Information")), 1);
+  if (kind === "pending") {
+    for (const row of lines) {
+      if (row.line.includes("Total Asset 120.00")) {
+        row.line = row.line.replace("120.00", "130.00");
+        row.items[0].text = row.items[0].text.replace("120.00", "130.00");
+      }
+      if (row.line.includes("Your Total Asset")) row.items[1].text = "130.00";
+    }
+    add(900, [[40, "Your Total Cash"]]);
+    add(880, [[40, "Cash"], [740, "10.00"]]);
+    add(860, [[35, "SGD"], [100, "10.00"], [160, "Synthetic Cash"], [570, "10.00"], [740, "10.00"]]);
+    // Keep the rows well apart: the real PDF extractor must not merge them.
+    add(780, [[40, "Cash Transaction"]]);
+    lines.find(row => row.line.includes("Account No."))!.y = 760;
+    lines.find(row => row.line.includes("Balance carried"))!.y = 740;
+    lines.find(row => row.line.includes("Balance in your"))!.y = 700;
+    lines.find(row => row.line.includes("Balance carried"))!.items[0].text = "Balance carried forward 10.00";
+    lines.find(row => row.line.includes("Balance in your"))!.items[0].text = "Balance in your favour 10.00";
+    add(680, [[40, "Pending settlement transactions"]]);
+    add(650, [[40, "20-AUG-2026"], [112, "22-AUG-2026"], [205, "652009999"], [270, "Redemption"], [380, "Synthetic Note"], [690, "50.00"]]);
+  } else {
+    add(760, [[40, "Equity Transaction"]]);
+    add(730, [[40, "20-AUG-2026"], [144, "22-AUG-2026"], [246, "US0000000001"], [349, "Synthetic Security"], [642, "1"], [770, "SGD"]]);
+    add(710, [[40, "652008888"], [144, kind === "unclear" ? "Note Event" : "Redemption"],
+      ...(kind === "unclear" ? [[770, "75.00"] as [number, string]] : [])]);
+  }
+  add(600, [[40, "Additional Information"]]);
+  lines.sort((a, b) => b.y - a.y);
+  return pages;
+}

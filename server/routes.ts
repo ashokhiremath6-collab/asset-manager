@@ -441,11 +441,42 @@ function dbsPersistenceTransactionsForGroup(
     String(row.classification || "").trim().toLowerCase() === classification);
 }
 
+function reviewedDbsTransactionRows(rows: any[], clarifications: Record<string, any>): any[] {
+  return rows.map(row => {
+    if (row.settlementStatus !== "NEEDS_ACTION") return row;
+    const movement = clarifications[row.canonicalRowId]?.movement;
+    if (!dbsReviewMovements(row).includes(movement)) return row;
+    const amount = row.printedAmount;
+    const cash = row.legKind === "CASH";
+    const noncash = movement === "DELIVERY_IN";
+    return {
+      ...row, action: movement,
+      signedCashAmount: noncash || row.pendingAfterClose ? null : cash ? (row.nativeCredit != null ? Math.abs(row.nativeCredit) : -Math.abs(row.nativeDebit))
+        : amount == null ? null : movement === "BUY" ? -Math.abs(amount) : Math.abs(amount),
+      settlementStatus: noncash ? "NONCASH" : row.pendingAfterClose ? "PENDING"
+        : !cash && amount == null ? "UNPRICED" : "SETTLED",
+      warnings: noncash
+        ? [...row.warnings, "Cashless share delivery; cost basis and return remain unavailable until evidenced."]
+        : !cash && amount == null
+        ? [...row.warnings, "No printed monetary settlement; return cash flow remains unavailable."]
+        : row.warnings.filter((warning: string) => !warning.startsWith("Printed transaction type")),
+    };
+  });
+}
+
+function dbsReviewMovements(row: any): string[] {
+  if (row.legKind !== "CASH") return ["BUY", "SELL", "REDEMPTION", "DELIVERY_IN"];
+  return row.nativeCredit != null
+    ? ["CASH_TRANSFER_IN", "DIVIDEND", "INTEREST", "FX_IN", "REDEMPTION"]
+    : ["CASH_TRANSFER_OUT", "FEE", "FX_OUT", "BUY"];
+}
+
 function dbsReconciliationRequestFingerprint(
   parseSessionId: string,
   selectedGroupKeys: string[],
   selectedTransactionRowIds: string[],
   entitySelections: Record<string, unknown>,
+  settlementClarifications: Record<string, unknown> = {},
 ): string {
   const selectedGroups = [...selectedGroupKeys].sort();
   return crypto.createHash("sha256").update(JSON.stringify({
@@ -453,6 +484,7 @@ function dbsReconciliationRequestFingerprint(
     selectedGroups,
     selectedTransactionRowIds: [...selectedTransactionRowIds].sort(),
     entitySelections: selectedGroups.map(groupKey => [groupKey, entitySelections[groupKey] ?? null]),
+    settlementClarifications: [...selectedTransactionRowIds].sort().map(id => [id, settlementClarifications[id] ?? null]),
   })).digest("hex");
 }
 
@@ -5123,6 +5155,8 @@ export async function registerRoutes(
         date: normalizeDateToIso(row.tradeDate)!,
         action: row.action, name: row.name, currency: row.currency || "INR",
         nativeCash: row.signedCashAmount, legKind: row.legKind,
+        settlementStatus: row.evidenceJson?.settlementStatus || "SETTLED",
+        settlementClarification: row.evidenceJson?.settlementClarification || null,
         classification: row.statementClassification,
       })).sort((a, b) => a.date.localeCompare(b.date));
       res.json({ dates, bridge, activityCount: activity.length, activity: activity.slice(0, 200) });
@@ -6737,12 +6771,22 @@ export async function registerRoutes(
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const userId = getUserId(req);
-    const { parseSessionId, selectedGroups, selectedTransactionRowIds, entitySelections } = req.body || {};
+    const { parseSessionId, selectedGroups, selectedTransactionRowIds, entitySelections, settlementClarifications } = req.body || {};
     if (typeof parseSessionId !== "string") { res.status(400).json({ message: "A preview session is required." }); return; }
     const validation = validateWealthRegisterParseSession(getWealthRegisterParseSession(parseSessionId), tenantId, userId, selectedGroups, Date.now(), selectedTransactionRowIds);
     if (!validation.ok) { res.status(400).json({ message: validation.message }); return; }
     if (validation.session.result.sourceKind !== "dbs-investment-statement") { res.json({ groups: validation.session.result.groups }); return; }
     const selections = entitySelections && typeof entitySelections === "object" ? entitySelections as Record<string, unknown> : {};
+    const clarifications = settlementClarifications && typeof settlementClarifications === "object" ? settlementClarifications as Record<string, unknown> : {};
+    const selectedReviewedRows = (validation.session.result.transactionEvents || []).filter(row =>
+      validation.selectedTransactionRowIds.includes(row.canonicalRowId) && row.settlementStatus === "NEEDS_ACTION");
+    if (selectedReviewedRows.some(row =>
+      !dbsReviewMovements(row).includes((clarifications[row.canonicalRowId] as any)?.movement) ||
+      typeof (clarifications[row.canonicalRowId] as any)?.note !== "string" ||
+      (clarifications[row.canonicalRowId] as any).note.trim().length < 5)) {
+      res.status(400).json({ message: "Clarify the unit movement and describe the evidence for each unfamiliar security transaction before rechecking." });
+      return;
+    }
     try {
       const reconciliations = await withTenantDbContext(userId, tenantId, async tx => {
         const allPortfolios = (await storage.getPortfolios(undefined, tenantId, tx)).filter((p: any) => p.type === "FOREIGN_STOCKS");
@@ -6762,7 +6806,7 @@ export async function registerRoutes(
             group, reportDate: group.asOfDate || validation.session.result.reportDate || "",
             transactions: dbsReconciliationTransactionsForGroup(
               group,
-              validation.session.result.transactionEvents || [],
+              reviewedDbsTransactionRows(validation.session.result.transactionEvents || [], clarifications),
               new Set(validation.selectedTransactionRowIds),
             ),
             evidence: scopeDbsEntityEvidence({ entityId, portfolios: allPortfolios, snapshots: allSnapshots, holdings: allHoldings }),
@@ -6775,6 +6819,7 @@ export async function registerRoutes(
         validation.selectedGroupKeys,
         validation.selectedTransactionRowIds,
         selections,
+        clarifications,
       );
       // Session mutation is atomic in this event-loop turn. A later completed
       // recheck replaces this receipt, so an earlier response cannot authorize.
@@ -6794,12 +6839,13 @@ export async function registerRoutes(
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const userId = getUserId(req);
-      const { parseSessionId, selectedGroups, selectedTransactionRowIds, unavailableReconciliationKeys, entitySelections, reconciliationReceipt, reconciliationFingerprint } = req.body as {
+      const { parseSessionId, selectedGroups, selectedTransactionRowIds, unavailableReconciliationKeys, entitySelections, settlementClarifications, reconciliationReceipt, reconciliationFingerprint } = req.body as {
         parseSessionId?: unknown;
         selectedGroups?: unknown;
         selectedTransactionRowIds?: unknown;
         unavailableReconciliationKeys?: unknown;
         entitySelections?: unknown;
+        settlementClarifications?: unknown;
         reconciliationReceipt?: unknown;
         reconciliationFingerprint?: unknown;
       };
@@ -6826,6 +6872,25 @@ export async function registerRoutes(
         row.legKind === "SECURITY"
           ? selectedClassifications.has(String(row.classification || "").trim().toLowerCase())
           : cashGroupSelected);
+      const reviewedClarifications = settlementClarifications && typeof settlementClarifications === "object"
+        ? settlementClarifications as Record<string, any> : {};
+      if (usedSelectedTransactions.some((row: any) => row.settlementStatus === "NEEDS_ACTION" &&
+        (!dbsReviewMovements(row).includes(reviewedClarifications[row.canonicalRowId]?.movement) ||
+         typeof reviewedClarifications[row.canonicalRowId]?.note !== "string" ||
+         reviewedClarifications[row.canonicalRowId].note.trim().length < 5 ||
+         reviewedClarifications[row.canonicalRowId].note.length > 500))) {
+        res.status(400).json({ message: "Clarify the unit movement and evidence for each unfamiliar security transaction before importing." });
+        return;
+      }
+      for (const row of usedSelectedTransactions.filter((item: any) => item.settlementStatus === "UNPRICED")) {
+        const clarification = reviewedClarifications[row.canonicalRowId];
+        if (!["cash", "delivery", "unknown"].includes(clarification?.outcome) ||
+            typeof clarification?.note !== "string" || clarification.note.trim().length < 5 ||
+            clarification.note.length > 500) {
+          res.status(400).json({ message: `Clarify the settlement of the unpriced ${row.securityName} transaction before importing; describe the evidence or why it is still unknown.` });
+          return;
+        }
+      }
       if (usedSelectedTransactions.some((row: any) =>
         !row.classification ||
         (row.legKind === "SECURITY" && !row.securityCode && !row.securityName))) {
@@ -6865,6 +6930,7 @@ export async function registerRoutes(
           validation.selectedGroupKeys,
           validation.selectedTransactionRowIds,
           reviewedEntitySelections,
+          reviewedClarifications,
         );
         if (reconciliationFingerprint !== expectedReceipt ||
           !matchesWealthReconciliationReceipt(validation.session, reconciliationReceipt, expectedReceipt)) {
@@ -6962,12 +7028,12 @@ export async function registerRoutes(
           fxRates: dbsFxRates,
           reconciliationTransactions: dbsReconciliationTransactionsForGroup(
             group,
-            validation.session.result.transactionEvents || [],
+            reviewedDbsTransactionRows(validation.session.result.transactionEvents || [], reviewedClarifications),
             selectedTransactionSet,
           ),
           transactions: dbsPersistenceTransactionsForGroup(
             group,
-            validation.session.result.transactionEvents || [],
+            reviewedDbsTransactionRows(validation.session.result.transactionEvents || [], reviewedClarifications),
             selectedTransactionSet,
           ),
         });
@@ -7121,7 +7187,7 @@ export async function registerRoutes(
               assetType: "foreign_stock",
               quantity: row.quantity || 0,
               price: row.price,
-              amount: Math.abs(row.signedCashAmount || 0) * Number(group.fxRates?.[row.currency || "INR"]),
+              amount: row.signedCashAmount == null ? null : Math.abs(row.signedCashAmount) * Number(group.fxRates?.[row.currency || "INR"]),
               currency: row.currency,
               tradeDate: row.transactionDate,
               valueDate: row.valueDate,
@@ -7136,6 +7202,13 @@ export async function registerRoutes(
               tableSource: row.tableSource,
               evidenceJson: {
                 rawText: row.rawText,
+                 settlementStatus: row.settlementStatus,
+                 pendingAfterClose: row.pendingAfterClose || false,
+                 settlementClarification: reviewedClarifications[row.canonicalRowId]
+                   ? { outcome: reviewedClarifications[row.canonicalRowId].outcome || null,
+                       movement: reviewedClarifications[row.canonicalRowId].movement || null,
+                       note: reviewedClarifications[row.canonicalRowId].note.trim() }
+                   : null,
                 warnings: row.warnings,
                 canonicalRowId: row.canonicalRowId,
                 fxRateToInr: Number(group.fxRates?.[row.currency || "INR"]),

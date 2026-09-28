@@ -85,6 +85,9 @@ function fundClassification(row: DbsPositionedLine): string {
 }
 
 function action(line: string): string | null {
+  // Knock-in may deliver shares; knockout may pay principal plus coupon.
+  // Both terminate the note, but neither proves a cash settlement amount.
+  if (/\bknock(?:ed)?[\s-]*(?:in|out)\b/i.test(line)) return "REDEMPTION";
   if (/\bsell|sale|redemption\b/i.test(line)) return /\bredemption\b/i.test(line) ? "REDEMPTION" : "SELL";
   if (/\bbuy|purchase\b/i.test(line)) return "BUY";
   if (/\bsubscription\b/i.test(line)) return "SUBSCRIPTION";
@@ -335,6 +338,8 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   let table = "";
   let ordinal = 0;
   let cashAccount: string | null = null;
+  let afterClosingBalance = false;
+  let pendingSection = false;
   let eligibleTransactionRows = 0;
   let parsedTransactionRows = 0;
   const isTransactionStart = (row: DbsPositionedLine) =>
@@ -356,9 +361,17 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     row.items.some(item => item.x < 250 && /^\d{5,}$/.test(clean(item.text)));
   for (let index = 0; index < transactionLines.length; index++) {
     const row = transactionLines[index];
-    if (isTransactionTable(row)) { table = clean(row.line); continue; }
+    if (isTransactionTable(row)) { table = clean(row.line); afterClosingBalance = false; pendingSection = false; continue; }
     const account = row.line.match(/Account\s+No\.?\s+(MCSA\s+[A-Z0-9 -]+-[A-Z]{3}-\d+)/i)?.[1];
-    if (account) { cashAccount = clean(account); continue; }
+    if (account) { cashAccount = clean(account); afterClosingBalance = false; pendingSection = false; continue; }
+    if (/Balance\s+in\s+your\s+favour/i.test(row.line)) { afterClosingBalance = true; continue; }
+    if (/Pending\s+settlement\s+transactions/i.test(row.line)) {
+      if (!/cash\s+transaction/i.test(table) || !afterClosingBalance) {
+        validationErrors.push("Pending settlement activity is not after a printed cash closing balance.");
+      }
+      pendingSection = true;
+      continue;
+    }
     if (!table || isTransactionSummary(row)) continue;
     if (!isTransactionStart(row)) {
       if (isPotentialTransactionStart(row) || hasUnattachedReference(row)) {
@@ -376,6 +389,10 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     const items = block.flatMap(candidate => candidate.items);
     const transactionDate = date(inBand(row.items, 25, 112).join(" "));
     const cash = /cash\s+transaction/i.test(table);
+    if (cash && afterClosingBalance && !pendingSection) {
+      validationErrors.push("Cash activity after the closing balance is not identified as pending settlement.");
+      continue;
+    }
     const reference = clean(inBand(items, cash ? 170 : 25, cash ? 221 : 112)
       .find(value => /^\d{5,}$/.test(clean(value))) || "");
     if (!reference || !transactionDate) {
@@ -402,11 +419,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       : cash && /^Client Money Transfer$/i.test(actionText)
         ? (credit !== null ? "CASH_TRANSFER_IN" : "CASH_TRANSFER_OUT")
         : action(actionText);
-    if (!rowAction) {
-      const printedType = actionText.replace(/[^A-Za-z ()/-]/g, "").slice(0, 80) || "unreadable";
-      validationErrors.push(`A Transactional Details activity row on page ${row.page} has an unsupported transaction type (${printedType}).`);
-      continue;
-    }
+    const reviewedAction = rowAction || "REVIEW";
     const securityCode = cash ? null : clean(inBand(items, 246, 349).join(" ")) || null;
     const fundMatches = securityCode ? fundClassifications.get(`${securityCode.toUpperCase()}|${currency}`) : null;
     const classification = cash ? null : transactionClassification(table) ||
@@ -415,19 +428,20 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     const quantity = cash ? 0 : number(inBand(items, 642, 730).find(value => number(value) !== null)) || 0;
     const amount = cash ? null : number(inBand(items, 749, 900).filter(value => number(value) !== null).at(-1));
     // A printed stock split changes share count without a settlement amount.
-    // Other security activity still requires a monetary settlement.
+    // A redemption can print a security quantity before its settlement is
+    // priced. Preserve its quantity but never turn its missing amount into zero.
     if (!cash && (!classification || !securityCode || !securityName || !(quantity > 0) ||
-      (amount === null && rowAction !== "SPLIT"))) {
+      (amount === null && reviewedAction !== "SPLIT" && reviewedAction !== "REDEMPTION" && reviewedAction !== "REVIEW"))) {
       const missing = [
         !classification && "classification", !securityCode && "security code",
         !securityName && "security name", !(quantity > 0) && "quantity",
-        amount === null && rowAction !== "SPLIT" && "settlement amount",
+        amount === null && reviewedAction !== "SPLIT" && reviewedAction !== "REDEMPTION" && reviewedAction !== "REVIEW" && "settlement amount",
       ].filter(Boolean).join(", ");
       const printedAction = actionText.replace(/[^A-Za-z ()/-]/g, "").slice(0, 80) || "activity";
       validationErrors.push(`A security ${printedAction} row on page ${row.page} has unresolved ${missing}.`);
       continue;
     }
-    transactions.push({ reference, transactionDate, valueDate: date(inBand(items, 112, cash ? 177 : 246).join(" ")), action: rowAction,
+    transactions.push({ reference, transactionDate, valueDate: date(inBand(items, 112, cash ? 177 : 246).join(" ")), action: reviewedAction,
       securityCode,
       securityName,
       quantity,
@@ -435,7 +449,10 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       amount,
       debit,
       credit,
-      cashAccount: cash ? cashAccount : null, rowOrdinal: ++ordinal, legKind: cash ? "CASH" : "SECURITY", tableSource: table, classification, rawText: block.map(value => value.line).join(" ") });
+       cashAccount: cash ? cashAccount : null, rowOrdinal: ++ordinal, legKind: cash ? "CASH" : "SECURITY",
+       settlementStatus: reviewedAction === "REVIEW" ? "NEEDS_ACTION" : cash && pendingSection ? "PENDING" : amount === null && reviewedAction !== "SPLIT" && !cash ? "UNPRICED" : "SETTLED",
+       pendingAfterClose: cash && pendingSection,
+       tableSource: table, classification, rawText: block.map(value => value.line).join(" ") });
     parsedTransactionRows++;
     index += block.length - 1;
   }

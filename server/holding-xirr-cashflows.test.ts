@@ -1,12 +1,56 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildHoldingLedgerCashFlows, projectHoldingLedger, selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { buildHoldingLedgerCashFlows, projectHoldingLedger, selectCurrentLedgerVersions, selectHoldingLedgerRows } from "./holding-xirr-cashflows";
 import { mergeLrsRecordRevisionsIntoLedger } from "./lrs-record-history";
 
 const holding = {
   id: "holding-1", companyName: "Acme Inc", entityId: "owner-1",
   quantity: 3, currency: "USD",
 };
+
+test("pending and unpriced DBS entries do not turn a printed amount or unit price into a return", () => {
+  const common = { appliedHoldingId: holding.id, portfolioId: "portfolio-1", entityId: holding.entityId,
+    currency: "USD", parserVersion: "dbs-lrs-v1", tradeDate: "2026-08-20", sourceFileHash: "source" };
+  for (const [status, action, amount] of [
+    ["PENDING", "DIVIDEND", 75], ["UNPRICED", "REDEMPTION", null],
+  ] as const) {
+    let reason: string | null = null;
+    const projected = projectHoldingLedger({
+      holding, portfolioId: "portfolio-1", allowIdentityMatch: false,
+      transactions: [{ ...common, id: status, action, quantity: status === "PENDING" ? 0 : 1,
+        price: 75, amount, signedCashAmount: status === "PENDING" ? 75 : null,
+        legKind: status === "PENDING" ? "CASH" : "SECURITY", evidenceJson: { settlementStatus: status } }],
+    }, diagnostic => { reason = diagnostic.reasonCode; });
+    assert.equal(projected, null);
+    assert.equal(reason, "settlement_amount_unavailable");
+  }
+});
+
+test("only an exact later settled cash reference supersedes pending cash in return evidence", () => {
+  const common = { appliedHoldingId: holding.id, portfolioId: "portfolio-1", entityId: holding.entityId,
+    currency: "USD", action: "DIVIDEND", quantity: 0, sourceReference: "DBS-REF-42",
+    accountId: "MCSA A-USD-1", amount: 50, legKind: "CASH" };
+  const pending = { ...common, signedCashAmount: null, nativeCredit: 50, id: "pending", tradeDate: "2026-08-20",
+    evidenceJson: { settlementStatus: "PENDING" } };
+  const settled = { ...common, signedCashAmount: 50, id: "settled", tradeDate: "2026-09-02",
+    evidenceJson: { settlementStatus: "SETTLED" } };
+  const opts = { holding, portfolioId: "portfolio-1", allowIdentityMatch: false };
+  assert.deepEqual(selectHoldingLedgerRows({ ...opts, transactions: [pending, settled] }).rows.map(row => row.id), ["settled"]);
+  assert.deepEqual(selectHoldingLedgerRows({ ...opts, transactions: [pending, { ...settled, sourceReference: "OTHER" }] }).rows.map(row => row.id), ["pending", "settled"]);
+});
+
+test("knock-in share delivery is not a funded purchase even if a market price is printed", () => {
+  let reason: string | null = null;
+  const projection = projectHoldingLedger({
+    holding, portfolioId: "portfolio-1", allowIdentityMatch: false,
+    transactions: [{ id: "delivery", appliedHoldingId: holding.id,
+      portfolioId: "portfolio-1", entityId: holding.entityId, action: "DELIVERY_IN",
+      tradeDate: "2026-08-20", quantity: 3, price: 75, amount: null,
+      currency: "USD", legKind: "SECURITY", evidenceJson: { settlementStatus: "NONCASH" } }],
+  }, diagnostic => { reason = diagnostic.reasonCode; });
+  assert.equal(projection, null);
+  assert.equal(reason, "cashless_delivery_history_required");
+});
 
 function reversedSettlementFixture() {
   const common = {

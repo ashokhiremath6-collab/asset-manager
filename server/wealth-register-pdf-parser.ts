@@ -321,11 +321,17 @@ export function dbsExtractedCashBalancesMatch(
     value.opening != null && value.closing != null);
   if (!complete.length || complete.length !== balances.size) return false;
   const normalized = normalizeDbsLrsTransactions(transactions as DbsLrsTransactionInput[]);
+  if (normalized.errors.length) return false;
   const sums = new Map<string, number>();
   for (const row of normalized.rows) {
     if (row.legKind === "SECURITY" || !row.cashAccount) continue;
     const key = `${row.cashAccount}|${row.currency}`;
-    sums.set(key, (sums.get(key) || 0) + row.signedCashAmount);
+    if (!row.pendingAfterClose && row.settlementStatus !== "PENDING") {
+      const movement = row.settlementStatus === "NEEDS_ACTION"
+        ? row.nativeCredit != null ? Math.abs(row.nativeCredit) : -(row.nativeDebit ?? 0)
+        : row.signedCashAmount ?? 0;
+      sums.set(key, (sums.get(key) || 0) + movement);
+    }
   }
   return complete.every(([account, value]) => {
     const movement = sums.get(`${account}|${value.currency}`) ?? 0;
@@ -1040,7 +1046,7 @@ export async function tryParseWealthRegisterPdf(
         deterministic.extraction,
         "dbs-investment-statement",
       );
-      if (!normalized) {
+      if (!normalized || normalized.errors.length) {
         throw new Error("The DBS Portfolio Details tables could not be parsed reliably. Nothing was staged.");
       }
       if (deterministic.transactionalText &&

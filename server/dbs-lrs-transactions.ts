@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 
 export const LRS_ACTIONS = [
   "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE",
-  "CASH_TRANSFER_IN", "CASH_TRANSFER_OUT", "FX_IN", "FX_OUT", "SPLIT",
+  "CASH_TRANSFER_IN", "CASH_TRANSFER_OUT", "FX_IN", "FX_OUT", "SPLIT", "REVIEW", "DELIVERY_IN",
 ] as const;
 
 export type LrsAction = typeof LRS_ACTIONS[number];
@@ -27,6 +27,8 @@ export interface DbsLrsTransactionInput {
   tableSource?: unknown;
   classification?: unknown;
   rawText?: unknown;
+  settlementStatus?: unknown;
+  pendingAfterClose?: unknown;
 }
 
 export interface DbsLrsTransaction {
@@ -41,7 +43,10 @@ export interface DbsLrsTransaction {
   quantity: number;
   price: number | null;
   currency: string;
-  signedCashAmount: number;
+  signedCashAmount: number | null;
+  settlementStatus: "SETTLED" | "PENDING" | "UNPRICED" | "NEEDS_ACTION" | "NONCASH";
+  pendingAfterClose: boolean;
+  printedAmount: number | null;
   nativeDebit: number | null;
   nativeCredit: number | null;
   cashAccount: string | null;
@@ -119,8 +124,18 @@ export function normalizeDbsLrsTransactions(
     const debit = finite(input.debit);
     const credit = finite(input.credit);
     const amount = finite(input.amount);
+    const settlementStatus = clean(input.settlementStatus).toUpperCase() || "SETTLED";
+    if (!["SETTLED", "PENDING", "UNPRICED", "NEEDS_ACTION", "NONCASH"].includes(settlementStatus) ||
+        (settlementStatus === "PENDING" && (legKind !== "CASH" || (debit === null) === (credit === null))) ||
+        (settlementStatus === "NEEDS_ACTION" && action !== "REVIEW") ||
+        (settlementStatus === "NONCASH" && (legKind !== "SECURITY" || action !== "DELIVERY_IN" || amount !== null || debit !== null || credit !== null)) ||
+        (settlementStatus === "UNPRICED" && (legKind !== "SECURITY" || action !== "REDEMPTION" || amount !== null || debit !== null || credit !== null)) ||
+        (settlementStatus === "SETTLED" && legKind === "SECURITY" && action !== "SPLIT" && amount === null && debit === null && credit === null)) {
+      errors.push(`Transaction row ${index + 1} has inconsistent settlement evidence.`);
+      return;
+    }
     const quantity = finite(input.quantity) ?? 0;
-    const quantityAction = ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT"].includes(action);
+    const quantityAction = ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "REVIEW", "DELIVERY_IN"].includes(action);
     if (legKind === "SECURITY" && quantityAction && (action === "SPLIT" ? quantity === 0 : !(quantity > 0))) {
       errors.push(`Transaction row ${index + 1} requires a ${action === "SPLIT" ? "nonzero signed" : "positive"} quantity.`);
       return;
@@ -129,12 +144,12 @@ export function normalizeDbsLrsTransactions(
       errors.push(`Transaction row ${index + 1} is a split but is not a security leg.`);
       return;
     }
-    const signedCashAmount = credit != null ? Math.abs(credit)
+    const signedCashAmount = ["UNPRICED", "NEEDS_ACTION", "NONCASH", "PENDING"].includes(settlementStatus) ? null : credit != null ? Math.abs(credit)
       : debit != null ? -Math.abs(debit)
       : action === "BUY" || action === "SUBSCRIPTION" || action === "FEE" ||
         action === "CASH_TRANSFER_OUT" || action === "FX_OUT"
         ? -Math.abs(amount ?? 0) : Math.abs(amount ?? 0);
-    if (action === "SPLIT" && Math.abs(signedCashAmount) > 1e-9) {
+    if (action === "SPLIT" && Math.abs(signedCashAmount ?? 0) > 1e-9) {
       errors.push(`Transaction row ${index + 1} is a split but contains cash.`);
       return;
     }
@@ -146,7 +161,8 @@ export function normalizeDbsLrsTransactions(
     const fingerprintPayload = JSON.stringify({
       tableSource, legKind, rowOrdinal, reference, transactionDate,
       valueDate: iso(input.valueDate), action, securityCode, securityName,
-      quantity, price: finite(input.price), currency, signedCashAmount,
+      quantity, price: finite(input.price), currency, signedCashAmount, settlementStatus,
+      pendingAfterClose: input.pendingAfterClose === true,
       cashAccount: clean(input.cashAccount) || null,
     });
     const rowFingerprint = hash(fingerprintPayload);
@@ -154,11 +170,17 @@ export function normalizeDbsLrsTransactions(
     if (legKind === "SECURITY" && !securityCode && !securityName) warnings.push("Security identity is unresolved.");
     if (!clean(input.classification)) warnings.push("Statement classification is unresolved.");
     if (!reference) warnings.push("Statement reference is absent; row cannot be confidently paired.");
+    if (settlementStatus === "UNPRICED") warnings.push("Redemption settlement amount is not printed; return cash flow is unavailable until a priced settlement is evidenced.");
+    if (settlementStatus === "NEEDS_ACTION") warnings.push("Printed transaction type is not recognized; choose its unit movement before import. No cash flow has been inferred.");
+    if (settlementStatus === "PENDING") warnings.push("Pending settlement after the printed closing balance; excluded from settled cash and returns until a later statement confirms settlement.");
     rows.push({
       canonicalRowId: rowFingerprint.slice(0, 24), rowFingerprint, reference,
       transactionDate, valueDate: iso(input.valueDate), action, securityCode,
       securityName, quantity, price: finite(input.price), currency,
-      signedCashAmount: action === "SPLIT" ? 0 : signedCashAmount,
+       signedCashAmount: action === "SPLIT" ? 0 : signedCashAmount,
+       settlementStatus: settlementStatus as DbsLrsTransaction["settlementStatus"],
+       pendingAfterClose: input.pendingAfterClose === true,
+       printedAmount: amount,
       nativeDebit: debit, nativeCredit: credit,
       cashAccount: clean(input.cashAccount) || null, rowOrdinal, legKind,
       tableSource, classification: clean(input.classification) || null,
@@ -173,7 +195,7 @@ export function normalizeDbsLrsTransactions(
     const eventBasis = row.reference
       ? `ref:${row.reference}`
       : row.action === "FX_IN" || row.action === "FX_OUT"
-        ? `fx:${row.transactionDate}:${Math.abs(row.signedCashAmount)}`
+         ? `fx:${row.transactionDate}:${Math.abs(row.signedCashAmount ?? 0)}`
         : `row:${row.rowFingerprint}`;
     row.linkedEventId = hash(eventBasis).slice(0, 32);
   }
@@ -215,7 +237,7 @@ export function reconcileLrsHoldings(
       .reduce((sum, row) => sum + (
         row.action === "BUY" || row.action === "SUBSCRIPTION" ? row.quantity :
         row.action === "SELL" || row.action === "REDEMPTION" ? -row.quantity :
-        row.action === "SPLIT" ? row.quantity : 0
+         row.action === "SPLIT" || row.action === "DELIVERY_IN" ? row.quantity : 0
       ), 0);
     const difference = open + movement - close;
     return { identity: key, opening: open, movement, closing: close, difference, reconciled: Math.abs(difference) <= Math.max(1e-6, Math.abs(close) * 1e-5) };
@@ -241,7 +263,7 @@ export function reconcileLrsCash(
   const keys = new Set([...Object.keys(opening), ...Object.keys(closing), ...rows.map(row => keyFor(row.cashAccount, row.currency))]);
   const accounts = Array.from(keys).map(key => {
     const movement = rows.filter(row => keyFor(row.cashAccount, row.currency) === key)
-      .reduce((sum, row) => sum + row.signedCashAmount, 0);
+       .reduce((sum, row) => sum + (row.settlementStatus === "SETTLED" ? row.signedCashAmount ?? 0 : 0), 0);
     const difference = (opening[key] ?? 0) + movement - (closing[key] ?? 0);
     return { key, opening: opening[key] ?? 0, movement, closing: closing[key] ?? 0, difference, reconciled: Math.abs(difference) <= 0.01 };
   });
@@ -254,7 +276,7 @@ export function reconcileLrsCash(
 export function economicLrsCashFlows(rows: DbsLrsTransaction[]) {
   const seen = new Set<string>();
   return rows.flatMap(row => {
-    if (row.action === "SPLIT" || row.signedCashAmount === 0) return [];
+    if (row.settlementStatus !== "SETTLED" || row.action === "SPLIT" || row.signedCashAmount == null || row.signedCashAmount === 0) return [];
     const key = `${row.linkedEventId}:${row.currency}`;
     if (seen.has(key)) return [];
     seen.add(key);

@@ -57,6 +57,7 @@ export default function ForeignStocks() {
   const [wealthSelected, setWealthSelected] = useState<Set<string>>(new Set());
   const [wealthEntitySelections, setWealthEntitySelections] = useState<Record<string, string>>({});
   const [wealthTransactionSelections, setWealthTransactionSelections] = useState<Set<string>>(new Set());
+  const [wealthSettlementClarifications, setWealthSettlementClarifications] = useState<Record<string, { outcome?: string; movement?: string; note: string }>>({});
   const [wealthUnavailableAcknowledgments, setWealthUnavailableAcknowledgments] = useState<Set<string>>(new Set());
   const [wealthReconciliationChecked, setWealthReconciliationChecked] = useState(false);
   const [wealthReconciliationReceipt, setWealthReconciliationReceipt] = useState<string | null>(null);
@@ -491,6 +492,7 @@ export default function ForeignStocks() {
         .filter((g: any) => g.entityResolution?.entityId)
         .map((g: any) => [g.groupKey || g.subcategory, g.entityResolution.entityId])));
       setWealthTransactionSelections(new Set((data.transactionEvents || []).map((row: any) => row.canonicalRowId)));
+      setWealthSettlementClarifications({});
       invalidateWealthReconciliation();
       setWealthReconciliationChecked(data.sourceKind !== "dbs-investment-statement");
       setWealthStep("preview");
@@ -527,6 +529,7 @@ export default function ForeignStocks() {
             selectedGroups,
             selectedTransactionRowIds,
             entitySelections: wealthEntitySelections,
+            settlementClarifications: wealthSettlementClarifications,
           }),
         });
         const recheckData = await recheckRes.json();
@@ -550,6 +553,7 @@ export default function ForeignStocks() {
           selectedTransactionRowIds,
           unavailableReconciliationKeys: Array.from(wealthUnavailableAcknowledgments),
           entitySelections: wealthEntitySelections,
+          settlementClarifications: wealthSettlementClarifications,
           reconciliationReceipt,
           reconciliationFingerprint,
         }),
@@ -578,7 +582,7 @@ export default function ForeignStocks() {
     try {
       const res = await fetch("/api/snapshots/recheck-wealth-register", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ parseSessionId: wealthParseSessionId, selectedGroups: Array.from(wealthSelected), selectedTransactionRowIds: Array.from(wealthTransactionSelections), entitySelections: wealthEntitySelections }),
+        body: JSON.stringify({ parseSessionId: wealthParseSessionId, selectedGroups: Array.from(wealthSelected), selectedTransactionRowIds: Array.from(wealthTransactionSelections), entitySelections: wealthEntitySelections, settlementClarifications: wealthSettlementClarifications }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Could not recheck reconciliation");
@@ -602,6 +606,7 @@ export default function ForeignStocks() {
     setWealthSelected(new Set());
     setWealthEntitySelections({});
     setWealthTransactionSelections(new Set());
+    setWealthSettlementClarifications({});
     setWealthUnavailableAcknowledgments(new Set());
     setWealthResult([]);
     setWealthRetryFile(null);
@@ -1000,10 +1005,59 @@ export default function ForeignStocks() {
                         <span className="min-w-0 flex-1">
                           <span className="font-medium">{formatAssetDate(row.transactionDate)} · {row.action} · {row.securityName || row.cashAccount || "Investment cash"}</span>
                           <span className="mt-0.5 block text-muted-foreground">
-                            {row.quantity ? `${row.quantity} units · ` : ""}{row.currency} {Math.abs(Number(row.signedCashAmount || 0)).toLocaleString()} · {row.legKind}
+                            {row.quantity ? `${row.quantity} units · ` : ""}{row.currency} {row.settlementStatus === "PENDING"
+                              ? `${Math.abs(Number(row.nativeCredit ?? row.nativeDebit ?? 0)).toLocaleString()} printed, not settled`
+                              : row.signedCashAmount == null ? "amount unavailable" : Math.abs(Number(row.signedCashAmount)).toLocaleString()} · {row.legKind}
+                            {row.settlementStatus === "PENDING" ? " · Pending settlement (not in closing cash)" : row.settlementStatus === "UNPRICED" ? " · Unpriced redemption (return unavailable)" : row.settlementStatus === "NEEDS_ACTION" ? " · Action needs your review" : ""}
                             {row.reference ? ` · Ref ${row.reference}` : ""}
                           </span>
                           {row.warnings?.map((warning: string) => <span key={warning} className="block text-amber-700">{warning}</span>)}
+                          {(row.settlementStatus === "UNPRICED" || row.settlementStatus === "NEEDS_ACTION") && checked && <span className="mt-2 block rounded border border-amber-300 bg-amber-50 p-2" onClick={event => event.stopPropagation()}>
+                            <span className="mb-1 block font-medium">{row.settlementStatus === "NEEDS_ACTION" ? "What unit movement does this unfamiliar transaction describe?" : "How did this transaction settle? The statement does not show a cash amount."}</span>
+                            {row.settlementStatus === "NEEDS_ACTION" && <select className="mb-2 w-full rounded border bg-background p-1" aria-label={`Unit movement for ${row.securityName}`}
+                              value={wealthSettlementClarifications[row.canonicalRowId]?.movement || ""}
+                              onChange={event => {
+                                const movement = event.target.value;
+                                setWealthSettlementClarifications(current => ({ ...current, [row.canonicalRowId]: { ...current[row.canonicalRowId], movement, note: current[row.canonicalRowId]?.note || "" } }));
+                                invalidateWealthReconciliation();
+                              }}>
+                              <option value="">Choose the documented movement</option>
+                              {row.legKind === "CASH" ? <>
+                                {(row.nativeCredit != null
+                                  ? [["CASH_TRANSFER_IN", "Cash transfer in"], ["DIVIDEND", "Dividend"], ["INTEREST", "Coupon / interest"], ["FX_IN", "FX credit"], ["REDEMPTION", "Redemption receipt"]]
+                                  : [["CASH_TRANSFER_OUT", "Cash transfer out"], ["FEE", "Fee"], ["FX_OUT", "FX debit"], ["BUY", "Purchase payment"]])
+                                  .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                              </> : <>
+                                <option value="BUY">Units purchased (printed cash payment only)</option>
+                                <option value="SELL">Units sold</option>
+                                <option value="REDEMPTION">Note terminated / redemption</option>
+                                <option value="DELIVERY_IN">Shares delivered by knock-in (no cash purchase)</option>
+                              </>}
+                            </select>}
+                            {row.settlementStatus === "UNPRICED" && <>
+                            <select className="w-full rounded border bg-background p-1" aria-label={`Settlement outcome for ${row.securityName}`}
+                              value={wealthSettlementClarifications[row.canonicalRowId]?.outcome || ""}
+                              onChange={event => {
+                                const outcome = event.target.value;
+                                setWealthSettlementClarifications(current => ({ ...current, [row.canonicalRowId]: { ...current[row.canonicalRowId], outcome, note: current[row.canonicalRowId]?.note || "" } }));
+                                invalidateWealthReconciliation();
+                              }}>
+                              <option value="">Choose an outcome</option>
+                              <option value="cash">Cash redemption / knockout (amount not shown)</option>
+                              <option value="delivery">Shares delivered / knock-in</option>
+                              <option value="unknown">Still unclear from this statement</option>
+                            </select>
+                            </>}
+                            <input className="mt-2 w-full rounded border bg-background p-1" aria-label={`Settlement evidence for ${row.securityName}`}
+                              placeholder="Describe the supporting statement entry, shares delivered, or why it is unclear"
+                              maxLength={500} value={wealthSettlementClarifications[row.canonicalRowId]?.note || ""}
+                              onChange={event => {
+                                const note = event.target.value;
+                                setWealthSettlementClarifications(current => ({ ...current, [row.canonicalRowId]: { ...current[row.canonicalRowId], outcome: current[row.canonicalRowId]?.outcome || "", note } }));
+                                invalidateWealthReconciliation();
+                              }} />
+                            <span className="mt-1 block text-muted-foreground">Your answer is retained for review. Missing cash payments or share deliveries are never created from this answer.</span>
+                          </span>}
                         </span>
                         <Badge variant="outline">{Math.round(Number(row.confidence || 0) * 100)}%</Badge>
                       </label>;
@@ -1017,6 +1071,10 @@ export default function ForeignStocks() {
                 <Button
                   data-testid="button-confirm-wealth-import"
                     disabled={!dbsStatementTotalsMatch || wealthSelected.size === 0 || wealthConfirming ||
+                     wealthParsed.transactionEvents?.some((row: any) => wealthTransactionSelections.has(row.canonicalRowId) && row.settlementStatus === "UNPRICED" &&
+                       (!wealthSettlementClarifications[row.canonicalRowId]?.outcome || (wealthSettlementClarifications[row.canonicalRowId]?.note || "").trim().length < 5)) ||
+                     wealthParsed.transactionEvents?.some((row: any) => wealthTransactionSelections.has(row.canonicalRowId) && row.settlementStatus === "NEEDS_ACTION" &&
+                       (!wealthSettlementClarifications[row.canonicalRowId]?.movement || (wealthSettlementClarifications[row.canonicalRowId]?.note || "").trim().length < 5)) ||
                      (wealthParsed.sourceKind === "dbs-investment-statement" && !wealthReconciliationChecked) ||
                      wealthParsed.groups.some((g: any) =>
                      wealthSelected.has(g.groupKey || g.subcategory) &&

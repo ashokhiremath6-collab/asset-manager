@@ -37,6 +37,11 @@ type LedgerTrade = {
   entryMode?: string | null;
   sourceFileHash?: string | null;
   parserVersion?: string | null;
+  evidenceJson?: { settlementStatus?: string } | null;
+  sourceReference?: string | null;
+  accountId?: string | null;
+  nativeDebit?: number | null;
+  nativeCredit?: number | null;
   brokerTradeId?: string | null;
   brokerOrderId?: string | null;
   reversalOfTransactionId?: string | null;
@@ -266,13 +271,29 @@ export function selectHoldingLedgerRows(opts: HoldingLedgerOptions): {
   candidates: LedgerTrade[];
   rows: LedgerTrade[];
 } {
-  const activeTransactions = selectCurrentLedgerVersions(opts.transactions);
+  const versioned = selectCurrentLedgerVersions(opts.transactions);
+  // The later, explicitly settled copy of the same printed cash reference
+  // supersedes pending evidence for returns. Never match by date or amount
+  // alone, and never treat the earlier pending row as an additional receipt.
+  const activeTransactions = versioned.filter(row =>
+    row.evidenceJson?.settlementStatus !== "PENDING" || !versioned.some(later =>
+      later !== row &&
+      later.evidenceJson?.settlementStatus === "SETTLED" &&
+      !!row.sourceReference && later.sourceReference === row.sourceReference &&
+      row.accountId === later.accountId &&
+      row.currency === later.currency &&
+      row.legKind === "CASH" && later.legKind === "CASH" &&
+      (row.nativeCredit != null ? Math.abs(row.nativeCredit) :
+        row.nativeDebit != null ? -Math.abs(row.nativeDebit) : row.signedCashAmount) != null &&
+      later.signedCashAmount === (row.nativeCredit != null ? Math.abs(row.nativeCredit) :
+        row.nativeDebit != null ? -Math.abs(row.nativeDebit) : row.signedCashAmount) &&
+      !!row.tradeDate && !!later.tradeDate && later.tradeDate >= row.tradeDate));
   // Merger legs are non-cash security transfers. Do not fall back to treating
   // the received shares' carried cost as a new dated purchase.
   const candidates = activeTransactions
     .filter((trade) => [
       "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SWITCH_IN", "SWITCH_OUT",
-      "DIVIDEND", "INTEREST", "FEE", "SPLIT", "MERGER_IN", "MERGER_OUT", "MERGER_CASH",
+      "DIVIDEND", "INTEREST", "FEE", "SPLIT", "DELIVERY_IN", "MERGER_IN", "MERGER_OUT", "MERGER_CASH",
     ].includes(trade.action || ""))
     .filter((trade) => matchesHolding(trade, opts.holding, opts.portfolioId, opts.allowIdentityMatch))
     .sort((a, b) => {
@@ -410,6 +431,7 @@ export function projectHoldingLedger(
     return null;
   };
   for (const row of rows) {
+    if (row.action === "DELIVERY_IN") return fail("cashless_delivery_history_required", row);
     if (row.action?.startsWith("MERGER_")) return fail("merger_predecessor_history_required", row);
     const quantity = Number(row.quantity);
     if (!validIsoDate(row.tradeDate)) return fail("invalid_trade_date", row);
@@ -433,6 +455,12 @@ export function projectHoldingLedger(
           matchesUnlinkedCashCompanion(row, candidate))
       : null;
     const cashEvidence = linkedCashLeg || unlinkedCashLeg || row;
+    // Neither an unpriced security leg nor a post-closing pending cash leg
+    // establishes a monetary return, even if a unit price is printed.
+    if (cashEvidence.evidenceJson?.settlementStatus === "PENDING" ||
+        (row.evidenceJson?.settlementStatus === "UNPRICED" && cashEvidence === row)) {
+      return fail("settlement_amount_unavailable", row);
+    }
     const signedAmount = cashEvidence.signedCashAmount == null
       ? null
       : Math.abs(Number(cashEvidence.signedCashAmount));

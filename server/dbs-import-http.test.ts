@@ -5,8 +5,8 @@ import express from "express";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { registerRoutes } from "./routes";
-import { dbsStatementDocuments, entities, equityHoldings, portfolios, snapshots, tenantMembers, tenants, users } from "@shared/schema";
-import { dbsPdf } from "./test-fixtures/dbs-investment";
+import { dbsStatementDocuments, entities, equityHoldings, portfolios, snapshots, tenantMembers, tenants, tradeTransactions, users } from "@shared/schema";
+import { dbsPdf, dbsSettlementPages } from "./test-fixtures/dbs-investment";
 import { clearDatedFxCacheForTests } from "./dated-fx";
 
 const tag = `dbs-gate-${crypto.randomUUID()}`;
@@ -44,6 +44,7 @@ after(async () => {
   if (server?.listening) await new Promise<void>((resolve, reject) =>
     server!.close(error => error ? reject(error) : resolve()));
   if (tenantId) {
+    await db.delete(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
     await db.delete(dbsStatementDocuments).where(eq(dbsStatementDocuments.tenantId, tenantId));
     const portfolioIds = (await db.select({ id: portfolios.id }).from(portfolios)
       .where(eq(portfolios.tenantId, tenantId))).map(row => row.id);
@@ -62,6 +63,88 @@ after(async () => {
   if (tenantId) await db.delete(tenants).where(eq(tenants.id, tenantId));
   if (userId) await db.delete(users).where(eq(users.id, userId));
 });
+
+const settlementRouteTest = async () => {
+  const originalFetch = globalThis.fetch;
+  clearDatedFxCacheForTests();
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("finance.yahoo.com/v8/finance/chart/SGDINR")) {
+      return Promise.resolve(new Response(JSON.stringify({ chart: { result: [{
+        meta: { symbol: "SGDINR=X", currency: "INR", exchangeTimezoneName: "Asia/Kolkata" },
+        timestamp: [Date.parse("2026-08-31T10:00:00Z") / 1000],
+        indicators: { quote: [{ close: [60] }] },
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  try {
+    for (const kind of ["pending", "unpriced", "unclear"] as const) {
+      const form = new FormData();
+      form.append("file", new Blob([new Uint8Array(dbsPdf(dbsSettlementPages(kind)))], { type: "application/pdf" }), `${kind}-synthetic.pdf`);
+      const response = await fetch(`${base}/api/snapshots/upload-wealth-register`, { method: "POST", body: form });
+      assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+      const preview = await response.json();
+      assert.equal(preview.transactionEvents.length, 1);
+      const event = preview.transactionEvents[0];
+      assert.equal(event.settlementStatus, kind === "pending" ? "PENDING" : kind === "unclear" ? "NEEDS_ACTION" : "UNPRICED");
+      assert.equal(event.signedCashAmount, null);
+      const selectedGroups = preview.groups.map((group: any) => group.groupKey);
+      const entitySelections = Object.fromEntries(selectedGroups.map(key => [key, entityId]));
+      const selection = {
+        parseSessionId: preview.parseSessionId,
+        selectedGroups,
+        selectedTransactionRowIds: [event.canonicalRowId],
+        entitySelections,
+      };
+      const post = (route: string, body: object) => fetch(`${base}/api/snapshots/${route}-wealth-register`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const unclearClarification = kind === "unclear"
+        ? { [event.canonicalRowId]: { movement: "DELIVERY_IN", note: "The knock-in delivered shares instead of a cash purchase." } }
+        : {};
+      if (kind === "unclear") {
+        const unresolved = await post("recheck", selection);
+        assert.equal(unresolved.status, 400);
+        assert.match((await unresolved.json()).message, /Clarify/);
+      }
+      const review = await post("recheck", { ...selection, settlementClarifications: unclearClarification });
+      assert.equal(review.status, 200, JSON.stringify(await review.clone().json()));
+      const receipt = await review.json();
+      const unavailableReconciliationKeys = Object.values(receipt.reconciliations as Record<string, any>)
+        .filter(row => row.status === "UNAVAILABLE").map(row => row.key);
+      const confirmation = { ...selection, settlementClarifications: unclearClarification, unavailableReconciliationKeys,
+        reconciliationReceipt: receipt.reconciliationReceipt, reconciliationFingerprint: receipt.reconciliationFingerprint };
+      if (kind === "unpriced") {
+        const missing = await post("confirm", confirmation);
+        assert.equal(missing.status, 400);
+        assert.match((await missing.json()).message, /Clarify/);
+        const settlementClarifications = { [event.canonicalRowId]:
+          { outcome: "delivery", note: "Share delivery requires further statement evidence." } };
+        const recheck = await post("recheck", { ...selection, settlementClarifications });
+        assert.equal(recheck.status, 200);
+        const reviewed = await recheck.json();
+        const stale = await post("confirm", { ...confirmation, settlementClarifications });
+        assert.equal(stale.status, 409);
+        Object.assign(confirmation, { settlementClarifications,
+          reconciliationReceipt: reviewed.reconciliationReceipt, reconciliationFingerprint: reviewed.reconciliationFingerprint });
+      }
+      const saved = await post("confirm", confirmation);
+      assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));
+      const persisted = await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
+      const row = persisted.find(row => row.sourceFileHash && row.rowFingerprint === event.rowFingerprint);
+      assert.ok(row);
+      assert.equal(row.signedCashAmount, null);
+      assert.equal(row.amount, null);
+      if (kind === "pending") assert.equal(row.nativeCredit, 50);
+      assert.equal(row.evidenceJson?.settlementStatus, kind === "unclear" ? "NONCASH" : event.settlementStatus);
+      if (kind === "unpriced") assert.equal(row.evidenceJson?.settlementClarification.outcome, "delivery");
+      if (kind === "unclear") assert.equal(row.evidenceJson?.settlementClarification.movement, "DELIVERY_IN");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearDatedFxCacheForTests();
+  }
+};
 
 test("DBS PDF preview is server-owned; unrechecked confirmation writes nothing", async () => {
   const form = new FormData();
@@ -148,3 +231,5 @@ test("DBS PDF preview is server-owned; unrechecked confirmation writes nothing",
     clearDatedFxCacheForTests();
   }
 });
+
+test("DBS PDF routes retain pending cash and ask for clarification on unpriced redemption", settlementRouteTest);

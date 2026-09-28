@@ -821,10 +821,13 @@ test("deterministically parses positioned DBS holding blocks and physical transa
   }
   const unsupportedPages = structuredClone(positionedPages);
   unsupportedPages[2].lines.find(row => row.y === 840)!.items.find(item => item.x === 221)!.text = "Unknown Movement";
-  assert.throws(
-    () => parseDbsConsolidatedPositionedPages(unsupportedPages),
-    /page 3 has an unsupported transaction type \(Unknown Movement\).*Nothing was staged/,
-  );
+  const needsReview = parseDbsConsolidatedPositionedPages(unsupportedPages);
+  assert.equal(needsReview.recognized, true);
+  if (needsReview.recognized) {
+    const row = (needsReview.extraction.transactions as Array<{ action: string; settlementStatus: string }>)[0];
+    assert.equal(row.action, "REVIEW");
+    assert.equal(row.settlementStatus, "NEEDS_ACTION");
+  }
   const incompletePages = structuredClone(positionedPages);
   incompletePages[0].lines[4].items = incompletePages[0].lines[4].items.filter(item => item.x !== 735);
   assert.throws(
@@ -845,4 +848,66 @@ test("deterministically parses positioned DBS holding blocks and physical transa
     () => parseDbsConsolidatedPositionedPages(orphanedReferencePages),
     /Nothing was staged/,
   );
+});
+
+test("pending cash and unpriced redemptions remain distinct from settled flows in actual PDFs", async () => {
+  const { dbsSettlementPages, dbsPdf } = await import("./test-fixtures/dbs-investment");
+  const { extractDbsPositionedPages } = await import("./dbs-consolidated-statement-parser");
+  for (const kind of ["pending", "unpriced", "unclear"] as const) {
+    const pages = await extractDbsPositionedPages(new Uint8Array(dbsPdf(dbsSettlementPages(kind))));
+    const parsed = parseDbsConsolidatedPositionedPages(pages);
+    assert.equal(parsed.recognized, true);
+    if (!parsed.recognized) continue;
+    const transactions = parsed.extraction.transactions as Array<{ settlementStatus: string; amount: number | null; credit: number | null }>;
+    assert.equal(transactions.length, 1);
+    assert.equal(transactions[0].settlementStatus, kind === "pending" ? "PENDING" : kind === "unclear" ? "NEEDS_ACTION" : "UNPRICED");
+    const normalized = normalizeWealthRegisterPdfExtraction(parsed.extraction, "dbs-investment-statement");
+    assert.ok(normalized);
+    const event = normalized.transactionEvents?.[0];
+    assert.equal(event?.settlementStatus, transactions[0].settlementStatus);
+    assert.equal(event?.signedCashAmount, null);
+    if (kind === "pending") {
+      assert.equal(dbsExtractedCashBalancesMatch(parsed.transactionalText!, transactions), true);
+      const wrong = structuredClone(transactions);
+      wrong[0].settlementStatus = "SETTLED";
+      (wrong[0] as any).pendingAfterClose = false;
+      assert.equal(dbsExtractedCashBalancesMatch(parsed.transactionalText!, wrong), false);
+    } else if (kind === "unpriced") {
+      assert.equal(transactions[0].amount, null);
+      assert.equal(event?.warnings.some(warning => /unavailable/.test(warning)), true);
+    } else {
+      assert.equal(event?.action, "REVIEW");
+      assert.equal(event?.printedAmount, 75);
+    }
+  }
+});
+
+test("a later printed cash settlement reconciles from the last settled close without counting earlier pending activity", async () => {
+  const { normalizeDbsLrsTransactions, reconcileLrsCash, economicLrsCashFlows } = await import("./dbs-lrs-transactions");
+  const base = { reference: "R-1", transactionDate: "2026-08-20", action: "REDEMPTION",
+    currency: "SGD", cashAccount: "MCSA TEST-SGD-1", legKind: "CASH", rowOrdinal: 1, credit: 50 };
+  const pending = normalizeDbsLrsTransactions([{ ...base, settlementStatus: "PENDING" }]).rows;
+  const later = normalizeDbsLrsTransactions([{ ...base, transactionDate: "2026-09-02", rowOrdinal: 2, settlementStatus: "SETTLED" }]).rows;
+  assert.equal(reconcileLrsCash({ "MCSA TEST-SGD-1:SGD": 10 }, { "MCSA TEST-SGD-1:SGD": 10 }, pending).reconciled, true);
+  assert.equal(reconcileLrsCash({ "MCSA TEST-SGD-1:SGD": 10 }, { "MCSA TEST-SGD-1:SGD": 60 }, later).reconciled, true);
+  assert.equal(reconcileLrsCash({ "MCSA TEST-SGD-1:SGD": 10 }, { "MCSA TEST-SGD-1:SGD": 10 }, later).reconciled, false);
+  assert.deepEqual(economicLrsCashFlows(pending), []);
+  assert.deepEqual(economicLrsCashFlows(later).map(row => row.amount), [50]);
+});
+
+test("an unfamiliar pending cash description remains reviewable and outside closing cash", async () => {
+  const { dbsSettlementPages, dbsPdf } = await import("./test-fixtures/dbs-investment");
+  const { extractDbsPositionedPages } = await import("./dbs-consolidated-statement-parser");
+  const pages = dbsSettlementPages("pending");
+  const activity = pages[0].lines.find(row => row.y === 650)!;
+  activity.items.find(item => item.x === 270)!.text = "Mystery Event";
+  const positioned = await extractDbsPositionedPages(new Uint8Array(dbsPdf(pages)));
+  const parsed = parseDbsConsolidatedPositionedPages(positioned);
+  assert.equal(parsed.recognized, true);
+  if (!parsed.recognized) return;
+  const transactions = parsed.extraction.transactions as Array<{ action: string; settlementStatus: string; pendingAfterClose: boolean }>;
+  assert.equal(transactions[0].action, "REVIEW");
+  assert.equal(transactions[0].settlementStatus, "NEEDS_ACTION");
+  assert.equal(transactions[0].pendingAfterClose, true);
+  assert.equal(dbsExtractedCashBalancesMatch(parsed.transactionalText!, transactions), true);
 });
