@@ -74,6 +74,7 @@
 - [DBS reconciliation parity](dbs-reconciliation-parity.md) — preview and confirmation must use identical entity-scoped evidence and a server-issued receipt bound to the reviewed selection.
 - [DBS PDF parsing budget](dbs-pdf-parsing-budget.md) — never repeat an identical long AI extraction; share one deadline and preserve the selected file in browser memory for typed timeout retries.
 - [DBS deterministic statement parsing](dbs-deterministic-statement-parsing.md) — supported layouts use positioned PDF text locally and fail closed on any row or reconciliation gap.
+- [DBS statement inventory](dbs-statement-inventory.md) — count owner+portfolio+date, deduplicate financial content, and separate local PDFs from saved/reconciled history.
 - [DBS current-view supersession](dbs-current-view-supersession.md) — reconciled account snapshots replace matching legacy Wealth Register rows without deleting history or hiding other custodians.
 - [Current-value aggregation parity](current-value-aggregation-parity.md) — Dashboard and Family Summary must share one correction, snapshot, valuation, FX, and owner-allocation policy.
 - [Universal XIRR adapters](universal-xirr-adapters.md) — normalize existing asset ledgers at read time; never blend holding returns or invent missing transaction history.
