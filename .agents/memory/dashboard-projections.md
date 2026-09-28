@@ -21,6 +21,12 @@ Develop the dashboard change bridge one asset class at a time. The target is a t
 
 **How to apply:** Continue the asset class currently under discussion (Direct Stocks when this direction was confirmed), prove its two-date values and movement, then expand separately. Internal transfers must offset between asset classes rather than inflate total net-worth change. Distinguish the earliest individual record from a complete opening cash baseline. A carried-forward balance is only last-known evidence, not proof of an unchanged balance on the selected date.
 
+For the April 2026 opening only, the user explicitly approved using the following early-April wealth-register statement as the *working* first-day opening estimate despite the six-day gap. This is an assumption, not an exact historical mark.
+
+**Why:** No complete statement exists at the prior month-end, and the user preferred an explicit approximate opening over blocking the bridge. The reported class totals reconcile at the statement date but do not prove the same values on the effective opening date.
+
+**How to apply:** Retain the actual report date and a separate effective date; label the opening estimated. Never rewrite dated position evidence, invent missing cash movements, assume the source's coarse classes map to finer app classes, or use the estimate as proof of period performance. This exception does not extend to other periods or other stale reports.
+
 Validate bank-statement transaction completeness and each running balance before using extracted period totals.
 
 **Why:** First-page and continuation-page table positions differ; a fixed page cutoff can silently omit transactions while still finding the opening and closing balances.

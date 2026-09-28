@@ -63,3 +63,17 @@ mtime_ms = 1789404843529
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/085a5076-880c-4224-8772-7bc881301a18/489f0bc6-5d95-4111-9456-a658e7647b24"
 storage_version_token = "1789404845948018"
 content_type = "text/csv"
+
+[[outputs]]
+id = "iHoY0ERFisGuKkyLDixQl"
+uri = "file://exports/April_2026_Opening_Balance.xlsx"
+type = "table"
+title = "April 2026 opening balance"
+description = "User-approved 1 April working opening based on the 6 April wealth register; top-level classes and LRS detail reconcile to the reported INR total."
+logical_id = "081e4f85-e2d8-4eaa-87ea-fcb0fa2431c1"
+content_hash = "sha256:44f6878f0b1db0acf98d447fd676af077ed0adfc06513437a703d272fba4e651"
+size = 21368
+mtime_ms = 1790582328098
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/081e4f85-e2d8-4eaa-87ea-fcb0fa2431c1/273c67ab-b71d-4581-9908-012b1b4de675"
+storage_version_token = "1790582357025201"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
