@@ -21,6 +21,7 @@ attached_assets/*.webp
 attached_assets/*.pdf
 attached_assets/*.PDF
 attached_assets/*.WEBP
+attached_assets/*.txt
 # Personal financial statement uploads — keep on disk, never commit
 attached_assets/0_Supriya_Sahil_Vora_-_Wallfort_-_2026-07-01_1786683492047.pdf
 attached_assets/1_Supriya-GIRIK-31.07.2026_1786683492047.pdf
