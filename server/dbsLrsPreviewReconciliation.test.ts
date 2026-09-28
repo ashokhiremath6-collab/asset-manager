@@ -87,3 +87,38 @@ test("a renamed ticker without an ISIN or a missing split remains blocked", () =
   assert.match(result.exceptions[0], /difference -285/);
   assert.match(result.exceptions.at(-1)!, /2022-04-30.*date order/);
 });
+
+test("explicit April 2025 opening retains but does not reconcile a distant predecessor", () => {
+  const old = { id: "old", portfolioId: "one", asOfDate: "2022-04-30", sourceName: "DBS Investment Statement:old" };
+  const opening = { snapshotId: "old", accountId: "ACC-1", companyName: "Example", quantity: 20,
+    rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } };
+  const evidence = scoped("entity-1", [old], [opening]);
+  const ordinary = reconcileDbsPreviewGroup({ group, reportDate: "2025-04-30", transactions: [], evidence });
+  assert.equal(ordinary.status, "UNAVAILABLE");
+  assert.equal(ordinary.priorSnapshotId, null);
+  const baseline = reconcileDbsPreviewGroup({
+    group, reportDate: "2025-04-30", transactions: [], evidence, startApril2025History: true,
+  });
+  assert.equal(baseline.status, "RECONCILED");
+  assert.equal(baseline.requiresAcknowledgment, false);
+  assert.equal(baseline.priorSnapshotId, null);
+  assert.match(baseline.exceptions[0], /Older DBS evidence remains saved/);
+  assert.throws(() => reconcileDbsPreviewGroup({
+    group, reportDate: "2025-05-31", transactions: [], evidence, startApril2025History: true,
+  }), /only for the April 2025/);
+  const noApril = reconcileDbsPreviewGroup({
+    group, reportDate: "2025-05-31", transactions: [], evidence,
+  });
+  assert.equal(noApril.status, "UNAVAILABLE");
+  assert.equal(noApril.priorSnapshotId, null);
+  assert.match(noApril.exceptions[0], /Older statements are retained but excluded/);
+  const following = reconcileDbsPreviewGroup({
+    group: { ...group, holdings: [{ ...group.holdings[0], quantity: 140000 }] },
+    reportDate: "2025-05-31", transactions: [],
+    evidence: scoped("entity-1",
+      [...evidence.snapshots, { id: "april", portfolioId: "one", asOfDate: "2025-04-30", sourceName: "DBS Investment Statement:april" }],
+      [...evidence.holdings, { ...opening, snapshotId: "april", quantity: 130000 }]),
+  });
+  assert.equal(following.priorSnapshotId, "april");
+  assert.equal(following.status, "MISMATCH");
+});

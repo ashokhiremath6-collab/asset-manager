@@ -6,7 +6,7 @@ import { eq, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { registerRoutes } from "./routes";
 import { dbsStatementDocuments, entities, equityHoldings, portfolios, snapshots, tenantMembers, tenants, tradeTransactions, users } from "@shared/schema";
-import { dbsPdf, dbsSettlementPages } from "./test-fixtures/dbs-investment";
+import { dbsPages, dbsPdf, dbsSettlementPages } from "./test-fixtures/dbs-investment";
 import { clearDatedFxCacheForTests } from "./dated-fx";
 
 const tag = `dbs-gate-${crypto.randomUUID()}`;
@@ -233,3 +233,81 @@ test("DBS PDF preview is server-owned; unrechecked confirmation writes nothing",
 });
 
 test("DBS PDF routes retain pending cash and ask for clarification on unpriced redemption", settlementRouteTest);
+
+test("April 2025 automatically becomes a reconciled opening without consuming 2022 evidence", async () => {
+  const originalFetch = globalThis.fetch;
+  clearDatedFxCacheForTests();
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("finance.yahoo.com/v8/finance/chart/SGDINR")) {
+      return Promise.resolve(new Response(JSON.stringify({ chart: { result: [{
+        meta: { symbol: "SGDINR=X", currency: "INR", exchangeTimezoneName: "Asia/Kolkata" },
+        timestamp: [Date.parse("2025-04-30T10:00:00Z") / 1000],
+        indicators: { quote: [{ close: [60] }] },
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const pages = dbsPages().map(page => ({
+      ...page, lines: page.lines.map(line => ({
+        ...line,
+        items: line.items.map(item => ({ ...item, text: item.text.replace("31-Aug-2026", "30-Apr-2025") })),
+        line: line.line.replace("31-Aug-2026", "30-Apr-2025"),
+      })),
+    }));
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(dbsPdf(pages))], { type: "application/pdf" }), "opening-april-2025.pdf");
+    const uploaded = await fetch(`${base}/api/snapshots/upload-wealth-register`, { method: "POST", body: form });
+    assert.equal(uploaded.status, 200, JSON.stringify(await uploaded.clone().json()));
+    const preview = await uploaded.json();
+    assert.equal(preview.reportDate, "2025-04-30");
+    const selectedGroups = preview.groups.map((group: any) => group.groupKey);
+    const [olderPortfolio] = await db.insert(portfolios).values({
+      name: "Retained DBS 2022", type: "FOREIGN_STOCKS", tenantId, userId, entityId,
+    }).returning({ id: portfolios.id });
+    const [olderSnapshot] = await db.insert(snapshots).values({
+      portfolioId: olderPortfolio.id, asOfDate: "2022-04-30", sourceName: "DBS Investment Statement:older",
+      evidenceKind: "HISTORY_ONLY",
+    }).returning({ id: snapshots.id });
+    await db.insert(equityHoldings).values({
+      snapshotId: olderSnapshot.id, entityId,
+      companyName: preview.groups[0].holdings[0].companyName,
+      accountId: preview.groups[0].holdings[0].accountId,
+      quantity: 2, currentValue: 240,
+      rawRowJson: {
+        statementClassification: preview.groups[0].classification,
+        securityCode: preview.groups[0].holdings[0].securityCode,
+      },
+    });
+    const selection = { parseSessionId: preview.parseSessionId, selectedGroups,
+      selectedTransactionRowIds: (preview.transactionEvents || []).map((row: any) => row.canonicalRowId),
+      entitySelections: Object.fromEntries(selectedGroups.map((key: string) => [key, entityId])) };
+    const post = (route: string, body: object) => fetch(`${base}/api/snapshots/${route}-wealth-register`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const reviewed = await post("recheck", selection);
+    assert.equal(reviewed.status, 200, JSON.stringify(await reviewed.clone().json()));
+    const receipt = await reviewed.json();
+    for (const row of Object.values(receipt.reconciliations as Record<string, any>)) {
+      assert.equal(row.status, "RECONCILED");
+      assert.equal(row.priorSnapshotId, null);
+      assert.match(row.exceptions[0], /April 2025 is the reconciled starting position/);
+    }
+    const confirmation = { ...selection,
+      reconciliationReceipt: receipt.reconciliationReceipt, reconciliationFingerprint: receipt.reconciliationFingerprint };
+    const incomplete = await post("confirm", { ...confirmation, selectedGroups: [] });
+    assert.equal(incomplete.status, 400);
+    const saved = await post("confirm", confirmation);
+    assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));
+    const [document] = await db.select().from(dbsStatementDocuments)
+      .where(eq(dbsStatementDocuments.fileName, "opening-april-2025.pdf"));
+    assert.equal(document.reconciliationStatus, "APRIL_2025_OPENING");
+    assert.equal(document.evidenceKind, "DBS_RECONCILED");
+    assert.equal(document.reportDate, "2025-04-30");
+    const [retained] = await db.select().from(snapshots).where(eq(snapshots.id, olderSnapshot.id));
+    assert.equal(retained.asOfDate, "2022-04-30");
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearDatedFxCacheForTests();
+  }
+});

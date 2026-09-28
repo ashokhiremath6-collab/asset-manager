@@ -82,7 +82,8 @@ export function DbsStatementVault() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{statement.entityName}</span>
                       <Badge variant={statement.evidenceKind === "DBS_RECONCILED" ? "default" : "secondary"}>
-                        {statement.evidenceKind === "DBS_RECONCILED" ? "Current source of truth" : "Historical evidence"}
+                        {statement.reconciliationStatus === "APRIL_2025_OPENING" ? "Reconciled April 2025 opening" :
+                          statement.evidenceKind === "DBS_RECONCILED" ? "Current source of truth" : "Historical evidence"}
                       </Badge>
                     </div>
                     <p className="text-sm mt-1">{formatAssetDate(statement.reportDate)} · {statement.reportingCurrency} {Number(statement.reportingTotal).toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>

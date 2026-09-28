@@ -477,6 +477,7 @@ function dbsReconciliationRequestFingerprint(
   selectedTransactionRowIds: string[],
   entitySelections: Record<string, unknown>,
   settlementClarifications: Record<string, unknown> = {},
+  startApril2025History = false,
 ): string {
   const selectedGroups = [...selectedGroupKeys].sort();
   return crypto.createHash("sha256").update(JSON.stringify({
@@ -485,7 +486,25 @@ function dbsReconciliationRequestFingerprint(
     selectedTransactionRowIds: [...selectedTransactionRowIds].sort(),
     entitySelections: selectedGroups.map(groupKey => [groupKey, entitySelections[groupKey] ?? null]),
     settlementClarifications: [...selectedTransactionRowIds].sort().map(id => [id, settlementClarifications[id] ?? null]),
+    startApril2025History,
   })).digest("hex");
+}
+
+function isApril2025Opening(result: WealthRegisterResult): boolean {
+  return result.sourceKind === "dbs-investment-statement" && result.reportDate === "2025-04-30";
+}
+
+function april2025BaselineError(
+  result: WealthRegisterResult,
+  selectedGroupKeys: string[],
+  selectedTransactionRowIds: string[],
+): string | null {
+  if (!isApril2025Opening(result)) return null;
+  if (selectedGroupKeys.length !== result.groups.length ||
+      selectedTransactionRowIds.length !== (result.transactionEvents || []).length) {
+    return "Select every printed section and transaction to establish the April 2025 opening.";
+  }
+  return null;
 }
 
 function cacheContractNoteParseSession(session: Omit<ContractNoteParseSession, "expiresAt">): string {
@@ -6737,6 +6756,7 @@ export async function registerRoutes(
             const transactions = dbsReconciliationTransactionsForGroup(group, result.transactionEvents || []);
             group.reconciliation = reconcileDbsPreviewGroup({
               group, reportDate, transactions,
+              startApril2025History: isApril2025Opening(result),
               evidence: scopeDbsEntityEvidence({ entityId, portfolios: foreignPortfolios, snapshots: candidateSnapshots, holdings: candidateHoldings }),
             });
           }
@@ -6776,6 +6796,11 @@ export async function registerRoutes(
     const validation = validateWealthRegisterParseSession(getWealthRegisterParseSession(parseSessionId), tenantId, userId, selectedGroups, Date.now(), selectedTransactionRowIds);
     if (!validation.ok) { res.status(400).json({ message: validation.message }); return; }
     if (validation.session.result.sourceKind !== "dbs-investment-statement") { res.json({ groups: validation.session.result.groups }); return; }
+    if (isApril2025Opening(validation.session.result) && !dbsStatementReportingTotalsMatch(validation.session.result)) {
+      res.status(409).json({ message: "DBS section totals do not match the printed statement Total Asset; this cannot establish an April 2025 opening." }); return;
+    }
+    const baselineError = april2025BaselineError(validation.session.result, validation.selectedGroupKeys, validation.selectedTransactionRowIds);
+    if (baselineError) { res.status(400).json({ message: baselineError }); return; }
     const selections = entitySelections && typeof entitySelections === "object" ? entitySelections as Record<string, unknown> : {};
     const clarifications = settlementClarifications && typeof settlementClarifications === "object" ? settlementClarifications as Record<string, unknown> : {};
     const selectedReviewedRows = (validation.session.result.transactionEvents || []).filter(row =>
@@ -6804,6 +6829,7 @@ export async function registerRoutes(
           }
           result[group.groupKey] = reconcileDbsPreviewGroup({
             group, reportDate: group.asOfDate || validation.session.result.reportDate || "",
+            startApril2025History: isApril2025Opening(validation.session.result),
             transactions: dbsReconciliationTransactionsForGroup(
               group,
               reviewedDbsTransactionRows(validation.session.result.transactionEvents || [], clarifications),
@@ -6820,6 +6846,7 @@ export async function registerRoutes(
         validation.selectedTransactionRowIds,
         selections,
         clarifications,
+        isApril2025Opening(validation.session.result),
       );
       // Session mutation is atomic in this event-loop turn. A later completed
       // recheck replaces this receipt, so an earlier response cannot authorize.
@@ -6857,6 +6884,8 @@ export async function registerRoutes(
       if (!validation.ok) {
         res.status(400).json({ message: validation.message }); return;
       }
+      const baselineError = april2025BaselineError(validation.session.result, validation.selectedGroupKeys, validation.selectedTransactionRowIds);
+      if (baselineError) { res.status(400).json({ message: baselineError }); return; }
       const groups = validation.session.result.groups;
       const selectedSet = new Set(validation.selectedGroupKeys);
       const selectedTransactionSet = new Set(validation.selectedTransactionRowIds);
@@ -6931,6 +6960,7 @@ export async function registerRoutes(
           validation.selectedTransactionRowIds,
           reviewedEntitySelections,
           reviewedClarifications,
+          isApril2025Opening(validation.session.result),
         );
         if (reconciliationFingerprint !== expectedReceipt ||
           !matchesWealthReconciliationReceipt(validation.session, reconciliationReceipt, expectedReceipt)) {
@@ -7065,6 +7095,7 @@ export async function registerRoutes(
             const reconciliation = reconcileDbsPreviewGroup({
               group: group.sourceGroup,
               reportDate: group.reportDate || asOfDate,
+              startApril2025History: isApril2025Opening(validation.session.result),
               transactions: group.reconciliationTransactions,
               evidence: scopeDbsEntityEvidence({ entityId: group.selectedEntityId, portfolios: allForeignPortfolios, snapshots: candidateSnapshots, holdings: candidateHoldings }),
             });
@@ -7244,7 +7275,7 @@ export async function registerRoutes(
             reportDate: asOfDate,
             reportingCurrency: validation.session.result.reportingCurrency || "SGD",
             reportingTotal: Number(validation.session.result.reportingTotal || 0),
-            reconciliationStatus: evidenceKind === "DBS_RECONCILED" ? "RECONCILED" : "UNAVAILABLE",
+            reconciliationStatus: isApril2025Opening(validation.session.result) ? "APRIL_2025_OPENING" : evidenceKind === "DBS_RECONCILED" ? "RECONCILED" : "UNAVAILABLE",
             evidenceKind,
             classifications: preparedGroups.map((group) => group.classification).filter(Boolean),
             snapshotIds: Array.from(new Set(statementSnapshots)),

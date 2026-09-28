@@ -62,20 +62,25 @@ export type DbsPreviewReconciliation = {
 
 /**
  * Selects the immediately preceding DBS snapshot by parsed statement date.
- * Account and displayed classification are filters, never fallback hints.
+ * For the April 2025 onward history, earlier statements are retained but
+ * never used as predecessors. Account and classification remain exact filters.
  */
 export function reconcileDbsPreviewGroup(input: {
   group: WealthGroup;
   reportDate: string;
   transactions: WealthTransactionEvent[];
   evidence: DbsEntityEvidence;
+  startApril2025History?: boolean;
 }): DbsPreviewReconciliation {
   const classification = String(input.group.classification || "").trim().toLowerCase();
   const accounts = Array.from(new Set(input.group.holdings.map(h => h.accountId || "")));
   const key = `${input.group.groupKey}:${accounts.sort().join("|") || "unassigned"}`;
   const targetTime = dateValue(input.reportDate);
+  const april2025Start = dateValue("2025-04-30");
   const eligible = input.evidence.snapshots
-    .filter(snapshot => /DBS Investment Statement:/i.test(snapshot.sourceName || "") && dateValue(snapshot.asOfDate) < targetTime)
+    .filter(snapshot => /DBS Investment Statement:/i.test(snapshot.sourceName || "") &&
+      dateValue(snapshot.asOfDate) < targetTime &&
+      (targetTime < april2025Start || dateValue(snapshot.asOfDate) >= april2025Start))
     .sort((a, b) => dateValue(b.asOfDate) - dateValue(a.asOfDate));
   let prior: DbsPriorSnapshot | null = null;
   let priorRows: DbsPriorHolding[] = [];
@@ -88,6 +93,14 @@ export function reconcileDbsPreviewGroup(input: {
     if (matching.length) { prior = candidate; priorRows = matching; break; }
   }
   const selected = input.transactions as DbsLrsTransaction[];
+  if (input.startApril2025History) {
+    if (input.reportDate !== "2025-04-30") throw new Error("The new history opening is permitted only for the April 2025 DBS statement.");
+    return {
+      key, status: "RECONCILED", requiresAcknowledgment: false, priorSnapshotId: null,
+      holdings: null, cash: null,
+      exceptions: ["April 2025 is the reconciled starting position, checked against this statement's printed section totals and Total Asset. Older DBS evidence remains saved but is not used to calculate this history."],
+    };
+  }
   if (!prior) {
     const unavailable = isCashGroup(input.group)
       ? reconcileLrsCash(null, {}, selected)
@@ -96,7 +109,9 @@ export function reconcileDbsPreviewGroup(input: {
       key, status: "UNAVAILABLE", requiresAcknowledgment: true, priorSnapshotId: null,
       holdings: isCashGroup(input.group) ? reconcileLrsHoldings(null, [], selected) : unavailable,
       cash: isCashGroup(input.group) ? unavailable : reconcileLrsCash(null, {}, selected),
-      exceptions: ["No preceding trusted DBS statement covers this entity, account, and classification."],
+      exceptions: [targetTime >= april2025Start
+        ? "No preceding DBS statement from the April 2025 opening onward covers this entity, account, and classification. Older statements are retained but excluded from this history."
+        : "No preceding trusted DBS statement covers this entity, account, and classification."],
     };
   }
   const openingHoldings: LrsOpeningHolding[] = priorRows.map(row => ({

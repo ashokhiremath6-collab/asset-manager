@@ -20,3 +20,9 @@ Import historical DBS statements in date order rather than inferring intervening
 **Why:** An April-to-August comparison made a documented July split look like an unexplained share increase, and skipped months hid real cash movements. A zero-cash split and an unchanged ISIN are evidence; a changed valuation or name alone is not.
 
 **How to apply:** Keep the mismatch block for missing monthly statements. Check the preceding statement's holdings and cash balance, account and classification, transaction selection, and printed corporate-action rows before changing the reconciliation rule.
+
+April 2025 is the user-approved reconciled starting position for DBS history. No reconciliation against pre-April 2025 statements is required or requested. Its printed section totals must match the statement total, and all sections and transactions must be included; later months use that closing position as their predecessor. Retain older statements as evidence without using them as an opening.
+
+**Why:** The owner explicitly chose April 2025 as the starting date and does not want pre-April 2025 reconciliation; comparing a 2025 statement to an isolated 2022 statement creates a false gap failure.
+
+**How to apply:** Treat the April 2025 mark as a verified opening, not proof of any pre-April flows. For 2025-onward movement reconciliation, exclude older snapshots even when they are the most recent saved record for a particular account or classification. Do not infer cash flows to explain the missing years.

@@ -894,6 +894,12 @@ export default function ForeignStocks() {
                   Import blocked: the displayed DBS section totals do not match the statement Total Asset. Nothing can be confirmed from this preview.
                 </div>
               )}
+              {wealthParsed.sourceKind === "dbs-investment-statement" && wealthParsed.reportDate === "2025-04-30" && (
+                <div className="rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-sm text-blue-950">
+                  <p className="font-medium">April 2025 is the reconciled starting position.</p>
+                  <p className="mt-1 text-xs">We check every section against the printed Total Asset, retain older statements without comparing them to this opening, and reconcile later months from here. Keep every section and transaction selected.</p>
+                </div>
+              )}
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                 {wealthParsed.groups.map((g: any) => {
                   const groupKey = g.groupKey || g.subcategory;
@@ -1093,6 +1099,8 @@ export default function ForeignStocks() {
                 <Button
                   data-testid="button-confirm-wealth-import"
                     disabled={!dbsStatementTotalsMatch || wealthSelected.size === 0 || wealthConfirming ||
+                      (wealthParsed.sourceKind === "dbs-investment-statement" && wealthParsed.reportDate === "2025-04-30" && (wealthSelected.size !== wealthParsed.groups.length ||
+                        wealthTransactionSelections.size !== (wealthParsed.transactionEvents || []).length)) ||
                      wealthParsed.transactionEvents?.some((row: any) => wealthTransactionSelections.has(row.canonicalRowId) && row.settlementStatus === "UNPRICED" &&
                        (!wealthSettlementClarifications[row.canonicalRowId]?.outcome || (wealthSettlementClarifications[row.canonicalRowId]?.note || "").trim().length < 5)) ||
                      wealthParsed.transactionEvents?.some((row: any) => wealthTransactionSelections.has(row.canonicalRowId) && row.settlementStatus === "NEEDS_ACTION" &&
