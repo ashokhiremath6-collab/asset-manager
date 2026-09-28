@@ -38,7 +38,9 @@ test("holding performance is ledger-derived and fails closed on incomplete unit 
   assert.match(route, /effectiveDate <= terminalIso/);
   assert.match(route, /rateUnit: "percentage-points"/);
   assert.match(route, /calculationStatus: calculatedXirr == null \? "incomplete" : "ok"/);
-  assert.doesNotMatch(route, /purchaseValue/);
+  // Imported purchaseValue can still be referenced for display and residual
+  // classification; it must not be substituted for dated ledger cash flows.
+  assert.doesNotMatch(route, /amount:\s*(?:holding|displayHolding)\.purchaseValue/);
 });
 
 test("PMS, alternatives, funds, foreign holdings, property, and insurance expose the common comparison flow", () => {
@@ -54,7 +56,7 @@ test("PMS, alternatives, funds, foreign holdings, property, and insurance expose
 
   assert.match(sources, /AssetPerformanceComparisonCard/);
   assert.match(sources, /performanceEndpoint: `\/api\/portfolios\/\$\{pms\.id\}\/real-irr`/);
-  assert.match(sources, /performanceEndpoint: `\/api\/holdings\/\$\{h\.id\}\/performance`/);
+  assert.match(sources, /performanceEndpoint: h\.roundoff \? undefined : `\/api\/holdings\/\$\{h\.id\}\/performance`/);
   assert.match(sources, /Record Cash Flow/);
   assert.match(sources, /complete dated investment ledger/);
 });

@@ -13,10 +13,11 @@ for (const width of [1280, 390]) test(`history review includes missing links and
   await page.route("**/api/mf-statement-history/fixture-fund", async route => {
     if (route.request().method() === "POST") {
       writes.push(route.request().postDataJSON());
-      return route.fulfill({ json: { ok: true, quantity: 209009.98 } });
+      return route.fulfill({ json: { ok: true, quantity: 209010.0322 } });
     }
     return route.fulfill({ json: { receipt: "a".repeat(64), date: "2026-09-05",
-      holdingName: "Synthetic fund", currentUnits: 209009.98, statementUnits: 209009.98, transactions } });
+      holdingName: "Synthetic fund", currentUnits: 209010.0322, statementUnits: 209010.0322,
+      projectedUnits: 209010.0322, laterTransactions: [], transactions } });
   });
   await page.goto("/mf-statement-history-test.html");
   await page.getByRole("button", { name: "Reconcile history with statement" }).click();

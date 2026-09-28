@@ -2696,3 +2696,25 @@ export const dbsStatementDocuments = pgTable("dbs_statement_documents", {
 ]);
 
 export type DbsStatementDocument = typeof dbsStatementDocuments.$inferSelect;
+
+// Reviewed, append-only source evidence for the consolidated April opening.
+// This is not a dated holding valuation or a derived bridge projection.
+export const aprilOpeningBaselines = pgTable("april_opening_baselines", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  reviewedByUserId: varchar("reviewed_by_user_id").notNull().references(() => users.id),
+  effectiveDate: text("effective_date").notNull(),
+  sourceDate: text("source_date").notNull(),
+  source: text("source").notNull(),
+  currency: text("currency").notNull(),
+  estimated: boolean("estimated").notNull(),
+  classes: jsonb("classes").$type<Array<{ name: string; amount: number }>>().notNull(),
+  lrsDetail: jsonb("lrs_detail").$type<Array<{ name: string; amount: number }>>().notNull(),
+  total: doublePrecision("total").notNull(),
+  fileHash: text("file_hash").notNull(),
+  fileName: text("file_name").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_april_opening_baselines_tenant_date").on(t.tenantId, t.effectiveDate, t.createdAt),
+  uniqueIndex("uq_april_opening_baselines_tenant_hash").on(t.tenantId, t.fileHash),
+]);

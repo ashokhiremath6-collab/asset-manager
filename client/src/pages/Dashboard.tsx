@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "../../../shared/asset-date";
 import { currentIstIsoDate } from "../../../shared/ist-date";
 import { dashboardAssetClassLabel, DASHBOARD_ASSET_CLASS_LABELS } from "../../../shared/dashboard-bridge";
+import { AprilOpeningReview } from "@/components/AprilOpeningReview";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -342,6 +343,11 @@ export default function Dashboard() {
          </div>
 
          {draftRangeError && <div className="mx-5 mt-3 flex items-center gap-2 text-xs text-destructive"><CircleAlert className="size-3.5" /> {draftRangeError}.</div>}
+
+         {!entityIds?.length && range.startDate === "2026-04-01" && <AprilOpeningReview
+           opening={bridgeQuery.data?.approvedOpening ?? null}
+           onSaved={() => { void bridgeQuery.refetch(); }}
+         />}
 
          {bridgeQuery.isLoading ? (
            <div className="grid gap-px bg-border md:grid-cols-4">{[1, 2, 3, 4].map(item => <div key={item} className="bg-card p-5"><Skeleton className="h-3 w-24" /><Skeleton className="mt-3 h-7 w-32" /><Skeleton className="mt-3 h-3 w-20" /></div>)}</div>

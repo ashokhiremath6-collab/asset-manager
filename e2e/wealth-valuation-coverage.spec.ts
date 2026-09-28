@@ -48,7 +48,7 @@ test("Dashboard bridge displays fund and ETF contributions, assumptions and excl
         ] }],
   })));
   await page.goto("/wealth-coverage-test.html?view=dashboard");
-  await page.getByRole("button", { name: "Reco", exact: true }).click();
+  await page.getByRole("button", { name: "Bridge", exact: true }).click();
   await expect(page.getByText(/Equity Mutual Funds: 2 positions use saved units/)).toBeVisible();
   await page.getByRole("button", { name: /Mutual Funds.*needs review/ }).click();
   await expect(page.getByText("Verified Test Fund", { exact: true })).toBeVisible();

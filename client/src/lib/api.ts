@@ -225,6 +225,16 @@ export const api = {
     if (includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/dashboard/bridge?${query.toString()}`);
   },
+  previewAprilOpening: async (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch("/api/dashboard/bridge/opening/preview", { method: "POST", body: form });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.message || "Could not review workbook");
+    return result as { basis: import("@/components/AprilOpeningReview").AprilOpening; receipt: string };
+  },
+  confirmAprilOpening: (receipt: string) =>
+    fetchAPI("/dashboard/bridge/opening/confirm", { method: "POST", body: JSON.stringify({ receipt }) }),
   getDashboardActivity: (startDate: string, endDate: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
     const query = new URLSearchParams({ startDate, endDate });
     if (entityIds && entityIds.length) query.set("entityIds", entityIds.join(","));

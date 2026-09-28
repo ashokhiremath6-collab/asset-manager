@@ -24,9 +24,9 @@ for (const width of [390, 1280]) test(`promoter evidence bridge at ${width}px`, 
   await panel.locator("summary").click();
   await expect(panel).toContainText("Units, prices, purchase value, current value, reported XIRR and edit dates are not period evidence");
   await panel.getByRole("button", { name: "Movement bridge", exact: true }).click();
-  await panel.getByLabel("Promoter from date").fill("2026-08-31");
-  await panel.getByLabel("Promoter to date").fill("2026-09-21");
-  await panel.getByRole("button", { name: "Show promoter history", exact: true }).click();
+  await panel.getByLabel("Promoter Investments from date").fill("2026-08-31");
+  await panel.getByLabel("Promoter Investments to date").fill("2026-09-21");
+  await panel.getByRole("button", { name: "Show Promoter Investments history", exact: true }).click();
   await expect(panel).toContainText("Known subtotal — 1 unresolved");
   await expect(panel).toContainText("Gain after recorded movements: INR 135");
   await expect(panel).toContainText("Unresolved — excluded from subtotal");

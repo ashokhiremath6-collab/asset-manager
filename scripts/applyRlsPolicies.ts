@@ -42,6 +42,19 @@ async function apply() {
     `);
     console.log("[rls] SQL helper functions: OK");
 
+    await client.query(`DROP POLICY IF EXISTS april_opening_baselines_select ON april_opening_baselines`);
+    await client.query(`DROP POLICY IF EXISTS april_opening_baselines_insert ON april_opening_baselines`);
+    await client.query(`DROP POLICY IF EXISTS april_opening_baselines_update ON april_opening_baselines`);
+    await client.query(`DROP POLICY IF EXISTS april_opening_baselines_delete ON april_opening_baselines`);
+    await client.query(`CREATE POLICY april_opening_baselines_select ON april_opening_baselines FOR SELECT
+      USING (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY april_opening_baselines_insert ON april_opening_baselines FOR INSERT
+      WITH CHECK (tenant_id = current_app_tenant_id() AND reviewed_by_user_id = current_app_user_id())`);
+    await client.query(`CREATE POLICY april_opening_baselines_update ON april_opening_baselines FOR UPDATE USING (false)`);
+    await client.query(`CREATE POLICY april_opening_baselines_delete ON april_opening_baselines FOR DELETE USING (false)`);
+    await client.query("ALTER TABLE april_opening_baselines ENABLE ROW LEVEL SECURITY");
+    await client.query("ALTER TABLE april_opening_baselines FORCE ROW LEVEL SECURITY");
+
     // Investor grants are not workspace memberships. Recipients can read only
     // their own grant; only current-workspace managers can create/change grants.
     const investorManager = `tenant_id = current_app_tenant_id() AND EXISTS (

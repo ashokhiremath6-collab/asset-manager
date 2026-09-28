@@ -111,3 +111,4 @@
 - [LRS historical statement FX](lrs-dated-statement-fx.md) — rebuild old INR marks from native values and report-date FX; never treat mixed statement legs as gain.
 - [DBS accrued interest](dbs-accrued-interest.md) — statement investment totals can include bond accrual beyond imported holding market value; reconcile separately, not as a gain.
 - [LRS coupon exits](lrs-coupon-exits.md) — investigate linked sales before interpreting INR-only bond marks; complete exits close positions, partial unit ratios cannot value bonds.
+- [Task-branch privacy purges](task-branch-privacy-purges.md) — cleaning a task branch does not purge its shared upstream refs; coordinate upstream history cleanup separately.

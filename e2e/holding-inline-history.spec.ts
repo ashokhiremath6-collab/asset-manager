@@ -165,7 +165,7 @@ test("fund history without an opening purchase does not invent running balances"
   await expect(history.getByTestId("transaction-balance-warning")).toContainText("No recorded purchase");
 });
 
-test("rounded closed fund shows zero final units and leaves current-holdings XIRR to open funds", async ({ page }) => {
+test("rounded closed fund stays out of current holdings while portfolio XIRR retains its flows", async ({ page }) => {
   const state = await setup(page, 0);
   Object.assign(state.holding, { purchaseValue: 0, currentValue: 0, roundoff: {
     savedUnits: 0.068, savedValue: 1.45, savedPurchaseValue: 1.186,
@@ -192,16 +192,8 @@ test("rounded closed fund shows zero final units and leaves current-holdings XIR
   await page.goto("/mutual-funds-cas-import-test.html");
   await expect(page.getByTestId("text-mf-current-holdings-xirr")).toHaveText("20.00%");
   await expect(page.getByTestId("text-mf-portfolio-xirr")).not.toHaveText("20.00%");
-  await page.getByTestId("row-mf-holding-holding-meta").click();
-  const history = page.getByTestId("fund-transactions");
-  await expect(history.getByTestId("balance-after-sell")).toHaveText("0");
-  await expect(history.getByTestId("transaction-roundoff-note")).toContainText("saved residual of 0.068 units");
-  await expect(history.getByTestId("transaction-balance-warning")).toHaveCount(0);
-  const downloadEvent = page.waitForEvent("download");
-  await history.getByRole("button", { name: "Download final CSV" }).click();
-  const csv = await readFile((await (await downloadEvent).path())!, "utf8");
-  expect(csv).toContain("Rounded from -0.02 units");
-  expect(csv).toContain('"0"');
+  await expect(page.getByTestId("row-mf-holding-holding-meta")).toHaveCount(0);
+  await expect(page.getByTestId("row-mf-holding-holding-open")).toBeVisible();
 });
 
 test("old stock-history links open fund history without stock labels or reconstruction", async ({ page }) => {

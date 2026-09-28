@@ -21,7 +21,7 @@ test("IIFL distribution entry saves, reloads and preserves failed-save drafts", 
   const open = async () => {
     await page.getByTestId("fixture-asset").selectOption("iifl");
     await page.getByTestId("button-asset-entry-menu").click();
-    await page.getByRole("button", { name: "Record distribution / cash flow", exact: true }).click();
+    await page.getByRole("button", { name: "Record IIFL cash flow / valuation", exact: true }).click();
   };
   await page.goto("/asset-entry-menu-test.html");
   await open();

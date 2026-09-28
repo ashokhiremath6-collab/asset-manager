@@ -1,4 +1,6 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
+import { APRIL_OPENING_DATE, issueAprilOpeningReceipt, parseAprilOpeningWorkbook, verifyAprilOpeningReceipt } from "./april-opening-basis";
+import { aprilOpeningBaselines } from "@shared/schema";
 import { diagnostic, traceOperation } from "./diagnostic-log";
 import { pmsHistorySchema, reconcilePmsHistory } from "@shared/pms-history-entry";
 import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, validatePmsFlowSelection, assertPmsStatementDateAvailable, PmsStatementDuplicateError, PmsStatementValidationError } from "./pms-statement-semantics";
@@ -12164,7 +12166,43 @@ export async function registerRoutes(
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const { report } = await computePeriodPerformance(req, tenantId);
-      res.json(req.path.endsWith("/dashboard/bridge") ? buildDashboardBridge({ ...report, startDate: report.openingDate }) : report);
+      if (!req.path.endsWith("/dashboard/bridge")) {
+        res.json(report);
+        return;
+      }
+      // The reviewed statement is consolidated only. It is not allocated to
+      // entities or finer asset classes and cannot certify period movements.
+      const consolidated = !req.query.entityIds;
+      const baseline = consolidated && req.query.startDate === APRIL_OPENING_DATE
+        ? await withTenantDbContext(getUserId(req), tenantId, tx =>
+          tx.select().from(aprilOpeningBaselines)
+            .where(and(eq(aprilOpeningBaselines.tenantId, tenantId), eq(aprilOpeningBaselines.effectiveDate, APRIL_OPENING_DATE)))
+            .orderBy(desc(aprilOpeningBaselines.createdAt), desc(aprilOpeningBaselines.id)).limit(1))
+        : [];
+      const bridge = buildDashboardBridge({ ...report, startDate: report.openingDate });
+      const aprilWorkingWindow = consolidated && req.query.startDate === APRIL_OPENING_DATE;
+      // Keep dated sub-totals auditable, but never render their difference as
+      // a consolidated net-worth change against the coarse opening estimate.
+      const aprilCurrencyTotals = aprilWorkingWindow
+        ? bridge.currencyTotals.map(row => ({ ...row, complete: false, totalDelta: null }))
+        : bridge.currencyTotals;
+      res.json({
+        ...bridge,
+        currencyTotals: aprilCurrencyTotals,
+        totals: aprilWorkingWindow && bridge.totals
+          ? { ...bridge.totals, complete: false, totalDelta: null } : bridge.totals,
+        complete: aprilWorkingWindow ? false : bridge.complete,
+        warnings: aprilWorkingWindow ? [...bridge.warnings,
+          baseline[0]
+            ? "The approved working opening is a coarse 6 Apr source estimate carried back to 1 Apr. Dated Bridge subtotals are independent; they do not reconcile to this opening, and 1–6 Apr flows must not be added to it. A complete compatible closing valuation and movements are still needed."
+            : "No reviewed April working opening has been imported. Dated Bridge subtotals alone do not establish a full 1 Apr to-date net-worth reconciliation."] : bridge.warnings,
+        approvedOpening: baseline[0] ? {
+          effectiveDate: baseline[0].effectiveDate, sourceDate: baseline[0].sourceDate,
+          source: baseline[0].source, estimated: baseline[0].estimated, currency: baseline[0].currency,
+          classes: baseline[0].classes, lrsDetail: baseline[0].lrsDetail, total: baseline[0].total,
+          reviewedAt: baseline[0].createdAt,
+        } : null,
+      });
     } catch (err: any) {
       console.error("[period-performance] Error:", err);
       res.status(err.status === 400 ? 400 : 500).json({ message: err.message || "Failed to build period performance report" });
@@ -12172,6 +12210,42 @@ export async function registerRoutes(
   };
   app.get("/api/period-performance", (req, res) => periodPerformanceHandler(req, res));
   app.get("/api/dashboard/bridge", (req, res) => periodPerformanceHandler(req, res));
+
+  app.post("/api/dashboard/bridge/opening/preview", upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      if (!req.file || !/\.xlsx$/i.test(req.file.originalname) || req.file.size > 2 * 1024 * 1024)
+        return res.status(400).json({ message: "Select the approved April opening .xlsx workbook (up to 2 MB)." });
+      const basis = parseAprilOpeningWorkbook(req.file.buffer);
+      basis.fileName = req.file.originalname.slice(0, 200);
+      const secret = process.env.SESSION_SECRET;
+      if (!secret) throw new Error("Review receipts are not configured.");
+      res.json({ basis, receipt: issueAprilOpeningReceipt(basis, tenantId, getUserId(req), secret) });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Unable to review the workbook." });
+    }
+  });
+  app.post("/api/dashboard/bridge/opening/confirm", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const secret = process.env.SESSION_SECRET;
+      if (!secret) throw new Error("Review receipts are not configured.");
+      const basis = verifyAprilOpeningReceipt(req.body?.receipt, tenantId, getUserId(req), secret);
+      const [saved] = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        tx.insert(aprilOpeningBaselines).values({
+          tenantId, reviewedByUserId: getUserId(req), effectiveDate: basis.effectiveDate,
+          sourceDate: basis.sourceDate, source: basis.source, currency: basis.currency,
+          estimated: basis.estimated, classes: basis.classes, lrsDetail: basis.lrsDetail,
+          total: basis.total, fileHash: basis.fileHash, fileName: basis.fileName || "April opening.xlsx",
+        }).onConflictDoNothing({ target: [aprilOpeningBaselines.tenantId, aprilOpeningBaselines.fileHash] })
+          .returning({ id: aprilOpeningBaselines.id }));
+      res.json({ saved: !!saved, alreadyImported: !saved });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Unable to confirm the opening basis." });
+    }
+  });
 
   // Read-only conversational tools: tenant and entity scope come from the server,
   // never model arguments. Financial figures remain owned by the report engine.
