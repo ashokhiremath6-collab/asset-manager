@@ -393,6 +393,7 @@ export async function parsePmsStatement(
 
   let parsed: any = null;
   let historyReview: import("./pms-history-extraction").PmsHistoryExtraction | null = null;
+  let verifiedWallfortTotal: ReturnType<typeof import("./pms-wallfort-grand-total").extractWallfortGrandTotal> = null;
   const { extractPmsHistoryPages, PMS_HISTORY_PROMPT, readPmsExtractionJson } = await import("./pms-history-extraction");
   const readHistory = (images: Buffer[], mediaType = "image/png") => extractPmsHistoryPages(images.length, async (pages, signal) => {
     const content: any[] = [{ type: "text", text: `${PMS_HISTORY_PROMPT}\nRequested physical pages: ${pages.join(", ")}` }];
@@ -453,6 +454,8 @@ export async function parsePmsStatement(
         if (text.length > 150000 || pdfPageCount > 30) {
           return empty(["This statement is too long for complete extraction. Upload an account-level statement of at most 30 pages containing the full cash-flow history; no partial history has been accepted."]);
         }
+        const { extractWallfortGrandTotal } = await import("./pms-wallfort-grand-total");
+        verifiedWallfortTotal = extractWallfortGrandTotal(text, pdfPageCount);
       } catch {
         text = "";
       }
@@ -560,7 +563,13 @@ export async function parsePmsStatement(
   }
 
   const { classifyPmsStatement, validatePmsValuation } = await import("./pms-statement-semantics");
+  if (verifiedWallfortTotal && parsed?.isPmsDocument === true) {
+    parsed = { ...parsed, statementKind: "holdings", ...verifiedWallfortTotal };
+  }
   const capitalEvidence = classifyPmsStatement(parsed || {});
+  if (verifiedWallfortTotal) capitalEvidence.warnings.push(
+    "Wallfort's complete Grand Total omits the gain cell. Unrealised gain was calculated from reconciled section totals and the printed Grand Total cost and market value; it is not contributed capital.",
+  );
   const invested = capitalEvidence.initialInvestment;
   const currentValue = coerceNum(parsed?.currentValue);
   const irrPct = coerceNum(parsed?.irrPct);

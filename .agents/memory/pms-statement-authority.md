@@ -15,6 +15,12 @@ Do not loosen monetary reconciliation tolerance in proportion to account size.
 
 **How to apply:** Keep review evidence attached to its file and use a small absolute monetary tolerance. An unreadable or unreconciled report should remain blocked rather than be made plausible by guessing or swapping columns.
 
+Some complete manager holdings reports print exact Grand Total cost and market value but leave the Grand Total unrealised-gain cell empty. A provenance-labelled gain calculated as market value minus cost is acceptable only when all source section totals independently reconcile to that Grand Total and complete-page evidence is present.
+
+**Why:** Rejecting an otherwise complete report because its publisher omits one redundant cell prevents historical valuation imports, while accepting a difference from an editable value or partial page would hide extraction errors.
+
+**How to apply:** Derive only from the original report's reconciled figures, not the review form or rounded investment-summary capital. Preserve contributed capital separately; keep missing pages and conflicting subtotals blocked.
+
 Continuity warnings require a deliberate explanation, not silent acceptance. Compare both neighbours for backdated reports and account for recorded contributions and withdrawals before flagging value changes.
 
 **Why:** Large movements can be real, and missing reports may be intentional. Confirmation acknowledges a discrepancy; it does not repair a gap, certify complete cash-flow history, or override inconsistent totals and conflicting initial capital.
