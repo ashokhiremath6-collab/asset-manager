@@ -35,6 +35,15 @@ import { ActionsMenu } from "@/components/ActionsMenu";
 import { lrsApi, LRS_INVESTMENT_TYPES, LRS_TYPE_GROUPS } from "@/lib/lrs-api";
 import { isLrsCashBalanceType, LRS_CASH_XIRR_REASON, toLrsDisplayInvestmentType } from "@shared/lrs-entry";
 
+// Retry only temporary read failures. Authentication and validation failures
+// need user action, not another burst of expensive LRS requests.
+const retryLrsRead = (failures: number, error: Error) =>
+  failures < 2 && (() => {
+    const status = "status" in error ? Number(error.status) : Number(/^(\d{3}):/.exec(error.message)?.[1]);
+    return !Number.isFinite(status) || status === 429 || status >= 500;
+  })();
+const lrsReadDelay = (attempt: number) => Math.min(1000 * attempt, 2000);
+
 export default function ForeignStocks() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -78,9 +87,11 @@ export default function ForeignStocks() {
     entityId: "",
   });
 
-  const { data: allPortfolios, isLoading } = useQuery({
+  const { data: allPortfolios, isLoading, isError: portfoliosError, refetch: refetchPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
     queryFn: api.getPortfolios,
+    retry: retryLrsRead,
+    retryDelay: lrsReadDelay,
   });
   const globalEntityFilter = useEntityFilter();
 
@@ -120,14 +131,16 @@ export default function ForeignStocks() {
   });
   const fgGroups = useMemo(() => (fg?.groups || []).slice().sort((a: any, b: any) => a.displayOrder - b.displayOrder), [fg]);
 
-  const { data: lrsHoldings, isLoading: holdingsLoading } = useQuery({
+  const { data: lrsHoldings, isLoading: holdingsLoading, isError: holdingsError, refetch: refetchHoldings } = useQuery({
     queryKey: ["lrs-holdings"],
     queryFn: async () => {
       const r = await fetch("/api/portfolios/lrs-holdings", { credentials: "include" });
-      if (!r.ok) throw new Error("Failed to load LRS holdings");
+      if (!r.ok) throw Object.assign(new Error("Failed to load LRS holdings"), { status: r.status });
       return r.json();
     },
     staleTime: 60000,
+    retry: retryLrsRead,
+    retryDelay: lrsReadDelay,
   });
   // Accept both the existing array response and the provenance-enriched
   // `{ holdings, valuationCoverage }` response during backend rollout.
@@ -175,6 +188,7 @@ export default function ForeignStocks() {
     diagnostics?: LrsDiagnostics;
   }>({
     queryKey: ["lrs-aggregate-xirr", aggregateQueryString],
+    enabled: lrsHoldings !== undefined,
     queryFn: async () => {
       const response = await fetch(`/api/lrs/aggregate-xirr${aggregateQueryString ? `?${aggregateQueryString}` : ""}`, {
         credentials: "include",
@@ -197,11 +211,12 @@ export default function ForeignStocks() {
       const response = await fetch(`/api/lrs/headline${aggregateQueryString ? `?${aggregateQueryString}` : ""}`, {
         credentials: "include",
       });
-      if (!response.ok) throw new Error("Failed to load the authoritative LRS headline");
+      if (!response.ok) throw Object.assign(new Error("Failed to load the authoritative LRS headline"), { status: response.status });
       return response.json();
     },
     staleTime: 60_000,
-    retry: false,
+    retry: retryLrsRead,
+    retryDelay: lrsReadDelay,
   });
   const diagnosticReviewLineages = useMemo(() => (aggregateXirr?.diagnostics?.lineages || []).filter(lineage =>
     (lineage.reviewFlags || []).length > 0 || (lineage.warnings || []).length > 0
@@ -245,7 +260,7 @@ export default function ForeignStocks() {
       if (!response.ok) throw new Error("Could not load asset-class XIRRs. Please refresh to retry.");
       return response.json();
     },
-    enabled: !holdingsLoading,
+    enabled: lrsHoldings !== undefined,
     staleTime: 60_000,
     retry: false,
   });
@@ -393,7 +408,7 @@ export default function ForeignStocks() {
   const valuationIncomplete = visibleSummary.missingInrValuations > 0;
   // Realised, fully exited lineages still contribute to aggregate XIRR even
   // when no current holding row remains visible.
-  const showForeignSummary = !holdingsLoading && foreignPortfolios.length > 0;
+  const showForeignSummary = allPortfolios !== undefined && foreignPortfolios.length > 0;
   const invalidateLrsValues = () => {
     queryClient.invalidateQueries({ queryKey: ["lrs-holdings"] });
     queryClient.invalidateQueries({ queryKey: ["lrs-headline"] });
@@ -1067,7 +1082,9 @@ export default function ForeignStocks() {
                   Includes {fmtCr(lrsHeadline!.nativeValueReviewInr)} across {lrsHeadline!.nativeValueReviewCount} INR-only statement holding{lrsHeadline!.nativeValueReviewCount === 1 ? "" : "s"} with no native-currency current value. Check the flagged rows against their source statements; this is not proof of zero holdings.
                 </p>
               )}
-               <p className="text-xs text-muted-foreground mt-1">Across {visibleSummary.portfolioCount} portfolios · same source as Dashboard</p>
+               <p className="text-xs text-muted-foreground mt-1">
+                 {lrsHeadlineLoading ? "Loading portfolio count…" : lrsHeadlineError ? "Portfolio count unavailable" : `Across ${visibleSummary.portfolioCount} portfolios · same source as Dashboard`}
+               </p>
             </CardContent>
           </Card>
           <Card>
@@ -1104,14 +1121,14 @@ export default function ForeignStocks() {
           <Card>
             <CardContent className="pt-5 pb-4">
               <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Stocks</p>
-               <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-stocks">{visibleSummary.totalStocks}</p>
+               <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-stocks">{holdingsLoading ? "Loading…" : holdingsError && lrsHoldings === undefined ? "Unavailable" : visibleSummary.totalStocks}</p>
               <p className="text-xs text-muted-foreground mt-1">Holdings across all portfolios</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="pt-5 pb-4">
               <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Currencies</p>
-               <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-currencies">{visibleSummary.currencies.join(", ") || "—"}</p>
+               <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-currencies">{holdingsLoading ? "Loading…" : holdingsError && lrsHoldings === undefined ? "Unavailable" : visibleSummary.currencies.join(", ") || "—"}</p>
               <p className="text-xs text-muted-foreground mt-1">Active currencies</p>
             </CardContent>
           </Card>
@@ -1209,6 +1226,11 @@ export default function ForeignStocks() {
 
       {isLoading ? (
         <div className="text-center py-12 text-muted-foreground">Loading portfolios...</div>
+      ) : portfoliosError && allPortfolios === undefined ? (
+        <Card><CardContent className="py-12 text-center" role="alert">
+          <p className="font-medium">LRS portfolios could not be loaded. Your holdings have not been confirmed as empty.</p>
+          <Button className="mt-4" variant="outline" onClick={() => void refetchPortfolios()}>Retry loading portfolios</Button>
+        </CardContent></Card>
       ) : foreignPortfolios.length === 0 ? (
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center justify-center py-16">
@@ -1234,6 +1256,11 @@ export default function ForeignStocks() {
           <CardContent className="p-0">
             {holdingsLoading ? (
               <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
+            ) : holdingsError && lrsHoldings === undefined ? (
+              <div className="text-center py-12" role="alert">
+                <p className="font-medium">LRS holdings could not be loaded. This is not an empty portfolio.</p>
+                <Button className="mt-4" variant="outline" onClick={() => void refetchHoldings()}>Retry loading holdings</Button>
+              </div>
             ) : (
               <>
                 <details className="border-b px-4 py-3">

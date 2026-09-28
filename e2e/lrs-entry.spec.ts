@@ -227,6 +227,37 @@ async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
   return state;
 }
 
+test("LRS retries a temporary holdings failure without showing an empty portfolio", async ({ page }) => {
+  const state = await setup(page);
+  let attempts = 0;
+  await page.route("**/api/portfolios/lrs-holdings", route => {
+    attempts += 1;
+    return attempts === 1
+      ? route.fulfill({ status: 503, ...json({ error: "Temporarily unavailable" }) })
+      : route.fulfill(json(state.entries));
+  });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "No LRS portfolios yet" })).toHaveCount(0);
+  await expect(page.getByText("No holdings match this filter.")).toHaveCount(0);
+  await expect(page.getByTestId("row-lrs-holding-manual-a")).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+test("LRS load failure offers a read retry instead of showing zero holdings", async ({ page }) => {
+  const state = await setup(page);
+  let unavailable = true;
+  await page.route("**/api/portfolios/lrs-holdings", route =>
+    route.fulfill(unavailable
+      ? { status: 503, ...json({ error: "Temporarily unavailable" }) }
+      : json(state.entries)));
+  await page.reload();
+  await expect(page.getByText("LRS holdings could not be loaded. This is not an empty portfolio.")).toBeVisible();
+  await expect(page.getByTestId("text-foreign-total-stocks")).toHaveText("Unavailable");
+  unavailable = false;
+  await page.getByRole("button", { name: "Retry loading holdings" }).click();
+  await expect(page.getByTestId("row-lrs-holding-manual-a")).toBeVisible();
+});
+
 test("holding details label dividends and splits by their recorded event type", async ({ page }, testInfo) => {
   await setup(page);
   await page.route("**/api/trade-transactions", route => route.fulfill(json(
