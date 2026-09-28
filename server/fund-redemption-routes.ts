@@ -4,8 +4,47 @@ import { createHash } from "node:crypto";
 import { checkTenantRole, resolveActiveTenantId, withTenantDbContext } from "./tenantContext";
 import { confirmRedemptions, parseRedemptions, redemptionPreview } from "./fund-redemption-import";
 import { confirmFundHistory, fundHistoryReview, parseFundHistory, type FundOpeningInput } from "./fund-history-import";
+import { confirmFundLink, loadFundLinkPositions, reviewFundLinks } from "./fund-history-links";
+import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { storage } from "./storage";
 
 export function registerFundRedemptionRoutes(app: Express) {
+  app.get("/api/fund-history/link/preview", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res);
+    if (!tenantId || !await checkTenantRole(req, res, tenantId, "analyst")) return;
+    try {
+      const result = await withTenantDbContext((req.user as any).id, tenantId, async tx => {
+        const positions = await loadFundLinkPositions(tx, tenantId);
+        const trades = selectCurrentLedgerVersions(await storage.getTradeTransactions(tenantId, tx));
+        const targets = [];
+        for (const target of positions.filter(p => /\bCAS\b/i.test(p.sourceName || ""))) {
+          const candidates = await reviewFundLinks(tx, tenantId, target.id, positions, trades);
+          if (candidates.length) targets.push({ ...target, candidates });
+        }
+        return { targets };
+      });
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ message: error instanceof Error ? error.message : "The holdings could not be reviewed." });
+    }
+  });
+  app.post("/api/fund-history/link", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res);
+    if (!tenantId || !await checkTenantRole(req, res, tenantId, "analyst")) return;
+    try {
+      const { sourceHoldingId, targetHoldingId, receipt, verified } = req.body || {};
+      if (verified !== true || typeof sourceHoldingId !== "string" ||
+          typeof targetHoldingId !== "string" || typeof receipt !== "string")
+        throw new Error("Review and confirm the exact source and destination holdings first.");
+      const result = await withTenantDbContext((req.user as any).id, tenantId, tx =>
+        confirmFundLink(tx, tenantId, (req.user as any).id, sourceHoldingId, targetHoldingId, receipt));
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ message: error instanceof Error ? error.message : "The link was not saved." });
+    }
+  });
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 1 } });
   for (const stage of ["preview", "confirm"] as const) {
     app.post(`/api/fund-redemptions/${stage}`, async (req, res, next) => {

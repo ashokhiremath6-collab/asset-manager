@@ -15,6 +15,12 @@ For historical continuity audits, a saved-purchase fallback is not independent e
 
 **How to apply:** Use the same resolution policy for holdings, history screens and return calculations. Require unambiguous identity within workspace, portfolio, owner, currency and folio. Never use a similar scheme name as proof. Preserve fresh-entry/removal boundaries and do not rewrite financial evidence to repair a display association.
 
+Cross-portfolio fund history is an exceptional, explicitly reviewed association, not an extension of ordinary same-portfolio lineage. Count its older manual holding as historical evidence rather than a second current asset only while the reviewed identities and combined units still reconcile; follow unique successor snapshots in each original portfolio without changing the original ledger.
+
+**Why:** A later CAS re-import replaces the target holding ID while prior manual transactions still cite their original book. Rewriting those transactions loses source evidence; leaving the manual current value active inflates net worth.
+
+**How to apply:** Require exact owner, ISIN and folio and a non-overlapping cash-flow ledger before accepting a link. Apply the same accepted-link projection to current-value totals and position returns, and fail closed if a successor is ambiguous or units diverge.
+
 A rejected historical association must remain rejected through subsequent identity fallbacks.
 
 **Why:** A later ISIN-only fallback can otherwise bypass the earlier folio or lineage rejection and attach history to a different position.

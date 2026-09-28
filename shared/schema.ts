@@ -1859,6 +1859,20 @@ export type InsertManualTransaction = z.infer<typeof insertManualTransactionSche
 // (sale price − avg cost of the units sold) and survives even after the
 // holding is fully sold. Distinct from the legacy `manual_transactions`
 // table, which belongs to the separate manual-portfolio subsystem.
+// Reviewed association of manual fund history with a distinct CAS position.
+// Neither source holdings nor their transaction evidence are rewritten.
+export const fundHistoryLinks = pgTable("fund_history_links", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  sourceHoldingId: varchar("source_holding_id").notNull().references(() => equityHoldings.id),
+  targetHoldingId: varchar("target_holding_id").notNull().references(() => equityHoldings.id),
+  reviewedByUserId: varchar("reviewed_by_user_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_fund_history_links_source").on(t.tenantId, t.sourceHoldingId),
+  index("idx_fund_history_links_target").on(t.tenantId, t.targetHoldingId),
+]);
+
 export const tradeTransactions = pgTable("trade_transactions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   tenantId: varchar("tenant_id").notNull().references(() => tenants.id),

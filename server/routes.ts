@@ -263,6 +263,7 @@ import { loadDatedStockContext, datedStocksFromContext } from "./direct-stock-da
 import { aggregatePeriodRows } from "@shared/period-report";
 import { selectDirectStockReportRows } from "./direct-stock-report-scope";
 import { resolveInvestmentPositionLinks } from "./investment-position-links";
+import { activeFundLinkSources, suppressLinkedFundSources } from "./fund-history-links";
 import { explicitInvestmentLinkIssue, matchesInvestmentHistoryReviewRow } from "./investment-history-association";
 import { selectEffectiveDirectEquityLedgerRows as selectWorkingDirectStockVersions } from "./direct-equity-complete-history";
 import { retireMissingStockHistory } from "./stock-history-retirement";
@@ -5793,9 +5794,18 @@ export async function registerRoutes(
       // Shared overlay logic — same repricing used by /api/dashboard and
       // /api/family-groups/summary (server/mfLiveNav.ts).
       const liveNavOverlay = await buildMfLiveNavOverlay();
+      const suppressedMfSources = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        activeFundLinkSources(tx, tenantId));
       const mfCurrentBooks = await Promise.all(mfPortfolios.map(async p => ({
         portfolio: p, current: await loadCurrentPortfolioHoldingsAcrossOwners(p),
       })));
+      for (const entry of mfCurrentBooks) {
+        if (!entry.current) continue;
+        const [filtered] = suppressLinkedFundSources(
+          [{ portfolio: entry.portfolio, ...entry.current }], suppressedMfSources);
+        entry.current = filtered ? { latest: filtered.latest, holdings: filtered.holdings,
+          partial: filtered.partial } : null;
+      }
       const mfSourceRows = mfCurrentBooks.flatMap(({ portfolio, current }) =>
         (current?.holdings || []).map(h => ({ ...h, portfolioId: portfolio.id,
           entityId: h.entityId || portfolio.entityId || null,
@@ -8841,7 +8851,7 @@ export async function registerRoutes(
           ["DIRECT_EQUITY", "FOREIGN_STOCKS", "MUTUAL_FUND"].includes(portfolio.type)
             ? tx.select().from(tradeTransactions).where(and(
                 eq(tradeTransactions.tenantId, tenantId),
-                eq(tradeTransactions.portfolioId, portfolio.id),
+                portfolio.type === "MUTUAL_FUND" ? undefined : eq(tradeTransactions.portfolioId, portfolio.id),
                 activeStockTransactionPredicate(),
               ))
             : Promise.resolve([]),
@@ -10687,7 +10697,8 @@ export async function registerRoutes(
           ]);
           const current = effective.map(h => ({ ...h, portfolioId: portfolio.id,
             entityId: h.entityId || portfolio.entityId || null, currency: h.currency || portfolio.currency || "INR" }));
-          const scopedLedger = ledger.filter(t => t.portfolioId === portfolio.id);
+          const scopedLedger = portfolio.type === "MUTUAL_FUND"
+            ? ledger : ledger.filter(t => t.portfolioId === portfolio.id);
           const projected = portfolio.type === "DIRECT_EQUITY"
             ? await resolveStockLedgerSnapshotLinks(tx, tenantId, current, scopedLedger)
             : await resolveInvestmentPositionLinks(tx, tenantId, current, scopedLedger);
@@ -10698,14 +10709,15 @@ export async function registerRoutes(
           const target = current.find(h => h.id === positionHoldingId)!;
           const identity = holdingCashFlowIdentityKey(target);
           const unique = current.filter(h => holdingCashFlowIdentityKey(h) === identity).length === 1;
-          return scopedLedger.map((original, index) => {
+          return scopedLedger.flatMap((original, index) => {
             const row = projected[index];
             const matches = matchesInvestmentHistoryReviewRow(row, target, portfolio.id, unique);
+            if (original.portfolioId !== portfolio.id && !matches) return [];
             // Keep the saved link in the audit payload; the client filters on
             // this separate, server-resolved association instead of names.
-            return { ...original, resolvedHoldingId: matches ? target.id : null,
+            return [{ ...original, resolvedHoldingId: matches ? target.id : null,
               historySuperseded: !activeIds.has(original.id),
-              historyLinkIssue: matches ? explicitInvestmentLinkIssue(row, target, portfolio.id) : null };
+              historyLinkIssue: matches ? explicitInvestmentLinkIssue(row, target, portfolio.id) : null }];
           });
         });
         return res.json(data);
@@ -14642,7 +14654,10 @@ export async function registerRoutes(
     }
     // Drop duplicate same-name portfolios (same register imported by more
     // than one shared-group user) before totalling — keep the newest snapshot.
-    const dedupedPortfolioEntries = dedupePortfolioEntries(portfolioEntriesRaw);
+    const linkedMfSources = await withTenantDbContext(getUserId(req), tenantId, tx =>
+      activeFundLinkSources(tx, tenantId));
+    const dedupedPortfolioEntries = suppressLinkedFundSources(
+      dedupePortfolioEntries(portfolioEntriesRaw), linkedMfSources);
     let portfolioEntries = dedupedPortfolioEntries;
     if (entityFilter) {
       // Keep a portfolio when it belongs to the entity, or when it contains
@@ -26002,7 +26017,10 @@ Respond with ONLY valid JSON:
           ...selected,
         });
       }
-      const canonicalFamilySelections = projectCanonicalPortfolios(familySelectedEntriesRaw).map((entry) => ({
+      const linkedFamilyMfSources = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        activeFundLinkSources(tx, tenantId));
+      const canonicalFamilySelections = suppressLinkedFundSources(
+        projectCanonicalPortfolios(familySelectedEntriesRaw), linkedFamilyMfSources).map((entry) => ({
         ...entry,
         holdings: entry.holdings.map((holding: any) => ({
           ...holding,

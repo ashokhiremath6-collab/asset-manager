@@ -9,6 +9,7 @@ import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
 import { storage } from "./storage";
 import type { TenantDbTx } from "./tenantContext";
+import { loadFundLinkPositions, projectFundHistoryLinks, reviewFundLinks } from "./fund-history-links";
 
 const norm = (s: unknown) => String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -266,7 +267,10 @@ export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source
   const holdingPrefix = norm(candidate.name).replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).slice(0, 3).join(" ");
   if (sourcePrefix !== holdingPrefix)
     throw new Error("The selected holding is not the same fund scheme as the statement.");
-  const all = selectCurrentLedgerVersions(await storage.getTradeTransactions(tenantId, tx));
+  const positions = await loadFundLinkPositions(tx, tenantId);
+  const raw = selectCurrentLedgerVersions(await storage.getTradeTransactions(tenantId, tx));
+  const linkCandidates = await reviewFundLinks(tx, tenantId, selectedHoldingId, positions, raw);
+  const { trades: all } = await projectFundHistoryLinks(tx, tenantId, positions, raw);
   const samePositionIdentifiers = (t: (typeof all)[number]) =>
     !!candidate.isin && !!candidate.folio && !!t.isin && !!t.accountId &&
     norm(t.isin) === norm(candidate.isin) && norm(t.accountId) === norm(candidate.folio);
@@ -310,7 +314,7 @@ export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source
   ]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]));
   return { candidates, rows, scheme: source.scheme, nonFinancial: source.nonFinancial,
     coverageNote: source.coverageNote,
-    candidate, expectedUnits, gapUnits, balanced: balanced && (!savedOpenings.length || !!opening),
+    candidate, linkCandidates, expectedUnits, gapUnits, balanced: balanced && (!savedOpenings.length || !!opening),
     earlierTransactions, extraTransactions, receipt, opening, openingRecords,
     applyCount: applyRows.length, projectedUnits };
 }

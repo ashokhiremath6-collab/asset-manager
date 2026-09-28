@@ -42,6 +42,24 @@ async function apply() {
     `);
     console.log("[rls] SQL helper functions: OK");
 
+    for (const action of ["select", "insert", "update", "delete"]) {
+      await client.query(`DROP POLICY IF EXISTS fund_history_links_${action} ON fund_history_links`);
+    }
+    await client.query(`CREATE POLICY fund_history_links_select ON fund_history_links FOR SELECT
+      USING (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY fund_history_links_insert ON fund_history_links FOR INSERT
+      WITH CHECK (tenant_id = current_app_tenant_id() AND reviewed_by_user_id = current_app_user_id()
+        AND EXISTS (SELECT 1 FROM equity_holdings h JOIN snapshots s ON s.id = h.snapshot_id
+          JOIN portfolios p ON p.id = s.portfolio_id
+          WHERE h.id = source_holding_id AND p.tenant_id = current_app_tenant_id())
+        AND EXISTS (SELECT 1 FROM equity_holdings h JOIN snapshots s ON s.id = h.snapshot_id
+          JOIN portfolios p ON p.id = s.portfolio_id
+          WHERE h.id = target_holding_id AND p.tenant_id = current_app_tenant_id()))`);
+    await client.query(`CREATE POLICY fund_history_links_update ON fund_history_links FOR UPDATE USING (false)`);
+    await client.query(`CREATE POLICY fund_history_links_delete ON fund_history_links FOR DELETE USING (false)`);
+    await client.query("ALTER TABLE fund_history_links ENABLE ROW LEVEL SECURITY");
+    await client.query("ALTER TABLE fund_history_links FORCE ROW LEVEL SECURITY");
+
     await client.query(`DROP POLICY IF EXISTS april_opening_baselines_select ON april_opening_baselines`);
     await client.query(`DROP POLICY IF EXISTS april_opening_baselines_insert ON april_opening_baselines`);
     await client.query(`DROP POLICY IF EXISTS april_opening_baselines_update ON april_opening_baselines`);

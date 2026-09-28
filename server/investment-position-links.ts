@@ -1,11 +1,12 @@
 import { and, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { contractNoteImports, equityHoldings, portfolios, snapshots } from "@shared/schema";
+import { contractNoteImports, equityHoldings, fundHistoryLinks, portfolios, snapshots } from "@shared/schema";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { overlayHoldingRows } from "./holding-corrections";
 import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./investment-history-association";
 import { projectReviewedNotePositionLinks } from "./reviewed-note-position-links";
 import { isExactLegacyStockCopy } from "./legacy-stock-continuity";
+import { loadFundLinkPositions, projectFundHistoryLinks } from "./fund-history-links";
 
 export type InvestmentPosition = {
   id: string; positionId?: string | null; portfolioId?: string | null;
@@ -122,6 +123,17 @@ export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
   preserveExitedStockIdentity = true,
   allowLegacyStockCopies = false,
 ): Promise<Array<T & LinkedTrade>> {
+  // Reviewed cross-portfolio MF links are applied before the ordinary
+  // same-book resolver. The source rows remain immutable in the ledger.
+  if (current.some(h => h.accountId && h.isin)) {
+    const anyLink = await tx.select({ id: fundHistoryLinks.id }).from(fundHistoryLinks)
+      .where(eq(fundHistoryLinks.tenantId, tenantId)).limit(1);
+    if (anyLink.length) {
+      const positions = await loadFundLinkPositions(tx, tenantId);
+      const projected = await projectFundHistoryLinks(tx, tenantId, positions, trades);
+      trades = projected.trades;
+    }
+  }
   const currentIds = new Set(current.map(h => h.id));
   const books = new Set(current.map(h => h.portfolioId).filter(Boolean));
   const ids = [...new Set(trades.filter(t => (preserveExitedStockIdentity || books.has(t.portfolioId)) && t.appliedHoldingId &&

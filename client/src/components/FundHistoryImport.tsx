@@ -15,6 +15,8 @@ type Row = {
 };
 type Review = {
   scheme: string; nonFinancial: number; candidates: Candidate[]; candidate?: Candidate;
+  linkCandidates?: (Candidate & { id: string; receipt: string; portfolioId: string;
+    accountId: string | null; quantity: number | null })[];
   rows: Row[]; expectedUnits?: number; balanced?: boolean; earlierTransactions?: number; extraTransactions?: number;
   applyCount?: number; projectedUnits?: number | null; receipt?: string; coverageNote?: string | null;
   gapUnits?: number | null; opening?: { id?: string; date: string; units: number; reference: string } | null;
@@ -34,6 +36,10 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [linkSourceId, setLinkSourceId] = useState("");
+  const [linkVerified, setLinkVerified] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -62,7 +68,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
       .catch(e => { if (!controller.signal.aborted) setError(e.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [file, holdingId, ownerId, openingMode, openingRecordId, openingDate, openingUnits, openingReference]);
+  }, [file, holdingId, ownerId, openingMode, openingRecordId, openingDate, openingUnits, openingReference, refreshKey]);
 
   const save = async () => {
     if (!file || !review?.receipt) return;
@@ -90,11 +96,38 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
     } finally { setSaving(false); }
   };
 
+  const link = async () => {
+    const source = review?.linkCandidates?.find(c => c.id === linkSourceId);
+    if (!source || !holdingId || !linkVerified) return;
+    setLinking(true); setError("");
+    try {
+      const response = await fetch("/api/fund-history/link", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceHoldingId: source.id, targetHoldingId: holdingId,
+          receipt: source.receipt, verified: true }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "The link was not saved.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["mf-consolidated"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] }),
+      ]);
+      setLinkSourceId(""); setLinkVerified(false);
+      // Refresh the same selected file and holding against the linked ledger;
+      // the previous confirmation receipt can no longer be used.
+      setReview(null); setVerified(false); setRefreshKey(value => value + 1);
+      toast({ title: "Fund histories linked", description: "Earlier transactions remain saved under their original source evidence." });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The link was not saved.");
+    } finally { setLinking(false); }
+  };
+
   const rows = review?.rows || [];
   const conflicts = rows.filter(row => row.status === "CONFLICT").length;
   const newCount = rows.filter(row => row.status === "NEW").length;
   const matched = rows.filter(row => row.status === "MATCHED").length;
-  const disabled = loading || saving || !!error || !verified || !review?.receipt || !review.balanced || conflicts > 0 ||
+  const disabled = loading || saving || linking || !!error || !verified || !review?.receipt || !review.balanced || conflicts > 0 ||
     (!!openingMode && !ownerId);
 
   return <Dialog open={!!file} onOpenChange={open => { if (!open && !saving) onClose(); }}>
@@ -121,8 +154,8 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
         </p>
         <label className="block space-y-1 text-sm">
           <span>Current mutual-fund holding to attach this history to</span>
-          <select className="w-full rounded border bg-background p-2" value={holdingId} disabled={loading || saving}
-             onChange={e => { setHoldingId(e.target.value); setOwnerId(""); setOpeningMode(""); setOpeningRecordId(""); }}>
+          <select className="w-full rounded border bg-background p-2" value={holdingId} disabled={loading || saving || linking}
+             onChange={e => { setHoldingId(e.target.value); setOwnerId(""); setOpeningMode(""); setOpeningRecordId(""); setLinkSourceId(""); setLinkVerified(false); }}>
             <option value="">Choose the fund and owner</option>
             {review.candidates.map(c => <option key={c.holdingId} value={c.holdingId}>
               {c.owner} — {c.name} — {c.portfolioName} — Folio {c.folio || "not recorded"} — {c.units ?? "?"} units
@@ -187,6 +220,27 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
           {!!review.extraTransactions && <p className="text-destructive">
             {review.extraTransactions} saved transactions on or after this file begins are not in it. Resolve them before importing.
           </p>}
+        </div>}
+        {!!review.linkCandidates?.length && review.candidate && <div className="rounded border p-3 space-y-2 text-sm">
+          <p className="font-medium">Earlier manual history in another fund holding</p>
+          <p>Only positions with the same owner, exact ISIN and folio and a reconciled combined unit balance appear here. Linking retains both sets of saved transactions and source evidence; the manual holding will no longer count as a second current position.</p>
+          <label className="block space-y-1">
+            <span>Manual-history holding to link</span>
+            <select className="w-full rounded border bg-background p-2" value={linkSourceId}
+              disabled={linking || loading || saving} onChange={e => { setLinkSourceId(e.target.value); setLinkVerified(false); }}>
+              <option value="">Choose manual history</option>
+              {review.linkCandidates.map(c => <option key={c.id} value={c.id}>
+                {c.name} · {c.portfolioName || "Manual portfolio"} · ISIN {c.isin} · Folio {c.accountId} · {c.quantity} units
+              </option>)}
+            </select>
+          </label>
+          {linkSourceId && <label className="flex gap-2 items-start">
+            <input type="checkbox" checked={linkVerified} disabled={linking}
+              onChange={e => setLinkVerified(e.target.checked)} />
+            I checked both holdings’ owner, ISIN, folio and combined transaction balance. Link their histories without adding a purchase or changing the CAS units.
+          </label>}
+          <Button variant="outline" disabled={!linkSourceId || !linkVerified || linking || loading || saving}
+            onClick={link}>{linking ? "Linking…" : "Confirm history link"}</Button>
         </div>}
         {conflicts > 0 && <p className="text-sm text-destructive">
           {conflicts} saved entries disagree with the statement or are ambiguous. Correct them before importing; no rows will be saved while conflicts remain.
