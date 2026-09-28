@@ -5,6 +5,12 @@ description: Guardrails for importing mutual-fund transaction spreadsheets lacki
 
 An AMC transaction sheet with scheme, description, date, NAV, units and amount may contain real transactions but no owner, PAN, folio or ISIN. Never assign it by filename or scheme name alone; require explicit selection of the current holding and owner. Match manually entered rows one-to-one by side, date, units and rounded economics so a repeat import neither drops distinct split redemptions nor duplicates saved rows.
 
+A later spreadsheet may start after manually recorded transactions for the selected holding. Count the earlier effective unit movements toward reconciliation without expecting those rows to be repeated in the file; unmatched saved transactions within or after the file's period still block import.
+
+**Why:** MF Central downloads can begin in 2023 even though the owner entered 2022 purchases manually. Treating those earlier purchases as unlisted file rows prevents a valid import and can tempt a duplicate position.
+
+**How to apply:** This carry-forward is only for the selected same-position ledger; do not infer a cross-portfolio link from a scheme name. Preserve earlier rows and require the combined units to reconcile against the current holding.
+
 **Why:** In a real workbook, 40 switch-ins and six redemption lines included two separate lines for each of two SWP installments. The existing holding agreed with the file through its dated closing statement, but two later redemption lines were not yet reflected. Treating every new row as history-only would leave the current balance too high; applying every historical row would double-count the statement.
 
 **How to apply:** Require either a current balance that already reconciles to the complete source, or a proven bridge from the dated authoritative statement balance plus existing applied trades. Only still-missing post-statement redemptions may alter current units; older lines are history-only. Keep source switch-ins unpaired until matching source-fund evidence is available; do not claim complete cross-fund performance from a one-sided switch.

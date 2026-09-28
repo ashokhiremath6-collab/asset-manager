@@ -121,6 +121,95 @@ test("a 47-line file matches 15 prior buys, adds 31 entries, and applies only tw
   }).balanced, false);
 });
 
+test("2022 manual rows and 2023 Excel rows form one history for the selected holding", () => {
+  const source = parseFundHistory(workbook([
+    [scheme, "Purchase - Instalment 11/20", "20-JAN-2023", 100, 10, 1000],
+    [scheme, "Redemption", "20-FEB-2023", 100, -2, -200],
+  ]));
+  const manual2022 = [
+    { id: "buy-2022", action: "BUY", tradeDate: "2022-06-15",
+      quantity: 5, price: 100, amount: 500, entryMode: "HISTORY_ONLY" },
+    { id: "sell-2022", action: "SELL", tradeDate: "2022-08-15",
+      quantity: 1, price: 100, amount: 100, entryMode: "HISTORY_ONLY" },
+  ];
+  const reviewed = reconcileFundHistory(source.rows, manual2022 as any);
+  assert.deepEqual(reviewed.map(row => row.status), ["NEW", "NEW"]);
+  const plan = planFundHistoryBalance(reviewed, manual2022 as any,
+    { units: 12, snapshotDate: "2023-03-01", sourceName: "CAS statement" });
+  assert.equal(plan.earlierTransactions, 2);
+  assert.equal(plan.extraTransactions, 0);
+  assert.equal(plan.expectedUnits, 12);
+  assert.equal(plan.balanced, true);
+  // A different balance must not be justified by pre-file rows alone.
+  assert.equal(planFundHistoryBalance(reviewed, manual2022 as any,
+    { units: 13, snapshotDate: "2023-03-01", sourceName: "CAS statement" }).balanced, false);
+  // Missing saved entries inside the workbook period remain a hard block.
+  const unlisted2023 = { id: "unlisted", action: "BUY", tradeDate: "2023-01-25",
+    quantity: 1, price: 100, amount: 100, entryMode: "HISTORY_ONLY" };
+  const conflict = planFundHistoryBalance(reviewed, [...manual2022, unlisted2023] as any,
+    { units: 13, snapshotDate: "2023-03-01", sourceName: "CAS statement" });
+  assert.equal(conflict.extraTransactions, 1);
+  assert.equal(conflict.balanced, false);
+});
+
+test("Excel import preserves 2022 manual rows and remains idempotent on the same fund", async () => {
+  const rollback = new Error("fixture rollback");
+  try {
+    await db.transaction(async tx => {
+      const tag = `fund-excel-${randomUUID()}`;
+      const [user] = await tx.insert(users).values({ username: tag, password: "unused" }).returning();
+      const [tenant] = await tx.insert(tenants).values({ name: tag, slug: tag }).returning();
+      const [owner] = await tx.insert(entities).values({ name: "Test owner", tenantId: tenant.id }).returning();
+      const [portfolio] = await tx.insert(portfolios).values({
+        name: "Test fund account", type: "MUTUAL_FUND", currency: "INR",
+        tenantId: tenant.id, entityId: owner.id,
+      }).returning();
+      const [snapshot] = await tx.insert(snapshots).values({
+        portfolioId: portfolio.id, asOfDate: "2023-03-01", sourceName: "CAS statement", totalValue: 1200,
+      }).returning();
+      const [holding] = await tx.insert(equityHoldings).values({
+        snapshotId: snapshot.id, companyName: scheme, entityId: owner.id, currency: "INR",
+        isin: "INF000TEST01", accountId: "folio-123", quantity: 12,
+        currentValue: 1200, purchaseValue: 1200, avgCost: 100,
+      }).returning();
+      await tx.insert(tradeTransactions).values([
+        { tenantId: tenant.id, portfolioId: portfolio.id, entityId: owner.id,
+          appliedHoldingId: holding.id, action: "BUY", assetType: "mutual_fund",
+          name: scheme, isin: holding.isin, accountId: holding.accountId, currency: "INR",
+          tradeDate: "2022-06-15", quantity: 5, price: 100, amount: 500, entryMode: "HISTORY_ONLY" },
+        { tenantId: tenant.id, portfolioId: portfolio.id, entityId: owner.id,
+          appliedHoldingId: holding.id, action: "SELL", assetType: "mutual_fund",
+          name: scheme, isin: holding.isin, accountId: holding.accountId, currency: "INR",
+          tradeDate: "2022-08-15", quantity: 1, price: 100, amount: 100, entryMode: "HISTORY_ONLY" },
+      ]);
+      const source = parseFundHistory(workbook([
+        [scheme, "Purchase - Instalment 11/20", "20-JAN-2023", 100, 10, 1000],
+        [scheme, "Redemption", "20-FEB-2023", 100, -2, -200],
+      ]));
+      const review = await fundHistoryReview(tx as any, tenant.id, source, holding.id);
+      assert.equal(review.earlierTransactions, 2);
+      assert.equal(review.balanced, true);
+      assert.deepEqual(review.rows.map(row => row.status), ["NEW", "NEW"]);
+      const saved = await confirmFundHistory(tx as any, tenant.id, source, user.id, holding.id,
+        review.receipt, true);
+      assert.equal(saved.saved, 2);
+      assert.equal(saved.applied, 0);
+      const after = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenant.id));
+      assert.deepEqual(after.map(row => row.tradeDate).sort(),
+        ["2022-06-15", "2022-08-15", "2023-01-20", "2023-02-20"]);
+      const repeated = await fundHistoryReview(tx as any, tenant.id, source, holding.id);
+      assert.equal(repeated.balanced, true);
+      assert.equal(repeated.rows.every(row => row.status === "MATCHED"), true);
+      const repeat = await confirmFundHistory(tx as any, tenant.id, source, user.id, holding.id,
+        repeated.receipt, true);
+      assert.equal(repeat.saved, 0);
+      throw rollback;
+    });
+  } catch (error) {
+    if (error !== rollback) throw error;
+  }
+});
+
 test("partial fund history requires dated opening evidence and never turns it into a purchase", () => {
   const source = parseFundHistory(workbook([
     [scheme, "Purchase - Instalment 11/20", "20-APR-2026", 100, 10, 1000],

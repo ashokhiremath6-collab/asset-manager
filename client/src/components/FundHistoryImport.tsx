@@ -15,7 +15,7 @@ type Row = {
 };
 type Review = {
   scheme: string; nonFinancial: number; candidates: Candidate[]; candidate?: Candidate;
-  rows: Row[]; expectedUnits?: number; balanced?: boolean; extraTransactions?: number;
+  rows: Row[]; expectedUnits?: number; balanced?: boolean; earlierTransactions?: number; extraTransactions?: number;
   applyCount?: number; projectedUnits?: number | null; receipt?: string; coverageNote?: string | null;
   gapUnits?: number | null; opening?: { id?: string; date: string; units: number; reference: string } | null;
   openingRecords?: { id: string; date: string; units: number; reference: string }[];
@@ -101,7 +101,8 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
     <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
       <DialogHeader><DialogTitle>Review mutual-fund transaction history</DialogTitle>
         <DialogDescription>
-          Match saved entries without duplicates. Transactions covered by the holdings statement become history only;
+          Import one scheme from an Excel .xlsx sheet with Scheme Name, Transaction Description, Date, NAV, Units and Amount columns.
+          Earlier manual transactions on the selected holding stay in its history. Match saved entries without duplicates. Transactions covered by the holdings statement become history only;
           later redemptions change units only when the statement balance proves they have not yet been applied.
           The source fund for switch-ins is not changed or linked automatically.
         </DialogDescription>
@@ -169,6 +170,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
         {review.candidate && <div className="rounded border p-3 text-sm">
           <p>Selected: {review.candidate.owner} · {review.candidate.name}</p>
           <p>ISIN {review.candidate.isin || "not recorded"} · Folio {review.candidate.folio || "not recorded"}</p>
+          {!!review.earlierTransactions && <p>{review.earlierTransactions} previously saved transaction{review.earlierTransactions === 1 ? "" : "s"} before this spreadsheet are included in the unit balance, without being imported again.</p>}
           {review.opening && <p>Opening evidence: {review.opening.units} units on {review.opening.date} · {review.opening.reference} (reviewed for {review.candidate.owner}; no purchase inferred)</p>}
           <p>Opening + statement net units: {review.expectedUnits?.toLocaleString("en-IN", { maximumFractionDigits: 4 })}
             {" · "}Current holding: {review.candidate.units?.toLocaleString("en-IN", { maximumFractionDigits: 4 }) ?? "unknown"}</p>
@@ -183,7 +185,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
               : "The units do not reconcile. This file may be incomplete, the selected holding may be wrong, or other transactions may be missing. Nothing can be imported until reviewed."}
           </p>}
           {!!review.extraTransactions && <p className="text-destructive">
-            {review.extraTransactions} saved transactions for this holding are not in this file. Resolve them before importing a supposedly complete history.
+            {review.extraTransactions} saved transactions on or after this file begins are not in it. Resolve them before importing.
           </p>}
         </div>}
         {conflicts > 0 && <p className="text-sm text-destructive">

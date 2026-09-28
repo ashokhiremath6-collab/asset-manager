@@ -188,9 +188,20 @@ export function planFundHistoryBalance(
   opening?: { date: string; units: number } | null,
 ) {
   const matchedIds = new Set(rows.flatMap(r => r.status === "MATCHED" ? [r.matchedId] : []));
+  const firstFileDate = rows.reduce((first, row) => row.date < first ? row.date : first, rows[0].date);
+  // A later spreadsheet is not a complete lifetime ledger. Earlier saved
+  // transactions for this exact selected position remain part of its balance;
+  // do not demand that they appear again in the spreadsheet.
+  const earlier = opening ? [] : relevant.filter(t =>
+    t.tradeDate < firstFileDate && !matchedIds.has(t.id) &&
+    ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT"].includes(t.action));
+  const earlierUnits = earlier.reduce((sum, t) =>
+    sum + (t.action === "SELL" || t.action === "SWITCH_OUT" ? -t.quantity : t.quantity), 0);
   const extraTransactions = relevant.filter(t =>
-    ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT"].includes(t.action) && !matchedIds.has(t.id)).length;
-  const expectedUnits = (opening?.units || 0) + rows.reduce((n, r) => n + (r.action === "SELL" ? -r.units : r.units), 0);
+    ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT"].includes(t.action) && !matchedIds.has(t.id) &&
+    (opening || t.tradeDate >= firstFileDate)).length;
+  const expectedUnits = (opening?.units || earlierUnits) +
+    rows.reduce((n, r) => n + (r.action === "SELL" ? -r.units : r.units), 0);
   const tolerance = Math.max(0.02, mfStoredUnitRoundingTolerance(Math.max(candidate.units || 0, expectedUnits)));
   const atFullBalance = candidate.units != null && Math.abs(candidate.units - expectedUnits) <= tolerance;
   const cutoff = candidate.snapshotDate;
@@ -203,7 +214,7 @@ export function planFundHistoryBalance(
     row.status === "MATCHED" && !!cutoff && row.date > cutoff &&
     relevant.find(t => t.id === row.matchedId)?.entryMode !== "APPLIED");
   const statementBalance = cutoff ? rows.filter(r => r.date <= cutoff)
-    .reduce((sum, row) => sum + (row.action === "SELL" ? -row.units : row.units), opening?.units || 0) : null;
+    .reduce((sum, row) => sum + (row.action === "SELL" ? -row.units : row.units), opening?.units || earlierUnits) : null;
   const atStatementBalance = cutoff != null && candidate.units != null &&
     Math.abs(candidate.units - (statementBalance! + matchedAfter)) <= tolerance;
   const applyRows = !opening && !atFullBalance && atStatementBalance
@@ -214,7 +225,7 @@ export function planFundHistoryBalance(
   const balanced = extraTransactions === 0 && (atFullBalance || (!opening && atStatementBalance && !unappliedMatchedAfter && canApply &&
     rows.every(r => r.status !== "NEW" || r.date <= cutoff! || r.action === "SELL")));
   return { expectedUnits, gapUnits: candidate.units == null ? null : candidate.units - expectedUnits,
-    extraTransactions, balanced, applyRows,
+    earlierTransactions: earlier.length, extraTransactions, balanced, applyRows,
     projectedUnits: candidate.units == null ? null : candidate.units -
       applyRows.reduce((sum, row) => sum + row.units, 0) };
 }
@@ -291,7 +302,7 @@ export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source
   if (opening && opening.date >= firstDate) throw new Error("Opening evidence must predate every imported transaction.");
   const transactions = relevant.filter(t => t.action !== "OPENING_UNITS");
   const rows = reconcileFundHistory(source.rows, transactions);
-  const { expectedUnits, gapUnits, extraTransactions, balanced, applyRows, projectedUnits } =
+  const { expectedUnits, gapUnits, earlierTransactions, extraTransactions, balanced, applyRows, projectedUnits } =
     planFundHistoryBalance(rows, transactions, candidate, opening);
   // Bind confirmation to file, target, present balance and effective ledger.
   const receipt = sha(JSON.stringify([source.fileHash, candidate, opening, relevant.map(t => [
@@ -300,7 +311,7 @@ export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source
   return { candidates, rows, scheme: source.scheme, nonFinancial: source.nonFinancial,
     coverageNote: source.coverageNote,
     candidate, expectedUnits, gapUnits, balanced: balanced && (!savedOpenings.length || !!opening),
-    extraTransactions, receipt, opening, openingRecords,
+    earlierTransactions, extraTransactions, receipt, opening, openingRecords,
     applyCount: applyRows.length, projectedUnits };
 }
 
