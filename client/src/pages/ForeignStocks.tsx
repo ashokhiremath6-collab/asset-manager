@@ -988,14 +988,36 @@ export default function ForeignStocks() {
                   );
                 })}
               </div>
+              {wealthParsed.sourceKind === "dbs-investment-statement" && wealthParsed.transactionEvents?.some((row: any) =>
+                wealthTransactionSelections.has(row.canonicalRowId) &&
+                ["UNPRICED", "NEEDS_ACTION", "PENDING"].includes(row.settlementStatus)) && (
+                <section className="rounded-md border border-amber-300 bg-amber-50 p-3 space-y-2" aria-label="DBS statement review" data-testid="dbs-statement-review">
+                  <h3 className="text-sm font-semibold">DBS statement review</h3>
+                  <p className="text-xs">Only these items need review. DBS’s printed holdings and settled cash are kept as stated; no missing payment is invented.</p>
+                  {wealthParsed.transactionEvents.filter((row: any) =>
+                    wealthTransactionSelections.has(row.canonicalRowId) &&
+                    ["UNPRICED", "NEEDS_ACTION", "PENDING"].includes(row.settlementStatus)).map((row: any) => (
+                    <div key={row.canonicalRowId} className="flex items-start justify-between gap-2 text-xs">
+                      <span>{formatAssetDate(row.transactionDate)} · {row.securityName || row.cashAccount || "Investment cash"}:
+                        {" "}{row.settlementStatus === "PENDING" ? "DBS marks this pending; no input needed until the next statement."
+                          : row.settlementStatus === "UNPRICED" ? "The settlement amount is not printed. Please identify the outcome below."
+                          : "The printed transaction type needs your classification below."}</span>
+                      {row.settlementStatus !== "PENDING" && <button type="button" className="shrink-0 underline font-medium"
+                        onClick={() => document.getElementById(`dbs-review-${row.canonicalRowId}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}>
+                        Enter details
+                      </button>}
+                    </div>
+                  ))}
+                </section>
+              )}
               {wealthParsed.transactionEvents?.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-sm font-medium">Investment transactions</p>
                   <div className="max-h-52 space-y-1 overflow-y-auto rounded-md border p-2">
                     {wealthParsed.transactionEvents.map((row: any) => {
                       const checked = wealthTransactionSelections.has(row.canonicalRowId);
-                      return <label key={row.canonicalRowId} className="flex cursor-pointer items-start gap-2 rounded p-2 text-xs hover:bg-muted/40">
-                        <Checkbox checked={checked} onCheckedChange={() => setWealthTransactionSelections(current => {
+                      return <div key={row.canonicalRowId} id={`dbs-review-${row.canonicalRowId}`} className="flex items-start gap-2 rounded p-2 text-xs hover:bg-muted/40">
+                        <Checkbox aria-label={`Include ${row.action} on ${formatAssetDate(row.transactionDate)}`} checked={checked} onCheckedChange={() => setWealthTransactionSelections(current => {
                           const next = new Set(current);
                           if (checked) next.delete(row.canonicalRowId); else next.add(row.canonicalRowId);
                             invalidateWealthReconciliation();
@@ -1006,9 +1028,9 @@ export default function ForeignStocks() {
                           <span className="font-medium">{formatAssetDate(row.transactionDate)} · {row.action} · {row.securityName || row.cashAccount || "Investment cash"}</span>
                           <span className="mt-0.5 block text-muted-foreground">
                             {row.quantity ? `${row.quantity} units · ` : ""}{row.currency} {row.settlementStatus === "PENDING"
-                              ? `${Math.abs(Number(row.nativeCredit ?? row.nativeDebit ?? 0)).toLocaleString()} printed, not settled`
+                              ? row.legKind === "SECURITY" ? "security movement pending" : `${Math.abs(Number(row.nativeCredit ?? row.nativeDebit ?? 0)).toLocaleString()} printed, not settled`
                               : row.signedCashAmount == null ? "amount unavailable" : Math.abs(Number(row.signedCashAmount)).toLocaleString()} · {row.legKind}
-                            {row.settlementStatus === "PENDING" ? " · Pending settlement (not in closing cash)" : row.settlementStatus === "UNPRICED" ? " · Unpriced redemption (return unavailable)" : row.settlementStatus === "NEEDS_ACTION" ? " · Action needs your review" : ""}
+                            {row.settlementStatus === "PENDING" ? ` · Pending settlement (not in closing ${row.legKind === "SECURITY" ? "holdings" : "cash"})` : row.settlementStatus === "UNPRICED" ? " · Unpriced redemption (return unavailable)" : row.settlementStatus === "NEEDS_ACTION" ? " · Action needs your review" : ""}
                             {row.reference ? ` · Ref ${row.reference}` : ""}
                           </span>
                           {row.warnings?.map((warning: string) => <span key={warning} className="block text-amber-700">{warning}</span>)}
@@ -1060,7 +1082,7 @@ export default function ForeignStocks() {
                           </span>}
                         </span>
                         <Badge variant="outline">{Math.round(Number(row.confidence || 0) * 100)}%</Badge>
-                      </label>;
+                      </div>;
                     })}
                   </div>
                 </div>

@@ -227,6 +227,37 @@ async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
   return state;
 }
 
+test("DBS review window exposes missing settlement questions without deselecting their rows", async ({ page }) => {
+  await setup(page);
+  await page.route("**/api/snapshots/upload-wealth-register", route => route.fulfill(json({
+    sourceKind: "dbs-investment-statement", parseSessionId: "test-session",
+    reportTitle: "DBS Investment Statement", reportDate: "2026-08-31",
+    reportingCurrency: "SGD", reportingTotal: 100,
+    groups: [{ groupKey: "Equity", section: "Equity", classification: "Equity", subcategory: "Equity",
+      assetType: "FOREIGN_STOCKS", reportingTotal: 100, holdings: [{ companyName: "Synthetic Note", currency: "USD", currentValue: 100 }] }],
+    errors: [], transactionEvents: [
+      { canonicalRowId: "unpriced-a", transactionDate: "2026-08-20", action: "REDEMPTION",
+        securityName: "Synthetic Note", currency: "USD", quantity: 100, legKind: "SECURITY",
+        settlementStatus: "UNPRICED", signedCashAmount: null, reference: "SYNTH-1", confidence: 0.65 },
+      { canonicalRowId: "pending-b", transactionDate: "2026-08-30", action: "INTEREST",
+        securityName: "Synthetic Note", currency: "USD", legKind: "CASH", nativeCredit: 5,
+        settlementStatus: "PENDING", signedCashAmount: null, reference: "SYNTH-2", confidence: 0.95 },
+    ],
+  })));
+  await clickEntryAction(page, "button-import-lrs");
+  await page.getByTestId("input-wealth-file").setInputFiles({
+    name: "dbs-synthetic.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4"),
+  });
+  const review = page.getByTestId("dbs-statement-review");
+  await expect(review).toBeVisible();
+  await expect(review).toContainText("settlement amount is not printed");
+  await expect(review).toContainText("no input needed");
+  await review.getByRole("button", { name: "Enter details" }).click();
+  await page.getByRole("combobox", { name: "Settlement outcome for Synthetic Note" }).selectOption("unknown");
+  await page.getByRole("textbox", { name: "Settlement evidence for Synthetic Note" }).fill("Awaiting next DBS statement");
+  await expect(page.getByRole("checkbox", { name: /Include REDEMPTION/ })).toBeChecked();
+});
+
 test("LRS retries a temporary holdings failure without showing an empty portfolio", async ({ page }) => {
   const state = await setup(page);
   let attempts = 0;

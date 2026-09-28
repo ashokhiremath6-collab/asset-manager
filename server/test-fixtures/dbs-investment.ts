@@ -37,7 +37,7 @@ export function dbsPdf(pages = dbsPages()): Buffer {
 }
 
 /** Synthetic positioned tables for actual upload/confirm regression tests. */
-export function dbsSettlementPages(kind: "pending" | "unpriced" | "unclear"): DbsPositionedPage[] {
+export function dbsSettlementPages(kind: "pending" | "pending-continuation" | "unpriced" | "unclear"): DbsPositionedPage[] {
   const pages = dbsPages();
   const lines = pages[0].lines;
   const add = (y: number, items: Array<[number, string]>) => lines.push({
@@ -45,7 +45,7 @@ export function dbsSettlementPages(kind: "pending" | "unpriced" | "unclear"): Db
     line: items.map(([, text]) => text).join(" "),
   });
   lines.splice(lines.findIndex(row => row.line.includes("Additional Information")), 1);
-  if (kind === "pending") {
+  if (kind === "pending" || kind === "pending-continuation") {
     for (const row of lines) {
       if (row.line.includes("Total Asset 120.00")) {
         row.line = row.line.replace("120.00", "130.00");
@@ -70,6 +70,17 @@ export function dbsSettlementPages(kind: "pending" | "unpriced" | "unclear"): Db
     add(730, [[40, "20-AUG-2026"], [144, "22-AUG-2026"], [246, "US0000000001"], [349, "Synthetic Security"], [642, "1"], [770, "SGD"]]);
     add(710, [[40, "652008888"], [144, kind === "unclear" ? "Note Event" : "Redemption"],
       ...(kind === "unclear" ? [[770, "75.00"] as [number, string]] : [])]);
+  }
+  if (kind === "pending-continuation") {
+    const activity = lines.splice(lines.findIndex(row => row.items.some(item => item.text === "652009999")), 1)[0];
+    lines.sort((a, b) => b.y - a.y);
+    return [pages[0], { page: 2, lines: [
+      { page: 2, y: 1200, items: [{ x: 40, text: "Your Transactional Details" }], line: "Your Transactional Details" },
+      { page: 2, y: 1180, items: [{ x: 40, text: "Cash Transaction" }], line: "Cash Transaction" },
+      { page: 2, y: 1160, items: [{ x: 40, text: "Account No. MCSA TEST-SGD-1" }], line: "Account No. MCSA TEST-SGD-1" },
+      { ...activity, page: 2, y: 1120 },
+      { page: 2, y: 1000, items: [{ x: 40, text: "Additional Information" }], line: "Additional Information" },
+    ] }];
   }
   add(600, [[40, "Additional Information"]]);
   lines.sort((a, b) => b.y - a.y);

@@ -313,7 +313,10 @@ export function dbsExtractedCashBalancesMatch(
     );
     const entry = balances.get(account) || { currency };
     entry.opening ??= parseAmount(block.match(/Balance\s+carried\s+forward\s+([\d,]+(?:\.\d+)?)/i)?.[1]);
-    const closing = parseAmount(block.match(/Balance\s+in\s+your\s+favour\s+([\d,]+(?:\.\d+)?)/i)?.[1]);
+    // DBS sometimes prints a zero closing balance as just "Balance".
+    // The pending-inclusive balance is separate and must never replace it.
+    const closing = parseAmount(block.match(/Balance\s+in\s+your\s+favour\s+([\d,]+(?:\.\d+)?)/i)?.[1])
+      ?? parseAmount(block.match(/^\s*\d{1,2}[-/][A-Z]{3}[-/]\d{4}\s+Balance\s+([\d,]+(?:\.\d+)?)[ \t]*$/im)?.[1]);
     if (closing != null) entry.closing = closing;
     balances.set(account, entry);
   }

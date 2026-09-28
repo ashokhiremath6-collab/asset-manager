@@ -347,6 +347,8 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   const isTransactionTable = (row: DbsPositionedLine) =>
     /(?:Cash|Equity|Fixed Income|Fund)\s+Transaction/i.test(row.line);
   const isAccountLine = (row: DbsPositionedLine) => /\bAccount\s+No\./i.test(row.line);
+  const isPendingHeading = (row: DbsPositionedLine) =>
+    /^\s*Pending\s+settlement\s+transactions\s*:?\s*$/i.test(row.line);
   const isTransactionSummary = (row: DbsPositionedLine) =>
     /\b(?:balance carried|balance in your favour|total)\b/i.test(row.line) ||
     /^\d{1,2}[-/][A-Z]{3}[-/]\d{4}\s+Balance\b/i.test(row.line);
@@ -361,13 +363,29 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     row.items.some(item => item.x < 250 && /^\d{5,}$/.test(clean(item.text)));
   for (let index = 0; index < transactionLines.length; index++) {
     const row = transactionLines[index];
-    if (isTransactionTable(row)) { table = clean(row.line); afterClosingBalance = false; pendingSection = false; continue; }
+    if (isTransactionTable(row)) {
+      const nextTable = clean(row.line);
+      // A page break repeats the same table header and account, including
+      // between a pending heading and the rows that follow it.
+      if (nextTable !== table) { afterClosingBalance = false; pendingSection = false; }
+      table = nextTable;
+      continue;
+    }
     const account = row.line.match(/Account\s+No\.?\s+(MCSA\s+[A-Z0-9 -]+-[A-Z]{3}-\d+)/i)?.[1];
-    if (account) { cashAccount = clean(account); afterClosingBalance = false; pendingSection = false; continue; }
+    if (account) {
+      const nextAccount = clean(account);
+      if (nextAccount !== cashAccount) { afterClosingBalance = false; pendingSection = false; }
+      cashAccount = nextAccount;
+      continue;
+    }
     if (/Balance\s+in\s+your\s+favour/i.test(row.line)) { afterClosingBalance = true; continue; }
-    if (/Pending\s+settlement\s+transactions/i.test(row.line)) {
-      if (!/cash\s+transaction/i.test(table) || !afterClosingBalance) {
-        validationErrors.push("Pending settlement activity is not after a printed cash closing balance.");
+    if (/^\d{1,2}[-/][A-Z]{3}[-/]\d{4}\s+Balance\s+[\d,.]+\s*$/i.test(row.line)) {
+      afterClosingBalance = true;
+      continue;
+    }
+    if (isPendingHeading(row)) {
+      if (/cash\s+transaction/i.test(table) && !afterClosingBalance) {
+        validationErrors.push("Pending cash settlement activity is not after a printed cash closing balance.");
       }
       pendingSection = true;
       continue;
@@ -384,7 +402,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     eligibleTransactionRows++;
     const end = transactionLines.findIndex((candidate, candidateIndex) => candidateIndex > index &&
       (isPotentialTransactionStart(candidate) || isTransactionTable(candidate) ||
-        isAccountLine(candidate) || isTransactionSummary(candidate)));
+        isAccountLine(candidate) || isTransactionSummary(candidate) || isPendingHeading(candidate)));
     const block = transactionLines.slice(index, end < 0 ? transactionLines.length : end);
     const items = block.flatMap(candidate => candidate.items);
     const transactionDate = date(inBand(row.items, 25, 112).join(" "));
@@ -450,14 +468,34 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       debit,
       credit,
        cashAccount: cash ? cashAccount : null, rowOrdinal: ++ordinal, legKind: cash ? "CASH" : "SECURITY",
-       settlementStatus: reviewedAction === "REVIEW" ? "NEEDS_ACTION" : cash && pendingSection ? "PENDING" : amount === null && reviewedAction !== "SPLIT" && !cash ? "UNPRICED" : "SETTLED",
-       pendingAfterClose: cash && pendingSection,
+       settlementStatus: reviewedAction === "REVIEW" ? "NEEDS_ACTION" : pendingSection ? "PENDING" : amount === null && reviewedAction !== "SPLIT" && !cash ? "UNPRICED" : "SETTLED",
+       pendingAfterClose: pendingSection,
        tableSource: table, classification, rawText: block.map(value => value.line).join(" ") });
     parsedTransactionRows++;
     index += block.length - 1;
   }
   if (eligibleTransactionRows !== parsedTransactionRows) {
     validationErrors.push("Not every Transactional Details activity row was consumed.");
+  }
+  // A security redemption often omits Settlement Amt. while the cash table
+  // prints its payment under the *same reference, currency and value date*.
+  // Use that explicit second leg only when it is one-to-one and settled.
+  // Pending credits must not price the security leg in the current statement.
+  for (const security of transactions) {
+    if (security.legKind !== "SECURITY" || security.action !== "REDEMPTION" ||
+        security.settlementStatus !== "UNPRICED" || !security.reference) continue;
+    const matchingSecurity = transactions.filter(row =>
+      row.legKind === "SECURITY" && row.action === "REDEMPTION" &&
+      row.reference === security.reference && row.currency === security.currency);
+    const matchingCash = transactions.filter(row =>
+      row.legKind === "CASH" && row.action === "REDEMPTION" &&
+      row.settlementStatus === "SETTLED" && row.reference === security.reference &&
+      row.currency === security.currency && row.valueDate === security.valueDate &&
+      typeof row.credit === "number" && row.credit > 0);
+    if (matchingSecurity.length !== 1 || matchingCash.length !== 1) continue;
+    security.amount = matchingCash[0].credit;
+    security.settlementStatus = "SETTLED";
+    security.settlementEvidence = "PAIRED_CASH";
   }
   if (!statementDate || !portfolio || !groups.size) {
     validationErrors.push("Required DBS statement identity or Portfolio Details data is missing.");

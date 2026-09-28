@@ -819,6 +819,29 @@ test("deterministically parses positioned DBS holding blocks and physical transa
     assert.deepEqual(rows.map(row => row.action), ["FX_IN", "CASH_TRANSFER_OUT", "SELL", "REDEMPTION"]);
     assert.equal(rows[3].classification, "Mutual Fund");
   }
+  const pairedRedemptionPages = structuredClone(positionedPages);
+  pairedRedemptionPages[2].lines.find(row => row.y === 700)!.items =
+    pairedRedemptionPages[2].lines.find(row => row.y === 700)!.items.filter(item => item.x !== 770);
+  const pairedRedemption = parseDbsConsolidatedPositionedPages(pairedRedemptionPages);
+  assert.equal(pairedRedemption.recognized, true);
+  if (pairedRedemption.recognized) {
+    const rows = pairedRedemption.extraction.transactions as Array<{ legKind: string; action: string; amount: number | null; settlementStatus: string }>;
+    const security = rows.find(row => row.legKind === "SECURITY" && row.action === "REDEMPTION");
+    assert.equal(security?.settlementStatus, "SETTLED");
+    assert.equal(security?.amount, 200);
+    const normalized = normalizeWealthRegisterPdfExtraction(pairedRedemption.extraction, "dbs-investment-statement");
+    assert.ok(normalized?.transactionEvents?.find(row => row.legKind === "SECURITY" && row.action === "REDEMPTION")
+      ?.warnings.some(warning => /same-reference printed DBS cash credit/.test(warning)));
+  }
+  pairedRedemptionPages[2].lines.splice(5, 0,
+    line(3, 810, [[40, "03-JAN-2026"], [112, "04-JAN-2026"], [177, "652000002"], [221, "Redemption"], [336, "Different cash receipt"], [690, "25"], [760, "325"]]));
+  const ambiguousPair = parseDbsConsolidatedPositionedPages(pairedRedemptionPages);
+  assert.equal(ambiguousPair.recognized, true);
+  if (ambiguousPair.recognized) {
+    const security = (ambiguousPair.extraction.transactions as Array<{ legKind: string; action: string; settlementStatus: string }>)
+      .find(row => row.legKind === "SECURITY" && row.action === "REDEMPTION");
+    assert.equal(security?.settlementStatus, "UNPRICED");
+  }
   const unsupportedPages = structuredClone(positionedPages);
   unsupportedPages[2].lines.find(row => row.y === 840)!.items.find(item => item.x === 221)!.text = "Unknown Movement";
   const needsReview = parseDbsConsolidatedPositionedPages(unsupportedPages);
@@ -880,6 +903,56 @@ test("pending cash and unpriced redemptions remain distinct from settled flows i
       assert.equal(event?.printedAmount, 75);
     }
   }
+});
+
+test("DBS pending cash continues across a repeated page header and a bare closing Balance", async () => {
+  const { dbsSettlementPages, dbsPdf } = await import("./test-fixtures/dbs-investment");
+  const { extractDbsPositionedPages } = await import("./dbs-consolidated-statement-parser");
+  const { tryParseWealthRegisterPdf } = await import("./wealth-register-pdf-parser");
+  const pages = dbsSettlementPages("pending-continuation");
+  const closing = pages[0].lines.find(row => row.line.includes("Balance in your favour"))!;
+  closing.line = "31-AUG-2026 Balance 10.00";
+  closing.items = [{ x: 40, text: "31-AUG-2026" }, { x: 336, text: "Balance" }, { x: 775, text: "10.00" }];
+  const pdf = dbsPdf(pages);
+  const positioned = parseDbsConsolidatedPositionedPages(await extractDbsPositionedPages(new Uint8Array(pdf)));
+  assert.equal(positioned.recognized, true);
+  if (!positioned.recognized) return;
+  const transactions = positioned.extraction.transactions as Array<{ settlementStatus: string; pendingAfterClose: boolean }>;
+  assert.equal(transactions.length, 1);
+  assert.equal(transactions[0].settlementStatus, "PENDING");
+  assert.equal(transactions[0].pendingAfterClose, true);
+  assert.equal(dbsExtractedCashBalancesMatch(positioned.transactionalText!, transactions), true);
+  const full = await tryParseWealthRegisterPdf(pdf);
+  assert.equal(full?.transactionEvents?.[0]?.settlementStatus, "PENDING");
+});
+
+test("security redemption printed under Pending settlement is preserved but excluded from the closing quantity", async () => {
+  const { dbsSettlementPages, dbsPdf } = await import("./test-fixtures/dbs-investment");
+  const { extractDbsPositionedPages } = await import("./dbs-consolidated-statement-parser");
+  const { normalizeDbsLrsTransactions, reconcileLrsHoldings } = await import("./dbs-lrs-transactions");
+  const pages = dbsSettlementPages("unpriced");
+  const lines = pages[0].lines;
+  lines.find(row => row.line === "Equity Transaction")!.y = 780;
+  const settledPurchase = [
+    { page: 1, y: 760, items: [{ x: 40, text: "01-AUG-2026" }, { x: 144, text: "02-AUG-2026" }, { x: 246, text: "US0000000001" }, { x: 349, text: "Synthetic Security" }, { x: 642, text: "1" }, { x: 770, text: "SGD" }], line: "" },
+    { page: 1, y: 740, items: [{ x: 40, text: "652008889" }, { x: 144, text: "Buy" }, { x: 770, text: "50.00" }], line: "" },
+  ];
+  settledPurchase.forEach(row => { row.line = row.items.map(item => item.text).join(" "); lines.push(row); });
+  const activity = lines.find(row => row.y === 730)!;
+  activity.y = 690;
+  activity.items[0].text = "02-SEP-2026";
+  activity.line = activity.items.map(item => item.text).join(" ");
+  lines.find(row => row.y === 710)!.y = 670;
+  lines.push({ page: 1, y: 720, line: "Pending settlement transactions:", items: [{ x: 40, text: "Pending settlement transactions:" }] });
+  lines.sort((a, b) => b.y - a.y);
+  const parsed = parseDbsConsolidatedPositionedPages(await extractDbsPositionedPages(new Uint8Array(dbsPdf(pages))));
+  assert.equal(parsed.recognized, true);
+  if (!parsed.recognized) return;
+  const normalized = normalizeDbsLrsTransactions(parsed.extraction.transactions as any[]);
+  assert.deepEqual(normalized.errors, []);
+  assert.deepEqual(normalized.rows.map(row => row.settlementStatus), ["SETTLED", "PENDING"]);
+  const holding = { securityCode: "US0000000001", securityName: "Synthetic Security", quantity: 1 };
+  assert.equal(reconcileLrsHoldings([{ ...holding, quantity: 0 }], [holding], normalized.rows).reconciled, true);
 });
 
 test("a later printed cash settlement reconciles from the last settled close without counting earlier pending activity", async () => {

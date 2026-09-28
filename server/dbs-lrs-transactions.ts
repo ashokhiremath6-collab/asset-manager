@@ -28,6 +28,7 @@ export interface DbsLrsTransactionInput {
   classification?: unknown;
   rawText?: unknown;
   settlementStatus?: unknown;
+  settlementEvidence?: unknown;
   pendingAfterClose?: unknown;
 }
 
@@ -126,7 +127,9 @@ export function normalizeDbsLrsTransactions(
     const amount = finite(input.amount);
     const settlementStatus = clean(input.settlementStatus).toUpperCase() || "SETTLED";
     if (!["SETTLED", "PENDING", "UNPRICED", "NEEDS_ACTION", "NONCASH"].includes(settlementStatus) ||
-        (settlementStatus === "PENDING" && (legKind !== "CASH" || (debit === null) === (credit === null))) ||
+        (settlementStatus === "PENDING" && (input.pendingAfterClose !== true ||
+          (legKind === "CASH" ? (debit === null) === (credit === null)
+            : legKind !== "SECURITY" || action !== "REDEMPTION" || debit !== null || credit !== null))) ||
         (settlementStatus === "NEEDS_ACTION" && action !== "REVIEW") ||
         (settlementStatus === "NONCASH" && (legKind !== "SECURITY" || action !== "DELIVERY_IN" || amount !== null || debit !== null || credit !== null)) ||
         (settlementStatus === "UNPRICED" && (legKind !== "SECURITY" || action !== "REDEMPTION" || amount !== null || debit !== null || credit !== null)) ||
@@ -172,7 +175,8 @@ export function normalizeDbsLrsTransactions(
     if (!reference) warnings.push("Statement reference is absent; row cannot be confidently paired.");
     if (settlementStatus === "UNPRICED") warnings.push("Redemption settlement amount is not printed; return cash flow is unavailable until a priced settlement is evidenced.");
     if (settlementStatus === "NEEDS_ACTION") warnings.push("Printed transaction type is not recognized; choose its unit movement before import. No cash flow has been inferred.");
-    if (settlementStatus === "PENDING") warnings.push("Pending settlement after the printed closing balance; excluded from settled cash and returns until a later statement confirms settlement.");
+    if (settlementStatus === "PENDING") warnings.push("Pending settlement outside the statement's settled closing position; excluded from current balances and returns until a later statement confirms settlement.");
+    if (input.settlementEvidence === "PAIRED_CASH") warnings.push("Redemption amount comes from the same-reference printed DBS cash credit; the security row does not print it separately.");
     rows.push({
       canonicalRowId: rowFingerprint.slice(0, 24), rowFingerprint, reference,
       transactionDate, valueDate: iso(input.valueDate), action, securityCode,
@@ -233,7 +237,7 @@ export function reconcileLrsHoldings(
       .reduce((sum, row) => sum + row.quantity, 0);
     const close = closing.filter(row => keyFor(row.securityCode, row.securityName, row.isin) === key)
       .reduce((sum, row) => sum + row.quantity, 0);
-    const movement = rows.filter(row => row.legKind === "SECURITY" && keyFor(row.securityCode, row.securityName) === key)
+    const movement = rows.filter(row => row.legKind === "SECURITY" && row.settlementStatus !== "PENDING" && keyFor(row.securityCode, row.securityName) === key)
       .reduce((sum, row) => sum + (
         row.action === "BUY" || row.action === "SUBSCRIPTION" ? row.quantity :
         row.action === "SELL" || row.action === "REDEMPTION" ? -row.quantity :
@@ -244,7 +248,7 @@ export function reconcileLrsHoldings(
   });
   // A security transaction without a matching opening/closing identity must
   // never disappear from the balance equation.
-  const unmatched = rows.filter(row => row.legKind === "SECURITY" &&
+  const unmatched = rows.filter(row => row.legKind === "SECURITY" && row.settlementStatus !== "PENDING" &&
     !keys.has(keyFor(row.securityCode, row.securityName)) &&
     ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT"].includes(row.action));
   const exceptions = instruments.filter(row => !row.reconciled).map(row =>
