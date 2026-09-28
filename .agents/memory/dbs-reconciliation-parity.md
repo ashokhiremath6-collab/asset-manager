@@ -14,3 +14,9 @@ Never weaken or remove the final reconciliation inside the import transaction.
 **Why:** The predecessor database state can change after the user rechecks.
 
 **How to apply:** Confirmation must validate the receipt and then rerun reconciliation under the import lock. If the equation fails, report opening, selected movement, closing, and difference for each instrument or cash account.
+
+Import historical DBS statements in date order rather than inferring intervening movements from later closing balances. Cashless corporate-action share changes require an explicit statement transaction; ticker changes can retain identity when both statements print the same ISIN.
+
+**Why:** An April-to-August comparison made a documented July split look like an unexplained share increase, and skipped months hid real cash movements. A zero-cash split and an unchanged ISIN are evidence; a changed valuation or name alone is not.
+
+**How to apply:** Keep the mismatch block for missing monthly statements. Check the preceding statement's holdings and cash balance, account and classification, transaction selection, and printed corporate-action rows before changing the reconciliation rule.
