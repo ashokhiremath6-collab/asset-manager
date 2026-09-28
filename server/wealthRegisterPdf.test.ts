@@ -804,6 +804,27 @@ test("deterministically parses positioned DBS holding blocks and physical transa
       .transactions.find(row => row.action === "SPLIT");
     assert.equal(split?.amount, null);
   }
+  const printedTypePages = structuredClone(positionedPages);
+  const cashRows = printedTypePages[2].lines;
+  cashRows.find(row => row.y === 840)!.items.find(item => item.x === 221)!.text = "Forex (Board Rate)";
+  cashRows.find(row => row.y === 820)!.items.find(item => item.x === 221)!.text = "Client Money Transfer";
+  cashRows.find(row => row.y === 820)!.items.find(item => item.x === 690)!.x = 610;
+  cashRows.splice(3, 0, line(3, 850, [[40, "31-DEC-2025"], [336, "Balance"]]));
+  cashRows.find(row => row.y === 740)!.items[0].text = "Fund Transaction";
+  cashRows.find(row => row.y === 720)!.items.find(item => item.x === 246)!.text = "OMGSAAU ID(USD)";
+  const printedTypeResult = parseDbsConsolidatedPositionedPages(printedTypePages);
+  assert.equal(printedTypeResult.recognized, true);
+  if (printedTypeResult.recognized) {
+    const rows = (printedTypeResult.extraction as { transactions: Array<{ action: string; classification: string | null }> }).transactions;
+    assert.deepEqual(rows.map(row => row.action), ["FX_IN", "CASH_TRANSFER_OUT", "SELL", "REDEMPTION"]);
+    assert.equal(rows[3].classification, "Mutual Fund");
+  }
+  const unsupportedPages = structuredClone(positionedPages);
+  unsupportedPages[2].lines.find(row => row.y === 840)!.items.find(item => item.x === 221)!.text = "Unknown Movement";
+  assert.throws(
+    () => parseDbsConsolidatedPositionedPages(unsupportedPages),
+    /page 3 has an unsupported transaction type \(Unknown Movement\).*Nothing was staged/,
+  );
   const incompletePages = structuredClone(positionedPages);
   incompletePages[0].lines[4].items = incompletePages[0].lines[4].items.filter(item => item.x !== 735);
   assert.throws(

@@ -315,6 +315,22 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       validationErrors.push("Parsed holding coverage does not match a printed Portfolio Details subtotal.");
     }
   }
+  // A DBS "Fund Transaction" header does not name its fund subcategory.
+  // Use the exact security code and currency from this same statement's
+  // classified Portfolio Details, but never guess for exited/unknown funds.
+  const fundClassifications = new Map<string, Set<string>>();
+  for (const group of groups.values()) {
+    if (group.section !== "Fund") continue;
+    for (const holding of group.holdings) {
+      const values = holding as Record<string, unknown>;
+      const code = clean(String(values.securityCode || "")).toUpperCase();
+      const currency = String(values.currency || "").toUpperCase();
+      if (!code || !currency) continue;
+      const key = `${code}|${currency}`;
+      if (!fundClassifications.has(key)) fundClassifications.set(key, new Set());
+      fundClassifications.get(key)!.add(group.classification);
+    }
+  }
   const transactions: Record<string, unknown>[] = [];
   let table = "";
   let ordinal = 0;
@@ -327,7 +343,8 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     /(?:Cash|Equity|Fixed Income|Fund)\s+Transaction/i.test(row.line);
   const isAccountLine = (row: DbsPositionedLine) => /\bAccount\s+No\./i.test(row.line);
   const isTransactionSummary = (row: DbsPositionedLine) =>
-    /\b(?:balance carried|balance in your favour|total)\b/i.test(row.line);
+    /\b(?:balance carried|balance in your favour|total)\b/i.test(row.line) ||
+    /^\d{1,2}[-/][A-Z]{3}[-/]\d{4}\s+Balance\b/i.test(row.line);
   const isTransactionNoise = (row: DbsPositionedLine) =>
     /\b(?:Statement as of|Portfolio Number|Relationship Manager|Reference Currency|Transaction Date|Value Date|Transaction Ref|Transaction Type|Details|Security Code|Quantity|Price|Settlement Amount|Page:|DBS Bank Ltd|Co\. Reg\. No\.)\b/i.test(row.line);
   const isPotentialTransactionStart = (row: DbsPositionedLine) =>
@@ -362,7 +379,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     const reference = clean(inBand(items, cash ? 170 : 25, cash ? 221 : 112)
       .find(value => /^\d{5,}$/.test(clean(value))) || "");
     if (!reference || !transactionDate) {
-      validationErrors.push("A Transactional Details activity row has unresolved reference or date.");
+      validationErrors.push(`A Transactional Details activity row on page ${row.page} has unresolved ${!reference ? "reference" : "date"}.`);
       continue;
     }
     const currency = (cash ? cashAccount?.match(/-([A-Z]{3})-\d+$/)?.[1] : inBand(items, 770, 900).find(isCurrency))?.toUpperCase() || "";
@@ -371,27 +388,43 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       continue;
     }
     const actionText = clean(inBand(items, cash ? 221 : 112, cash ? 336 : 246).join(" "));
-    const rowAction = action(actionText);
-    if (!rowAction) {
-      validationErrors.push("A Transactional Details activity row has an unsupported transaction type.");
-      continue;
-    }
-    const classification = cash ? null : transactionClassification(table);
-    const securityCode = cash ? null : clean(inBand(items, 246, 349).join(" ")) || null;
-    const securityName = clean(inBand(items, 336, 642).join(" "));
-    const quantity = cash ? 0 : number(inBand(items, 642, 730).find(value => number(value) !== null)) || 0;
-    const amount = cash ? null : number(inBand(items, 749, 900).filter(value => number(value) !== null).at(-1));
     const debit = cash ? number(inBand(items, 610, 690).filter(value => number(value) !== null)[0]) : null;
     const credit = cash ? number(inBand(items, 690, 750).filter(value => number(value) !== null)[0]) : null;
     if (cash && ((debit === null) === (credit === null))) {
       validationErrors.push("A cash activity row does not map to exactly one debit or credit column.");
       continue;
     }
+    // DBS prints the same Forex / Client Money Transfer type on both sides of
+    // the cash ledger. The printed debit or credit column, not the label,
+    // establishes direction. Do not infer direction for security activity.
+    const rowAction = cash && /^Forex\s*\((?:Quoted|Board) Rate\)$/i.test(actionText)
+      ? (credit !== null ? "FX_IN" : "FX_OUT")
+      : cash && /^Client Money Transfer$/i.test(actionText)
+        ? (credit !== null ? "CASH_TRANSFER_IN" : "CASH_TRANSFER_OUT")
+        : action(actionText);
+    if (!rowAction) {
+      const printedType = actionText.replace(/[^A-Za-z ()/-]/g, "").slice(0, 80) || "unreadable";
+      validationErrors.push(`A Transactional Details activity row on page ${row.page} has an unsupported transaction type (${printedType}).`);
+      continue;
+    }
+    const securityCode = cash ? null : clean(inBand(items, 246, 349).join(" ")) || null;
+    const fundMatches = securityCode ? fundClassifications.get(`${securityCode.toUpperCase()}|${currency}`) : null;
+    const classification = cash ? null : transactionClassification(table) ||
+      (/^Fund\s+Transaction/i.test(table) && fundMatches?.size === 1 ? [...fundMatches][0] : null);
+    const securityName = clean(inBand(items, 336, 642).join(" "));
+    const quantity = cash ? 0 : number(inBand(items, 642, 730).find(value => number(value) !== null)) || 0;
+    const amount = cash ? null : number(inBand(items, 749, 900).filter(value => number(value) !== null).at(-1));
     // A printed stock split changes share count without a settlement amount.
     // Other security activity still requires a monetary settlement.
     if (!cash && (!classification || !securityCode || !securityName || !(quantity > 0) ||
       (amount === null && rowAction !== "SPLIT"))) {
-      validationErrors.push("A security activity row has unresolved classification, identity, quantity, or settlement amount.");
+      const missing = [
+        !classification && "classification", !securityCode && "security code",
+        !securityName && "security name", !(quantity > 0) && "quantity",
+        amount === null && rowAction !== "SPLIT" && "settlement amount",
+      ].filter(Boolean).join(", ");
+      const printedAction = actionText.replace(/[^A-Za-z ()/-]/g, "").slice(0, 80) || "activity";
+      validationErrors.push(`A security ${printedAction} row on page ${row.page} has unresolved ${missing}.`);
       continue;
     }
     transactions.push({ reference, transactionDate, valueDate: date(inBand(items, 112, cash ? 177 : 246).join(" ")), action: rowAction,
