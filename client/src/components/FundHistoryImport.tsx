@@ -5,7 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useQueryClient } from "@tanstack/react-query";
 
 type Candidate = {
-  holdingId: string; name: string; owner: string; folio: string | null;
+  holdingId: string; name: string; owner: string; entityId: string | null; folio: string | null;
   isin: string | null; units: number | null; portfolioName: string; snapshotDate: string | null;
 };
 type Row = {
@@ -17,10 +17,18 @@ type Review = {
   scheme: string; nonFinancial: number; candidates: Candidate[]; candidate?: Candidate;
   rows: Row[]; expectedUnits?: number; balanced?: boolean; extraTransactions?: number;
   applyCount?: number; projectedUnits?: number | null; receipt?: string; coverageNote?: string | null;
+  gapUnits?: number | null; opening?: { id?: string; date: string; units: number; reference: string } | null;
+  openingRecords?: { id: string; date: string; units: number; reference: string }[];
 };
 
 export function FundHistoryImport({ file, onClose }: { file: File | null; onClose: () => void }) {
   const [holdingId, setHoldingId] = useState("");
+  const [ownerId, setOwnerId] = useState("");
+  const [openingMode, setOpeningMode] = useState("");
+  const [openingRecordId, setOpeningRecordId] = useState("");
+  const [openingDate, setOpeningDate] = useState("");
+  const [openingUnits, setOpeningUnits] = useState("");
+  const [openingReference, setOpeningReference] = useState("");
   const [review, setReview] = useState<Review | null>(null);
   const [verified, setVerified] = useState(false);
   const [error, setError] = useState("");
@@ -29,14 +37,21 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  useEffect(() => { setHoldingId(""); setReview(null); setVerified(false); setError(""); }, [file]);
+  useEffect(() => { setHoldingId(""); setOwnerId(""); setOpeningMode(""); setOpeningRecordId("");
+    setOpeningDate(""); setOpeningUnits(""); setOpeningReference(""); setReview(null); setVerified(false); setError(""); }, [file]);
+  const opening = openingMode === "saved" && openingRecordId && ownerId
+    ? { mode: "saved", recordId: openingRecordId, ownerId: ownerId === "unassigned" ? null : ownerId }
+    : openingMode === "new" && ownerId
+      ? { mode: "new", date: openingDate, units: Number(openingUnits), reference: openingReference,
+        ownerId: ownerId === "unassigned" ? null : ownerId } : null;
   useEffect(() => {
     if (!file) return;
     const controller = new AbortController();
-    setLoading(true); setError(""); setVerified(false); setReview(null);
+    setLoading(true); setError(""); setVerified(false);
     const body = new FormData();
     body.append("file", file);
     if (holdingId) body.append("holdingId", holdingId);
+    if (opening) body.append("opening", JSON.stringify(opening));
     fetch("/api/fund-history/preview", { method: "POST", body, signal: controller.signal })
       .then(async response => {
         const result = await response.json();
@@ -47,7 +62,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
       .catch(e => { if (!controller.signal.aborted) setError(e.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [file, holdingId]);
+  }, [file, holdingId, ownerId, openingMode, openingRecordId, openingDate, openingUnits, openingReference]);
 
   const save = async () => {
     if (!file || !review?.receipt) return;
@@ -58,6 +73,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
       body.append("holdingId", holdingId);
       body.append("receipt", review.receipt);
       body.append("verified", String(verified));
+      if (opening) body.append("opening", JSON.stringify(opening));
       const response = await fetch("/api/fund-history/confirm", { method: "POST", body });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "The import failed. Nothing was saved.");
@@ -78,7 +94,8 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
   const conflicts = rows.filter(row => row.status === "CONFLICT").length;
   const newCount = rows.filter(row => row.status === "NEW").length;
   const matched = rows.filter(row => row.status === "MATCHED").length;
-  const disabled = loading || saving || !verified || !review?.receipt || !review.balanced || conflicts > 0;
+  const disabled = loading || saving || !!error || !verified || !review?.receipt || !review.balanced || conflicts > 0 ||
+    (!!openingMode && !ownerId);
 
   return <Dialog open={!!file} onOpenChange={open => { if (!open && !saving) onClose(); }}>
     <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
@@ -104,24 +121,66 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
         <label className="block space-y-1 text-sm">
           <span>Current mutual-fund holding to attach this history to</span>
           <select className="w-full rounded border bg-background p-2" value={holdingId} disabled={loading || saving}
-            onChange={e => setHoldingId(e.target.value)}>
+             onChange={e => { setHoldingId(e.target.value); setOwnerId(""); setOpeningMode(""); setOpeningRecordId(""); }}>
             <option value="">Choose the fund and owner</option>
             {review.candidates.map(c => <option key={c.holdingId} value={c.holdingId}>
               {c.owner} — {c.name} — {c.portfolioName} — Folio {c.folio || "not recorded"} — {c.units ?? "?"} units
             </option>)}
           </select>
         </label>
+        {review.candidate && <>
+          <label className="block space-y-1 text-sm">
+            <span>Confirm the owner of the selected holding</span>
+            <select className="w-full rounded border bg-background p-2" value={ownerId} disabled={loading || saving}
+              onChange={e => setOwnerId(e.target.value)}>
+              <option value="">Choose owner</option>
+              <option value={review.candidate.entityId || "unassigned"}>{review.candidate.owner}</option>
+            </select>
+          </label>
+          <label className="block space-y-1 text-sm">
+            <span>Dated opening-unit evidence (optional if file reconciles from zero)</span>
+            <select className="w-full rounded border bg-background p-2" value={openingMode}
+              disabled={loading || saving} onChange={e => { setOpeningMode(e.target.value); setOpeningRecordId(""); }}>
+              <option value="">No opening record</option>
+              {!!review.openingRecords?.length && <option value="saved">Use previously reviewed opening record</option>}
+              <option value="new">Enter units from a dated fund statement</option>
+            </select>
+          </label>
+          {openingMode === "saved" && <label className="block space-y-1 text-sm">
+            <span>Saved opening record</span>
+            <select className="w-full rounded border bg-background p-2" value={openingRecordId}
+              disabled={loading || saving} onChange={e => setOpeningRecordId(e.target.value)}>
+              <option value="">Choose evidence</option>
+              {review.openingRecords?.map(record => <option key={record.id} value={record.id}>
+                {record.date} · {record.units} units · {record.reference}
+              </option>)}
+            </select>
+          </label>}
+          {openingMode === "new" && <div className="rounded border p-3 space-y-2 text-sm">
+            <p>Copy the units as of a date before the first transaction. Cite the issuing fund statement and its folio or document reference. This is not a purchase or cash-flow entry.</p>
+            <label className="block">Statement balance date <input className="w-full rounded border bg-background p-2" type="date"
+              value={openingDate} disabled={saving} onChange={e => setOpeningDate(e.target.value)} /></label>
+            <label className="block">Opening units <input className="w-full rounded border bg-background p-2" type="number" min="0" step="any"
+              value={openingUnits} disabled={saving} onChange={e => setOpeningUnits(e.target.value)} /></label>
+            <label className="block">Issuer and statement / folio reference <input className="w-full rounded border bg-background p-2"
+              value={openingReference} maxLength={300} disabled={saving} onChange={e => setOpeningReference(e.target.value)} /></label>
+          </div>}
+        </>}
         {review.candidate && <div className="rounded border p-3 text-sm">
           <p>Selected: {review.candidate.owner} · {review.candidate.name}</p>
           <p>ISIN {review.candidate.isin || "not recorded"} · Folio {review.candidate.folio || "not recorded"}</p>
-          <p>Statement net units (from zero): {review.expectedUnits?.toLocaleString("en-IN", { maximumFractionDigits: 4 })}
+          {review.opening && <p>Opening evidence: {review.opening.units} units on {review.opening.date} · {review.opening.reference} (reviewed for {review.candidate.owner}; no purchase inferred)</p>}
+          <p>Opening + statement net units: {review.expectedUnits?.toLocaleString("en-IN", { maximumFractionDigits: 4 })}
             {" · "}Current holding: {review.candidate.units?.toLocaleString("en-IN", { maximumFractionDigits: 4 }) ?? "unknown"}</p>
+          {review.gapUnits != null && <p>Difference to current holding: {review.gapUnits.toLocaleString("en-IN", { maximumFractionDigits: 4 })} units</p>}
           {!!review.applyCount && <p className="font-medium">
             {review.applyCount} post-{review.candidate.snapshotDate} redemption lines will reduce this holding to approximately
             {" "}{review.projectedUnits?.toLocaleString("en-IN", { maximumFractionDigits: 4 })} units. Earlier entries will not change it.
           </p>}
           {!review.balanced && <p className="text-destructive">
-            The units do not reconcile. This file may be incomplete, the selected holding may be wrong, or other transactions may be missing. Nothing can be imported until reviewed.
+            {review.openingRecords?.length && !review.opening
+              ? "This holding has saved opening evidence. Select and review it before importing more history."
+              : "The units do not reconcile. This file may be incomplete, the selected holding may be wrong, or other transactions may be missing. Nothing can be imported until reviewed."}
           </p>}
           {!!review.extraTransactions && <p className="text-destructive">
             {review.extraTransactions} saved transactions for this holding are not in this file. Resolve them before importing a supposedly complete history.
@@ -150,7 +209,7 @@ export function FundHistoryImport({ file, onClose }: { file: File | null; onClos
         {review.candidate && <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" checked={verified} disabled={saving || !review.balanced || !!conflicts}
             onChange={e => setVerified(e.target.checked)} />
-          I verified the scheme and owner against the selected holding, and reviewed which transactions affect the current units.
+           I verified the scheme and selected owner, the dated opening statement and its reference if entered, and which transactions affect the current units. Earlier purchases remain unknown.
         </label>}
       </>}
       <div className="flex justify-end gap-2">

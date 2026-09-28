@@ -6,8 +6,8 @@ import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
-import { mfStoredUnitRoundingTolerance } from "@shared/mf-history-review";
+import { formatAssetDate } from "@shared/asset-date";
+import { isFundOpeningEvidence, projectFundHistoryBalances } from "@shared/fund-opening-history";
 import { transactionLabel } from "@shared/transaction-label";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 
@@ -34,44 +34,8 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
   const { toast } = useToast();
   const activeIds = new Set(activeTradeRows(allTrades).map(t => t.id));
   const current = trades.filter(t => activeIds.has(t.id));
-  const ordered = current.map((trade, index) => ({ trade, index })).sort((a, b) =>
-    String(assetDateToIso(a.trade.tradeDate) || "").localeCompare(String(assetDateToIso(b.trade.tradeDate) || "")) ||
-    String(a.trade.createdAt || "").localeCompare(String(b.trade.createdAt || "")) || a.index - b.index);
-  const balances = new Map<string, number>();
-  const hasOpeningPurchase = ordered.some(({ trade }) => ["BUY", "SWITCH_IN"].includes(trade.action));
-  let balance = 0;
-  let wentNegative = false;
-  let balanceIssue: string | null = !hasOpeningPurchase && ordered.length
-    ? "No recorded purchase establishes the opening unit balance." : null;
-  for (const { trade } of ordered) {
-    const quantity = Number(trade.quantity);
-    const direction = ["BUY", "SWITCH_IN"].includes(trade.action) ? 1
-      : ["SELL", "SWITCH_OUT"].includes(trade.action) ? -1
-      : trade.action === "DIVIDEND" ? 0 : null;
-    if (!assetDateToIso(trade.tradeDate) || direction == null ||
-      !Number.isFinite(quantity) || (direction !== 0 && quantity <= 0)) {
-      balanceIssue = "A transaction has an invalid date, type or unit quantity.";
-    }
-    if (!balanceIssue) {
-      balance = Math.round((balance + direction! * quantity) * 1e6) / 1e6;
-      if (balance < -1e-4) wentNegative = true;
-      balances.set(trade.id, balance);
-    }
-  }
-  const roundedFinal = !!roundoff && !balanceIssue && ordered.length > 0
-    && Math.abs(balance - roundoff.ledgerUnits) < 1e-4;
-  if (roundedFinal) {
-    balances.set(ordered[ordered.length - 1].trade.id, 0);
-    balance = 0;
-  }
-  if (!balanceIssue && ordered.length && terminalUnits != null && Number.isFinite(terminalUnits)
-    && Math.abs(balance - terminalUnits) > Math.max(1e-4,
-      mfStoredUnitRoundingTolerance(Math.max(Math.abs(balance), Math.abs(terminalUnits))))) {
-    balanceIssue = `Recorded transactions calculate ${balance.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units; the saved holding has ${terminalUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units. The saved balance may have counted a transaction already included in a statement. Use Reconcile history with statement to review and restore the statement balance. No units have been changed automatically.`;
-  }
-  if (wentNegative && !roundedFinal) {
-    balanceIssue = `${balanceIssue ? `${balanceIssue} ` : ""}The recorded balance goes below zero; check the purchase lots, transaction dates and redemption units.`;
-  }
+  const { ordered, balances, roundedFinal, balanceIssue, hasOpening } =
+    projectFundHistoryBalances(current, terminalUnits, roundoff);
   const visible = audit
     ? trades.slice().sort((a, b) => String(b.tradeDate || "").localeCompare(String(a.tradeDate || "")) ||
         String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || String(b.id).localeCompare(String(a.id)))
@@ -114,7 +78,7 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h3 className="text-sm font-semibold">{audit ? "Audit history" : "Final version"} · {visible.length} transactions</h3>
-        <p className="text-xs text-muted-foreground">Transactions recorded in this app. Final version excludes reversed and superseded entries.</p>
+        <p className="text-xs text-muted-foreground">Transactions recorded in this app. Final version excludes reversed and superseded entries. Dated opening units are position evidence, not an acquisition or cash flow.</p>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="ghost" onClick={() => { setAudit(!audit); setEditingTransaction(null); }}>{audit ? "Show final version" : "Show audit history"}</Button>
@@ -123,7 +87,7 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
     </div>
     {!audit && <p className="text-xs text-muted-foreground">Click Edit beside a transaction to change its date, units or price here. Original records remain in audit history.</p>}
     {showRunningBalance && !audit && !loading && !error && ordered.length > 0 && <>
-      <p className="text-xs text-muted-foreground">Balance after each transaction is calculated from the final recorded rows, oldest first. Same-day rows follow their saved order.</p>
+       <p className="text-xs text-muted-foreground">Balance after each transaction is calculated from the final recorded rows, oldest first. Same-day rows follow their saved order.{hasOpening ? " Units before the dated opening remain unknown; the opening is not a purchase." : ""}</p>
       {roundedFinal && <p role="status" data-testid="transaction-roundoff-note" className="rounded border border-amber-500/50 bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200" data-private>
         The final recorded balance of {roundoff!.ledgerUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units and saved residual of {roundoff!.savedUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units ({money(roundoff!.savedValue, "INR")}) are treated as zero for this fully redeemed fund. The original transactions and saved values remain in the audit record.
       </p>}
@@ -136,7 +100,11 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
       </tr></thead>
       <tbody>{visible.map(t => <tr key={t.id} data-testid={`history-transaction-${t.id}`} className="border-b">
         <td className="p-1 whitespace-nowrap">{formatAssetDate(t.tradeDate)}</td>
-        <td className="p-1">{transactionLabel(t)}</td>
+         <td className="p-1">{transactionLabel(t)}
+           {isFundOpeningEvidence(t) && <span className="block text-muted-foreground" data-private>
+             Source: {t.evidenceJson.reference}
+           </span>}
+         </td>
         <td className="p-1 text-right" data-private>{t.quantity == null ? "—" : Number(t.quantity).toLocaleString("en-IN", { maximumFractionDigits: 4 })}</td>
         {showRunningBalance && !audit && <td className="p-1 text-right font-medium tabular-nums whitespace-nowrap" data-private data-testid={`balance-after-${t.id}`}>
           {balances.has(t.id) ? balances.get(t.id)!.toLocaleString("en-IN", { maximumFractionDigits: 6 }) : "—"}
@@ -147,7 +115,7 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
         <td className={`p-1 text-right ${t.realizedGain == null ? "" : t.realizedGain >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`} data-private>{t.realizedGain == null ? "—" : money(t.realizedGain, t.currency)}</td>
         {audit && <td className="p-1">{activeIds.has(t.id) ? "Current" : t.reversalOfTransactionId ? "Reversal" : "Removed / superseded"}</td>}
         {!audit && <td><div className="flex items-center gap-1">
-          {["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT", "DIVIDEND"].includes(t.action) && <Button size="sm" variant="outline" data-testid={`button-edit-history-${t.id}`} onClick={() => setEditingTransaction(t)}>Edit</Button>}
+           {["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT", "DIVIDEND"].includes(t.action) && <Button size="sm" variant="outline" data-testid={`button-edit-history-${t.id}`} onClick={() => setEditingTransaction(t)}>Edit</Button>}
           <ActionsMenu triggerLabel={`Transaction actions ${t.id}`} items={[{ label: "Remove duplicate / transaction", destructive: true, disabled: remove.isPending, onSelect: () => { setFailure(""); setRemoving(t); } }]} />
         </div></td>}
       </tr>)}</tbody>

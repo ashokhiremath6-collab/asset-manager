@@ -14,6 +14,37 @@ const norm = (s: unknown) => String(s ?? "").trim().replace(/\s+/g, " ").toUpper
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const headers = ["SCHEME NAME", "TRANSACTION DESCRIPTION", "DATE", "NAV", "UNITS", "AMOUNT"];
 
+export type FundOpeningInput = {
+  mode: "new" | "saved";
+  recordId?: string;
+  date?: string;
+  units?: number;
+  reference?: string;
+  ownerId?: string | null;
+};
+
+export function validateFundOpening(input: FundOpeningInput | undefined, firstDate: string, ownerId: string | null) {
+  if (!input) return null;
+  if (input.ownerId !== ownerId) throw new Error("Select and verify the holding owner again.");
+  if (input.mode === "saved") {
+    if (!input.recordId || input.date || input.units != null || input.reference)
+      throw new Error("Select one saved opening record.");
+    return { mode: "saved" as const, recordId: input.recordId };
+  }
+  if (input.mode !== "new" || typeof input.date !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(input.date) || assetDateToIso(input.date) !== input.date ||
+      input.date >= firstDate)
+    throw new Error("Opening evidence must be dated before the first transaction.");
+  if (typeof input.units !== "number" || !Number.isFinite(input.units) ||
+      input.units <= 0 || input.units > 1e12)
+    throw new Error("Enter the positive units printed on the opening evidence.");
+  if (typeof input.reference !== "string" || input.reference.trim().length < 8 ||
+      input.reference.trim().length > 300)
+    throw new Error("Enter the statement issuer and a document or folio reference for the opening units.");
+  return { mode: "new" as const, date: input.date, units: input.units,
+    reference: input.reference.trim() };
+}
+
 function flatTextGrid(buffer: Buffer): unknown[][] {
   const lines = new TextDecoder("utf-8", { fatal: true }).decode(buffer)
     .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
@@ -116,7 +147,7 @@ export function parseFundHistory(buffer: Buffer, fileName = "history.xlsx") {
   const firstInstallment = rows.map(row => Number(row.description.match(/\bInstalment\s+(\d+)\s*\//i)?.[1]))
     .filter(Number.isFinite).sort((a, b) => a - b)[0];
   const coverageNote = firstInstallment > 1
-    ? `This file begins at installment ${firstInstallment}; earlier installments are not present. Current units must reconcile with the saved holding before import.`
+    ? `This file begins at installment ${firstInstallment}; earlier installments are not present. A separately reviewed dated opening balance is needed if the file alone does not reconcile.`
     : null;
   return { fileHash, rows, nonFinancial, scheme: rows[0].scheme, coverageNote };
 }
@@ -154,11 +185,12 @@ export function planFundHistoryBalance(
   rows: ReturnType<typeof reconcileFundHistory>,
   relevant: (typeof tradeTransactions.$inferSelect)[],
   candidate: { units: number | null; snapshotDate: string | null; sourceName: string | null },
+  opening?: { date: string; units: number } | null,
 ) {
   const matchedIds = new Set(rows.flatMap(r => r.status === "MATCHED" ? [r.matchedId] : []));
   const extraTransactions = relevant.filter(t =>
     ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT"].includes(t.action) && !matchedIds.has(t.id)).length;
-  const expectedUnits = rows.reduce((n, r) => n + (r.action === "SELL" ? -r.units : r.units), 0);
+  const expectedUnits = (opening?.units || 0) + rows.reduce((n, r) => n + (r.action === "SELL" ? -r.units : r.units), 0);
   const tolerance = Math.max(0.02, mfStoredUnitRoundingTolerance(Math.max(candidate.units || 0, expectedUnits)));
   const atFullBalance = candidate.units != null && Math.abs(candidate.units - expectedUnits) <= tolerance;
   const cutoff = candidate.snapshotDate;
@@ -171,23 +203,24 @@ export function planFundHistoryBalance(
     row.status === "MATCHED" && !!cutoff && row.date > cutoff &&
     relevant.find(t => t.id === row.matchedId)?.entryMode !== "APPLIED");
   const statementBalance = cutoff ? rows.filter(r => r.date <= cutoff)
-    .reduce((sum, row) => sum + (row.action === "SELL" ? -row.units : row.units), 0) : null;
+    .reduce((sum, row) => sum + (row.action === "SELL" ? -row.units : row.units), opening?.units || 0) : null;
   const atStatementBalance = cutoff != null && candidate.units != null &&
     Math.abs(candidate.units - (statementBalance! + matchedAfter)) <= tolerance;
-  const applyRows = !atFullBalance && atStatementBalance
+  const applyRows = !opening && !atFullBalance && atStatementBalance
     ? rows.filter(r => r.status === "NEW" && r.date > cutoff) : [];
   const canApply = applyRows.every(r => r.action === "SELL") &&
     !!candidate.sourceName && !/^manual entry$/i.test(candidate.sourceName.trim()) &&
     applyRows.reduce((sum, r) => sum + r.units, 0) <= (candidate.units || 0) + tolerance;
-  const balanced = extraTransactions === 0 && (atFullBalance || (atStatementBalance && !unappliedMatchedAfter && canApply &&
+  const balanced = extraTransactions === 0 && (atFullBalance || (!opening && atStatementBalance && !unappliedMatchedAfter && canApply &&
     rows.every(r => r.status !== "NEW" || r.date <= cutoff! || r.action === "SELL")));
-  return { expectedUnits, extraTransactions, balanced, applyRows,
+  return { expectedUnits, gapUnits: candidate.units == null ? null : candidate.units - expectedUnits,
+    extraTransactions, balanced, applyRows,
     projectedUnits: candidate.units == null ? null : candidate.units -
       applyRows.reduce((sum, row) => sum + row.units, 0) };
 }
 
 export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source: ReturnType<typeof parseFundHistory>,
-  selectedHoldingId?: string) {
+  selectedHoldingId?: string, openingInput?: FundOpeningInput) {
   const allPortfolios = await tx.select().from(portfolios).where(eq(portfolios.tenantId, tenantId));
   const funds = allPortfolios.filter(p => p.type === "MUTUAL_FUND" || p.type === "EQUITY_MF");
   const owners = await tx.select().from(entities).where(eq(entities.tenantId, tenantId));
@@ -223,34 +256,78 @@ export async function fundHistoryReview(tx: TenantDbTx, tenantId: string, source
   if (sourcePrefix !== holdingPrefix)
     throw new Error("The selected holding is not the same fund scheme as the statement.");
   const all = selectCurrentLedgerVersions(await storage.getTradeTransactions(tenantId, tx));
+  const samePositionIdentifiers = (t: (typeof all)[number]) =>
+    !!candidate.isin && !!candidate.folio && !!t.isin && !!t.accountId &&
+    norm(t.isin) === norm(candidate.isin) && norm(t.accountId) === norm(candidate.folio);
   const relevant = all.filter(t => t.portfolioId === candidate.portfolioId && (t.entityId || null) === candidate.entityId
     && norm(t.currency || "INR") === "INR" &&
-    (t.appliedHoldingId === candidate.holdingId ||
-      (!!candidate.isin && !!candidate.folio && norm(t.isin) === norm(candidate.isin) &&
-        norm(t.accountId) === norm(candidate.folio))));
-  const rows = reconcileFundHistory(source.rows, relevant);
-  const { expectedUnits, extraTransactions, balanced, applyRows, projectedUnits } =
-    planFundHistoryBalance(rows, relevant, candidate);
+    (t.appliedHoldingId === candidate.holdingId || samePositionIdentifiers(t)));
+  // A new snapshot changes the holding ID. Never silently create a second
+  // opening for an earlier row that might be the same folio but lacks identifiers.
+  const ambiguousOpenings = all.filter(t => t.action === "OPENING_UNITS" &&
+    t.entryMode === "HISTORY_ONLY" && t.evidenceJson?.kind === "FUND_OPENING_UNITS" &&
+    t.portfolioId === candidate.portfolioId && (t.entityId || null) === candidate.entityId &&
+    norm(t.currency || "INR") === "INR" && t.appliedHoldingId !== candidate.holdingId &&
+    norm(t.name) === norm(candidate.name) &&
+    (!candidate.isin || !candidate.folio || !t.isin || !t.accountId));
+  if (ambiguousOpenings.length)
+    throw new Error("A prior opening may belong to this fund. Verify the ISIN and folio on both holdings before importing another opening.");
+  const savedOpenings = relevant.filter(t => t.action === "OPENING_UNITS" && t.entryMode === "HISTORY_ONLY"
+    && t.evidenceJson?.kind === "FUND_OPENING_UNITS");
+  const openingRecords = savedOpenings.map(t => ({
+    id: t.id, date: t.tradeDate, units: t.quantity, reference: String(t.evidenceJson.reference || ""),
+  }));
+  const firstDate = source.rows.reduce((min, row) => row.date < min ? row.date : min, source.rows[0].date);
+  const requested = validateFundOpening(openingInput, firstDate, candidate.entityId);
+  const existing = requested?.mode === "saved" ? savedOpenings.find(t => t.id === requested.recordId) :
+    requested?.mode === "new" ? savedOpenings.find(t => t.tradeDate === requested.date &&
+      t.quantity === requested.units && t.evidenceJson.reference === requested.reference) : undefined;
+  if (requested?.mode === "saved" && !existing) throw new Error("The selected opening record is no longer available.");
+  if (savedOpenings.length > 1 || (savedOpenings.length && requested && !existing))
+    throw new Error("An opening record already exists for this holding. Select that record or resolve it before importing.");
+  const opening = existing ? { id: existing.id, date: existing.tradeDate, units: existing.quantity,
+    reference: String(existing.evidenceJson.reference) } :
+    requested?.mode === "new" ? { date: requested.date, units: requested.units, reference: requested.reference } : null;
+  if (opening && opening.date >= firstDate) throw new Error("Opening evidence must predate every imported transaction.");
+  const transactions = relevant.filter(t => t.action !== "OPENING_UNITS");
+  const rows = reconcileFundHistory(source.rows, transactions);
+  const { expectedUnits, gapUnits, extraTransactions, balanced, applyRows, projectedUnits } =
+    planFundHistoryBalance(rows, transactions, candidate, opening);
   // Bind confirmation to file, target, present balance and effective ledger.
-  const receipt = sha(JSON.stringify([source.fileHash, candidate, relevant.map(t => [
+  const receipt = sha(JSON.stringify([source.fileHash, candidate, opening, relevant.map(t => [
     t.id, t.action, t.tradeDate, t.quantity, t.price, t.amount, t.rowFingerprint,
   ]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]));
   return { candidates, rows, scheme: source.scheme, nonFinancial: source.nonFinancial,
     coverageNote: source.coverageNote,
-    candidate, expectedUnits, balanced, extraTransactions, receipt,
+    candidate, expectedUnits, gapUnits, balanced: balanced && (!savedOpenings.length || !!opening),
+    extraTransactions, receipt, opening, openingRecords,
     applyCount: applyRows.length, projectedUnits };
 }
 
 export async function confirmFundHistory(tx: TenantDbTx, tenantId: string, source: ReturnType<typeof parseFundHistory>,
-  actorUserId: string, holdingId: string, receipt: string, verified: boolean) {
+  actorUserId: string, holdingId: string, receipt: string, verified: boolean, openingInput?: FundOpeningInput) {
   if (!verified) throw new Error("Confirm the fund, owner and statement balance before importing.");
-  const initial = await fundHistoryReview(tx, tenantId, source, holdingId);
+  const initial = await fundHistoryReview(tx, tenantId, source, holdingId, openingInput);
   await acquirePortfolioWriteLock(tx, tenantId, initial.candidate!.portfolioId);
-  const review = await fundHistoryReview(tx, tenantId, source, holdingId);
+  const review = await fundHistoryReview(tx, tenantId, source, holdingId, openingInput);
   if (review.receipt !== receipt) throw new Error("The fund or ledger changed. Review the file again before importing.");
   if (!review.balanced) throw new Error("Statement units do not match the current holding. No history was imported.");
   if (review.rows.some(r => r.status === "CONFLICT")) throw new Error("Resolve conflicting saved transactions before importing.");
   const { candidate } = review;
+  if (review.opening && !review.opening.id) {
+    await tx.insert(tradeTransactions).values({
+      tenantId, portfolioId: candidate!.portfolioId, portfolioName: candidate!.portfolioName,
+      portfolioType: candidate!.portfolioType, entityId: candidate!.entityId,
+      entityName: candidate!.owner === "Unassigned" ? null : candidate!.owner,
+      action: "OPENING_UNITS", assetType: "mutual_fund", name: candidate!.name,
+      isin: candidate!.isin, accountId: candidate!.folio, currency: "INR",
+      tradeDate: review.opening.date, quantity: review.opening.units, entryMode: "HISTORY_ONLY",
+      appliedSnapshotId: candidate!.snapshotId, appliedHoldingId: candidate!.holdingId,
+      evidenceJson: { kind: "FUND_OPENING_UNITS", reference: review.opening.reference,
+        reviewedOwnerId: candidate!.entityId, sourceFileHash: source.fileHash },
+      notes: "Dated opening-unit evidence; not a purchase or cash flow.",
+    });
+  }
   const applying = review.applyCount > 0;
   const appliedRows = applying ? review.rows.filter(r => r.status === "NEW" && r.date > candidate!.snapshotDate!) : [];
   if (applying) {

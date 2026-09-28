@@ -3,7 +3,7 @@ import multer from "multer";
 import { createHash } from "node:crypto";
 import { checkTenantRole, resolveActiveTenantId, withTenantDbContext } from "./tenantContext";
 import { confirmRedemptions, parseRedemptions, redemptionPreview } from "./fund-redemption-import";
-import { confirmFundHistory, fundHistoryReview, parseFundHistory } from "./fund-history-import";
+import { confirmFundHistory, fundHistoryReview, parseFundHistory, type FundOpeningInput } from "./fund-history-import";
 
 export function registerFundRedemptionRoutes(app: Express) {
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 1 } });
@@ -40,7 +40,7 @@ export function registerFundRedemptionRoutes(app: Express) {
   }
 
   const historyUpload = multer({ storage: multer.memoryStorage(),
-    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 3 } });
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 5 } });
   for (const stage of ["preview", "confirm"] as const) {
     app.post(`/api/fund-history/${stage}`, async (req, res, next) => {
       const tenantId = await resolveActiveTenantId(req, res);
@@ -56,14 +56,15 @@ export function registerFundRedemptionRoutes(app: Express) {
           throw new Error("Choose an Excel .xlsx or supported .txt transaction statement.");
         const source = parseFundHistory(req.file.buffer, req.file.originalname);
         const tenantId = res.locals.historyTenant as string;
+        const opening = req.body.opening ? JSON.parse(req.body.opening) as FundOpeningInput : undefined;
         const result = await withTenantDbContext((req.user as any).id, tenantId, async tx => {
           if (stage === "preview") return fundHistoryReview(tx, tenantId, source,
-            typeof req.body.holdingId === "string" ? req.body.holdingId : undefined);
+            typeof req.body.holdingId === "string" ? req.body.holdingId : undefined, opening);
           if (typeof req.body.holdingId !== "string" || typeof req.body.receipt !== "string")
             throw new Error("Review and select the matching holding first.");
           return confirmFundHistory(tx, tenantId, source, (req.user as any).id,
             req.body.holdingId, req.body.receipt,
-            req.body.verified === "true");
+            req.body.verified === "true", opening);
         });
         res.setHeader("Cache-Control", "private, no-store");
         res.json(result);

@@ -165,6 +165,30 @@ test("fund history without an opening purchase does not invent running balances"
   await expect(history.getByTestId("transaction-balance-warning")).toContainText("No recorded purchase");
 });
 
+test("reviewed opening evidence seeds the reopened fund balance without claiming an earlier purchase", async ({ page }) => {
+  const state = await setup(page, 96);
+  state.trades = [
+    { id: "opening", action: "OPENING_UNITS", tradeDate: "2026-04-19", quantity: 100,
+      price: null, amount: null, entryMode: "HISTORY_ONLY",
+      evidenceJson: { kind: "FUND_OPENING_UNITS", reference: "AMC statement folio-123" } },
+    { id: "redemption", action: "SELL", tradeDate: "2026-05-20", quantity: 4,
+      price: 100, amount: 400, entryMode: "HISTORY_ONLY" },
+  ].map(t => ({ ...t, portfolioId: "portfolio-meta", portfolioType: "MUTUAL_FUND",
+    assetType: "mutual_fund", appliedHoldingId: "holding-meta",
+    name: "Fixture Debt Fund", entityId: "owner-a", entityName: "Fixture Owner", currency: "INR" }));
+  await page.goto("/mutual-funds-cas-import-test.html");
+  await page.getByTestId("row-mf-holding-holding-meta").click();
+  const history = page.getByTestId("fund-transactions");
+  await expect(history.getByTestId("balance-after-opening")).toHaveText("100");
+  await expect(history.getByTestId("balance-after-redemption")).toHaveText("96");
+  await expect(history.getByTestId("history-transaction-opening")).toContainText("Dated opening units (not a purchase)");
+  await expect(history.getByTestId("transaction-balance-warning")).toHaveCount(0);
+  await expect(history.getByText("Purchase lots are missing")).toHaveCount(0);
+  await page.reload();
+  await page.getByTestId("row-mf-holding-holding-meta").click();
+  await expect(page.getByTestId("fund-transactions").getByTestId("balance-after-redemption")).toHaveText("96");
+});
+
 test("rounded closed fund stays out of current holdings while portfolio XIRR retains its flows", async ({ page }) => {
   const state = await setup(page, 0);
   Object.assign(state.holding, { purchaseValue: 0, currentValue: 0, roundoff: {

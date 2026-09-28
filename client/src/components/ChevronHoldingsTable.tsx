@@ -8,6 +8,7 @@ import { isFuturePurchaseDate, purchaseDateToIso, todayIsoInIst } from "@/lib/pu
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 import { benchmarkXirrColour, comparableBenchmarkXirr } from "@shared/asset-performance";
 import { HoldingTransactionHistory, type FundRoundoff } from "@/components/HoldingTransactionHistory";
+import { isFundOpeningEvidence } from "@shared/fund-opening-history";
 import { MfStatementHistoryReview } from "@/components/MfStatementHistoryReview";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -346,6 +347,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
           </div>
           {!tradesLoading && !tradesError && trades.some(t => !t.historySuperseded && ["SELL", "SWITCH_OUT"].includes(t.action))
             && !trades.some(t => !t.historySuperseded && ["BUY", "SWITCH_IN"].includes(t.action))
+            && !trades.some(t => !t.historySuperseded && isFundOpeningEvidence(t))
             && <p role="status" className="rounded border border-amber-500/50 bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
               Purchase lots are missing from the recorded transactions. Add the dated purchases from the source statement; do not re-enter the redemptions.
             </p>}

@@ -14,3 +14,9 @@ Pasted transaction histories may start at an installment number greater than one
 **Why:** A supplied text history began at installment 11 and included such a pair. Neither its private header nor the partial transaction sequence establishes the current folio or a complete balance.
 
 **How to apply:** Do not infer ownership from the text header. Flag incomplete coverage, require explicit holding/owner selection and unit reconciliation, and never import a partial history merely because the individual rows parse.
+
+A dated opening-unit statement is a position fact, not a purchase. It can establish the starting quantity for a partial history only when the selected owner and holding, date, source reference and intervening unit movements reconcile to the current holding. Do not derive an acquisition amount or lifetime XIRR from it.
+
+**Why:** A statement beginning partway through an installment sequence can prove how many units existed but cannot identify their original cash flows or cost.
+
+**How to apply:** Keep the opening evidence distinct from transaction cash flows, show the residual unit gap explicitly, and leave pre-opening performance unavailable unless separate earlier cash-flow evidence is reviewed.

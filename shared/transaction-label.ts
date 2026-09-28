@@ -47,6 +47,7 @@ export function transactionLabel(transaction: TransactionLabelInput): string {
     REDEMPTION: "Redemption",
     SWITCH_IN: "Switch in",
     SWITCH_OUT: "Switch out",
+    OPENING_UNITS: "Dated opening units (not a purchase)",
     FEE: "Fee",
     CASH_TRANSFER_IN: "Cash transfer in",
     CASH_TRANSFER_OUT: "Cash transfer out",

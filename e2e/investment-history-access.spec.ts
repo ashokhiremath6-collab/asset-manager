@@ -17,6 +17,8 @@ for (const assetClass of ["FIXED_INCOME", "DEBT_FUND", "REAL_ESTATE", "PRIVATE_E
     await page.goto(`/manual-cash-flow-test.html?shared=${assetClass}`);
     await page.getByTestId("row-history-holding-bond-1").click();
     const detail = page.getByTestId("dialog-holding-detail");
+    await expect(detail.getByText("Loading transactions…")).toHaveCount(0);
+    await expect(detail.getByText("Loading independent performance check…")).toHaveCount(0);
     const before = await detail.innerText();
     await expect(detail.getByTestId("button-detail-reconstruct-history")).toBeInViewport();
     await detail.getByTestId("button-detail-reconstruct-history").click();
