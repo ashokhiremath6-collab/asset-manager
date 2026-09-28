@@ -17,6 +17,32 @@ test("Dashboard bridge displays fund and ETF contributions, assumptions and excl
     startDate: "2025-09-22", openingDate: "2025-09-22", endDate: "2026-09-02",
     totals: { ...totals, startValue: 1100, endValue: 2120, gain: 1020, totalDelta: 1020, investmentCount: 2 },
     currencyTotals: [{ ...totals, startValue: 1100, endValue: 2120, gain: 1020, totalDelta: 1020, investmentCount: 2 }], excludedAssetClasses: [],
+    inrSheet: {
+      currency: "INR", openingDate: "2025-09-22", endDate: "2026-09-02",
+      total: { startValue: 1485, endValue: 2654, change: null, complete: false },
+      note: "Foreign-currency values use their own dated exchange rates.",
+      classes: [
+        { assetClass: "MUTUAL_FUND", startValue: 1000, endValue: 2000, change: null, complete: false, rows: [
+          { key: "fund", name: "Verified Test Fund", assetClass: "MUTUAL_FUND", sourceCurrency: "INR", startValue: 1000, endValue: 2000, reasons: [], startFx: { rate: 1 }, endFx: { rate: 1 } },
+          { key: "gap", name: "UTI MEPUS", assetClass: "MUTUAL_FUND", sourceCurrency: "INR", startValue: null, endValue: null,
+            reasons: ["Verified NAV unavailable on or within seven days before the requested date."], startFx: { rate: null }, endFx: { rate: null } },
+        ] },
+        ...[
+          ["EQUITY_ETF", "Nifty ETF", 100, 120, ""],
+          ["DEBT_FUND", "Verified Bond Fund", 100, 120, "Recorded debt cash flows lack verified unit movements."],
+          ["SHORT_TERM_FUNDS", "Verified Liquid Fund", 100, 120, "This entry was removed, not sold."],
+          ["FIXED_INCOME", "Verified Government Bond", 100, 120, "Recorded fixed-income valuation unavailable."],
+        ].map(([assetClass, name, startValue, endValue, reason]) => ({
+          assetClass, startValue, endValue, change: reason ? null : 20, complete: !reason,
+          rows: [{ key: name, name, assetClass, sourceCurrency: "INR", startValue, endValue,
+            reasons: reason ? [reason] : [], startFx: { rate: 1 }, endFx: { rate: 1 } }],
+        })),
+        { assetClass: "FOREIGN_STOCKS", startValue: 85, endValue: 174, change: 89, complete: true,
+          rows: [{ key: "usd", name: "Dated USD holding", assetClass: "FOREIGN_STOCKS", sourceCurrency: "USD",
+            startValue: 85, endValue: 174, reasons: [],
+            startFx: { rate: 85, date: "2025-09-22" }, endFx: { rate: 87, date: "2026-09-02" } }] },
+      ],
+    },
     warnings: ["Equity Mutual Funds: 2 positions use saved units, purchase dates and values. This is the same basis as the fund section; no transactions were created."],
     assetClasses: [{ ...totals, assetClass: "Mutual Funds", details: [
       { key: "fund", name: "Verified Test Fund", status: "ok", entityName: "Owner A",
@@ -49,23 +75,29 @@ test("Dashboard bridge displays fund and ETF contributions, assumptions and excl
   })));
   await page.goto("/wealth-coverage-test.html?view=dashboard");
   await page.getByRole("button", { name: "Bridge", exact: true }).click();
+  const sheet = page.getByTestId("bridge-sheet-INR");
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole("row", { name: /LRS/ })).toContainText("₹85");
+  await expect(sheet.getByRole("row", { name: /LRS/ })).toContainText("₹174");
+  await expect(page.getByText(/Equity Mutual Funds: 2 positions use saved units/)).toBeHidden();
+  await page.getByText("Review valuation dates, FX and missing history").click();
   await expect(page.getByText(/Equity Mutual Funds: 2 positions use saved units/)).toBeVisible();
-  await page.getByRole("button", { name: /Mutual Funds.*needs review/ }).click();
-  await expect(page.getByText("Verified Test Fund", { exact: true })).toBeVisible();
-  await expect(page.getByText("UTI MEPUS", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Verified Test Fund · Mutual Funds/)).toBeVisible();
+  await expect(page.getByText(/UTI MEPUS · Mutual Funds/)).toBeVisible();
   await expect(page.getByText(/Verified NAV unavailable on or within seven days/)).toBeVisible();
-  await page.getByRole("button", { name: /Equity ETFs/ }).click();
-  await expect(page.getByText("Nifty ETF", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: /Debt Funds/ }).click();
-  await expect(page.getByText("Verified Bond Fund", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Nifty ETF · Equity ETFs/)).toBeVisible();
+  await expect(page.getByText(/Verified Bond Fund · Debt Funds/)).toBeVisible();
   await expect(page.getByText("Recorded debt cash flows lack verified unit movements.", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: /Short-Term Funds/ }).click();
-  await expect(page.getByText("Verified Liquid Fund", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Verified Liquid Fund · Short-Term Funds/)).toBeVisible();
   await expect(page.getByText("This entry was removed, not sold.", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: /Fixed Income/ }).click();
-  await expect(page.getByText("Verified Government Bond", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Verified Government Bond · Fixed Income/)).toBeVisible();
   await expect(page.getByText("Recorded fixed-income valuation unavailable.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/USD\/INR rates 85.0000 .*→ 87.0000/)).toBeVisible();
   await page.screenshot({ path: "/tmp/mf-total-bridge.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sheet.scrollIntoViewIfNeeded();
+  await expect(sheet.getByRole("row", { name: /LRS/ })).toContainText("₹174");
+  await page.screenshot({ path: "/tmp/mf-total-bridge-mobile.png" });
 });
 
 async function commonRoutes(page: Page) {

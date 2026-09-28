@@ -204,6 +204,7 @@ import {
 } from "./gains-statement";
 import {
   buildBoundaryValuation,
+  historicalHoldingValue,
   type BoundaryValuation,
   type EntityScope,
 } from "./historical-gains-valuation";
@@ -214,6 +215,7 @@ import { currentIstIsoDate } from "@shared/ist-date";
 import { assetDateToIso } from "@shared/asset-date";
 import { normalizeInvestmentCurrency, resolveInvestmentCurrency } from "@shared/investment-currency";
 import { getDatedFxRate } from "./dated-fx";
+import { buildDatedInrBridge } from "./dated-inr-bridge";
 import { aggregateHoldingInrProjection, valueLiveHolding } from "./live-holding-valuation";
 import { calculateAuthoritativeLrsHeadline } from "./lrs-headline";
 import { resolvePersistedFxQuote } from "./persisted-fx";
@@ -11078,11 +11080,23 @@ export async function registerRoutes(
           notes: row.notes,
         };
       });
+    const convertedItems = await Promise.all(items.map(async (item) => {
+      if (item.currency === "INR" || item.amount === 0) {
+        return { ...item, amountInr: item.amount,
+          fxRateToInr: item.currency === "INR" ? 1 : null,
+          fxDate: item.currency === "INR" ? item.date : null };
+      }
+      const fx = await getDatedFxRate(item.currency, item.date);
+      return { ...item,
+        amountInr: fx.status === "available" && fx.rateToInr != null ? item.amount * fx.rateToInr : null,
+        fxRateToInr: fx.rateToInr,
+        fxDate: fx.date };
+    }));
     res.json({
       startDate,
       endDate,
       defaultWindow: { days: 7, startDate: defaultStart, endDate: todayIst },
-      items,
+      items: convertedItems,
       warnings: [],
       storagePolicy: "computed-on-demand",
     });
@@ -12037,6 +12051,19 @@ export async function registerRoutes(
           type: flow.type,
         })),
       ))).flat();
+      const isBridgeRequest = req.path.endsWith("/dashboard/bridge");
+      const foreignImportedPortfolioIds = new Set(dbData.ports
+        .filter(p => p.type === "FOREIGN_STOCKS" && /Imported from Wealth Register Report/i.test(p.description || ""))
+        .map(p => p.id));
+      const snapshotPortfolio = new Map(dbData.snaps.map(s => [s.id, s.portfolioId]));
+      const bridgeValueHolding: import("./period-performance").PeriodPerformanceOptions["valueHolding"] =
+        async (portfolio, holding, requestedDate) => {
+          // The Wealth Register gives INR statement marks even in its LRS
+          // section. A foreign stock quote would be USD, not a replacement
+          // INR valuation for that statement.
+          if (foreignImportedPortfolioIds.has(portfolio.id)) return null;
+          return historicalHoldingValue(portfolio, holding, requestedDate);
+        };
 
       const performanceOptions = {
         startDate,
@@ -12046,7 +12073,31 @@ export async function registerRoutes(
           .filter(p => p.type !== "DIRECT_EQUITY" &&
             !(req.path.endsWith("/dashboard/bridge") && p.type === "MUTUAL_FUND")),
         snapshots: dbData.snaps,
-        getHoldings: async (snapshotId: string) => dbData.holdings.get(snapshotId) || [],
+        getHoldings: async (snapshotId: string) => {
+          const holdings = dbData.holdings.get(snapshotId) || [];
+          if (!isBridgeRequest) return holdings;
+          return holdings.map(holding => {
+            const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
+              ? holding.rawRowJson as Record<string, unknown> : {};
+            const dbsConverted = raw.sourceKind === "dbs-investment-statement";
+            const wealthConverted = foreignImportedPortfolioIds.has(snapshotPortfolio.get(snapshotId) || "");
+            if (!dbsConverted && !wealthConverted) return holding;
+            if (wealthConverted && !dbsConverted) {
+              // These source values are already INR, whatever currency is
+              // printed for the underlying investment. Never multiply twice.
+              return { ...holding, currency: "INR" };
+            }
+            const native = raw.nativeCurrentValue;
+            return {
+              ...holding,
+              currency: typeof raw.nativeCurrency === "string" ? raw.nativeCurrency : holding.currency,
+              // Imported INR marks are not native USD evidence. Only the
+              // original statement amount may be converted at a dated rate.
+              currentValue: native != null && Number.isFinite(Number(native)) ? Number(native) : null,
+            };
+          });
+        },
+        valueHolding: isBridgeRequest ? bridgeValueHolding : undefined,
         // Stored text enum columns are wider than the report's literal unions.
         tradeTransactions: dbData.txns as import("./period-performance").PeriodTradeTxn[],
         pmsCashFlows,
@@ -12180,6 +12231,7 @@ export async function registerRoutes(
             .orderBy(desc(aprilOpeningBaselines.createdAt), desc(aprilOpeningBaselines.id)).limit(1))
         : [];
       const bridge = buildDashboardBridge({ ...report, startDate: report.openingDate });
+      const inrSheet = await buildDatedInrBridge({ ...report, startDate: report.openingDate }, getDatedFxRate);
       const aprilWorkingWindow = consolidated && req.query.startDate === APRIL_OPENING_DATE;
       // Keep dated sub-totals auditable, but never render their difference as
       // a consolidated net-worth change against the coarse opening estimate.
@@ -12188,6 +12240,9 @@ export async function registerRoutes(
         : bridge.currencyTotals;
       res.json({
         ...bridge,
+        inrSheet: aprilWorkingWindow
+          ? { ...inrSheet, total: { ...inrSheet.total, complete: false, change: null } }
+          : inrSheet,
         currencyTotals: aprilCurrencyTotals,
         totals: aprilWorkingWindow && bridge.totals
           ? { ...bridge.totals, complete: false, totalDelta: null } : bridge.totals,

@@ -8,3 +8,9 @@ description: A late-imported DBS statement must use its reporting date's FX, not
 **Why:** Earlier DBS imports converted native holdings using the rate available on upload day. A 2023 statement imported in 2026 could therefore have an accurately retained native mark but an anachronistic stored INR mark. A value bridge using that old conversion would misstate the historical movement.
 
 **How to apply:** For any LRS statement lookback, use the immutable native holding and date-specific rate, show both dates, and make the comparison unavailable where either side lacks native values or verifiable dated FX. Keep recorded DBS activity separate from verified external cash flows: overlapping security, cash and FX legs cannot be summed as contributions or investment gain.
+
+**Rule:** Determine the denomination of a valuation from its source, not merely the investment's currency label. The Wealth Register's LRS statement marks are already INR; imported DBS statements retain both an INR display mark and the original native mark. Multiply only a genuinely native USD value by its dated USD/INR rate.
+
+**Why:** Treating an already-INR stored mark as USD produces a large double conversion. Conversely, using a DBS mark converted on upload day as a historical INR mark uses the wrong day's FX.
+
+**How to apply:** At every new bridge or report projection, identify the source amount first. Keep source-INR marks in INR, recover DBS's original native amount before dated conversion, and never convert a currency-labelled total unless its underlying amounts share the same currency and date.

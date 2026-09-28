@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ResponsiveContainer, Cell, PieChart, Pie, Tooltip, BarChart, Bar, XAxis, YAxis } from "recharts";
-import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp, ChevronDown, ChevronRight, RefreshCw, Landmark, CircleAlert } from "lucide-react";
+import { ArrowUpRight, ArrowDownRight, Eye, Layers, Upload, Briefcase, TrendingUp, RefreshCw, Landmark, CircleAlert } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -82,7 +82,6 @@ export default function Dashboard() {
     startDate: formatAssetDate("2026-04-01"),
     endDate: formatAssetDate(isoToday()),
   }));
-  const [expandedClasses, setExpandedClasses] = useState<Record<string, boolean>>({});
   const { privacyMode } = usePrivacy();
   // The master entity filter (sidebar) drives every number on the page.
   const { selection, setSelection, entityIds, includeUnassigned, isActive, label, entities, groups } = useEntityFilter();
@@ -325,7 +324,7 @@ export default function Dashboard() {
                 <h3 className="text-base font-semibold tracking-tight">Net-worth bridge</h3>
                 <Badge variant="outline" className="border-primary/20 bg-background/60 text-[10px] font-semibold uppercase tracking-[0.12em]">Dated movement</Badge>
              </div>
-              <p className="text-xs text-muted-foreground">Choose any recorded start date from April 2026 onward and an end date through today. Missing dated values remain unavailable, not zero.</p>
+               <p className="text-xs text-muted-foreground">Opening, closing and change in INR. Foreign-currency marks use the verified exchange rate for each valuation date; missing evidence stays unavailable.</p>
            </div>
            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
              <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
@@ -344,13 +343,18 @@ export default function Dashboard() {
 
          {draftRangeError && <div className="mx-5 mt-3 flex items-center gap-2 text-xs text-destructive"><CircleAlert className="size-3.5" /> {draftRangeError}.</div>}
 
-         {!entityIds?.length && range.startDate === "2026-04-01" && <AprilOpeningReview
-           opening={bridgeQuery.data?.approvedOpening ?? null}
-           onSaved={() => { void bridgeQuery.refetch(); }}
-         />}
+          {!entityIds?.length && range.startDate === "2026-04-01" && (
+            <details className="mx-4 my-3 rounded-md border bg-background text-sm" data-testid="april-opening-source">
+              <summary className="cursor-pointer px-3 py-2 font-medium">April opening workbook and source review</summary>
+              <AprilOpeningReview
+                opening={bridgeQuery.data?.approvedOpening ?? null}
+                onSaved={() => { void bridgeQuery.refetch(); }}
+              />
+            </details>
+          )}
 
          {bridgeQuery.isLoading ? (
-           <div className="grid gap-px bg-border md:grid-cols-4">{[1, 2, 3, 4].map(item => <div key={item} className="bg-card p-5"><Skeleton className="h-3 w-24" /><Skeleton className="mt-3 h-7 w-32" /><Skeleton className="mt-3 h-3 w-20" /></div>)}</div>
+            <div className="space-y-2 p-4"><Skeleton className="h-8 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
          ) : bridgeQuery.isError ? (
            <div className="flex flex-col items-start gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
              <div><p className="text-sm font-medium">The reconciliation could not be loaded.</p><p className="text-xs text-muted-foreground">Your consolidated dashboard remains available while this is retried.</p></div>
@@ -358,102 +362,88 @@ export default function Dashboard() {
            </div>
          ) : bridgeQuery.data ? (
            <>
-              {(bridgeQuery.data.currencyTotals || []).length > 0 ? (bridgeQuery.data.currencyTotals || []).map((total: any) => (
-                 <div key={total.currency} className="grid gap-px border-y border-border bg-border md:grid-cols-5">
-                  {[
-                     [bridgeComplete ? "Opening" : "Known opening subtotal", total.startValue, bridgeQuery.data.openingDate],
-                     ["Capital / cash in", total.invested, "Investments and bank credits"],
-                     ["Capital / cash out", total.withdrawn == null ? null : -total.withdrawn, "Withdrawals and bank debits"],
-                    [bridgeComplete ? "Closing" : "Known closing subtotal", total.endValue, bridgeQuery.data.endDate],
-                     [bridgeComplete ? "Net-worth change" : "Recorded change",
-                       total.complete ? total.totalDelta : null,
-                       bridgeComplete ? "Closing minus opening" :
-                         "Not a full net-worth change — review missing asset history"],
-                  ].map(([label, value, note], index) => <div key={`${total.currency}-${String(label)}`} className={`bg-card px-5 py-4 ${index === 3 ? "md:bg-primary/[0.055]" : ""}`}>
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label} · {total.currency}</p>
-                     <div className="mt-1 text-lg font-semibold tracking-tight">{value == null || total.investmentCount === 0
-                       ? "—" : <AmountWithTooltip value={Number(value)} currency={total.currency} className="font-mono tabular-nums" />}</div>
-                    <p className="mt-1 text-[10px] text-muted-foreground">{typeof note === "string" && note.includes("-") ? formatAssetDate(note) : note}</p>
-                  </div>)}
-                </div>
-              )) : <div className="border-y border-border p-5 text-sm text-muted-foreground">No complete currency total is available for this period. Review the coverage notes below.</div>}
-             <div className="grid gap-0 xl:grid-cols-[minmax(0,1fr)_340px]">
-               <div className="p-3">
-                 <div className="mb-2 grid grid-cols-[minmax(130px,1.35fr)_minmax(76px,.8fr)_minmax(76px,.8fr)_minmax(72px,.72fr)_minmax(72px,.72fr)_minmax(82px,.85fr)_20px] gap-2 px-2 text-[9px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                   <span>Asset class</span><span className="text-right">Opening</span><span className="text-right">Capital</span><span className="text-right">Gain</span><span className="text-right">Closing</span><span className="text-right">Net move</span><span />
-                 </div>
-                 <div className="space-y-1">
-                    {bridgeAssetClasses.map((asset: BridgeClass) => {
-                      const rowKey = `${asset.assetClass}-${asset.currency}`;
-                      const open = !!expandedClasses[rowKey];
-                      const netCapital = asset.invested == null || asset.withdrawn == null ? null : asset.invested - asset.withdrawn;
-                     return <div key={`${asset.assetClass}-${asset.currency}`} className="overflow-hidden rounded-lg border border-border/80 bg-background transition-colors hover:border-primary/30">
-                        <button type="button" className="grid w-full grid-cols-[minmax(130px,1.35fr)_minmax(76px,.8fr)_minmax(76px,.8fr)_minmax(72px,.72fr)_minmax(72px,.72fr)_minmax(82px,.85fr)_20px] items-center gap-2 px-2 py-2.5 text-left" onClick={() => setExpandedClasses(current => ({ ...current, [rowKey]: !open }))} aria-expanded={open}>
-                          <span className="min-w-0"><span className="block truncate text-xs font-semibold">{asset.assetClass}</span><span className="block text-[10px] text-muted-foreground">{asset.notInScope ? "No dated records returned in this scope" : `${asset.currency} · ${asset.investmentCount} records${asset.complete ? "" : " · known subtotal / needs review"}`}</span></span>
-                          <span className="text-right text-xs font-mono">{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency={asset.currency} />}</span>
-                          <span className="text-right text-xs">{netCapital == null ? "—" : <SignedAmount value={netCapital} currency={asset.currency} />}</span>
-                          <span className="text-right text-xs">{asset.gain == null ? "—" : <SignedAmount value={asset.gain} currency={asset.currency} />}</span>
-                          <span className="text-right text-xs font-mono font-semibold">{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency={asset.currency} />}</span>
-                          <span className="text-right text-xs">{asset.totalDelta == null ? "—" : <SignedAmount value={asset.totalDelta} currency={asset.currency} />}</span>
-                         {open ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
-                       </button>
-                         {open && <div className="border-t border-border bg-muted/25 px-3 py-2">
-                         {asset.assetClass === "Bank Cash" && <p className="mb-2 text-xs text-muted-foreground">Capital is credits minus debits. Cash movement is not investment profit; zero gain here is a reconciliation convention, not a claim of zero interest earned.</p>}
-                          {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b border-border/60 py-2 last:border-0">
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-medium">{detail.name}</p>
-                              <p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>
-                              {(detail.startPositionDate || detail.endPositionDate) && (
-                                <p className="mt-0.5 text-[10px] text-muted-foreground">
-                                  Position statements: {detail.startPositionDate ? formatAssetDate(detail.startPositionDate) : "not held"} → {detail.endPositionDate ? formatAssetDate(detail.endPositionDate) : "not held"}
-                                </p>
-                              )}
-                              {detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}
-                            </div>
-                            <span className="self-center text-right text-[11px] font-mono">{detail.startValue == null ? "—" : <AmountWithTooltip value={detail.startValue} currency={asset.currency} />}</span>
-                            <span className="self-center text-right text-[11px] font-mono">{detail.endValue == null ? "—" : <AmountWithTooltip value={detail.endValue} currency={asset.currency} />}</span>
-                            <span className="self-center text-right text-[11px]">{detail.gain == null ? "—" : <SignedAmount value={detail.gain} currency={asset.currency} />}</span>
-                          </div>) : <p className="py-2 text-xs text-muted-foreground">No dated records were returned for this class in the selected scope. This does not establish a zero balance.</p>}
-                       </div>}
-                     </div>;
-                   })}
-                 </div>
-                  {(bridgeQuery.data.currencyTotals || []).map((total: any) =>
-                    <div key={`total-${total.currency}`} className="mt-2 flex items-center justify-between rounded-lg border border-primary/20 bg-primary/[0.035] px-3 py-3 text-sm font-semibold">
-                      <span>{bridgeComplete ? "Total net-worth change" : "Recorded change (incomplete bridge)"} · {total.currency}</span>
-                      <span>{total.complete && total.totalDelta != null
-                        ? <SignedAmount value={total.totalDelta} currency={total.currency} />
-                        : "Unavailable — incomplete currency coverage"}</span>
+              <div className="space-y-4 p-3 sm:p-5" data-testid="dashboard-bridge-sheet">
+                {bridgeQuery.data.approvedOpening && range.startDate === "2026-04-01" && !entityIds?.length && (
+                  <p className="rounded border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:bg-amber-950/20 dark:text-amber-200">
+                    Approved working opening: <strong data-private>{formatCurrency(bridgeQuery.data.approvedOpening.total, "INR")}</strong> (estimated for {formatAssetDate(bridgeQuery.data.approvedOpening.effectiveDate)} from the {formatAssetDate(bridgeQuery.data.approvedOpening.sourceDate)} statement). It is not reconciled to the dated rows below.
+                  </p>
+                )}
+                {bridgeQuery.data.inrSheet ? (
+                  <div className="overflow-x-auto rounded-md border bg-background">
+                    <table className="w-full min-w-[380px] border-collapse text-xs" data-testid="bridge-sheet-INR">
+                      <thead className="bg-muted/40 text-muted-foreground">
+                        <tr>
+                          <th scope="col" className="w-[40%] border-b px-3 py-3 text-left font-medium">Asset class · INR</th>
+                          <th scope="col" className="w-[20%] border-b px-2 py-3 text-right font-medium">Opening<br />{formatAssetDate(bridgeQuery.data.inrSheet.openingDate)}</th>
+                          <th scope="col" className="w-[20%] border-b px-2 py-3 text-right font-medium">Closing<br />{formatAssetDate(bridgeQuery.data.inrSheet.endDate)}</th>
+                          <th scope="col" className="w-[20%] border-b px-3 py-3 text-right font-medium">Change</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr className="bg-primary/[0.055] font-semibold" data-testid="bridge-sheet-total-INR">
+                          <th scope="row" className="border-b px-3 py-2 text-left">{bridgeQuery.data.inrSheet.total.complete && bridgeComplete ? "Net worth" : "Known subtotal"}</th>
+                          <td className="border-b px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.startValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.startValue} currency="INR" />}</td>
+                          <td className="border-b px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.endValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.endValue} currency="INR" />}</td>
+                          <td className="border-b px-3 py-2 text-right" data-private>{!bridgeComplete || bridgeQuery.data.inrSheet.total.change == null ? "—" : <SignedAmount value={bridgeQuery.data.inrSheet.total.change} />}</td>
+                        </tr>
+                        {bridgeQuery.data.inrSheet.classes.map((asset: any) => <tr key={asset.assetClass} className="even:bg-muted/20">
+                          <th scope="row" className="border-b px-3 py-2 text-left font-medium">
+                            {dashboardAssetClassLabel(asset.assetClass)}
+                            {!asset.complete && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Incomplete history</span>}
+                          </th>
+                          <td className="border-b px-2 py-2 text-right" data-private>{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency="INR" />}</td>
+                          <td className="border-b px-2 py-2 text-right" data-private>{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency="INR" />}</td>
+                          <td className="border-b px-3 py-2 text-right" data-private>{asset.change == null ? "—" : <SignedAmount value={asset.change} />}</td>
+                        </tr>)}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <p role="alert" className="rounded-md border p-4 text-sm text-destructive">Dated INR bridge unavailable. No native USD totals are substituted.</p>}
+                <p className="text-xs text-muted-foreground">{bridgeQuery.data.inrSheet?.note} A dash means unavailable, not zero; a known subtotal excludes missing history.</p>
+              </div>
+              <details className="border-t" data-testid="bridge-supporting-details">
+                <summary className="cursor-pointer px-5 py-3 text-sm font-medium">Review valuation dates, FX and missing history</summary>
+                <div className="space-y-3 border-t p-4 text-xs">
+                  {(bridgeQuery.data.inrSheet?.classes || []).flatMap((asset: any) => asset.rows || []).map((row: any) =>
+                    <div key={row.key} className="border-b pb-2 last:border-0">
+                      <p className="font-medium">{row.name} · {dashboardAssetClassLabel(row.assetClass)}</p>
+                      <p className="text-muted-foreground" data-private>Opening {row.startValue == null ? "unavailable" : formatCurrency(row.startValue, "INR")}
+                        {" · "}Closing {row.endValue == null ? "unavailable" : formatCurrency(row.endValue, "INR")}
+                        {row.sourceCurrency !== "INR" && row.startFx.rate != null && row.endFx.rate != null &&
+                          ` · ${row.sourceCurrency}/INR rates ${row.startFx.rate.toFixed(4)} (${formatAssetDate(row.startFx.date)}) → ${row.endFx.rate.toFixed(4)} (${formatAssetDate(row.endFx.date)})`}
+                      </p>
+                      {row.reasons?.length > 0 && <p className="text-amber-700">{row.reasons.join(" · ")}</p>}
                     </div>)}
-                  <p className="mt-2 text-[11px] text-muted-foreground">Currency totals are separate; INR, USD and other currencies are never added without dated conversion. Rows with no records are listed for completeness, not treated as zero.</p>
-                  {bridgeAssetClasses.length === 0 && <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No valuations were available for this period. Try a wider date range.</div>}
-               </div>
-               <aside className="border-t border-border bg-muted/20 p-4 xl:border-l xl:border-t-0">
-                 <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Reconciliation notes</p>
-                 <div className="mt-3 space-y-2">
-                   {(bridgeQuery.data.warnings || []).map((warning: string, index: number) => <div key={`${warning}-${index}`} className="flex gap-2 text-xs leading-relaxed text-muted-foreground"><AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-700" />{warning}</div>)}
-                   {(bridgeQuery.data.excludedAssetClasses || []).map((excluded: { assetClass: string; reason: string }) => <div key={excluded.assetClass} className="rounded-md border border-amber-700/20 bg-amber-500/5 px-2 py-1.5 text-xs text-amber-800">Excluded: {excluded.assetClass} — {excluded.reason}</div>)}
-                   {!(bridgeQuery.data.warnings || []).length && !(bridgeQuery.data.excludedAssetClasses || []).length && <p className="text-xs leading-relaxed text-muted-foreground">All returned asset classes are represented. Open a row to audit the records behind its movement.</p>}
-                 </div>
-               </aside>
-             </div>
+                  {bridgeAssetClasses.filter(asset => asset.currency === "—").map(asset =>
+                    <p key={asset.assetClass} className="text-amber-700">{asset.assetClass}: {asset.details?.[0]?.reasons?.join(" · ") || "No dated records in this scope."}</p>)}
+                  {(bridgeQuery.data.warnings || []).map((warning: string, index: number) =>
+                    <p key={index} className="text-muted-foreground">{warning}</p>)}
+                  {(bridgeQuery.data.excludedAssetClasses || []).map((excluded: { assetClass: string; reason: string }) =>
+                    <p key={excluded.assetClass} className="text-amber-700">{dashboardAssetClassLabel(excluded.assetClass)}: {excluded.reason}</p>)}
+                </div>
+              </details>
            </>
          ) : null}
        </section>
 
-       <section className="rounded-xl border bg-card shadow-sm" data-testid="section-action-feed">
-         <div className="flex items-center justify-between border-b px-5 py-3">
-           <div><h3 className="text-sm font-semibold">Rolling action feed</h3><p className="text-[11px] text-muted-foreground">{formatAssetDate(range.startDate)} — {formatAssetDate(range.endDate)} · corrections and reversals remain visible</p></div>
+        <details className="rounded-xl border bg-card shadow-sm" data-testid="section-action-feed">
+          <summary className="cursor-pointer border-b px-5 py-3 text-sm font-semibold">
+            Recorded activity · {formatAssetDate(range.startDate)} — {formatAssetDate(range.endDate)}
            {activityQuery.isFetching && <RefreshCw className="size-3.5 animate-spin text-muted-foreground" />}
-         </div>
+          </summary>
          {activityQuery.isLoading ? <div className="space-y-3 p-5">{[1, 2, 3].map(item => <Skeleton key={item} className="h-10 w-full" />)}</div> :
            activityQuery.isError ? <div className="flex items-center justify-between p-5"><p className="text-sm text-muted-foreground">The action feed is temporarily unavailable.</p><Button variant="outline" size="sm" onClick={() => activityQuery.refetch()}>Retry</Button></div> :
            activityQuery.data?.items?.length ? <div className="divide-y">{activityQuery.data.items.map((item: any) => <div key={item.id} className="grid grid-cols-[82px_minmax(0,1fr)_auto] items-center gap-3 px-5 py-2.5 transition-colors hover:bg-muted/35">
              <span className="text-[11px] font-mono text-muted-foreground">{formatAssetDate(item.date)}</span>
              <div className="min-w-0"><div className="flex items-center gap-2"><span className="truncate text-xs font-semibold">{item.name}</span><Badge variant="outline" className="h-4 rounded-sm px-1 text-[9px] font-medium">{item.action}</Badge>{item.isCorrection && <span className="text-[9px] font-semibold uppercase tracking-wide text-amber-700">Correction</span>}{item.isReversal && <span className="text-[9px] font-semibold uppercase tracking-wide text-red-600">Reversal</span>}</div><p className="truncate text-[10px] text-muted-foreground">{[item.assetClass, item.entityName, item.accountName, item.source].filter(Boolean).join(" · ")}</p></div>
-             <SignedAmount value={Number(item.amount || 0)} currency={item.currency || "INR"} />
+              <span className="text-right">
+                {item.amountInr == null ? <span className="text-amber-700">INR unavailable</span> : <SignedAmount value={item.amountInr} currency="INR" />}
+                {item.currency !== "INR" && <span className="block text-[10px] text-muted-foreground">
+                  {item.fxDate ? `${item.currency}/INR ${Number(item.fxRateToInr).toFixed(4)} · ${formatAssetDate(item.fxDate)}` : "Dated FX unavailable"}
+                </span>}
+              </span>
            </div>)}</div> : <div className="p-8 text-center"><p className="text-sm font-medium">No recorded actions in this window</p><p className="mt-1 text-xs text-muted-foreground">Change the reconciliation dates to inspect another period.</p></div>}
-       </section>
+        </details>
           </div>
         </DialogContent>
       </Dialog>
