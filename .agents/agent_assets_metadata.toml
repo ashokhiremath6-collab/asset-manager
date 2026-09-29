@@ -77,3 +77,31 @@ mtime_ms = 1790582328098
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/081e4f85-e2d8-4eaa-87ea-fcb0fa2431c1/273c67ab-b71d-4581-9908-012b1b4de675"
 storage_version_token = "1790582357025201"
 content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "pnSlmZRfVv4kTFe4uZ4z_"
+uri = "file://attached_assets/4_April_25_1788263320723.pdf"
+type = "pdf"
+title = "Ashok — DBS April 2025 statement"
+description = "Download this PDF and share it privately with Ninad for the April 2025 LRS opening import."
+logical_id = "47f4be1f-1bd4-4759-9866-c40c24004b35"
+content_hash = "sha256:0e3a9a5216938be456eb2c225e158d98665388f75e2a2c21b42f04760c94d5c3"
+size = 1169936
+mtime_ms = 1788263322134
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/47f4be1f-1bd4-4759-9866-c40c24004b35/9e842567-0563-463f-9ddd-8027e4f818ff"
+storage_version_token = "1790652906870320"
+content_type = "application/pdf"
+
+[[outputs]]
+id = "qfSMzbG5u8ZJoMeQsWzOh"
+uri = "file://attached_assets/April_25-_CH_1788262866287.pdf"
+type = "pdf"
+title = "Chitra — DBS April 2025 statement"
+description = "Download this PDF and share it privately with Ninad for the April 2025 LRS opening import."
+logical_id = "f9dfb767-d6ea-4c57-a4a5-c03cddc08936"
+content_hash = "sha256:f18d717e6e3a07016d6eb345cdc1c2f567966734ec260c615aa9cba33c7c13a6"
+size = 1160042
+mtime_ms = 1788262868922
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/f9dfb767-d6ea-4c57-a4a5-c03cddc08936/15232097-ddd5-4033-803d-b5a659ef98de"
+storage_version_token = "1790652910567258"
+content_type = "application/pdf"
