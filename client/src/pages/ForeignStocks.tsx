@@ -803,13 +803,14 @@ export default function ForeignStocks() {
 
       {/* Wealth Register Import Dialog */}
       <Dialog open={showWealthImport} onOpenChange={(open) => { if (!open) { resetWealthDialog(); } setShowWealthImport(open); }}>
-        <DialogContent className="max-w-xl">
+        <DialogContent className="max-w-xl max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <FileSpreadsheet className="size-5 text-blue-500" /> Import LRS / Wealth Register
             </DialogTitle>
           </DialogHeader>
 
+          <div className="min-h-0 overflow-y-auto overscroll-contain pr-1" data-testid="wealth-import-scroll">
           {wealthStep === "upload" && (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
@@ -1093,7 +1094,7 @@ export default function ForeignStocks() {
                   </div>
                 </div>
               )}
-              <DialogFooter>
+              <DialogFooter className="sticky bottom-0 z-10 -mx-1 gap-2 border-t bg-background px-1 py-3 sm:space-x-0">
                 <Button variant="outline" onClick={() => setWealthStep("upload")}>Back</Button>
                 {wealthParsed.sourceKind === "dbs-investment-statement" && <Button variant="outline" disabled={wealthConfirming} onClick={recheckWealthReconciliation}>{wealthReconciliationChecked ? "Recheck reconciliation" : "Check reconciliation"}</Button>}
                 <Button
@@ -1143,6 +1144,7 @@ export default function ForeignStocks() {
               </DialogFooter>
             </div>
           )}
+          </div>
         </DialogContent>
       </Dialog>
 

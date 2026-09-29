@@ -228,6 +228,7 @@ async function setup(page: Page, foreignSummary: any = { totalValueInr: 0 }) {
 }
 
 test("DBS review window exposes missing settlement questions without deselecting their rows", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 560 });
   await setup(page);
   await page.route("**/api/snapshots/upload-wealth-register", route => route.fulfill(json({
     sourceKind: "dbs-investment-statement", parseSessionId: "test-session",
@@ -248,6 +249,11 @@ test("DBS review window exposes missing settlement questions without deselecting
   await page.getByTestId("input-wealth-file").setInputFiles({
     name: "dbs-synthetic.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4"),
   });
+  const scroll = page.getByTestId("wealth-import-scroll");
+  await expect(scroll).toBeVisible();
+  expect(await scroll.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  await expect(page.getByRole("button", { name: "Check reconciliation" })).toBeInViewport();
+  await expect(page.getByTestId("button-confirm-wealth-import")).toBeInViewport();
   const review = page.getByTestId("dbs-statement-review");
   await expect(review).toBeVisible();
   await expect(review).toContainText("settlement amount is not printed");
@@ -256,6 +262,12 @@ test("DBS review window exposes missing settlement questions without deselecting
   await page.getByRole("combobox", { name: "Settlement outcome for Synthetic Note" }).selectOption("unknown");
   await page.getByRole("textbox", { name: "Settlement evidence for Synthetic Note" }).fill("Awaiting next DBS statement");
   await expect(page.getByRole("checkbox", { name: /Include REDEMPTION/ })).toBeChecked();
+  await page.route("**/api/snapshots/recheck-wealth-register", route => route.fulfill(json({
+    reconciliations: {}, reconciliationReceipt: "reviewed", reconciliationFingerprint: "fixture",
+  })));
+  await page.getByRole("button", { name: "Check reconciliation" }).click();
+  await expect(page.getByRole("button", { name: "Recheck reconciliation" })).toBeInViewport();
+  await expect(page.getByTestId("button-confirm-wealth-import")).toBeInViewport();
 });
 
 test("LRS retries a temporary holdings failure without showing an empty portfolio", async ({ page }) => {
