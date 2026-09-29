@@ -19,7 +19,7 @@ export function scopeIiflHistory(history: ReturnType<typeof buildEquityLineHisto
     totals: [aggregatePeriodRows(investments, "IIFL", "INR", history.from, history.to)] };
 }
 async function loadEquityLineHistory(userId: string, tenantId: string, from: string, to: string, today: string,
-  assetClass: EquityLineHistoryClass, scope?: IiflScope) {
+  assetClass: EquityLineHistoryClass, scope?: IiflScope, bridgeAsOf = false) {
   return withTenantDbContext(userId, tenantId, async tx => {
     const [raw, owners, cashFlows, valuations] = await Promise.all([
       tx.select().from(equityLineHoldings).where(and(eq(equityLineHoldings.tenantId, tenantId),
@@ -43,12 +43,13 @@ async function loadEquityLineHistory(userId: string, tenantId: string, from: str
     const holdings = (await overlayHoldingRows(tx, tenantId, "equity_line", raw))
       .map(row => ({ ...row, entityId: ownerId(row.entityName),
         ownerAmbiguous: !!row.entityName && nameCounts.get(String(row.entityName).trim().toUpperCase()) !== 1 }));
-    const history = buildEquityLineHistory({ from, to, today, holdings, cashFlows, valuations }, assetClass);
+    const history = buildEquityLineHistory({ from, to, today, holdings, cashFlows, valuations, bridgeAsOf }, assetClass);
     return scope ? scopeIiflHistory(history, owners, scope) : history;
   });
 }
-export const loadPromoterHistory = (userId: string, tenantId: string, from: string, to: string, today: string) =>
-  loadEquityLineHistory(userId, tenantId, from, to, today, "PROMOTER");
+export const loadPromoterHistory = (userId: string, tenantId: string, from: string, to: string, today: string,
+  bridgeAsOf = false) =>
+  loadEquityLineHistory(userId, tenantId, from, to, today, "PROMOTER", undefined, bridgeAsOf);
 export const loadIiflHistory = (userId: string, tenantId: string, from: string, to: string, today: string,
-  scope?: IiflScope) =>
-  loadEquityLineHistory(userId, tenantId, from, to, today, "IIFL", scope);
+  scope?: IiflScope, bridgeAsOf = false) =>
+  loadEquityLineHistory(userId, tenantId, from, to, today, "IIFL", scope, bridgeAsOf);

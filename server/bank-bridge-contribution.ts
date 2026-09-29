@@ -15,19 +15,28 @@ export function connectBankBridge(
     .filter(account => matches(account.entityId, ownerNames.get(account.entityId)))
     .map(account => {
       const b = account.bridge;
+      const endpointsAvailable = account.openingBalance.available && account.closingBalance.available;
+      const available = b.available && endpointsAvailable;
+      const reasons = b.available ? [] : [b.reason];
+      if (!b.available || !endpointsAvailable) {
+        reasons.push(...account.gaps
+          .filter(gap => gap.startDate <= snapshot.to && gap.endDate >= snapshot.from)
+          .map(gap => `Statement coverage gap: ${gap.startDate} through ${gap.endDate}.`));
+      }
+      if (b.available && !endpointsAvailable) reasons.push("A verified opening or closing balance is missing for a bridge boundary.");
       return {
         key: `bank:${account.accountId}`, accountId: account.accountId, accountName: account.name,
         name: account.name, entityId: account.entityId, entityName: ownerNames.get(account.entityId) || null,
         assetClass: "BANK_CASH", currency: account.currency,
-        status: b.available ? "ok" : "unavailable", reasons: b.available ? [] : [b.reason],
-        startValue: b.available ? Number(b.opening) : null,
-        endValue: b.available ? Number(b.closing) : null,
-        startValuationDate: b.available ? snapshot.from : null,
-        endValuationDate: b.available ? snapshot.to : null,
+        status: available ? "ok" : "unavailable", reasons,
+        startValue: available && account.openingBalance.available ? Number(account.openingBalance.balance) : null,
+        endValue: available && account.closingBalance.available ? Number(account.closingBalance.balance) : null,
+        startValuationDate: available && account.openingBalance.available ? account.openingBalance.date : null,
+        endValuationDate: available && account.closingBalance.available ? account.closingBalance.date : null,
         // Credits/debits explain cash movement, not income or investment return.
-        invested: b.available ? Number(b.credits) : 0,
-        withdrawn: b.available ? Number(b.debits) : 0,
-        gain: b.available ? 0 : null, irrPct: null, flows: [],
+        invested: available && b.available ? Number(b.credits) : 0,
+        withdrawn: available && b.available ? Number(b.debits) : 0,
+        gain: available ? 0 : null, irrPct: null, flows: [],
       };
     });
   report.investments = [...report.investments.filter(row => row.assetClass !== "BANK_CASH"), ...rows];

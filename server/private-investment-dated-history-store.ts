@@ -4,7 +4,7 @@ import { withTenantDbContext } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import { buildPrivateInvestmentHistory } from "./private-investment-dated-history";
 export async function loadPrivateInvestmentHistory(userId: string, tenantId: string,
-  from: string, to: string, today: string) {
+  from: string, to: string, today: string, bridgeAsOf = false) {
   return withTenantDbContext(userId, tenantId, async tx => {
     const [raw, owners, cashFlows, valuations] = await Promise.all([
       tx.select().from(privateInvestments).where(eq(privateInvestments.tenantId, tenantId)),
@@ -14,7 +14,7 @@ export async function loadPrivateInvestmentHistory(userId: string, tenantId: str
       tx.select().from(assetValuationObservations).where(and(eq(assetValuationObservations.tenantId, tenantId),
         eq(assetValuationObservations.assetClass, "PRIVATE_INVESTMENT"))),
     ]);
-    return buildPrivateInvestmentHistory({ from, to, today,
+    return buildPrivateInvestmentHistory({ from, to, today, bridgeAsOf,
       investments: await overlayHoldingRows(tx, tenantId, "private_investment", raw),
       cashFlows, valuations, ownerNames: new Map(owners.map(owner => [owner.id, owner.name])) });
   });

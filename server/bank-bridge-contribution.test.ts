@@ -15,18 +15,23 @@ const history: BankStatementHistory = {
     { sequence: 2, date: "2026-09-10", description: "Debit", reference: "b", credit: "0.00", debit: "25.00", balance: "175.00" },
   ],
 };
-function account(id: string, owner: string, histories = [history], currency = "INR") {
+function account(id: string, owner: string, histories = [history], currency = "INR", periodFrom = from, periodTo = to) {
   const sources = histories.map((history, i) => ({ id: `${id}-${i}`, history }));
-  return { accountId: id, entityId: owner, name: "Test bank", currency,
-    asOf: bankBalanceAsOf(sources, to), bridge: compareBankHistory(histories, from, to),
-    ...buildBankRunningStatement(sources), transactionCount: buildBankRunningStatement(sources).transactions.length };
+  const running = buildBankRunningStatement(sources);
+  return { ...running,
+    accountId: id, entityId: owner, name: "Test bank", currency,
+    asOf: bankBalanceAsOf(sources, periodTo),
+    openingBalance: bankBalanceAsOf(sources, periodFrom), closingBalance: bankBalanceAsOf(sources, periodTo),
+    bridge: compareBankHistory(histories, periodFrom, periodTo),
+    transactionCount: running.transactions.length };
 }
-function base(): DashboardBridgeInput {
-  return { startDate: from, openingDate: from, endDate: to, investments: [], assetClasses: [],
+function base(openingDate = from, endDate = to): DashboardBridgeInput {
+  return { startDate: openingDate, openingDate, endDate, investments: [], assetClasses: [],
     totals: [], warnings: [], excludedAssetClasses: [{ assetClass: "BANK_CASH", reason: "Legacy unavailable" }] };
 }
-function snapshot(accounts = [account("a", "owner")]) {
-  return { scope: "canonical bank accounts only", from, to, asOf: to, accounts, totals: totalBankCashReports(accounts) };
+function snapshot(accounts = [account("a", "owner")], periodFrom = from, periodTo = to) {
+  return { scope: "canonical bank accounts only", from: periodFrom, to: periodTo, asOf: periodTo,
+    accounts, totals: totalBankCashReports(accounts) };
 }
 test("bank report and total bridge share balances and movements, not investment profits", () => {
   const s = snapshot([account("a", "owner", [history, history]), account("missing", "owner", []), account("other", "other")]);
@@ -62,4 +67,45 @@ test("uncovered final day remains unavailable and boundary mismatch fails", () =
   assert.equal(report.investments[0].endValue, null);
   assert.equal(report.totals[0].excludedCount, 1);
   assert.throws(() => connectBankBridge(report, { ...s, from: "2026-09-02" }, () => true, new Map()), /boundaries/);
+});
+test("bridge uses dated running balances at arbitrary covered boundaries", () => {
+  const datedFrom = "2026-09-05", datedTo = "2026-09-10";
+  const report = base(datedFrom, datedTo);
+  const s = snapshot([account("dated", "owner", [history], "INR", datedFrom, datedTo)], datedFrom, datedTo);
+  connectBankBridge(report, s, () => true, new Map());
+  const row = report.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 200);
+  assert.equal(row.endValue, 175);
+  assert.equal(row.startValuationDate, datedFrom);
+  assert.equal(row.endValuationDate, datedTo);
+  assert.equal(row.invested, 0);
+  assert.equal(row.withdrawn, 25);
+});
+test("bridge does not invent an opening zero before verified coverage", () => {
+  const datedFrom = "2026-08-31";
+  const report = base(datedFrom, to);
+  const s = snapshot([account("no-opening", "owner", [history], "INR", datedFrom, to)], datedFrom, to);
+  connectBankBridge(report, s, () => true, new Map());
+  const row = report.investments[0];
+  assert.equal(s.accounts[0].openingBalance.available, false);
+  assert.equal(s.accounts[0].closingBalance.available, true);
+  assert.equal(row.status, "unavailable");
+  assert.equal(row.startValue, null);
+  assert.equal(row.endValue, null);
+  assert.match(row.reasons.join(" "), /statement coverage is missing/i);
+});
+test("historical statement gaps remain explicit in an unavailable bridge", () => {
+  const first: BankStatementHistory = { ...history, endDate: "2026-09-10", completeThrough: "2026-09-10" };
+  const later: BankStatementHistory = {
+    ...history, startDate: "2026-09-12", endDate: "2026-09-12", completeThrough: "2026-09-12",
+    openingBalance: "175.00", closingBalance: "175.00", transactions: [],
+  };
+  const datedFrom = "2026-09-05", datedTo = "2026-09-12";
+  const report = base(datedFrom, datedTo);
+  const s = snapshot([account("gap", "owner", [first, later], "INR", datedFrom, datedTo)], datedFrom, datedTo);
+  connectBankBridge(report, s, () => true, new Map());
+  assert.deepEqual(s.accounts[0].gaps, [{ startDate: "2026-09-11", endDate: "2026-09-11" }]);
+  assert.equal(report.investments[0].status, "unavailable");
+  assert.match(report.investments[0].reasons.join(" "), /2026-09-11 through 2026-09-11/);
 });

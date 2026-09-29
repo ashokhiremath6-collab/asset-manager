@@ -75,6 +75,22 @@ test("excludes protection and never infers premiums, benefits or values from reg
   assert.equal(row.withdrawn, 0);
   assert.match(history.basis, /Protection cover is excluded/);
 });
+test("bridge-only carries dated policy marks, preserving actual dates and rejecting intervening cash flows", () => {
+  const row = buildInsuranceInvestmentHistory({ ...base, to: "2026-09-15", bridgeAsOf: true }).investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.endValue, 1000);
+  assert.equal(row.endValuationDate, from);
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.gain, null);
+  assert.equal(row.irrPct, null);
+  assert.equal(buildInsuranceInvestmentHistory({ ...base, from: "2026-08-01", to: "2026-09-15",
+    bridgeAsOf: true }).investments[0].startValue, null);
+  assert.equal(buildInsuranceInvestmentHistory({ ...base, to: "2026-09-15" }).investments[0].status, "unavailable");
+  const moved = buildInsuranceInvestmentHistory({ ...base, to: "2026-09-15", bridgeAsOf: true,
+    cashFlows: [flow("movement", "CONTRIBUTION", 10)] }).investments[0];
+  assert.equal(moved.status, "unavailable");
+  assert.equal(moved.endValue, null);
+});
 
 test("current parity uses fund value and archival, maturity or removal never proves zero", () => {
   const current = buildInsuranceInvestmentHistory({

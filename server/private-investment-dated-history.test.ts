@@ -29,6 +29,22 @@ test("does not infer history from register pricing, status, exits, MOIC or IRR",
   assert.equal(row.status, "unavailable"); assert.equal(row.startValue, null);
   assert.equal(row.invested, 0); assert.equal(row.withdrawn, 0);
 });
+test("bridge-only carries prior marks but not through intervening cash flows or before first mark", () => {
+  const row = buildPrivateInvestmentHistory({ ...base, to: "2026-09-15", bridgeAsOf: true }).investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.endValue, 1000);
+  assert.equal(row.endValuationDate, from);
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.gain, null);
+  assert.equal(row.irrPct, null);
+  assert.equal(buildPrivateInvestmentHistory({ ...base, from: "2026-08-01", to: "2026-09-15",
+    bridgeAsOf: true }).investments[0].startValue, null);
+  assert.equal(buildPrivateInvestmentHistory({ ...base, to: "2026-09-15" }).investments[0].status, "unavailable");
+  const moved = buildPrivateInvestmentHistory({ ...base, to: "2026-09-15", bridgeAsOf: true,
+    cashFlows: [flow("movement", "CONTRIBUTION", 10)] }).investments[0];
+  assert.equal(moved.status, "unavailable");
+  assert.equal(moved.endValue, null);
+});
 test("today requires an active matching current valuation and preserves zero", () => {
   assert.equal(buildPrivateInvestmentHistory({ ...base, to: today,
     valuations: [...base.valuations, mark("today", today, 1100)] }).investments[0].status, "ok");

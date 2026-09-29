@@ -10,6 +10,7 @@ export async function loadPrivateEquityHistory(
   from: string,
   to: string,
   today: string,
+  bridgeAsOf = false,
 ) {
   return withTenantDbContext(userId, tenantId, async tx => {
     const [rawFunds, owners, cashFlows, valuations] = await Promise.all([
@@ -29,6 +30,7 @@ export async function loadPrivateEquityHistory(
       from,
       to,
       today,
+      bridgeAsOf,
       funds,
       cashFlows,
       valuations,

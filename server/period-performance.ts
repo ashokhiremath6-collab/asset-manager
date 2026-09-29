@@ -98,6 +98,8 @@ export interface PeriodPerformanceOptions {
   entities?: Array<{ id: string; name: string }>;
   /** A net-worth bridge must not relabel older PMS statement values as exact boundaries. */
   requireExactPmsBoundaries?: boolean;
+  /** Allow the dashboard bridge only to carry prior PMS marks when movement-free. */
+  allowEstimatedPmsBoundaries?: boolean;
 }
 
 // ─── Outputs ─────────────────────────────────────────────────────────────────
@@ -284,6 +286,7 @@ export async function buildPeriodPerformanceReport(
     maxPmsSnapshotAgeDays = 100,
     entities = [],
     requireExactPmsBoundaries = false,
+    allowEstimatedPmsBoundaries = false,
   } = options;
   const openingDate = addDaysIso(startDate, -1);
   const warnings = new Set<string>();
@@ -848,6 +851,9 @@ export async function buildPeriodPerformanceReport(
       .filter((f) => groupIds.has(f.portfolioId))
       .map((f) => ({ ...f, iso: isoTradeDate(f.date) }))
       .filter((f): f is typeof f & { iso: string } => !!f.iso);
+    const hasMovementBetween = (after: string, through: string) => flowsAll.some((flow) =>
+      flow.iso > after && flow.iso <= through &&
+      flow.amount != null && Number.isFinite(flow.amount) && flow.amount !== 0);
 
     const boundarySnap = (boundary: string) => {
       const snap = selectSnapshotOnOrBefore(portfolioSnaps, boundary);
@@ -864,6 +870,14 @@ export async function buildPeriodPerformanceReport(
     let status: "ok" | "unavailable" = "ok";
     let startValue = 0;
     let startAnchor = openingDate;
+    // Re-import rows are unioned by fund name and owner. In bridge mode, do not
+    // combine statement marks and cash movements if those rows disagree on
+    // currency: their identity cannot be safely established from this input.
+    if (requireExactPmsBoundaries &&
+        new Set(groupRows.map((row) => currencyOf(row))).size > 1) {
+      status = "unavailable";
+      reasons.push(`${portfolio.name}: PMS re-import rows have conflicting currencies; the fund identity cannot be reconciled`);
+    }
     if (startSnap) {
       startValue = startSnap.value;
       startAnchor = startSnap.date;
@@ -892,13 +906,24 @@ export async function buildPeriodPerformanceReport(
       status = "unavailable";
       reasons.push(`${portfolio.name}: no PMS statement within ${maxPmsSnapshotAgeDays} days before ${endDate}`);
     }
-    if (requireExactPmsBoundaries && startSnap && startSnap.date !== openingDate) {
+    const mayEstimatePmsBoundaries = requireExactPmsBoundaries && allowEstimatedPmsBoundaries;
+    if (requireExactPmsBoundaries && !allowEstimatedPmsBoundaries && startSnap && startSnap.date !== openingDate) {
       status = "unavailable";
       reasons.push(`${portfolio.name}: opening value is only available as of ${startSnap.date}, not ${openingDate}`);
     }
-    if (requireExactPmsBoundaries && endSnap && endSnap.date !== endDate) {
+    if (requireExactPmsBoundaries && !allowEstimatedPmsBoundaries && endSnap && endSnap.date !== endDate) {
       status = "unavailable";
       reasons.push(`${portfolio.name}: closing value is only available as of ${endSnap.date}, not ${endDate}`);
+    }
+    if (mayEstimatePmsBoundaries && startSnap && startSnap.date !== openingDate &&
+        hasMovementBetween(startSnap.date, openingDate)) {
+      status = "unavailable";
+      reasons.push(`${portfolio.name}: opening statement from ${startSnap.date} is followed by a cash movement before ${openingDate}; the opening value cannot be estimated safely`);
+    }
+    if (mayEstimatePmsBoundaries && endSnap && endSnap.date !== endDate &&
+        hasMovementBetween(endSnap.date, endDate)) {
+      status = "unavailable";
+      reasons.push(`${portfolio.name}: closing statement from ${endSnap.date} is followed by a cash movement before ${endDate}; the closing value cannot be estimated safely`);
     }
     const endValue = endSnap?.value ?? 0;
     const endAnchor = endSnap?.date ?? endDate;
@@ -906,7 +931,7 @@ export async function buildPeriodPerformanceReport(
     // Cash flows recorded inside the requested period but after the end
     // statement fall outside the measurable window — the IRR would silently
     // ignore real money movements, so the row is explicitly unavailable.
-    if (status === "ok" && endAnchor < endDate) {
+    if (status === "ok" && endAnchor < endDate && !mayEstimatePmsBoundaries) {
       const gapFlowCount = flowsAll.filter((f) =>
         f.iso > endAnchor && f.iso <= endDate &&
         (f.type === "INVESTMENT" || f.type === "WITHDRAWAL" || f.type === "DISTRIBUTION")).length;
@@ -929,11 +954,19 @@ export async function buildPeriodPerformanceReport(
     const withdrawn = flows.reduce((sum, f) => sum + (f.amount > 0 ? f.amount : 0), 0);
     if (status === "ok" && startValue === 0 && endValue === 0 && flows.length === 0) continue;
 
+    const valuationEstimated = status === "ok" && mayEstimatePmsBoundaries && (
+      (startSnap != null && startSnap.date !== openingDate) ||
+      (endSnap != null && endSnap.date !== endDate)
+    );
     if (status === "ok" && startSnap && startSnap.date !== openingDate) {
-      warnings.add(`${portfolio.name}: period start valued from its ${startSnap.date} statement.`);
+      warnings.add(mayEstimatePmsBoundaries
+        ? `${portfolio.name}: bridge opening is an estimate using its ${startSnap.date} statement; no intervening PMS cash movement was recorded.`
+        : `${portfolio.name}: period start valued from its ${startSnap.date} statement.`);
     }
     if (status === "ok" && endSnap && endSnap.date !== endDate) {
-      warnings.add(`${portfolio.name}: period end valued from its ${endSnap.date} statement.`);
+      warnings.add(mayEstimatePmsBoundaries
+        ? `${portfolio.name}: bridge closing is an estimate using its ${endSnap.date} statement; no intervening PMS cash movement was recorded.`
+        : `${portfolio.name}: period end valued from its ${endSnap.date} statement.`);
     }
 
     investments.push({
@@ -951,10 +984,11 @@ export async function buildPeriodPerformanceReport(
       endValue: status === "ok" ? endValue : null,
       startValuationDate: status === "ok" ? startAnchor : null,
       endValuationDate: status === "ok" ? endAnchor : null,
+      valuationEstimated,
       invested,
       withdrawn,
-      gain: status === "ok" ? endValue - startValue + flows.reduce((sum, f) => sum + f.amount, 0) : null,
-      irrPct: status === "ok"
+      gain: status === "ok" && !valuationEstimated ? endValue - startValue + flows.reduce((sum, f) => sum + f.amount, 0) : null,
+      irrPct: status === "ok" && !valuationEstimated
         ? periodIrrPct(startValue, startAnchor, flows, endValue, endAnchor)
         : null,
       flows,

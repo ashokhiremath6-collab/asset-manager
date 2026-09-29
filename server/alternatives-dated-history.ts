@@ -20,6 +20,7 @@ type Input = {
   snapshots: any[];
   cashFlows: any[];
   ownerNames: Map<string, string>;
+  bridgeAsOf?: boolean;
 };
 
 const outgoing = new Set(["INVESTMENT", "CONTRIBUTION", "TAX_PAYMENT"]);
@@ -60,7 +61,17 @@ export function buildAlternativesHistory(input: Input) {
     }
 
     function boundary(date: string) {
-      const same = portfolioSnapshots.filter(snapshot => parseSnapshotAsOf(snapshot.asOfDate) === date);
+      const eligible = portfolioSnapshots.filter(snapshot => {
+        const asOf = parseSnapshotAsOf(snapshot.asOfDate);
+        return !!asOf && asOf <= date;
+      });
+      const markDate = input.bridgeAsOf && eligible.length
+        ? eligible.reduce((latest, snapshot) => {
+          const asOf = parseSnapshotAsOf(snapshot.asOfDate)!;
+          return asOf > latest ? asOf : latest;
+        }, parseSnapshotAsOf(eligible[0].asOfDate)!)
+        : date;
+      const same = portfolioSnapshots.filter(snapshot => parseSnapshotAsOf(snapshot.asOfDate) === markDate);
       if (!same.length) {
         reasons.push(`Recorded Alternatives valuation unavailable for ${date}. Add an exact dated valuation or statement; acquisition cost and reported XIRR are not valuation evidence.`);
         return null;
@@ -74,11 +85,22 @@ export function buildAlternativesHistory(input: Input) {
         reasons.push(`Conflicting Alternatives valuations exist for ${date}. Reconcile the statements before reporting this portfolio.`);
         return null;
       }
-      return values[0];
+      const estimated = markDate !== date;
+      if (input.bridgeAsOf && estimated && cashFlows.some(flow => {
+        const flowDate = parseSnapshotAsOf(flow.date);
+        return !!flowDate && flowDate > markDate && flowDate <= date;
+      })) {
+        reasons.push(`A cash flow occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
+        return null;
+      }
+      return { value: values[0], valuationDate: markDate, estimated };
     }
 
-    const startValue = boundary(input.from);
-    const endValue = input.to === input.from ? startValue : boundary(input.to);
+    const startBoundary = boundary(input.from);
+    const endBoundary = input.to === input.from ? startBoundary : boundary(input.to);
+    const startValue = startBoundary?.value ?? null;
+    const endValue = endBoundary?.value ?? null;
+    const valuationEstimated = !!(startBoundary?.estimated || endBoundary?.estimated);
     const period = cashFlows.filter(flow => {
       const date = parseSnapshotAsOf(flow.date);
       return !!date && date > input.from && date <= input.to;
@@ -103,7 +125,7 @@ export function buildAlternativesHistory(input: Input) {
       amount: Number(flow.amount) * (outgoing.has(flow.type) ? -1 : 1),
     }));
     const status = reasons.length ? "unavailable" as const : "ok" as const;
-    const rate = status === "ok" && input.from !== input.to ? calculateXIRR([
+    const rate = status === "ok" && !valuationEstimated && input.from !== input.to ? calculateXIRR([
       { date: new Date(`${input.from}T00:00:00Z`), amount: -startValue! },
       ...flows.map(flow => ({ date: new Date(`${flow.date}T00:00:00Z`), amount: flow.amount })),
       { date: new Date(`${input.to}T00:00:00Z`), amount: endValue! },
@@ -122,11 +144,12 @@ export function buildAlternativesHistory(input: Input) {
       reasons: [...new Set(reasons)],
       startValue,
       endValue,
-      startValuationDate: startValue == null ? null : input.from,
-      endValuationDate: endValue == null ? null : input.to,
+      startValuationDate: startBoundary?.valuationDate ?? null,
+      endValuationDate: endBoundary?.valuationDate ?? null,
+      valuationEstimated,
       invested,
       withdrawn,
-      gain: status === "ok" ? endValue! - startValue! - invested + withdrawn : null,
+      gain: status === "ok" && !valuationEstimated ? endValue! - startValue! - invested + withdrawn : null,
       irrPct: rate == null ? null : rate * 100,
       flows,
       contributions,
@@ -145,6 +168,6 @@ export function buildAlternativesHistory(input: Input) {
     totals: [...new Set(rows.map(row => row.currency))].map(currency =>
       aggregatePeriodRows(rows.filter(row => row.currency === currency),
         "ALTERNATIVES", currency, input.from, input.to)),
-    basis: "Exact dated Alternatives snapshots and recorded native cash flows only. Acquisition cost, latest value, and reported XIRR are not substituted for missing boundary valuations.",
+    basis: `Exact dated Alternatives snapshots and recorded native cash flows only. Acquisition cost, latest value, and reported XIRR are not substituted for missing boundary valuations.${input.bridgeAsOf ? " Bridge mode carries the latest prior snapshot only when no recorded cash flow intervenes; actual snapshot dates are shown and estimated-boundary returns are suppressed." : ""}`,
   };
 }

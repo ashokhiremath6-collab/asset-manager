@@ -22,6 +22,7 @@ type Input = {
   cashFlows: any[];
   valuations: any[];
   ownerNames: Map<string, string>;
+  bridgeAsOf?: boolean;
 };
 
 const outgoing = new Set(["INVESTMENT", "CONTRIBUTION", "TAX_PAYMENT"]);
@@ -92,8 +93,20 @@ export function buildInsuranceInvestmentHistory(input: Input) {
     }
 
     function boundary(date: string) {
-      const sameDay = marks.filter(mark => mark.valuationDate === date);
+      if (input.bridgeAsOf && date === input.today && !marks.some(mark => mark.valuationDate === date) &&
+        !policy.orphan && !archived && money(currentValue) && Number(currentValue) >= 0) {
+        return { value: Number(currentValue), valuationDate: date, estimated: false, source: "current" };
+      }
+      const eligible = marks.filter(mark => mark.valuationDate <= date);
+      const markDate = input.bridgeAsOf && eligible.length
+        ? eligible.reduce((latest, mark) => mark.valuationDate > latest ? mark.valuationDate : latest, eligible[0].valuationDate)
+        : date;
+      const sameDay = marks.filter(mark => mark.valuationDate === markDate);
       if (!sameDay.length) {
+        if (input.bridgeAsOf && date === input.today && !policy.orphan && !archived &&
+          money(currentValue) && Number(currentValue) >= 0) {
+          return { value: Number(currentValue), valuationDate: date, estimated: false, source: "current" };
+        }
         reasons.push(`Recorded investment-policy valuation unavailable for ${date}. Add the exact fund or surrender value using Investment policy cash-flow entry; premiums, cover, dates, units, NAV, maturity and status are not dated policy values.`);
         return null;
       }
@@ -108,11 +121,19 @@ export function buildInsuranceInvestmentHistory(input: Input) {
         reasons.push("The dated valuation does not reconcile to a current investment policy's fund or surrender value. Archival, expiry, maturity or removal is not evidence of proceeds or a zero balance.");
         return null;
       }
-      return value;
+      const estimated = markDate !== date;
+      if (input.bridgeAsOf && estimated && cashFlows.some(flow => flow.date > markDate && flow.date <= date)) {
+        reasons.push(`A cash flow occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
+        return null;
+      }
+      return { value, valuationDate: markDate, estimated, source: "dated" };
     }
 
-    const startValue = boundary(input.from);
-    const endValue = input.to === input.from ? startValue : boundary(input.to);
+    const startBoundary = boundary(input.from);
+    const endBoundary = input.to === input.from ? startBoundary : boundary(input.to);
+    const startValue = startBoundary?.value ?? null;
+    const endValue = endBoundary?.value ?? null;
+    const valuationEstimated = !!(startBoundary?.estimated || endBoundary?.estimated);
     const period = cashFlows.filter(flow => flow.date > input.from && flow.date <= input.to);
     const sum = (predicate: (flow: any) => boolean) =>
       period.filter(predicate).reduce((total, flow) => total + Number(flow.amount), 0);
@@ -135,7 +156,7 @@ export function buildInsuranceInvestmentHistory(input: Input) {
       amount: Number(flow.amount) * (outgoing.has(flow.type) ? -1 : 1),
     }));
     const status = reasons.length ? "unavailable" as const : "ok" as const;
-    const rate = status === "ok" && input.from !== input.to ? calculateXIRR([
+    const rate = status === "ok" && !valuationEstimated && input.from !== input.to ? calculateXIRR([
       { date: new Date(input.from), amount: -startValue! },
       ...flows.map(flow => ({ date: new Date(flow.date), amount: flow.amount })),
       { date: new Date(input.to), amount: endValue! },
@@ -154,11 +175,14 @@ export function buildInsuranceInvestmentHistory(input: Input) {
       reasons: [...new Set(reasons)],
       startValue,
       endValue,
-      startValuationDate: startValue == null ? null : input.from,
-      endValuationDate: endValue == null ? null : input.to,
+      startValuationDate: startBoundary?.valuationDate ?? null,
+      endValuationDate: endBoundary?.valuationDate ?? null,
+      valuationEstimated,
+      startValuationSource: startBoundary?.source ?? null,
+      endValuationSource: endBoundary?.source ?? null,
       invested,
       withdrawn,
-      gain: status === "ok" ? endValue! - startValue! - invested + withdrawn : null,
+      gain: status === "ok" && !valuationEstimated ? endValue! - startValue! - invested + withdrawn : null,
       irrPct: rate == null ? null : rate * 100,
       flows,
       contributions,
@@ -179,6 +203,6 @@ export function buildInsuranceInvestmentHistory(input: Input) {
     totals: investments.length
       ? [aggregatePeriodRows(investments, "INSURANCE_INVESTMENT", "INR", input.from, input.to)]
       : [],
-    basis: "Investment-linked policies only, using exact dated fund or surrender values and recorded cash flows. Protection cover is excluded. Premium amount/frequency, cover, policy dates, units, NAV, maturity, status and document dates are not substituted for period evidence. Premium, benefit, withdrawal, surrender and maturity completeness is not verified.",
+    basis: `Investment-linked policies only, using exact dated fund or surrender values and recorded cash flows. Protection cover is excluded. Premium amount/frequency, cover, policy dates, units, NAV, maturity, status and document dates are not substituted for period evidence. Premium, benefit, withdrawal, surrender and maturity completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark only when no recorded movement intervenes; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}`,
   };
 }

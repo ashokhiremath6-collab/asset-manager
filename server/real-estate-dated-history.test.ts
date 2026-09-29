@@ -90,6 +90,22 @@ test("never infers values or cash flows from purchase, rent, loan, status or tim
   assert.equal(row.withdrawn, 0);
   assert.match(history.basis, /monthly rent, loan balance, status and edit timestamps/);
 });
+test("bridge-only carries prior marks without crossing unrecorded property movements", () => {
+  const row = buildRealEstateHistory({ ...base, to: "2026-09-15", bridgeAsOf: true }).investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.endValue, 1000);
+  assert.equal(row.endValuationDate, from);
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.gain, null);
+  assert.equal(row.irrPct, null);
+  assert.equal(buildRealEstateHistory({ ...base, from: "2026-08-01", to: "2026-09-15",
+    bridgeAsOf: true }).investments[0].startValue, null);
+  assert.equal(buildRealEstateHistory({ ...base, to: "2026-09-15" }).investments[0].status, "unavailable");
+  const moved = buildRealEstateHistory({ ...base, to: "2026-09-15", bridgeAsOf: true,
+    improvements: [improvement("movement", 10)] }).investments[0];
+  assert.equal(moved.status, "unavailable");
+  assert.equal(moved.endValue, null);
+});
 
 test("corrections, removed-property evidence and today's register parity are enforced", () => {
   const corrected = buildRealEstateHistory({

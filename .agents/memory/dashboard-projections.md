@@ -15,11 +15,11 @@ Alternatives bridge rows use exact dated portfolio snapshots plus the native Alt
 
 **How to apply:** Resolve active cash-flow revision chains, preserve contribution/return/income/tax signs, enforce owner/currency/portfolio scope, and reject conflicting same-date snapshot totals. Replace any generic Alternatives report rows idempotently after entity filtering.
 
-Develop the dashboard change bridge one asset class at a time. The target is a table with Start date value, End date value, and Change: net worth at the top, each asset class beneath, and a total change matching the net-worth change.
+The target bridge compares two selected *closing* dates: dashboard-style net worth at the top, each asset class beneath, and a total change matching the net-worth change when coverage is complete. The reference Bridge workbook is a format example only, not historical valuation evidence or a request to import a new snapshot. The user approved building across classes on 2026-09-29, superseding the earlier one-class-at-a-time direction.
 
-**Why:** The user rejected another all-at-once bridge after a previous attempt failed and confirmed the target layout in a reference workbook on 2026-09-21. The workbook is direction for eventual consolidation, not authorization to build every asset class at once.
+**Why:** Treating the workbook as a source of values, or the From date as a prior-day opening, would produce the wrong comparison. The earlier phased direction was given before the user explicitly approved the complete bridge.
 
-**How to apply:** Continue the asset class currently under discussion (Direct Stocks when this direction was confirmed), prove its two-date values and movement, then expand separately. Internal transfers must offset between asset classes rather than inflate total net-worth change. Distinguish the earliest individual record from a complete opening cash baseline. A carried-forward balance is only last-known evidence, not proof of an unchanged balance on the selected date.
+**How to apply:** Reconstruct from stored holdings, transactions, dated marks, prices, NAV and FX. Carry a prior mark only as an explicitly dated estimate when intervening movements can be ruled out; never project today's value backward. Internal transfers must offset between classes. A missing opening or unreconciled closing is unknown, not zero, even if a known subtotal can be shown. For a To date of today, verify the class-level current Dashboard values as well as its headline before calling the dated change reconciled.
 
 For the April 2026 opening only, the user explicitly approved using the following early-April wealth-register statement as the *working* first-day opening estimate despite the six-day gap. This is an assumption, not an exact historical mark.
 

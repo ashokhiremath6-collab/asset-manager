@@ -10,6 +10,7 @@ type Input = {
   from: string; to: string; today: string;
   holdings: any[]; cashFlows: any[]; valuations: any[]; transactions?: any[];
   ownerNames: Map<string, string>;
+  bridgeAsOf?: boolean;
 };
 const outgoing = new Set(["INVESTMENT", "CONTRIBUTION", "TAX_PAYMENT"]);
 const principal = new Set(["PRINCIPAL_REPAYMENT", "WITHDRAWAL", "CAPITAL_DISTRIBUTION"]);
@@ -62,8 +63,19 @@ export function buildFixedIncomeHistory(input: Input) {
         reasons.push("Income, withholding tax and net cash do not reconcile.");
     }
     function boundary(date: string) {
-      const sameDay = marks.filter(v => v.valuationDate === date);
+      if (input.bridgeAsOf && date === input.today && !marks.some(v => v.valuationDate === date) &&
+        !h.orphan && money(h.currentValue) && Number(h.currentValue) >= 0) {
+        return { value: Number(h.currentValue), valuationDate: date, estimated: false, source: "current" };
+      }
+      const eligible = marks.filter(v => v.valuationDate <= date);
+      const markDate = input.bridgeAsOf && eligible.length
+        ? eligible.reduce((latest, mark) => mark.valuationDate > latest ? mark.valuationDate : latest, eligible[0].valuationDate)
+        : date;
+      const sameDay = marks.filter(v => v.valuationDate === markDate);
       if (!sameDay.length) {
+        if (input.bridgeAsOf && date === input.today && !h.orphan && money(h.currentValue) && Number(h.currentValue) >= 0) {
+          return { value: Number(h.currentValue), valuationDate: date, estimated: false, source: "current" };
+        }
         reasons.push(`Recorded valuation unavailable for ${date}. Add a dated valuation using Fixed-income cash-flow entry; purchase cost, face value and coupon rates are not historical prices.`);
         return null;
       }
@@ -77,9 +89,16 @@ export function buildFixedIncomeHistory(input: Input) {
         reasons.push("The dated valuation does not reconcile to the current register. A removed entry is not evidence of a sale or zero balance.");
         return null;
       }
-      return value;
+      const estimated = markDate !== date;
+      if (input.bridgeAsOf && estimated && cashFlows.some(flow => flow.date > markDate && flow.date <= date)) {
+        reasons.push(`A cash flow occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
+        return null;
+      }
+      return { value, valuationDate: markDate, estimated, source: "dated" };
     }
-    const startValue = boundary(input.from), endValue = input.to === input.from ? startValue : boundary(input.to);
+    const startBoundary = boundary(input.from), endBoundary = input.to === input.from ? startBoundary : boundary(input.to);
+    const startValue = startBoundary?.value ?? null, endValue = endBoundary?.value ?? null;
+    const valuationEstimated = !!(startBoundary?.estimated || endBoundary?.estimated);
     const period = cashFlows.filter(f => f.date > input.from && f.date <= input.to);
     const sum = (predicate: (f: any) => boolean) => period.filter(predicate).reduce((n, f) => n + Number(f.amount), 0);
     const contributions = sum(f => ["INVESTMENT", "CONTRIBUTION"].includes(f.type));
@@ -92,7 +111,7 @@ export function buildFixedIncomeHistory(input: Input) {
     const invested = contributions + taxPayments, withdrawn = principalRepaid + netIncome;
     const flows = period.map(f => ({ date: f.date, amount: Number(f.amount) * (outgoing.has(f.type) ? -1 : 1) }));
     const status = reasons.length ? "unavailable" as const : "ok" as const;
-    const rate = status === "ok" && input.from !== input.to ? calculateXIRR([
+    const rate = status === "ok" && !valuationEstimated && input.from !== input.to ? calculateXIRR([
       { date: new Date(input.from), amount: -startValue! },
       ...flows.map(f => ({ date: new Date(f.date), amount: f.amount })),
       { date: new Date(input.to), amount: endValue! },
@@ -100,12 +119,14 @@ export function buildFixedIncomeHistory(input: Input) {
     return { key: h.id, name: h.instrumentName, assetClass: "FIXED_INCOME", currency: "INR",
       entityId: h.entityId || null, entityName: input.ownerNames.get(h.entityId) || null,
       accountId: null, accountName: null, status, reasons: [...new Set(reasons)], startValue, endValue,
-      startValuationDate: startValue == null ? null : input.from, endValuationDate: endValue == null ? null : input.to,
-      invested, withdrawn, gain: status === "ok" ? endValue! - startValue! - invested + withdrawn : null,
+      startValuationDate: startBoundary?.valuationDate ?? null, endValuationDate: endBoundary?.valuationDate ?? null,
+      valuationEstimated,
+      startValuationSource: startBoundary?.source ?? null, endValuationSource: endBoundary?.source ?? null,
+      invested, withdrawn, gain: status === "ok" && !valuationEstimated ? endValue! - startValue! - invested + withdrawn : null,
       irrPct: rate == null ? null : rate * 100, flows, contributions, principalRepaid, netIncome, grossIncome,
       withholdingTax, taxPayments, currentValue: h.currentValue ?? null };
   });
   return { from: input.from, to: input.to, investments,
     totals: investments.length ? [aggregatePeriodRows(investments, "FIXED_INCOME", "INR", input.from, input.to)] : [],
-    basis: "Exact dated valuations and recorded cash flows only. Coupon schedule completeness is not verified. No accrued interest, maturity proceeds, purchases or bank entries have been inferred." };
+     basis: `Exact dated valuations and recorded cash flows only. Coupon schedule completeness is not verified. No accrued interest, maturity proceeds, purchases or bank entries have been inferred.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark only when no recorded movement intervenes; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}` };
 }

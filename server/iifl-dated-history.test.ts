@@ -47,6 +47,45 @@ test("old purchase summary, register total and reported XIRR never fill missing 
   assert.match(row.reasons.join(" "), /units, prices, purchase value, current value, reported XIRR/);
 });
 
+test("IIFL bridge-only as-of carries the latest prior marks without creating opening flows", () => {
+  const history = buildIiflHistory({ ...base, bridgeAsOf: true, today: "2026-09-30",
+    valuations: [mark("opening", "2023-09-20", 800), mark("latest", "2026-09-25", 1200)] });
+  const row = history.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 800);
+  assert.equal(row.endValue, 1200);
+  assert.equal(row.startValuationDate, "2023-09-20");
+  assert.equal(row.endValuationDate, "2026-09-25");
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.gain, null);
+  assert.equal(row.irrPct, null);
+  assert.deepEqual(row.flows, []);
+  assert.equal(buildIiflHistory(base).investments[0].valuationEstimated, undefined);
+});
+
+test("IIFL as-of rejects pre-first-mark, intervening flows, and ambiguous owners", () => {
+  const beforeFirst = buildIiflHistory({ ...base, bridgeAsOf: true,
+    valuations: [mark("future", "2024-01-01", 900), mark("closing", to, 1200)] }).investments[0];
+  assert.equal(beforeFirst.status, "unavailable");
+  assert.equal(beforeFirst.startValue, null);
+  assert.match(beforeFirst.reasons.join(" "), /on or before 2023-09-27/);
+  const unresolved = buildIiflHistory({ ...base, bridgeAsOf: true, today: "2026-09-30",
+    valuations: [mark("opening", from, 800), mark("stale", "2026-09-25", 1200)],
+    cashFlows: [flow("movement", "CONTRIBUTION", "2026-09-26", 20)] }).investments[0];
+  assert.equal(unresolved.status, "unavailable");
+  assert.equal(unresolved.endValue, null);
+  assert.match(unresolved.reasons.join(" "), /cannot be reconciled to the carried mark/);
+  const ambiguous = buildIiflHistory({ ...base, bridgeAsOf: true,
+    holdings: [{ ...holding, ownerAmbiguous: true }] }).investments[0];
+  assert.equal(ambiguous.status, "unavailable");
+  const dashboardConflict = buildIiflHistory({ ...base, bridgeAsOf: true, to: today,
+    valuations: [mark("opening", from, 800)],
+    cashFlows: [flow("wrong-owner", "CONTRIBUTION", "2024-03-01", 20,
+      { entityId: "other" })] }).investments[0];
+  assert.equal(dashboardConflict.status, "unavailable");
+  assert.equal(dashboardConflict.endValue, null);
+});
+
 test("IIFL rejects owner conflicts, unknown owner, embedded movements and invalid cash flows", () => {
   for (const changes of [
     { holdings: [{ ...holding, ownerAmbiguous: true }] },

@@ -272,6 +272,49 @@ export default function Dashboard() {
     : [];
   const bridgeComplete = bridgeQuery.data?.complete === true &&
     bridgeAssetClasses.every(row => row.complete || row.notInScope);
+  const inrBridge = bridgeQuery.data?.inrSheet;
+  const inrBridgeClasses: any[] = inrBridge
+    ? [
+        ...inrBridge.classes,
+        ...bridgeAssetClasses
+          .filter(asset => !inrBridge.classes.some((row: any) =>
+            dashboardAssetClassLabel(row.assetClass) === dashboardAssetClassLabel(asset.assetClass)))
+          .map(asset => ({
+            assetClass: asset.assetClass, startValue: null, endValue: null, change: null,
+            complete: false, notInScope: asset.notInScope, excludedCount: asset.excludedCount,
+          })),
+      ]
+    : [];
+  const estimatedBridge = inrBridgeClasses.some(asset => (asset.estimatedCount || 0) > 0);
+  const dashboardClosing = range.endDate === isoToday() && data.grandTotal != null &&
+    Number.isFinite(Number(data.grandTotal)) ? Number(data.grandTotal) : null;
+  const dashboardClasses = new Map<string, number>();
+  if (dashboardClosing != null) {
+    for (const [rawLabel, value] of Object.entries(data.typeBreakdown || {})) {
+      if (!Number.isFinite(Number(value))) continue;
+      const classLabel = dashboardAssetClassLabel(rawLabel);
+      dashboardClasses.set(classLabel, (dashboardClasses.get(classLabel) || 0) + Number(value));
+    }
+  }
+  const currentClosingComparison = dashboardClosing != null && inrBridge?.total?.endValue != null
+    ? dashboardClosing - inrBridge.total.endValue : null;
+  const closingMatchesDashboard = currentClosingComparison == null ||
+    Math.abs(currentClosingComparison) < 0.01;
+  const classesMatchDashboard = dashboardClosing == null || (
+    [...dashboardClasses].every(([label, value]) => {
+      const row = inrBridgeClasses.find(asset => dashboardAssetClassLabel(asset.assetClass) === label);
+      return row?.complete && row.endValue != null && Math.abs(row.endValue - value) < 0.01;
+    }) &&
+    inrBridgeClasses.every(asset =>
+      asset.endValue == null || Math.abs(asset.endValue) < 0.01 ||
+      dashboardClasses.has(dashboardAssetClassLabel(asset.assetClass)))
+  );
+  const reconciledBridge = bridgeComplete && inrBridge?.total?.complete === true &&
+    (range.endDate !== isoToday() || (dashboardClosing != null && data.valuationComplete === true)) &&
+    closingMatchesDashboard && classesMatchDashboard;
+  const netWorthOpening = reconciledBridge ? inrBridge?.total?.startValue : null;
+  const netWorthClosing = dashboardClosing ??
+    (reconciledBridge ? inrBridge?.total?.endValue : null);
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -380,35 +423,69 @@ export default function Dashboard() {
                         </tr>
                       </thead>
                       <tbody>
-                        <tr className="bg-primary/[0.055] font-semibold" data-testid="bridge-sheet-total-INR">
-                          <th scope="row" className="border-b px-3 py-2 text-left">{bridgeQuery.data.inrSheet.total.complete && bridgeComplete ? "Net worth" : "Known subtotal"}</th>
-                          <td className="border-b px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.startValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.startValue} currency="INR" />}</td>
-                          <td className="border-b px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.endValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.endValue} currency="INR" />}</td>
-                          <td className="border-b px-3 py-2 text-right" data-private>{!bridgeComplete || bridgeQuery.data.inrSheet.total.change == null ? "—" : <SignedAmount value={bridgeQuery.data.inrSheet.total.change} />}</td>
+                         <tr className="bg-primary/[0.055] font-semibold" data-testid="bridge-sheet-total-INR">
+                           <th scope="row" className="border-b px-3 py-2 text-left">
+                             {dashboardClosing != null && data.valuationComplete !== true
+                               ? "Dashboard known subtotal"
+                               : reconciledBridge && estimatedBridge ? "Estimated net worth"
+                               : !reconciledBridge && dashboardClosing == null ? "Net worth unavailable" : "Net worth"}
+                             {!reconciledBridge && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Full dated change not yet verified</span>}
+                           </th>
+                           <td className="border-b px-2 py-2 text-right" data-private>{netWorthOpening == null ? "—" : <AmountWithTooltip value={netWorthOpening} currency="INR" />}</td>
+                           <td className="border-b px-2 py-2 text-right" data-private>{netWorthClosing == null ? "—" : <AmountWithTooltip value={netWorthClosing} currency="INR" />}</td>
+                           <td className="border-b px-3 py-2 text-right" data-private>{!reconciledBridge || bridgeQuery.data.inrSheet.total.change == null ? "—" : <SignedAmount value={bridgeQuery.data.inrSheet.total.change} />}</td>
                         </tr>
-                        {bridgeQuery.data.inrSheet.classes.map((asset: any) => <tr key={asset.assetClass} className="even:bg-muted/20">
+                         {inrBridgeClasses.map((asset: any) => <tr key={asset.assetClass} className="even:bg-muted/20">
                           <th scope="row" className="border-b px-3 py-2 text-left font-medium">
                             {dashboardAssetClassLabel(asset.assetClass)}
-                            {!asset.complete && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Incomplete history</span>}
+                             {!asset.complete && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">{asset.notInScope ? "No recorded holdings in this view" : "Incomplete history"}</span>}
+                             {dashboardClosing != null && asset.complete && dashboardClasses.has(dashboardAssetClassLabel(asset.assetClass)) &&
+                               Math.abs((asset.endValue ?? 0) - dashboardClasses.get(dashboardAssetClassLabel(asset.assetClass))!) >= 0.01 &&
+                               <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Closing differs from dashboard class</span>}
+                             {!!asset.estimatedCount && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Includes {asset.estimatedCount} earlier valuation{asset.estimatedCount === 1 ? "" : "s"} carried forward</span>}
                           </th>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency="INR" />}</td>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency="INR" />}</td>
                           <td className="border-b px-3 py-2 text-right" data-private>{asset.change == null ? "—" : <SignedAmount value={asset.change} />}</td>
                         </tr>)}
+                         <tr className="bg-muted/40 font-semibold" data-testid="bridge-sheet-asset-total-INR">
+                           <th scope="row" className="px-3 py-2 text-left">Known dated subtotal</th>
+                           <td className="px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.startValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.startValue} currency="INR" />}</td>
+                           <td className="px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.endValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.endValue} currency="INR" />}</td>
+                           <td className="px-3 py-2 text-right" data-private>{!reconciledBridge || bridgeQuery.data.inrSheet.total.change == null ? "—" : <SignedAmount value={bridgeQuery.data.inrSheet.total.change} />}</td>
+                         </tr>
+                         {currentClosingComparison != null && Math.abs(currentClosingComparison) >= 0.01 && <tr className="bg-amber-50/70 dark:bg-amber-950/20" data-testid="bridge-sheet-closing-gap-INR">
+                           <th scope="row" className="px-3 py-2 text-left">Closing dashboard / dated coverage difference
+                             <span className="block text-[10px] font-normal">Unreconciled; not an asset-class return</span>
+                           </th>
+                           <td className="px-2 py-2 text-right">—</td>
+                           <td className="px-2 py-2 text-right" data-private><SignedAmount value={currentClosingComparison} /></td>
+                           <td className="px-3 py-2 text-right">—</td>
+                         </tr>}
                       </tbody>
                     </table>
                   </div>
                 ) : <p role="alert" className="rounded-md border p-4 text-sm text-destructive">Dated INR bridge unavailable. No native USD totals are substituted.</p>}
-                <p className="text-xs text-muted-foreground">{bridgeQuery.data.inrSheet?.note} A dash means unavailable, not zero; a known subtotal excludes missing history.</p>
+                 {currentClosingComparison != null && !closingMatchesDashboard && <p role="alert" className="rounded border border-amber-500/40 p-3 text-xs text-amber-900 dark:text-amber-200" data-private>
+                   The closing net worth above is the current dashboard value. The dated asset rows differ by {formatCurrency(currentClosingComparison, "INR")}; the opening and change remain unavailable until coverage and valuation match.
+                 </p>}
+                 {dashboardClosing != null && closingMatchesDashboard && !classesMatchDashboard && <p role="alert" className="rounded border border-amber-500/40 p-3 text-xs text-amber-900 dark:text-amber-200">
+                   The total happens to match the current dashboard, but one or more asset classes do not. Offsetting differences are not a reconciled bridge.
+                 </p>}
+                 {dashboardClosing != null && data.valuationComplete !== true && <p role="alert" className="rounded border border-amber-500/40 p-3 text-xs text-amber-900 dark:text-amber-200">
+                   The current dashboard has incomplete valuation coverage; its figure cannot verify a complete net-worth change.
+                 </p>}
+                 <p className="text-xs text-muted-foreground">{bridgeQuery.data.inrSheet?.note} The dated subtotal adds the asset rows; the top closing uses the current dashboard when To is today. A carried-forward valuation is an estimate, not a fresh quote. A dash means unavailable, not zero; a known subtotal excludes missing history.</p>
               </div>
               <details className="border-t" data-testid="bridge-supporting-details">
                 <summary className="cursor-pointer px-5 py-3 text-sm font-medium">Review valuation dates, FX and missing history</summary>
                 <div className="space-y-3 border-t p-4 text-xs">
-                  {(bridgeQuery.data.inrSheet?.classes || []).flatMap((asset: any) => asset.rows || []).map((row: any) =>
+                   {inrBridgeClasses.flatMap((asset: any) => asset.rows || []).map((row: any) =>
                     <div key={row.key} className="border-b pb-2 last:border-0">
                       <p className="font-medium">{row.name} · {dashboardAssetClassLabel(row.assetClass)}</p>
                       <p className="text-muted-foreground" data-private>Opening {row.startValue == null ? "unavailable" : formatCurrency(row.startValue, "INR")}
                         {" · "}Closing {row.endValue == null ? "unavailable" : formatCurrency(row.endValue, "INR")}
+                         {row.valuationEstimated && ` · Carried forward from ${row.startValuationDate || "unknown"} / ${row.endValuationDate || "unknown"}`}
                         {row.sourceCurrency !== "INR" && row.startFx.rate != null && row.endFx.rate != null &&
                           ` · ${row.sourceCurrency}/INR rates ${row.startFx.rate.toFixed(4)} (${formatAssetDate(row.startFx.date)}) → ${row.endFx.rate.toFixed(4)} (${formatAssetDate(row.endFx.date)})`}
                       </p>

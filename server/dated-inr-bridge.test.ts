@@ -58,8 +58,46 @@ test("converts each foreign mark at its own dated rate before adding INR totals"
   assert.equal(result.total.startValue, 1122);
   assert.equal(result.total.endValue, 1428);
   assert.equal(result.total.change, 306);
+  assert.equal(result.total.change,
+    result.classes.reduce((sum, row) => sum + (row.change ?? 0), 0));
+  assert.equal(result.total.change,
+    Math.round((result.total.endValue! - result.total.startValue!) * 100) / 100);
   assert.equal(foreign.rows[0].startFx.rate, 85);
   assert.equal(foreign.rows[1].endFx.date, "2026-04-29");
+});
+
+test("preserves estimated valuation provenance and actual source valuation dates", async () => {
+  const estimated = investment("carried-close", "USD", 10, 12,
+    "2026-03-31", "2026-04-29");
+  estimated.valuationEstimated = true;
+  const result = await buildDatedInrBridge(report([estimated]), fx({
+    "USD:2026-03-31": 85, "USD:2026-04-29": 87,
+  }));
+  const row = result.classes[0].rows[0];
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.startValuationDate, "2026-03-31");
+  assert.equal(row.endValuationDate, "2026-04-29");
+  assert.equal(result.classes[0].estimatedCount, 1);
+  assert.equal(result.total.estimatedCount, 1);
+});
+
+test("catalog classes without investment rows remain unavailable, not zero", async () => {
+  const input = report([investment("bank", "INR", 100, 120)]);
+  input.assetClasses.push({
+    assetClass: "DEBT_FUND", currency: "INR", startValue: 0, endValue: 0,
+    invested: 0, withdrawn: 0, gain: 0, irrPct: null, investmentCount: 1,
+    excludedCount: 0, complete: true,
+  });
+  const result = await buildDatedInrBridge(input, fx({}));
+  const missing = result.classes.find(row => row.assetClass === "DEBT_FUND")!;
+  assert.equal(missing.startValue, null);
+  assert.equal(missing.endValue, null);
+  assert.equal(missing.change, null);
+  assert.equal(missing.complete, false);
+  assert.equal(result.total.startValue, 100);
+  assert.equal(result.total.endValue, 120);
+  assert.equal(result.total.change, null);
+  assert.equal(result.total.complete, false);
 });
 
 test("missing dated FX excludes the whole row and never invents a net-worth change", async () => {

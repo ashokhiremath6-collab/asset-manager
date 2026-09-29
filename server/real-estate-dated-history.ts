@@ -22,6 +22,7 @@ type Input = {
   valuations: any[];
   improvements: any[];
   ownerNames: Map<string, string>;
+  bridgeAsOf?: boolean;
 };
 
 const outgoing = new Set(["INVESTMENT", "CONTRIBUTION", "TAX_PAYMENT"]);
@@ -104,8 +105,20 @@ export function buildRealEstateHistory(input: Input) {
     }
 
     function boundary(date: string) {
-      const sameDay = marks.filter(mark => mark.valuationDate === date);
+      if (input.bridgeAsOf && date === input.today && !marks.some(mark => mark.valuationDate === date) &&
+        !property.orphan && money(property.currentValue) && Number(property.currentValue) >= 0) {
+        return { value: Number(property.currentValue), valuationDate: date, estimated: false, source: "current" };
+      }
+      const eligible = marks.filter(mark => mark.valuationDate <= date);
+      const markDate = input.bridgeAsOf && eligible.length
+        ? eligible.reduce((latest, mark) => mark.valuationDate > latest ? mark.valuationDate : latest, eligible[0].valuationDate)
+        : date;
+      const sameDay = marks.filter(mark => mark.valuationDate === markDate);
       if (!sameDay.length) {
+        if (input.bridgeAsOf && date === input.today && !property.orphan &&
+          money(property.currentValue) && Number(property.currentValue) >= 0) {
+          return { value: Number(property.currentValue), valuationDate: date, estimated: false, source: "current" };
+        }
         reasons.push(`Recorded property valuation unavailable for ${date}. Add an exact dated valuation using Property cash-flow entry; purchase price, monthly rent, loan outstanding and property status are not historical valuations.`);
         return null;
       }
@@ -121,11 +134,22 @@ export function buildRealEstateHistory(input: Input) {
         reasons.push("The dated valuation does not reconcile to the current property value. Removal or sold status is not evidence of a sale or zero balance.");
         return null;
       }
-      return value;
+      const estimated = markDate !== date;
+      if (input.bridgeAsOf && estimated && (
+        cashFlows.some(flow => flow.date > markDate && flow.date <= date) ||
+        improvements.some(row => row.improvementDate > markDate && row.improvementDate <= date)
+      )) {
+        reasons.push(`A cash flow or capital improvement occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
+        return null;
+      }
+      return { value, valuationDate: markDate, estimated, source: "dated" };
     }
 
-    const startValue = boundary(input.from);
-    const endValue = input.to === input.from ? startValue : boundary(input.to);
+    const startBoundary = boundary(input.from);
+    const endBoundary = input.to === input.from ? startBoundary : boundary(input.to);
+    const startValue = startBoundary?.value ?? null;
+    const endValue = endBoundary?.value ?? null;
+    const valuationEstimated = !!(startBoundary?.estimated || endBoundary?.estimated);
     const periodFlows = cashFlows.filter(flow => flow.date > input.from && flow.date <= input.to);
     const periodImprovements = improvements.filter(row =>
       row.improvementDate > input.from && row.improvementDate <= input.to);
@@ -158,7 +182,7 @@ export function buildRealEstateHistory(input: Input) {
       })),
     ].sort((a, b) => a.date.localeCompare(b.date));
     const status = reasons.length ? "unavailable" as const : "ok" as const;
-    const rate = status === "ok" && input.from !== input.to ? calculateXIRR([
+    const rate = status === "ok" && !valuationEstimated && input.from !== input.to ? calculateXIRR([
       { date: new Date(input.from), amount: -startValue! },
       ...flows.map(flow => ({ date: new Date(flow.date), amount: flow.amount })),
       { date: new Date(input.to), amount: endValue! },
@@ -177,11 +201,14 @@ export function buildRealEstateHistory(input: Input) {
       reasons: [...new Set(reasons)],
       startValue,
       endValue,
-      startValuationDate: startValue == null ? null : input.from,
-      endValuationDate: endValue == null ? null : input.to,
+       startValuationDate: startBoundary?.valuationDate ?? null,
+       endValuationDate: endBoundary?.valuationDate ?? null,
+       valuationEstimated,
+       startValuationSource: startBoundary?.source ?? null,
+       endValuationSource: endBoundary?.source ?? null,
       invested,
       withdrawn,
-      gain: status === "ok" ? endValue! - startValue! - invested + withdrawn : null,
+       gain: status === "ok" && !valuationEstimated ? endValue! - startValue! - invested + withdrawn : null,
       irrPct: rate == null ? null : rate * 100,
       flows,
       acquisitions,
@@ -202,6 +229,6 @@ export function buildRealEstateHistory(input: Input) {
     totals: investments.length
       ? [aggregatePeriodRows(investments, "REAL_ESTATE", "INR", input.from, input.to)]
       : [],
-    basis: "Exact dated property valuations, recorded cash flows and retained capital improvements only. Purchase price/date, monthly rent, loan balance, status and edit timestamps are not substituted for period evidence. Rent, expense, debt-flow and sale completeness is not verified.",
+    basis: `Exact dated property valuations, recorded cash flows and retained capital improvements only. Purchase price/date, monthly rent, loan balance, status and edit timestamps are not substituted for period evidence. Rent, expense, debt-flow and sale completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark only when no recorded movement or capital improvement intervenes; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}`,
   };
 }

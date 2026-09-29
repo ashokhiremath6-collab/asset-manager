@@ -38,6 +38,29 @@ test("no inferred prices, accrued interest, inception zero or maturity proceeds;
   assert.equal(zero.investments[0].status, "ok"); assert.equal(zero.investments[0].gain, 0);
   assert.match(zero.basis, /Coupon schedule completeness is not verified/);
 });
+test("bridge-only carries prior marks as of each boundary, keeps actual dates and rejects intervening flows", () => {
+  const bridge = buildFixedIncomeHistory({ ...base, from: from, to: "2026-09-15", bridgeAsOf: true });
+  const row = bridge.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 1000);
+  assert.equal(row.endValue, 1000);
+  assert.equal(row.startValuationDate, from);
+  assert.equal(row.endValuationDate, from);
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.gain, null);
+  assert.equal(row.irrPct, null);
+  assert.equal(buildFixedIncomeHistory({ ...base, from: "2026-08-01", to: "2026-09-15",
+    bridgeAsOf: true }).investments[0].startValue, null);
+  assert.equal(buildFixedIncomeHistory({ ...base, to: "2026-09-15" }).investments[0].status, "unavailable");
+  const moved = buildFixedIncomeHistory({ ...base, to: "2026-09-15", bridgeAsOf: true,
+    cashFlows: [flow("movement", "INTEREST", 10)] }).investments[0];
+  assert.equal(moved.status, "unavailable");
+  assert.equal(moved.endValue, null);
+  const current = buildFixedIncomeHistory({ ...base, to: today, bridgeAsOf: true,
+    valuations: [base.valuations[0]] }).investments[0];
+  assert.equal(current.endValue, 850);
+  assert.equal(current.endValuationSource, "current");
+});
 test("corrections and reversals resolve before amounts and marks; conflicting same-day marks are excluded", () => {
   const original = flow("old", "INTEREST", 20);
   const r = buildFixedIncomeHistory({ ...base, cashFlows: [

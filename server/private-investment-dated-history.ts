@@ -12,7 +12,7 @@ export type PrivateInvestmentHistoryRow = PeriodInvestmentRow & {
   currentValue: number | null;
 };
 type Input = { from: string; to: string; today: string; investments: any[]; cashFlows: any[];
-  valuations: any[]; ownerNames: Map<string, string> };
+  valuations: any[]; ownerNames: Map<string, string>; bridgeAsOf?: boolean };
 const outgoing = new Set(["INVESTMENT", "CONTRIBUTION", "TAX_PAYMENT"]);
 const returned = new Set(["WITHDRAWAL", "CAPITAL_DISTRIBUTION", "PRINCIPAL_REPAYMENT"]);
 const income = new Set(["DISTRIBUTION", "DIVIDEND", "INTEREST"]);
@@ -65,8 +65,22 @@ export function buildPrivateInvestmentHistory(input: Input) {
       }
     }
     function boundary(date: string) {
-      const same = marks.filter(mark => mark.valuationDate === date);
+      const currentPosition = record.status === "Active" || record.status === "Partially Exited";
+      if (input.bridgeAsOf && date === input.today && !marks.some(mark => mark.valuationDate === date) &&
+        !record.orphan && currentPosition && money(record.currentValuation) && Number(record.currentValuation) >= 0) {
+        return { value: Number(record.currentValuation), valuationDate: date, estimated: false, source: "current" };
+      }
+      const eligible = marks.filter(mark => mark.valuationDate <= date);
+      const markDate = input.bridgeAsOf && eligible.length
+        ? eligible.reduce((latest, mark) => mark.valuationDate > latest ? mark.valuationDate : latest, eligible[0].valuationDate)
+        : date;
+      const same = marks.filter(mark => mark.valuationDate === markDate);
       if (!same.length) {
+        const current = record.status === "Active" || record.status === "Partially Exited";
+        if (input.bridgeAsOf && date === input.today && !record.orphan && current &&
+          money(record.currentValuation) && Number(record.currentValuation) >= 0) {
+          return { value: Number(record.currentValuation), valuationDate: date, estimated: false, source: "current" };
+        }
         reasons.push(`Recorded private-investment valuation unavailable for ${date}. Add the exact dated value using Private investment cash-flow entry; investment amount, units, prices, stake, status, exit amount, MOIC and reported XIRR are not dated valuations.`);
         return null;
       }
@@ -82,10 +96,18 @@ export function buildPrivateInvestmentHistory(input: Input) {
         reasons.push("The dated valuation does not reconcile to the current active investment value. Exit, write-off or removal is not evidence of proceeds or a zero balance.");
         return null;
       }
-      return value;
+      const estimated = markDate !== date;
+      if (input.bridgeAsOf && estimated && cashFlows.some(flow => flow.date > markDate && flow.date <= date)) {
+        reasons.push(`A cash flow occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
+        return null;
+      }
+      return { value, valuationDate: markDate, estimated, source: "dated" };
     }
-    const startValue = boundary(input.from);
-    const endValue = input.to === input.from ? startValue : boundary(input.to);
+    const startBoundary = boundary(input.from);
+    const endBoundary = input.to === input.from ? startBoundary : boundary(input.to);
+    const startValue = startBoundary?.value ?? null;
+    const endValue = endBoundary?.value ?? null;
+    const valuationEstimated = !!(startBoundary?.estimated || endBoundary?.estimated);
     const period = cashFlows.filter(flow => flow.date > input.from && flow.date <= input.to);
     const sum = (set: Set<string>) => period.filter(flow => set.has(flow.type))
       .reduce((total, flow) => total + Number(flow.amount), 0);
@@ -102,7 +124,7 @@ export function buildPrivateInvestmentHistory(input: Input) {
     const flows = period.map(flow => ({ date: flow.date,
       amount: Number(flow.amount) * (outgoing.has(flow.type) ? -1 : 1) }));
     const status = reasons.length ? "unavailable" as const : "ok" as const;
-    const rate = status === "ok" && input.from !== input.to ? calculateXIRR([
+    const rate = status === "ok" && !valuationEstimated && input.from !== input.to ? calculateXIRR([
       { date: new Date(input.from), amount: -startValue! },
       ...flows.map(flow => ({ date: new Date(flow.date), amount: flow.amount })),
       { date: new Date(input.to), amount: endValue! },
@@ -112,9 +134,11 @@ export function buildPrivateInvestmentHistory(input: Input) {
       currency: currency || "INR", entityId: record.entityId || null,
       entityName: input.ownerNames.get(record.entityId) || null, accountId: null, accountName: null,
       status, reasons: [...new Set(reasons)], startValue, endValue,
-      startValuationDate: startValue == null ? null : input.from,
-      endValuationDate: endValue == null ? null : input.to, invested, withdrawn,
-      gain: status === "ok" ? endValue! - startValue! - invested + withdrawn : null,
+      startValuationDate: startBoundary?.valuationDate ?? null,
+      endValuationDate: endBoundary?.valuationDate ?? null, valuationEstimated,
+      startValuationSource: startBoundary?.source ?? null,
+      endValuationSource: endBoundary?.source ?? null, invested, withdrawn,
+      gain: status === "ok" && !valuationEstimated ? endValue! - startValue! - invested + withdrawn : null,
       irrPct: rate == null ? null : rate * 100, flows, contributions, capitalReturned, netIncome,
       grossIncome, withholdingTax, taxPayments, currentValue: record.currentValuation ?? null,
     };
@@ -123,5 +147,5 @@ export function buildPrivateInvestmentHistory(input: Input) {
     totals: [...new Set(rows.map(row => row.currency))].map(currency =>
       aggregatePeriodRows(rows.filter(row => row.currency === currency),
         "PRIVATE_INVESTMENT", currency, input.from, input.to)),
-    basis: "Exact dated private-investment valuations and recorded cash flows only. Investment amount/date, units, prices, stake, status, exit fields, MOIC and reported XIRR are not substituted for period evidence. Contribution, distribution and exit completeness is not verified." };
+     basis: `Exact dated private-investment valuations and recorded cash flows only. Investment amount/date, units, prices, stake, status, exit fields, MOIC and reported XIRR are not substituted for period evidence. Contribution, distribution and exit completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark only when no recorded movement intervenes; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}` };
 }

@@ -100,6 +100,64 @@ test("Dashboard bridge displays fund and ETF contributions, assumptions and excl
   await page.screenshot({ path: "/tmp/mf-total-bridge-mobile.png" });
 });
 
+test("bridge keeps the current dashboard closing but withholds an unreconciled opening and change", async ({ page }) => {
+  await commonRoutes(page);
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  await page.route("**/api/dashboard*", route => route.fulfill(json({
+    hasSnapshot: true, grandTotal: 320, totalValue: 320, knownValueInr: 320,
+    valuationComplete: true, portfolioCount: 2, holdingsCount: 2,
+    typeBreakdown: { "Bank Cash": 120, IIFL: 200 },
+    entityBreakdown: {}, portfolioBreakdown: [],
+  })));
+  await page.route("**/api/dashboard/activity*", route => route.fulfill(json({ items: [] })));
+  await page.route("**/api/dashboard/classification*", route => route.fulfill(json({})));
+  await page.route("**/api/dashboard/bridge*", route => route.fulfill(json({
+    startDate: "2026-04-01", openingDate: "2026-04-01", endDate: today,
+    complete: true, warnings: [], excludedAssetClasses: [],
+    assetClasses: [
+      { assetClass: "Bank Cash", complete: true, details: [] },
+      { assetClass: "IIFL", complete: true, details: [] },
+    ],
+    currencyTotals: [], totals: null,
+    inrSheet: {
+      openingDate: "2026-04-01", endDate: today,
+      total: { startValue: 90, endValue: 300, change: 210, complete: true },
+      classes: [
+        { assetClass: "BANK_CASH", startValue: 90, endValue: 120, change: 30, complete: true, rows: [] },
+        { assetClass: "IIFL", startValue: 0, endValue: 180, change: 180, complete: true, estimatedCount: 1, rows: [
+          { key: "iifl-1", name: "Historical IIFL holding", assetClass: "IIFL",
+            sourceCurrency: "INR", startValue: 0, endValue: 180,
+            startValuationDate: "2026-04-01", endValuationDate: "2026-09-01",
+            valuationEstimated: true, reasons: [], startFx: { rate: 1 }, endFx: { rate: 1 } },
+        ] },
+      ],
+      note: "Dated marks are converted to INR.",
+    },
+  })));
+  await page.goto("/wealth-coverage-test.html?view=dashboard");
+  await page.getByRole("button", { name: "Bridge", exact: true }).click();
+  const sheet = page.getByTestId("bridge-sheet-INR");
+  await expect(sheet.getByTestId("bridge-sheet-total-INR")).toContainText("₹320");
+  await expect(sheet.getByTestId("bridge-sheet-total-INR")).not.toContainText("₹210");
+  await expect(sheet.getByTestId("bridge-sheet-asset-total-INR")).toContainText("₹300");
+  await expect(sheet.getByTestId("bridge-sheet-closing-gap-INR")).toContainText("₹20");
+  await expect(sheet.getByRole("row", { name: /IIFL/ })).toContainText("carried forward");
+  await page.getByText("Review valuation dates, FX and missing history").click();
+  await expect(page.getByText(/Carried forward from 2026-04-01 \/ 2026-09-01/)).toBeVisible();
+
+  // An equal headline does not certify the bridge when class mismatches offset.
+  await page.route(url => new URL(url).pathname === "/api/dashboard", route => route.fulfill(json({
+    hasSnapshot: true, grandTotal: 300, totalValue: 300, knownValueInr: 300,
+    valuationComplete: true, portfolioCount: 2, holdingsCount: 2,
+    typeBreakdown: { "Bank Cash": 100, IIFL: 200 },
+    entityBreakdown: {}, portfolioBreakdown: [],
+  })));
+  await page.reload();
+  await page.getByRole("button", { name: "Bridge", exact: true }).click();
+  await expect(page.getByText(/total happens to match the current dashboard/)).toBeVisible();
+  await expect(page.getByTestId("bridge-sheet-total-INR")).not.toContainText("₹210");
+});
+
 async function commonRoutes(page: Page) {
   await page.route("**/api/**", route => route.fulfill(json({})));
   await page.route("**/api/entities", route => route.fulfill(json([])));

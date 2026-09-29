@@ -26,6 +26,60 @@ test("never substitutes units, prices, register totals or reported XIRR", () => 
   assert.equal(row.status, "unavailable"); assert.equal(row.startValue, null);
   assert.match(row.reasons.join(" "), /units, prices, purchase value, current value, reported XIRR/);
 });
+test("bridge-only as-of carries dated marks, shows their actual dates, and flags estimates", () => {
+  const history = buildPromoterHistory({ ...base, bridgeAsOf: true, today: "2026-09-30",
+    valuations: [mark("opening", "2026-08-20", 1000), mark("closing", "2026-09-18", 1100)] });
+  const row = history.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 1000);
+  assert.equal(row.endValue, 1100);
+  assert.equal(row.startValuationDate, "2026-08-20");
+  assert.equal(row.endValuationDate, "2026-09-18");
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.gain, null);
+  assert.equal(row.irrPct, null);
+  assert.equal(history.totals[0].estimatedCount, 1);
+  assert.equal(buildPromoterHistory({ ...base }).investments[0].valuationEstimated, undefined);
+});
+test("as-of rejects pre-first-mark boundaries and unresolved flows after a carried mark", () => {
+  const noOpening = buildPromoterHistory({ ...base, bridgeAsOf: true,
+    valuations: [mark("later", "2026-09-10", 1100)] }).investments[0];
+  assert.equal(noOpening.status, "unavailable");
+  assert.equal(noOpening.startValue, null);
+  assert.match(noOpening.reasons.join(" "), /on or before 2026-08-31/);
+  const unresolved = buildPromoterHistory({ ...base, bridgeAsOf: true,
+    valuations: [mark("opening", from, 1000), mark("closing", "2026-09-18", 1100)],
+    cashFlows: [{ ...flow("movement", "CONTRIBUTION", 50), date: "2026-09-20" }] }).investments[0];
+  assert.equal(unresolved.status, "unavailable");
+  assert.equal(unresolved.endValue, null);
+  assert.match(unresolved.reasons.join(" "), /cannot be reconciled to the carried mark/);
+});
+test("as-of today uses only a safe intact holding dashboard mark and rejects owner ambiguity", () => {
+  const current = buildPromoterHistory({ ...base, bridgeAsOf: true, to: today,
+    valuations: [mark("opening", from, 1000)] }).investments[0];
+  assert.equal(current.status, "ok");
+  assert.equal(current.endValue, holding.currentValue);
+  assert.equal(current.endValuationDate, today);
+  assert.equal(current.valuationEstimated, false);
+  const orphan = buildPromoterHistory({ ...base, bridgeAsOf: true, to: today,
+    holdings: [], valuations: [mark("future", "2026-09-23", 1200)] }).investments[0];
+  assert.equal(orphan.status, "unavailable");
+  assert.equal(orphan.endValue, null);
+  const ambiguous = buildPromoterHistory({ ...base, bridgeAsOf: true,
+    holdings: [{ ...holding, ownerAmbiguous: true }] }).investments[0];
+  assert.equal(ambiguous.status, "unavailable");
+  for (const conflict of [
+    { entityId: "other" },
+    { currency: "USD" },
+    {},
+  ]) {
+    const conflicted = buildPromoterHistory({ ...base, bridgeAsOf: true, to: today,
+      valuations: [mark("opening", from, 1000)],
+      cashFlows: [{ ...flow("movement", "CONTRIBUTION", 50), ...conflict }] }).investments[0];
+    assert.equal(conflicted.status, "unavailable");
+    assert.equal(conflicted.endValue, null);
+  }
+});
 test("today reconciles to current value, preserves zero and rejects owner conflicts", () => {
   assert.equal(buildPromoterHistory({ ...base, to: today,
     valuations: [...base.valuations, mark("today", today, 1100)] }).investments[0].status, "ok");

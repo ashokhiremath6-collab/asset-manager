@@ -4,7 +4,8 @@ import { withTenantDbContext } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import { buildFixedIncomeHistory } from "./fixed-income-dated-history";
 
-export async function loadFixedIncomeHistory(userId: string, tenantId: string, from: string, to: string, today: string) {
+export async function loadFixedIncomeHistory(userId: string, tenantId: string, from: string, to: string, today: string,
+  bridgeAsOf = false) {
   return withTenantDbContext(userId, tenantId, async tx => {
     const [raw, owners, cashFlows, valuations, transactions] = await Promise.all([
       tx.select().from(fixedIncomeHoldings).where(and(
@@ -18,7 +19,7 @@ export async function loadFixedIncomeHistory(userId: string, tenantId: string, f
     ]);
     const holdings = await overlayHoldingRows(tx, tenantId, "fixed_income", raw);
     const activeIds = new Set(raw.map(row => row.id));
-    return buildFixedIncomeHistory({ from, to, today, holdings,
+    return buildFixedIncomeHistory({ from, to, today, bridgeAsOf, holdings,
       cashFlows: cashFlows.filter(row => activeIds.has(row.assetId)),
       valuations: valuations.filter(row => activeIds.has(row.assetId)),
       transactions,

@@ -79,6 +79,22 @@ test("never substitutes commitment, calls, distributions, TVPI or reported XIRR 
   assert.equal(row.endValue, null);
   assert.equal(history.totals[0].investmentCount, 0);
 });
+test("bridge-only carries on-or-before marks but leaves pre-mark dates unknown and blocks flows", () => {
+  const row = buildPrivateEquityHistory({ ...base, to: "2026-09-15", bridgeAsOf: true }).investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.endValue, 1000);
+  assert.equal(row.endValuationDate, from);
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.gain, null);
+  assert.equal(row.irrPct, null);
+  assert.equal(buildPrivateEquityHistory({ ...base, from: "2026-08-01", to: "2026-09-15",
+    bridgeAsOf: true }).investments[0].startValue, null);
+  assert.equal(buildPrivateEquityHistory({ ...base, to: "2026-09-15" }).investments[0].status, "unavailable");
+  const moved = buildPrivateEquityHistory({ ...base, to: "2026-09-15", bridgeAsOf: true,
+    cashFlows: [flow("movement", "CONTRIBUTION", 10)] }).investments[0];
+  assert.equal(moved.status, "unavailable");
+  assert.equal(moved.endValue, null);
+});
 
 test("keeps native currencies separate and requires today's mark to match current NAV", () => {
   const eur = { ...fund, id: "eur", currency: "EUR", fundName: "EUR Fund" };

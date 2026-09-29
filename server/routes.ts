@@ -12228,6 +12228,7 @@ export async function registerRoutes(
         matchesEntity,
         entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
         requireExactPmsBoundaries: !!intelligence || req.path.endsWith("/dashboard/bridge"),
+        allowEstimatedPmsBoundaries: isBridgeRequest,
       };
       let report = await buildPeriodPerformanceReport(performanceOptions);
       if (intelligence) {
@@ -12266,35 +12267,35 @@ export async function registerRoutes(
         const { loadFixedIncomeHistory } = await import("./fixed-income-dated-history-store");
         const { connectFixedIncomeBridge } = await import("./fixed-income-bridge");
         connectFixedIncomeBridge(report, await loadFixedIncomeHistory(getUserId(req), tenantId,
-          report.openingDate, report.endDate, todayIst), matchesEntity);
+          report.openingDate, report.endDate, todayIst, true), matchesEntity);
         const { loadPrivateEquityHistory } = await import("./private-equity-dated-history-store");
         const { connectPrivateEquityBridge } = await import("./private-equity-bridge");
         connectPrivateEquityBridge(report, await loadPrivateEquityHistory(getUserId(req), tenantId,
-          report.openingDate, report.endDate, todayIst), matchesEntity);
+          report.openingDate, report.endDate, todayIst, true), matchesEntity);
         const { loadRealEstateHistory } = await import("./real-estate-dated-history-store");
         const { connectRealEstateBridge } = await import("./real-estate-bridge");
         connectRealEstateBridge(report, await loadRealEstateHistory(getUserId(req), tenantId,
-          report.openingDate, report.endDate, todayIst), matchesEntity);
+          report.openingDate, report.endDate, todayIst, true), matchesEntity);
         const { loadInsuranceInvestmentHistory } = await import("./insurance-investment-dated-history-store");
         const { connectInsuranceInvestmentBridge } = await import("./insurance-investment-bridge");
         connectInsuranceInvestmentBridge(report, await loadInsuranceInvestmentHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true), matchesEntity);
         const { loadPrivateInvestmentHistory } = await import("./private-investment-dated-history-store");
         const { connectPrivateInvestmentBridge } = await import("./private-investment-bridge");
         connectPrivateInvestmentBridge(report, await loadPrivateInvestmentHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true), matchesEntity);
         const { loadAlternativesHistory } = await import("./alternatives-dated-history-store");
         const { connectAlternativesBridge } = await import("./alternatives-bridge");
         connectAlternativesBridge(report, await loadAlternativesHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true), matchesEntity);
         const { loadPromoterHistory } = await import("./promoter-dated-history-store");
         const { connectPromoterBridge } = await import("./promoter-bridge");
         connectPromoterBridge(report, await loadPromoterHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true), matchesEntity);
         const { loadIiflHistory } = await import("./promoter-dated-history-store");
         const { connectIiflBridge } = await import("./promoter-bridge");
         connectIiflBridge(report, await loadIiflHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, undefined, true), matchesEntity);
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>

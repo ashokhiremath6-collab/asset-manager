@@ -5,7 +5,7 @@ import { buildAlternativesHistory } from "./alternatives-dated-history";
 import { storage } from "./storage";
 
 export async function loadAlternativesHistory(userId: string, tenantId: string,
-  from: string, to: string, today: string) {
+  from: string, to: string, today: string, bridgeAsOf = false) {
   return withTenantDbContext(userId, tenantId, async tx => {
     const [alternatives, owners] = await Promise.all([
       tx.select().from(portfolios).where(and(
@@ -18,7 +18,7 @@ export async function loadAlternativesHistory(userId: string, tenantId: string,
       Promise.all(ids.map(id => storage.getPmsCashFlows(id, tx))).then(rows => rows.flat()),
     ]) : [[], []];
     return buildAlternativesHistory({
-      from, to, today, portfolios: alternatives, snapshots: datedSnapshots, cashFlows,
+      from, to, today, bridgeAsOf, portfolios: alternatives, snapshots: datedSnapshots, cashFlows,
       ownerNames: new Map(owners.map(owner => [owner.id, owner.name])),
     });
   });

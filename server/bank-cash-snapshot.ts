@@ -22,15 +22,25 @@ export async function bankCashSnapshot(tx: TenantDbTx, tenantId: string, dates: 
   const rows = accounts.map(account => {
     const accountSources = sources.filter(s => s.accountId === account.id);
     const asOfBalance = bankBalanceAsOf(accountSources, asOf);
+    const openingBalance = bankBalanceAsOf(accountSources, from);
+    const closingBalance = bankBalanceAsOf(accountSources, to);
     try {
       const running = buildBankRunningStatement(accountSources);
+      const history = compareBankHistory(accountSources.flatMap(s => s.history ? [s.history] : []), from, to);
+      // Keep the bridge's endpoints tied to the same dated account balances
+      // exposed by the running statement. The history comparator still
+      // requires uninterrupted coverage and reconciled flows between them.
+      const bridge = history.available && openingBalance.available && closingBalance.available
+        ? { ...history, opening: openingBalance.balance, closing: closingBalance.balance }
+        : history;
       return { accountId: account.id, entityId: account.entityId, name: account.bankName, currency: account.currency,
-        asOf: asOfBalance, bridge: compareBankHistory(accountSources.flatMap(s => s.history ? [s.history] : []), from, to),
+        asOf: asOfBalance, openingBalance, closingBalance, bridge,
         coverage: running.coverage, gaps: running.gaps, completeThrough: running.completeThrough,
         transactionCount: running.transactions.length, sourceCount: running.sourceCount };
     } catch (error) {
       return { accountId: account.id, entityId: account.entityId, name: account.bankName, currency: account.currency,
-        asOf: asOfBalance, bridge: { available: false as const, reason: error instanceof Error ? error.message : "Bank history unavailable." },
+        asOf: asOfBalance, openingBalance, closingBalance,
+        bridge: { available: false as const, reason: error instanceof Error ? error.message : "Bank history unavailable." },
         coverage: [], gaps: [], completeThrough: null, transactionCount: 0, sourceCount: accountSources.length };
     }
   });
