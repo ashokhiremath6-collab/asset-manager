@@ -122,10 +122,6 @@ export function buildInsuranceInvestmentHistory(input: Input) {
         return null;
       }
       const estimated = markDate !== date;
-      if (input.bridgeAsOf && estimated && cashFlows.some(flow => flow.date > markDate && flow.date <= date)) {
-        reasons.push(`A cash flow occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
-        return null;
-      }
       return { value, valuationDate: markDate, estimated, source: "dated" };
     }
 
@@ -203,6 +199,6 @@ export function buildInsuranceInvestmentHistory(input: Input) {
     totals: investments.length
       ? [aggregatePeriodRows(investments, "INSURANCE_INVESTMENT", "INR", input.from, input.to)]
       : [],
-    basis: `Investment-linked policies only, using exact dated fund or surrender values and recorded cash flows. Protection cover is excluded. Premium amount/frequency, cover, policy dates, units, NAV, maturity, status and document dates are not substituted for period evidence. Premium, benefit, withdrawal, surrender and maturity completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark only when no recorded movement intervenes; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}`,
+    basis: `Investment-linked policies only, using exact dated fund or surrender values and recorded cash flows. Protection cover is excluded. Premium amount/frequency, cover, policy dates, units, NAV, maturity, status and document dates are not substituted for period evidence. Premium, benefit, withdrawal, surrender and maturity completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark until the next saved valuation; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}`,
   };
 }

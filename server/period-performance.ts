@@ -98,8 +98,11 @@ export interface PeriodPerformanceOptions {
   entities?: Array<{ id: string; name: string }>;
   /** A net-worth bridge must not relabel older PMS statement values as exact boundaries. */
   requireExactPmsBoundaries?: boolean;
-  /** Allow the dashboard bridge only to carry prior PMS marks when movement-free. */
+  /** Allow the dashboard bridge only to carry prior PMS statement marks. */
   allowEstimatedPmsBoundaries?: boolean;
+  /** Dashboard balance sheet: carry the last imported LRS positions until
+   * the next statement, regardless of separate period-return cash flows. */
+  carryForeignSnapshotPositions?: boolean;
 }
 
 // ─── Outputs ─────────────────────────────────────────────────────────────────
@@ -287,6 +290,7 @@ export async function buildPeriodPerformanceReport(
     entities = [],
     requireExactPmsBoundaries = false,
     allowEstimatedPmsBoundaries = false,
+    carryForeignSnapshotPositions = false,
   } = options;
   const openingDate = addDaysIso(startDate, -1);
   const warnings = new Set<string>();
@@ -319,7 +323,8 @@ export async function buildPeriodPerformanceReport(
     const snapshotDate = parseSnapshotAsOf(snapshot.asOfDate)!;
     const allowedSnapshotAgeDays = maxSnapshotAgeDaysByClass[portfolio.type as (typeof SNAPSHOT_CLASSES)[number]]
       ?? maxSnapshotAgeDays;
-    if (snapshotDate < addDaysIso(boundary, -allowedSnapshotAgeDays)) {
+    if (snapshotDate < addDaysIso(boundary, -allowedSnapshotAgeDays) &&
+        !(carryForeignSnapshotPositions && portfolio.type === "FOREIGN_STOCKS")) {
       return {
         status: "failed",
         reason: `${portfolio.name}: latest statement (${snapshotDate}) is more than ${allowedSnapshotAgeDays} days before ${boundary}`,
@@ -337,6 +342,7 @@ export async function buildPeriodPerformanceReport(
     const tradedAfter = new Map<string, { name: string; entityIds: Set<string | null> }>();
     for (const txn of scopedTxns) {
       if (txn.portfolioId !== portfolio.id) continue;
+      if (carryForeignSnapshotPositions && portfolio.type === "FOREIGN_STOCKS") continue;
       const iso = isoTradeDate(txn.tradeDate) || "";
       if (iso > snapshotDate && iso <= boundary) {
         const identity = identityOf(txn);
@@ -768,7 +774,7 @@ export async function buildPeriodPerformanceReport(
       } else if ((startValue || 0) > 0 || invested > 0) {
         // Held during the period but absent from the end statement: only a
         // recorded sale explains that. Otherwise the data is inconsistent.
-        if (withdrawn > 0) {
+        if (withdrawn > 0 || (carryForeignSnapshotPositions && state.assetClass === "FOREIGN_STOCKS")) {
           endValue = 0;
         } else {
           status = "unavailable";
@@ -782,13 +788,16 @@ export async function buildPeriodPerformanceReport(
       continue; // nothing happened in this period
     }
 
-    const gain = status === "ok"
+    const valuationEstimated = carryForeignSnapshotPositions && state.assetClass === "FOREIGN_STOCKS" &&
+      ((state.start?.statementDate != null && state.start.statementDate < openingDate) ||
+       (state.end?.statementDate != null && state.end.statementDate < endDate));
+    const gain = status === "ok" && !valuationEstimated
       ? (endValue || 0) - (startValue || 0) + flows.reduce((sum, f) => sum + f.amount, 0)
       : null;
     // Snapshot-class boundary values are priced within the staleness window
     // (last trading day on or before the boundary), so the value *is* the
     // boundary value — anchor the XIRR at the requested period boundaries.
-    const irrPct = status === "ok"
+    const irrPct = status === "ok" && !valuationEstimated
       ? periodIrrPct(startValue || 0, openingDate, flows, endValue || 0, endDate)
       : null;
 
@@ -805,10 +814,15 @@ export async function buildPeriodPerformanceReport(
       reasons,
       startValue: status === "ok" ? startValue : null,
       endValue: status === "ok" ? endValue : null,
-      startValuationDate: status === "ok" && state.startKnown ? openingDate : null,
-      endValuationDate: status === "ok" && state.endKnown ? endDate : null,
+      startValuationDate: status === "ok" && state.startKnown
+        ? (carryForeignSnapshotPositions && state.assetClass === "FOREIGN_STOCKS"
+          ? state.start?.valuationDate ?? openingDate : openingDate) : null,
+      endValuationDate: status === "ok" && state.endKnown
+        ? (carryForeignSnapshotPositions && state.assetClass === "FOREIGN_STOCKS"
+          ? state.end?.valuationDate ?? endDate : endDate) : null,
       startPositionDate: status === "ok" && state.startKnown ? state.start?.statementDate ?? null : null,
       endPositionDate: status === "ok" && state.endKnown ? state.end?.statementDate ?? null : null,
+      valuationEstimated,
       invested,
       withdrawn,
       gain,
@@ -851,15 +865,12 @@ export async function buildPeriodPerformanceReport(
       .filter((f) => groupIds.has(f.portfolioId))
       .map((f) => ({ ...f, iso: isoTradeDate(f.date) }))
       .filter((f): f is typeof f & { iso: string } => !!f.iso);
-    const hasMovementBetween = (after: string, through: string) => flowsAll.some((flow) =>
-      flow.iso > after && flow.iso <= through &&
-      flow.amount != null && Number.isFinite(flow.amount) && flow.amount !== 0);
-
     const boundarySnap = (boundary: string) => {
       const snap = selectSnapshotOnOrBefore(portfolioSnaps, boundary);
       if (!snap) return null;
       const date = parseSnapshotAsOf(snap.asOfDate)!;
-      if (date < addDaysIso(boundary, -maxPmsSnapshotAgeDays)) return null;
+      if (date < addDaysIso(boundary, -maxPmsSnapshotAgeDays) &&
+          !(requireExactPmsBoundaries && allowEstimatedPmsBoundaries)) return null;
       if (snap.totalValue == null || !Number.isFinite(snap.totalValue)) return null;
       return { date, value: snap.totalValue };
     };
@@ -915,16 +926,6 @@ export async function buildPeriodPerformanceReport(
       status = "unavailable";
       reasons.push(`${portfolio.name}: closing value is only available as of ${endSnap.date}, not ${endDate}`);
     }
-    if (mayEstimatePmsBoundaries && startSnap && startSnap.date !== openingDate &&
-        hasMovementBetween(startSnap.date, openingDate)) {
-      status = "unavailable";
-      reasons.push(`${portfolio.name}: opening statement from ${startSnap.date} is followed by a cash movement before ${openingDate}; the opening value cannot be estimated safely`);
-    }
-    if (mayEstimatePmsBoundaries && endSnap && endSnap.date !== endDate &&
-        hasMovementBetween(endSnap.date, endDate)) {
-      status = "unavailable";
-      reasons.push(`${portfolio.name}: closing statement from ${endSnap.date} is followed by a cash movement before ${endDate}; the closing value cannot be estimated safely`);
-    }
     const endValue = endSnap?.value ?? 0;
     const endAnchor = endSnap?.date ?? endDate;
 
@@ -960,12 +961,12 @@ export async function buildPeriodPerformanceReport(
     );
     if (status === "ok" && startSnap && startSnap.date !== openingDate) {
       warnings.add(mayEstimatePmsBoundaries
-        ? `${portfolio.name}: bridge opening is an estimate using its ${startSnap.date} statement; no intervening PMS cash movement was recorded.`
+        ? `${portfolio.name}: bridge opening carries its latest ${startSnap.date} statement position.`
         : `${portfolio.name}: period start valued from its ${startSnap.date} statement.`);
     }
     if (status === "ok" && endSnap && endSnap.date !== endDate) {
       warnings.add(mayEstimatePmsBoundaries
-        ? `${portfolio.name}: bridge closing is an estimate using its ${endSnap.date} statement; no intervening PMS cash movement was recorded.`
+        ? `${portfolio.name}: bridge closing carries its latest ${endSnap.date} statement position.`
         : `${portfolio.name}: period end valued from its ${endSnap.date} statement.`);
     }
 

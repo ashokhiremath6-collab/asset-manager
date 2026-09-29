@@ -63,7 +63,7 @@ test("IIFL bridge-only as-of carries the latest prior marks without creating ope
   assert.equal(buildIiflHistory(base).investments[0].valuationEstimated, undefined);
 });
 
-test("IIFL as-of rejects pre-first-mark, intervening flows, and ambiguous owners", () => {
+test("IIFL as-of respects first marks, carries through flows and rejects ambiguous owners", () => {
   const beforeFirst = buildIiflHistory({ ...base, bridgeAsOf: true,
     valuations: [mark("future", "2024-01-01", 900), mark("closing", to, 1200)] }).investments[0];
   assert.equal(beforeFirst.status, "unavailable");
@@ -72,9 +72,9 @@ test("IIFL as-of rejects pre-first-mark, intervening flows, and ambiguous owners
   const unresolved = buildIiflHistory({ ...base, bridgeAsOf: true, today: "2026-09-30",
     valuations: [mark("opening", from, 800), mark("stale", "2026-09-25", 1200)],
     cashFlows: [flow("movement", "CONTRIBUTION", "2026-09-26", 20)] }).investments[0];
-  assert.equal(unresolved.status, "unavailable");
-  assert.equal(unresolved.endValue, null);
-  assert.match(unresolved.reasons.join(" "), /cannot be reconciled to the carried mark/);
+  assert.equal(unresolved.status, "ok");
+  assert.equal(unresolved.endValue, 1200);
+  assert.equal(unresolved.irrPct, null);
   const ambiguous = buildIiflHistory({ ...base, bridgeAsOf: true,
     holdings: [{ ...holding, ownerAmbiguous: true }] }).investments[0];
   assert.equal(ambiguous.status, "unavailable");

@@ -97,10 +97,6 @@ export function buildPrivateInvestmentHistory(input: Input) {
         return null;
       }
       const estimated = markDate !== date;
-      if (input.bridgeAsOf && estimated && cashFlows.some(flow => flow.date > markDate && flow.date <= date)) {
-        reasons.push(`A cash flow occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
-        return null;
-      }
       return { value, valuationDate: markDate, estimated, source: "dated" };
     }
     const startBoundary = boundary(input.from);
@@ -147,5 +143,5 @@ export function buildPrivateInvestmentHistory(input: Input) {
     totals: [...new Set(rows.map(row => row.currency))].map(currency =>
       aggregatePeriodRows(rows.filter(row => row.currency === currency),
         "PRIVATE_INVESTMENT", currency, input.from, input.to)),
-     basis: `Exact dated private-investment valuations and recorded cash flows only. Investment amount/date, units, prices, stake, status, exit fields, MOIC and reported XIRR are not substituted for period evidence. Contribution, distribution and exit completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark only when no recorded movement intervenes; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}` };
+     basis: `Exact dated private-investment valuations and recorded cash flows only. Investment amount/date, units, prices, stake, status, exit fields, MOIC and reported XIRR are not substituted for period evidence. Contribution, distribution and exit completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark until the next saved valuation; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}` };
 }

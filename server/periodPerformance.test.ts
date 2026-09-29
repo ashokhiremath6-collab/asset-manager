@@ -41,6 +41,34 @@ const lrsPortfolio: GainsPortfolio = {
   id: "lrs1", name: "DBS LRS", type: "FOREIGN_STOCKS", currency: "USD", entityId: "e1",
 };
 
+test("dashboard carries Wealth Register LRS statement positions until the next upload", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    startDate: "2026-05-01", endDate: "2026-06-30",
+    portfolios: [lrsPortfolio],
+    snapshots: [{ id: "dec", portfolioId: "lrs1", asOfDate: "2025-12-31",
+      createdAt: new Date("2026-01-04") }],
+    getHoldings: async () => [holding({
+      companyName: "Global Co", isin: "US0000000001", currency: "INR",
+      quantity: 10, currentValue: 1000,
+    })],
+    tradeTransactions: [{
+      id: "intermediate-sale", portfolioId: "lrs1", entityId: "e1", name: "Global Co",
+      isin: "US0000000001", action: "SELL", quantity: 2, amount: 200,
+      currency: "INR", tradeDate: "2026-05-15", assetType: "foreign_stock",
+    }],
+    carryForeignSnapshotPositions: true,
+  }));
+  const row = report.investments.find(candidate => candidate.assetClass === "FOREIGN_STOCKS")!;
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 1000);
+  assert.equal(row.endValue, 1000);
+  assert.equal(row.endPositionDate, "2025-12-31");
+  assert.equal(row.endValuationDate, "2025-12-31");
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.gain, null);
+  assert.equal(row.irrPct, null);
+});
+
 test("quarterly LRS statements supply past positions without looking ahead", async () => {
   const report = await buildPeriodPerformanceReport(baseOptions({
     startDate: "2026-04-16",
@@ -521,7 +549,7 @@ test("PMS cash flow after the end statement makes the row unavailable", async ()
   assert.ok(row.reasons.some((r) => r.includes("after its 2026-06-15 statement")));
 });
 
-test("dashboard bridge excludes pre-period PMS flows and rejects a stale mark after intervening movement", async () => {
+test("dashboard bridge excludes pre-period PMS flows and carries the latest saved position", async () => {
   const pms: GainsPortfolio = { id: "pms1", name: "Marcellus", type: "PMS", currency: "INR", entityId: "e1" };
   const report = await buildPeriodPerformanceReport(baseOptions({
     portfolios: [pms],
@@ -538,13 +566,15 @@ test("dashboard bridge excludes pre-period PMS flows and rejects a stale mark af
   }));
 
   const row = report.investments.find((candidate) => candidate.assetClass === "PMS")!;
-  assert.equal(row.status, "unavailable");
-  assert.ok(row.reasons.some((reason) => reason.includes("cash movement before")));
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 1000000);
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.irrPct, null);
   assert.deepEqual(row.flows, [{ date: "2026-03-01", amount: -100000 }]);
   assert.equal(row.invested, 100000);
 });
 
-test("dashboard bridge permits prior PMS statement marks as labelled estimates without intervening flows", async () => {
+test("dashboard bridge uses prior PMS statement marks as labelled positions", async () => {
   const pms: GainsPortfolio = { id: "pms1", name: "Marcellus", type: "PMS", currency: "INR", entityId: "e1" };
   const report = await buildPeriodPerformanceReport(baseOptions({
     portfolios: [pms],
@@ -565,8 +595,8 @@ test("dashboard bridge permits prior PMS statement marks as labelled estimates w
   assert.equal(row.valuationEstimated, true);
   assert.equal(row.gain, null);
   assert.equal(row.irrPct, null);
-  assert.ok(report.warnings.some((warning) => warning.includes("opening is an estimate")));
-  assert.ok(report.warnings.some((warning) => warning.includes("closing is an estimate")));
+  assert.ok(report.warnings.some((warning) => warning.includes("bridge opening carries")));
+  assert.ok(report.warnings.some((warning) => warning.includes("bridge closing carries")));
 });
 
 test("exact PMS boundaries remain strict without the bridge estimate opt-in", async () => {
@@ -589,7 +619,7 @@ test("exact PMS boundaries remain strict without the bridge estimate opt-in", as
   assert.ok(row.reasons.some((reason) => reason.includes("not 2026-06-30")));
 });
 
-test("dashboard bridge rejects a prior PMS closing statement followed by any cash movement", async () => {
+test("dashboard bridge carries the prior PMS closing position despite later movements", async () => {
   const pms: GainsPortfolio = { id: "pms1", name: "Marcellus", type: "PMS", currency: "INR", entityId: "e1" };
   const report = await buildPeriodPerformanceReport(baseOptions({
     portfolios: [pms],
@@ -605,9 +635,10 @@ test("dashboard bridge rejects a prior PMS closing statement followed by any cas
   }));
 
   const row = report.investments.find((candidate) => candidate.assetClass === "PMS")!;
-  assert.equal(row.status, "unavailable");
+  assert.equal(row.status, "ok");
+  assert.equal(row.endValue, 1100000);
   assert.equal(row.irrPct, null);
-  assert.ok(row.reasons.some((reason) => reason.includes("cash movement before")));
+  assert.equal(row.valuationEstimated, true);
 });
 
 test("dashboard bridge refuses PMS re-import groups with conflicting currencies", async () => {

@@ -25,6 +25,13 @@ export interface PeriodInvestmentRow {
   /** Actual dates the boundary values are as of (statement or price date). */
   startValuationDate: string | null;
   endValuationDate: string | null;
+  /** For carried native marks, FX is requested at the selected boundary,
+   * while the valuation dates above retain the older source-price dates. */
+  startFxDate?: string | null;
+  endFxDate?: string | null;
+  /** Dated balance-sheet evidence may establish either boundary even when
+   * the other boundary is unavailable. It does not establish period gain. */
+  boundaryValuesIndependent?: boolean;
   /** Position statement dates when quantities came from an earlier checkpoint. */
   startPositionDate?: string | null;
   endPositionDate?: string | null;

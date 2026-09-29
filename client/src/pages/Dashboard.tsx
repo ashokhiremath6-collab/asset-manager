@@ -435,6 +435,18 @@ export default function Dashboard() {
                            <td className="border-b px-2 py-2 text-right" data-private>{netWorthClosing == null ? "—" : <AmountWithTooltip value={netWorthClosing} currency="INR" />}</td>
                            <td className="border-b px-3 py-2 text-right" data-private>{!reconciledBridge || bridgeQuery.data.inrSheet.total.change == null ? "—" : <SignedAmount value={bridgeQuery.data.inrSheet.total.change} />}</td>
                         </tr>
+                         <tr className="bg-muted/40 font-medium" data-testid="bridge-sheet-dated-sum-INR">
+                           <th scope="row" className="border-b px-3 py-2 text-left">
+                             Sum of dated asset-class positions
+                             {(!inrBridge.total.startComplete || !inrBridge.total.endComplete) &&
+                               <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">
+                                 Known subtotal only where a class is unavailable; not full net worth
+                               </span>}
+                           </th>
+                           <td className="border-b px-2 py-2 text-right" data-private>{inrBridge.total.startValue == null ? "—" : <AmountWithTooltip value={inrBridge.total.startValue} currency="INR" />}</td>
+                           <td className="border-b px-2 py-2 text-right" data-private>{inrBridge.total.endValue == null ? "—" : <AmountWithTooltip value={inrBridge.total.endValue} currency="INR" />}</td>
+                           <td className="border-b px-3 py-2 text-right" data-private>{inrBridge.total.change == null ? "—" : <SignedAmount value={inrBridge.total.change} />}</td>
+                         </tr>
                          {inrBridgeClasses.map((asset: any) => <tr key={asset.assetClass} className="even:bg-muted/20">
                           <th scope="row" className="border-b px-3 py-2 text-left font-medium">
                             {dashboardAssetClassLabel(asset.assetClass)}

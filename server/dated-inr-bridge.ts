@@ -31,14 +31,17 @@ export async function buildDatedInrBridge(
   const rows = await Promise.all(report.investments.map(async row => {
     const currency = row.currency.toUpperCase();
     const [opening, closing] = await Promise.all([
-      mark(row.startValue, currency, row.startValuationDate),
-      mark(row.endValue, currency, row.endValuationDate),
+      mark(row.startValue, currency, row.startFxDate ||
+        (row.startValuationDate ? report.openingDate : null)),
+      mark(row.endValue, currency, row.endFxDate ||
+        (row.endValuationDate ? report.endDate : null)),
     ]);
     const reasons = [...row.reasons];
     if (row.status === "ok" && opening.value == null)
       reasons.push(`${row.name}: no verified ${currency}/INR rate or valuation date for the opening mark`);
     if (row.status === "ok" && closing.value == null)
       reasons.push(`${row.name}: no verified ${currency}/INR rate or valuation date for the closing mark`);
+    const boundaryValuesIndependent = row.boundaryValuesIndependent === true;
     const available = row.status === "ok" && opening.value != null && closing.value != null;
     return {
       key: row.key, name: row.name, assetClass: row.assetClass,
@@ -46,8 +49,8 @@ export async function buildDatedInrBridge(
       valuationEstimated: row.valuationEstimated === true,
       startValuationDate: row.startValuationDate,
       endValuationDate: row.endValuationDate,
-      reasons, startValue: available ? opening.value : null,
-      endValue: available ? closing.value : null,
+      reasons, startValue: available || boundaryValuesIndependent ? opening.value : null,
+      endValue: available || boundaryValuesIndependent ? closing.value : null,
       change: available ? paise(closing.value! - opening.value!) : null,
       startFx: { requestedDate: opening.date, date: opening.fxDate, rate: opening.rate },
       endFx: { requestedDate: closing.date, date: closing.fxDate, rate: closing.rate },
@@ -61,9 +64,13 @@ export async function buildDatedInrBridge(
   ])];
   const aggregate = (groupRows: typeof rows, allRows: typeof rows) => {
     const available = groupRows.filter(row => row.status === "ok");
+    const opening = groupRows.filter(row => row.startValue != null);
+    const closing = groupRows.filter(row => row.endValue != null);
     return {
-      startValue: available.length ? paise(available.reduce((sum, row) => sum + row.startValue!, 0)) : null,
-      endValue: available.length ? paise(available.reduce((sum, row) => sum + row.endValue!, 0)) : null,
+      startValue: opening.length ? paise(opening.reduce((sum, row) => sum + row.startValue!, 0)) : null,
+      endValue: closing.length ? paise(closing.reduce((sum, row) => sum + row.endValue!, 0)) : null,
+      startComplete: allRows.length > 0 && opening.length === allRows.length,
+      endComplete: allRows.length > 0 && closing.length === allRows.length,
       change: available.length && allRows.length === available.length
         ? paise(available.reduce((sum, row) => sum + row.change!, 0)) : null,
       complete: allRows.length > 0 && allRows.length === available.length,
@@ -80,6 +87,8 @@ export async function buildDatedInrBridge(
     return {
       assetClass, ...summary,
       complete: summary.complete && sourceAggregate?.complete !== false && excluded.length === 0,
+      startComplete: summary.startComplete && excluded.length === 0,
+      endComplete: summary.endComplete && excluded.length === 0,
       change: summary.complete && sourceAggregate?.complete !== false && excluded.length === 0
         ? summary.change : null,
       reasons: [
@@ -91,18 +100,21 @@ export async function buildDatedInrBridge(
   });
   const total = aggregate(rows, rows);
   const hasExcludedClass = report.excludedAssetClasses.length > 0;
-  const classRows = classes.filter(row => row.startValue != null || row.endValue != null);
-  const totalStart = classRows.length
-    ? paise(classRows.reduce((sum, row) => sum + row.startValue!, 0)) : null;
-  const totalEnd = classRows.length
-    ? paise(classRows.reduce((sum, row) => sum + row.endValue!, 0)) : null;
+  const startClasses = classes.filter(row => row.startValue != null);
+  const endClasses = classes.filter(row => row.endValue != null);
+  const totalStart = startClasses.length
+    ? paise(startClasses.reduce((sum, row) => sum + row.startValue!, 0)) : null;
+  const totalEnd = endClasses.length
+    ? paise(endClasses.reduce((sum, row) => sum + row.endValue!, 0)) : null;
+  const startComplete = groups.length > 0 && classes.every(row => row.startComplete) && !hasExcludedClass;
+  const endComplete = groups.length > 0 && classes.every(row => row.endComplete) && !hasExcludedClass;
   const totalComplete = groups.length > 0 && classes.every(row => row.complete) &&
     rows.every(row => row.status === "ok") && !hasExcludedClass &&
     report.assetClasses.length > 0 && report.totals.length > 0 &&
     report.assetClasses.every(row => row.complete) &&
     report.totals.every(row => row.complete);
   const totalChange = totalComplete && totalStart != null && totalEnd != null
-    ? paise(classRows.reduce((sum, row) => sum + row.change!, 0)) : null;
+    ? paise(classes.reduce((sum, row) => sum + row.change!, 0)) : null;
   return {
     currency: "INR" as const,
     openingDate: report.openingDate,
@@ -112,10 +124,12 @@ export async function buildDatedInrBridge(
       ...total,
       startValue: totalStart,
       endValue: totalEnd,
+      startComplete,
+      endComplete,
       complete: totalComplete,
       change: totalChange,
       estimatedCount: rows.filter(row => row.status === "ok" && row.valuationEstimated).length,
     },
-    note: "Each non-INR valuation is converted at its own valuation date using a verified rate on or before that date (within seven days). Change is closing minus opening, including cash movements and FX; it is not investment gain.",
+    note: "Native values use a verified FX rate on or before each selected balance-sheet date, within seven days. Source valuation dates remain visible. Change is closing minus opening, including cash movements and FX; it is not investment gain.",
   };
 }

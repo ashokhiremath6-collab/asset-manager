@@ -38,7 +38,7 @@ test("no inferred prices, accrued interest, inception zero or maturity proceeds;
   assert.equal(zero.investments[0].status, "ok"); assert.equal(zero.investments[0].gain, 0);
   assert.match(zero.basis, /Coupon schedule completeness is not verified/);
 });
-test("bridge-only carries prior marks as of each boundary, keeps actual dates and rejects intervening flows", () => {
+test("bridge-only carries prior marks as of each boundary despite intermediate flows", () => {
   const bridge = buildFixedIncomeHistory({ ...base, from: from, to: "2026-09-15", bridgeAsOf: true });
   const row = bridge.investments[0];
   assert.equal(row.status, "ok");
@@ -54,8 +54,9 @@ test("bridge-only carries prior marks as of each boundary, keeps actual dates an
   assert.equal(buildFixedIncomeHistory({ ...base, to: "2026-09-15" }).investments[0].status, "unavailable");
   const moved = buildFixedIncomeHistory({ ...base, to: "2026-09-15", bridgeAsOf: true,
     cashFlows: [flow("movement", "INTEREST", 10)] }).investments[0];
-  assert.equal(moved.status, "unavailable");
-  assert.equal(moved.endValue, null);
+  assert.equal(moved.status, "ok");
+  assert.equal(moved.endValue, 1000);
+  assert.equal(moved.irrPct, null);
   const current = buildFixedIncomeHistory({ ...base, to: today, bridgeAsOf: true,
     valuations: [base.valuations[0]] }).investments[0];
   assert.equal(current.endValue, 850);

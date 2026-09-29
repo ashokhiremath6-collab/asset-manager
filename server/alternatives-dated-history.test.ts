@@ -56,7 +56,7 @@ test("does not substitute acquisition cost or latest value for missing boundary 
   assert.equal(history.investments[0].startValue, null);
   assert.equal(history.totals[0].investmentCount, 0);
 });
-test("bridge-only carries only on-or-before snapshots and rejects intervening cash flows", () => {
+test("bridge-only carries the latest snapshot through intermediate cash flows", () => {
   const row = buildAlternativesHistory({ ...base, to: "2026-09-15", bridgeAsOf: true }).investments[0];
   assert.equal(row.status, "ok");
   assert.equal(row.endValue, 1000);
@@ -69,8 +69,9 @@ test("bridge-only carries only on-or-before snapshots and rejects intervening ca
   assert.equal(buildAlternativesHistory({ ...base, to: "2026-09-15" }).investments[0].status, "unavailable");
   const moved = buildAlternativesHistory({ ...base, to: "2026-09-15", bridgeAsOf: true,
     cashFlows: [flow("movement", "CONTRIBUTION", 10)] }).investments[0];
-  assert.equal(moved.status, "unavailable");
-  assert.equal(moved.endValue, null);
+  assert.equal(moved.status, "ok");
+  assert.equal(moved.endValue, 1000);
+  assert.equal(moved.irrPct, null);
 });
 
 test("resolves cash-flow correction chains and rejects conflicting snapshot totals", () => {

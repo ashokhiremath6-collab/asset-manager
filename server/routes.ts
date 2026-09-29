@@ -12229,6 +12229,7 @@ export async function registerRoutes(
         entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
         requireExactPmsBoundaries: !!intelligence || req.path.endsWith("/dashboard/bridge"),
         allowEstimatedPmsBoundaries: isBridgeRequest,
+        carryForeignSnapshotPositions: isBridgeRequest,
       };
       let report = await buildPeriodPerformanceReport(performanceOptions);
       if (intelligence) {
@@ -12296,6 +12297,49 @@ export async function registerRoutes(
         const { connectIiflBridge } = await import("./promoter-bridge");
         connectIiflBridge(report, await loadIiflHistory(
           getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, undefined, true), matchesEntity);
+        const { buildLrsAsOfBridge } = await import("./lrs-asof-bridge");
+        const dbsPortfolios = dbData.ports.filter(portfolio =>
+          portfolio.type === "FOREIGN_STOCKS" && matchesEntity(portfolio.entityId, null));
+        const dbsHistory = await buildLrsAsOfBridge({
+          portfolios: dbsPortfolios,
+          snapshots: dbData.snaps,
+          from: report.openingDate,
+          to: report.endDate,
+          getHoldings: snapshotId => dbData.holdings.get(snapshotId)
+            ? Promise.resolve(dbData.holdings.get(snapshotId)!)
+            : withTenantDbContext(getUserId(req), tenantId, tx => storage.getHoldingsBySnapshot(snapshotId, tx)),
+          valueHolding: async (portfolio, holding, date) => {
+            const source = dbData.ports.find(row => row.id === portfolio.id);
+            if (!source) return null;
+            const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
+              ? holding.rawRowJson as Record<string, unknown> : {};
+            return historicalHoldingValue(
+              source,
+              { ...holding, currency: String(raw.nativeCurrency || holding.currency || "INR"),
+                currentValue: raw.nativeCurrentValue == null ? null : Number(raw.nativeCurrentValue),
+                marketPrice: raw.nativeMarketPrice == null ? null : Number(raw.nativeMarketPrice) } as Parameters<typeof historicalHoldingValue>[1],
+              date,
+            );
+          },
+        });
+        if (dbsHistory.portfolioIds.length) {
+          const dbsIds = new Set(dbsHistory.portfolioIds);
+          report.investments = [
+            ...report.investments.filter(row => row.assetClass !== "FOREIGN_STOCKS" ||
+              !row.accountId || !dbsIds.has(row.accountId)),
+            ...dbsHistory.investments.filter(row => matchesEntity(row.entityId, row.entityName)),
+          ];
+          report.warnings.push("DBS LRS positions use the latest uploaded statement on each date. Public dated quotes reprice available securities; other holdings retain their latest native statement marks at that date's FX rate.");
+          report.assetClasses = [...new Set(report.investments.map(row => `${row.assetClass}|${row.currency}`))].map(key => {
+            const [assetClass, currency] = key.split("|");
+            return aggregatePeriodRows(report.investments.filter(row =>
+              row.assetClass === assetClass && row.currency === currency),
+              assetClass, currency, report.openingDate, report.endDate);
+          });
+          report.totals = [...new Set(report.investments.map(row => row.currency))].map(currency =>
+            aggregatePeriodRows(report.investments.filter(row => row.currency === currency),
+              "ALL", currency, report.openingDate, report.endDate));
+        }
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>

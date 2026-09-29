@@ -105,10 +105,6 @@ export function buildEquityLineHistory(input: Input, assetClass: EquityLineHisto
         return null;
       }
       const value = Number(same[0].amount);
-      if (cashFlows.some(flow => flow.date > valuationDate && flow.date <= date)) {
-        reasons.push(`Cash flows after the ${valuationDate} valuation and through ${date} cannot be reconciled to the carried mark.`);
-        return null;
-      }
       if (date === input.today && valuationDate === date &&
         (record.orphan || !money(record.currentValue) || Number(record.currentValue) < 0 ||
           Math.abs(value - Number(record.currentValue)) > 0.01)) {

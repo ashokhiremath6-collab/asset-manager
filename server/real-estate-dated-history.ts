@@ -135,13 +135,6 @@ export function buildRealEstateHistory(input: Input) {
         return null;
       }
       const estimated = markDate !== date;
-      if (input.bridgeAsOf && estimated && (
-        cashFlows.some(flow => flow.date > markDate && flow.date <= date) ||
-        improvements.some(row => row.improvementDate > markDate && row.improvementDate <= date)
-      )) {
-        reasons.push(`A cash flow or capital improvement occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
-        return null;
-      }
       return { value, valuationDate: markDate, estimated, source: "dated" };
     }
 
@@ -229,6 +222,6 @@ export function buildRealEstateHistory(input: Input) {
     totals: investments.length
       ? [aggregatePeriodRows(investments, "REAL_ESTATE", "INR", input.from, input.to)]
       : [],
-    basis: `Exact dated property valuations, recorded cash flows and retained capital improvements only. Purchase price/date, monthly rent, loan balance, status and edit timestamps are not substituted for period evidence. Rent, expense, debt-flow and sale completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark only when no recorded movement or capital improvement intervenes; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}`,
+    basis: `Exact dated property valuations, recorded cash flows and retained capital improvements only. Purchase price/date, monthly rent, loan balance, status and edit timestamps are not substituted for period evidence. Rent, expense, debt-flow and sale completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark until the next saved valuation; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}`,
   };
 }

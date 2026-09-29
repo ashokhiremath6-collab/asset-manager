@@ -90,10 +90,6 @@ export function buildFixedIncomeHistory(input: Input) {
         return null;
       }
       const estimated = markDate !== date;
-      if (input.bridgeAsOf && estimated && cashFlows.some(flow => flow.date > markDate && flow.date <= date)) {
-        reasons.push(`A cash flow occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
-        return null;
-      }
       return { value, valuationDate: markDate, estimated, source: "dated" };
     }
     const startBoundary = boundary(input.from), endBoundary = input.to === input.from ? startBoundary : boundary(input.to);
@@ -128,5 +124,5 @@ export function buildFixedIncomeHistory(input: Input) {
   });
   return { from: input.from, to: input.to, investments,
     totals: investments.length ? [aggregatePeriodRows(investments, "FIXED_INCOME", "INR", input.from, input.to)] : [],
-     basis: `Exact dated valuations and recorded cash flows only. Coupon schedule completeness is not verified. No accrued interest, maturity proceeds, purchases or bank entries have been inferred.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark only when no recorded movement intervenes; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}` };
+     basis: `Exact dated valuations and recorded cash flows only. Coupon schedule completeness is not verified. No accrued interest, maturity proceeds, purchases or bank entries have been inferred.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark until the next saved valuation; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}` };
 }

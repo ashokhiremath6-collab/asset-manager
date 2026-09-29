@@ -86,13 +86,6 @@ export function buildAlternativesHistory(input: Input) {
         return null;
       }
       const estimated = markDate !== date;
-      if (input.bridgeAsOf && estimated && cashFlows.some(flow => {
-        const flowDate = parseSnapshotAsOf(flow.date);
-        return !!flowDate && flowDate > markDate && flowDate <= date;
-      })) {
-        reasons.push(`A cash flow occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
-        return null;
-      }
       return { value: values[0], valuationDate: markDate, estimated };
     }
 
@@ -168,6 +161,6 @@ export function buildAlternativesHistory(input: Input) {
     totals: [...new Set(rows.map(row => row.currency))].map(currency =>
       aggregatePeriodRows(rows.filter(row => row.currency === currency),
         "ALTERNATIVES", currency, input.from, input.to)),
-    basis: `Exact dated Alternatives snapshots and recorded native cash flows only. Acquisition cost, latest value, and reported XIRR are not substituted for missing boundary valuations.${input.bridgeAsOf ? " Bridge mode carries the latest prior snapshot only when no recorded cash flow intervenes; actual snapshot dates are shown and estimated-boundary returns are suppressed." : ""}`,
+    basis: `Exact dated Alternatives snapshots and recorded native cash flows only. Acquisition cost, latest value, and reported XIRR are not substituted for missing boundary valuations.${input.bridgeAsOf ? " Bridge mode carries the latest prior snapshot until the next saved snapshot; actual snapshot dates are shown and estimated-boundary returns are suppressed." : ""}`,
   };
 }

@@ -116,10 +116,6 @@ export function buildPrivateEquityHistory(input: Input) {
         return null;
       }
       const estimated = markDate !== date;
-      if (input.bridgeAsOf && estimated && cashFlows.some(flow => flow.date > markDate && flow.date <= date)) {
-        reasons.push(`A cash flow occurred after the ${markDate} valuation and before ${date}; the carried valuation cannot be reconciled.`);
-        return null;
-      }
       return { value, valuationDate: markDate, estimated, source: "dated" };
     }
 
@@ -192,6 +188,6 @@ export function buildPrivateEquityHistory(input: Input) {
     totals: [...new Set(investments.map(row => row.currency))].map(currency =>
       aggregatePeriodRows(investments.filter(row => row.currency === currency),
         "PRIVATE_EQUITY", currency, input.from, input.to)),
-    basis: `Exact dated fund valuations and recorded cash flows only. Commitment, called capital, cumulative distributions, TVPI and reported XIRR are not substituted for period evidence. Distribution completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark only when no recorded movement intervenes; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}`,
+    basis: `Exact dated fund valuations and recorded cash flows only. Commitment, called capital, cumulative distributions, TVPI and reported XIRR are not substituted for period evidence. Distribution completeness is not verified.${input.bridgeAsOf ? " Bridge mode carries the latest prior mark until the next saved valuation; actual mark dates are shown and estimated-boundary returns are suppressed." : ""}`,
   };
 }

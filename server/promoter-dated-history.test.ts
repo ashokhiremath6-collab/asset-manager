@@ -41,7 +41,7 @@ test("bridge-only as-of carries dated marks, shows their actual dates, and flags
   assert.equal(history.totals[0].estimatedCount, 1);
   assert.equal(buildPromoterHistory({ ...base }).investments[0].valuationEstimated, undefined);
 });
-test("as-of rejects pre-first-mark boundaries and unresolved flows after a carried mark", () => {
+test("as-of does not backfill before the first mark and carries through intermediate flows", () => {
   const noOpening = buildPromoterHistory({ ...base, bridgeAsOf: true,
     valuations: [mark("later", "2026-09-10", 1100)] }).investments[0];
   assert.equal(noOpening.status, "unavailable");
@@ -50,9 +50,9 @@ test("as-of rejects pre-first-mark boundaries and unresolved flows after a carri
   const unresolved = buildPromoterHistory({ ...base, bridgeAsOf: true,
     valuations: [mark("opening", from, 1000), mark("closing", "2026-09-18", 1100)],
     cashFlows: [{ ...flow("movement", "CONTRIBUTION", 50), date: "2026-09-20" }] }).investments[0];
-  assert.equal(unresolved.status, "unavailable");
-  assert.equal(unresolved.endValue, null);
-  assert.match(unresolved.reasons.join(" "), /cannot be reconciled to the carried mark/);
+  assert.equal(unresolved.status, "ok");
+  assert.equal(unresolved.endValue, 1100);
+  assert.equal(unresolved.irrPct, null);
 });
 test("as-of today uses only a safe intact holding dashboard mark and rejects owner ambiguity", () => {
   const current = buildPromoterHistory({ ...base, bridgeAsOf: true, to: today,

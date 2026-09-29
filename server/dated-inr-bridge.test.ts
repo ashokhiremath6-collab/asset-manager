@@ -42,7 +42,7 @@ function fx(rates: Record<string, number>): (currency: string, date: string) => 
   };
 }
 
-test("converts each foreign mark at its own dated rate before adding INR totals", async () => {
+test("converts native positions at each selected balance-sheet date before adding INR totals", async () => {
   const result = await buildDatedInrBridge(report([
     investment("bank", "INR", 100, 120),
     investment("usd-first", "USD", 10, 12),
@@ -52,18 +52,18 @@ test("converts each foreign mark at its own dated rate before adding INR totals"
     "USD:2026-04-02": 86, "USD:2026-04-29": 88,
   }));
   const foreign = result.classes.find(row => row.assetClass === "FOREIGN_STOCKS")!;
-  assert.equal(foreign.startValue, 1022);
-  assert.equal(foreign.endValue, 1308);
-  assert.equal(foreign.change, 286);
-  assert.equal(result.total.startValue, 1122);
-  assert.equal(result.total.endValue, 1428);
-  assert.equal(result.total.change, 306);
+  assert.equal(foreign.startValue, 1020);
+  assert.equal(foreign.endValue, 1305);
+  assert.equal(foreign.change, 285);
+  assert.equal(result.total.startValue, 1120);
+  assert.equal(result.total.endValue, 1425);
+  assert.equal(result.total.change, 305);
   assert.equal(result.total.change,
     result.classes.reduce((sum, row) => sum + (row.change ?? 0), 0));
   assert.equal(result.total.change,
     Math.round((result.total.endValue! - result.total.startValue!) * 100) / 100);
   assert.equal(foreign.rows[0].startFx.rate, 85);
-  assert.equal(foreign.rows[1].endFx.date, "2026-04-29");
+  assert.equal(foreign.rows[1].endFx.date, "2026-04-30");
 });
 
 test("preserves estimated valuation provenance and actual source valuation dates", async () => {
@@ -71,7 +71,7 @@ test("preserves estimated valuation provenance and actual source valuation dates
     "2026-03-31", "2026-04-29");
   estimated.valuationEstimated = true;
   const result = await buildDatedInrBridge(report([estimated]), fx({
-    "USD:2026-03-31": 85, "USD:2026-04-29": 87,
+    "USD:2026-04-01": 85, "USD:2026-04-30": 87,
   }));
   const row = result.classes[0].rows[0];
   assert.equal(row.valuationEstimated, true);
