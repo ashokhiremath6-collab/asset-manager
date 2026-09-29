@@ -107,3 +107,50 @@ test("aggregate LRS route returns INR headline/category XIRR and honors scope", 
       server.close(error => error ? reject(error) : resolve()));
   }
 });
+
+test("overlapping requests share a tenant's in-flight read but never cache it after completion", async () => {
+  const app = express();
+  let arrivals = 0;
+  let notifyArrivals!: () => void;
+  const bothArrived = new Promise<void>(resolve => { notifyArrivals = resolve; });
+  let release!: (rows: AggregateLineage[]) => void;
+  const pending = new Promise<AggregateLineage[]>(resolve => { release = resolve; });
+  let loads = 0;
+  registerLrsAggregateXirrRoute(app, {
+    resolveTenantId: async () => {
+      if (++arrivals === 2) notifyArrivals();
+      return "tenant";
+    },
+    userId: () => "user",
+    withTenant: async () => { throw new Error("injected loader should be used"); },
+    loadLineages: async () => {
+      loads++;
+      return loads === 1 ? pending : lineages;
+    },
+    getDatedFxRate: async (currency, date) => ({
+      status: "available", currency, requestedDate: date, date,
+      rateToInr: 80, source: "fixture",
+    }),
+  });
+  const server = createServer(app);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const url = `http://127.0.0.1:${address.port}/api/lrs/aggregate-xirr`;
+    const first = fetch(`${url}?advisorId=advisor-a`);
+    const second = fetch(url);
+    await bothArrived;
+    assert.equal(loads, 1);
+    release(lineages);
+    const [scoped, all] = await Promise.all([first.then(r => r.json()), second.then(r => r.json())]);
+    assert.equal(scoped.diagnostics.lineages.length, 1);
+    assert.equal(all.diagnostics.lineages.length, 3);
+    assert.equal(loads, 1);
+    assert.equal((await fetch(url)).status, 200);
+    assert.equal(loads, 2);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close(error => error ? reject(error) : resolve()));
+  }
+});

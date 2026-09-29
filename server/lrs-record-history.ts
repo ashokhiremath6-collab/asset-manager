@@ -181,7 +181,7 @@ export type LrsHistoryReadSnapshot = {
   rows: ScopedHolding[];
   trades: Array<typeof tradeTransactions.$inferSelect>;
   events: Array<typeof lrsRecordHistoryEvents.$inferSelect>;
-  correctedHoldings: Map<string, typeof equityHoldings.$inferSelect>;
+  correctedHoldings: Map<string, typeof equityHoldings.$inferSelect & Record<string, any>>;
 };
 
 /** An explicit record revision can replace an automatically retired settlement
@@ -446,6 +446,7 @@ export async function loadEffectiveLrsRecordHistory(
 /** The corrected/manual lineage head supplies the terminal LRS valuation. */
 export async function loadEffectiveLrsCurrentHolding(
   tx: TenantDbTx, tenantId: string, holdingId: string,
+  snapshot?: LrsHistoryReadSnapshot,
 ): Promise<{
   holdingId: string; entityId: string | null; instrumentName: string;
   isActive: boolean; advisorId: string | null;
@@ -453,11 +454,11 @@ export async function loadEffectiveLrsCurrentHolding(
   valuationDate: string | null; currency: string | null; irr: number | null;
   investmentType: string | null;
 } | null> {
-  const lineage = await loadLineage(tx, tenantId, holdingId);
+  const lineage = await loadLineage(tx, tenantId, holdingId, snapshot);
   if (!lineage) return null;
-  const [holding] = await overlayHoldingRows(
-    tx, tenantId, "equity_holding", [lineage.current.holding],
-  );
+  const holding = snapshot
+    ? snapshot.correctedHoldings.get(lineage.current.holding.id)
+    : (await overlayHoldingRows(tx, tenantId, "equity_holding", [lineage.current.holding]))[0];
   if (!holding) return null;
   const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
     ? holding.rawRowJson as Record<string, unknown>

@@ -1,7 +1,6 @@
 import type { Express, Request, Response } from "express";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { lrsEntryMetadata } from "@shared/schema";
-import { equityHoldings, portfolios, snapshots, tradeTransactions } from "@shared/schema";
 import { calculateXIRR, calculateBracketedXIRR } from "@shared/xirr";
 import { toLrsDisplayInvestmentType } from "@shared/lrs-entry";
 import type { TenantDbTx } from "./tenantContext";
@@ -10,6 +9,7 @@ import {
   loadEffectiveLrsCurrentHolding,
   loadEffectiveLrsLedgerCashFlows,
   loadEffectiveLrsRecordHistory,
+  loadLrsHistoryReadSnapshot,
   type EffectiveLrsRecordHistoryTransaction,
 } from "./lrs-record-history";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
@@ -432,6 +432,9 @@ type RouteDependencies = {
 };
 
 export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependencies): void {
+  // Overlapping scopes need the same underlying evidence. Share only in-flight
+  // reads for the same authenticated user/tenant; never cache across an edit.
+  const inFlightLineages = new Map<string, Promise<AggregateLineage[]>>();
   app.get("/api/lrs/aggregate-xirr", async (req, res) => {
     const tenantId = await deps.resolveTenantId(req, res); if (!tenantId) return;
     const requestId = investmentDiagnosticRequestId(req);
@@ -443,41 +446,32 @@ export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependenc
         : []);
       const advisorId = typeof req.query.advisorId === "string" ? req.query.advisorId : null;
       const investmentType = typeof req.query.investmentType === "string" ? req.query.investmentType : null;
-      const allLineages = deps.loadLineages
-        ? await deps.loadLineages(tenantId)
-        : await deps.withTenant(deps.userId(req), tenantId, async (tx) => {
-            const [metadata, foreignHoldings, applied] = await Promise.all([
-              tx.select({ holdingId: lrsEntryMetadata.holdingId }).from(lrsEntryMetadata)
-                .where(eq(lrsEntryMetadata.tenantId, tenantId)),
-              tx.select({ holdingId: equityHoldings.id }).from(equityHoldings)
-                .innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
-                .innerJoin(portfolios, and(
-                  eq(portfolios.id, snapshots.portfolioId),
-                  eq(portfolios.type, "FOREIGN_STOCKS"),
-                  eq(portfolios.tenantId, tenantId),
-                )),
-              tx.select({ holdingId: tradeTransactions.appliedHoldingId }).from(tradeTransactions)
-                .innerJoin(equityHoldings, eq(equityHoldings.id, tradeTransactions.appliedHoldingId))
-                .innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
-                .innerJoin(portfolios, and(
-                  eq(portfolios.id, snapshots.portfolioId),
-                  eq(portfolios.type, "FOREIGN_STOCKS"),
-                  eq(portfolios.tenantId, tenantId),
-                ))
-                .where(and(
-                  eq(tradeTransactions.tenantId, tenantId),
-                  inArray(tradeTransactions.action, [
-                    "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION",
-                    "DIVIDEND", "INTEREST", "FEE", "SPLIT",
-                  ]),
-                )),
-            ]);
+      const inFlightKey = JSON.stringify([deps.userId(req), tenantId]);
+      let loading = inFlightLineages.get(inFlightKey);
+      if (!loading) {
+        loading = deps.loadLineages
+          ? deps.loadLineages(tenantId)
+          : deps.withTenant(deps.userId(req), tenantId, async (tx) => {
+            // One tenant-scoped read replaces repeated full ledger/holding scans
+            // for every lineage, keeping the evidence request-local.
+            const snapshot = await loadLrsHistoryReadSnapshot(tx, tenantId);
+            const metadata = await tx.select({ holdingId: lrsEntryMetadata.holdingId })
+              .from(lrsEntryMetadata).where(eq(lrsEntryMetadata.tenantId, tenantId));
             const holdingIds = new Set<string>([
               ...metadata.map(row => row.holdingId),
-              ...foreignHoldings.map(row => row.holdingId),
-              ...applied.map(row => row.holdingId).filter((id): id is string => !!id),
+              ...snapshot.rows.map(row => row.holding.id),
             ]);
-            const loaded = await Promise.all(Array.from(holdingIds).map(async (holdingId):
+            const loaded: Array<{ coverageError: string } | {
+              transactions: EffectiveLrsRecordHistoryTransaction[];
+              terminal: NonNullable<Awaited<ReturnType<typeof loadEffectiveLrsCurrentHolding>>>;
+              ledger: NonNullable<Awaited<ReturnType<typeof loadEffectiveLrsLedgerCashFlows>>>;
+              ledgerDiagnostic?: HoldingLedgerDiagnostic;
+            }> = [];
+            const ids = Array.from(holdingIds);
+            // Prevent hundreds of simultaneous per-holding projections from
+            // retaining multiple copies of the same ledger in memory.
+            for (let offset = 0; offset < ids.length; offset += 4) {
+              const batch = await Promise.all(ids.slice(offset, offset + 4).map(async (holdingId):
               Promise<{ coverageError: string } | {
                 transactions: EffectiveLrsRecordHistoryTransaction[];
                 terminal: NonNullable<Awaited<ReturnType<typeof loadEffectiveLrsCurrentHolding>>>;
@@ -486,8 +480,8 @@ export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependenc
               }> => {
               let ledgerDiagnostic: HoldingLedgerDiagnostic | undefined;
               const [transactions, terminal, ledger] = await Promise.all([
-                loadEffectiveLrsRecordHistory(tx, tenantId, holdingId),
-                loadEffectiveLrsCurrentHolding(tx, tenantId, holdingId),
+                loadEffectiveLrsRecordHistory(tx, tenantId, holdingId, snapshot),
+                loadEffectiveLrsCurrentHolding(tx, tenantId, holdingId, snapshot),
                 loadEffectiveLrsLedgerCashFlows(tx, tenantId, holdingId, (diagnostic) => {
                    ledgerDiagnostic = diagnostic;
                   if (diagnostic.status === "unavailable") {
@@ -507,13 +501,15 @@ export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependenc
                        details: boundedLogDiagnostic,
                     });
                   }
-                }),
+                }, undefined, { snapshot }),
               ]);
               if (!transactions || !terminal || !ledger) return {
                 coverageError: `Unable to reconstruct in-scope LRS lineage ${holdingId}.`,
               };
               return { transactions, terminal, ledger, ledgerDiagnostic };
-            }));
+              }));
+              loaded.push(...batch);
+            }
             const coverageErrors = loaded.filter((item): item is { coverageError: string } => "coverageError" in item);
             const successful = loaded.filter((item): item is Exclude<typeof item, { coverageError: string }> =>
               !("coverageError" in item));
@@ -552,6 +548,14 @@ export function registerLrsAggregateXirrRoute(app: Express, deps: RouteDependenc
             }
             return Array.from(unique.values());
           });
+        inFlightLineages.set(inFlightKey, loading);
+        const current = loading;
+        void current.then(
+          () => { if (inFlightLineages.get(inFlightKey) === current) inFlightLineages.delete(inFlightKey); },
+          () => { if (inFlightLineages.get(inFlightKey) === current) inFlightLineages.delete(inFlightKey); },
+        );
+      }
+      const allLineages = await loading;
       const lineages = allLineages.filter(item => {
         // Unknown ownership/category is itself incomplete coverage. Never let
         // a query scope silently hide a discovered lineage we could not
