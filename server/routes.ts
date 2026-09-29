@@ -165,6 +165,7 @@ import {
 import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, getCasSession, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { registerResearchReportRoutes } from "./research-reports-routes";
+import { registerIiflHistoricalReportRoutes } from "./iifl-historical-report-routes";
 import {
   applyLrsCurrentView,
   selectDashboardSnapshotForScope,
@@ -21285,6 +21286,8 @@ Respond with ONLY valid JSON:
 
   // ─── Equity buckets: Promoter Investments & IIFL ───────
   registerEquityBucketRoutes(app, "/api/promoter-investments", "PROMOTER");
+  // Keep the specific historical-report routes ahead of the bucket /:id route.
+  registerIiflHistoricalReportRoutes(app);
   registerEquityBucketRoutes(app, "/api/iifl-investments", "IIFL");
   registerBankCashRoutes(app);
   registerEquityBucketRoutes(app, "/api/short-term-funds", "STF");

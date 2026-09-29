@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
+import { IiflHistoricalReportReader } from "@/components/IiflHistoricalReportReader";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -69,6 +70,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const [redemptionFile, setRedemptionFile] = useState<File | null>(null);
   const [showContractNote, setShowContractNote] = useState(false);
   const [showStatement, setShowStatement] = useState(false);
+  const [showHistoricalReports, setShowHistoricalReports] = useState(false);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const Icon = config.icon;
 
@@ -179,9 +181,15 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           )}
           {config.bucket === "IIFL" && (
             <>
+              <Button variant="outline" onClick={() => setShowHistoricalReports(true)} data-testid="button-iifl-historical-reports">
+                <FileText className="h-4 w-4 mr-2" />
+                Historical statements
+              </Button>
+              <IiflHistoricalReportReader open={showHistoricalReports} onOpenChange={setShowHistoricalReports}
+                matchesOwner={globalEntityFilter.matchesName} />
               <Button variant="outline" onClick={() => setShowStatement(true)} data-testid="button-add-statement">
                 <FileText className="h-4 w-4 mr-2" />
-                Add Statement
+                Add Current Holdings Statement
               </Button>
               <AddIiflStatementDialog
                 open={showStatement}
@@ -927,7 +935,7 @@ function AddIiflStatementDialog({
         <DialogHeader>
           <DialogTitle>Add IIFL Statement</DialogTitle>
           <DialogDescription>
-            Upload an IIFL / 360 ONE account statement (PDF or screenshot). AI extracts all holdings for your review before saving.
+            Upload a current IIFL / 360 ONE account statement (PDF or screenshot). This adds new current holding rows after review. For older reports, use Historical statements instead.
           </DialogDescription>
         </DialogHeader>
 

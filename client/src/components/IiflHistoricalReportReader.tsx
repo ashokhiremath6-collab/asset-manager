@@ -1,0 +1,235 @@
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { FileText, Loader2, Upload } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+
+const endpoint = "/api/iifl-investments/historical-reports";
+type Owner = { id: string; name: string };
+type Holding = { name: string; identifier: string | null; category: string; quantity: number | null; holdingCost: number | null; marketValue: number };
+type Transaction = { date: string; type: string; amount: number; holdingName: string | null };
+type CashFlow = { date: string; amount: number; ledgerName: string; narration: string | null };
+type Report = {
+  reportDate: string; periodFrom: string | null; periodTo: string | null;
+  holdings: Holding[]; transactions: Transaction[]; cashFlows: CashFlow[];
+  portfolioTotal: number | null; warnings: string[];
+};
+type SavedReport = {
+  id: string; reportDate: string; periodFrom: string | null; periodTo: string | null;
+  entityId: string; fileName: string; report: Report; createdAt: string;
+};
+
+async function json<T>(response: Response): Promise<T> {
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.message || "Could not process statement");
+  return body as T;
+}
+const amount = (value: number | null | undefined) =>
+  value == null ? "—" : `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function ReportDetails({ report }: { report: Report }) {
+  return (
+    <div className="space-y-4 text-sm">
+      <div className="rounded-md border p-3">
+        <p><strong>Value as of:</strong> {report.reportDate}</p>
+        <p><strong>Transaction period:</strong> {report.periodFrom || "—"} to {report.periodTo || "—"}</p>
+        <p><strong>Reported portfolio total:</strong> {amount(report.portfolioTotal)} (may include cash and other categories)</p>
+      </div>
+      <section>
+        <h3 className="font-semibold mb-2">Dated holdings ({report.holdings.length})</h3>
+        <div className="overflow-x-auto border rounded-md">
+          <table className="min-w-full text-xs">
+            <thead><tr className="bg-muted text-left">
+              <th className="p-2">Position</th><th className="p-2">Category</th><th className="p-2 text-right">Quantity</th>
+              <th className="p-2 text-right">Cost</th><th className="p-2 text-right">Value</th>
+            </tr></thead>
+            <tbody>{report.holdings.map((row, i) => (
+              <tr key={i} className="border-t">
+                <td className="p-2 min-w-48">{row.name}{row.identifier && <span className="block text-muted-foreground">{row.identifier}</span>}</td>
+                <td className="p-2">{row.category}</td>
+                <td className="p-2 text-right">{row.quantity?.toLocaleString("en-IN") ?? "—"}</td>
+                <td className="p-2 text-right">{amount(row.holdingCost)}</td>
+                <td className="p-2 text-right">{amount(row.marketValue)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </section>
+      <details>
+        <summary className="cursor-pointer font-semibold">Printed transactions ({report.transactions.length})</summary>
+        <p className="text-muted-foreground my-2">Opening balances are prior holdings, not fresh investments. Signed values are retained as printed.</p>
+        <div className="overflow-x-auto border rounded-md"><table className="min-w-full text-xs">
+          <thead><tr className="bg-muted text-left"><th className="p-2">Date</th><th className="p-2">Position</th><th className="p-2">Type</th><th className="p-2 text-right">Reported value</th></tr></thead>
+          <tbody>{report.transactions.map((row, i) => <tr key={i} className="border-t">
+            <td className="p-2">{row.date}</td><td className="p-2">{row.holdingName || "—"}</td>
+            <td className="p-2">{row.type}</td><td className="p-2 text-right">{amount(row.amount)}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </details>
+      <details>
+        <summary className="cursor-pointer font-semibold">Printed cash-flow lines ({report.cashFlows.length})</summary>
+        <p className="text-muted-foreground my-2">These may overlap with transactions or tax deductions; they are not automatically counted again.</p>
+        <div className="overflow-x-auto border rounded-md"><table className="min-w-full text-xs">
+          <thead><tr className="bg-muted text-left"><th className="p-2">Date</th><th className="p-2">Ledger</th><th className="p-2">Narration</th><th className="p-2 text-right">Reported amount</th></tr></thead>
+          <tbody>{report.cashFlows.map((row, i) => <tr key={i} className="border-t">
+            <td className="p-2">{row.date}</td><td className="p-2">{row.ledgerName}</td>
+            <td className="p-2">{row.narration || "—"}</td><td className="p-2 text-right">{amount(row.amount)}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </details>
+      {report.warnings.length > 0 && <div className="rounded-md border border-amber-500/40 p-3">
+        <strong>Review limits</strong>
+        <ul className="list-disc pl-5 mt-1">{report.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>
+      </div>}
+    </div>
+  );
+}
+
+export function IiflHistoricalReportReader({ open, onOpenChange, matchesOwner }: {
+  open: boolean; onOpenChange: (open: boolean) => void; matchesOwner: (name: string) => boolean;
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [files, setFiles] = useState<File[]>([]);
+  const [index, setIndex] = useState(0);
+  const [preview, setPreview] = useState<{ report: Report; fingerprint: string } | null>(null);
+  const [ownerId, setOwnerId] = useState("");
+  const [busy, setBusy] = useState<"preview" | "save" | null>(null);
+  const [error, setError] = useState("");
+  const file = files[index];
+  const ownersQuery = useQuery<Owner[]>({
+    queryKey: ["/api/entities"],
+    queryFn: () => fetch("/api/entities").then(json<Owner[]>),
+    enabled: open,
+  });
+  const reportsQuery = useQuery<SavedReport[]>({
+    queryKey: [endpoint],
+    queryFn: () => fetch(endpoint).then(json<SavedReport[]>),
+    enabled: open,
+  });
+  const owners = (ownersQuery.data || []).filter((owner) => matchesOwner(owner.name));
+  const names = new Map((ownersQuery.data || []).map((owner) => [owner.id, owner.name]));
+  const reports = (reportsQuery.data || []).filter((row) => matchesOwner(names.get(row.entityId) || ""));
+
+  useEffect(() => {
+    if (!open || !file) return;
+    const controller = new AbortController();
+    setPreview(null);
+    setError("");
+    setBusy("preview");
+    const body = new FormData();
+    body.append("file", file);
+    fetch(`${endpoint}/preview`, { method: "POST", body, signal: controller.signal })
+      .then(json<{ report: Report; fingerprint: string }>)
+      .then((result) => setPreview(result))
+      .catch((err) => { if (!controller.signal.aborted) setError(err.message || "Could not read this PDF"); })
+      .finally(() => { if (!controller.signal.aborted) setBusy(null); });
+    return () => controller.abort();
+  }, [file, open]);
+
+  const advance = () => {
+    setOwnerId("");
+    setError("");
+    if (index + 1 < files.length) setIndex(index + 1);
+    else {
+      setFiles([]);
+      setIndex(0);
+      setPreview(null);
+    }
+  };
+
+  const save = async () => {
+    if (!file || !preview || !ownerId || busy) return;
+    setBusy("save");
+    setError("");
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      body.append("fingerprint", preview.fingerprint);
+      body.append("entityId", ownerId);
+      await json<{ id: string }>(await fetch(endpoint, { method: "POST", body }));
+      await queryClient.invalidateQueries({ queryKey: [endpoint] });
+      toast({ title: "Historical statement saved", description: `${preview.report.reportDate} was archived without changing current holdings.` });
+      advance();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the statement");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto" data-testid="dialog-iifl-historical-reader">
+      <DialogHeader>
+        <DialogTitle>Read historical IIFL statements</DialogTitle>
+        <DialogDescription>
+          Upload 360 ONE Portfolio Analysis Report PDFs from prior years. Review each report before archiving it.
+          This reader does not create current holdings, assume missing positions are sold, or add transactions to XIRR.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="space-y-4">
+        <label className="block rounded-md border border-dashed p-4 cursor-pointer hover:bg-muted/30">
+          <span className="flex items-center gap-2 font-medium"><Upload className="size-4" /> Select historical report PDFs</span>
+          <span className="block text-xs text-muted-foreground mt-1">Choose up to three PDFs at once (10 MB per file). Each is reviewed separately.</span>
+          <input aria-label="Select historical IIFL report PDFs" data-testid="input-iifl-historical-pdfs"
+            type="file" accept=".pdf,application/pdf" multiple disabled={busy === "save"} className="mt-2 block w-full text-sm"
+            onChange={(event) => {
+              const chosen = Array.from(event.target.files || []);
+              event.target.value = "";
+              if (chosen.length > 3) {
+                setError("Select no more than three PDFs at a time.");
+                return;
+              }
+              setFiles(chosen);
+              setIndex(0);
+              setPreview(null);
+              setOwnerId("");
+              setError("");
+            }} />
+        </label>
+        {file && <p className="font-medium text-sm">Reviewing {index + 1} of {files.length}: {file.name}</p>}
+        {busy === "preview" && <p className="flex items-center gap-2 text-sm"><Loader2 className="size-4 animate-spin" /> Reading PDF…</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {error && file && !preview && !busy && <Button variant="outline" onClick={advance}>Skip this PDF</Button>}
+        {preview && <div className="space-y-4">
+          <div className="space-y-2">
+            <label className="text-sm font-medium">Account holder for this report</label>
+            <Select value={ownerId} onValueChange={setOwnerId} disabled={busy === "save"}>
+              <SelectTrigger data-testid="select-iifl-historical-owner"><SelectValue placeholder="Choose the account holder" /></SelectTrigger>
+              <SelectContent>{owners.map((owner) => <SelectItem key={owner.id} value={owner.id}>{owner.name}</SelectItem>)}</SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">Choose the person named in the PDF, not the person uploading it. No account holder is selected automatically.</p>
+          </div>
+          <ReportDetails report={preview.report} />
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={save} disabled={!ownerId || !!busy} data-testid="button-save-iifl-historical-report">
+              {busy === "save" && <Loader2 className="mr-2 size-4 animate-spin" />}
+              Save reviewed report
+            </Button>
+            <Button variant="outline" disabled={!!busy} onClick={advance}>Skip this PDF</Button>
+          </div>
+        </div>}
+        {(ownersQuery.isError || reportsQuery.isError) && <p role="alert" className="text-sm text-destructive">
+          Could not load account holders or saved reports. Close and reopen to retry.
+        </p>}
+        <section className="border-t pt-4 space-y-2">
+          <h3 className="font-semibold">Saved historical reports ({reports.length})</h3>
+          {reports.map((saved) => <details key={saved.id} className="border rounded-md p-3">
+            <summary className="cursor-pointer flex flex-wrap items-center gap-2">
+              <FileText className="size-4" />
+              <span className="font-medium">{saved.reportDate}</span>
+              <span className="text-sm text-muted-foreground">{names.get(saved.entityId) || "Unknown owner"} · {saved.fileName}</span>
+            </summary>
+            <div className="mt-3 space-y-3">
+              <a className="text-sm text-primary underline" href={`${endpoint}/${saved.id}/pdf`} target="_blank" rel="noopener noreferrer">Open original PDF</a>
+              <ReportDetails report={saved.report} />
+            </div>
+          </details>)}
+          {!reportsQuery.isLoading && !reports.length && <p className="text-sm text-muted-foreground">No historical reports saved in this view.</p>}
+        </section>
+      </div>
+    </DialogContent>
+  </Dialog>;
+}

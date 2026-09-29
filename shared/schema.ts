@@ -2542,6 +2542,33 @@ export const insertCasStatementDocumentSchema = createInsertSchema(casStatementD
 export type CasStatementDocument = typeof casStatementDocuments.$inferSelect;
 export type InsertCasStatementDocument = z.infer<typeof insertCasStatementDocumentSchema>;
 
+// Historical IIFL/360 ONE portfolio reports are evidence only. They must not
+// be materialized as current holdings or converted into cash flows without a
+// separate review.
+export const iiflHistoricalReports = pgTable("iifl_historical_reports", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").notNull().references(() => entities.id, { onDelete: "restrict" }),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  reportDate: date("report_date").notNull(),
+  periodFrom: date("period_from"),
+  periodTo: date("period_to"),
+  report: jsonb("report").notNull(),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileSize: integer("file_size").notNull(),
+  fileSha256: text("file_sha256").notNull(),
+  fileData: bytea("file_data").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_iifl_historical_reports_tenant_hash").on(t.tenantId, t.fileSha256),
+  index("idx_iifl_historical_reports_tenant_entity_date").on(t.tenantId, t.entityId, t.reportDate),
+  check("iifl_historical_reports_mime_check", sql`${t.mimeType} = 'application/pdf'`),
+  check("iifl_historical_reports_size_check", sql`${t.fileSize} > 0 AND ${t.fileSize} <= 10485760`),
+  check("iifl_historical_reports_hash_check", sql`${t.fileSha256} ~ '^[0-9a-f]{64}$'`),
+  check("iifl_historical_reports_period_check", sql`${t.periodFrom} IS NULL OR ${t.periodTo} IS NULL OR ${t.periodFrom} <= ${t.periodTo}`),
+]);
+
 // Filing metadata for immutable MF reconciliation PDFs. Bytes remain solely in
 // mf_reconciliation_documents; this overlay makes historical evidence appear in
 // the statement vault without copying sensitive source PDFs.

@@ -986,6 +986,23 @@ async function apply() {
     }
     console.log("[rls] retained append-only evidence tables: SELECT+INSERT policies applied, RLS enabled and forced");
 
+    await client.query(`DROP POLICY IF EXISTS iifl_historical_reports_select_policy ON iifl_historical_reports`);
+    await client.query(`DROP POLICY IF EXISTS iifl_historical_reports_insert_policy ON iifl_historical_reports`);
+    await client.query(`
+      CREATE POLICY iifl_historical_reports_select_policy ON iifl_historical_reports
+        FOR SELECT USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY iifl_historical_reports_insert_policy ON iifl_historical_reports
+        FOR INSERT WITH CHECK (
+          tenant_id = current_app_tenant_id()
+          AND actor_user_id = current_app_user_id()
+        )
+    `);
+    await client.query(`ALTER TABLE iifl_historical_reports ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE iifl_historical_reports FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] iifl_historical_reports: append-only tenant policies applied, RLS enabled and forced");
+
     await client.query(`DROP POLICY IF EXISTS instrument_identity_resolutions_select_policy ON instrument_identity_resolutions`);
     await client.query(`DROP POLICY IF EXISTS instrument_identity_resolutions_insert_policy ON instrument_identity_resolutions`);
     await client.query(`DROP POLICY IF EXISTS instrument_identity_resolutions_update_policy ON instrument_identity_resolutions`);
