@@ -105,6 +105,7 @@
 - [Real-estate dated evidence](real-estate-dated-evidence.md) — exact property marks and explicit flows; purchase, rent, debt and status fields never manufacture dated history.
 - [Promoter and IIFL separation](promoter-iifl-separation.md) — shared storage is incidental; never combine Promoter Investments with IIFL in calculations, reports, labels or exclusions.
 - [Debt redemption history](debt-redemption-history.md) — exited debt funds may recover saved opening evidence from correction audits only when units reconcile exactly to linked redemptions.
+- [April debt opening assumption](debt-april-opening-assumption.md) — user approved opening units from saved debt positions, including an explicitly disclosed later-dated tiny liquid ETF exception.
 - [Unassigned Alternatives ledgers](unassigned-alternatives-ledgers.md) — PMS cash-flow guards must allow null ownership only when the parent portfolio is also unassigned.
 - [Bank legacy statement linkage](bank-legacy-statement-linkage.md) — link legacy cash evidence only through explicit statement review; validate legacy rows before entering the bank-only DB role.
 - [Bank history account matching](bank-history-account-matching.md) — exact reviewed account number + currency owns the destination; a stale saved bank label must not reject that match.
