@@ -26,3 +26,9 @@ April 2025 is the user-approved reconciled starting position for DBS history. No
 **Why:** The owner explicitly chose April 2025 as the starting date and does not want pre-April 2025 reconciliation; comparing a 2025 statement to an isolated 2022 statement creates a false gap failure.
 
 **How to apply:** Treat the April 2025 mark as a verified opening, not proof of any pre-April flows. For 2025-onward movement reconciliation, exclude older snapshots even when they are the most recent saved record for a particular account or classification. Do not infer cash flows to explain the missing years.
+
+An unchanged holding can be reclassified between DBS statement sections without any transaction. Do not interpret its disappearance from the old section as a redemption.
+
+**Why:** A live fund remained at exactly the same units while DBS moved its printed classification. An old-section-only predecessor search falsely reported those units as missing.
+
+**How to apply:** Match the exact owner-scoped account, security identifier, and unchanged quantity across a saved intervening statement and a selected current destination section. Reconcile the destination separately. Never use a guessed sale or an unselected destination to clear a mismatch.

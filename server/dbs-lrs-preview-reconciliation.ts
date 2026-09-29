@@ -67,6 +67,8 @@ export type DbsPreviewReconciliation = {
  */
 export function reconcileDbsPreviewGroup(input: {
   group: WealthGroup;
+  /** Only sections included in this same reviewed statement and owner scope. */
+  currentGroups?: WealthGroup[];
   reportDate: string;
   transactions: WealthTransactionEvent[];
   evidence: DbsEntityEvidence;
@@ -114,7 +116,54 @@ export function reconcileDbsPreviewGroup(input: {
         : "No preceding trusted DBS statement covers this entity, account, and classification."],
     };
   }
-  const openingHoldings: LrsOpeningHolding[] = priorRows.map(row => ({
+  // DBS can move an unchanged instrument between printed classifications
+  // (e.g. Mutual Fund -> Alternatives Fund). Do not treat the old category's
+  // November position as an exit in May when the same account, identifier and
+  // quantity are present both in an intervening snapshot and in another
+  // selected section of this statement. The destination section is reconciled
+  // independently; unselected or unverified moves cannot erase an opening.
+  const snapshotDateById = new Map(input.evidence.snapshots.map(snapshot =>
+    [snapshot.id, dateValue(snapshot.asOfDate)]));
+  const retainedPriorRows = isCashGroup(input.group) ? priorRows : priorRows.filter(row => {
+    const isin = String(row.rawRowJson?.isin || row.rawRowJson?.ISIN || "").trim().toUpperCase();
+    const code = norm(securityCode(row));
+    if (!isin && !code) return true;
+    const sameIdentity = (candidate: { isin?: string | null; securityCode?: string | null }) => {
+      const candidateIsin = String(candidate.isin || "").trim().toUpperCase();
+      if (isin && candidateIsin) return isin === candidateIsin;
+      return !!code && norm(candidate.securityCode) === code;
+    };
+    const sameQuantity = (quantity: number | null | undefined) =>
+      Number.isFinite(Number(quantity)) &&
+      Math.abs(Number(quantity) - Number(row.quantity)) <= Math.max(1e-6, Math.abs(Number(row.quantity)) * 1e-5);
+    const otherSections = (input.currentGroups || []).filter(group =>
+      group.groupKey !== input.group.groupKey &&
+      String(group.classification || "").trim().toLowerCase() !== classification);
+    const currentMatches = otherSections.flatMap(group => group.holdings
+      .filter(holding => holding.accountId === row.accountId &&
+        sameIdentity(holding) && sameQuantity(holding.quantity))
+      .map(() => String(group.classification || "").trim().toLowerCase()));
+    if (currentMatches.length !== 1) return true;
+    const destinationClassification = currentMatches[0];
+    const latestAccountDate = Math.max(...input.evidence.holdings
+      .filter(holding => holding.accountId === row.accountId)
+      .map(holding => snapshotDateById.get(holding.snapshotId) ?? Number.NEGATIVE_INFINITY)
+      .filter(date => date < targetTime));
+    const documentedBetween = input.evidence.holdings.some(holding => {
+      const snapshotDate = snapshotDateById.get(holding.snapshotId);
+      return snapshotDate === latestAccountDate &&
+        snapshotDate > dateValue(prior.asOfDate) &&
+        holding.accountId === row.accountId &&
+        classificationOf(holding) === destinationClassification &&
+        sameIdentity({
+          isin: holding.rawRowJson?.isin || holding.rawRowJson?.ISIN,
+          securityCode: securityCode(holding),
+        }) &&
+        sameQuantity(holding.quantity);
+    });
+    return !documentedBetween;
+  });
+  const openingHoldings: LrsOpeningHolding[] = retainedPriorRows.map(row => ({
     securityCode: securityCode(row), isin: row.rawRowJson?.isin || row.rawRowJson?.ISIN || null,
     securityName: row.companyName, quantity: Number(row.quantity || 0),
   }));

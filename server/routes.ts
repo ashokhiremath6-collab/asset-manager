@@ -6756,6 +6756,7 @@ export async function registerRoutes(
             const transactions = dbsReconciliationTransactionsForGroup(group, result.transactionEvents || []);
             group.reconciliation = reconcileDbsPreviewGroup({
               group, reportDate, transactions,
+              currentGroups: result.groups.filter(candidate => candidate.entityResolution?.entityId === entityId),
               startApril2025History: isApril2025Opening(result),
               evidence: scopeDbsEntityEvidence({ entityId, portfolios: foreignPortfolios, snapshots: candidateSnapshots, holdings: candidateHoldings }),
             });
@@ -6829,6 +6830,9 @@ export async function registerRoutes(
           }
           result[group.groupKey] = reconcileDbsPreviewGroup({
             group, reportDate: group.asOfDate || validation.session.result.reportDate || "",
+            currentGroups: validation.session.result.groups.filter(candidate =>
+              validation.selectedGroupKeys.includes(candidate.groupKey) &&
+              (selections[candidate.groupKey] || candidate.entityResolution?.entityId) === entityId),
             startApril2025History: isApril2025Opening(validation.session.result),
             transactions: dbsReconciliationTransactionsForGroup(
               group,
@@ -7095,6 +7099,9 @@ export async function registerRoutes(
             const reconciliation = reconcileDbsPreviewGroup({
               group: group.sourceGroup,
               reportDate: group.reportDate || asOfDate,
+              currentGroups: preparedGroups
+                .filter(candidate => candidate.selectedEntityId === group.selectedEntityId)
+                .map(candidate => candidate.sourceGroup),
               startApril2025History: isApril2025Opening(validation.session.result),
               transactions: group.reconciliationTransactions,
               evidence: scopeDbsEntityEvidence({ entityId: group.selectedEntityId, portfolios: allForeignPortfolios, snapshots: candidateSnapshots, holdings: candidateHoldings }),

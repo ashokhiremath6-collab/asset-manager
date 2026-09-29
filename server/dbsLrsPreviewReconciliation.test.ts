@@ -46,6 +46,46 @@ test("entity-scoped evidence excludes another entity with matching account, clas
   assert.equal(result.status, "RECONCILED");
 });
 
+test("a fund that DBS reclassifies stays held, not redeemed from its old section", () => {
+  const old = { snapshotId: "nov", accountId: "ACC-1", companyName: "Jupiter", quantity: 1277.06,
+    rawRowJson: { statementClassification: "Mutual Fund", securityCode: "OMGSAAU ID(USD)", isin: "IE00BYVJR809USD" } };
+  const moved = { ...old, snapshotId: "apr", rawRowJson: { ...old.rawRowJson, statementClassification: "Alternatives Fund" } };
+  const mutual: any = { ...group, groupKey: "fund::Mutual Fund", classification: "Mutual Fund",
+    holdings: [{ companyName: "New fund", accountId: "ACC-1", securityCode: "NEW", quantity: 10 }] };
+  const alternatives: any = { ...group, groupKey: "fund::Alternatives Fund", classification: "Alternatives Fund",
+    holdings: [{ companyName: "Jupiter", accountId: "ACC-1", securityCode: "OMGSAAU ID(USD)",
+      isin: "IE00BYVJR809USD", quantity: 1277.06 }] };
+  const evidence = scoped("entity-1", [
+    { id: "nov", portfolioId: "one", asOfDate: "2025-11-30", sourceName: "DBS Investment Statement:nov" },
+    { id: "apr", portfolioId: "one", asOfDate: "2026-04-30", sourceName: "DBS Investment Statement:apr" },
+  ], [old, moved]);
+  const buy: any = { ...row("BUY", 10), securityCode: "NEW", securityName: "New fund" };
+  const reconcile = (sections: any[], closingQuantity = 1277.06) => reconcileDbsPreviewGroup({
+    group: mutual, currentGroups: sections.map(section => section === alternatives
+      ? { ...section, holdings: section.holdings.map((holding: any) => ({ ...holding, quantity: closingQuantity })) }
+      : section),
+    reportDate: "2026-05-31", transactions: [buy], evidence,
+  });
+  const result = reconcile([mutual, alternatives]);
+  assert.equal(result.status, "RECONCILED");
+  assert.equal(result.priorSnapshotId, "nov");
+  assert.deepEqual(result.holdings.instruments.map((instrument: any) => instrument.identity), ["new"]);
+  assert.equal(reconcile([mutual]).status, "MISMATCH", "unselected destination cannot erase an old holding");
+  assert.equal(reconcile([mutual, alternatives], 1200).status, "MISMATCH", "changed units need movement evidence");
+  assert.equal(reconcile([mutual, alternatives]).status, "RECONCILED");
+  assert.equal(reconcileDbsPreviewGroup({
+    group: mutual, currentGroups: [mutual, alternatives], reportDate: "2026-05-31",
+    transactions: [buy], evidence: scoped("entity-1", [
+      { id: "nov", portfolioId: "one", asOfDate: "2025-11-30", sourceName: "DBS Investment Statement:nov" },
+      { id: "apr", portfolioId: "two", asOfDate: "2026-04-30", sourceName: "DBS Investment Statement:apr" },
+    ], [old, moved]),
+  }).status, "MISMATCH", "other owner's intermediary position cannot document a move");
+  assert.equal(reconcileDbsPreviewGroup({
+    group: mutual, currentGroups: [mutual, alternatives], reportDate: "2026-05-31",
+    transactions: [], evidence,
+  }).status, "MISMATCH", "a genuinely missing purchase remains blocked");
+});
+
 test("mismatch diagnostics retain the full quantity equation", () => {
   const result = reconcileDbsPreviewGroup({
     group, reportDate: "2026-08-31", transactions: [],
