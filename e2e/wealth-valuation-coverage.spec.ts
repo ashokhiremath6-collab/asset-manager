@@ -156,6 +156,22 @@ test("bridge keeps the current dashboard closing but withholds an unreconciled o
   await page.getByRole("button", { name: "Bridge", exact: true }).click();
   await expect(page.getByText(/total happens to match the current dashboard/)).toBeVisible();
   await expect(page.getByTestId("bridge-sheet-total-INR")).not.toContainText("₹210");
+
+  // Once both the headline and class balances match, class changes must add
+  // to the net-worth change rather than display a performance measure.
+  await page.route(url => new URL(url).pathname === "/api/dashboard", route => route.fulfill(json({
+    hasSnapshot: true, grandTotal: 300, totalValue: 300, knownValueInr: 300,
+    valuationComplete: true, portfolioCount: 2, holdingsCount: 2,
+    typeBreakdown: { "Bank Cash": 120, IIFL: 180 },
+    entityBreakdown: {}, portfolioBreakdown: [],
+  })));
+  await page.reload();
+  await page.getByRole("button", { name: "Bridge", exact: true }).click();
+  const reconciled = page.getByTestId("bridge-sheet-INR");
+  await expect(reconciled.getByTestId("bridge-sheet-total-INR")).toContainText("₹210");
+  await expect(reconciled.getByRole("row", { name: /Bank Cash/ })).toContainText("₹30");
+  await expect(reconciled.getByRole("row", { name: /IIFL/ })).toContainText("₹180");
+  await expect(reconciled.getByTestId("bridge-sheet-asset-total-INR")).toContainText("₹210");
 });
 
 async function commonRoutes(page: Page) {

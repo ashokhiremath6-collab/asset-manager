@@ -270,8 +270,6 @@ export default function Dashboard() {
           })),
       ]
     : [];
-  const bridgeComplete = bridgeQuery.data?.complete === true &&
-    bridgeAssetClasses.every(row => row.complete || row.notInScope);
   const inrBridge = bridgeQuery.data?.inrSheet;
   const inrBridgeClasses: any[] = inrBridge
     ? [
@@ -309,7 +307,7 @@ export default function Dashboard() {
       asset.endValue == null || Math.abs(asset.endValue) < 0.01 ||
       dashboardClasses.has(dashboardAssetClassLabel(asset.assetClass)))
   );
-  const reconciledBridge = bridgeComplete && inrBridge?.total?.complete === true &&
+  const reconciledBridge = inrBridge?.total?.complete === true &&
     (range.endDate !== isoToday() || (dashboardClosing != null && data.valuationComplete === true)) &&
     closingMatchesDashboard && classesMatchDashboard;
   const netWorthOpening = reconciledBridge ? inrBridge?.total?.startValue : null;
@@ -367,7 +365,7 @@ export default function Dashboard() {
                 <h3 className="text-base font-semibold tracking-tight">Net-worth bridge</h3>
                 <Badge variant="outline" className="border-primary/20 bg-background/60 text-[10px] font-semibold uppercase tracking-[0.12em]">Dated movement</Badge>
              </div>
-               <p className="text-xs text-muted-foreground">Opening, closing and change in INR. Foreign-currency marks use the verified exchange rate for each valuation date; missing evidence stays unavailable.</p>
+               <p className="text-xs text-muted-foreground">How much did net worth change, and which asset classes contributed? Each contribution is its closing position minus its opening position, in INR.</p>
            </div>
            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
              <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
@@ -419,7 +417,7 @@ export default function Dashboard() {
                           <th scope="col" className="w-[40%] border-b px-3 py-3 text-left font-medium">Asset class · INR</th>
                           <th scope="col" className="w-[20%] border-b px-2 py-3 text-right font-medium">Opening<br />{formatAssetDate(bridgeQuery.data.inrSheet.openingDate)}</th>
                           <th scope="col" className="w-[20%] border-b px-2 py-3 text-right font-medium">Closing<br />{formatAssetDate(bridgeQuery.data.inrSheet.endDate)}</th>
-                          <th scope="col" className="w-[20%] border-b px-3 py-3 text-right font-medium">Change</th>
+                          <th scope="col" className="w-[20%] border-b px-3 py-3 text-right font-medium">Contribution<br />to change</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -429,24 +427,12 @@ export default function Dashboard() {
                                ? "Dashboard known subtotal"
                                : reconciledBridge && estimatedBridge ? "Estimated net worth"
                                : !reconciledBridge && dashboardClosing == null ? "Net worth unavailable" : "Net worth"}
-                             {!reconciledBridge && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Full dated change not yet verified</span>}
+                             {!reconciledBridge && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Net-worth change cannot be reconciled from these positions yet</span>}
                            </th>
                            <td className="border-b px-2 py-2 text-right" data-private>{netWorthOpening == null ? "—" : <AmountWithTooltip value={netWorthOpening} currency="INR" />}</td>
                            <td className="border-b px-2 py-2 text-right" data-private>{netWorthClosing == null ? "—" : <AmountWithTooltip value={netWorthClosing} currency="INR" />}</td>
                            <td className="border-b px-3 py-2 text-right" data-private>{!reconciledBridge || bridgeQuery.data.inrSheet.total.change == null ? "—" : <SignedAmount value={bridgeQuery.data.inrSheet.total.change} />}</td>
                         </tr>
-                         <tr className="bg-muted/40 font-medium" data-testid="bridge-sheet-dated-sum-INR">
-                           <th scope="row" className="border-b px-3 py-2 text-left">
-                             Sum of dated asset-class positions
-                             {(!inrBridge.total.startComplete || !inrBridge.total.endComplete) &&
-                               <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">
-                                 Known subtotal only where a class is unavailable; not full net worth
-                               </span>}
-                           </th>
-                           <td className="border-b px-2 py-2 text-right" data-private>{inrBridge.total.startValue == null ? "—" : <AmountWithTooltip value={inrBridge.total.startValue} currency="INR" />}</td>
-                           <td className="border-b px-2 py-2 text-right" data-private>{inrBridge.total.endValue == null ? "—" : <AmountWithTooltip value={inrBridge.total.endValue} currency="INR" />}</td>
-                           <td className="border-b px-3 py-2 text-right" data-private>{inrBridge.total.change == null ? "—" : <SignedAmount value={inrBridge.total.change} />}</td>
-                         </tr>
                          {inrBridgeClasses.map((asset: any) => <tr key={asset.assetClass} className="even:bg-muted/20">
                           <th scope="row" className="border-b px-3 py-2 text-left font-medium">
                             {dashboardAssetClassLabel(asset.assetClass)}
@@ -461,14 +447,17 @@ export default function Dashboard() {
                           <td className="border-b px-3 py-2 text-right" data-private>{asset.change == null ? "—" : <SignedAmount value={asset.change} />}</td>
                         </tr>)}
                          <tr className="bg-muted/40 font-semibold" data-testid="bridge-sheet-asset-total-INR">
-                           <th scope="row" className="px-3 py-2 text-left">Known dated subtotal</th>
+                           <th scope="row" className="px-3 py-2 text-left">
+                             {reconciledBridge ? "Sum of asset-class contributions" : "Known asset-class subtotal"}
+                             {!reconciledBridge && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Not the full net-worth change until all classes reconcile</span>}
+                           </th>
                            <td className="px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.startValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.startValue} currency="INR" />}</td>
                            <td className="px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.endValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.endValue} currency="INR" />}</td>
                            <td className="px-3 py-2 text-right" data-private>{!reconciledBridge || bridgeQuery.data.inrSheet.total.change == null ? "—" : <SignedAmount value={bridgeQuery.data.inrSheet.total.change} />}</td>
                          </tr>
                          {currentClosingComparison != null && Math.abs(currentClosingComparison) >= 0.01 && <tr className="bg-amber-50/70 dark:bg-amber-950/20" data-testid="bridge-sheet-closing-gap-INR">
                            <th scope="row" className="px-3 py-2 text-left">Closing dashboard / dated coverage difference
-                             <span className="block text-[10px] font-normal">Unreconciled; not an asset-class return</span>
+                             <span className="block text-[10px] font-normal">Unattributed difference; not assigned to an asset class</span>
                            </th>
                            <td className="px-2 py-2 text-right">—</td>
                            <td className="px-2 py-2 text-right" data-private><SignedAmount value={currentClosingComparison} /></td>

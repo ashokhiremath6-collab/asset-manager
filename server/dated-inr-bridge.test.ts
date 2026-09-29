@@ -66,6 +66,24 @@ test("converts native positions at each selected balance-sheet date before addin
   assert.equal(foreign.rows[1].endFx.date, "2026-04-30");
 });
 
+test("net-worth change is the sum of class changes even if the return report is incomplete", async () => {
+  const input = report([
+    investment("bank", "INR", 100, 120),
+    investment("foreign", "USD", 10, 12),
+  ]);
+  input.assetClasses[0].complete = false;
+  input.totals[0].complete = false;
+  const result = await buildDatedInrBridge(input, fx({
+    "USD:2026-04-01": 85, "USD:2026-04-30": 87,
+  }));
+  assert.equal(result.total.complete, true);
+  assert.equal(result.total.startValue, 950);
+  assert.equal(result.total.endValue, 1164);
+  assert.equal(result.total.change, 214);
+  assert.equal(result.total.change, result.classes.reduce((sum, row) => sum + row.change!, 0));
+  assert.equal(result.total.change, result.total.endValue! - result.total.startValue!);
+});
+
 test("preserves estimated valuation provenance and actual source valuation dates", async () => {
   const estimated = investment("carried-close", "USD", 10, 12,
     "2026-03-31", "2026-04-29");

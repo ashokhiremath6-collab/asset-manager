@@ -82,15 +82,13 @@ export async function buildDatedInrBridge(
   const classes = groups.map(assetClass => {
     const source = rows.filter(row => row.assetClass === assetClass);
     const excluded = report.excludedAssetClasses.filter(row => row.assetClass === assetClass);
-    const sourceAggregate = report.assetClasses.find(row => row.assetClass === assetClass);
     const summary = aggregate(source, source);
     return {
       assetClass, ...summary,
-      complete: summary.complete && sourceAggregate?.complete !== false && excluded.length === 0,
+      complete: summary.complete && excluded.length === 0,
       startComplete: summary.startComplete && excluded.length === 0,
       endComplete: summary.endComplete && excluded.length === 0,
-      change: summary.complete && sourceAggregate?.complete !== false && excluded.length === 0
-        ? summary.change : null,
+      change: summary.complete && excluded.length === 0 ? summary.change : null,
       reasons: [
         ...excluded.map(row => row.reason),
         ...(source.length === 0 ? ["No investment rows available for this asset class"] : []),
@@ -109,10 +107,7 @@ export async function buildDatedInrBridge(
   const startComplete = groups.length > 0 && classes.every(row => row.startComplete) && !hasExcludedClass;
   const endComplete = groups.length > 0 && classes.every(row => row.endComplete) && !hasExcludedClass;
   const totalComplete = groups.length > 0 && classes.every(row => row.complete) &&
-    rows.every(row => row.status === "ok") && !hasExcludedClass &&
-    report.assetClasses.length > 0 && report.totals.length > 0 &&
-    report.assetClasses.every(row => row.complete) &&
-    report.totals.every(row => row.complete);
+    rows.every(row => row.status === "ok") && !hasExcludedClass;
   const totalChange = totalComplete && totalStart != null && totalEnd != null
     ? paise(classes.reduce((sum, row) => sum + row.change!, 0)) : null;
   return {
@@ -130,6 +125,6 @@ export async function buildDatedInrBridge(
       change: totalChange,
       estimatedCount: rows.filter(row => row.status === "ok" && row.valuationEstimated).length,
     },
-    note: "Native values use a verified FX rate on or before each selected balance-sheet date, within seven days. Source valuation dates remain visible. Change is closing minus opening, including cash movements and FX; it is not investment gain.",
+    note: "Each asset-class change is its closing value minus its opening value, including cash movements and FX. When all positions reconcile, their changes sum to the net-worth change. Native values use dated FX for each selected date.",
   };
 }
