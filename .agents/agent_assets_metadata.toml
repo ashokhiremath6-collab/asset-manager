@@ -105,3 +105,31 @@ mtime_ms = 1788262868922
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/f9dfb767-d6ea-4c57-a4a5-c03cddc08936/15232097-ddd5-4033-803d-b5a659ef98de"
 storage_version_token = "1790652910567258"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "4lusCeKoiMhfg-FLc5OZU"
+uri = "file://screenshots/edit-window-example.jpg"
+type = "image"
+title = "Editing window — sample overview"
+description = "Actual review component with sample holding and note values; no live data or saves."
+logical_id = "6ad33fd3-e771-4086-85b8-e6cd9a67d52a"
+content_hash = "sha256:45da0887131a072c3a851b585b29659d792c828d4988f9cdab836fb8fbdc3e17"
+size = 99134
+mtime_ms = 1790759597987
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/6ad33fd3-e771-4086-85b8-e6cd9a67d52a/c7588ef9-838f-402b-a3b5-dfc8d10af1e9"
+storage_version_token = "1790759630533569"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "_NpSJvJraxi3bDNhwmI7f"
+uri = "file://screenshots/edit-holding-example.jpg"
+type = "image"
+title = "Holding value editor — sample"
+description = "Actual correction dialog with shares, cost, purchase value, market price, current value, purchase date, and correction reason; sample data only."
+logical_id = "0b606dce-c62c-4dc5-bee5-f9bb7eb57d2d"
+content_hash = "sha256:8123396a16f1acd2370eee497ed19746a2ab93b3407be9f5b3ecd5a2def1042c"
+size = 60264
+mtime_ms = 1790759598295
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/0b606dce-c62c-4dc5-bee5-f9bb7eb57d2d/6f0e3bf9-1c56-44ee-9fee-24cf5072483c"
+storage_version_token = "1790759632090828"
+content_type = "image/jpeg"

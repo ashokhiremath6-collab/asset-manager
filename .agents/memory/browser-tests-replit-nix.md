@@ -20,3 +20,9 @@ Keep browser fixtures aligned with the real read contracts, including scoped que
 **Why:** Broad catch-all mocks returned arrays for newly added history-report objects and missed position-scoped requests, causing misleading page crashes or empty histories. Old return assertions also expected averages or native returns where the app now requires complete cash-flow evidence.
 
 **How to apply:** Add explicit mocks for the reads a scenario uses, and retain meaningful assertions for unavailable evidence, ownership, currency, and atomic saves when updating UI selectors.
+
+When mounting an actual app component in an isolated browser preview, use the same Vite-transformed dependency module URLs and query-client instance that the component uses.
+
+**Why:** Importing an unversioned prebundle of React Query alongside a versioned app component creates distinct provider contexts; the preview then throws "No QueryClient set" despite appearing wrapped.
+
+**How to apply:** Prefer mounting under the app's normal provider. For a one-off isolated render, resolve versioned dependency URLs from the transformed source and reuse the app query client; verify the browser has no uncaught errors before capturing a screenshot.
