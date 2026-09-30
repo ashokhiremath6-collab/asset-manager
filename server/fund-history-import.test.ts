@@ -4,10 +4,11 @@ import * as XLSX from "xlsx";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { users, tenants, entities, portfolios, snapshots, equityHoldings, tradeTransactions, holdingCorrections } from "@shared/schema";
+import { users, tenants, entities, portfolios, snapshots, equityHoldings, tradeTransactions, holdingCorrections, fundHistoryLinks } from "@shared/schema";
 import { projectFundHistoryBalances } from "@shared/fund-opening-history";
 import { parseFundHistory, planFundHistoryBalance, reconcileFundHistory, validateFundOpening,
-  fundHistoryReview, confirmFundHistory } from "./fund-history-import";
+  fundHistoryReview, confirmFundHistory, reviewKotakFlexiHistoryReplacement,
+  confirmKotakFlexiHistoryReplacement } from "./fund-history-import";
 
 test("pasted six-column text reviews SIPs without importing a failed same-day instalment", () => {
   const text = `From Date\t01-Jan-2023
@@ -55,6 +56,25 @@ test("parses switch-ins, split STT-net redemptions and ignores zero-unit registr
   assert.deepEqual(source.rows.map(r => r.action), ["SWITCH_IN", "SELL", "SELL", "SELL"]);
   assert.equal(source.rows[1].amount, 250000);
   assert.notEqual(source.rows[2].fingerprint, source.rows[3].fingerprint);
+});
+
+test("reads validated Excel serial dates alongside printed text dates", () => {
+  const source = parseFundHistory(workbook([
+    ["Kotak Flexi Cap Fund Regular Growth", "Systematic Purchase - Instalment 01/55", 44644, 50, 2, 100],
+    ["Kotak Flexi Cap Fund Regular Growth", "Systematic Purchase - Instalment 54/55", "25-AUG-2026", 50, 3, 150],
+    ["Kotak Flexi Cap Fund Regular Growth", "Systematic Purchase - Instalment 55/55", "25-SEP-2026", 50, 4, 200],
+  ]));
+  assert.deepEqual(source.rows.map(row => row.date), ["2022-03-24", "2026-08-25", "2026-09-25"]);
+  const printedSip = workbook([
+    ["Kotak Flexi Cap Fund Regular Growth", "Systematic Purchase - Instalment 03/55", 44706, 47.44, 421.82, 19999],
+  ]);
+  assert.throws(() => parseFundHistory(printedSip), /does not reconcile/);
+  assert.equal(parseFundHistory(printedSip, "Kotak_flexi.xlsx", {
+    maxRelativeAmountDeviation: 0.001,
+  }).rows.length, 1);
+  assert.throws(() => parseFundHistory(workbook([
+    ["Kotak Flexi Cap Fund Regular Growth", "Purchase", 0, 50, 2, 100],
+  ])), /invalid transaction date/);
 });
 
 test("identical source lines match distinct saved transactions only once", () => {
@@ -208,6 +228,137 @@ test("Excel import preserves 2022 manual rows and remains idempotent on the same
   } catch (error) {
     if (error !== rollback) throw error;
   }
+});
+
+test("Kotak source-of-truth replacement ignores old trade economics, reverses active history, and never changes units", async () => {
+  const rollback = new Error("fixture rollback");
+  try {
+    await db.transaction(async tx => {
+      const tag = `kotak-replace-${randomUUID()}`;
+      const [user] = await tx.insert(users).values({ username: tag, password: "unused" }).returning();
+      const [tenant] = await tx.insert(tenants).values({ name: tag, slug: tag }).returning();
+      const [owner] = await tx.insert(entities).values({ name: "Test owner", tenantId: tenant.id }).returning();
+      const [portfolio] = await tx.insert(portfolios).values({
+        name: "Test fund account", type: "MUTUAL_FUND", currency: "INR",
+        tenantId: tenant.id, entityId: owner.id,
+      }).returning();
+      const [oldSnapshot] = await tx.insert(snapshots).values({
+        portfolioId: portfolio.id, asOfDate: "2022-12-31", sourceName: "Earlier fund statement", totalValue: 400,
+      }).returning();
+      const [oldHolding] = await tx.insert(equityHoldings).values({
+        snapshotId: oldSnapshot.id, companyName: "Kotak Flexi Cap Fund(G)", entityId: owner.id,
+        currency: "INR", isin: "INF000KOTAK01", accountId: "folio-kotak-1",
+        quantity: 4, currentValue: 400, purchaseValue: 300, avgCost: 75,
+      }).returning();
+      const [snapshot] = await tx.insert(snapshots).values({
+        portfolioId: portfolio.id, asOfDate: "2026-09-04", sourceName: "CAS statement", totalValue: 500,
+        createdAt: new Date(Date.now() + 60_000),
+      }).returning();
+      const [holding] = await tx.insert(equityHoldings).values({
+        snapshotId: snapshot.id, companyName: "Kotak Flexi Cap Fund(G)", entityId: owner.id,
+        currency: "INR", isin: "INF000KOTAK01", accountId: "folio-kotak-1",
+        quantity: 5, currentValue: 500, purchaseValue: 400, avgCost: 80,
+      }).returning();
+      const [old] = await tx.insert(tradeTransactions).values({
+        tenantId: tenant.id, portfolioId: portfolio.id, portfolioType: portfolio.type,
+        entityId: owner.id, appliedHoldingId: oldHolding.id, action: "BUY",
+        assetType: "mutual_fund", name: "Kotak Flexi Cap Fund(G)",
+        isin: holding.isin, currency: "INR", tradeDate: "2022-03-01",
+        quantity: 99, price: 1, amount: 99, entryMode: "HISTORY_ONLY",
+      }).returning();
+      const [otherFolio] = await tx.insert(tradeTransactions).values({
+        tenantId: tenant.id, portfolioId: portfolio.id, portfolioType: portfolio.type,
+        entityId: owner.id, action: "BUY", assetType: "mutual_fund",
+        name: "Kotak Flexi Cap Fund(G)", isin: holding.isin, accountId: "different-folio",
+        currency: "INR", tradeDate: "2022-03-02", quantity: 50, price: 1, amount: 50,
+        entryMode: "HISTORY_ONLY",
+      }).returning();
+      const source = parseFundHistory(workbook([
+        ["Kotak Flexi Cap Fund Regular Growth", "Systematic Purchase - Instalment 01/55", 44644, 50, 2, 100],
+        ["Kotak Flexi Cap Fund Regular Growth", "Systematic Purchase - Instalment 54/55", "25-AUG-2026", 50, 3, 150],
+        ["Kotak Flexi Cap Fund Regular Growth", "Systematic Purchase - Instalment 55/55", "25-SEP-2026", 50, 4, 200],
+      ]));
+
+      const preview = await reviewKotakFlexiHistoryReplacement(tx as any, tenant.id, user.id, source, holding.id);
+      assert.equal(preview.expectedUnits, 5);
+      assert.equal(preview.currentUnits, 5);
+      assert.equal(preview.excludedAfterCutoff, 1);
+      assert.equal(preview.oldCount, 1);
+      assert.equal(preview.ready, true);
+      assert.deepEqual(preview.oldTransactionIds, [old.id]);
+
+      const [later] = await tx.insert(tradeTransactions).values({
+        tenantId: tenant.id, portfolioId: portfolio.id, portfolioType: portfolio.type,
+        entityId: owner.id, appliedHoldingId: holding.id, action: "BUY",
+        assetType: "mutual_fund", name: holding.companyName, isin: holding.isin,
+        accountId: holding.accountId, currency: "INR", tradeDate: "2026-09-25",
+        quantity: 4, amount: 200, entryMode: "HISTORY_ONLY",
+      }).returning();
+      await assert.rejects(() => reviewKotakFlexiHistoryReplacement(
+        tx as any, tenant.id, user.id, source, holding.id,
+      ), /later active transactions/);
+      await tx.delete(tradeTransactions).where(eq(tradeTransactions.id, later.id));
+
+      const [otherBook] = await tx.insert(portfolios).values({
+        name: "Earlier manual fund book", type: "MUTUAL_FUND", currency: "INR",
+        tenantId: tenant.id, entityId: owner.id,
+      }).returning();
+      const [otherSnapshot] = await tx.insert(snapshots).values({
+        portfolioId: otherBook.id, asOfDate: "2022-12-31", sourceName: "Manual fund book", totalValue: 100,
+      }).returning();
+      const [otherHolding] = await tx.insert(equityHoldings).values({
+        snapshotId: otherSnapshot.id, companyName: holding.companyName, entityId: owner.id,
+        currency: "INR", isin: holding.isin, accountId: "other-folio",
+        quantity: 1, currentValue: 100,
+      }).returning();
+      const [otherBookRow] = await tx.insert(tradeTransactions).values({
+        tenantId: tenant.id, portfolioId: otherBook.id, portfolioType: otherBook.type,
+        entityId: owner.id, appliedHoldingId: otherHolding.id, action: "BUY",
+        assetType: "mutual_fund", name: holding.companyName, isin: holding.isin,
+        accountId: holding.accountId, currency: "INR", tradeDate: "2022-04-01", quantity: 1, amount: 100,
+        entryMode: "HISTORY_ONLY",
+      }).returning();
+      await assert.rejects(() => reviewKotakFlexiHistoryReplacement(
+        tx as any, tenant.id, user.id, source, holding.id,
+      ), /another portfolio/);
+      await tx.delete(tradeTransactions).where(eq(tradeTransactions.id, otherBookRow.id));
+      const [link] = await tx.insert(fundHistoryLinks).values({
+        tenantId: tenant.id, sourceHoldingId: otherHolding.id,
+        targetHoldingId: holding.id, reviewedByUserId: user.id,
+      }).returning();
+      await assert.rejects(() => reviewKotakFlexiHistoryReplacement(
+        tx as any, tenant.id, user.id, source, holding.id,
+      ), /reviewed history links/);
+      await tx.delete(fundHistoryLinks).where(eq(fundHistoryLinks.id, link.id));
+
+      const result = await confirmKotakFlexiHistoryReplacement(
+        tx as any, tenant.id, user.id, source, holding.id, preview.receipt!, true,
+      );
+      assert.equal(result.replaced, 1);
+      assert.equal(result.saved, 2);
+      assert.equal(result.excludedAfterCutoff, 1);
+
+      const records = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenant.id));
+      assert.equal(records.length, 5);
+      assert.ok(records.some(row => row.id === old.id && !row.reversalOfTransactionId));
+      assert.ok(records.some(row => row.id === otherFolio.id && !row.reversalOfTransactionId));
+      assert.ok(records.some(row => row.reversalOfTransactionId === old.id && row.entryMode === "HISTORY_ONLY"));
+      const current = records.filter(row => row.sourceFileHash === source.fileHash &&
+        !row.reversalOfTransactionId && !records.some(other => other.reversalOfTransactionId === row.id));
+      assert.deepEqual(current.map(row => row.tradeDate).sort(), ["2022-03-24", "2026-08-25"]);
+      assert.ok(current.every(row => row.entryMode === "HISTORY_ONLY"));
+      const savedHolding = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, holding.id));
+      assert.equal(savedHolding[0].quantity, 5);
+
+      const repeated = await reviewKotakFlexiHistoryReplacement(tx as any, tenant.id, user.id, source, holding.id);
+      assert.equal(repeated.ready, false);
+      assert.match(repeated.reason || "", /already been imported/);
+      await assert.rejects(() => confirmKotakFlexiHistoryReplacement(
+        tx as any, tenant.id, user.id, source, holding.id, preview.receipt!, true,
+      ), /changed|already been imported/);
+      throw rollback;
+    });
+  } catch (error) { if (error !== rollback) throw error; }
 });
 
 test("partial fund history requires dated opening evidence and never turns it into a purchase", () => {

@@ -12,6 +12,7 @@ import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu, AssetEntryAction } from "@/components/AssetEntryMenu";
 import { FundRedemptionImport } from "@/components/FundRedemptionImport";
 import { FundHistoryImport } from "@/components/FundHistoryImport";
+import { FundHistoryReplacement } from "@/components/FundHistoryReplacement";
 import { FundHistoryLink } from "@/components/FundHistoryLink";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -275,6 +276,8 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
   const [historyFile, setHistoryFile] = useState<File | null>(null);
   const [historyLinkOpen, setHistoryLinkOpen] = useState(false);
   const historyInputRef = useRef<HTMLInputElement>(null);
+  const [historyReplacementFile, setHistoryReplacementFile] = useState<File | null>(null);
+  const historyReplacementInputRef = useRef<HTMLInputElement>(null);
   const [bulkPreview, setBulkPreview] = useState<any>(null);
   const [showBulkPreview, setShowBulkPreview] = useState(false);
   const [expandedEntities, setExpandedEntities] = useState<Set<string>>(new Set());
@@ -660,10 +663,17 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
     <div className="min-w-0 space-y-6">
       <FundRedemptionImport file={redemptionFile} onClose={() => setRedemptionFile(null)} />
       <FundHistoryImport file={historyFile} onClose={() => setHistoryFile(null)} />
+      {historyReplacementFile && (
+        <FundHistoryReplacement
+          key={`${historyReplacementFile.name}:${historyReplacementFile.size}:${historyReplacementFile.lastModified}`}
+          file={historyReplacementFile}
+          onClose={() => setHistoryReplacementFile(null)}
+        />
+      )}
       <FundHistoryLink open={historyLinkOpen} onClose={() => setHistoryLinkOpen(false)} />
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">{sectionTitle}</h1><div className="flex gap-2"><CasStatementVault compact /><AssetEntryMenu><Button variant="outline" data-testid="button-open-cas-import" onClick={() => setCasImportOpen(open => !open)}>{casImportOpen ? "Close CAS import" : "Import CAS statement"}</Button><input ref={redemptionInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => { setRedemptionFile(e.target.files?.[0] || null); e.target.value = ""; }} /><Button variant="outline" onClick={() => redemptionInputRef.current?.click()}>Import redemption statement</Button><input ref={historyInputRef} type="file" accept=".xlsx,.txt" className="hidden" onChange={e => { setHistoryFile(e.target.files?.[0] || null); e.target.value = ""; }} /><Button variant="outline" onClick={() => historyInputRef.current?.click()}>Import transaction history</Button>{!equityEtfs && <Button variant="outline" onClick={() => setHistoryLinkOpen(true)}>Link earlier manual history</Button>}</AssetEntryMenu></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">{sectionTitle}</h1><div className="flex gap-2"><CasStatementVault compact /><AssetEntryMenu><Button variant="outline" data-testid="button-open-cas-import" onClick={() => setCasImportOpen(open => !open)}>{casImportOpen ? "Close CAS import" : "Import CAS statement"}</Button><input ref={redemptionInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => { setRedemptionFile(e.target.files?.[0] || null); e.target.value = ""; }} /><Button variant="outline" onClick={() => redemptionInputRef.current?.click()}>Import redemption statement</Button><input ref={historyInputRef} type="file" accept=".xlsx,.txt" className="hidden" onChange={e => { setHistoryFile(e.target.files?.[0] || null); e.target.value = ""; }} /><Button variant="outline" onClick={() => historyInputRef.current?.click()}>Import transaction history</Button>{!equityEtfs && <><input ref={historyReplacementInputRef} type="file" accept=".xlsx" className="hidden" onChange={e => { setHistoryReplacementFile(e.target.files?.[0] || null); e.target.value = ""; }} data-testid="input-kotak-flexi-history-replacement" /><Button variant="outline" onClick={() => historyReplacementInputRef.current?.click()} data-testid="button-replace-kotak-flexi-history">Replace Kotak Flexi Cap history (through Aug 2026)</Button><Button variant="outline" onClick={() => setHistoryLinkOpen(true)}>Link earlier manual history</Button></>}</AssetEntryMenu></div></div>
           <p className="text-muted-foreground text-sm mt-1">{equityEtfs ? "Exchange-traded equity funds, separate from individual stocks and conventional mutual funds." : "Track your fund investments. Recognized equity ETFs are shown separately."}</p>
           <Link href={equityEtfs ? "/mutual-funds" : "/equity-etfs"} className="text-sm text-primary underline underline-offset-4">
             {equityEtfs ? "View Equity Mutual Funds" : "View Equity ETFs"}

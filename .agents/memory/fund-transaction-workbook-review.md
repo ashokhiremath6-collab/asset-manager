@@ -26,3 +26,9 @@ A dated opening-unit statement is a position fact, not a purchase. It can establ
 **Why:** A statement beginning partway through an installment sequence can prove how many units existed but cannot identify their original cash flows or cost.
 
 **How to apply:** Keep the opening evidence distinct from transaction cash flows, show the residual unit gap explicitly, and leave pre-opening performance unavailable unless separate earlier cash-flow evidence is reviewed.
+
+An explicitly designated source-of-truth fund workbook is a different operation from the normal matching import. For the Kotak Flexi Cap history, the approved replacement ends on 31 August 2026: retire only the precisely identified active older history with audit reversals, do not reconcile its economics against the source, and exclude later workbook transactions. Exact cancelled-installment pairs are non-financial, not purchases.
+
+**Why:** The user chose the August cutoff after learning the workbook includes a September purchase, and wanted the older entries removed from working history so they cannot conflict later. Immutable audit evidence preserves accountability without leaving duplicate active cash flows.
+
+**How to apply:** Require reviewed owner, book, ISIN, folio, current units and complete historical lineage; block ambiguous links and any later active transaction rather than silently retiring it. Recheck the source and ledger under the same transaction locks before saving, and leave the holding quantity unchanged.

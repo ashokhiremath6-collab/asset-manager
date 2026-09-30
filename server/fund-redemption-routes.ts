@@ -3,7 +3,10 @@ import multer from "multer";
 import { createHash } from "node:crypto";
 import { checkTenantRole, resolveActiveTenantId, withTenantDbContext } from "./tenantContext";
 import { confirmRedemptions, parseRedemptions, redemptionPreview } from "./fund-redemption-import";
-import { confirmFundHistory, fundHistoryReview, parseFundHistory, type FundOpeningInput } from "./fund-history-import";
+import {
+  confirmFundHistory, confirmKotakFlexiHistoryReplacement, fundHistoryReview,
+  FundHistoryReplacementConflict, parseFundHistory, reviewKotakFlexiHistoryReplacement, type FundOpeningInput,
+} from "./fund-history-import";
 import { confirmFundLink, loadFundLinkPositions, reviewFundLinks } from "./fund-history-links";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { storage } from "./storage";
@@ -109,6 +112,53 @@ export function registerFundRedemptionRoutes(app: Express) {
         res.json(result);
       } catch (error) {
         res.status(400).json({ message: error instanceof Error ? error.message : "Import failed. Nothing was saved." });
+      }
+    });
+  }
+
+  const replacementUpload = multer({ storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 4 } });
+  for (const stage of ["preview", "confirm"] as const) {
+    app.post(`/api/fund-history/replace/${stage}`, async (req, res, next) => {
+      const tenantId = await resolveActiveTenantId(req, res);
+      if (!tenantId || !await checkTenantRole(req, res, tenantId, "analyst")) return;
+      res.locals.replacementTenant = tenantId;
+      replacementUpload.single("file")(req, res, error => {
+        if (error) {
+          res.status(400).json({ message: "Upload one Kotak Flexi Cap Excel history file, no larger than 5 MB." });
+          return;
+        }
+        next();
+      });
+    }, async (req, res) => {
+      try {
+        if (!req.file || !/\.xlsx$/i.test(req.file.originalname))
+          throw new Error("Choose the Kotak Flexi Cap .xlsx transaction history workbook.");
+        const holdingId = typeof req.body.holdingId === "string" ? req.body.holdingId : undefined;
+        const source = parseFundHistory(req.file.buffer, req.file.originalname, {
+          maxRelativeAmountDeviation: 0.001,
+        });
+        const tenantId = res.locals.replacementTenant as string;
+        const userId = (req.user as any).id as string;
+        const result = await withTenantDbContext(userId, tenantId, async tx => {
+          if (stage === "preview") {
+            const review = await reviewKotakFlexiHistoryReplacement(tx, tenantId, userId, source, holdingId);
+            const { oldTransactionIds: _oldTransactionIds, ...publicReview } = review;
+            return publicReview;
+          }
+          if (!holdingId || typeof req.body.receipt !== "string")
+            throw new Error("Review and select the exact Kotak Flexi Cap holding before replacing history.");
+          return confirmKotakFlexiHistoryReplacement(
+            tx, tenantId, userId, source, holdingId, req.body.receipt,
+            req.body.verified === "true",
+          );
+        });
+        res.setHeader("Cache-Control", "private, no-store");
+        res.json(result);
+      } catch (error) {
+        res.status(error instanceof FundHistoryReplacementConflict ? 409 : 400).json({
+          message: error instanceof Error ? error.message : "Kotak Flexi Cap history replacement failed. Nothing was changed.",
+        });
       }
     });
   }
