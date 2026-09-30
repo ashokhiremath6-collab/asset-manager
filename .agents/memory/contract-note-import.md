@@ -21,6 +21,12 @@ The import mode is server-session authority and starts as `HISTORY_ONLY`. A sepa
 
 **How to apply:** Keep initial import balance-neutral. Review exact owner/book/security quantities and costs before applying. Bind the confirmation to user, tenant, note, ledger and effective holdings versions; preserve original ledger evidence without adding duplicate cash flows. Persist application audit and prevent replay. Block reversal of an applied note unless an audited holding inverse is implemented.
 
+Leaving the second holding-application step does not discard a confirmed note's history-only ledger rows. A backdated holding application can also appear to have no effect in the current view if a later-dated statement snapshot remains authoritative, while its ledger rows still affect returns.
+
+**Why:** A July 2026 contract note's 3,050-unit holding application produced a historical 11,650-unit snapshot but left a later-dated 8,600-unit statement visible; another note left unapplied still contributed 2,500 units to history. The sum matched a reported XIRR quantity gap, yet ordinary undo was blocked.
+
+**How to apply:** Audit note fills, manually recorded trades, as-of dates, source and derived snapshots together before changing anything. Never delete the backdated snapshot or directly subtract units. Require an audited compensating application inverse and confirmed economic identity before marking broker fills as evidence for manual trades; guard future applications against non-current snapshot dates.
+
 For an unchanged balance after a successful import, distinguish recorded trades, a prepared review, and committed holding application before blaming display caching.
 
 **Why:** A live incident had a saved sale and prepared review but no completed holding application. Reimporting or directly reducing the balance could duplicate the sale when the pending note is eventually applied. Missing completion evidence does not establish whether the user closed the review or a confirmation request failed.
