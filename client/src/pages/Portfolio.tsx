@@ -251,7 +251,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     staleTime: activeSnapshotId && activeSnapshotId === selectableSnapshots[0]?.id ? 60_000 : Infinity,
   });
 
-  const { data: consolidatedHoldings, isLoading: loadingConsolidatedHoldings } = useQuery({
+  const { data: consolidatedHoldings, isLoading: loadingConsolidatedHoldings,
+    isError: consolidatedHoldingsError, refetch: retryConsolidatedHoldings } = useQuery({
     queryKey: [
       "direct-equity-consolidated-holdings",
       effectiveLocalScope,
@@ -261,30 +262,39 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     ],
     queryFn: async () => {
       const directPortfolios = (allPortfolios || []).filter((p: any) => p.type === "DIRECT_EQUITY");
-      const candidates: any[] = [];
-      for (const directPortfolio of directPortfolios) {
-        const portfolioSnapshots = sortSnapshotsByStatementDate(
+      const portfolioSnapshots = await Promise.all(directPortfolios.map(async (directPortfolio: any) => ({
+        portfolio: directPortfolio,
+        snapshots: sortSnapshotsByStatementDate(
           directPortfolio.id === portfolioId && snapshots
             ? snapshots as any[]
             : await api.getPortfolioSnapshots(directPortfolio.id),
-        );
-        for (const snapshot of portfolioSnapshots) {
-          // Join the refreshed holdings request rather than copying the stale
-          // cache while deletion/correction invalidations run concurrently.
+        ),
+      })));
+      const snapshotEntries = portfolioSnapshots.flatMap(({ portfolio, snapshots: entries }) =>
+        entries.map((snapshot: any) => ({ portfolio, snapshot })));
+      const candidates: any[] = [];
+      // Limit concurrent requests so a large history loads promptly without
+      // overwhelming the database or starting one network request per row.
+      for (let index = 0; index < snapshotEntries.length; index += 4) {
+        const batch = await Promise.all(snapshotEntries.slice(index, index + 4)
+          .map(async ({ portfolio, snapshot }) => {
+          // Join the refreshed holdings request rather than copying a stale
+          // cache after a correction or deletion invalidates it.
           const snapshotHoldings = await queryClient.fetchQuery({
             queryKey: ["holdings", snapshot.id],
             queryFn: () => api.getSnapshotHoldings(snapshot.id),
-            staleTime: 0,
+            staleTime: 60_000,
           });
-          candidates.push({
+          return {
             snapshotId: snapshot.id,
             snapshotDate: snapshot.asOfDate,
             snapshotCreatedAt: snapshot.createdAt,
-            portfolioId: directPortfolio.id,
-            portfolioName: directPortfolio.name,
+            portfolioId: portfolio.id,
+            portfolioName: portfolio.name,
             holdings: snapshotHoldings || [],
-          });
-        }
+          };
+        }));
+        candidates.push(...batch);
       }
 
       const matchesScope = (holding: any) => {
@@ -986,8 +996,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               )}
             </div>
 
-            {loadingHoldings || (isDirectEquity && !isSubPortfolio && loadingConsolidatedHoldings) ? (
+            {(isDirectEquity && !isSubPortfolio ? loadingConsolidatedHoldings : loadingHoldings) ? (
               <Skeleton className="h-[400px] w-full rounded-lg" />
+            ) : isDirectEquity && !isSubPortfolio && consolidatedHoldingsError ? (
+              <Card><CardContent className="flex items-center justify-between gap-3 p-5">
+                <p role="alert" className="text-sm">Stock holdings could not be loaded. Your saved data has not been changed.</p>
+                <Button variant="outline" onClick={() => void retryConsolidatedHoldings()}>Retry loading stocks</Button>
+              </CardContent></Card>
             ) : displayedHoldings.length > 0 && viewMode === "list" ? (
               <Card>
                 <CardContent className="p-0">

@@ -20,3 +20,9 @@ End-of-day company facts and current portfolio weights have different freshness 
 **Why:** A browser could successfully refresh and still receive an end-of-day allocation aggregate. Clearing only the process-local entry reloaded the same old aggregate from durable storage.
 
 **How to apply:** Fence both scoped and workspace-wide allocation aggregates by the source revision. Reweight changed holdings using stored classification facts without launching provider requests during navigation; never represent a missing aggregate cache as an empty portfolio.
+
+Background revalidation must not cancel the first unresolved read of an active screen. Keep that deferral bounded, and show an explicit error and retry if the screen's source read fails rather than showing an empty portfolio.
+
+**Why:** A real Direct Stocks session showed a persistent holdings skeleton while the workspace refresh banner appeared; slow sequential snapshot reads and periodic invalidation can repeatedly restart a page that has not yet produced its first result.
+
+**How to apply:** Fetch independent snapshot evidence with bounded concurrency, preserve cached holdings during unrelated refreshes, and let committed writes or changed workspace revisions still trigger an authoritative refresh.

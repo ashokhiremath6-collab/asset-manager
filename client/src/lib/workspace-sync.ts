@@ -17,10 +17,21 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
   let writeRefreshTimer: number | null = null;
   let checking = false, scope: string | null = null, revision: string | null = null;
   let lastFullRefresh = Date.now();
+  let unfinishedReadSince: number | null = null;
   let uncertainSave = false;
   const status = (value: SyncStatus) => { if (!stopped) options.onStatus?.(value); };
   const predicate = (query: { queryKey: readonly unknown[] }) => isWorkspaceDataQuery(query.queryKey);
   const hadCachedData = client.getQueryCache().getAll().some(query => predicate(query) && query.state.data !== undefined);
+  const hasUnfinishedInitialRead = () => client.getQueryCache().getAll().some(query =>
+    predicate(query) && query.getObserversCount() > 0 &&
+    query.state.data === undefined && query.state.fetchStatus === "fetching");
+  const deferBackgroundRefresh = () => {
+    if (!hasUnfinishedInitialRead()) { unfinishedReadSince = null; return false; }
+    unfinishedReadSince ??= Date.now();
+    // A permanently stalled request must not suspend missed-update recovery
+    // forever. Once the grace period expires, allow the usual refresh/error path.
+    return Date.now() - unfinishedReadSince < Math.max(60_000, options.fallbackMs ?? 120_000);
+  };
   async function invalidate(filter: typeof predicate) {
     let timeout: number | null = null;
     try {
@@ -127,10 +138,15 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
       scope = next.scope; revision = next.revision;
       // A fresh login is already loading its queries. Don't start a duplicate
       // expensive dashboard calculation merely to establish the revision baseline.
+      // Background revalidation must not cancel the first result of a slow
+      // active query; defer it until that initial read settles. A changed
+      // revision still takes precedence so post-save reads cannot go stale.
+      if (!changed && deferBackgroundRefresh()) return;
       if ((initial && hadCachedData) || changed || force || Date.now() - lastFullRefresh >= (options.fallbackMs ?? 120_000)) await refresh();
     } catch {
       // A notification outage must not leave data indefinitely fresh in cache.
-      if (force || Date.now() - lastFullRefresh >= (options.fallbackMs ?? 120_000)) await refresh();
+      if (!deferBackgroundRefresh() &&
+          (force || Date.now() - lastFullRefresh >= (options.fallbackMs ?? 120_000))) await refresh();
     } finally { checking = false; }
   }
   const resume = () => { void check(true); };

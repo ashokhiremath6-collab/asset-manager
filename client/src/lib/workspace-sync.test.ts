@@ -76,3 +76,48 @@ test("a stalled read ends the refresh with an error instead of leaving it runnin
     Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
   }
 });
+
+test("automatic refresh waits for an active stock page's first load", async () => {
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const calls: string[] = [];
+  const listeners = new Map<string, () => void>();
+  const initialRead = {
+    queryKey: ["direct-equity-consolidated-holdings"],
+    state: { data: undefined as unknown, fetchStatus: "fetching" },
+    getObserversCount: () => 1,
+  };
+  const fakeWindow = {
+    location: { href: "https://app.example.test/", origin: "https://app.example.test" },
+    fetch: async () => Response.json({ scope: "test", revision: "1" }),
+    setInterval, clearInterval, setTimeout, clearTimeout,
+    addEventListener: (event: string, callback: () => void) => { listeners.set(event, callback); },
+    removeEventListener: (event: string) => { listeners.delete(event); },
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: fakeWindow });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {},
+  } });
+  const client = {
+    getQueryCache: () => ({ getAll: () => [initialRead] }),
+    cancelQueries: async () => { calls.push("cancel"); },
+    invalidateQueries: async () => { calls.push("invalidate"); },
+  } as unknown as QueryClient;
+  let sync: ReturnType<typeof startWorkspaceSync> | undefined;
+  try {
+    sync = startWorkspaceSync(client, { intervalMs: 60_000, fallbackMs: 0 });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    listeners.get("focus")?.();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(calls, [], "focus and fallback must not restart an unfinished initial read");
+    initialRead.state.data = [];
+    initialRead.state.fetchStatus = "idle";
+    listeners.get("focus")?.();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(calls, ["cancel", "invalidate", "invalidate", "invalidate"]);
+  } finally {
+    sync?.stop();
+    Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
+    Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
+  }
+});
