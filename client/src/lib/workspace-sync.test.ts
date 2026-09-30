@@ -121,3 +121,55 @@ test("automatic refresh waits for an active stock page's first load", async () =
     Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
   }
 });
+
+test("focus checks revisions without an unnecessary refresh; unchanged fallback is quiet", async () => {
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  let revision = "1";
+  const calls: string[] = [];
+  const states: string[] = [];
+  const listeners = new Map<string, () => void>();
+  const fakeWindow = {
+    location: { href: "https://app.example.test/", origin: "https://app.example.test" },
+    fetch: async () => Response.json({ scope: "test", revision }),
+    setInterval, clearInterval, setTimeout, clearTimeout,
+    addEventListener: (event: string, callback: () => void) => { listeners.set(event, callback); },
+    removeEventListener: (event: string) => { listeners.delete(event); },
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: fakeWindow });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {},
+  } });
+  const client = {
+    getQueryCache: () => ({ getAll: () => [] }),
+    cancelQueries: async () => { calls.push("cancel"); },
+    invalidateQueries: async () => { calls.push("invalidate"); },
+  } as unknown as QueryClient;
+  let sync: ReturnType<typeof startWorkspaceSync> | undefined;
+  try {
+    sync = startWorkspaceSync(client, {
+      intervalMs: 60_000, fallbackMs: 100,
+      onStatus: status => states.push(status.state),
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    listeners.get("focus")?.();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(calls, [], "returning to the tab must not refetch unchanged data");
+
+    await new Promise(resolve => setTimeout(resolve, 100));
+    listeners.get("focus")?.();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(calls, ["cancel", "invalidate", "invalidate", "invalidate"]);
+    assert.deepEqual(states, ["idle"], "routine fallback checks must not show a refreshing banner");
+
+    revision = "2";
+    listeners.get("focus")?.();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(calls.slice(-4), ["cancel", "invalidate", "invalidate", "invalidate"]);
+    assert.deepEqual(states.slice(-2), ["refreshing", "idle"], "a real revision change remains visible");
+  } finally {
+    sync?.stop();
+    Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
+    Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
+  }
+});

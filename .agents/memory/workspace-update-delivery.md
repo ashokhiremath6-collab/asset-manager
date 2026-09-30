@@ -26,3 +26,9 @@ Background revalidation must not cancel the first unresolved read of an active s
 **Why:** A real Direct Stocks session showed a persistent holdings skeleton while the workspace refresh banner appeared; slow sequential snapshot reads and periodic invalidation can repeatedly restart a page that has not yet produced its first result.
 
 **How to apply:** Fetch independent snapshot evidence with bounded concurrency, preserve cached holdings during unrelated refreshes, and let committed writes or changed workspace revisions still trigger an authoritative refresh.
+
+Keep routine unchanged-revision revalidation quiet; show the global refresh banner for actual saved changes or a changed workspace revision, and surface failures rather than hiding them.
+
+**Why:** A published session showed "Refreshing saved data" repeatedly across pages without any saves because regaining focus forced a full refresh and the fallback timer visibly refreshed everything.
+
+**How to apply:** On focus, check the revision before refreshing. Preserve bounded fallback reads for missed notifications but do not present routine checks as new saved activity; retain visible errors if those reads fail.

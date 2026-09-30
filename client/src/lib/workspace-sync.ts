@@ -14,6 +14,7 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
   const originalFetch = window.fetch;
   const fetch = originalFetch.bind(window);
   let stopped = false, pending = false, running: Promise<void> | null = null;
+  let refreshIsVisible = false;
   let writeRefreshTimer: number | null = null;
   let checking = false, scope: string | null = null, revision: string | null = null;
   let lastFullRefresh = Date.now();
@@ -46,14 +47,19 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
     }
   }
 
-  function refresh(interrupt = false) {
+  function refresh(interrupt = false, quiet = false) {
     pending = true;
     if (running) {
+      if (!quiet && !refreshIsVisible) {
+        refreshIsVisible = true;
+        status({ state: "refreshing" });
+      }
       if (interrupt) void client.cancelQueries({ predicate });
       return running;
     }
+    refreshIsVisible = !quiet;
     running = (async () => {
-      status({ state: "refreshing" });
+      if (refreshIsVisible) status({ state: "refreshing" });
       try {
         let cancelledPasses = 0;
         while (pending && !stopped) {
@@ -79,7 +85,7 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
       } catch {
         void client.cancelQueries({ predicate });
         status({ state: "error", message: "Displayed data could not be fully refreshed. A saved change may not be visible yet. Retry the refresh—not the save." });
-      } finally { running = null; }
+      } finally { running = null; refreshIsVisible = false; }
     })();
     return running;
   }
@@ -125,7 +131,7 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
   };
   window.fetch = observedFetch;
 
-  async function check(force = false) {
+  async function check() {
     if (stopped || checking || document.visibilityState === "hidden") return;
     checking = true;
     try {
@@ -142,14 +148,16 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
       // active query; defer it until that initial read settles. A changed
       // revision still takes precedence so post-save reads cannot go stale.
       if (!changed && deferBackgroundRefresh()) return;
-      if ((initial && hadCachedData) || changed || force || Date.now() - lastFullRefresh >= (options.fallbackMs ?? 120_000)) await refresh();
+      if ((initial && hadCachedData) || changed) await refresh();
+      else if (Date.now() - lastFullRefresh >= (options.fallbackMs ?? 120_000)) await refresh(false, true);
     } catch {
       // A notification outage must not leave data indefinitely fresh in cache.
       if (!deferBackgroundRefresh() &&
-          (force || Date.now() - lastFullRefresh >= (options.fallbackMs ?? 120_000))) await refresh();
+          Date.now() - lastFullRefresh >= (options.fallbackMs ?? 120_000)) await refresh(false, true);
     } finally { checking = false; }
   }
-  const resume = () => { void check(true); };
+  // Regaining focus checks the revision, but does not refresh unchanged data.
+  const resume = () => { void check(); };
   const timer = window.setInterval(() => { void check(); }, options.intervalMs ?? 15_000);
   window.addEventListener("focus", resume);
   window.addEventListener("online", resume);
