@@ -86,6 +86,13 @@ import { hashPassword } from "./auth";
 import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
 import { parseExcelBuffer, parseLenientNumber } from "./excel-parser";
+import {
+  DIRECT_EQUITY_OPENING_DATE,
+  createOpeningReviewReceipt,
+  parseDirectEquityOpeningWorkbook,
+  validateOpeningStockRows,
+  verifyOpeningReviewReceipt,
+} from "./direct-equity-opening-import";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, isLikelyNonHoldingText, looksLikeContractNoteSpreadsheet, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
 import {
   DBS_PDF_PROCESSING_LIMIT_CODE,
@@ -6383,6 +6390,35 @@ export async function registerRoutes(
         res.status(400).json({ message: "No file uploaded" });
         return;
       }
+      if (req.body.openingImport === "true") {
+        if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+        if (files.length !== 1 || !/\.(xlsx|xls)$/i.test(files[0].originalname)) {
+          res.status(400).json({ message: "Choose one Excel .xlsx or .xls file for the 1 April opening." });
+          return;
+        }
+        const openingPortfolioId = String(req.body.portfolioId || "");
+        const openingPortfolio = openingPortfolioId
+          ? await storage.getPortfolioForTenant(openingPortfolioId, tenantId) : null;
+        if (!openingPortfolio || openingPortfolio.type !== "DIRECT_EQUITY") {
+          res.status(400).json({ message: "Select a Direct Equity portfolio in this workspace before uploading the opening." });
+          return;
+        }
+        const rows = parseDirectEquityOpeningWorkbook(files[0].buffer);
+        const [owners, aliases] = await Promise.all([
+          storage.getEntities(undefined, tenantId), storage.getEntityAliases(),
+        ]);
+        const verified = validateOpeningStockRows(rows, owners, aliases);
+        res.json({
+          preview: verified.map(({ holding }) => holding),
+          totalHoldings: verified.length,
+          asOfDate: DIRECT_EQUITY_OPENING_DATE,
+          errors: [],
+          openingReviewReceipt: createOpeningReviewReceipt(
+            verified.map(({ holding }) => holding), tenantId, openingPortfolioId, process.env.SESSION_SECRET || "",
+          ),
+        });
+        return;
+      }
       if (!await unlockReqPdfs(req, res, tenantId)) return;
 
       const isImageFile = (f: Express.Multer.File) =>
@@ -6500,7 +6536,7 @@ export async function registerRoutes(
         pdfAccountId,
       });
     } catch (err: any) {
-      res.status(500).json({ message: err.message || "Failed to parse file" });
+      res.status(err?.statusCode || 500).json({ message: err.message || "Failed to parse file", code: err?.code });
     }
   });
 
@@ -6515,9 +6551,12 @@ export async function registerRoutes(
         sourceName,
         portfolioId,
         historical,
+        openingImport,
+        openingReviewReceipt,
         tenantId: _bodyTenantId,
       } = req.body;
       const isHistorical = historical === true;
+      const isOpening = openingImport === true;
       const todayIso = new Date().toLocaleDateString("en-CA", {
         timeZone: "Asia/Kolkata",
       });
@@ -6526,6 +6565,10 @@ export async function registerRoutes(
         historical: isHistorical,
         todayIso,
       });
+      if (isOpening && (!isHistorical || canonicalAsOfDate !== DIRECT_EQUITY_OPENING_DATE || !portfolioId)) {
+        res.status(400).json({ message: "The Excel opening must be saved as a historical Direct Equity snapshot dated 1 April 2026." });
+        return;
+      }
 
       if (!holdings || !Array.isArray(holdings) || holdings.length === 0) {
         res.status(400).json({ message: "No holdings to save" });
@@ -6540,17 +6583,27 @@ export async function registerRoutes(
         });
         return;
       }
+      const verifiedOpening = isOpening
+        ? validateOpeningStockRows(holdings,
+            await storage.getEntities(undefined, tenantId),
+            await storage.getEntityAliases())
+        : null;
+      if (verifiedOpening) verifyOpeningReviewReceipt(
+        openingReviewReceipt, verifiedOpening.map(row => row.holding),
+        tenantId, String(portfolioId), process.env.SESSION_SECRET || "",
+      );
+      const rowsToSave = verifiedOpening ? verifiedOpening.map(row => row.holding) : holdings;
 
       const deduped = new Map<string, any>();
-      for (const h of holdings) {
+      for (const h of rowsToSave) {
         const key = snapshotHoldingDedupKey(h);
         if (!deduped.has(key)) {
           deduped.set(key, h);
         }
       }
       const dedupedHoldings = Array.from(deduped.values());
-      if (dedupedHoldings.length < holdings.length) {
-        console.log(`[snapshot-confirm] Deduplicated ${holdings.length} -> ${dedupedHoldings.length} holdings`);
+      if (dedupedHoldings.length < rowsToSave.length) {
+        console.log(`[snapshot-confirm] Deduplicated ${rowsToSave.length} -> ${dedupedHoldings.length} holdings`);
       }
 
       let totalValue = 0;
@@ -6563,6 +6616,10 @@ export async function registerRoutes(
         const existingPortfolio = await storage.getPortfolioForTenant(resolvedPortfolioId, tenantId);
         if (!existingPortfolio) {
           res.status(404).json({ message: "Portfolio not found" });
+          return;
+        }
+        if (isOpening && existingPortfolio.type !== "DIRECT_EQUITY") {
+          res.status(400).json({ message: "The 1 April opening belongs in a Direct Equity portfolio." });
           return;
         }
         if (isHistorical && existingPortfolio.type !== "DIRECT_EQUITY") {
@@ -6588,9 +6645,15 @@ export async function registerRoutes(
       }
 
       const resolvedRows: Array<{ h: any; entityId: string | null; needsReview: boolean }> = [];
-      for (const h of dedupedHoldings) {
-        const { entityId, needsReview } = await resolveEntityId(h.entityName || "", userId, tenantId);
-        resolvedRows.push({ h, entityId, needsReview });
+      if (verifiedOpening) {
+        for (const { holding, entityId } of verifiedOpening) {
+          resolvedRows.push({ h: holding, entityId, needsReview: false });
+        }
+      } else {
+        for (const h of dedupedHoldings) {
+          const { entityId, needsReview } = await resolveEntityId(h.entityName || "", userId, tenantId);
+          resolvedRows.push({ h, entityId, needsReview });
+        }
       }
 
       const { snapshot, createdHoldings } = await withTenantDbContext(userId, tenantId, async (tx) => {
@@ -6607,7 +6670,7 @@ export async function registerRoutes(
         }
         const snapshot = await storage.createSnapshot({
           asOfDate: canonicalAsOfDate,
-          sourceName: sourceName || "Excel Upload",
+          sourceName: isOpening ? "Direct Equity - 01 Apr 2026 Excel Opening" : sourceName || "Excel Upload",
           evidenceKind: isHistorical ? "HISTORY_ONLY" : null,
           totalValue: totalValue || null,
           portfolioId: resolvedPortfolioId,
@@ -6649,7 +6712,9 @@ export async function registerRoutes(
         return { snapshot, createdHoldings };
       });
 
-      seedCompaniesFromHoldings().catch(() => {});
+      // Historical evidence is tenant-owned and must not seed the global
+      // company directory from an uploaded opening statement.
+      if (!isHistorical) seedCompaniesFromHoldings().catch(() => {});
 
       res.json({ snapshot, holdingsCount: createdHoldings.length });
     } catch (err: any) {
