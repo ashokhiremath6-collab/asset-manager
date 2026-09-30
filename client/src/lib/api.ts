@@ -446,7 +446,7 @@ export const api = {
   deleteSnapshot: (id: string) =>
     fetchAPI(`/snapshots/${id}`, { method: "DELETE" }),
 
-  uploadSnapshot: async (file: File | File[], password?: string, openingImport = false, portfolioId?: string | null) => {
+  uploadSnapshot: async (file: File | File[], password?: string) => {
     const formData = new FormData();
     if (Array.isArray(file)) {
       for (const f of file) formData.append("file", f);
@@ -454,10 +454,6 @@ export const api = {
       formData.append("file", file);
     }
     if (password) formData.append("password", password);
-    if (openingImport) {
-      formData.append("openingImport", "true");
-      if (portfolioId) formData.append("portfolioId", portfolioId);
-    }
     const res = await fetch(`${API_BASE}/snapshots/upload`, {
       method: "POST",
       body: formData,

@@ -107,6 +107,7 @@
 - [Debt redemption history](debt-redemption-history.md) — exited debt funds may recover saved opening evidence from correction audits only when units reconcile exactly to linked redemptions.
 - [April debt opening assumption](debt-april-opening-assumption.md) — user approved opening units from saved debt positions, including an explicitly disclosed later-dated tiny liquid ETF exception.
 - [April wealth bridge scope](april-wealth-bridge-scope.md) — all listed family entities are included; equity fund opening follows effective per-position trades, not current units.
+- [Direct Equity April opening source](direct-equity-april-opening-source.md) — reconstruct opening shares from reconciled complete notes, not a dedicated Excel upload; gaps remain unavailable.
 - [Unassigned Alternatives ledgers](unassigned-alternatives-ledgers.md) — PMS cash-flow guards must allow null ownership only when the parent portfolio is also unassigned.
 - [Bank legacy statement linkage](bank-legacy-statement-linkage.md) — link legacy cash evidence only through explicit statement review; validate legacy rows before entering the bank-only DB role.
 - [Bank history account matching](bank-history-account-matching.md) — exact reviewed account number + currency owns the destination; a stale saved bank label must not reject that match.

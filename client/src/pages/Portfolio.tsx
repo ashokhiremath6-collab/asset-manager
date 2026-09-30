@@ -88,7 +88,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   
   const [showUpload, setShowUpload] = useState(false);
   const [preview, setPreview] = useState<any>(null);
-  const [visiblePreviewCount, setVisiblePreviewCount] = useState(50);
   const [uploading, setUploading] = useState(false);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string | null>(null);
   const [confirmDeleteSnapshot, setConfirmDeleteSnapshot] = useState(false);
@@ -108,7 +107,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [holdingsListing, setHoldingsListing] = useState<"alphabetical" | "industry">("alphabetical");
   const [showContractNote, setShowContractNote] = useState(false);
   const [pendingContractNoteFile, setPendingContractNoteFile] = useState<File | null>(null);
-  const [uploadMode, setUploadMode] = useState<"current" | "historical" | "opening">("current");
+  const [uploadMode, setUploadMode] = useState<"current" | "historical">("current");
   const [snapshotDate, setSnapshotDate] = useState("");
   const [showCategoryManager, setShowCategoryManager] = useState(false);
   const [categoryHolding, setCategoryHolding] = useState<any | null>(null);
@@ -377,11 +376,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
   const prepareSnapshotPreview = (result: any) => {
     const detectedDate = snapshotDateToIso(result?.asOfDate);
-    setVisiblePreviewCount(50);
     setPreview(result);
     setSnapshotDate(
-      uploadMode === "opening" ? "2026-04-01"
-      : uploadMode === "historical" && suggestedHistoricalDate
+      uploadMode === "historical" && suggestedHistoricalDate
         ? suggestedHistoricalDate
         : detectedDate || (uploadMode === "historical" ? "" : todayIso),
     );
@@ -391,7 +388,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const uploadWithPassword = async (file: File, password?: string) => {
     setUploading(true);
     try {
-      const result = await api.uploadSnapshot(file, password, uploadMode === "opening", portfolioId);
+      const result = await api.uploadSnapshot(file, password);
       prepareSnapshotPreview(result);
       setShowPasswordDialog(false);
       setPendingPdfFile(null);
@@ -439,11 +436,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
     const file = allFiles[0];
     const ext = file.name.toLowerCase();
-    if (uploadMode === "opening" && (allFiles.length !== 1 || !/\.(xlsx|xls)$/.test(ext))) {
-      toast({ title: "Choose one Excel file", description: "The 1 April opening accepts .xlsx or .xls files.", variant: "destructive" });
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
-    }
     const isPdfFile = ext.endsWith(".pdf");
     const isScreenshot = /\.(png|jpg|jpeg|webp)$/.test(ext);
     setUploadedFileType(isScreenshot ? "Screenshot" : isPdfFile ? "PDF" : "Excel");
@@ -458,7 +450,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const handleConfirmImport = async () => {
     if (!preview) return;
     const canonicalDate = snapshotDateToIso(snapshotDate);
-    if (!canonicalDate || canonicalDate > todayIso || (uploadMode === "opening" && canonicalDate !== "2026-04-01")) {
+    if (!canonicalDate || canonicalDate > todayIso) {
       toast({
         title: "Choose a valid statement date",
         description: "The date must be a real date and cannot be in the future.",
@@ -471,10 +463,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       const result = await api.confirmSnapshot({
         holdings: preview.preview,
         asOfDate: canonicalDate,
-        historical: uploadMode !== "current",
-        openingImport: uploadMode === "opening",
-        openingReviewReceipt: uploadMode === "opening" ? preview.openingReviewReceipt : undefined,
-        sourceName: uploadMode !== "current"
+        historical: uploadMode === "historical",
+        sourceName: uploadMode === "historical"
           ? `${portfolioName || "Direct Equity"} - Historical ${uploadedFileType} Snapshot`
           : portfolioName
             ? `${portfolioName} - ${uploadedFileType} Upload`
@@ -496,8 +486,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         holding_count: Number(preview.totalHoldings) || 0,
       });
       toast({
-        title: uploadMode !== "current" ? "Historical snapshot saved" : "Snapshot imported successfully",
-        description: uploadMode !== "current"
+        title: uploadMode === "historical" ? "Historical snapshot saved" : "Snapshot imported successfully",
+        description: uploadMode === "historical"
           ? `${preview.totalHoldings} holdings saved as of ${formatAssetDate(canonicalDate)}. Your newer current snapshot was not replaced.`
           : `${preview.totalHoldings} holdings saved`,
       });
@@ -511,13 +501,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     }
   };
 
-  const startSnapshotUpload = (mode: "current" | "historical" | "opening") => {
+  const startSnapshotUpload = (mode: "current" | "historical") => {
     setUploadMode(mode);
     setPreview(null);
-    setSnapshotDate(mode === "opening" ? "2026-04-01" : mode === "historical" ? suggestedHistoricalDate || "" : todayIso);
-    if (fileInputRef.current) fileInputRef.current.accept = mode === "opening"
-      ? ".xlsx,.xls"
-      : ".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp";
+    setSnapshotDate(mode === "historical" ? suggestedHistoricalDate || "" : todayIso);
     fileInputRef.current?.click();
   };
 
@@ -630,12 +617,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             Upload your equity register and browse holdings.
             {portfolioCurrency !== "INR" && <span className="ml-1 text-xs opacity-70">({portfolioCurrency})</span>}
           </p>
-          {isDirectEquity && portfolioId && (
-            <p className="mt-1 text-xs text-muted-foreground">
-              For the 1 April Excel opening, use one sheet with Owner, Stock, Shares, ISIN or Ticker,
-              Price or Market Value, and As of Date (01-Apr-2026) for each position.
-            </p>
-          )}
         </div>
         <EntryContainer>
           <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
@@ -660,16 +641,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               setShowContractNote(true);
             }} data-testid="button-import-contract-note">
               Import Contract Note
-            </Button>
-          )}
-          {isDirectEquity && (
-            <Button
-              variant="outline"
-              onClick={() => startSnapshotUpload("opening")}
-              disabled={uploading || !portfolioId}
-              data-testid="button-upload-april-equity-opening"
-            >
-              <FileSpreadsheet className="mr-2 h-4 w-4" /> Upload 1 Apr 2026 positions (Excel)
             </Button>
           )}
           {isDirectEquity && (
@@ -1417,8 +1388,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              {uploadMode === "opening" ? "Direct Equity · 1 April 2026 Opening Preview"
-                : uploadMode === "historical" ? "Historical Holdings Preview" : "Import Preview"}
+              {uploadMode === "historical" ? "Historical Holdings Preview" : "Import Preview"}
             </DialogTitle>
           </DialogHeader>
           {preview && (
@@ -1426,22 +1396,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               <div className="flex items-center gap-4">
                 <Badge variant="outline">{preview.totalHoldings} holdings detected</Badge>
                 {preview.asOfDate && <Badge variant="secondary">Detected: {formatAssetDate(preview.asOfDate)}</Badge>}
-                {uploadMode === "opening" && (
-                  <Badge variant="secondary">
-                    Opening market value: {formatCurrencyPlain(
-                      (preview.preview || []).reduce((sum: number, h: any) => sum + (Number(h.currentValue) || 0), 0),
-                      "INR",
-                    )}
-                  </Badge>
-                )}
                 {preview.errors?.length > 0 && (
                   <Badge variant="destructive">{preview.errors.length} warnings</Badge>
                 )}
               </div>
               <div className="rounded-lg border bg-muted/30 p-4 space-y-2">
-                {uploadMode === "opening" && (
-                  <p className="text-sm font-medium">These Excel positions will be saved as historical evidence for 1 April 2026. Today's holdings and trades will not be changed. No purchases or sales are created.</p>
-                )}
                 <label htmlFor="snapshot-as-of-date" className="text-sm font-medium">
                   Holdings as of
                 </label>
@@ -1451,7 +1410,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   placeholder="DD-MM-YY"
                   value={assetDateInputValue(snapshotDate)}
                   onChange={(event) => setSnapshotDate(event.target.value)}
-                  readOnly={uploadMode === "opening"}
                   className="w-[220px]"
                   data-testid="input-snapshot-as-of-date"
                 />
@@ -1468,9 +1426,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   </Button>
                 )}
                 <p className="text-xs text-muted-foreground">
-                  {uploadMode === "opening"
-                    ? "Review the owner, stock, ISIN/ticker, shares and market value before confirming. This does not establish purchase dates or costs."
-                    : uploadMode === "historical"
+                  {uploadMode === "historical"
                     ? "This creates a dated historical snapshot. A newer current snapshot will remain your default view."
                     : "Confirm the statement date detected from the uploaded file."}
                 </p>
@@ -1486,9 +1442,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <TableHeader>
                     <TableRow>
                       <TableHead>Company</TableHead>
-                        {uploadMode === "opening" && <TableHead>ISIN / ticker</TableHead>}
                       {!isSubPortfolio && <TableHead>Entity</TableHead>}
-                        {uploadMode === "opening" && <TableHead>Account</TableHead>}
                       <TableHead className="text-right">Qty</TableHead>
                       <TableHead className="text-right">Avg Cost ({currencySymbol(portfolioCurrency)})</TableHead>
                       <TableHead className="text-right">Mkt Price ({currencySymbol(portfolioCurrency)})</TableHead>
@@ -1499,12 +1453,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(preview.preview || []).slice(0, uploadMode === "opening" ? visiblePreviewCount : 50).map((h: any, i: number) => (
+                    {(preview.preview || []).slice(0, 50).map((h: any, i: number) => (
                       <TableRow key={i}>
                         <TableCell className="font-medium text-sm">{h.companyName}</TableCell>
-                        {uploadMode === "opening" && <TableCell className="text-xs font-mono">{h.isin || h.ticker || "—"}</TableCell>}
                         {!isSubPortfolio && <TableCell className="text-xs text-muted-foreground">{h.entityName || "—"}</TableCell>}
-                        {uploadMode === "opening" && <TableCell className="text-xs">{h.accountId || "—"}</TableCell>}
                         <TableCell className="text-right font-mono text-sm">{h.quantity?.toLocaleString()}</TableCell>
                         <TableCell className="text-right font-mono text-sm">{formatNumberOnly(h.avgCost, portfolioCurrency)}</TableCell>
                         <TableCell className="text-right font-mono text-sm">{formatNumberOnly(h.marketPrice, portfolioCurrency)}</TableCell>
@@ -1531,11 +1483,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   </TableBody>
                 </Table>
               </div>
-              {uploadMode === "opening" && preview.totalHoldings > visiblePreviewCount && (
-                <Button type="button" size="sm" variant="outline" onClick={() => setVisiblePreviewCount(count => count + 50)}>
-                  Show more positions ({Math.min(visiblePreviewCount, preview.totalHoldings)} of {preview.totalHoldings} shown)
-                </Button>
-              )}
             </div>
           )}
           <DialogFooter>
@@ -1545,8 +1492,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               disabled={
                 uploading ||
                 !snapshotDateToIso(snapshotDate) ||
-                 snapshotDateToIso(snapshotDate)! > todayIso ||
-                 (uploadMode === "opening" && snapshotDateToIso(snapshotDate) !== "2026-04-01")
+                 snapshotDateToIso(snapshotDate)! > todayIso
               }
               data-testid="button-confirm-import"
             >
