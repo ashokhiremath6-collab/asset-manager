@@ -21,6 +21,7 @@ import {
 import { applyHoldingCorrectionOverlay } from "./holding-corrections";
 import { applicationPortfolioRows, additionalApplicationSources, writeApplicationSnapshot, type ApplicationSource } from "./contract-note-application-sources";
 import { holdingSourceSelectionsSchema, type HoldingSourceSelection, type HoldingSourceReview } from "@shared/contract-note-review-request";
+import { findNewerAuthoritativeStatement } from "./contract-note-reconciliation-review";
 
 // ─── Extended trade type ────────────────────────────────────────────────────
 // Carries everything the parser may extract from a broker document. The
@@ -1434,6 +1435,16 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     .filter(row => row.contractNoteImportId === note.id)
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
   const issues: string[] = [];
+  if (isPortfolio) {
+    const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio!.id, tx);
+    const newerStatement = findNewerAuthoritativeStatement(note.tradeDate, portfolioSnapshots);
+    if (newerStatement) {
+      applicationIssue(
+        `This note is dated ${note.tradeDate}, but the portfolio already has a newer authoritative statement dated ${newerStatement.asOfDate}. Applying this backdated note to current holdings is blocked.`,
+        issues,
+      );
+    }
+  }
   if (!ledger.length) applicationIssue("This note has no retained trade evidence to apply.", issues);
   const forwardRows = ledger.filter((row: any) => !row.reversalOfTransactionId);
   if (forwardRows.length !== ledger.length) applicationIssue("This note includes reversal evidence and cannot be safely applied.", issues);

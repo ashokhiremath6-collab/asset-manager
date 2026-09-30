@@ -13041,6 +13041,90 @@ export async function registerRoutes(
     }
   });
 
+  // Read-only proposal for a human to inspect duplicate contract-note evidence.
+  // A quantity match is a candidate only; this route never links or edits data.
+  app.get("/api/contract-notes/:id/reconciliation-preview", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const noteId = param(req, "id");
+      const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const [note] = await tx.select().from(directStockNoteImports).where(and(
+          eq(directStockNoteImports.id, noteId), eq(directStockNoteImports.tenantId, tenantId),
+        )).limit(1);
+        if (!note) throw Object.assign(new Error("Contract note import not found."), { statusCode: 404 });
+        if (note.entryMode !== "HISTORY_ONLY" || !note.portfolioId) {
+          throw Object.assign(new Error("This review is available only for history-only notes in a direct-equity portfolio."), { statusCode: 409 });
+        }
+        const portfolio = (await storage.getPortfolios(undefined, tenantId, tx))
+          .find((row: any) => row.id === note.portfolioId);
+        if (!portfolio || portfolio.type !== "DIRECT_EQUITY") {
+          throw Object.assign(new Error("The note's direct-equity portfolio is unavailable."), { statusCode: 409 });
+        }
+        const ownerCandidates = note.entityName
+          ? (await storage.getEntities(undefined, tenantId, tx)).filter((row: any) => row.name === note.entityName)
+          : [];
+        if (note.entityName && ownerCandidates.length !== 1) {
+          throw Object.assign(new Error("The note's owner is not an exact workspace entity; no comparison was made."), { statusCode: 409 });
+        }
+        const entityId = ownerCandidates[0]?.id || portfolio.entityId || null;
+        const allTransactions = await storage.getTradeTransactions(tenantId, tx);
+        const fills = allTransactions.filter((row: any) => row.contractNoteImportId === note.id);
+        const supersededManualIds = new Set(allTransactions.flatMap((row: any) =>
+          [row.reversalOfTransactionId, row.correctionOfTransactionId].filter(Boolean)));
+        const manualRows = allTransactions.filter((row: any) =>
+          !row.contractNoteImportId && !row.reversalOfTransactionId &&
+          !supersededManualIds.has(row.id) &&
+          row.portfolioId === note.portfolioId
+        );
+        const portfolioSnapshots = await storage.getSnapshotsByPortfolio(note.portfolioId, tx);
+        const snapshotsWithHoldings = await Promise.all(portfolioSnapshots.map(async (snapshot: any) => ({
+          ...snapshot,
+          holdings: await storage.getHoldingsBySnapshot(snapshot.id, tx),
+        })));
+        const { buildDuplicateTradeReview } = await import("./contract-note-reconciliation-review");
+        return buildDuplicateTradeReview({
+          note: {
+            id: note.id, noteNumber: note.noteNumber, tradeDate: note.tradeDate,
+            entryMode: note.entryMode, holdingApplicationStatus: note.holdingApplicationStatus,
+            holdingsAppliedAt: note.holdingsAppliedAt, portfolioId: note.portfolioId,
+            entityName: note.entityName, entityId,
+            currency: portfolio.currency || "INR", holdingApplicationJson: note.holdingApplicationJson,
+          },
+          fills: fills.map((row: any) => ({
+            id: row.id, contractNoteImportId: row.contractNoteImportId, action: row.action,
+            name: row.name, isin: row.isin, ticker: row.ticker, exchange: row.exchange, series: row.series,
+            quantity: Number(row.quantity), amount: Number(row.amount),
+            tradeDate: row.tradeDate, portfolioId: row.portfolioId, entityId: row.entityId,
+            currency: row.currency || "INR",
+          })),
+          manualRows: manualRows.map((row: any) => ({
+            id: row.id, action: row.action, name: row.name, isin: row.isin,
+            ticker: row.ticker, exchange: row.exchange, series: row.series,
+            quantity: Number(row.quantity), amount: Number(row.amount), tradeDate: row.tradeDate,
+            portfolioId: row.portfolioId, entityId: row.entityId, currency: row.currency || "INR",
+            contractNoteImportId: row.contractNoteImportId, reversalOfTransactionId: row.reversalOfTransactionId,
+            entryMode: row.entryMode,
+          })),
+          snapshots: snapshotsWithHoldings.map((snapshot: any) => ({
+            id: snapshot.id, asOfDate: snapshot.asOfDate, sourceName: snapshot.sourceName,
+            evidenceKind: snapshot.evidenceKind,
+            holdings: snapshot.holdings.map((holding: any) => ({
+              id: holding.id, isin: holding.isin, quantity: Number(holding.quantity),
+              entityId: holding.entityId || portfolio.entityId || null,
+            })),
+          })),
+        });
+      });
+      res.setHeader("Cache-Control", "no-store");
+      res.json(result);
+    } catch (err: any) {
+      if (err?.statusCode) return res.status(err.statusCode).json({ message: err.message });
+      console.error("[contract-note-reconciliation-preview] Error:", err);
+      res.status(500).json({ message: err.message || "Could not prepare the read-only reconciliation preview." });
+    }
+  });
+
   app.get("/api/contract-notes/evidence-links/candidates", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;

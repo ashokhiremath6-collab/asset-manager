@@ -12,6 +12,7 @@ import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { ContractNoteHoldingsReview } from "./ContractNoteHoldingsReview";
 import { ContractNoteAssetSummary } from "./ContractNoteAssetSummary";
+import { ContractNoteReconciliationPreview } from "./ContractNoteReconciliationPreview";
 
 /**
  * Shared contract-note import panel: upload a broker contract note,
@@ -154,6 +155,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
   });
   const [undoingId, setUndoingId] = useState<string | null>(null);
   const [reviewId, setReviewId] = useState<string | null>(null);
+  const [reconciliationReviewId, setReconciliationReviewId] = useState<string | null>(null);
 
   const undoMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -206,6 +208,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
             </div>
             <div className="flex flex-wrap gap-2">
             {!n.reversed && n.entryMode === "HISTORY_ONLY" && <Button size="sm" variant="outline" onClick={() => setReviewId(n.id)}>{n.holdingApplicationStatus === "APPLIED" ? "View application" : "Review holding changes"}</Button>}
+            {!n.reversed && n.entryMode === "HISTORY_ONLY" && <Button size="sm" variant="outline" onClick={() => setReconciliationReviewId(reconciliationReviewId === n.id ? null : n.id)}>Reconciliation preview</Button>}
             <Button
               variant="outline"
               size="sm"
@@ -227,6 +230,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
         ))}
       </div>
       {reviewId && <ContractNoteHoldingsReview noteId={reviewId} onClose={() => setReviewId(null)} />}
+      {reconciliationReviewId && <ContractNoteReconciliationPreview noteId={reconciliationReviewId} />}
     </div>
   );
 }
