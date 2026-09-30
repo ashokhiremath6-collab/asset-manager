@@ -13104,7 +13104,8 @@ export async function registerRoutes(
             quantity: Number(row.quantity), amount: Number(row.amount), tradeDate: row.tradeDate,
             portfolioId: row.portfolioId, entityId: row.entityId, currency: row.currency || "INR",
             contractNoteImportId: row.contractNoteImportId, reversalOfTransactionId: row.reversalOfTransactionId,
-            entryMode: row.entryMode,
+            entryMode: row.entryMode, price: row.price == null ? null : Number(row.price),
+            notes: row.notes, assetType: row.assetType,
           })),
           snapshots: snapshotsWithHoldings.map((snapshot: any) => ({
             id: snapshot.id, asOfDate: snapshot.asOfDate, sourceName: snapshot.sourceName,

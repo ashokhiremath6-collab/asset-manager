@@ -28,6 +28,8 @@ test("review preview exposes manual quantity matches and preserves date and amou
         holdings: [{ id: "holding-11650", isin: "INE000A01001", quantity: 11_650, entityId: "ashok" }] },
       { id: "snapshot-current", asOfDate: "15-Sep-2026", sourceName: "Statement",
         holdings: [{ id: "holding-8600", isin: "INE000A01001", quantity: 8_600, entityId: "ashok" }] },
+      { id: "other-owner-later", asOfDate: "16-Sep-2026", sourceName: "Other owner's statement",
+        holdings: [{ id: "another-holding", isin: "INE000A01001", quantity: 7_000, entityId: "other" }] },
     ],
   });
 
@@ -38,6 +40,7 @@ test("review preview exposes manual quantity matches and preserves date and amou
   assert.equal(preview.trades[0].status, "IDENTITY_UNVERIFIED_CANDIDATE");
   assert.equal(preview.trades[0].manualCandidates.length, 1);
   assert.equal(preview.trades[0].manualCandidates[0].id, "manual-29");
+  assert.equal(preview.trades[0].manualCandidates[0].transaction.id, "manual-29");
   assert.equal(preview.trades[0].manualCandidates[0].identityVerified, false);
   assert.equal(preview.trades[0].manualCandidates[0].amountDifference, -2_470.5);
   assert.equal(preview.trades[0].manualCandidates[0].dateDifferenceDays, 0);

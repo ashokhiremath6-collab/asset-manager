@@ -53,6 +53,9 @@ export type ReconciliationReviewManualRow = {
   contractNoteImportId?: string | null;
   reversalOfTransactionId?: string | null;
   entryMode?: string | null;
+  price?: number | null;
+  notes?: string | null;
+  assetType?: string | null;
 };
 
 const normalized = (value: unknown) => String(value || "").trim().toUpperCase();
@@ -163,6 +166,12 @@ export function buildDuplicateTradeReview(input: {
       quantity: Number(row.quantity),
       amount: Number(row.amount),
       date: row.tradeDate,
+      transaction: {
+        id: row.id, name: row.name, action: row.action, tradeDate: row.tradeDate,
+        quantity: Number(row.quantity), price: row.price, amount: Number(row.amount),
+        notes: row.notes, entityId: row.entityId, entryMode: row.entryMode,
+        assetType: row.assetType,
+      },
       amountDifference: Number((Number(row.amount) - noteAmount).toFixed(2)),
       dateDifferenceDays: dateDifferenceDays(row.tradeDate, note.tradeDate),
       }];
@@ -191,7 +200,8 @@ export function buildDuplicateTradeReview(input: {
   const laterStatements = input.snapshots
     .map((snapshot) => ({ snapshot, date: canonicalDate(snapshot.asOfDate) }))
     .filter(({ snapshot, date }) =>
-      snapshot.evidenceKind !== "HISTORY_ONLY" && !!noteDateIso && !!date && date > noteDateIso,
+      snapshot.evidenceKind !== "HISTORY_ONLY" && !!noteDateIso && !!date && date > noteDateIso &&
+      (snapshot.holdings || []).some((holding) => (holding.entityId || null) === (note.entityId || null)),
     )
     .sort((a, b) => b.date!.localeCompare(a.date!) || b.snapshot.id.localeCompare(a.snapshot.id))
     .map(({ snapshot }) => snapshot);
@@ -239,7 +249,7 @@ export function buildDuplicateTradeReview(input: {
     } : null,
     warnings: [
       "This is a read-only review. Similar quantity is a candidate, not automatic proof that two records are the same purchase.",
-      "No transaction, holding, snapshot, or XIRR input has been changed.",
+      "Preparing this comparison does not change transactions, holdings, snapshots, or XIRR inputs.",
     ],
   };
 }

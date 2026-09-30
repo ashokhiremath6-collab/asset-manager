@@ -101,7 +101,7 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange, inline = f
   const content = (
     <>
         {inline ? <h3 className="font-semibold">Edit transaction — {txn.name}</h3>
-          : <DialogHeader><DialogTitle>Edit Transaction — {txn.name}</DialogTitle></DialogHeader>}
+          : <DialogHeader><DialogTitle>Edit Transaction — {txn.name} · {txn.tradeDate}</DialogTitle></DialogHeader>}
         <fieldset disabled={mut.isPending} className={inline ? "grid gap-3 sm:grid-cols-2" : "space-y-3"}>
           <p className={`text-xs text-muted-foreground ${inline ? "sm:col-span-2" : ""}`}>
             {txn.entryMode === "HISTORY_ONLY"

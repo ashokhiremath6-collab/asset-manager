@@ -409,7 +409,7 @@ const EDIT_FIELD_DEFAULTS: Record<ChevronEditField["key"], { label: string; nume
 };
 
 /** Generic edit dialog: pre-fills from the row, PATCHes only changed fields. */
-function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClose, notice, saveLabel = "Save correction", correctionFamily }: {
+export function EditRowDialog({ row, fields: configuredFields, endpoint, method, onClose, notice, saveLabel = "Save correction", correctionFamily }: {
   row: ChevronRow;
   fields: ChevronEditField[];
   endpoint: (id: string) => string;

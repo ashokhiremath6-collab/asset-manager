@@ -146,3 +146,9 @@ Once a user corrects a parsed DBS ledger row, the corrected row's date and econo
 **Why:** Correction lineage can intentionally replace a recent DBS transaction with older manual history while retaining source-link metadata for audit. Reusing the stale cash leg moves the corrected investment cash flow back to the original statement date and distorts XIRR. Reporting-currency defaults on manual history can also differ from the original DBS leg currency, so a currency mismatch must not preserve an otherwise superseded cash leg.
 
 **How to apply:** Linked-event IDs alone are insufficient for cash-leg pairing after correction. Require active DBS parser provenance plus a security-leg kind before substituting cash-leg amount/value date; otherwise use the corrected row's own amount and trade date. When suppressing stale linked cash rows, an active manually corrected security leg wins even if its currency label differs; retain currency separation only between genuine DBS-parsed legs.
+
+When someone needs to correct a disputed stock holding and its history, prefer a narrow window for an authorized analyst to edit the actual statement holding and manual entries through audited corrections, rather than building automatic reconciliation first.
+
+**Why:** The user explicitly rejected a complex automatic fix and asked for a practical editing window for a trusted analyst. Simplicity does not imply that changing a current holding will resolve duplicated broker-note flows.
+
+**How to apply:** Show owner, dates, source statement, manual candidates, and before/after values clearly; leave imported broker evidence intact and state plainly when a duplicate history gap remains outside what those edits can repair.

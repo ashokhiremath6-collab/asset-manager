@@ -230,7 +230,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
         ))}
       </div>
       {reviewId && <ContractNoteHoldingsReview noteId={reviewId} onClose={() => setReviewId(null)} />}
-      {reconciliationReviewId && <ContractNoteReconciliationPreview noteId={reconciliationReviewId} />}
+      {reconciliationReviewId && <ContractNoteReconciliationPreview key={reconciliationReviewId} noteId={reconciliationReviewId} />}
     </div>
   );
 }

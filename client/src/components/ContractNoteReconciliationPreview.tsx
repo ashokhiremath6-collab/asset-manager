@@ -1,5 +1,10 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Loader2 } from "lucide-react";
+import { apiRequest } from "@/lib/queryClient";
+import { Button } from "@/components/ui/button";
+import { EditRowDialog, type ChevronEditField, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 
 type ReviewResponse = {
   readOnly: true;
@@ -29,6 +34,7 @@ type ReviewResponse = {
       date: string;
       amountDifference: number;
       dateDifferenceDays: number | null;
+      transaction: Record<string, any>;
     }>;
   }>;
   applicationSnapshots: Array<{
@@ -50,7 +56,74 @@ const fmt = (value: number) => `₹${value.toLocaleString("en-IN", { maximumFrac
 const fmtDifference = (value: number) => `${value >= 0 ? "+" : "−"}₹${Math.abs(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const qty = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 
+const holdingFields: ChevronEditField[] = [
+  { key: "quantity", apiKey: "quantity", label: "Shares" },
+  { key: "avgCost", apiKey: "avgCost", label: "Average cost per share" },
+  { key: "purchaseValue", apiKey: "purchaseValue", label: "Purchase value" },
+  { key: "marketPrice", apiKey: "marketPrice", label: "Market price per share" },
+  { key: "currentValue", apiKey: "currentValue", label: "Current value" },
+  { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase date" },
+];
+
+function HoldingValueEditor({ holdingId, onClose }: { holdingId: string; onClose: () => void }) {
+  const state = useQuery<{
+    version: number;
+    canDirectEdit: boolean;
+    sourceKind: string;
+    effectiveValues: Record<string, any>;
+  }>({
+    queryKey: ["holding-correction", "equity_holding", holdingId],
+    queryFn: async ({ signal }) => (await apiRequest(
+      "GET", `/api/holding-corrections/equity_holding/${holdingId}`,
+      undefined, AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    )).json(),
+  });
+
+  if (state.isLoading) return <p className="text-xs text-muted-foreground">Loading the current holding values…</p>;
+  if (!state.data) return (
+    <div role="alert" className="space-x-2 text-xs text-destructive">
+      <span>Could not load this holding for editing.</span>
+      <Button size="sm" variant="outline" onClick={() => void state.refetch()}>Retry</Button>
+      <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
+    </div>
+  );
+
+  if (!state.data.canDirectEdit) return (
+    <div role="alert" className="rounded border border-amber-500/40 p-3 text-xs">
+      This holding is calculated from transactions, so its quantity and values cannot be edited directly.
+      Correct its underlying transactions instead.
+      <Button size="sm" variant="ghost" className="ml-2" onClick={onClose}>Close</Button>
+    </div>
+  );
+
+  const value = state.data.effectiveValues;
+  const row: ChevronRow = {
+    id: holdingId,
+    name: value.companyName || value.name || "Stock holding",
+    groupId: "direct-equity",
+    groupLabel: "Direct Stocks",
+    quantity: value.quantity,
+    avgCost: value.avgCost,
+    purchaseValue: value.purchaseValue,
+    marketPrice: value.marketPrice,
+    currentValue: value.currentValue,
+    purchaseDate: value.purchaseDate,
+  };
+  return <EditRowDialog
+    key={`${holdingId}:${state.data.version}`}
+    row={row}
+    fields={holdingFields}
+    endpoint={(id) => `/api/holdings/${id}`}
+    method="POST"
+    correctionFamily="equity_holding"
+    notice="Correct the final statement holding only. This does not delete or reverse broker-note trades; check transaction history separately. The source statement is retained."
+    onClose={onClose}
+  />;
+}
+
 export function ContractNoteReconciliationPreview({ noteId }: { noteId: string }) {
+  const [editingHoldingId, setEditingHoldingId] = useState<string | null>(null);
+  const [editingTransaction, setEditingTransaction] = useState<Record<string, any> | null>(null);
   const review = useQuery<ReviewResponse>({
     queryKey: ["/api/contract-notes", noteId, "reconciliation-preview"],
     queryFn: async () => {
@@ -71,11 +144,11 @@ export function ContractNoteReconciliationPreview({ noteId }: { noteId: string }
   return (
     <section className="border rounded-md p-3 space-y-3 text-xs" data-testid="contract-note-reconciliation-preview">
       <div className="font-semibold">
-        Read-only review · Note {data.note.number} · {data.note.tradeDate}
+        Review and edit · Note {data.note.number} · {data.note.tradeDate}
         {data.note.entityName ? ` · ${data.note.entityName}` : ""}
       </div>
       <p className="text-muted-foreground">
-        No records were changed. Quantity matches are candidates only; dates and cash amounts are shown separately for your review.
+        Opening this window changes nothing. Review the final statement and manual transactions separately; saves use their existing audited correction forms.
       </p>
       {data.trades.length === 0 && <p>No BUY fills with a retained ISIN were available to compare.</p>}
       {data.trades.map((trade, index) => (
@@ -90,6 +163,10 @@ export function ContractNoteReconciliationPreview({ noteId }: { noteId: string }
                 Manual row {candidate.id} · {candidate.name}: {qty(candidate.quantity)} shares · {fmt(candidate.amount)} · {candidate.date}
                 {" · "}amount difference {fmtDifference(candidate.amountDifference)}
                 {candidate.dateDifferenceDays == null ? "" : ` · date difference ${candidate.dateDifferenceDays} day(s)`}
+                <div className="mt-1"><Button size="sm" variant="outline" onClick={() => setEditingTransaction(candidate.transaction)}>
+                  Edit {candidate.date} manual row
+                  {candidate.dateDifferenceDays === 0 ? " (same date)" : " (different date)"}
+                </Button></div>
               </div>
             ))}
           {trade.status === "SCOPE_MISMATCH" && <div className="text-amber-700 dark:text-amber-400">Fill owner, book, currency or date does not match the note scope; no manual row was suggested.</div>}
@@ -113,14 +190,19 @@ export function ContractNoteReconciliationPreview({ noteId }: { noteId: string }
           {data.laterAuthoritativeStatement.sourceName ? ` · ${data.laterAuthoritativeStatement.sourceName}` : ""}
           {" "}· snapshot {data.laterAuthoritativeStatement.id}
           {data.laterAuthoritativeStatement.securities.map((security) => (
-            <div key={security.id}>{security.isin}: {qty(security.quantity)} shares · holding row {security.id}</div>
+            <div key={security.id} className="mt-1">
+              {security.isin}: {qty(security.quantity)} shares · holding row {security.id}
+              <Button size="sm" variant="outline" className="ml-2" onClick={() => setEditingHoldingId(security.id)}>Edit final holding and values</Button>
+            </div>
           ))}
         </div>
       )}
       {data.warnings.map((warning) => <div key={warning} className="text-muted-foreground">{warning}</div>)}
       <div className="font-medium text-amber-700 dark:text-amber-400">
-        Correction is not enabled yet. Do not use ordinary Undo or re-apply this note.
+        These editors do not cancel broker-note fills or applied snapshots. Do not change real purchases just to make a history gap disappear, and do not re-apply the note.
       </div>
+      {editingHoldingId && <HoldingValueEditor holdingId={editingHoldingId} onClose={() => setEditingHoldingId(null)} />}
+      <EditTradeTransactionDialog txn={editingTransaction} open={!!editingTransaction} onOpenChange={open => { if (!open) setEditingTransaction(null); }} />
     </section>
   );
 }
