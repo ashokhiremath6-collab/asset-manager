@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   debtFunds,
@@ -8,6 +9,9 @@ import {
   equityLineHoldings,
   fixedIncomeHoldings,
   holdingCorrections,
+  manualAssetCashFlows,
+  assetValuationObservations,
+  contractNoteImports,
   portfolios,
   privateEquityFunds,
   privateInvestments,
@@ -212,6 +216,257 @@ const requestSchema = z.object({
   changes: z.record(z.unknown()),
 }).strict();
 
+const iiflOwnershipCorrectionShapeSchema = z.object({
+  holdingIds: z.array(z.string().min(1)).min(1).max(100),
+  targetEntityId: z.string().min(1),
+  reason: z.string().trim().min(1).max(1000),
+}).strict();
+
+const rejectDuplicateIiflHoldingIds = (value: { holdingIds: string[] }, context: z.RefinementCtx) => {
+  if (new Set(value.holdingIds).size !== value.holdingIds.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Holding IDs must be unique" });
+  }
+};
+
+export const iiflOwnershipCorrectionPreviewRequestSchema = iiflOwnershipCorrectionShapeSchema
+  .superRefine(rejectDuplicateIiflHoldingIds);
+export const iiflOwnershipCorrectionApplyRequestSchema = iiflOwnershipCorrectionShapeSchema.extend({
+  expectedVersions: z.record(z.string().min(1)),
+}).strict().superRefine(rejectDuplicateIiflHoldingIds);
+
+export type IiflOwnershipCorrectionPreview = {
+  targetOwner: { id: string; name: string };
+  rows: Array<{
+    id: string;
+    name: string;
+    fromOwner: string | null;
+    toOwner: string;
+    expectedVersion: string;
+    currentValue: number | null;
+    purchaseValue: number | null;
+    purchaseDate: string | null;
+  }>;
+  message: string;
+};
+
+export type IiflOwnershipCorrectionApplyResult = {
+  updated: number;
+  holdingIds: string[];
+};
+
+type IiflOwnerEntity = { id: string; name: string; tenantId: string | null };
+type IiflOwnerCorrection = {
+  version: number;
+  afterValues: unknown;
+};
+
+/**
+ * The ownership batch service is deliberately separated from Drizzle so its
+ * full preflight/append behavior can be exercised with a transactional store
+ * spy. The route supplies a store backed by the existing tenant transaction.
+ */
+export interface IiflOwnershipCorrectionStore {
+  lockBook(tenantId: string): Promise<void>;
+  lockHolding(tenantId: string, holdingId: string): Promise<void>;
+  lockHistory(tenantId: string, holdingId: string): Promise<void>;
+  getEntities(tenantId: string): Promise<IiflOwnerEntity[]>;
+  getHolding(tenantId: string, holdingId: string): Promise<Record<string, any> | undefined>;
+  getCorrections(tenantId: string, holdingId: string): Promise<IiflOwnerCorrection[]>;
+  hasBoundHistory(tenantId: string, holdingId: string): Promise<boolean>;
+  appendCorrection(values: Record<string, unknown>): Promise<void>;
+}
+
+type PreparedIiflOwnershipRow = {
+  source: Record<string, any>;
+  before: Record<string, any>;
+  version: number;
+};
+
+function normalizeOwnerName(name: string): string {
+  return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+async function prepareIiflOwnershipRows(
+  store: IiflOwnershipCorrectionStore,
+  tenantId: string,
+  holdingIds: string[],
+  targetEntityId: string,
+): Promise<{ targetOwner: IiflOwnerEntity; rows: PreparedIiflOwnershipRow[] }> {
+  // Contract-note history can be linked to a destination book without an
+  // appliedHoldingId. Serialize with that writer and inspect the whole IIFL
+  // destination before making any per-row ownership claim.
+  await store.lockBook(tenantId);
+  const tenantEntities = (await store.getEntities(tenantId)).filter(entity => entity.tenantId === tenantId);
+  const targetOwner = tenantEntities.find(entity => entity.id === targetEntityId);
+  if (!targetOwner) throw new CorrectionInputError("Choose an entity in this workspace.", 400);
+
+  const normalizedTarget = normalizeOwnerName(targetOwner.name);
+  if (!normalizedTarget || tenantEntities.filter(entity => normalizeOwnerName(entity.name) === normalizedTarget).length !== 1) {
+    throw new CorrectionInputError("The target owner name is ambiguous in this workspace.", 409);
+  }
+
+  // Both lock sets are acquired in deterministic ID order. The first lock is
+  // the same one used by individual holding corrections; the second is shared
+  // with IIFL manual cash-flow and valuation writes.
+  const lockOrder = [...holdingIds].sort();
+  for (const holdingId of lockOrder) await store.lockHolding(tenantId, holdingId);
+  for (const holdingId of lockOrder) await store.lockHistory(tenantId, holdingId);
+
+  const rows: PreparedIiflOwnershipRow[] = [];
+  for (const holdingId of holdingIds) {
+    const source = await store.getHolding(tenantId, holdingId);
+    if (!source || source.bucket !== "IIFL") {
+      throw new CorrectionInputError("One or more selected IIFL holdings were not found in this workspace.", 404);
+    }
+    if (adapters.equity_line.sourceKind(source) === "MANUAL") {
+      throw new CorrectionInputError(
+        "Manual IIFL holdings cannot be reassigned in a batch. Use the individual audited correction flow.",
+        409,
+      );
+    }
+
+    const corrections = await store.getCorrections(tenantId, holdingId);
+    const history = [...corrections].sort((a, b) => a.version - b.version);
+    const before = applyHoldingCorrectionOverlay(source, history, "equity_line");
+    if (await store.hasBoundHistory(tenantId, holdingId)) {
+      throw new CorrectionInputError(
+        "Ownership changes are blocked while IIFL book history exists.",
+        409,
+      );
+    }
+    rows.push({
+      source,
+      before,
+      version: history.length ? history[history.length - 1].version : 0,
+    });
+  }
+
+  return { targetOwner, rows };
+}
+
+export async function previewIiflOwnershipCorrection(
+  store: IiflOwnershipCorrectionStore,
+  tenantId: string,
+  input: { holdingIds: string[]; targetEntityId: string },
+): Promise<IiflOwnershipCorrectionPreview> {
+  const { targetOwner, rows } = await prepareIiflOwnershipRows(store, tenantId, input.holdingIds, input.targetEntityId);
+  return {
+    targetOwner: { id: targetOwner.id, name: targetOwner.name },
+    rows: rows.map(({ source, before, version }) => ({
+      id: source.id,
+      name: String(before.name ?? source.name),
+      fromOwner: typeof before.entityName === "string" ? before.entityName : null,
+      toOwner: targetOwner.name,
+      expectedVersion: String(version),
+      currentValue: typeof before.currentValue === "number" ? before.currentValue : null,
+      purchaseValue: typeof before.purchaseValue === "number" ? before.purchaseValue : null,
+      purchaseDate: typeof before.purchaseDate === "string" ? before.purchaseDate : null,
+    })),
+    message: "Review these selected IIFL holdings before confirming the ownership change.",
+  };
+}
+
+export async function applyIiflOwnershipCorrection(
+  store: IiflOwnershipCorrectionStore,
+  tenantId: string,
+  actorUserId: string,
+  input: { holdingIds: string[]; targetEntityId: string; reason: string; expectedVersions: Record<string, string> },
+): Promise<IiflOwnershipCorrectionApplyResult> {
+  const idSet = new Set(input.holdingIds);
+  if (Object.keys(input.expectedVersions).length !== idSet.size
+    || Object.keys(input.expectedVersions).some(id => !idSet.has(id))
+    || input.holdingIds.some(id => typeof input.expectedVersions[id] !== "string" || !input.expectedVersions[id])) {
+    throw new CorrectionInputError("Expected versions must match the selected holding IDs exactly.", 400);
+  }
+  if (!input.reason.trim()) throw new CorrectionInputError("A reason is required.", 400);
+
+  const { targetOwner, rows } = await prepareIiflOwnershipRows(store, tenantId, input.holdingIds, input.targetEntityId);
+  const stale = rows.some(({ source, version }) => input.expectedVersions[source.id] !== String(version));
+  if (stale) {
+    throw new CorrectionInputError("One or more selected holdings changed since preview. Preview again before applying.", 409);
+  }
+
+  const changedIds: string[] = [];
+  // All selected rows and versions are checked before the first insert. The
+  // route runs this service in one DB transaction, so an insert failure also
+  // rolls the entire batch back.
+  for (const { source, before, version } of rows) {
+    if (before.entityName === targetOwner.name) continue;
+    await store.appendCorrection({
+      tenantId,
+      holdingFamily: "equity_line",
+      holdingId: source.id,
+      correctionMode: "OVERLAY",
+      version: version + 1,
+      beforeValues: before,
+      // A delta overlay leaves all imported values and earlier correction
+      // fields intact; ownership is the only changed effective field.
+      afterValues: { entityName: targetOwner.name },
+      reason: input.reason.trim(),
+      actorUserId,
+    });
+    changedIds.push(source.id);
+  }
+  return { updated: changedIds.length, holdingIds: changedIds };
+}
+
+export function createIiflOwnershipCorrectionStore(tx: any): IiflOwnershipCorrectionStore {
+  return {
+    lockBook: async tenantId => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"contract-note:" + tenantId + ":IIFL"}))`);
+    },
+    lockHolding: async (tenantId, holdingId) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"holding-correction:" + tenantId + ":equity_line:" + holdingId}))`);
+    },
+    lockHistory: async (tenantId, holdingId) => acquireManualAssetWriteLock(tx, tenantId, "IIFL", holdingId),
+    getEntities: async tenantId => tx.select({
+      id: entities.id, name: entities.name, tenantId: entities.tenantId,
+    }).from(entities).where(eq(entities.tenantId, tenantId)),
+    getHolding: async (tenantId, holdingId) =>
+      adapters.equity_line.tenantRecord(tx, holdingId, tenantId),
+    getCorrections: async (tenantId, holdingId) =>
+      correctionsFor(tx, tenantId, "equity_line", holdingId),
+    hasBoundHistory: async (tenantId, holdingId) => {
+      const iiflDestinationKey = createHash("sha256")
+        .update(`dest:${tenantId}:IIFL`, "utf8")
+        .digest("hex");
+      const [flows, valuations, linkedTrades, bookTrades, contractNotes] = await Promise.all([
+        tx.select({ id: manualAssetCashFlows.id }).from(manualAssetCashFlows).where(and(
+          eq(manualAssetCashFlows.tenantId, tenantId),
+          eq(manualAssetCashFlows.assetClass, "IIFL"),
+          eq(manualAssetCashFlows.assetId, holdingId),
+        )).limit(1),
+        tx.select({ id: assetValuationObservations.id }).from(assetValuationObservations).where(and(
+          eq(assetValuationObservations.tenantId, tenantId),
+          eq(assetValuationObservations.assetClass, "IIFL"),
+          eq(assetValuationObservations.assetId, holdingId),
+        )).limit(1),
+        tx.select({ id: tradeTransactions.id }).from(tradeTransactions).where(and(
+          eq(tradeTransactions.tenantId, tenantId),
+          eq(tradeTransactions.appliedHoldingId, holdingId),
+        )).limit(1),
+        // Contract-note rows can retain owner and destination-book evidence
+        // while appliedHoldingId is null (including HISTORY_ONLY). The
+        // contractNoteImports row records the actual bucket; destinationKey
+        // guards detached/orphaned ledger rows in that same book as well.
+        tx.select({ id: tradeTransactions.id }).from(tradeTransactions).where(and(
+          eq(tradeTransactions.tenantId, tenantId),
+          eq(tradeTransactions.destinationKey, iiflDestinationKey),
+        )).limit(1),
+        tx.select({ id: contractNoteImports.id }).from(contractNoteImports).where(and(
+          eq(contractNoteImports.tenantId, tenantId),
+          eq(contractNoteImports.bucket, "IIFL"),
+        )).limit(1),
+      ]);
+      return flows.length > 0 || valuations.length > 0
+        || linkedTrades.length > 0 || bookTrades.length > 0 || contractNotes.length > 0;
+    },
+    appendCorrection: async values => {
+      await tx.insert(holdingCorrections).values(values);
+    },
+  };
+}
+
 const familyOf = (value: string): HoldingFamily | null =>
   Object.prototype.hasOwnProperty.call(adapters, value) ? value as HoldingFamily : null;
 
@@ -410,6 +665,70 @@ export function isLedgerIdentityCorrection(family: string, changes: Record<strin
 }
 
 export function registerHoldingCorrectionRoutes(app: Express) {
+  app.post("/api/iifl-investments/ownership-corrections/preview", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const parsed = iiflOwnershipCorrectionPreviewRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid ownership correction request" });
+      return;
+    }
+    const userId = (req.user as any).id as string;
+    try {
+      const result = await withTenantDbContext(userId, tenantId, async tx => {
+        await tx.execute(sql`SELECT set_config('lock_timeout', '8s', true), set_config('statement_timeout', '20s', true)`);
+        return previewIiflOwnershipCorrection(createIiflOwnershipCorrectionStore(tx), tenantId, parsed.data);
+      });
+      res.json(result);
+    } catch (error: any) {
+      const code = error?.cause?.code || error?.code;
+      if (code === "55P03" || code === "57014") {
+        res.status(503).json({ message: "Selected holdings are busy. Nothing was changed; please retry shortly." });
+        return;
+      }
+      if (error instanceof CorrectionInputError) {
+        res.status(error.status).json({ message: error.message });
+        return;
+      }
+      res.status(500).json({ message: "Unable to prepare this ownership change." });
+    }
+  });
+
+  app.post("/api/iifl-investments/ownership-corrections/apply", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const parsed = iiflOwnershipCorrectionApplyRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid ownership correction request" });
+      return;
+    }
+    const selectedIds = new Set(parsed.data.holdingIds);
+    const expectedIds = Object.keys(parsed.data.expectedVersions);
+    if (expectedIds.length !== selectedIds.size || expectedIds.some(id => !selectedIds.has(id))) {
+      res.status(400).json({ message: "Expected versions must match the selected holding IDs exactly." });
+      return;
+    }
+    const userId = (req.user as any).id as string;
+    try {
+      const result = await withTenantDbContext(userId, tenantId, async tx => {
+        await tx.execute(sql`SELECT set_config('lock_timeout', '8s', true), set_config('statement_timeout', '20s', true)`);
+        return applyIiflOwnershipCorrection(createIiflOwnershipCorrectionStore(tx), tenantId, userId, parsed.data);
+      });
+      res.json(result);
+    } catch (error: any) {
+      const code = error?.cause?.code || error?.code;
+      if (code === "55P03" || code === "57014") {
+        res.status(503).json({ message: "Selected holdings are busy. Nothing was changed; please retry shortly." });
+        return;
+      }
+      if (error instanceof CorrectionInputError) {
+        res.status(error.status).json({ message: error.message });
+        return;
+      }
+      res.status(500).json({ message: "The ownership change failed; no rows were saved." });
+    }
+  });
+
   app.get("/api/holding-corrections/transaction-derived/:id", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     res.json({

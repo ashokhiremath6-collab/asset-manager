@@ -26,3 +26,15 @@ Monthly reports may omit a cash-flow section while retaining dated holdings and 
 **Why:** Actual monthly client reports use two-digit period years and share a family-name heading across distinct client owners. Their cash-equivalent table can contain a negative broker balance plus a separate positive bank-account balance; the subtotal is not the broker balance.
 
 **How to apply:** Resolve ownership from the client/account section, preserve each signed cash line separately, and distinguish absent sections from printed no-data notices. Reconcile all supported holding categories, but never overwrite newer saved valuations with an older report or promote archived monthly evidence into XIRR automatically.
+
+An approved owner-only repair preserves every saved amount, quantity, date and source. Apply a reviewed multi-row repair atomically with an audit trail; do not silently migrate separately owner-bound financial history.
+
+**Why:** Approval to correct ownership does not authorize replacing newer saved values with older statement values or changing linked cash flows, trades or valuation history.
+
+**How to apply:** Validate the target legal owner within the workspace, review the complete selected batch, recheck versions, and reject if owner-bound history needs a separate reconciliation. Keep source rows and prior corrections intact.
+
+Owner repair must serialize with history-producing importers, not only holding editors. Missing per-holding trade links do not prove the absence of associated history.
+
+**Why:** History-only imports can intentionally retain book and owner identity without a current-holding link. A holding-only history query can therefore permit a transfer that strands recorded history under the old owner.
+
+**How to apply:** Use the importer's existing book-level lock and inspect its actual destination evidence. Prefer a conservative book-wide rejection over assuming unlinked history is unrelated.

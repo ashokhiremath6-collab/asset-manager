@@ -9,6 +9,7 @@ import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { AssetEntryMenu } from "@/components/AssetEntryMenu";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 import { IiflHistoricalReportReader } from "@/components/IiflHistoricalReportReader";
+import { IiflOwnershipCorrectionDialog } from "@/components/IiflOwnershipCorrectionDialog";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -121,6 +122,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const [showContractNote, setShowContractNote] = useState(false);
   const [showStatement, setShowStatement] = useState(false);
   const [showHistoricalReports, setShowHistoricalReports] = useState(false);
+  const [showOwnershipCorrection, setShowOwnershipCorrection] = useState(false);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const Icon = config.icon;
 
@@ -264,6 +266,35 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
             </>
           )}
           <DeleteAllButton endpoint={config.apiBase} queryKey={config.queryKey} count={allLineHoldings.length} itemLabel={config.itemLabel} />
+          {config.bucket === "IIFL" && (
+            <>
+              <Button variant="outline" onClick={() => setShowOwnershipCorrection(true)} data-testid="button-correct-iifl-ownership">
+                <Building2 className="h-4 w-4 mr-2" />
+                Correct ownership
+              </Button>
+              <IiflOwnershipCorrectionDialog
+                open={showOwnershipCorrection}
+                onOpenChange={setShowOwnershipCorrection}
+                holdings={holdings.map((holding) => ({
+                  id: holding.id, name: holding.name, entityName: holding.entityName,
+                  currentValue: holding.currentValue, purchaseValue: holding.purchaseValue, purchaseDate: holding.purchaseDate,
+                }))}
+                owners={iiflEntities}
+                ownersLoading={entitiesQuery.isLoading}
+                ownersError={entitiesQuery.isError}
+                onDone={async () => {
+                  await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: [config.queryKey] }),
+                    queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] }),
+                    queryClient.invalidateQueries({ queryKey: ["/api/portfolio"] }),
+                    queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] }),
+                    queryClient.invalidateQueries({ queryKey: ["/api/family-groups"] }),
+                    queryClient.invalidateQueries({ queryKey: ["/api/family-groups/summary"] }),
+                  ]);
+                }}
+              />
+            </>
+          )}
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-holding">
