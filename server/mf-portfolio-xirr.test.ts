@@ -4,6 +4,7 @@ import { calculateMfPortfolioXirr as calculateAtDate, type MfPortfolioPosition }
 import { calculateXIRR } from "../shared/xirr";
 import { calculateMfHoldingPerformance } from "./mf-holding-performance";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
+import { isReviewedMfHistoryExclusion } from "./reviewed-mf-history-exclusions";
 const calculateMfPortfolioXirr = (rows: MfPortfolioPosition[]) => calculateAtDate(rows, new Date("2025-01-01T12:00:00Z"));
 
 const position = (id: string, date: string, amount: number, value: number): MfPortfolioPosition => ({
@@ -44,6 +45,54 @@ const owners = [{ id: "owner", name: "Owner" }];
 const buy = { id: "buy", portfolioId: "p", entityId: "owner", name: "Exited", isin: "INF000000001",
   action: "BUY", quantity: 100, amount: 1000, currency: "INR", tradeDate: "2023-01-01" };
 const sell = { ...buy, id: "sell", action: "SELL", amount: 1300, tradeDate: "2024-01-01" };
+const reviewedObsoleteBuy = {
+  ...buy, id: "32616a5a-83e7-46f3-9b87-4ddc291f21bd",
+  appliedHoldingId: "9e93a91c-b4a2-4408-bc7c-9b23e90f2a5a",
+  entryMode: "HISTORY_ONLY", positionLinkBlocked: true, positionLinkSourceMissing: true,
+  positionLinkReason: "The original holding record is unavailable; this history must reconcile as a separate closed position.",
+  tradeDate: "2026-06-08", quantity: 1.05, amount: 2007.6525, isin: null,
+};
+
+test("the specifically reviewed obsolete history purchase does not block portfolio XIRR or alter holdings", () => {
+  const holding = { id: "current", companyName: "Current fund", entityId: "owner", entityName: "Owner",
+    portfolioId: "p", currency: "INR", quantity: 3.954, currentValue: 8500,
+    purchaseValue: 8000, purchaseDate: "2023-01-01",
+    performance: { asOfDate: "2026-09-30", aggregateFlows: [
+      { date: "2023-01-01", amount: -8000 }, { date: "2026-09-30", amount: 8500 },
+    ], ledgerIds: ["valid-purchase"], unavailableReason: null } };
+  const transactions = [reviewedObsoleteBuy];
+  const before = JSON.stringify({ holding, transactions });
+  const baseline = buildMfPortfolioPositions([holding], [], portfolios, owners);
+  const actual = buildMfPortfolioPositions([holding], transactions, portfolios, owners);
+  assert.deepEqual(actual, baseline);
+  assert.equal(calculateAtDate(actual, new Date("2026-10-01T12:00:00Z")).status, "calculated");
+  assert.equal(JSON.stringify({ holding, transactions }), before, "Saved financial evidence is immutable");
+});
+
+test("other old history, corrections, applied entries and restored associations are not exempted", () => {
+  assert.equal(isReviewedMfHistoryExclusion(reviewedObsoleteBuy), true);
+  for (const changes of [
+    { id: "another-old-entry" }, { id: "replacement", correctionOfTransactionId: reviewedObsoleteBuy.id },
+    { appliedHoldingId: "restored-source" }, { entryMode: "APPLY_TO_HOLDINGS" },
+    { positionLinkBlocked: false }, { positionLinkSourceMissing: false },
+    { positionLinkHistorical: true }, { action: "SELL" }, { tradeDate: "2026-06-09" },
+    { quantity: 1.046 }, { amount: 2000.4342 }, { currency: "USD" }, { isin: "INF000000001" },
+  ]) assert.equal(isReviewedMfHistoryExclusion({ ...reviewedObsoleteBuy, ...changes }), false);
+  const other = { ...reviewedObsoleteBuy, id: "another-old-entry" };
+  const positions = buildMfPortfolioPositions([], [reviewedObsoleteBuy, other], portfolios, owners);
+  assert.equal(positions.length, 1);
+  assert.equal(calculateAtDate(positions, new Date("2026-10-01T12:00:00Z")).status, "unavailable");
+  assert.match(positions[0].reason!, /BUY on 2026-06-08: The original holding record is unavailable/);
+});
+
+test("reversing the reviewed obsolete entry does not revive its predecessor", () => {
+  const original = { ...reviewedObsoleteBuy, id: "original", tradeDate: "2026-02-02", quantity: 2.983 };
+  const replacement = { ...reviewedObsoleteBuy, correctionOfTransactionId: original.id };
+  const reversal = { ...replacement, id: "reversal", action: "SELL",
+    correctionOfTransactionId: null, reversalOfTransactionId: replacement.id };
+  assert.deepEqual(buildMfPortfolioPositions([], [original, replacement, reversal], portfolios, owners), []);
+});
+
 test("exited investments retain purchase and redemption cash flows; unmatched balances block the aggregate", () => {
   const positions = buildMfPortfolioPositions([], [buy, sell], portfolios, owners);
   assert.equal(positions.length, 1);

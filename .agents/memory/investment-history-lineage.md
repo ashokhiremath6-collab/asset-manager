@@ -74,3 +74,9 @@ A retained, independently verified original manual position can also prove a sep
 **Why:** A complete zero-balance ledger against a valid original owner/book reference remains historical evidence after exit; absence of a current listing does not erase its earlier shares.
 
 **How to apply:** Require validated original-source ownership and a complete zero-balance manual cycle; never use this exception to attach to a replacement position or override ambiguous, removed or foreign sources.
+
+An explicitly approved obsolete fund transaction may be excluded from portfolio XIRR at read time without deleting evidence or adjusting the reconciled current balance.
+
+**Why:** The user approved ignoring a specific orphaned, history-only purchase after confirming that the current position already reconciled independently. This approval does not permit excluding all older entries or treating them as closed investments.
+
+**How to apply:** Bind the exception to the exact reviewed record and its unchanged financial facts, history-only mode and verified missing-source state. Resolve correction chains first; changed, relinked or replacement records need fresh review. Keep other unresolved history blocked and describe its actual link failure.

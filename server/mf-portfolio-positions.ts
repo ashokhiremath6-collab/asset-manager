@@ -2,6 +2,7 @@ import { assetDateToIso } from "@shared/asset-date";
 import type { MfPortfolioPosition } from "@shared/mf-portfolio-xirr";
 import { calculateMfHoldingPerformance } from "./mf-holding-performance";
 import { selectCurrentLedgerVersions, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
+import { isReviewedMfHistoryExclusion } from "./reviewed-mf-history-exclusions";
 
 type Transaction = Parameters<typeof calculateMfHoldingPerformance>[0]["transactions"][number];
 export function buildMfPortfolioPositions(holdings: any[], transactions: Transaction[],
@@ -24,6 +25,9 @@ export function buildMfPortfolioPositions(holdings: any[], transactions: Transac
   // historical rows. Partitioning first can resurrect a superseded purchase.
   for (const row of selectCurrentLedgerVersions(transactions)) {
     if (!row.portfolioId || !portfolioIds.has(row.portfolioId) || (row.id && used.has(row.id))) continue;
+    // Only the specifically reviewed obsolete entry is audit-only for this
+    // aggregate. Other unmatched history must continue to block XIRR.
+    if (isReviewedMfHistoryExclusion(row)) continue;
     const rejected = row.positionLinkBlocked && !row.positionLinkHistorical;
     const key = JSON.stringify([row.portfolioId, (row.currency || "").toUpperCase(),
       rejected ? `unlinked:${row.appliedHoldingId || row.id}`
@@ -58,7 +62,11 @@ export function buildMfPortfolioPositions(holdings: any[], transactions: Transac
       entityName: entities.find(e => e.id === first.entityId)?.name || "Unknown",
       portfolioId: first.portfolioId!, currency, closed: true, valuationDate: terminalDate,
       flows: performance.aggregateFlows, ledgerIds: performance.ledgerIds,
-      reason: rejected ? "Saved history has an unresolved position link. It cannot be silently excluded from portfolio XIRR."
+      reason: rejected ? [
+        ...new Set(active.filter(row => row.positionLinkBlocked && !row.positionLinkHistorical)
+          .map(row => `${row.action || "Transaction"} on ${assetDateToIso(row.valueDate || row.tradeDate) || "an unknown date"}: ${row.positionLinkReason || "The saved position link could not be verified."}`)),
+        "Review this history before including it in portfolio XIRR.",
+      ].join(" ")
         : performance.aggregateFlows ? null : "Saved history has an unmatched open balance, invalid dates or currency. It cannot be silently excluded from portfolio XIRR.",
     });
   }
