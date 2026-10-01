@@ -1,6 +1,42 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("alternative staged cash-flow entry", () => {
+  test("saves a single historical transaction without staging and refreshes history", async ({ page }) => {
+    const entries: any[] = [];
+    await page.route("**/api/portfolios/*/cash-flows", route => route.fulfill({ json: entries }));
+    await page.route("**/api/portfolios/*/cash-flows/batch", async route => {
+      const body = route.request().postDataJSON();
+      expect(body.entries).toEqual([{
+        type: "INVESTMENT", date: "2024-04-01", amount: 25000, description: "Initial capital",
+      }]);
+      entries.push({ ...body.entries[0], id: "manual-history-1", currency: "INR" });
+      await route.fulfill({ json: { entries: entries.slice() } });
+    });
+    await page.goto("/alternative-cash-flow-test.html");
+    await page.getByRole("button", { name: "Enter transaction history" }).click();
+    await page.getByTestId("input-alternative-cash-flow-date").fill("01-04-24");
+    await page.getByTestId("input-alternative-cash-flow-amount").fill("25,000");
+    await page.getByTestId("input-alternative-cash-flow-description").fill("Initial capital");
+    await page.getByTestId("button-save-alternative-transaction").click();
+    await expect(page.getByTestId("input-alternative-cash-flow-amount")).toHaveValue("");
+    await expect(page.getByTestId("alternative-staged-count")).toHaveText("0");
+    await page.getByTestId("alternative-record-manual-history-1").locator("summary").click();
+    await expect(page.getByTestId("alternative-cash-flow-entry-panel").getByText("Initial capital").first()).toBeVisible();
+  });
+
+  test("failed single-transaction saves preserve the entered history for retry", async ({ page }) => {
+    await page.route("**/api/portfolios/*/cash-flows", route => route.fulfill({ json: [] }));
+    await page.route("**/api/portfolios/*/cash-flows/batch", route => route.fulfill({ status: 400, json: { message: "Review the transaction date" } }));
+    await page.goto("/alternative-cash-flow-test.html");
+    await page.getByTestId("button-open-alternative-cash-flow-entry").click();
+    await page.getByTestId("input-alternative-cash-flow-date").fill("01-04-24");
+    await page.getByTestId("input-alternative-cash-flow-amount").fill("25000");
+    await page.getByTestId("button-save-alternative-transaction").click();
+    await expect(page.getByText("Nothing was saved", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("input-alternative-cash-flow-amount")).toHaveValue("25000");
+    await expect(page.getByTestId("button-save-alternative-transaction")).toBeEnabled();
+  });
+
   test("saved entries expand to full read-only details on desktop and mobile", async ({ page }) => {
     let writes = 0;
     await page.route("**/api/portfolios/*/cash-flows**", route => {

@@ -627,7 +627,7 @@ export default function Alternatives() {
                 detailActions: [
                   { label: "Reconstruct history", onClick: () => { window.location.href = `/alternatives/${alt.id}`; } },
                   { label: "Upload statement / enter valuation", onClick: () => setStatementAlt(alt) },
-                  { label: "Record cash flow", onClick: () => setCashFlowTargetId(alt.id) },
+                  { label: "Enter transaction history", onClick: () => setCashFlowTargetId(alt.id) },
                   { label: "Open fund page", onClick: () => { window.location.href = `/alternatives/${alt.id}`; } },
                 ],
               }))}
