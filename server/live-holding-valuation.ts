@@ -67,7 +67,10 @@ function fxMark(
 ): ValuationFxMark | undefined {
   if (currency === "INR") {
     return {
-      asOfDate: fx?.requestedDate || quoteDateValue,
+      // INR needs no independently dated FX observation. Tie its identity
+      // rate to the actual close, not a calendar date that may have advanced
+      // in IST while the UTC date-only validator is still on the prior day.
+      asOfDate: quoteDateValue,
       status: "current",
       source: "Indian rupee (identity rate)",
     };

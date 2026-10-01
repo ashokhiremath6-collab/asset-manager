@@ -40,6 +40,57 @@ test("INR quote is not double converted", () => {
   assert.equal(result.currentValueInr, 1000);
 });
 
+test("INR previous-session close stays current across midnight IST and UTC", () => {
+  for (const instant of ["2026-10-01T18:29:00Z", "2026-10-01T18:46:00Z", "2026-10-02T00:01:00Z"]) {
+    const result = valueLiveHolding(
+      { currency: "INR", quantity: 66, purchaseValue: 199669.68, currentValue: 180000, asOfDate: "2026-09-15" },
+      { currency: "INR" },
+      { price: 2816.8, currency: "INR", observedAt: "2026-10-01T10:30:00Z" },
+      { ...fx("INR", 1), requestedDate: "2026-10-02", date: "2026-10-02" },
+      { quoteSymbol: "ADANIENT.NS", now: new Date(instant) },
+    );
+    assert.equal(result.valuation.status, "current", instant);
+    assert.equal(result.valuation.asOfDate, "2026-10-01");
+    assert.equal(result.valuation.expectedDate, "2026-10-01");
+    assert.equal(result.valuation.fx?.asOfDate, "2026-10-01");
+    assert.equal(result.valuation.fx?.status, "current");
+    assert.equal(result.valuation.reason, null);
+    assert.equal(result.currentValue, 66 * 2816.8);
+    assert.equal(result.currentValueInr, 185908.8);
+    assert.equal(result.purchaseValue, 199669.68);
+    assert.equal(result.livePricingUnavailableReason, undefined);
+  }
+});
+
+test("INR midnight fix preserves stale close and future quote safeguards", () => {
+  const holding = { currency: "INR", quantity: 10, currentValue: 90, asOfDate: "2026-09-15" };
+  const identityFx = { ...fx("INR", 1), requestedDate: "2026-10-02", date: "2026-10-02" };
+  const options = { quoteSymbol: "ADANIENT.NS", now: new Date("2026-10-01T18:46:00Z") };
+  const stale = valueLiveHolding(holding, { currency: "INR" },
+    { price: 10, currency: "INR", observedAt: "2026-09-30" }, identityFx, options);
+  assert.equal(stale.valuation.status, "stale");
+  assert.equal(stale.valuation.asOfDate, "2026-09-30");
+  assert.equal(stale.valuation.fx?.status, "current");
+  const future = valueLiveHolding(holding, { currency: "INR" },
+    { price: 10, currency: "INR", observedAt: "2026-10-02" }, identityFx, options);
+  assert.equal(future.currentValue, 90);
+  assert.equal(future.valuation.source, "statement");
+  assert.match(String(future.livePricingUnavailableReason), /dated in the future/);
+});
+
+test("future foreign FX remains unavailable during the IST date crossover", () => {
+  const result = valueLiveHolding(
+    { currency: "USD", quantity: 10, currentValue: 90 },
+    { currency: "USD" },
+    { price: 10, currency: "USD", observedAt: "2026-10-01T17:00:00Z" },
+    { ...fx("USD", 85), requestedDate: "2026-10-02", date: "2026-10-02" },
+    { quoteSymbol: "AAPL", now: new Date("2026-10-01T18:46:00Z") },
+  );
+  assert.equal(result.currentValueInr, null);
+  assert.equal(result.valuation.status, "unavailable");
+  assert.match(String(result.livePricingUnavailableReason), /rate is unavailable/);
+});
+
 test("native value times dated FX is independent of portfolio currency, with no intermediate rounding", () => {
   for (const currency of ["USD", "SGD"] as const) {
     for (const portfolioCurrency of ["INR", "USD", "SGD"]) {
