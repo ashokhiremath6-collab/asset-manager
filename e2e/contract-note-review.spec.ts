@@ -111,6 +111,65 @@ test("a 1,435-fill note confirms once with every source row and no client-suppli
   expect(imports).toBe(1);
 });
 
+test("legacy Kotak .htm uploads use per-fill selection and history-only review", async ({ page }) => {
+  const trades = [
+    {
+      rowId: "a".repeat(64), name: "Example Industries", isin: "INE000A01018",
+      exchange: "NSE", series: "EQ", symbol: "EXAMPLE", action: "BUY",
+      quantity: 10, price: 100, netAmount: 1000, charges: 0, needsReview: false,
+    },
+    {
+      rowId: "b".repeat(64), name: "Sample Technologies", isin: "INE000B01019",
+      exchange: "NSE", series: "EQ", symbol: "SAMPLE", action: "SELL",
+      quantity: 2, price: 200, netAmount: 400, charges: 0, needsReview: false,
+    },
+  ];
+  let parseBody = "";
+  let importCount = 0;
+  await page.route("**/api/entities", route => route.fulfill({ json: [] }));
+  await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [] }));
+  await page.route("**/api/contract-notes/parse", route => {
+    parseBody = route.request().postData() || "";
+    return route.fulfill({ json: {
+      broker: "Kotak Securities", trades, tradeDate: "2026-09-17", noteNumber: "KOTAK-HTML-TEST",
+      parseSessionId: "00000000-0000-4000-8000-000000000004",
+      sourceFormat: "html", documentType: "CONTRACT_NOTE", documentConfidence: 1,
+      warnings: [], alreadyImported: false,
+    } });
+  });
+  await page.route("**/api/contract-notes/reconcile-preview", route => route.fulfill({ json: { items: [], summary: {} } }));
+  await page.route("**/api/contract-notes/import", route => {
+    const payload = route.request().postDataJSON();
+    expect(contractNoteImportRequestSchema.safeParse(payload).success).toBe(true);
+    expect(payload.selectedRowIds).toEqual([trades[0].rowId]);
+    expect(payload.reviewedRowIds).toEqual([]);
+    expect(payload.trades).toBeUndefined();
+    importCount++;
+    return route.fulfill({ json: { noteId: "html-note", imported: 1, entryMode: "HISTORY_ONLY" } });
+  });
+  await page.route("**/api/contract-notes/html-note/holdings-preview", route => route.fulfill({
+    json: { status: "blocked", changes: [], issues: ["Synthetic HTML note: review holdings separately."] },
+  }));
+
+  await page.goto("/contract-note-review-test.html?parse");
+  const fileInput = page.getByTestId("input-contract-note-file");
+  await expect(fileInput).toHaveAttribute("accept", ".pdf,.htm,.html,.csv,.xls,.xlsx");
+  await expect(page.getByText(/Legacy Kotak HTML notes are supported/)).toBeVisible();
+  await page.getByTestId("input-contract-note-file").setInputFiles({
+    name: "legacy-kotak-note.htm",
+    mimeType: "text/html",
+    buffer: Buffer.from("<html><body>Synthetic legacy Kotak note fixture</body></html>"),
+  });
+  await expect(page.getByTestId("row-cn-trade-1")).toBeVisible();
+  expect(parseBody).toContain("legacy-kotak-note.htm");
+  expect(parseBody).toContain("HISTORY_ONLY");
+  await page.getByTestId("checkbox-cn-trade-1").uncheck();
+  await expect(page.getByTestId("button-confirm-contract-note")).toContainText("Record 1 trade");
+  await page.getByTestId("button-confirm-contract-note").click();
+  await expect(page.getByText("Synthetic HTML note: review holdings separately.")).toBeVisible();
+  expect(importCount).toBe(1);
+});
+
 test("preapproval asset summary combines fills and follows selection without importing", async ({ page }) => {
   let imports = 0;
   const base = { name: "Example InvIT", isin: "INE000A01018", exchange: "NSE", series: "EQ",

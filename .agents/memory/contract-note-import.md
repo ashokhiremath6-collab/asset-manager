@@ -152,3 +152,9 @@ When someone needs to correct a disputed stock holding and its history, prefer a
 **Why:** The user explicitly rejected a complex automatic fix and asked for a practical editing window for a trusted analyst. Simplicity does not imply that changing a current holding will resolve duplicated broker-note flows.
 
 **How to apply:** Show owner, dates, source statement, manual candidates, and before/after values clearly; leave imported broker evidence intact and state plainly when a duplicate history gap remains outside what those edits can repair.
+
+Deterministic broker parsers may claim complete extraction only after inventorying all trade-bearing sections in the document, not merely reconciling the first recognized section.
+
+**Why:** Legacy Kotak HTML can reconcile its first summary and annex perfectly while additional sections or headerless physical fills remain unread. These fills can lack a side column because their side comes from a separate total; requiring a side column to detect them silently loses evidence.
+
+**How to apply:** Reject unsupported extra sections and physical-fill signatures outside the verified annex. Reconcile every supported fill, retain exact printed identifier conflicts as blockers, and never extend HTML layout support through an unverified fallback.

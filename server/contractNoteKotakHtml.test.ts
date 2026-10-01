@@ -1,0 +1,201 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseContractNoteFile } from "./contract-note-parser";
+import { parseKotakHtmlContractNote } from "./kotak-html-contract-note";
+
+function syntheticKotakHtml(options: {
+  summaryAmount?: string;
+  removeSecondFill?: boolean;
+  duplicateFirstFill?: boolean;
+  noteDate?: string;
+  annexDate?: string;
+  summaryName?: string;
+  annexName?: string;
+  exchangeCode?: string;
+  fillSymbol?: string;
+  totalSymbol?: string;
+  appendBalancedSecondSection?: boolean;
+  appendUnsupportedTradeSection?: boolean;
+  appendUnheadedTradeSection?: boolean;
+  appendHeaderlessPhysicalFill?: boolean;
+  insertPhysicalFillBeforeAnnexHeader?: boolean;
+} = {}): string {
+  const {
+    summaryAmount = "(158.86)",
+    removeSecondFill = false,
+    duplicateFirstFill = false,
+    noteDate = "15/09/2026",
+    annexDate = noteDate,
+    summaryName = "EXAMPLE &amp; COMPANY LTD",
+    annexName = "EXAMPLE &amp; COMPANY",
+    exchangeCode = "BSE",
+    fillSymbol = "500001 X",
+    totalSymbol = "500001 X",
+    appendBalancedSecondSection = false,
+    appendUnsupportedTradeSection = false,
+    appendUnheadedTradeSection = false,
+    appendHeaderlessPhysicalFill = false,
+    insertPhysicalFillBeforeAnnexHeader = false,
+  } = options;
+  const fills = [
+    `<tr><td>10<td>09:22:29<td>7001<td>${annexDate}10:36:51<td>${fillSymbol}<td>${annexName}<td>2<td>53.10<td>106.20<td>&nbsp;<td>&nbsp;<td>&nbsp;`,
+    `<tr><td>11<td>09:23:29<td>7002<td>${annexDate}10:37:51<td>${fillSymbol}<td>${annexName}<td>1<td>52.90<td>52.90<td>&nbsp;<td>&nbsp;<td>&nbsp;`,
+  ];
+  const fillRows = removeSecondFill ? fills.slice(0, 1) : fills;
+  if (duplicateFirstFill) fillRows.push(fills[0]);
+  let html = `<!doctype html>
+<html><head><meta http-equiv=Content-Type content="text/html; charset=utf-8">
+<script>throw new Error("must not execute");</script></head><body>
+<table><tr><td>CONTRACT NOTE NO.<br>TRADE DATE<br>SETTLEMENT NO<br>SETTLEMENT DATE
+<td>V/R/123456<br>${noteDate}<br>999999<br>16/09/2026
+<tr><td>Contract No.<td>:123456<td>Date<td>:${noteDate}</table>
+<table><tr><td><a href="https://invalid.example/not-fetched" onclick="throw 1">KOTAK SECURITIES LTD. CONTRACT NOTE CUM TAX INVOICE</a>
+<img src="https://invalid.example/not-fetched" onerror="throw 1"></table>
+<table><tr><td>BSE EQUITY<td>MEMBER: BOMBAY STOCK EXCHANGE LIMITED.</table>
+<table>
+<tr><th>Exchange Code<th>Order No<th>Order Time<th>Trade No.<th>Trade Time
+<th>Security/Contract Description<th>Buy/Sell<th>Quantity<th>Gross Rate/ Trade Price Per unit (Rs)
+<th>Brokerage Rate per Unit (Rs)<th>Net Rate per Unit (Rs)<th>Net Total (Before Levies) (Rs)<th>Remarks<th>ISIN
+<tr><td>${exchangeCode}<td>As Per Annex.<td>As Per Annex.<td>As Per Annex.<td>As Per Annex.
+<td>${summaryName}<td>SELL<td>3<td>53.0333<td>0.0796<td>52.9537<td>${summaryAmount}<td><td>INE123A01016
+</table>
+<table>
+<tr><th>ORDER NO<th>ORDER TIME<th>TRADE NO<th>TRADE TIME<th>SYMBOL<th>SCRIP NAME
+<th>TRADE QTY<th>RATE<th>AMOUNT<th>PARTICIPANT CODE<th>CONTRACTED QTY<th>CONTRACTED AMOUNT
+${fillRows.join("\n")}
+<tr><td>&nbsp;<td>&nbsp;<td>Total<td>(S)<td>${totalSymbol}<td>${annexName}<td>3<td>53.0333
+<td>159.10<td>&nbsp;<td>3<td>159.10
+</table>
+<table><tr><td>UCC CODE: TEST CLIENT</table>
+</body></html>`;
+  const strayPhysicalFill = fills[0].replace("<td>7001<td>", "<td>9003<td>");
+  if (insertPhysicalFillBeforeAnnexHeader) {
+    html = html.replace("<table>\n<tr><th>ORDER NO", `<table>\n${strayPhysicalFill}\n<tr><th>ORDER NO`);
+  }
+  const secondBalancedSection = `
+<table>
+<tr><th>Exchange Code<th>Order No<th>Order Time<th>Trade No.<th>Trade Time
+<th>Security/Contract Description<th>Buy/Sell<th>Quantity<th>Gross Rate/ Trade Price Per unit (Rs)
+<th>Brokerage Rate per Unit (Rs)<th>Net Rate per Unit (Rs)<th>Net Total (Before Levies) (Rs)<th>Remarks<th>ISIN
+<tr><td>BSE<td>As Per Annex.<td>As Per Annex.<td>As Per Annex.<td>As Per Annex.
+<td>SECOND EXAMPLE LTD<td>SELL<td>1<td>10.0000<td>0.0100<td>9.9900<td>(9.99)<td><td>INE999A01013
+</table>
+<table>
+<tr><th>ORDER NO<th>ORDER TIME<th>TRADE NO<th>TRADE TIME<th>SYMBOL<th>SCRIP NAME
+<th>TRADE QTY<th>RATE<th>AMOUNT<th>PARTICIPANT CODE<th>CONTRACTED QTY<th>CONTRACTED AMOUNT
+<tr><td>20<td>10:00:00<td>8001<td>${noteDate}10:01:00<td>600002 X<td>SECOND EXAMPLE<td>1<td>10.00<td>10.00<td>&nbsp;<td>&nbsp;<td>&nbsp;
+<tr><td>&nbsp;<td>&nbsp;<td>Total<td>(S)<td>600002 X<td>SECOND EXAMPLE<td>1<td>10.0000
+<td>10.00<td>&nbsp;<td>1<td>10.00
+</table>`;
+  const extraUnsupportedSection = `
+<table><tr><th>Side<th>Quantity<th>Price<th>Amount<th>ISIN
+<tr><td>SELL<td>1<td>10.00<td>10.00<td>INE999A01013</table>`;
+  const extraUnheadedSection = `<table><tr><td>21<td>10:00:00<td>SELL<td>1<td>10.00<td>10.00`;
+  const sections = `${appendBalancedSecondSection ? secondBalancedSection : ""}` +
+    `${appendUnsupportedTradeSection ? extraUnsupportedSection : ""}` +
+    `${appendUnheadedTradeSection ? extraUnheadedSection : ""}` +
+    `${appendHeaderlessPhysicalFill ? `<table>${strayPhysicalFill}</table>` : ""}`;
+  return sections ? html.replace("</body>", `${sections}</body>`) : html;
+}
+
+function bufferOf(source: string, encoding: "utf8" | "latin1" = "utf8"): Buffer {
+  return Buffer.from(source, encoding);
+}
+
+test("legacy Kotak HTML verifies physical fills against main and annex totals", async () => {
+  const result = await parseContractNoteFile(
+    bufferOf(syntheticKotakHtml()),
+    "synthetic-note.HTM",
+    "application/octet-stream",
+  );
+  assert.equal(result.sourceFormat, "html");
+  assert.equal(result.broker, "Kotak Securities Ltd.");
+  assert.equal(result.noteNumber, "123456");
+  assert.equal(result.tradeDate, "2026-09-15");
+  assert.equal(result.sourceMetadata.extractionComplete, true);
+  assert.equal(result.sourceMetadata.extractionVerification, "VERIFIED");
+  assert.equal(result.sourceMetadata.verificationMethod, "KOTAK_HTML_PHYSICAL_ANNEX_AND_MAIN_SUMMARY");
+  assert.equal(result.summaryReconciliationComplete, true);
+  assert.equal(result.trades.length, 2);
+  assert.deepEqual(result.trades.map(row => [row.orderId, row.tradeId, row.action, row.quantity, row.price]), [
+    ["10", "7001", "SELL", 2, 53.1],
+    ["11", "7002", "SELL", 1, 52.9],
+  ]);
+  assert.equal(result.trades[0].exchange, "BSE");
+  assert.equal(result.trades[0].isin, "INE123A01016");
+  assert.match(result.trades[0].rawSourceText || "", /500001 X/);
+  assert.equal(result.trades[0].sourceRows?.length, 1);
+  assert.match(String(result.trades[0].rawIdentifiers?.mainSummaryRawSourceText), /53\.0333/);
+  assert.equal(result.trades[1].sourceRowOrdinal, 1);
+  assert.ok(result.trades[1].rowId);
+  assert.equal(result.trades[0].rawIdentifiers?.mustNotExecute, undefined);
+});
+
+test("HTML/HTM detection and charset/entity handling work without rendering active markup", async () => {
+  const cp1252 = syntheticKotakHtml({
+    summaryName: "CAF\u00c9 &amp; COMPANY LTD",
+    annexName: "CAF\u00c9 &amp; COMPANY",
+  });
+  const cp1252Bytes = bufferOf(cp1252.replace("charset=utf-8", "charset=windows-1252"), "latin1");
+  const decoded = parseKotakHtmlContractNote(cp1252Bytes);
+  assert.equal(decoded.charset, "windows-1252");
+  assert.equal((decoded.parsed?.trades as any[])[0].name, "CAF\u00c9 & COMPANY");
+
+  const utf8Html = syntheticKotakHtml({
+    summaryName: "CAF&#201; &amp; COMPANY LTD",
+    annexName: "CAF&#201; &amp; COMPANY",
+  });
+  const utf8Result = await parseContractNoteFile(bufferOf(utf8Html), "synthetic.html", "text/html");
+  assert.equal(utf8Result.sourceFormat, "html");
+  assert.equal(utf8Result.trades[0].name, "CAF\u00c9 & COMPANY");
+  assert.doesNotMatch(utf8Result.trades[0].rawSourceText || "", /must not execute|https?:\/\//i);
+});
+
+test("missing, duplicate, conflicting, and ambiguous physical evidence fails closed", async () => {
+  for (const [caseIndex, source] of [
+    syntheticKotakHtml({ removeSecondFill: true }),
+    syntheticKotakHtml({ duplicateFirstFill: true }),
+    syntheticKotakHtml({ summaryAmount: "(158.00)" }),
+    syntheticKotakHtml({ noteDate: "31/02/2026" }),
+    syntheticKotakHtml({ annexDate: "16/09/2026" }),
+    syntheticKotakHtml({ annexName: "UNRELATED SECURITY" }),
+    syntheticKotakHtml({ fillSymbol: "500002 X" }),
+    syntheticKotakHtml({ totalSymbol: "500002 X" }),
+    syntheticKotakHtml({ exchangeCode: "MCX" }),
+    syntheticKotakHtml({ exchangeCode: "NSE" }),
+    syntheticKotakHtml({ appendBalancedSecondSection: true }),
+    syntheticKotakHtml({ appendUnsupportedTradeSection: true }),
+    syntheticKotakHtml({ appendUnheadedTradeSection: true }),
+    syntheticKotakHtml({ appendHeaderlessPhysicalFill: true }),
+    syntheticKotakHtml({ insertPhysicalFillBeforeAnnexHeader: true }),
+  ].entries()) {
+    const result = parseKotakHtmlContractNote(bufferOf(source));
+    assert.equal(result.recognized, true);
+    assert.equal(result.parsed, null, `rejection case ${caseIndex} must not verify`);
+  }
+
+  const unsupported = await assert.rejects(
+    parseContractNoteFile(Buffer.from("<html><body><table><tr><td>not a Kotak note</td></tr></table></body></html>"),
+      "statement.html", "text/html"),
+    /Unsupported HTML contract-note layout/,
+  );
+  assert.equal(unsupported, undefined);
+});
+
+test("HTML never falls back to CSV parsing or AI extraction, and unsafe size is rejected", async () => {
+  await assert.rejects(
+    parseContractNoteFile(Buffer.from("date,action,quantity,price\n"), "statement.html", "text/html"),
+    /Unsupported HTML contract-note layout/,
+  );
+  await assert.rejects(
+    parseContractNoteFile(Buffer.alloc(5 * 1024 * 1024 + 1), "huge.htm", "text/html"),
+    /exceeds the 5 MB safety limit/,
+  );
+});
+
+test("ordinary text/plain is not misclassified as CSV", async () => {
+  await assert.rejects(
+    parseContractNoteFile(Buffer.from("A,B\n1,2\n"), "statement.txt", "text/plain"),
+    /Unsupported contract-note file/,
+  );
+});

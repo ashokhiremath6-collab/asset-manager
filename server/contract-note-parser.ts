@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import { PDFParse } from "pdf-parse";
 import * as XLSX from "xlsx";
 import { openai } from "./replit_integrations/image/client";
+import { parseKotakHtmlContractNote } from "./kotak-html-contract-note";
 
 // ---------------------------------------------------------------------------
 // Extended canonical trade shape
@@ -65,7 +66,7 @@ export interface ContractNoteParseResult {
   warnings: string[];
   fileHash: string;
   parserVersion: string;
-  sourceFormat: "pdf" | "csv" | "xlsx" | "xls" | "unknown";
+  sourceFormat: "pdf" | "csv" | "xlsx" | "xls" | "html" | "unknown";
   documentType: string | null;
   documentConfidence: number | null;
   rawTextDigest: string | null;
@@ -75,7 +76,7 @@ export interface ContractNoteParseResult {
 // ---------------------------------------------------------------------------
 // Parser version — bump when logic changes materially
 // ---------------------------------------------------------------------------
-const PARSER_VERSION = "3.4.0";
+const PARSER_VERSION = "3.5.0";
 
 // ---------------------------------------------------------------------------
 // LLM prompt — handles arbitrary broker layouts, preserves verbatim originals
@@ -1573,9 +1574,14 @@ export async function parseContractNoteFile(
   const isPdf =
     lowerMime.includes("pdf") ||
     lowerFilename.endsWith(".pdf");
+  const isHtml =
+    lowerFilename.endsWith(".htm") ||
+    lowerFilename.endsWith(".html") ||
+    lowerMime.includes("text/html") ||
+    lowerMime.includes("application/xhtml+xml");
   const isCsv =
-    lowerMime.includes("csv") ||
-    lowerMime.includes("text/") ||
+    /(?:^|[+/.-])csv(?:$|[;+.-])/.test(lowerMime) ||
+    lowerMime.includes("text/comma-separated-values") ||
     lowerFilename.endsWith(".csv");
   const isXlsx =
     lowerMime.includes("spreadsheetml") ||
@@ -1586,7 +1592,27 @@ export async function parseContractNoteFile(
     lowerMime.includes("application/vnd.ms-excel") ||
     lowerFilename.endsWith(".xls");
 
-  if (isPdf) {
+  if (isHtml) {
+    sourceFormat = "html";
+    const html = parseKotakHtmlContractNote(buffer);
+    if (!html.recognized) {
+      throw new Error("Unsupported HTML contract-note layout. HTML imports are limited to fully verifiable Kotak contract notes; nothing was imported.");
+    }
+    if (!html.parsed) {
+      throw new Error(
+        `${html.reason || "This Kotak HTML contract note could not be verified against its physical annex and printed totals."} ` +
+        "Nothing was imported. Upload a complete, readable Kotak HTML/HTM note or a PDF/CSV export.",
+      );
+    }
+    parsedChunks.push(html.parsed);
+    sourceMetadata.verificationMethod = "KOTAK_HTML_PHYSICAL_ANNEX_AND_MAIN_SUMMARY";
+    sourceMetadata.htmlCharset = html.charset;
+    sourceMetadata.htmlTableCount = html.tableCount;
+    sourceMetadata.deterministicDetailRows = html.detailRowCount;
+    sourceMetadata.deterministicSummaryRows = html.summaryRowCount;
+    sourceMetadata.bytes = buffer.length;
+    rawTextDigest = fileHash.slice(0, 16);
+  } else if (isPdf) {
     sourceFormat = "pdf";
     const pdf = await extractPdfText(buffer);
     extractedPdfText = pdf.text;
@@ -1655,7 +1681,7 @@ export async function parseContractNoteFile(
     sourceMetadata.sheetNames = matrix.sheetNames;
     sourceMetadata.totalRows = matrix.totalRows;
   } else {
-    throw new Error("Unsupported contract-note file. Upload a PDF, CSV, XLS, or XLSX export.");
+    throw new Error("Unsupported contract-note file. Upload a PDF, CSV, XLS, XLSX, HTML, or HTM export.");
   }
 
   if (parsedChunks.length === 0) {
@@ -1680,6 +1706,13 @@ export async function parseContractNoteFile(
   }
   const normalized = normalizeParsedTrades(parsed.trades);
   const reconciled = reconcileTradesWithEquitySummary(normalized.trades, parsed.equitySummary);
+  if (sourceFormat === "html" &&
+      (normalized.trades.length !== (sourceMetadata.deterministicDetailRows as number) ||
+       reconciled.trades.length !== normalized.trades.length ||
+       reconciled.reconciliationComplete !== true ||
+       reconciled.trades.some(trade => trade.needsReview))) {
+    throw new Error("This Kotak HTML contract note did not pass shared fill normalization and security-summary reconciliation. Nothing was imported.");
+  }
   const warnings = [...normalized.warnings, ...reconciled.warnings];
 
   if (rawTextDigest) sourceMetadata.rawTextDigest = rawTextDigest;
@@ -1690,7 +1723,9 @@ export async function parseContractNoteFile(
   sourceMetadata.equitySummaryRows = reconciled.equitySummary.length;
   sourceMetadata.summaryVerifiedTradeRows = reconciled.verifiedTradeCount;
   sourceMetadata.summaryReconciliationComplete = reconciled.reconciliationComplete;
-  sourceMetadata.extractionComplete = sourceMetadata.verificationMethod === "KOTAK_PHYSICAL_FILLS_AND_SUMMARY";
+  sourceMetadata.extractionComplete =
+    sourceMetadata.verificationMethod === "KOTAK_PHYSICAL_FILLS_AND_SUMMARY" ||
+    sourceMetadata.verificationMethod === "KOTAK_HTML_PHYSICAL_ANNEX_AND_MAIN_SUMMARY";
   sourceMetadata.extractionVerification = sourceMetadata.extractionComplete ? "VERIFIED" : "REVIEW_REQUIRED";
   const result = buildResult(
     parsed,

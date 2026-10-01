@@ -77,7 +77,7 @@ type ContractNoteParse = {
   alreadyImported: boolean;
   fileHash?: string | null;
   parserVersion?: string | null;
-  sourceFormat?: string | null;
+  sourceFormat?: "pdf" | "html" | "csv" | "xls" | "xlsx" | "unknown" | null;
   documentType?: string | null;
   documentConfidence?: number | null;
   sourceMetadata?: Record<string, unknown> | null;
@@ -498,11 +498,14 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="space-y-1.5">
           <Label>Contract note file</Label>
-          <input ref={fileRef} type="file" accept=".pdf,.csv,.xls,.xlsx" onChange={handleFile} className="hidden" data-testid="input-contract-note-file" />
+          <input ref={fileRef} type="file" accept=".pdf,.htm,.html,.csv,.xls,.xlsx" onChange={handleFile} className="hidden" data-testid="input-contract-note-file" />
           <Button variant="outline" className="w-full justify-start" onClick={() => fileRef.current?.click()} disabled={parsing} data-testid="button-choose-contract-note">
             {parsing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Upload className="h-4 w-4 mr-2" />}
-            {fileName || "Choose PDF, CSV or Excel"}
+            {fileName || "Choose PDF, HTML, CSV or Excel"}
           </Button>
+          <p className="text-xs text-muted-foreground">
+            PDF, HTML (.htm/.html), CSV, XLS or XLSX. Legacy Kotak HTML notes are supported, with extracted fills checked against the note’s printed totals.
+          </p>
         </div>
         <div className="space-y-1.5">
           <Label>PDF password (if protected)</Label>
