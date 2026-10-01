@@ -8,12 +8,13 @@ import { useToast } from "@/hooks/use-toast";
 
 const endpoint = "/api/iifl-investments/historical-reports";
 type Owner = { id: string; name: string };
-type Holding = { name: string; identifier: string | null; category: string; quantity: number | null; holdingCost: number | null; marketValue: number };
+type Holding = { name: string; identifier: string | null; category: string; quantity: number | null; holdingCost: number | null; marketValue: number; priceDate?: string | null };
 type Transaction = { date: string; type: string; amount: number; holdingName: string | null };
 type CashFlow = { date: string; amount: number; ledgerName: string; narration: string | null };
 type Report = {
   reportDate: string; periodFrom: string | null; periodTo: string | null;
   holdings: Holding[]; transactions: Transaction[]; cashFlows: CashFlow[];
+  cashFlowCoverage?: "not_provided" | "printed_no_data" | "rows_present";
   portfolioTotal: number | null; warnings: string[];
 };
 type SavedReport = {
@@ -30,6 +31,7 @@ const amount = (value: number | null | undefined) =>
   value == null ? "—" : `₹${value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function ReportDetails({ report }: { report: Report }) {
+  const hasPriceDates = report.holdings.some((holding) => holding.priceDate);
   return (
     <div className="space-y-4 text-sm">
       <div className="rounded-md border p-3">
@@ -44,16 +46,23 @@ function ReportDetails({ report }: { report: Report }) {
             <thead><tr className="bg-muted text-left">
               <th className="p-2">Position</th><th className="p-2">Category</th><th className="p-2 text-right">Quantity</th>
               <th className="p-2 text-right">Cost</th><th className="p-2 text-right">Value</th>
+              {hasPriceDates && <th className="p-2">Price as on</th>}
             </tr></thead>
-            <tbody>{report.holdings.map((row, i) => (
-              <tr key={i} className="border-t">
-                <td className="p-2 min-w-48">{row.name}{row.identifier && <span className="block text-muted-foreground">{row.identifier}</span>}</td>
-                <td className="p-2">{row.category}</td>
-                <td className="p-2 text-right">{row.quantity?.toLocaleString("en-IN") ?? "—"}</td>
-                <td className="p-2 text-right">{amount(row.holdingCost)}</td>
-                <td className="p-2 text-right">{amount(row.marketValue)}</td>
-              </tr>
-            ))}</tbody>
+            <tbody>{report.holdings.map((row, i) => {
+              const displayIdentifier = row.category === "BANK" && row.identifier && /^\d{8,24}$/.test(row.identifier)
+                ? `••••${row.identifier.slice(-4)}`
+                : row.identifier;
+              return (
+                <tr key={i} className="border-t">
+                  <td className="p-2 min-w-48">{row.name}{displayIdentifier && <span className="block text-muted-foreground">{displayIdentifier}</span>}</td>
+                  <td className="p-2">{row.category}</td>
+                  <td className="p-2 text-right">{row.quantity?.toLocaleString("en-IN") ?? "—"}</td>
+                  <td className="p-2 text-right">{amount(row.holdingCost)}</td>
+                  <td className="p-2 text-right">{amount(row.marketValue)}</td>
+                  {hasPriceDates && <td className="p-2">{row.priceDate || "—"}</td>}
+                </tr>
+              );
+            })}</tbody>
           </table>
         </div>
       </section>
@@ -68,17 +77,31 @@ function ReportDetails({ report }: { report: Report }) {
           </tr>)}</tbody>
         </table></div>
       </details>
-      <details>
-        <summary className="cursor-pointer font-semibold">Printed cash-flow lines ({report.cashFlows.length})</summary>
-        <p className="text-muted-foreground my-2">These may overlap with transactions or tax deductions; they are not automatically counted again.</p>
-        <div className="overflow-x-auto border rounded-md"><table className="min-w-full text-xs">
-          <thead><tr className="bg-muted text-left"><th className="p-2">Date</th><th className="p-2">Ledger</th><th className="p-2">Narration</th><th className="p-2 text-right">Reported amount</th></tr></thead>
-          <tbody>{report.cashFlows.map((row, i) => <tr key={i} className="border-t">
-            <td className="p-2">{row.date}</td><td className="p-2">{row.ledgerName}</td>
-            <td className="p-2">{row.narration || "—"}</td><td className="p-2 text-right">{amount(row.amount)}</td>
-          </tr>)}</tbody>
-        </table></div>
-      </details>
+      {report.cashFlowCoverage === "not_provided" ? (
+        <section className="rounded-md border p-3">
+          <h3 className="font-semibold">Cash-flow section not provided</h3>
+          <p className="text-muted-foreground mt-1">Its absence does not establish zero flows or complete cash-flow coverage.</p>
+        </section>
+      ) : (
+        <details>
+          <summary className="cursor-pointer font-semibold">
+            {report.cashFlowCoverage === "printed_no_data"
+              ? "Cash-flow section printed a no-data notice"
+              : `Printed cash-flow lines (${report.cashFlows.length})`}
+          </summary>
+          {report.cashFlowCoverage === "printed_no_data" && (
+            <p className="text-muted-foreground my-2">The report printed a no-data notice; this does not establish complete cash-flow coverage.</p>
+          )}
+          <p className="text-muted-foreground my-2">These may overlap with transactions or tax deductions; they are not automatically counted again.</p>
+          <div className="overflow-x-auto border rounded-md"><table className="min-w-full text-xs">
+            <thead><tr className="bg-muted text-left"><th className="p-2">Date</th><th className="p-2">Ledger</th><th className="p-2">Narration</th><th className="p-2 text-right">Reported amount</th></tr></thead>
+            <tbody>{report.cashFlows.map((row, i) => <tr key={i} className="border-t">
+              <td className="p-2">{row.date}</td><td className="p-2">{row.ledgerName}</td>
+              <td className="p-2">{row.narration || "—"}</td><td className="p-2 text-right">{amount(row.amount)}</td>
+            </tr>)}</tbody>
+          </table></div>
+        </details>
+      )}
       {report.warnings.length > 0 && <div className="rounded-md border border-amber-500/40 p-3">
         <strong>Review limits</strong>
         <ul className="list-disc pl-5 mt-1">{report.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>

@@ -54,7 +54,12 @@ test("historical IIFL password is retried and submitted with its selected PDF wh
   let saveBody = "";
   const report = {
     reportDate: "31-03-2024", periodFrom: null, periodTo: "31-03-2024",
-    holdings: [{ name: "Historical Corp", identifier: null, category: "Equity", quantity: 5, holdingCost: 400, marketValue: 500 }],
+    holdings: [
+      { name: "Historical Corp", identifier: null, category: "Equity", quantity: 5, holdingCost: 400, marketValue: 500, priceDate: "2024-03-28" },
+      { name: "Broker cash", identifier: null, category: "BROKER CASH", quantity: null, holdingCost: null, marketValue: -20 },
+      { name: "Bank balance", identifier: "12345678901234", category: "BANK", quantity: null, holdingCost: null, marketValue: 1000 },
+    ],
+    cashFlowCoverage: "not_provided",
     transactions: [], cashFlows: [], portfolioTotal: 500, warnings: [],
   };
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
@@ -91,6 +96,13 @@ test("historical IIFL password is retried and submitted with its selected PDF wh
   await page.getByLabel("PAN/PDF password").fill("history-pan-password");
   await page.getByTestId("button-retry-iifl-historical-password").click();
   await expect(page.getByText("Historical Corp")).toBeVisible();
+  await expect(page.getByText("Cash-flow section not provided")).toBeVisible();
+  await expect(page.getByText("Its absence does not establish zero flows or complete cash-flow coverage.")).toBeVisible();
+  await expect(page.getByText("Printed cash-flow lines (0)")).toHaveCount(0);
+  await expect(page.getByText("2024-03-28")).toBeVisible();
+  await expect(page.getByText("₹-20.00", { exact: true })).toBeVisible();
+  await expect(page.getByText("••••1234", { exact: true })).toBeVisible();
+  await expect(page.getByText("12345678901234", { exact: true })).toHaveCount(0);
   await expect(page.getByTestId("select-iifl-historical-owner")).toBeVisible();
   await page.getByTestId("select-iifl-historical-owner").click();
   await page.getByRole("option", { name: "Test Owner" }).click();

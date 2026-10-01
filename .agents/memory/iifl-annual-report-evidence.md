@@ -3,7 +3,7 @@ name: 360 ONE annual report evidence
 description: How to interpret historical IIFL / 360 ONE Portfolio Analysis Reports safely.
 ---
 
-360 ONE Portfolio Analysis Reports can show an as-of date distinct from their later print date. A financial-year report may contain dated managed-account or AIF holdings, a transaction statement with opening balances and sales, a separate cash-flow statement, and tax-withholding corporate actions. Three annual reports provide annual marks, not monthly history.
+360 ONE Portfolio Analysis Reports can show an as-of date distinct from their later print date. A financial-year report may contain dated managed-account or AIF holdings, a transaction statement with opening balances and sales, a separate cash-flow statement, and tax-withholding corporate actions. Sparse annual marks do not establish monthly history.
 
 **Why:** The transaction and cash-flow sections can refer to the same economic event, while a year's opening balance represents earlier capital rather than a new contribution. Tax deductions can appear as separate lines. Automatically combining these numbers would double-count flows or invent a return; even an "Equity" report category can contain AIF funds rather than ordinary shares.
 
@@ -20,3 +20,9 @@ Protected historical statements must be decrypted only for parsing; preserve the
 **Why:** PAN-based decryption changes the PDF bytes. Fingerprinting a decrypted preview while retaining an encrypted original would make confirmation and duplicate detection inconsistent.
 
 **How to apply:** Authorize the tenant before automatic PAN lookup, keep password retries bound to the selected file, and use original bytes for fingerprinting and archiving. Never retain entered passwords with report records.
+
+Monthly reports may omit a cash-flow section while retaining dated holdings and a transaction-period no-data notice. Such omission establishes neither zero cash flows nor a complete ledger.
+
+**Why:** Actual monthly client reports use two-digit period years and share a family-name heading across distinct client owners. Their cash-equivalent table can contain a negative broker balance plus a separate positive bank-account balance; the subtotal is not the broker balance.
+
+**How to apply:** Resolve ownership from the client/account section, preserve each signed cash line separately, and distinguish absent sections from printed no-data notices. Reconcile all supported holding categories, but never overwrite newer saved valuations with an older report or promote archived monthly evidence into XIRR automatically.

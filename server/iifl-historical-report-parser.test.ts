@@ -147,6 +147,9 @@ function syntheticReport(options: {
   }
 
   put(8, "Cash Flow Statement From 01 Apr 25 to 31 Mar 26", 80, 344);
+  if (options.cashFlowAmount === null) {
+    put(8, "No data available to generate Cash Flow Report", 80, 375);
+  }
   put(8, "Date", 35, 409);
   put(8, "Ledger Name", 111, 409);
   put(8, "Portfolio Name", 241, 409);
@@ -166,6 +169,128 @@ function syntheticReport(options: {
   put(8, "450.00", 913, 725);
   put(8, "Corporate Action Statement From 01 Apr 25 to 31 Mar 26", 80, 760);
 
+  return makePdf(pages);
+}
+
+function monthlySyntheticReport(
+  kind: "trust" | "personal",
+  options: {
+    includeBrokerLabel?: boolean;
+    bankLabel?: string;
+    wrapUnlistedCost?: boolean;
+    unlistedHoldingCost?: string;
+    unlistedMarketValue?: string;
+    unlistedSubtotalCost?: string;
+    unlistedSubtotalMarketValue?: string;
+    unlistedSubtotalQuantity?: string;
+  } = {},
+): Buffer {
+  const pages = Array.from({ length: 8 }, () => [] as Array<{ text: string; x: number; y: number }>);
+  const put = (page: number, text: string, x: number, y: number) => pages[page - 1].push({ text, x, y });
+  put(1, "Report As On Date", 341, 139);
+  put(1, "30 Jun 2026", 367, 160);
+  put(5, "Cash and Cash Equivalents", 44, 746);
+  put(5, kind === "trust" ? "-6,195.00" : "2,245,449.00", 280, 746);
+
+  put(6, "Detailed Holding Statement as on 30 Jun 2026", 82, 157);
+  put(6, "MANAGED ACCOUNTS EQUITY", 847, 235);
+  const putManagedHeader = (page: number, headerY = 299) => {
+    put(page, "Instrument Name", 35, headerY);
+    put(page, "Portfolio Manager", 215, headerY);
+    put(page, "Quantity", 341, headerY);
+    put(page, "Holding Cost *", 406, headerY);
+    put(page, "Net Asset", 519, headerY - 14);
+    put(page, "Value * Holding %", 532, headerY);
+    put(page, "Price As on", 1068, headerY - 27);
+  };
+  putManagedHeader(6);
+  const putManagedRow = (
+    page: number,
+    y: number,
+    name: string,
+    quantity: string,
+    cost: string,
+    marketValue: string,
+    priceDate: string,
+  ) => {
+    put(page, name, 35, y);
+    put(page, "Manager Ltd", 215, y);
+    put(page, quantity, 315, y);
+    put(page, cost, 402, y);
+    put(page, marketValue, 492, y);
+    put(page, "100.00 %", 581, y);
+    put(page, priceDate, 1070, y);
+  };
+
+  if (kind === "trust") {
+    putManagedRow(6, 323, "Managed Equity Position", "100", "1,000.00", "120,150,287.07", "29-Jun-26");
+    put(6, "Total", 30, 393);
+    put(6, "100", 317, 393);
+    put(6, "1,000.00", 402, 393);
+    put(6, "120,150,287.07", 492, 393);
+
+    put(6, "UNLISTED EQUITY", 957, 490);
+    put(6, "Instrument Name", 35, 557);
+    put(6, "Quantity", 259, 557);
+    put(6, "Avg. Cost Unit", 335, 557);
+    put(6, "Cost*", 383, 538);
+    put(6, "Market Value*", 450, 538);
+    put(6, "PriceUnit", 470, 557);
+    put(6, "Holding %", 542, 557);
+    put(6, "Price As On", 1065, 529);
+    put(6, "NATIONAL STOCK EXCHANGE OF", 35, 612);
+    put(6, "INDIA LIMITED", 35, 628);
+    put(6, "39,000.00", 247, 612);
+    const unlistedHoldingCost = options.unlistedHoldingCost ?? "24,180,000.00";
+    if (options.wrapUnlistedCost) {
+      put(6, unlistedHoldingCost.slice(0, -7), 335, 612);
+      put(6, unlistedHoldingCost.slice(-7), 335, 628);
+    } else {
+      put(6, unlistedHoldingCost, 335, 612);
+    }
+    put(6, options.unlistedMarketValue ?? "81,900,000.00", 444, 612);
+    put(6, "2,100.00", 474, 628);
+    put(6, "30-Jun-26", 1068, 612);
+    put(6, "Total", 35, 655);
+    if (options.unlistedSubtotalQuantity) put(6, options.unlistedSubtotalQuantity, 247, 655);
+    put(6, options.unlistedSubtotalCost ?? "24,180,000.00", 321, 655);
+    put(6, options.unlistedSubtotalMarketValue ?? "81,900,000.00", 431, 655);
+
+    put(7, "Detailed Holding Statement as on 30 Jun 2026", 82, 157);
+    put(7, "MANAGED ACCOUNTS DEBT", 867, 206);
+    putManagedHeader(7, 249);
+    putManagedRow(7, 296, "Commercial Yield Position", "100", "4,000,000.00", "5,705,725.45", "29-Jun-26");
+    put(7, "Total", 30, 350);
+    put(7, "100", 317, 350);
+    put(7, "4,000,000.00", 402, 350);
+    put(7, "5,705,725.45", 492, 350);
+  } else {
+    putManagedRow(6, 323, "Equity Position Alpha", "10", "12,000,000.00", "50,202,523.96", "25-Jun-26");
+    putManagedRow(6, 374, "Equity Position Beta", "20", "49,000,000.00", "67,548,447.87", "25-Jun-26");
+    put(6, "Total", 30, 445);
+    put(6, "30", 317, 445);
+    put(6, "61,000,000.00", 402, 445);
+    put(6, "117,750,971.83", 492, 445);
+  }
+
+  const cashPage = 7;
+  const brokerY = kind === "trust" ? 500 : 290;
+  const bankY = kind === "trust" ? 530 : 321;
+  const totalY = kind === "trust" ? 560 : 349;
+  if (options.includeBrokerLabel !== false) put(cashPage, "360 ONE WEALTH BROKER", 30, brokerY);
+  put(cashPage, kind === "trust" ? "-6,195.00" : "-4,720.00", 1040, brokerY);
+  if (kind === "personal") {
+    put(cashPage, options.bankLabel ?? "00000000000000", 30, bankY);
+    put(cashPage, "2,250,169.00", 1040, bankY);
+  }
+  put(cashPage, "Total", 30, totalY);
+  put(cashPage, kind === "trust" ? "-6,195.00" : "2,245,449.00", 1040, totalY);
+
+  put(8, "Transaction Statement Report From 01 Jun 26 to 30 Jun 26", 80, 167);
+  put(8, "No data available to generate Transaction Statement", 80, 200);
+  put(8, "Total Portfolio Value", 868, 200);
+  put(8, kind === "trust" ? "207,749,817.52" : "119,996,420.83", 913, 225);
+  put(8, "Corporate Action Statement From 01 Jun 26 to 30 Jun 26", 80, 760);
   return makePdf(pages);
 }
 
@@ -202,6 +327,7 @@ test("reads dated 360 ONE holdings and signed history without deriving flows", {
     report.holdings[1].name,
   ]);
   assert.equal(report.cashFlows.length, 5);
+  assert.equal(report.cashFlowCoverage, "rows_present");
   assert.deepEqual(report.cashFlows.map((flow) => flow.date), [
     "2025-04-17", "2025-04-24", "2025-05-29", "2026-03-31", "2026-03-31",
   ]);
@@ -221,6 +347,102 @@ test("reads multi-page holdings and shifted statement columns; reconciles the de
   assert.deepEqual(report.holdings.map((holding) => holding.marketValue), [150, 300]);
   assert.equal(report.transactions.length, 1);
   assert.equal(report.cashFlows.length, 1);
+  assert.equal(report.cashFlowCoverage, "rows_present");
+});
+
+test("retains a printed cash-flow no-data notice as distinct from an absent section", async () => {
+  const report = await parseIiflHistoricalReport(syntheticReport({ cashFlowAmount: null }));
+  assert.equal(report.cashFlowCoverage, "printed_no_data");
+  assert.deepEqual(report.cashFlows, []);
+});
+
+test("reads the narrowly supported June monthly trust layout without inferring transactions or cash flows", async () => {
+  const report = await parseIiflHistoricalReport(monthlySyntheticReport("trust", { wrapUnlistedCost: true }));
+  assert.equal(report.reportDate, "2026-06-30");
+  assert.equal(report.periodFrom, "2026-06-01");
+  assert.equal(report.periodTo, "2026-06-30");
+  assert.equal(report.portfolioTotal, 207_749_817.52);
+  assert.deepEqual(report.holdings.map((holding) => holding.category), [
+    "MANAGED ACCOUNTS EQUITY",
+    "UNLISTED EQUITY",
+    "MANAGED ACCOUNTS DEBT",
+    "BROKER CASH",
+  ]);
+  assert.deepEqual(report.holdings.map((holding) => holding.marketValue), [
+    120_150_287.07,
+    81_900_000,
+    5_705_725.45,
+    -6_195,
+  ]);
+  assert.match(report.holdings[1].name, /National Stock Exchange/i);
+  assert.deepEqual(report.holdings.map((holding) => holding.priceDate), [
+    "2026-06-29",
+    "2026-06-30",
+    "2026-06-29",
+    null,
+  ]);
+  assert.equal(report.transactions.length, 0);
+  assert.equal(report.cashFlows.length, 0);
+  assert.equal(report.cashFlowCoverage, "not_provided");
+  assert.ok(report.warnings.some((warning) => /does not establish zero flows or complete cash-flow coverage/.test(warning)));
+});
+
+test("retains personal broker cash and the separate bank row in the monthly portfolio total", async () => {
+  const report = await parseIiflHistoricalReport(monthlySyntheticReport("personal"));
+  assert.equal(report.portfolioTotal, 119_996_420.83);
+  assert.deepEqual(report.holdings.map((holding) => holding.marketValue), [
+    50_202_523.96,
+    67_548_447.87,
+    -4_720,
+    2_250_169,
+  ]);
+  assert.deepEqual(report.holdings.map((holding) => holding.category), [
+    "MANAGED ACCOUNTS EQUITY",
+    "MANAGED ACCOUNTS EQUITY",
+    "BROKER CASH",
+    "BANK",
+  ]);
+  assert.equal(report.holdings[3].identifier, "00000000000000");
+  assert.deepEqual(report.holdings.slice(0, 2).map((holding) => holding.priceDate), [
+    "2026-06-25",
+    "2026-06-25",
+  ]);
+  assert.equal(report.cashFlowCoverage, "not_provided");
+  assert.deepEqual(report.cashFlows, []);
+  assert.deepEqual(report.transactions, []);
+});
+
+test("reconciles full wrapped unlisted-equity row spans to printed subtotals", async () => {
+  await assert.rejects(
+    parseIiflHistoricalReport(monthlySyntheticReport("trust", {
+      wrapUnlistedCost: true,
+      unlistedHoldingCost: "24,181,000.00",
+    })),
+    /unlisted-equity holding costs do not reconcile to the printed subtotal/,
+  );
+  await assert.rejects(
+    parseIiflHistoricalReport(monthlySyntheticReport("trust", {
+      unlistedMarketValue: "81,901,000.00",
+    })),
+    /unlisted-equity market values do not reconcile to the printed subtotal/,
+  );
+  await assert.rejects(
+    parseIiflHistoricalReport(monthlySyntheticReport("trust", {
+      unlistedSubtotalQuantity: "40,000.00",
+    })),
+    /unlisted-equity quantities do not reconcile to the printed subtotal/,
+  );
+});
+
+test("fails closed when monthly cash does not identify broker and bank rows", async () => {
+  await assert.rejects(
+    parseIiflHistoricalReport(monthlySyntheticReport("trust", { includeBrokerLabel: false })),
+    /no separately identifiable broker-cash account row/,
+  );
+  await assert.rejects(
+    parseIiflHistoricalReport(monthlySyntheticReport("personal", { bankLabel: "Unsettled trades" })),
+    /no identifiable numeric bank-account label/,
+  );
 });
 
 test("rejects a detailed-holdings as-on date that differs from the cover date", async () => {

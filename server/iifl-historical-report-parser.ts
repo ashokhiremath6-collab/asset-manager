@@ -8,6 +8,7 @@ export interface IiflHistoricalHolding {
   quantity: number | null;
   holdingCost: number | null;
   marketValue: number;
+  priceDate: string | null;
 }
 
 export interface IiflHistoricalTransaction {
@@ -31,6 +32,7 @@ export interface IiflHistoricalReport {
   holdings: IiflHistoricalHolding[];
   transactions: IiflHistoricalTransaction[];
   cashFlows: IiflHistoricalCashFlow[];
+  cashFlowCoverage: "not_provided" | "printed_no_data" | "rows_present";
   warnings: string[];
   portfolioTotal: number | null;
 }
@@ -254,7 +256,10 @@ function parseReportDate(firstPage: PositionedPage): string {
   return candidates[0].date;
 }
 
-function cleanHoldingName(rawName: string): { name: string; identifier: string | null; category: string } {
+function cleanHoldingName(
+  rawName: string,
+  baseCategory = "MANAGED ACCOUNTS EQUITY",
+): { name: string; identifier: string | null; category: string } {
   let name = normalizeSpaces(rawName);
   const identifierMatch = name.match(/\[([A-Z0-9_-]+)\]\s*$/i);
   const identifier = identifierMatch?.[1] ?? null;
@@ -263,10 +268,10 @@ function cleanHoldingName(rawName: string): { name: string; identifier: string |
   const categoryMatch = name.match(/\((AIF CATEGORY [^)]+)\)\s*$/i);
   const rowCategory = categoryMatch?.[1]?.toUpperCase() ?? null;
   if (categoryMatch) name = name.slice(0, categoryMatch.index).trim();
-  if (!name) unsupported("a managed-account holding has no name");
+  if (!name) unsupported("a holding has no name");
   const category = rowCategory
-    ? `MANAGED ACCOUNTS EQUITY — ${rowCategory}`
-    : "MANAGED ACCOUNTS EQUITY";
+    ? `${baseCategory} — ${rowCategory}`
+    : baseCategory;
   return { name, identifier, category };
 }
 
@@ -320,16 +325,38 @@ function holdingColumnValues(
   };
 }
 
+function unlistedHoldingColumnValues(
+  fragments: NumericFragment[],
+  layout: HoldingTableLayout,
+  holdingCostStartLimit: number,
+  marketValueStartLimit: number,
+): { quantity: number | null; holdingCost: number | null; marketValue: number | null } {
+  return {
+    quantity: numberFromFragments(fragmentsForColumn(
+      fragments, layout.manager, layout.quantity, layout.holdingCost,
+    )),
+    holdingCost: numberFromFragments(fragments.filter((fragment) =>
+      between(fragment.center, layout.quantity, layout.holdingCost, layout.marketValue) &&
+      fragment.start < holdingCostStartLimit,
+    )),
+    marketValue: numberFromFragments(fragments.filter((fragment) =>
+      between(fragment.center, layout.holdingCost, layout.marketValue, layout.holdingPercent) &&
+      fragment.start < marketValueStartLimit,
+    )),
+  };
+}
+
 function parseHoldings(
   pages: PositionedPage[],
   reportDate: string,
   warnings: string[],
+  includeDebt: boolean,
 ): IiflHistoricalHolding[] {
   const holdings: IiflHistoricalHolding[] = [];
   const printedSubtotals: Array<{ quantity: number; holdingCost: number; marketValue: number }> = [];
   let layout: HoldingTableLayout | null = null;
   let inDetailedStatement = false;
-  let inManagedAccountsEquity = false;
+  let activeCategory: "MANAGED ACCOUNTS EQUITY" | "MANAGED ACCOUNTS DEBT" | null = null;
   let activeTable = false;
   let sawDetailedHeading = false;
   let sawManagedAccountsTable = false;
@@ -349,7 +376,12 @@ function parseHoldings(
       }
     }
     if (!inDetailedStatement) continue;
-    if (lineContains(page.lines, /MANAGED ACCOUNTS EQUITY/i)) inManagedAccountsEquity = true;
+    if (lineContains(page.lines, /MANAGED ACCOUNTS EQUITY/i)) {
+      activeCategory = "MANAGED ACCOUNTS EQUITY";
+    } else if (includeDebt && lineContains(page.lines, /MANAGED ACCOUNTS DEBT/i)) {
+      activeCategory = "MANAGED ACCOUNTS DEBT";
+    }
+    if (includeDebt && lineContains(page.lines, /UNLISTED EQUITY/i)) activeTable = false;
     if (lineContains(page.lines, /CASH AND CASH EQUIVALENT|Transaction Statement Report From/i)) {
       activeTable = false;
       inDetailedStatement = false;
@@ -357,8 +389,11 @@ function parseHoldings(
 
     const headerLine = lineContains(page.lines, /Instrument Name/i);
     if (headerLine) {
-      if (!inManagedAccountsEquity) {
-        unsupported("the detailed holdings table is missing its Managed Accounts Equity section label");
+      if (!activeCategory) {
+        unsupported("the detailed holdings table is missing its Managed Accounts section label");
+      }
+      if (activeCategory === "MANAGED ACCOUNTS DEBT" && !includeDebt) {
+        unsupported("the detailed holdings table is in an unsupported category");
       }
       layout = holdingTableLayout(page.lines);
       activeTable = true;
@@ -416,8 +451,11 @@ function parseHoldings(
         values.marketValue == null || values.marketValue < 0) {
         unsupported(`a detected holding row at baseline ${row.y.toFixed(1)} is missing a valid quantity, holding cost, or market value`);
       }
-      const cleaned = cleanHoldingName(rawName);
-      holdings.push({ ...cleaned, ...values, marketValue: values.marketValue });
+      const cleaned = cleanHoldingName(rawName, activeCategory ?? "MANAGED ACCOUNTS EQUITY");
+      const rowDate = includeDebt
+        ? parseDateItems(rowLines.flatMap((line) => line.items))?.iso ?? null
+        : null;
+      holdings.push({ ...cleaned, ...values, marketValue: values.marketValue, priceDate: rowDate });
     }
 
     if (subtotalLine) {
@@ -460,6 +498,154 @@ function parseHoldings(
     }
   } else {
     warnings.push("No detailed-holdings subtotal was available to independently reconcile the extracted positions.");
+  }
+  return holdings;
+}
+
+function parseMonthlyUnlistedHoldings(pages: PositionedPage[]): IiflHistoricalHolding[] {
+  const holdings: IiflHistoricalHolding[] = [];
+  let sawUnlistedTable = false;
+
+  for (const page of pages) {
+    const heading = page.lines.find((line) =>
+      line.items.some((item) => /UNLISTED EQUITY/i.test(item.text)) &&
+      line.items.some((item) => center(item) > 500),
+    );
+    if (!heading) continue;
+
+    const headerLine = page.lines
+      .filter((line) => line.y > heading.y && line.items.some((item) => /^Instrument Name$/i.test(item.text.trim())))
+      .sort((a, b) => a.y - b.y)[0];
+    if (!headerLine) continue;
+    sawUnlistedTable = true;
+
+    const headers = page.lines
+      .filter((line) => Math.abs(line.y - headerLine.y) <= 22)
+      .flatMap((line) => line.items);
+    const instrument = exactHeaderCenter(headers, /^Instrument Name$/i, "unlisted instrument name");
+    const quantity = exactHeaderCenter(headers, /^Quantity$/i, "unlisted quantity");
+    const holdingCost = exactHeaderCenter(headers, /^Cost\s*\*?$/i, "unlisted holding cost");
+    const marketValue = exactHeaderCenter(headers, /^Market Value\s*\*?$/i, "unlisted market value");
+    const priceUnit = exactHeaderCenter(headers, /^Price\s*\/?\s*Unit$/i, "unlisted price-unit");
+    const averageCostUnitHeader = headers.find((item) =>
+      /^Avg\.\s*Cost\s*\/?\s*Unit$/i.test(normalizeSpaces(item.text)),
+    );
+    const holdingCostHeader = headers.find((item) => /^Cost\s*\*?$/i.test(normalizeSpaces(item.text)));
+    const marketValueHeader = headers.find((item) => /^Market Value\s*\*?$/i.test(normalizeSpaces(item.text)));
+    const priceUnitHeader = headers.find((item) => /^Price\s*\/?\s*Unit$/i.test(normalizeSpaces(item.text)));
+    if (!averageCostUnitHeader || !holdingCostHeader || !marketValueHeader || !priceUnitHeader) {
+      unsupported("the unlisted-equity average-cost, cost, value, and price-unit columns were not recognized");
+    }
+    const holdingCostStartLimit = (averageCostUnitHeader.x + holdingCostHeader.x) / 2;
+    const marketValueStartLimit = (marketValueHeader.x + priceUnitHeader.x) / 2;
+    if (!(instrument < quantity && quantity < holdingCost && holdingCost < marketValue && marketValue < priceUnit)) {
+      unsupported("the unlisted-equity table columns are in an unsupported order");
+    }
+    const layout: HoldingTableLayout = {
+      headerY: headerLine.y,
+      nameLimit: (instrument + quantity) / 2,
+      manager: instrument,
+      quantity,
+      holdingCost,
+      marketValue,
+      holdingPercent: priceUnit,
+    };
+
+    const subtotalLine = page.lines.find((line) =>
+      line.y > layout.headerY &&
+      line.items.some((item) => center(item) < layout.nameLimit && /^total\b/i.test(item.text.trim())),
+    );
+    if (!subtotalLine) unsupported("the unlisted-equity table has no printed subtotal");
+    const tableLines = page.lines.filter((line) =>
+      line.y > layout.headerY && (!subtotalLine || line.y < subtotalLine.y),
+    );
+    const candidateRows: PositionedLine[] = [];
+    for (const line of tableLines) {
+      const name = normalizeSpaces(line.items
+        .filter((item) => center(item) < layout.nameLimit)
+        .map((item) => item.text)
+        .join(" "));
+      if (!name || /^total\b/i.test(name)) continue;
+      const fragments = numericFragments([line]);
+      const hasCostOrMarket = fragments.some((fragment) =>
+        between(fragment.center, layout.quantity, layout.holdingCost, layout.marketValue) ||
+        (between(fragment.center, layout.holdingCost, layout.marketValue, layout.holdingPercent) &&
+          fragment.start < marketValueStartLimit));
+      const quantityFragments = fragments.filter((fragment) =>
+        between(fragment.center, layout.manager, layout.quantity, layout.holdingCost));
+      const hasInitialQuantity = quantityFragments.some((fragment) => fragment.start <= layout.quantity);
+      const previousRow = candidateRows[candidateRows.length - 1];
+      const separatedFromPreviousRow = !previousRow || line.y - previousRow.y > 36;
+      if (hasInitialQuantity || (hasCostOrMarket && separatedFromPreviousRow)) candidateRows.push(line);
+    }
+
+    const tableHoldings: IiflHistoricalHolding[] = [];
+    for (let index = 0; index < candidateRows.length; index++) {
+      const row = candidateRows[index];
+      const nextRowY = candidateRows[index + 1]?.y ?? subtotalLine?.y ?? Infinity;
+      const rowLines = page.lines.filter((line) =>
+        line.y >= row.y - 2.5 && line.y < nextRowY - 2.5,
+      );
+      const rawName = normalizeSpaces(rowLines.flatMap((line) => line.items)
+        .filter((item) => center(item) < layout.nameLimit)
+        .sort((a, b) => a.y - b.y || a.x - b.x)
+        .map((item) => item.text)
+        .join(" "));
+      const values = unlistedHoldingColumnValues(
+        numericFragments(rowLines),
+        layout,
+        holdingCostStartLimit,
+        marketValueStartLimit,
+      );
+      if (!rawName || values.quantity == null || values.holdingCost == null ||
+        values.marketValue == null || values.quantity < 0 || values.holdingCost < 0 || values.marketValue < 0) {
+        unsupported("a detected unlisted-equity row has a missing name, quantity, cost, or market value");
+      }
+      const cleaned = cleanHoldingName(rawName, "UNLISTED EQUITY");
+      tableHoldings.push({
+        ...cleaned,
+        quantity: values.quantity,
+        holdingCost: values.holdingCost,
+        marketValue: values.marketValue,
+        priceDate: parseDateItems(rowLines.flatMap((line) => line.items))?.iso ?? null,
+      });
+    }
+
+    if (!tableHoldings.length) {
+      unsupported("the unlisted-equity table contains no readable individual position");
+    }
+    const subtotalLines = page.lines.filter((line) =>
+      line.y >= subtotalLine.y - 2.5 && line.y <= subtotalLine.y + 24,
+    );
+    const subtotal = unlistedHoldingColumnValues(
+      numericFragments(subtotalLines),
+      layout,
+      holdingCostStartLimit,
+      marketValueStartLimit,
+    );
+    if (subtotal.holdingCost == null || subtotal.marketValue == null ||
+      subtotal.holdingCost < 0 || subtotal.marketValue < 0) {
+      unsupported("the unlisted-equity subtotal has unreadable cost or market-value figures");
+    }
+    const sumHoldingCost = tableHoldings.reduce((sum, holding) => sum + (holding.holdingCost ?? 0), 0);
+    if (Math.abs(sumHoldingCost - subtotal.holdingCost) > 0.01) {
+      unsupported("unlisted-equity holding costs do not reconcile to the printed subtotal");
+    }
+    const sumMarketValue = tableHoldings.reduce((sum, holding) => sum + holding.marketValue, 0);
+    if (Math.abs(sumMarketValue - subtotal.marketValue) > 0.01) {
+      unsupported("unlisted-equity market values do not reconcile to the printed subtotal");
+    }
+    if (subtotal.quantity != null) {
+      const sumQuantity = tableHoldings.reduce((sum, holding) => sum + (holding.quantity ?? 0), 0);
+      if (Math.abs(sumQuantity - subtotal.quantity) > 0.01) {
+        unsupported("unlisted-equity quantities do not reconcile to the printed subtotal");
+      }
+    }
+    holdings.push(...tableHoldings);
+  }
+
+  if (sawUnlistedTable && !holdings.length) {
+    unsupported("the unlisted-equity table contains no readable individual position");
   }
   return holdings;
 }
@@ -508,7 +694,11 @@ function fundNameNearMarker(
   return cleanHoldingName(normalized).name;
 }
 
-function parseTransactions(pages: PositionedPage[], warnings: string[]): IiflHistoricalTransaction[] {
+function parseTransactions(
+  pages: PositionedPage[],
+  warnings: string[],
+  allowNoDataWithoutTable: boolean,
+): IiflHistoricalTransaction[] {
   const transactions: IiflHistoricalTransaction[] = [];
   let sectionActive = false;
   let activeHolding: string | null = null;
@@ -518,7 +708,10 @@ function parseTransactions(pages: PositionedPage[], warnings: string[]): IiflHis
 
   for (const page of pages) {
     const heading = lineContains(page.lines, /Transaction Statement Report From/i);
-    const cashHeading = lineContains(page.lines, /Cash Flow Statement From/i);
+    const nextSectionHeading = lineContains(
+      page.lines,
+      /Cash Flow Statement From|Corporate Action Statement From/i,
+    );
     if (heading) {
       const wasActive = sectionActive;
       sectionActive = true;
@@ -529,18 +722,21 @@ function parseTransactions(pages: PositionedPage[], warnings: string[]): IiflHis
       }
     }
     if (!sectionActive) continue;
+    const hasNoDataNotice = normalizeSpaces(page.text).match(/No data available to generate Transaction Statement/i) != null;
+    if (hasNoDataNotice) sawNoDataNotice = true;
     if (lineContains(page.lines, /Scrip\/Portfolio Name/i)) {
       layout = transactionTableLayout(page.lines);
     }
     if (!layout) {
+      if (allowNoDataWithoutTable && hasNoDataNotice) {
+        if (nextSectionHeading) sectionActive = false;
+        continue;
+      }
       unsupported("the transaction table headings could not be located for its dated rows");
     }
 
     const startY = heading?.y ?? -Infinity;
-    const endY = cashHeading?.y ?? Infinity;
-    if (normalizeSpaces(page.text).match(/No data available to generate Transaction Statement/i)) {
-      sawNoDataNotice = true;
-    }
+    const endY = nextSectionHeading?.y ?? Infinity;
 
     const relevantLines = page.lines.filter((line) => line.y > startY && line.y < endY);
     const ordered = [...relevantLines].sort((a, b) => a.y - b.y);
@@ -577,7 +773,7 @@ function parseTransactions(pages: PositionedPage[], warnings: string[]): IiflHis
       });
     }
 
-    if (cashHeading) sectionActive = false;
+    if (nextSectionHeading) sectionActive = false;
   }
 
   if (!sawSection) unsupported("the transaction statement section is missing");
@@ -619,7 +815,11 @@ function cashFlowTableLayout(lines: PositionedLine[]): CashFlowTableLayout {
   return { date, ledger, portfolio, narration, inflow, outflow, cumulative };
 }
 
-function parseCashFlows(pages: PositionedPage[], warnings: string[]): IiflHistoricalCashFlow[] {
+function parseCashFlows(
+  pages: PositionedPage[],
+  warnings: string[],
+  allowMissingSection: boolean,
+): { cashFlows: IiflHistoricalCashFlow[]; coverage: IiflHistoricalReport["cashFlowCoverage"] } {
   const cashFlows: IiflHistoricalCashFlow[] = [];
   let sectionActive = false;
   let layout: CashFlowTableLayout | null = null;
@@ -679,7 +879,13 @@ function parseCashFlows(pages: PositionedPage[], warnings: string[]): IiflHistor
     if (nextHeading) sectionActive = false;
   }
 
-  if (!sawSection) unsupported("the cash-flow statement section is missing");
+  if (!sawSection) {
+    if (!allowMissingSection) unsupported("the cash-flow statement section is missing");
+    warnings.push(
+      "The cash-flow section was not provided; this absence does not establish zero flows or complete cash-flow coverage.",
+    );
+    return { cashFlows, coverage: "not_provided" };
+  }
   if (!cashFlows.length && !sawNoDataNotice) {
     unsupported("the cash-flow table contains neither dated entries nor a no-data notice");
   }
@@ -687,7 +893,10 @@ function parseCashFlows(pages: PositionedPage[], warnings: string[]): IiflHistor
     warnings.push("The report prints a no-data notice alongside the cash-flow section; any dated rows below the table heading were still extracted.");
   }
   warnings.push("Cash-flow values retain their printed signs; this reader does not infer TDS, gross distributions, or net payouts.");
-  return cashFlows;
+  return {
+    cashFlows,
+    coverage: cashFlows.length ? "rows_present" : "printed_no_data",
+  };
 }
 
 function parsePortfolioTotal(pages: PositionedPage[]): number | null {
@@ -701,6 +910,141 @@ function parsePortfolioTotal(pages: PositionedPage[]): number | null {
     .map((item) => parseNumberText(item.text))
     .find((value): value is number => value != null);
   return matchingValue ?? null;
+}
+
+function hasSupportedMonthlyLayout(
+  pages: PositionedPage[],
+  reportDate: string,
+  transactionPeriod: { from: string; to: string } | null,
+): boolean {
+  if (!transactionPeriod || transactionPeriod.to !== reportDate) return false;
+  const date = new Date(`${reportDate}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime())) return false;
+  const monthFrom = `${reportDate.slice(0, 7)}-01`;
+  const monthEnd = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0))
+    .toISOString().slice(0, 10);
+  if (transactionPeriod.from !== monthFrom || transactionPeriod.to !== monthEnd) return false;
+
+  const allText = normalizeSpaces(pages.map((page) => page.text).join(" "));
+  const twoDigitTransactionPeriod = /Transaction Statement Report From\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{2}\s+to\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{2}\b/i
+    .test(allText);
+  const hasNoTransactionData = /No data available to generate Transaction Statement/i.test(allText);
+  const hasDetailedHoldings = pages.some((page) =>
+    lineContains(page.lines, /Detailed Holding Statement as on/i),
+  );
+  const hasPriceAsOn = pages.some((page) =>
+    page.lines.some((line) => line.items.some((item) => /^Price As on$/i.test(item.text.trim()))),
+  );
+  const hasCashFlowSection = pages.some((page) =>
+    lineContains(page.lines, /Cash Flow Statement From/i),
+  );
+  return twoDigitTransactionPeriod && hasNoTransactionData &&
+    hasDetailedHoldings && hasPriceAsOn && !hasCashFlowSection;
+}
+
+function cashSummaryTotal(pages: PositionedPage[]): number {
+  const totals = pages.flatMap((page) => page.lines)
+    .filter((line) => /Cash and Cash Equivalents?/i.test(line.text))
+    .map((line) => numberFromFragments(numericFragments([line]).filter((fragment) =>
+      fragment.center >= 200 && fragment.center < 350,
+    )))
+    .filter((value): value is number => value != null);
+  if (!totals.length) unsupported("the monthly report's cash-and-cash-equivalents total could not be read");
+  if (totals.some((value) => Math.abs(value - totals[0]) > 0.01)) {
+    unsupported("repeated cash-and-cash-equivalents totals disagree");
+  }
+  return totals[0];
+}
+
+function numericBankAccountLabel(line: PositionedLine): string | null {
+  const label = normalizeSpaces(line.items
+    .filter((item) => center(item) < 200)
+    .map((item) => item.text)
+    .join(" "));
+  const compact = label.replace(/[\s-]/g, "");
+  return /^\d{8,24}$/.test(compact) ? compact : null;
+}
+
+function parseMonthlyCashHoldings(pages: PositionedPage[]): IiflHistoricalHolding[] {
+  const summaryTotal = cashSummaryTotal(pages);
+  const holdings: IiflHistoricalHolding[] = [];
+  const brokerRows = pages.flatMap((page) => page.lines
+    .filter((line) => /360 ONE WEALTH BROKER/i.test(line.text))
+    .map((line) => ({ page, line })));
+
+  if (brokerRows.length > 1) {
+    unsupported("the monthly cash section contains multiple broker-cash rows");
+  }
+  if (brokerRows.length === 1) {
+    const { page, line: brokerLine } = brokerRows[0];
+    const readAmount = (row: PositionedLine): number | null =>
+      numberFromFragments(numericFragments([row]).filter((fragment) =>
+        fragment.center >= 950 && fragment.center < 1250,
+      ));
+    const brokerAmount = readAmount(brokerLine);
+    if (brokerAmount == null) unsupported("the broker-cash row has no readable signed value");
+    holdings.push({
+      name: "Broker cash",
+      identifier: null,
+      category: "BROKER CASH",
+      quantity: null,
+      holdingCost: null,
+      marketValue: brokerAmount,
+      priceDate: null,
+    });
+
+    const totalLine = page.lines.find((row) =>
+      row.y > brokerLine.y && row.y <= brokerLine.y + 120 &&
+      row.items.some((item) => center(item) < 200 && /^total\b/i.test(item.text.trim())),
+    );
+    if (!totalLine) unsupported("the broker-cash section has no nearby printed total");
+    const printedTotal = readAmount(totalLine);
+    if (printedTotal == null) unsupported("the cash-section total has no readable value");
+
+    const bankRows = page.lines
+      .filter((row) => row.y > brokerLine.y + 2.5 && row.y < totalLine.y - 2.5)
+      .map((row) => ({ row, amount: readAmount(row) }))
+      .filter((entry): entry is { row: PositionedLine; amount: number } => entry.amount != null);
+    const unrecognizedLabeledRows = page.lines.filter((row) =>
+      row.y > brokerLine.y + 2.5 && row.y < totalLine.y - 2.5 &&
+      row.items.some((item) => center(item) < 200 && item.text.trim()) &&
+      !bankRows.some((entry) => entry.row === row),
+    );
+    if (unrecognizedLabeledRows.length) {
+      unsupported("the monthly cash section contains an unrecognized labeled row between broker cash and its printed total");
+    }
+    if (bankRows.length > 1) {
+      unsupported("the monthly cash section contains unrecognized rows between broker cash and its printed total");
+    }
+    for (const bank of bankRows) {
+      const accountIdentifier = numericBankAccountLabel(bank.row);
+      if (!accountIdentifier) {
+        unsupported("a cash-balance row between broker cash and its printed total has no identifiable numeric bank-account label");
+      }
+      holdings.push({
+        name: "Bank balance",
+        identifier: accountIdentifier,
+        category: "BANK",
+        quantity: null,
+        holdingCost: null,
+        marketValue: bank.amount,
+        priceDate: null,
+      });
+    }
+
+    const detailTotal = holdings.reduce((sum, holding) => sum + holding.marketValue, 0);
+    if (Math.abs(detailTotal - printedTotal) > 0.01) {
+      unsupported("the printed broker-cash and bank rows do not reconcile to their cash-section total");
+    }
+  } else {
+    unsupported("the monthly cash total has no separately identifiable broker-cash account row");
+  }
+
+  const extractedTotal = holdings.reduce((sum, holding) => sum + holding.marketValue, 0);
+  if (Math.abs(extractedTotal - summaryTotal) > 0.01) {
+    unsupported("the signed broker-cash and bank rows do not reconcile to the printed cash total");
+  }
+  return holdings;
 }
 
 /**
@@ -745,26 +1089,48 @@ export async function parseIiflHistoricalReport(buffer: Buffer): Promise<IiflHis
 
     const transactionPeriod = statementPeriod(pages, /Transaction Statement Report/);
     const cashFlowPeriod = statementPeriod(pages, /Cash Flow Statement/);
-    if (!transactionPeriod || !cashFlowPeriod) {
+    const supportedMonthlyLayout = !cashFlowPeriod &&
+      hasSupportedMonthlyLayout(pages, reportDate, transactionPeriod);
+    if (!transactionPeriod || (!cashFlowPeriod && !supportedMonthlyLayout)) {
       unsupported("both transaction and cash-flow statement periods must be present");
     }
-    if (transactionPeriod.from !== cashFlowPeriod.from || transactionPeriod.to !== cashFlowPeriod.to) {
+    if (cashFlowPeriod &&
+      (transactionPeriod.from !== cashFlowPeriod.from || transactionPeriod.to !== cashFlowPeriod.to)) {
       unsupported("transaction and cash-flow section periods do not match");
     }
 
     const warnings: string[] = [];
-    const holdings = parseHoldings(pages, reportDate, warnings);
-    const transactions = parseTransactions(pages, warnings);
-    const cashFlows = parseCashFlows(pages, warnings);
+    const holdings = parseHoldings(pages, reportDate, warnings, supportedMonthlyLayout);
+    if (supportedMonthlyLayout) {
+      const unlistedHoldings = parseMonthlyUnlistedHoldings(pages);
+      const firstDebtIndex = holdings.findIndex((holding) => holding.category.startsWith("MANAGED ACCOUNTS DEBT"));
+      holdings.splice(firstDebtIndex < 0 ? holdings.length : firstDebtIndex, 0, ...unlistedHoldings);
+      holdings.push(...parseMonthlyCashHoldings(pages));
+    }
+    const transactions = parseTransactions(pages, warnings, supportedMonthlyLayout);
+    const parsedCashFlows = parseCashFlows(pages, warnings, supportedMonthlyLayout);
     const portfolioTotal = parsePortfolioTotal(pages);
     if (portfolioTotal == null) {
       unsupported("the total portfolio value could not be read");
+    }
+    if (supportedMonthlyLayout) {
+      const holdingsTotal = holdings.reduce((sum, holding) => sum + holding.marketValue, 0);
+      if (Math.abs(holdingsTotal - portfolioTotal) > 0.01) {
+        unsupported("the monthly equity, debt, unlisted-equity, cash, and bank rows do not reconcile to the printed portfolio total");
+      }
+      if (holdings.some((holding) => holding.priceDate && holding.priceDate !== reportDate)) {
+        warnings.push("Printed position Price As on dates are retained and may differ from the report as-of date.");
+      }
     }
     if (reportDate !== transactionPeriod.to) {
       warnings.push("The report as-of date differs from the transaction/cash-flow period end; both printed dates are retained.");
     }
     warnings.push("Reported XIRR values are not imported or recalculated.");
-    warnings.push("Holdings contain individual Managed Accounts Equity rows only; cash equivalents and table subtotals are excluded. Portfolio total includes the statement's other portfolio components.");
+    if (supportedMonthlyLayout) {
+      warnings.push("The monthly holdings include individual Managed Accounts Equity and Debt rows, unlisted-equity positions, and separate signed broker-cash/bank rows; table subtotals are excluded.");
+    } else {
+      warnings.push("Holdings contain individual Managed Accounts Equity rows only; cash equivalents and table subtotals are excluded. Portfolio total includes the statement's other portfolio components.");
+    }
 
     return {
       reportDate,
@@ -772,7 +1138,8 @@ export async function parseIiflHistoricalReport(buffer: Buffer): Promise<IiflHis
       periodTo: transactionPeriod.to,
       holdings,
       transactions,
-      cashFlows,
+      cashFlows: parsedCashFlows.cashFlows,
+      cashFlowCoverage: parsedCashFlows.coverage,
       warnings,
       portfolioTotal,
     };
