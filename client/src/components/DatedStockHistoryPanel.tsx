@@ -4,17 +4,34 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { compareCurrentStockRows } from "@shared/stock-current-comparison";
+import { assetDateToIso } from "@shared/asset-date";
+
+export const DIRECT_STOCKS_FIRST_DATE = "2026-04-01";
+const isValidIso = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && assetDateToIso(date) === date;
 
 export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabel, currentHoldings = [],
-  visibleHoldings = [], tableScopeLabel = "All stocks", currentLoading = false, onShowAllStocks }: {
+  visibleHoldings = [], tableScopeLabel = "All stocks", currentLoading = false, onShowAllStocks,
+  positionDate }: {
   entityIds?: string[] | null; includeUnassigned?: boolean;
   scopeLabel?: string; currentHoldings?: any[]; visibleHoldings?: any[]; tableScopeLabel?: string;
   currentLoading?: boolean; onShowAllStocks?: () => void;
+  /** Controlled, automatically loaded main-page holdings view. */
+  positionDate?: string;
 }) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  const [mode, setMode] = useState<"position" | "bridge">("position");
-  const [from, setFrom] = useState(today), [to, setTo] = useState(today);
-  const [range, setRange] = useState<{ from: string; to: string; mode: string } | null>(null);
+  const controlledPosition = positionDate !== undefined;
+  const [modeState, setMode] = useState<"position" | "bridge">("position");
+  const [fromState, setFrom] = useState(today), [toState, setTo] = useState(today);
+  const [submittedRange, setRange] = useState<{ from: string; to: string; mode: string } | null>(null);
+  const mode = controlledPosition ? "position" : modeState;
+  const from = controlledPosition ? positionDate : fromState;
+  const to = controlledPosition ? positionDate : toState;
+  const valid = isValidIso(to) && to <= today
+    && (!controlledPosition || to >= DIRECT_STOCKS_FIRST_DATE)
+    && (mode === "position" || (isValidIso(from) && from <= to));
+  const range = controlledPosition
+    ? valid ? { from: to, to, mode: "position" } : null
+    : submittedRange;
   const { privacyMode } = usePrivacy();
   const query = useQuery<any>({
     queryKey: ["direct-stock-dated-history", range, entityIds, includeUnassigned], enabled: !!range, retry: false,
@@ -32,7 +49,6 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
   const money = (v: number | null, currency: string) => v == null ? "Unavailable" :
     privacyMode ? "••••" : `${currency} ${v.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
   const shares = (q: number | null) => q == null ? "Unverified" : q.toLocaleString("en-IN", { maximumFractionDigits: 6 });
-  const valid = !!to && to <= today && (mode === "position" || (!!from && from <= to));
   const draft = { from: mode === "position" ? to : from, to, mode };
   const matchesDraft = JSON.stringify(draft) === JSON.stringify(range);
   const switchMode = (nextMode: "position" | "bridge") => {
@@ -58,11 +74,19 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
     return rows.some(h => typeof h.currentValue !== "number" || !Number.isFinite(h.currentValue))
       ? null : rows.reduce((n, h) => n + h.currentValue, 0);
   };
-  return <details className="rounded-lg border bg-card p-4" data-testid="dated-stock-history">
-    <summary className="cursor-pointer font-semibold">Historical positions &amp; Direct Stocks bridge</summary>
+  const Panel = controlledPosition ? "section" : "details";
+  return <Panel className="rounded-lg border bg-card p-4"
+    data-testid={controlledPosition ? "direct-stock-dated-holdings" : "dated-stock-history"}>
+    {controlledPosition
+      ? <h3 className="font-semibold">Direct Stocks · historical holdings</h3>
+      : <summary className="cursor-pointer font-semibold">Historical positions &amp; Direct Stocks bridge</summary>}
     <div className="mt-4 space-y-4">
       <p className="text-sm text-muted-foreground">Reconstruct recorded holdings at a past day’s close, or compare two closing positions. Read-only: current holdings, trades and bank balances are never changed.</p>
-      <section className="rounded border p-3 text-sm space-y-2" data-testid="stock-history-scope">
+      {controlledPosition && <p className="text-sm text-muted-foreground">
+        All stocks · {scopeLabel || "Selected owners"}. Shares and values are for the selected date, including positions since sold.
+        Missing evidence remains unavailable; today’s balances are not substituted.
+      </p>}
+      {!controlledPosition && <section className="rounded border p-3 text-sm space-y-2" data-testid="stock-history-scope">
         <p><strong>History scope: All stocks · {scopeLabel || "Selected owners"}</strong></p>
         <p>History includes recorded exits. Strategy, search and sector filters on the holdings table do not restrict this report.</p>
         {currentLoading ? <p>Loading current holdings for comparison…</p> : currentCurrencies.map(currency => <div key={currency}>
@@ -79,8 +103,8 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
           {tableScopeLabel !== "All stocks" && onShowAllStocks && <Button variant="outline" onClick={onShowAllStocks}>Show all stocks in table</Button>}
         </div>
         <p className="text-xs text-muted-foreground">Current values use the holdings page’s dated prices. A same-date check compares quantities, values and price dates; it does not assume every mark is today’s close.</p>
-      </section>
-      <div className="flex flex-wrap gap-2">
+      </section>}
+      {!controlledPosition && <><div className="flex flex-wrap gap-2">
         <Button variant={mode === "position" ? "default" : "outline"} onClick={() => switchMode("position")}>Position on a date</Button>
         <Button variant={mode === "bridge" ? "default" : "outline"} onClick={() => switchMode("bridge")}>Movement bridge</Button>
       </div>
@@ -91,13 +115,21 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
           const next = { from: mode === "position" ? to : from, to, mode };
           if (JSON.stringify(next) === JSON.stringify(range)) void query.refetch(); else setRange(next);
         }}>{query.isFetching ? "Reconstructing…" : "Show history"}</Button>
-      </div>
-      {!valid && <p role="alert" className="text-sm text-destructive">{!to || (mode === "bridge" && !from)
+      </div></>}
+      {!valid && <p role="alert" className="text-sm text-destructive">{controlledPosition
+        ? `Choose a valid holdings date from 1 April 2026 through ${today}.`
+        : !to || (mode === "bridge" && !from)
         ? "Choose both dates to compare the stock values." : to > today ? "Choose an end date on or before today."
         : "The start date must be on or before the end date."}</p>}
       {valid && range && !matchesDraft && <p role="status" className="text-sm text-muted-foreground">Dates changed. Click Show history to calculate the selected dates.</p>}
-      {query.isError && matchesDraft && <p role="alert" className="text-sm text-destructive">{(query.error as Error).message}</p>}
-      {query.data && !query.isFetching && matchesDraft && <div className="space-y-3">
+      {controlledPosition && valid && query.isFetching && <p role="status" className="text-sm text-muted-foreground">
+        Loading holdings and values for {to}…
+      </p>}
+      {query.isError && matchesDraft && <div role="alert" className="text-sm text-destructive">
+        <p>{(query.error as Error).message}</p>
+        <Button variant="outline" size="sm" className="mt-2" onClick={() => void query.refetch()}>Retry</Button>
+      </div>}
+      {valid && query.data && !query.isFetching && !query.isError && matchesDraft && <div className="space-y-3">
         {comparison && <section className="rounded border p-3 text-sm" data-testid="stock-current-comparison">
           <h3 className="font-semibold">Same-date check · {today} · All stocks</h3>
           <p>{comparison.matched} holdings match the current table’s full scope; {comparison.differences.length} differences require attention.</p>
@@ -142,7 +174,8 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
           {range?.mode === "bridge" && <><td className="p-2">{money(r.purchases, r.currency)} / {money(r.sales, r.currency)}</td>
             <td className="p-2">{money(r.income, r.currency)} / {money(r.fees, r.currency)}</td><td className="p-2">{money(r.marketMovement, r.currency)}</td></>}
           <td className="p-2 text-xs">{r.quantityStatus === "verified" ? "Quantity reconciled" : "History unresolved"}
-            <p>Prices: {r.startValuationDate || "—"} / {r.endValuationDate || "—"}</p>
+            <p>{controlledPosition ? `Price date: ${r.endValuationDate || "—"}` :
+              `Prices: ${r.startValuationDate || "—"} / ${r.endValuationDate || "—"}`}</p>
             {r.valuationEstimated && <p className="text-muted-foreground">Estimated using latest available earlier close.</p>}
             {r.reasons?.length > 0 && <details><summary className="cursor-pointer text-amber-700">Why unavailable</summary>{r.reasons.map((s: string) => <p key={s}>{s}</p>)}</details>}
             {!!r.events?.length && <details><summary className="cursor-pointer underline">{r.events.length} period entries</summary>
@@ -154,5 +187,5 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
         <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Coverage and calculation notes</summary>{query.data.warnings.map((s: string) => <p key={s}>{s}</p>)}</details>
       </div>}
     </div>
-  </details>;
+  </Panel>;
 }

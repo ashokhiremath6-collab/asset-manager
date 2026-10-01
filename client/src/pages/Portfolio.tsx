@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
 import { DirectStockHistoryIssues } from "@/components/DirectStockHistoryIssues";
-import { DatedStockHistoryPanel } from "@/components/DatedStockHistoryPanel";
+import { DatedStockHistoryPanel, DIRECT_STOCKS_FIRST_DATE } from "@/components/DatedStockHistoryPanel";
 import { AssetEntryMenu, AssetEntryAction } from "@/components/AssetEntryMenu";
 import { StockMergerDialog } from "@/components/StockMergerDialog";
 import { Input } from "@/components/ui/input";
@@ -112,6 +112,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [showCategoryManager, setShowCategoryManager] = useState(false);
   const [categoryHolding, setCategoryHolding] = useState<any | null>(null);
   const [stockCategoryFilter, setStockCategoryFilter] = useState("all");
+  const [holdingsDate, setHoldingsDate] = useState("");
 
   const { data: allPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -137,6 +138,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const isMutualFundPortfolio = portfolioMeta?.type === "MUTUAL_FUND" || portfolioMeta?.type === "EQUITY_MF";
   const isDirectEquity = !portfolioMeta?.type || portfolioMeta.type === "DIRECT_EQUITY";
   const isSubPortfolio = !!portfolioMeta?.type && portfolioMeta.type !== "DIRECT_EQUITY";
+  const historicalStocksView = isDirectEquity && !isSubPortfolio && !!holdingsDate;
   const { data: stockCategories } = useQuery<any[]>({
     queryKey: ["stock-categories", portfolioId],
     queryFn: () => api.getStockCategories(portfolioId!),
@@ -754,8 +756,20 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </SelectContent>
             </Select>
           </div>
+          <label className="text-xs font-medium text-muted-foreground">
+            Holdings date
+            <Input type="date" className="mt-1 w-40" aria-label="Direct stocks holdings date"
+              data-testid="input-direct-stocks-holdings-date" min={DIRECT_STOCKS_FIRST_DATE} max={todayIso}
+              value={holdingsDate || todayIso}
+              onChange={event => setHoldingsDate(event.target.value === todayIso ? "" : event.target.value)} />
+          </label>
+          <Button variant="outline" size="sm" disabled={!holdingsDate}
+            data-testid="button-direct-stocks-current" onClick={() => setHoldingsDate("")}>
+            Current holdings
+          </Button>
           <Select
             value={stockCategoryFilter}
+            disabled={historicalStocksView}
             onValueChange={(value) => {
               setStockCategoryFilter(value);
               setSectorFilter("all");
@@ -779,6 +793,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             <button
               className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
               onClick={() => setViewMode("list")}
+              disabled={historicalStocksView}
               data-testid="button-direct-stocks-view-list"
             >
               <List className="size-3.5" /> List
@@ -786,6 +801,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             <button
               className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "portfolios" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
               onClick={() => setViewMode("portfolios")}
+              disabled={historicalStocksView}
               data-testid="button-direct-stocks-view-portfolios"
             >
               <LayoutGrid className="size-3.5" /> Portfolios
@@ -794,6 +810,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         </div>
       )}
 
+      {historicalStocksView ? <DatedStockHistoryPanel
+        positionDate={holdingsDate} entityIds={directHistoryScope.entityIds}
+        includeUnassigned={directHistoryScope.includeUnassigned} scopeLabel={directHistoryScope.label}
+      /> : <>
       {isDirectEquity && !isSubPortfolio && (
         <Card className="border-primary/20" data-testid="card-direct-stocks-portfolio-xirr">
           <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -1372,6 +1392,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           </CardContent>
         </Card>
       ) : null}
+
+      </>}
 
       {/* Upload Preview Dialog */}
       <Dialog open={showPasswordDialog} onOpenChange={(open) => { if (!open) { setShowPasswordDialog(false); setPendingPdfFile(null); setPdfPassword(""); } }}>
