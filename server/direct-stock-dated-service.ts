@@ -11,7 +11,10 @@ import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { historicalHoldingValue, type HistoricalHoldingValue } from "./historical-gains-valuation";
 import { buildDatedStockHistory } from "./direct-stock-dated-history";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
-import { loadSecurityQuoteResolver, resolveSecurityFromDatabase, type SecurityQuoteResolver } from "./security-master";
+import {
+  loadSecurityQuoteResolver, normalizeSecurityIsin, normalizeSecurityTicker, resolveSecurityFromDatabase,
+  type SecurityQuoteResolver,
+} from "./security-master";
 import { resolveApprovedQuoteSymbol } from "./live-quote-symbol";
 import type { CompleteHistorySecurity } from "./direct-equity-complete-history";
 import type { GainsPortfolio } from "./historical-gains-valuation";
@@ -26,6 +29,111 @@ export function datedStockPriceHolding(security: CompleteHistorySecurity, book: 
   if (approved && approved.status !== "listed") return null;
   const ticker = resolveApprovedQuoteSymbol(holding, approved ?? null, book.market, resolver.officialNseSymbols);
   return { ...holding, ticker: ticker || holding.ticker, market: approved?.market || book.market };
+}
+
+/**
+ * Fill missing current identifiers from the trusted global directory. Older
+ * statement identifiers are eligible only through the exact server-owned
+ * position lineage and matching owner/book/account/currency scope.
+ */
+export function normalizeDatedStockCurrentIdentities<T extends Record<string, any>>(
+  holdings: T[], resolver: SecurityQuoteResolver, lineageRows: T[] = holdings,
+): T[] {
+  return holdings.map(holding => {
+    let sourceIsin: string | null = null;
+    let lineageConflict = false;
+    if (!holding.isin && holding.positionId) {
+      const priorIsins = new Map<string, string>();
+      for (const prior of lineageRows) {
+        if (prior.id === holding.id || prior.positionId !== holding.positionId ||
+          prior.portfolioId !== holding.portfolioId || (prior.entityId || null) !== (holding.entityId || null) ||
+          (prior.accountId || null) !== (holding.accountId || null) ||
+          (prior.currency || "INR").toUpperCase() !== (holding.currency || "INR").toUpperCase() ||
+          !prior.snapshotDate || !holding.snapshotDate || prior.snapshotDate >= holding.snapshotDate) continue;
+        const isin = normalizeSecurityIsin(prior.isin);
+        if (isin) priorIsins.set(isin, prior.isin);
+      }
+      if (priorIsins.size === 1) sourceIsin = Array.from(priorIsins.values())[0];
+      else if (priorIsins.size > 1) lineageConflict = true;
+    }
+
+    const candidate = sourceIsin ? { ...holding, isin: sourceIsin } : holding;
+    const approved = !lineageConflict ? resolveSecurityFromDatabase(candidate, resolver) : undefined;
+    const exactIdentityMatches = [
+      holding.securityId ? resolver.byId.get(holding.securityId) : undefined,
+      candidate.isin ? resolver.byIsin.get(normalizeSecurityIsin(candidate.isin) || "") : undefined,
+      candidate.ticker ? resolver.byTicker.get(normalizeSecurityTicker(candidate.ticker) || "") : undefined,
+    ].filter(Boolean);
+    const ids = new Set(exactIdentityMatches.map(identity => identity!.id));
+    const currentIsin = normalizeSecurityIsin(candidate.isin);
+    const approvedIsin = normalizeSecurityIsin(approved?.normalizedIsin);
+    const conflict = lineageConflict || (!!approved &&
+      (ids.size > 1 || (currentIsin && (!approvedIsin || currentIsin !== approvedIsin))));
+    if (conflict) {
+      return { ...holding, __datedStockIdentityIssue:
+        "Conflicting security identity evidence; existing identifiers were preserved and no directory identity was applied." } as T;
+    }
+
+    // resolveSecurityFromDatabase also supports exact persisted aliases. Do not
+    // let a name alias repair a row that already contains an unrecognized ID.
+    const hasStoredIdentity = !!(holding.securityId || candidate.isin || holding.ticker);
+    const hasExactEvidence = exactIdentityMatches.length > 0;
+    const aliasOnly = !hasStoredIdentity && !!approved;
+    if (sourceIsin && !resolver.byIsin.has(normalizeSecurityIsin(sourceIsin) || "") && !lineageConflict) {
+      return { ...holding, isin: sourceIsin } as T;
+    }
+    if (!approved || approved.status === "unresolved" || (!hasExactEvidence && !aliasOnly)) {
+      return lineageConflict
+        ? { ...holding, __datedStockIdentityIssue:
+          "Conflicting source identifiers exist in the same saved position lineage; no identity was inferred." } as T
+        : holding;
+    }
+    return {
+      ...holding,
+      ...(sourceIsin && !holding.isin ? { isin: sourceIsin } : {}),
+      ...(!holding.isin && approved.normalizedIsin ? { isin: approved.normalizedIsin } : {}),
+      ...(!holding.ticker && approved.providerTicker ? { ticker: approved.providerTicker } : {}),
+    } as T;
+  });
+}
+
+export type DatedStockDisplayHolding = {
+  id: string;
+  companyName: string;
+  entityId: string | null;
+  entityName: string | null;
+  sector: string | null;
+  isin: string | null;
+  ticker: string | null;
+  portfolioId: string | null;
+  portfolioName: string | null;
+  accountId: string | null;
+  purchaseDate: string | null;
+};
+
+/** Nonfinancial identity metadata only; no period or current financial data is added. */
+export function datedStockDisplayHolding(security: CompleteHistorySecurity, current: any[],
+  prepared: any[], portfolios: any[]): DatedStockDisplayHolding {
+  const holdingId = security.securityKey.startsWith("holding:")
+    ? security.securityKey.slice("holding:".length) : null;
+  const holding = holdingId ? current.find(row => row.id === holdingId) : undefined;
+  const eventIds = new Set((security.workingHistory?.events || []).map(event => event.id));
+  const sourceRow = holding ? undefined : prepared.find(row => eventIds.has(row.id));
+  const portfolioId = holding?.portfolioId || sourceRow?.portfolioId || security.workingHistory?.portfolioId || null;
+  const portfolio = portfolios.find(row => row.id === portfolioId);
+  return {
+    id: holding?.id || security.securityKey,
+    companyName: holding?.companyName || holding?.name || sourceRow?.name || security.name,
+    entityId: holding?.entityId ?? sourceRow?.entityId ?? security.entityId,
+    entityName: holding?.entityName ?? sourceRow?.entityName ?? security.entityName,
+    sector: holding?.sector ?? holding?.rawRowJson?.sector ?? null,
+    isin: holding?.isin || security.workingHistory?.isin || sourceRow?.isin || null,
+    ticker: holding?.ticker || holding?.symbol || security.workingHistory?.ticker || sourceRow?.ticker || sourceRow?.symbol || null,
+    portfolioId,
+    portfolioName: holding?.portfolioName || sourceRow?.portfolioName || portfolio?.name || null,
+    accountId: holding?.accountId || null,
+    purchaseDate: holding?.purchaseDate || null,
+  };
 }
 
 /** Tenant-scoped read only. Originals, fills, corrections and holdings are never rewritten. */
@@ -48,13 +156,22 @@ export async function loadDatedStockContext(tx: any, tenantId: string,
     const selected = selectDashboardSnapshotForScope(portfolio, snapshotsWithHoldings.map(s => ({
       ...s, holdings: s.holdings.map(h => byId.get(h.id) || h),
     })), null, false);
-    return { portfolio, latest: selected?.latest, holdings: (selected?.holdings || []).map(h => ({
+    const holdings = (rows: any[]) => rows.map(h => ({
       ...h, portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null,
       currency: h.currency || portfolio.currency || "INR", terminalDate: null,
-    })) };
+    }));
+    return {
+      portfolio, latest: selected?.latest, holdings: holdings(selected?.holdings || []),
+      lineageHoldings: holdings(snapshotsWithHoldings.flatMap(s => s.holdings)),
+    };
   }));
-  const current = markDirectStockIdentityConflicts(dedupeCurrentPortfolioEntries(entries).flatMap(e => e.holdings))
-    .filter(h => matchesEntity(h.entityId, entityNames[h.entityId || ""]));
+  const lineageHoldings = entries.flatMap(entry => entry.lineageHoldings);
+  const normalizedCurrent = normalizeDatedStockCurrentIdentities(
+    dedupeCurrentPortfolioEntries(entries).flatMap(e => e.holdings), quoteResolver, lineageHoldings);
+  const identityIssues = new Map(normalizedCurrent.map(h => [h.id, (h as any).__datedStockIdentityIssue]));
+  const current = markDirectStockIdentityConflicts(normalizedCurrent).map(h => ({
+    ...h, workingHistoryIssue: [h.workingHistoryIssue, identityIssues.get(h.id)].filter(Boolean).join(" ") || undefined,
+  })).filter(h => matchesEntity(h.entityId, entityNames[h.entityId || ""]));
   const selectedRows = selectDirectStockReportRows(selectEffectiveDirectEquityLedgerRows({
     ledgerRows: selectCurrentLedgerVersions(transactions).filter(t => t.portfolioType === "DIRECT_EQUITY" && t.assetType === "equity" &&
       matchesEntity(t.entityId, t.entityName)), contractNoteImports: notes,
@@ -90,6 +207,12 @@ export async function datedStocksFromContext(context: Awaited<ReturnType<typeof 
         ]);
       } finally { if (timer) clearTimeout(timer); }
     },
+  });
+  result.investments = result.investments.map(row => {
+    const security = report.currencies.flatMap(c => c.securities).find(s =>
+      `${s.entityId || "unassigned"}|${s.currency}|${s.securityKey}` === row.key);
+    return security ? { ...row, displayHolding: datedStockDisplayHolding(
+      security, context.current, context.prepared, context.portfolios) } : row;
   });
   if (currentValues && to === today) result.warnings.unshift(
     "Today's boundary uses the current holdings page's dated valuation marks, including dated statement values where no eligible market quote exists. Their actual observation dates are preserved; they are not relabelled as today's closing prices.");

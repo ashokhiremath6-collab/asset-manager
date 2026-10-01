@@ -1,6 +1,26 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
+const displayHolding = (
+  id: string,
+  companyName: string,
+  entityId: string,
+  entityName: string,
+  sector: string,
+  purchaseDate: string | null = null,
+) => ({
+  id,
+  companyName,
+  entityId,
+  entityName,
+  sector,
+  isin: `TEST${id.toUpperCase()}`,
+  ticker: id.toUpperCase(),
+  portfolioId: "direct",
+  portfolioName: "Direct Equity",
+  accountId: `account-${id}`,
+  purchaseDate,
+});
 const todayInIndia = () => new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Kolkata",
   year: "numeric",
@@ -81,6 +101,7 @@ async function prepareDirectStocksPage(
 
   const datedRequests: string[] = [];
   const writes: string[] = [];
+  const requests: string[] = [];
   let datedRouteCount = 0;
   let releaseHeldResponse: (() => void) | null = null;
   let signalHeldRequestStarted = () => {};
@@ -90,6 +111,7 @@ async function prepareDirectStocksPage(
   page.on("request", request => {
     const url = new URL(request.url());
     if (url.pathname === "/api/direct-stocks/dated-history") datedRequests.push(url.toString());
+    if (url.pathname.startsWith("/api/")) requests.push(`${request.method()} ${url.pathname}`);
     if (url.pathname.startsWith("/api/") && !["GET", "OPTIONS"].includes(request.method())) {
       writes.push(`${request.method()} ${url.pathname}`);
     }
@@ -115,6 +137,9 @@ async function prepareDirectStocksPage(
         key: `cedar-${date}`,
         name: "Cedar Historical Position",
         entityName: "Cedar Test Owner",
+        displayHolding: displayHolding(
+          "cedar-historical", "Cedar Historical Position", "other", "Cedar Test Owner", "Consumer",
+        ),
         currency: "INR",
         openingQuantity: null,
         closingQuantity: 3,
@@ -131,18 +156,27 @@ async function prepareDirectStocksPage(
         ? [
           {
             key: "april-inr", name: "April Verified Stock", entityName: "Juniper Test Owner",
+            displayHolding: displayHolding(
+              "april-inr", "April Verified Stock", "astec", "Juniper Test Owner", "Technology",
+            ),
             currency: "INR", openingQuantity: null, closingQuantity: 4, quantityStatus: "verified",
             startValue: null, endValue: 420.5, startValuationDate: null, endValuationDate: "2026-03-31",
             valuationEstimated: false, reasons: [], events: [],
           },
           {
             key: "april-eur", name: "April Euro Stock", entityName: "Juniper Test Owner",
+            displayHolding: displayHolding(
+              "april-eur", "April Euro Stock", "astec", "Juniper Test Owner", "Healthcare",
+            ),
             currency: "EUR", openingQuantity: null, closingQuantity: 2, quantityStatus: "verified",
             startValue: null, endValue: 50.25, startValuationDate: null, endValuationDate: "2026-03-30",
             valuationEstimated: false, reasons: [], events: [],
           },
           {
             key: "april-price-gap", name: "April Missing Price Stock", entityName: "Juniper Test Owner",
+            displayHolding: displayHolding(
+              "april-price-gap", "April Missing Price Stock", "astec", "Juniper Test Owner", "Energy",
+            ),
             currency: "INR", openingQuantity: null, closingQuantity: 2, quantityStatus: "verified",
             status: "unavailable", startValue: null, endValue: null, startValuationDate: null,
             endValuationDate: null, valuationEstimated: false,
@@ -150,6 +184,9 @@ async function prepareDirectStocksPage(
           },
           {
             key: "april-quantity-gap", name: "April Quantity Gap", entityName: "Juniper Test Owner",
+            displayHolding: displayHolding(
+              "april-quantity-gap", "April Quantity Gap", "astec", "Juniper Test Owner", "Utilities",
+            ),
             currency: "INR", openingQuantity: null, closingQuantity: null, quantityStatus: "unresolved",
             status: "unavailable", startValue: null, endValue: null, startValuationDate: null,
             endValuationDate: null, valuationEstimated: false,
@@ -157,6 +194,9 @@ async function prepareDirectStocksPage(
           },
           {
             key: "april-zero", name: "April Genuine Zero Holding", entityName: "Juniper Test Owner",
+            displayHolding: displayHolding(
+              "april-zero", "April Genuine Zero Holding", "astec", "Juniper Test Owner", "Technology",
+            ),
             currency: "INR", openingQuantity: null, closingQuantity: 0, quantityStatus: "verified",
             startValue: null, endValue: 0, startValuationDate: null, endValuationDate: date,
             valuationEstimated: false, reasons: [], events: [],
@@ -166,6 +206,9 @@ async function prepareDirectStocksPage(
           key: `may-${date}`,
           name: "May Verified Stock",
           entityName: "Juniper Test Owner",
+          displayHolding: displayHolding(
+            `may-${date}`, "May Verified Stock", "astec", "Juniper Test Owner", "Technology",
+          ),
           currency: "INR",
           openingQuantity: null,
           closingQuantity: 6,
@@ -189,6 +232,7 @@ async function prepareDirectStocksPage(
     await route.fulfill(json({
       from: url.searchParams.get("from"),
       to: date,
+      quantityBasis: "current-position-backtrack",
       complete: true,
       totals,
       investments,
@@ -201,6 +245,7 @@ async function prepareDirectStocksPage(
   return {
     datedRequests,
     writes,
+    requests,
     heldRequestStarted,
     heldResponseFinished,
     releaseHeldResponse: () => releaseHeldResponse?.(),
@@ -211,8 +256,8 @@ function latestDatedRequest(requests: string[]) {
   return new URL(requests[requests.length - 1]);
 }
 
-test("Direct Stocks date filter reconstructs selected positions without replacing them with current values", async ({ page }) => {
-  const { datedRequests, writes } = await prepareDirectStocksPage(page);
+test("Direct Stocks date filter uses historical positions in the normal holdings table without current values", async ({ page }) => {
+  const { datedRequests, writes, requests } = await prepareDirectStocksPage(page);
   const today = todayInIndia();
   const dateFilter = page.getByTestId("input-direct-stocks-holdings-date");
   const datedHoldings = page.getByTestId("direct-stock-dated-holdings");
@@ -232,37 +277,113 @@ test("Direct Stocks date filter reconstructs selected positions without replacin
   await dateFilter.fill("2026-04-01");
   await expect.poll(() => datedRequests.length).toBe(1);
   await expect(datedHoldings).toBeVisible();
-  await expect(datedHoldings).toContainText("April Verified Stock");
-  await expect(datedHoldings).toContainText("Juniper Test Owner");
-  await expect(datedHoldings).toContainText("4");
-  await expect(datedHoldings).toContainText("INR 420.5");
-  await expect(datedHoldings).toContainText("EUR 50.25");
-  await expect(datedHoldings).toContainText("Known subtotal — 2 unresolved (INR)");
-  await expect(datedHoldings).toContainText("Recorded-position total (EUR)");
-  await expect(datedHoldings).toContainText("Price date: 2026-03-31");
-  const missingPriceRow = datedHoldings.getByRole("row").filter({ hasText: "April Missing Price Stock" });
-  await expect(missingPriceRow).toContainText("Unavailable");
-  await expect(missingPriceRow).not.toContainText("INR 0");
-  await expect(datedHoldings).toContainText("Historical closing price unavailable for the selected date.");
-  await expect(datedHoldings.getByTestId("dated-stock-unresolved")).toContainText("April Quantity Gap");
-  await expect(datedHoldings.getByTestId("dated-stock-unresolved")).toContainText("Quantity history could not be reconciled.");
-  await expect(datedHoldings).not.toContainText("April Genuine Zero Holding");
+  await expect(page.getByTestId("input-search-holdings")).toBeVisible();
+  await expect(page.getByTestId("select-sector-filter")).toBeVisible();
+  await expect(page.getByTestId("select-holdings-listing")).toBeVisible();
+  await expect(page.getByTestId("button-direct-stocks-view-portfolios")).toBeVisible();
+  const normalHoldingsTable = datedHoldings.getByRole("table");
+  await expect(normalHoldingsTable).toBeVisible();
+  const allHoldingsGroup = datedHoldings.getByTestId("row-de-group-all-holdings");
+  await expect(allHoldingsGroup).toBeVisible();
+  await expect(normalHoldingsTable.getByRole("columnheader", { name: "Stock / owner" })).toHaveCount(0);
+  await expect(normalHoldingsTable.getByRole("columnheader", { name: "Evidence" })).toHaveCount(0);
+
+  const aprilRow = datedHoldings.getByTestId("row-de-holding-april-inr");
+  await expect(aprilRow).toBeVisible();
+  await allHoldingsGroup.click();
+  await expect(aprilRow).not.toBeVisible();
+  await allHoldingsGroup.click();
+  await expect(aprilRow).toBeVisible();
+  await expect(aprilRow).toContainText("April Verified Stock");
+  await expect(aprilRow).toContainText("Juniper Test Owner");
+  await expect(aprilRow).toContainText("4");
+  await expect(aprilRow).toContainText("105.13");
+  await expect(datedHoldings.getByTestId("text-de-value-april-inr")).toContainText("₹421");
+  await expect(aprilRow.getByRole("cell").nth(1)).toContainText("—");
+  await expect(aprilRow.getByRole("cell").nth(4)).toContainText("—");
+  await expect(aprilRow.getByRole("cell").nth(6)).toContainText("—");
+  await expect(datedHoldings.getByTestId("text-de-xirr-april-inr")).toHaveCount(0);
+  await expect(datedHoldings.getByTestId("row-de-holding-april-zero")).toHaveCount(0);
+  await expect(datedHoldings.getByTestId("row-de-holding-april-price-gap")).toContainText(
+    "Historical closing price unavailable for the selected date.",
+  );
+  await expect(datedHoldings.getByTestId("row-de-holding-april-quantity-gap")).toContainText(
+    "Quantity history could not be reconciled.",
+  );
+
+  const unresolvedDisclosure = datedHoldings.locator("details").filter({ hasText: /unresolved/i }).first();
+  await expect(unresolvedDisclosure).toBeVisible();
+  await expect(unresolvedDisclosure).not.toHaveJSProperty("open", true);
+  await unresolvedDisclosure.locator("summary").click();
+  await expect(unresolvedDisclosure).toContainText("Historical closing price unavailable for the selected date.");
+  await expect(unresolvedDisclosure).toContainText("Quantity history could not be reconciled.");
+
+  await expect(datedHoldings.getByTestId("button-de-row-menu-april-inr")).toHaveCount(0);
+  await expect(datedHoldings.getByTestId("button-de-purchase-date-april-inr")).toHaveCount(0);
+  await expect(datedHoldings.getByTestId("button-snapshot-menu")).toHaveCount(0);
+  await expect(page.getByTestId("button-upload-snapshot")).toHaveCount(0);
+  await expect(page.getByTestId("button-import-contract-note")).toHaveCount(0);
+  await expect(page.getByTestId("badge-live-prices")).toHaveCount(0);
   await expect(page.getByText("Current Juniper Stock", { exact: true })).not.toBeVisible();
   await expect(page.getByTestId("direct-stocks-snapshot-total")).not.toBeVisible();
   await expect(page.getByTestId("card-direct-stocks-portfolio-xirr")).not.toBeVisible();
+  await expect(page.getByTestId("button-refresh-direct-stock-xirr")).not.toBeVisible();
   await expect(legacyHistory).not.toHaveJSProperty("open", true);
+  await aprilRow.click();
+  await expect(page.getByTestId("dialog-holding-detail")).toHaveCount(0);
   expect(latestDatedRequest(datedRequests).searchParams.get("from")).toBe("2026-04-01");
   expect(latestDatedRequest(datedRequests).searchParams.get("to")).toBe("2026-04-01");
   expect(latestDatedRequest(datedRequests).searchParams.get("entityIds")).toBe("astec");
   expect(latestDatedRequest(datedRequests).searchParams.get("includeUnassigned")).toBeNull();
+  expect(requests.filter(request => /\/api\/holdings\/[^/]+\/performance$/.test(request))).toEqual([]);
 
   await dateFilter.fill("2026-05-15");
   await expect.poll(() => datedRequests.length).toBe(2);
-  await expect(datedHoldings).toContainText("May Verified Stock");
-  await expect(datedHoldings).toContainText("INR 612.75");
+  const mayRow = datedHoldings.getByTestId("row-de-holding-may-2026-05-15");
+  await expect(mayRow).toBeVisible();
+  await expect(mayRow).toContainText("May Verified Stock");
+  await expect(mayRow).toContainText("6");
+  await expect(mayRow).toContainText("102.13");
+  await expect(datedHoldings.getByTestId("text-de-value-may-2026-05-15")).toContainText("₹613");
   await expect(datedHoldings).not.toContainText("April Verified Stock");
   expect(latestDatedRequest(datedRequests).searchParams.get("from")).toBe("2026-05-15");
   expect(latestDatedRequest(datedRequests).searchParams.get("to")).toBe("2026-05-15");
+  expect(writes).toEqual([]);
+});
+
+test("historical holdings search, sector, industry grouping, and portfolios use historical metadata", async ({ page }) => {
+  const { datedRequests, writes } = await prepareDirectStocksPage(page);
+  const dateFilter = page.getByTestId("input-direct-stocks-holdings-date");
+  const datedHoldings = page.getByTestId("direct-stock-dated-holdings");
+
+  await dateFilter.fill("2026-04-01");
+  await expect.poll(() => datedRequests.length).toBe(1);
+  await expect(datedHoldings.getByTestId("row-de-holding-april-inr")).toBeVisible();
+  await expect(datedHoldings.getByTestId("row-de-holding-april-eur")).toBeVisible();
+
+  await page.getByTestId("input-search-holdings").fill("April Euro Stock");
+  await expect(datedHoldings.getByTestId("row-de-holding-april-eur")).toBeVisible();
+  await expect(datedHoldings.getByTestId("row-de-holding-april-inr")).toHaveCount(0);
+  await page.getByTestId("input-search-holdings").fill("");
+
+  await page.getByTestId("select-sector-filter").click();
+  await page.getByRole("option", { name: "Healthcare (1)" }).click();
+  await expect(datedHoldings.getByTestId("row-de-holding-april-eur")).toBeVisible();
+  await expect(datedHoldings.getByTestId("row-de-holding-april-inr")).toHaveCount(0);
+
+  await page.getByTestId("select-sector-filter").click();
+  await page.getByRole("option", { name: /All Sectors/ }).click();
+  await page.getByTestId("select-holdings-listing").click();
+  await page.getByRole("option", { name: "Group by industry" }).click();
+  await expect(datedHoldings.getByTestId("row-de-group-Technology")).toBeVisible();
+  await expect(datedHoldings.getByTestId("row-de-group-Healthcare")).toBeVisible();
+
+  await page.getByTestId("button-direct-stocks-view-portfolios").click();
+  const ownerPortfolioCard = page.getByTestId("direct-stock-portfolio-juniper-test-owner");
+  await expect(ownerPortfolioCard).toBeVisible();
+  await expect(ownerPortfolioCard).toContainText("Direct Equity");
+  await expect(ownerPortfolioCard).toContainText("4");
+  await expect(ownerPortfolioCard).toContainText("₹421");
   expect(writes).toEqual([]);
 });
 
@@ -333,7 +454,8 @@ test("dated-history failure offers retry without showing current or stale holdin
   await dateFilter.fill("2026-04-01");
   await expect.poll(() => datedRequests.length).toBe(1);
   await expect(datedHoldings.getByRole("alert")).toContainText("Synthetic dated-history failure.");
-  await expect(datedHoldings.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  const retryButton = datedHoldings.getByRole("button", { name: /Retry/ });
+  await expect(retryButton).toBeVisible();
   await expect(datedHoldings).not.toContainText("Current Juniper Stock");
   await expect(datedHoldings).not.toContainText("April Verified Stock");
   await expect(page.getByText("Current Juniper Stock", { exact: true })).not.toBeVisible();
@@ -341,7 +463,7 @@ test("dated-history failure offers retry without showing current or stale holdin
   await expect(page.getByTestId("direct-stocks-snapshot-total")).not.toBeVisible();
   await expect(page.getByTestId("card-direct-stocks-portfolio-xirr")).not.toBeVisible();
 
-  await datedHoldings.getByRole("button", { name: "Retry", exact: true }).click();
+  await retryButton.click();
   await expect.poll(() => datedRequests.length).toBe(2);
   await expect(datedHoldings).toContainText("April Verified Stock");
   await expect(datedHoldings).not.toContainText("Current Juniper Stock");

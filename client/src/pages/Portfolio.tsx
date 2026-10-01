@@ -42,6 +42,11 @@ import {
   selectNewestDirectEquityHoldings,
   suppressAmbiguousLegacyStockCategoryAllocations,
 } from "@/lib/direct-equity-consolidation";
+import {
+  isValidDirectStockDatedViewDate,
+  mapDirectStockDatedRows,
+  summarizeDirectStockDatedRows,
+} from "@/lib/direct-stock-dated-view";
 import { selectHoldingXirr } from "@/lib/holding-xirr-display";
 import { stockXirrColumns } from "@/lib/stock-xirr-columns";
 import { COMBINED_STOCK_GROUPS, sliceStockGroup, stockGroupHistory } from "@/lib/stock-group-view";
@@ -139,6 +144,15 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const isDirectEquity = !portfolioMeta?.type || portfolioMeta.type === "DIRECT_EQUITY";
   const isSubPortfolio = !!portfolioMeta?.type && portfolioMeta.type !== "DIRECT_EQUITY";
   const historicalStocksView = isDirectEquity && !isSubPortfolio && !!holdingsDate;
+  useEffect(() => {
+    if (historicalStocksView) {
+      setCategoryHolding(null);
+      setShowCategoryManager(false);
+      setShowContractNote(false);
+      setPendingContractNoteFile(null);
+      setConfirmDeleteSnapshot(false);
+    }
+  }, [historicalStocksView]);
   const { data: stockCategories } = useQuery<any[]>({
     queryKey: ["stock-categories", portfolioId],
     queryFn: () => api.getStockCategories(portfolioId!),
@@ -196,6 +210,35 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   );
   const localScopeActive = isDirectEquity && effectiveLocalScope !== "all";
   const directHistoryScope = localScopeActive ? localEntityFilter : globalEntityFilter;
+  const validHistoricalStocksDate = isValidDirectStockDatedViewDate(holdingsDate, todayIso);
+  const {
+    data: datedStocksResponse,
+    isFetching: loadingDatedStocks,
+    isError: datedStocksError,
+    error: datedStocksQueryError,
+    refetch: retryDatedStocks,
+  } = useQuery<any>({
+    queryKey: [
+      "direct-stock-dated-history",
+      holdingsDate,
+      directHistoryScope.entityIds,
+      directHistoryScope.includeUnassigned,
+    ],
+    enabled: historicalStocksView && validHistoricalStocksDate,
+    retry: false,
+    staleTime: 0,
+    queryFn: async () => {
+      const params = new URLSearchParams({ from: holdingsDate, to: holdingsDate });
+      if (directHistoryScope.entityIds != null) {
+        params.set("entityIds", directHistoryScope.entityIds.join(","));
+      }
+      if (directHistoryScope.includeUnassigned) params.set("includeUnassigned", "1");
+      const response = await fetch(`/api/direct-stocks/dated-history?${params}`, { credentials: "include" });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.message || "Could not load dated stock holdings.");
+      return body;
+    },
+  });
   const {
     data: allDirectHistory,
     isLoading: loadingDirectHistoryQuery,
@@ -212,7 +255,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       entityIds: directHistoryScope.entityIds,
       includeUnassigned: directHistoryScope.includeUnassigned,
     }),
-    enabled: isDirectEquity && !isSubPortfolio,
+    enabled: isDirectEquity && !isSubPortfolio && !historicalStocksView,
     // This calculated report must not inherit the app's infinite cache lifetime.
     // A corrected server calculation or history from another tab must replace
     // an older unavailable result when the user returns to this view.
@@ -325,7 +368,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const { data: classification, isLoading: loadingClassification } = useQuery({
     queryKey: ["classification", activeSnapshotId],
     queryFn: () => api.getSnapshotClassification(activeSnapshotId!),
-    enabled: !!activeSnapshotId,
+    enabled: !!activeSnapshotId && !historicalStocksView,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -345,7 +388,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       if (!res.ok) return {};
       return res.json();
     },
-    enabled: !!activeSnapshotId && isCasSnapshot,
+    enabled: !!activeSnapshotId && isCasSnapshot && !historicalStocksView,
     staleTime: 15 * 60 * 1000,
   });
 
@@ -520,23 +563,48 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     fileInputRef.current?.click();
   };
 
-  const filterAndSliceHoldings = (source: any[], applyOwnerScope: boolean) => source.flatMap((h: any) => {
+  const filterAndSliceHoldings = (source: any[], applyOwnerScope: boolean, historical = false) => source.flatMap((h: any) => {
     if (isRemovedStockHolding(h)) return [];
     if (applyOwnerScope && !matchesSelectedHolding(h)) return [];
-    const categoryHolding = stockCategoryFilter === "all"
+    const categoryHolding = historical || stockCategoryFilter === "all"
       ? h
       : sliceStockGroup(h, stockCategoryFilter);
     if (!categoryHolding) return [];
     if (searchQuery && !categoryHolding.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return [];
     if (sectorFilter !== "all" && (categoryHolding.sector || "Other") !== sectorFilter) return [];
-    if (showNeedsReview && !categoryHolding.needsReview) return [];
+    if (!historical && showNeedsReview && !categoryHolding.needsReview) return [];
     return [categoryHolding];
   });
+  const historicalSourceHoldings = historicalStocksView
+    && validHistoricalStocksDate
+    && !loadingDatedStocks
+    && !datedStocksError
+    && datedStocksResponse?.to === holdingsDate
+    ? mapDirectStockDatedRows(
+      datedStocksResponse.investments || [],
+      directHistoryScope.entityIds,
+      directHistoryScope.includeUnassigned,
+      holdingsListing,
+    )
+    : [];
+  const historicalStocksReady = historicalStocksView
+    && validHistoricalStocksDate
+    && !loadingDatedStocks
+    && !datedStocksError
+    && datedStocksResponse?.to === holdingsDate;
+  const historicalFilteredHoldings = filterAndSliceHoldings(historicalSourceHoldings, false, true);
   const filteredHoldings = filterAndSliceHoldings(holdings || [], true);
   const consolidatedFilteredHoldings = filterAndSliceHoldings(consolidatedHoldings || [], false);
   const displayedHoldings = isDirectEquity && !isSubPortfolio
-    ? consolidatedFilteredHoldings
+    ? historicalStocksView ? historicalFilteredHoldings : consolidatedFilteredHoldings
     : filteredHoldings;
+  const historicalSummaries = summarizeDirectStockDatedRows(historicalFilteredHoldings);
+  const historicalCoverageCount = historicalFilteredHoldings.filter((holding: any) =>
+    holding.incompleteHistoricalCoverage || holding.quantity == null || holding.currentValue == null).length;
+  const historicalIndustryCurrencies = Array.from(new Set(
+    historicalFilteredHoldings.filter((holding: any) => holding.currentValue != null)
+      .map((holding: any) => (holding.currency || "INR").toUpperCase()),
+  )).sort() as CurrencyCode[];
   const displayedValuationCoverage = useMemo(
     () => summarizeValuations(displayedHoldings),
     [displayedHoldings],
@@ -549,20 +617,31 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     !searchQuery && sectorFilter === "all" && !showNeedsReview && stockCategoryFilter === "all" && !isSubPortfolio);
   const positionXirr = (h: any) => xirrColumns.positions.get(`${h.entityId || ""}:holding:${h.id}`);
   const loadingDirectHistory = loadingDirectHistoryQuery || (stockCategoryFilter !== "all" && loadingConsolidatedHoldings);
+  const portfolioCardHoldings = historicalStocksView
+    ? historicalFilteredHoldings
+    : filterAndSliceHoldings(consolidatedHoldings || [], false);
   const directPortfolioCards = Array.from(
-    filterAndSliceHoldings(consolidatedHoldings || [], false)
+    portfolioCardHoldings
       .reduce((groups: Map<string, any>, holding: any) => {
       const label = holding.scopeLabel || holding.entityName || "Unassigned";
       const current = groups.get(label) || {
         label,
         holdings: 0,
         currentValue: 0,
+        valuesByCurrency: {} as Record<string, number>,
         snapshotDate: holding.snapshotDate,
         portfolios: new Set<string>(),
       };
       current.holdings += 1;
-      current.currentValue += Number(holding.currentValue) || 0;
-      current.portfolios.add(holding.portfolioName);
+      if (historicalStocksView) {
+        const currency = (holding.currency || "INR").toUpperCase();
+        if (holding.currentValue != null) {
+          current.valuesByCurrency[currency] = (current.valuesByCurrency[currency] || 0) + holding.currentValue;
+        }
+      } else {
+        current.currentValue += Number(holding.currentValue) || 0;
+      }
+      if (holding.portfolioName) current.portfolios.add(holding.portfolioName);
       groups.set(label, current);
       return groups;
     }, new Map<string, any>()).values(),
@@ -630,7 +709,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             {portfolioCurrency !== "INR" && <span className="ml-1 text-xs opacity-70">({portfolioCurrency})</span>}
           </p>
         </div>
-        <EntryContainer>
+        {!historicalStocksView && <EntryContainer>
           <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
           {portfolioId && isDirectEquity && (
             <StockMergerDialog portfolioId={portfolioId} />
@@ -671,7 +750,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           <Button onClick={() => startSnapshotUpload("current")} disabled={uploading} data-testid="button-upload-snapshot">
             <Upload className="mr-2 h-4 w-4" /> {uploading ? "Uploading..." : "Import Snapshot"}
           </Button>
-        </EntryContainer>
+        </EntryContainer>}
       </div>
 
       {isDirectEquity && !isSubPortfolio && <DatedStockHistoryPanel
@@ -686,14 +765,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         ].filter(Boolean).join(" · ") || "All stocks"}
         onShowAllStocks={() => { setStockCategoryFilter("all"); setSearchQuery(""); setSectorFilter("all"); setShowNeedsReview(false); }} />}
 
-      {portfolioId && (
+      {!historicalStocksView && portfolioId && (
         <StockCategoryManagerDialog
           portfolioId={portfolioId}
           open={showCategoryManager}
           onOpenChange={setShowCategoryManager}
         />
       )}
-      <Dialog open={!!categoryHolding} onOpenChange={(open) => { if (!open) setCategoryHolding(null); }}>
+      {!historicalStocksView && <Dialog open={!!categoryHolding} onOpenChange={(open) => { if (!open) setCategoryHolding(null); }}>
         <DialogContent className="max-w-md" data-testid="dialog-assign-stock-subcategory">
           <DialogHeader>
             <DialogTitle>Investment history and strategy allocation</DialogTitle>
@@ -732,7 +811,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             <Button variant="outline" onClick={() => setCategoryHolding(null)}>Done</Button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+      </Dialog>}
 
       {isDirectEquity && !isSubPortfolio && (
         <div className="flex items-center gap-3 flex-wrap">
@@ -768,7 +847,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             Current holdings
           </Button>
           <Select
-            value={stockCategoryFilter}
+            value={historicalStocksView ? "all" : stockCategoryFilter}
             disabled={historicalStocksView}
             onValueChange={(value) => {
               setStockCategoryFilter(value);
@@ -793,7 +872,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             <button
               className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
               onClick={() => setViewMode("list")}
-              disabled={historicalStocksView}
               data-testid="button-direct-stocks-view-list"
             >
               <List className="size-3.5" /> List
@@ -801,7 +879,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             <button
               className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "portfolios" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
               onClick={() => setViewMode("portfolios")}
-              disabled={historicalStocksView}
               data-testid="button-direct-stocks-view-portfolios"
             >
               <LayoutGrid className="size-3.5" /> Portfolios
@@ -810,11 +887,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         </div>
       )}
 
-      {historicalStocksView ? <DatedStockHistoryPanel
-        positionDate={holdingsDate} entityIds={directHistoryScope.entityIds}
-        includeUnassigned={directHistoryScope.includeUnassigned} scopeLabel={directHistoryScope.label}
-      /> : <>
       {isDirectEquity && !isSubPortfolio && (
+        !historicalStocksView && (
         <Card className="border-primary/20" data-testid="card-direct-stocks-portfolio-xirr">
           <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
@@ -886,8 +960,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             Both are annualised and use the same dated ending value. Unrealised gain/loss relates only to shares still held.
           </p>
         </Card>
+        )
       )}
-      <ValuationCoverageNotice
+      {!historicalStocksView && <ValuationCoverageNotice
         coverage={displayedHoldings.length > 0
           ? displayedValuationCoverage
           : (activeSnapshot as any)?.valuationCoverage
@@ -896,10 +971,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           || (holdings as any)?.coverage
           || (consolidatedHoldings as any)?.valuationCoverage
           || (consolidatedHoldings as any)?.coverage}
-      />
+      />}
 
       {/* Snapshot Selector */}
-      {(snapshots || []).length > 0 && (!isDirectEquity || isSubPortfolio || localScopeActive || globalEntityFilter.isActive) && (
+      {!historicalStocksView && (snapshots || []).length > 0 && (!isDirectEquity || isSubPortfolio || localScopeActive || globalEntityFilter.isActive) && (
         <Card>
           <CardContent className="pt-4">
             <div className="flex flex-wrap items-center gap-4">
@@ -965,17 +1040,17 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         </Card>
       )}
 
-      {activeSnapshotId ? (
+      {activeSnapshotId || historicalStocksView ? (
         <Tabs defaultValue="holdings" className="space-y-4">
           <TabsList>
-            <TabsTrigger value="holdings">Holdings</TabsTrigger>
-            <TabsTrigger value="classification">
-              <PieChartIcon className="size-3.5 mr-1" />Market Cap
-            </TabsTrigger>
-            <TabsTrigger value="industry">
-              <PieChartIcon className="size-3.5 mr-1" />Industry
-            </TabsTrigger>
-          </TabsList>
+              <TabsTrigger value="holdings">Holdings</TabsTrigger>
+              <TabsTrigger value="classification">
+                <PieChartIcon className="size-3.5 mr-1" />Market Cap
+              </TabsTrigger>
+              <TabsTrigger value="industry">
+                <PieChartIcon className="size-3.5 mr-1" />Industry
+              </TabsTrigger>
+            </TabsList>
 
           <TabsContent value="holdings" className="space-y-4">
             <div className="flex flex-wrap gap-3 items-center">
@@ -1009,16 +1084,57 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <SelectItem value="industry">Group by industry</SelectItem>
                 </SelectContent>
               </Select>
-              {!isSubPortfolio && (
+              {!isSubPortfolio && !historicalStocksView && (
                 <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
                   <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Import review
                 </Button>
               )}
             </div>
 
-            {(isDirectEquity && !isSubPortfolio ? loadingConsolidatedHoldings : loadingHoldings) ? (
+            <div className="space-y-4" data-testid={historicalStocksView ? "direct-stock-dated-holdings" : undefined}>
+            {historicalStocksView && validHistoricalStocksDate && !loadingDatedStocks && !datedStocksError
+              && datedStocksResponse?.to === holdingsDate && (
+              <>
+                <section className="rounded-md border px-3 py-2 text-sm" data-testid="direct-stock-dated-summary">
+                  <div className="flex flex-wrap gap-x-6 gap-y-1">
+                    {historicalSummaries.map(summary => (
+                      <p key={summary.currency}>
+                        {summary.valuedCount === 0
+                          ? `Valuation unavailable (${summary.currency}) · ${summary.count} stocks`
+                          : `${summary.missingCoverage > 0 ? "Known subtotal" : "Historical value"} (${summary.currency})`}
+                        {summary.valuedCount > 0 && <> · {summary.count} stocks:{" "}
+                          <strong data-private>{formatCurrencyPlain(summary.knownValue, summary.currency as CurrencyCode)}</strong>
+                        </>}
+                      </p>
+                    ))}
+                    {!historicalSummaries.length && <p>No recorded positions in this owner scope on the selected date.</p>}
+                  </div>
+                  {historicalCoverageCount > 0 && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {historicalCoverageCount} position{historicalCoverageCount === 1 ? "" : "s"} have incomplete quantity or value coverage; see the dated rows.
+                    </p>
+                  )}
+                </section>
+              </>
+            )}
+            {historicalStocksView && !validHistoricalStocksDate ? (
+              <Card><CardContent className="p-5">
+                <p role="alert" className="text-sm text-destructive">
+                  Choose a valid holdings date from 1 April 2026 through {todayIso}.
+                </p>
+              </CardContent></Card>
+            ) : historicalStocksView && loadingDatedStocks ? (
               <Skeleton className="h-[400px] w-full rounded-lg" />
-            ) : isDirectEquity && !isSubPortfolio && consolidatedHoldingsError ? (
+            ) : historicalStocksView && datedStocksError ? (
+              <Card><CardContent className="flex items-center justify-between gap-3 p-5">
+                <p role="alert" className="text-sm text-destructive">
+                  {(datedStocksQueryError as Error)?.message || "Dated stock holdings could not be loaded."}
+                </p>
+                <Button variant="outline" onClick={() => void retryDatedStocks()}>Retry dated stocks</Button>
+              </CardContent></Card>
+            ) : !historicalStocksView && (isDirectEquity && !isSubPortfolio ? loadingConsolidatedHoldings : loadingHoldings) ? (
+              <Skeleton className="h-[400px] w-full rounded-lg" />
+            ) : !historicalStocksView && isDirectEquity && !isSubPortfolio && consolidatedHoldingsError ? (
               <Card><CardContent className="flex items-center justify-between gap-3 p-5">
                 <p role="alert" className="text-sm">Stock holdings could not be loaded. Your saved data has not been changed.</p>
                 <Button variant="outline" onClick={() => void retryConsolidatedHoldings()}>Retry loading stocks</Button>
@@ -1028,16 +1144,16 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <CardContent className="p-0">
                   <ChevronHoldingsTable
                     testIdPrefix="de"
-                    xirrLabel={isDirectEquity ? "Overall XIRR" : undefined}
-                    showCurrentHoldingsXirr={isDirectEquity}
-                    groupXirr={isDirectEquity ? xirrColumns.groups : undefined}
-                    deleteEndpoint={isDirectEquity ? (id) => `/api/holdings/${id}` : undefined}
-                    editEndpoint={(id) => `/api/holdings/${id}`}
-                    correctionFamily="equity_holding"
-                    editFields={isMutualFundPortfolio
+                    xirrLabel={isDirectEquity && !historicalStocksView ? "Overall XIRR" : undefined}
+                    showCurrentHoldingsXirr={isDirectEquity && !historicalStocksView}
+                    groupXirr={isDirectEquity && !historicalStocksView ? xirrColumns.groups : undefined}
+                    deleteEndpoint={isDirectEquity && !historicalStocksView ? (id) => `/api/holdings/${id}` : undefined}
+                    editEndpoint={!historicalStocksView ? (id) => `/api/holdings/${id}` : undefined}
+                    correctionFamily={historicalStocksView ? undefined : "equity_holding"}
+                    editFields={!historicalStocksView && (isMutualFundPortfolio
                       ? [{ key: "name", apiKey: "companyName" }, { key: "folio", apiKey: "accountId" }, { key: "isin", apiKey: "isin" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }]
-                      : [{ key: "name", apiKey: "companyName" }, { key: "isin", apiKey: "isin" }, { key: "folio", apiKey: "accountId", label: "Demat / Account Reference (optional)" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }]}
-                    editNotice="This row came from an imported portfolio snapshot. Saving records a correction against that source row; it does not silently rewrite the imported statement. Returns, allocation, and any consolidated view will refresh."
+                      : [{ key: "name", apiKey: "companyName" }, { key: "isin", apiKey: "isin" }, { key: "folio", apiKey: "accountId", label: "Demat / Account Reference (optional)" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }]) || undefined}
+                    editNotice={!historicalStocksView ? "This row came from an imported portfolio snapshot. Saving records a correction against that source row; it does not silently rewrite the imported statement. Returns, allocation, and any consolidated view will refresh." : undefined}
                     editSaveLabel="Record correction"
                     rowSort={holdingsListing === "alphabetical" ? "name" : "value"}
                     showSerialNumbers={isDirectEquity}
@@ -1057,13 +1173,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       subLabel: [h.scopeLabel || h.entityName, h.portfolioName].filter(Boolean).join(" · ") || null,
                       groupId: holdingsListing === "alphabetical" ? "all-holdings" : (h.sector || "Other"),
                       groupLabel: holdingsListing === "alphabetical" ? "All Holdings" : (h.sector || "Other"),
-                      irr: isDirectEquity ? positionXirr(h)?.xirrPct ?? null : selectHoldingXirr(
+                      irr: historicalStocksView ? null : isDirectEquity ? positionXirr(h)?.xirrPct ?? null : selectHoldingXirr(
                         !!h.livePriced,
                         h.irr,
                         computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate),
                       ),
-                      currentHoldingsXirr: positionXirr(h)?.currentHoldingsXirrPct ?? null,
-                      currentHoldingsXirrReason: positionXirr(h)?.currentHoldingsXirrReason
+                      currentHoldingsXirr: historicalStocksView ? null : positionXirr(h)?.currentHoldingsXirrPct ?? null,
+                      currentHoldingsXirrReason: historicalStocksView ? undefined : positionXirr(h)?.currentHoldingsXirrReason
                         || positionXirr(h)?.reconciliation.warnings[0]
                         || (positionXirr(h)?.currentCycleStartDate ? `Current investment cycle began ${positionXirr(h)!.currentCycleStartDate}. Includes partial sales and dividends.` : "Current-cycle history is loading or unavailable."),
                       quantity: h.companyName?.toLowerCase() === "cash" ? null : h.quantity ?? null,
@@ -1071,8 +1187,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       marketPrice: h.marketPrice ?? null,
                        valuation: h.valuation ?? null,
                        valuationSource: h.livePriced ? "market-close" : "statement",
-                       priceDate: h.valuation?.asOfDate ?? (activeSnapshot?.asOfDate || null),
-                       priceStatus: h.valuation?.status,
+                       priceDate: historicalStocksView ? h.priceDate ?? null : h.valuation?.asOfDate ?? (activeSnapshot?.asOfDate || null),
+                       priceStatus: historicalStocksView ? h.priceStatus : h.valuation?.status,
                       purchaseDate: h.purchaseDate ?? null,
                       purchaseValue: h.purchaseValue ?? null,
                       currentValue: h.currentValue ?? null,
@@ -1080,10 +1196,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       isin: h.isin ?? null,
                       gainValue: h.gainValue ?? null,
                       gainPct: h.gainPct ?? null,
-                      performanceEndpoint: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1
+                      performanceEndpoint: historicalStocksView || h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1
                         ? undefined
                         : `/api/holdings/${h.id}/performance`,
-                      performance: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1
+                      performance: historicalStocksView ? undefined : h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1
                         ? {
                             rateUnit: "percentage-points",
                             reportedXirr: h.irr ?? null,
@@ -1092,13 +1208,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             unavailableReason: "This aggregate row combines multiple source holdings. Open an underlying holding to calculate XIRR from its reconciled transaction ledger.",
                           }
                         : undefined,
-                      currency: portfolioCurrency,
-                      historyTools: isMutualFundPortfolio || isDirectEquity ? <ManualTradeDialog initialHolding={{ id: h.id, entityId: h.entityId }} portfolios={[{ id: h.portfolioId || portfolioId, name: h.companyName, type: isMutualFundPortfolio ? "MUTUAL_FUND" : "DIRECT_EQUITY" }]} unitLabel={isMutualFundPortfolio ? "Units" : "Shares"} priceLabel={isMutualFundPortfolio ? "NAV" : "Price"} nameLabel={isMutualFundPortfolio ? "Fund" : "Stock name"} /> : undefined,
-                      provenance: `${h.sourceName || activeSnapshot?.sourceName || "Imported statement"}${h.snapshotDate || activeSnapshot?.asOfDate ? ` · as of ${formatAssetDate(h.snapshotDate || activeSnapshot?.asOfDate)}` : ""}`,
+                       currency: historicalStocksView ? h.currency || "INR" : portfolioCurrency,
+                       historyTools: !historicalStocksView && (isMutualFundPortfolio || isDirectEquity) ? <ManualTradeDialog initialHolding={{ id: h.id, entityId: h.entityId }} portfolios={[{ id: h.portfolioId || portfolioId, name: h.companyName, type: isMutualFundPortfolio ? "MUTUAL_FUND" : "DIRECT_EQUITY" }]} unitLabel={isMutualFundPortfolio ? "Units" : "Shares"} priceLabel={isMutualFundPortfolio ? "NAV" : "Price"} nameLabel={isMutualFundPortfolio ? "Fund" : "Stock name"} /> : undefined,
+                       provenance: historicalStocksView ? `Dated stock position · ${holdingsDate}` : `${h.sourceName || activeSnapshot?.sourceName || "Imported statement"}${h.snapshotDate || activeSnapshot?.asOfDate ? ` · as of ${formatAssetDate(h.snapshotDate || activeSnapshot?.asOfDate)}` : ""}`,
                       editDisabledReason: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1
                         ? "This is an aggregate view. Edit an underlying source holding to preserve the statement trail."
                         : null,
-                      onClick: (h.companyName?.toLowerCase() === "cash" || /\baif\b/i.test(h.companyName || "") || /\bwealth[- ]?bank\b/i.test(h.companyName || ""))
+                      onClick: historicalStocksView ? () => undefined
+                        : (h.companyName?.toLowerCase() === "cash" || /\baif\b/i.test(h.companyName || "") || /\bwealth[- ]?bank\b/i.test(h.companyName || ""))
                         ? undefined
                         : isDirectEquity
                           ? () => setCategoryHolding(h)
@@ -1119,15 +1236,21 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     <CardContent>
                       <div className="grid grid-cols-2 gap-3">
                         <div className="rounded-md bg-muted/50 p-3">
-                          <p className="text-xs text-muted-foreground">Value</p>
-                          <p className="font-semibold" data-private>{formatCurrencyPlain(card.currentValue, portfolioCurrency)}</p>
+                          <p className="text-xs text-muted-foreground">{historicalStocksView ? "Historical value" : "Value"}</p>
+                          {historicalStocksView
+                            ? Object.entries(card.valuesByCurrency || {}).length > 0
+                              ? Object.entries(card.valuesByCurrency || {}).map(([currency, value]) => (
+                                <p key={currency} className="font-semibold" data-private>{formatCurrencyPlain(value as number, currency as CurrencyCode)}</p>
+                              ))
+                              : <p className="text-xs text-muted-foreground">Unavailable</p>
+                            : <p className="font-semibold" data-private>{formatCurrencyPlain(card.currentValue, portfolioCurrency)}</p>}
                         </div>
                         <div className="rounded-md bg-muted/50 p-3">
                           <p className="text-xs text-muted-foreground">Stocks</p>
                           <p className="font-semibold">{card.holdings}</p>
                         </div>
                       </div>
-                      <p className="mt-3 text-xs text-muted-foreground">As of {formatAssetDate(card.snapshotDate)}</p>
+                      <p className="mt-3 text-xs text-muted-foreground">As of {formatAssetDate(historicalStocksView ? holdingsDate : card.snapshotDate)}</p>
                     </CardContent>
                   </Card>
                 ))}
@@ -1340,14 +1463,21 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             ) : (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
-                  {showNeedsReview ? "No holdings are flagged for import review. XIRR calculation issues are listed separately above." : searchQuery ? "No holdings match your search." : "No holdings in this snapshot."}
+                  {historicalStocksView
+                    ? searchQuery ? "No historical holdings match your search." : "No historical holdings match these filters."
+                    : showNeedsReview ? "No holdings are flagged for import review. XIRR calculation issues are listed separately above." : searchQuery ? "No holdings match your search." : "No holdings in this snapshot."}
                 </CardContent>
               </Card>
             )}
+            </div>
           </TabsContent>
 
           <TabsContent value="classification">
-            {loadingClassification ? (
+            {historicalStocksView ? (
+              <Card><CardContent className="py-8 text-sm text-muted-foreground">
+                Market-cap classification is unavailable for historical holdings because dated market-cap evidence is not available. Current classifications and values are not substituted.
+              </CardContent></Card>
+            ) : loadingClassification ? (
               <div className="space-y-4">
                 <Skeleton className="h-[300px] w-full rounded-lg" />
                 <Skeleton className="h-[400px] w-full rounded-lg" />
@@ -1366,7 +1496,50 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           </TabsContent>
 
           <TabsContent value="industry">
-            {loadingClassification ? (
+            {historicalStocksView ? (
+              !validHistoricalStocksDate ? (
+                <Card><CardContent className="py-8 text-sm text-destructive" role="alert">
+                  Choose a valid holdings date from 1 April 2026 through {todayIso}.
+                </CardContent></Card>
+              ) : datedStocksError ? (
+                <Card><CardContent className="flex items-center justify-between gap-3 p-5">
+                  <p role="alert" className="text-sm text-destructive">
+                    {(datedStocksQueryError as Error)?.message || "Dated stock holdings could not be loaded."}
+                  </p>
+                  <Button variant="outline" onClick={() => void retryDatedStocks()}>Retry dated stocks</Button>
+                </CardContent></Card>
+              ) : !historicalStocksReady ? (
+                <Skeleton className="h-[300px] w-full rounded-lg" />
+              ) : historicalIndustryCurrencies.length > 0 ? (
+                <div className="space-y-5" data-testid="direct-stock-dated-industry">
+                  <p className="text-sm text-muted-foreground">
+                    Industry values use the selected date’s valued positions, grouped by native currency.
+                    {historicalCoverageCount > 0 && ` ${historicalCoverageCount} filtered positions have incomplete quantity or value coverage and are disclosed on Holdings.`}
+                  </p>
+                  {historicalIndustryCurrencies.map(currency => (
+                    <section key={currency} data-testid={`direct-stock-dated-industry-${currency}`}>
+                      {historicalIndustryCurrencies.length > 1 && <h3 className="mb-2 text-sm font-semibold">{currency}</h3>}
+                      <IndustryView
+                        data={historicalFilteredHoldings.filter((holding: any) =>
+                          (holding.currency || "INR").toUpperCase() === currency && holding.currentValue != null)
+                          .map((holding: any) => ({
+                            companyName: holding.companyName,
+                            industry: holding.sector || "Other",
+                            sector: holding.sector || "Other",
+                            yahooSector: holding.sector || "Other",
+                            value: holding.currentValue,
+                          }))}
+                        currency={currency}
+                      />
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                <Card><CardContent className="py-8 text-sm text-muted-foreground">
+                  No dated values are available for the filtered historical positions.
+                </CardContent></Card>
+              )
+            ) : loadingClassification ? (
               <div className="space-y-4">
                 <Skeleton className="h-[300px] w-full rounded-lg" />
                 <Skeleton className="h-[400px] w-full rounded-lg" />
@@ -1392,8 +1565,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           </CardContent>
         </Card>
       ) : null}
-
-      </>}
 
       {/* Upload Preview Dialog */}
       <Dialog open={showPasswordDialog} onOpenChange={(open) => { if (!open) { setShowPasswordDialog(false); setPendingPdfFile(null); setPdfPassword(""); } }}>
@@ -1539,7 +1710,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         </DialogContent>
       </Dialog>
 
-      {portfolioId && !isPMS && (
+      {!historicalStocksView && portfolioId && !isPMS && (
         <Dialog open={showContractNote} onOpenChange={(open) => {
           setShowContractNote(open);
           if (!open) setPendingContractNoteFile(null);
@@ -1827,7 +1998,7 @@ function IndustryView({ data, currency = "INR" as CurrencyCode }: { data: any[];
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Industry Distribution</CardTitle>
-            <CardDescription>Value allocation by industry (₹)</CardDescription>
+            <CardDescription>Value allocation by industry ({currency})</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="h-[300px] w-full">

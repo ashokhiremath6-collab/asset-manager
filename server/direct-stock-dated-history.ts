@@ -6,6 +6,11 @@ import { isValidIso } from "./gains-statement";
 
 export type DatedStockRow = PeriodInvestmentRow & {
   currentHoldingId: string | null;
+  displayHolding?: {
+    id: string; companyName: string; entityId: string | null; entityName: string | null;
+    sector: string | null; isin: string | null; ticker: string | null;
+    portfolioId: string | null; portfolioName: string | null; accountId: string | null; purchaseDate: string | null;
+  };
   openingQuantity: number | null; closingQuantity: number | null;
   purchases: number; sales: number; income: number; fees: number;
   marketMovement: number | null; netWorthMovement: number | null;
@@ -44,6 +49,15 @@ export async function buildDatedStockHistory(input: {
       if (anchor === undefined && history && security.quantityReconciliation.currentQuantity > 0) {
         anchor = security.quantityReconciliation.currentQuantity;
       }
+      const hasCurrentAnchor = anchor != null && Number.isFinite(anchor) && anchor >= 0;
+      const quantityActions = new Set(["BUY", "SUBSCRIPTION", "SELL", "REDEMPTION", "MERGER_IN", "MERGER_OUT", "SPLIT"]);
+      const laterQuantityEvents = events.filter(e =>
+        e.date > input.from && e.date <= input.today && quantityActions.has(e.action));
+      // A ledger-only security belongs to this dated universe only when there
+      // is a subsequent share movement to reverse, or a blocked history issue
+      // that must remain visible. Older trades alone do not establish a
+      // current position or a zero balance.
+      if (!hasCurrentAnchor && laterQuantityEvents.length === 0 && !(history?.issues.length)) continue;
       if (anchor == null && history && events.length &&
         security.quantityReconciliation.status === "MATCHED" &&
         security.quantityReconciliation.currentQuantity === 0 &&
