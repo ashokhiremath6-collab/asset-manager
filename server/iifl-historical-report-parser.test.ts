@@ -64,6 +64,9 @@ function syntheticReport(options: {
   transactionAmount?: string | null;
   cashFlowAmount?: string | null;
   shiftedLedgerColumns?: number;
+  wrappedSubtotalDigit?: string;
+  cashFlowHeadingOnPreviousPage?: boolean;
+  unexpectedCashFlowBody?: boolean;
 } = {}): Buffer {
   const reportDate = options.reportDate ?? "31 Mar 2026";
   const holdingsDate = options.holdingsDate ?? reportDate;
@@ -120,6 +123,19 @@ function syntheticReport(options: {
   put(7, "30", 317, 445);
   put(7, "300.00", 402, 445);
   put(7, options.subtotalMarketValue ?? "450.00", 492, 445);
+  if (options.wrappedSubtotalDigit) {
+    put(7, options.wrappedSubtotalDigit, 552, 463);
+  }
+  if (options.cashFlowHeadingOnPreviousPage) {
+    put(7, "Cash Flow Statement From 01 Apr 25 to 31 Mar 26", 80, 760);
+    put(7, "PORTFOLIO ANALYSIS REPORT - CLIENT", 30, 809);
+    put(7, "Relationship Manager : Example adviser", 640, 813);
+    put(7, "7 of 8", 1088, 813);
+    if (options.unexpectedCashFlowBody) {
+      put(7, "10-Apr-25", 35, 782);
+      put(7, "10.00", 820, 782);
+    }
+  }
 
   const putTransactionTable = (page: number) => {
     put(page, "Scrip/Portfolio Name", 35 + shift, 222);
@@ -171,6 +187,40 @@ function syntheticReport(options: {
 
   return makePdf(pages);
 }
+
+test("annual holdings retain a subtotal's wrapped final digit beside a combined percentage heading", async () => {
+  const report = await parseIiflHistoricalReport(syntheticReport({
+    holdingMarketValue: "150.18",
+    subtotalMarketValue: "450.1",
+    wrappedSubtotalDigit: "8",
+  }));
+  assert.equal(report.holdings.length, 2);
+  assert.equal(report.holdings.reduce((sum, holding) => sum + holding.marketValue, 0), 450.18);
+});
+
+test("annual wrapped subtotals still reject a genuine holdings mismatch", async () => {
+  await assert.rejects(parseIiflHistoricalReport(syntheticReport({
+    subtotalMarketValue: "450.1",
+    wrappedSubtotalDigit: "8",
+  })), /individual holding market values do not reconcile/);
+});
+
+test("annual cash-flow title can precede its table on the previous page without inventing empty coverage", async () => {
+  const report = await parseIiflHistoricalReport(syntheticReport({
+    cashFlowHeadingOnPreviousPage: true,
+  }));
+  assert.equal(report.transactions.length, 1);
+  assert.equal(report.cashFlows.length, 1);
+  assert.equal(report.cashFlows[0].amount, -10);
+  assert.equal(report.cashFlowCoverage, "rows_present");
+});
+
+test("annual cash-flow continuation rejects financial rows without a readable table header", async () => {
+  await assert.rejects(parseIiflHistoricalReport(syntheticReport({
+    cashFlowHeadingOnPreviousPage: true,
+    unexpectedCashFlowBody: true,
+  })), /cash-flow table headings could not be located/);
+});
 
 function monthlySyntheticReport(
   kind: "trust" | "personal",

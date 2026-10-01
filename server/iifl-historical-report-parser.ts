@@ -129,10 +129,19 @@ function center(item: PositionedItem): number {
   return item.x + item.width / 2;
 }
 
-function exactHeaderCenter(items: PositionedItem[], pattern: RegExp, description: string): number {
+function exactHeaderCenter(items: PositionedItem[], pattern: RegExp, description: string, matchedTextOnly = false): number {
   const matches = items.filter((item) => pattern.test(normalizeSpaces(item.text)));
   if (!matches.length) unsupported(`the ${description} column heading was not recognized`);
-  return matches.reduce((total, item) => total + center(item), 0) / matches.length;
+  return matches.reduce((total, item) => {
+    if (!matchedTextOnly) return total + center(item);
+    // PDF readers can combine adjacent "Value *" and "Holding %" labels
+    // into one item. Its whole-item center is not the percentage column:
+    // that shifts the boundary left and drops a right-aligned wrapped digit.
+    const text = normalizeSpaces(item.text);
+    const match = text.match(pattern)!;
+    return total + item.x + item.width *
+      ((match.index! + match[0].length / 2) / text.length);
+  }, 0) / matches.length;
 }
 
 function headerItemsNear(lines: PositionedLine[], rootPattern: RegExp): PositionedItem[] {
@@ -292,7 +301,7 @@ function holdingTableLayout(lines: PositionedLine[]): HoldingTableLayout {
   const quantity = exactHeaderCenter(headers, /^Quantity$/i, "quantity");
   const holdingCost = exactHeaderCenter(headers, /^Holding Cost\s*\*?$/i, "holding cost");
   const marketValue = exactHeaderCenter(headers, /^Net Asset$/i, "net asset value");
-  const holdingPercent = exactHeaderCenter(headers, /Holding\s*%/i, "holding percentage");
+  const holdingPercent = exactHeaderCenter(headers, /Holding\s*%/i, "holding percentage", true);
   const headerLine = lineContains(lines, /Instrument Name/i)!;
   if (!(instrument < manager && manager < quantity && quantity < holdingCost && holdingCost < marketValue && marketValue < holdingPercent)) {
     unsupported("the detailed holding table columns are in an unsupported order");
@@ -835,18 +844,30 @@ function parseCashFlows(
       layout = null;
     }
     if (!sectionActive) continue;
+    const startY = heading?.y ?? -Infinity;
+    const endY = nextHeading?.y ?? Infinity;
+    const sectionLines = page.lines.filter((row) => row.y > startY && row.y < endY);
     if (lineContains(page.lines, /Ledger Name/i)) {
       layout = cashFlowTableLayout(page.lines);
     }
+    // An annual report may put only the next section's title at the bottom
+    // of the transaction page. Its cash-flow table starts on the next page.
+    // Defer only a genuinely empty section body (apart from known footers),
+    // never dated rows or unidentified financial content without a header.
+    if (!layout && heading && sectionLines.every((line) =>
+      !parseDateItems(line.items) &&
+      /^(?:\d+\s+of\s+\d+|PORTFOLIO ANALYSIS\s+REPORT\b|Relationship Manager\s*:)/i.test(line.text),
+    )) {
+      if (nextHeading) sectionActive = false;
+      continue;
+    }
     if (!layout) unsupported("the cash-flow table headings could not be located for its dated rows");
 
-    const startY = heading?.y ?? -Infinity;
-    const endY = nextHeading?.y ?? Infinity;
     if (normalizeSpaces(page.text).match(/No data available to generate Cash Flow Report/i)) {
       sawNoDataNotice = true;
     }
 
-    for (const line of page.lines.filter((row) => row.y > startY && row.y < endY)) {
+    for (const line of sectionLines) {
       const dateLikeItems = line.items.filter((item) =>
         /\b\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{2,4}\b/.test(item.text));
       const dateResult = parseDateItems(line.items);
