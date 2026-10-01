@@ -89,6 +89,7 @@
 - [Diagnostic logging](diagnostic-logging.md) — correlate requests without raw bodies or upstream messages; preserve SDK classes and server source maps.
 - [Imported return provenance](imported-return-provenance.md) — snapshot dates are not document dates; imported percentages do not establish verified XIRR or vault files.
 - [Stock XIRR valuation parity](stock-xirr-valuation-parity.md) — bundle returns with displayed dated values; separate stale performance responses must not override them.
+- [Valuation midnight boundary](valuation-midnight-boundary.md) — the new IST date on an INR identity rate can falsely invalidate the prior close before midnight UTC.
 - [TypeScript release checks](typescript-release-check.md) — fresh checks avoid stale compiler diagnostics; preserve strictness and audit provenance.
 - [TSX test glob expansion](tsx-test-globs.md) — tsx expands unmatched shell globs itself; verify runner behavior before claiming tests were skipped.
 - [Stock entry removal](stock-entry-removal.md) — archive instead of inventing a sale; preserve owner markers, use new replacement IDs, and await source refetches.
