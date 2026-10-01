@@ -30,17 +30,19 @@ async function setup(page: Page) {
     } });
   });
   await page.goto("/direct-stocks-scope-test.html");
-  await expect(page.getByTestId("direct-stock-history-issues")).toContainText("Review 3 XIRR calculation issues");
+  await expect(page.getByTestId("card-direct-stocks-portfolio-xirr")).toContainText("Unavailable");
+  await expect(page.getByTestId("direct-stock-history-issues")).toHaveCount(0);
+  await expect(page.getByText(/need calculation review|XIRR calculation issues/)).toHaveCount(0);
   return state;
 }
 
-test("refresh replaces all three cached XIRR issues without writes, and a failed refresh remains retryable", async ({ page }) => {
+test("reconciliation warnings stay hidden without writes, and XIRR refresh remains retryable", async ({ page }) => {
   const state = await setup(page);
   const refresh = page.getByTestId("button-refresh-direct-stock-xirr");
   state.fail = true;
   await refresh.click();
   await expect(page.getByRole("alert")).toContainText("Could not refresh XIRR");
-  await expect(page.getByTestId("direct-stock-history-issues")).toContainText("Review 3");
+  await expect(page.getByTestId("direct-stock-history-issues")).toHaveCount(0);
   await expect(refresh).toBeEnabled();
   state.fail = false;
   state.fixed = true;

@@ -9,7 +9,6 @@ import { trackEvent } from "@/lib/analytics";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
-import { DirectStockHistoryIssues } from "@/components/DirectStockHistoryIssues";
 import { DatedStockHistoryPanel, DIRECT_STOCKS_FIRST_DATE } from "@/components/DatedStockHistoryPanel";
 import { AssetEntryMenu, AssetEntryAction } from "@/components/AssetEntryMenu";
 import { StockMergerDialog } from "@/components/StockMergerDialog";
@@ -923,9 +922,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2" data-private>
                 {(directHistory.currencies || []).map((currencyReport: any) => {
                   const xirr = currencyReport.consolidated?.xirrPct;
-                  const unavailablePositions = (currencyReport.securities || []).filter(
-                    (security: any) => security.xirrPct == null,
-                  ).length;
                   return (
                     <div key={currencyReport.currency} className="text-right">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -939,11 +935,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       >
                         {xirr == null ? "Unavailable" : fmtPct(xirr)}
                       </p>
-                      {xirr == null && unavailablePositions > 0 && (
-                        <p className="mt-1 max-w-64 text-xs text-muted-foreground">
-                          {unavailablePositions} record{unavailablePositions === 1 ? "" : "s"} need calculation review. See the issues below.
-                        </p>
-                      )}
                     </div>
                   );
                 })}
@@ -951,9 +942,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             )}
           </CardContent>
           {directHistoryError && <p role="alert" className="px-5 pb-3 text-sm text-destructive">
-            Could not refresh XIRR. Try again. Any issues shown below are from the previous response.
+            Could not refresh XIRR. Try again.
           </p>}
-          <DirectStockHistoryIssues currencies={directHistory?.currencies || []} />
           <p className="border-t px-5 py-3 text-xs text-muted-foreground">
             Overall XIRR includes all purchases, sales and dividends, including exited investments.
             Current Holdings XIRR covers the open investment cycle since the last full exit, including partial sales and dividends.
@@ -1465,7 +1455,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <CardContent className="py-12 text-center text-muted-foreground">
                   {historicalStocksView
                     ? searchQuery ? "No historical holdings match your search." : "No historical holdings match these filters."
-                    : showNeedsReview ? "No holdings are flagged for import review. XIRR calculation issues are listed separately above." : searchQuery ? "No holdings match your search." : "No holdings in this snapshot."}
+                    : showNeedsReview ? "No holdings are flagged for import review." : searchQuery ? "No holdings match your search." : "No holdings in this snapshot."}
                 </CardContent>
               </Card>
             )}
