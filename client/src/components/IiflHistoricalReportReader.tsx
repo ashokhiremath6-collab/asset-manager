@@ -98,6 +98,10 @@ export function IiflHistoricalReportReader({ open, onOpenChange, matchesOwner }:
   const [ownerId, setOwnerId] = useState("");
   const [busy, setBusy] = useState<"preview" | "save" | null>(null);
   const [error, setError] = useState("");
+  const [password, setPassword] = useState("");
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [passwordRetry, setPasswordRetry] = useState(false);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const file = files[index];
   const ownersQuery = useQuery<Owner[]>({
     queryKey: ["/api/entities"],
@@ -118,20 +122,59 @@ export function IiflHistoricalReportReader({ open, onOpenChange, matchesOwner }:
     const controller = new AbortController();
     setPreview(null);
     setError("");
+    setNeedsPassword(false);
     setBusy("preview");
     const body = new FormData();
     body.append("file", file);
+    if (passwordRetry && password) body.append("password", password);
     fetch(`${endpoint}/preview`, { method: "POST", body, signal: controller.signal })
-      .then(json<{ report: Report; fingerprint: string }>)
-      .then((result) => setPreview(result))
-      .catch((err) => { if (!controller.signal.aborted) setError(err.message || "Could not read this PDF"); })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) {
+          const requestError = new Error(result.message || "Could not process statement") as Error & { code?: string };
+          requestError.code = result.code;
+          throw requestError;
+        }
+        return result as { report: Report; fingerprint: string };
+      })
+      .then((result) => {
+        setPreview(result);
+        setError("");
+        setNeedsPassword(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setError(err.message || "Could not read this PDF");
+        if (err.code === "PASSWORD_REQUIRED") setNeedsPassword(true);
+      })
       .finally(() => { if (!controller.signal.aborted) setBusy(null); });
     return () => controller.abort();
-  }, [file, open]);
+  }, [file, open, previewAttempt]);
+
+  const reset = () => {
+    setFiles([]);
+    setIndex(0);
+    setPreview(null);
+    setOwnerId("");
+    setBusy(null);
+    setError("");
+    setPassword("");
+    setNeedsPassword(false);
+    setPasswordRetry(false);
+    setPreviewAttempt(0);
+  };
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) reset();
+    onOpenChange(nextOpen);
+  };
 
   const advance = () => {
     setOwnerId("");
     setError("");
+    setPassword("");
+    setNeedsPassword(false);
+    setPasswordRetry(false);
     if (index + 1 < files.length) setIndex(index + 1);
     else {
       setFiles([]);
@@ -149,6 +192,7 @@ export function IiflHistoricalReportReader({ open, onOpenChange, matchesOwner }:
       body.append("file", file);
       body.append("fingerprint", preview.fingerprint);
       body.append("entityId", ownerId);
+      if (password) body.append("password", password);
       await json<{ id: string }>(await fetch(endpoint, { method: "POST", body }));
       await queryClient.invalidateQueries({ queryKey: [endpoint] });
       toast({ title: "Historical statement saved", description: `${preview.report.reportDate} was archived without changing current holdings.` });
@@ -160,7 +204,7 @@ export function IiflHistoricalReportReader({ open, onOpenChange, matchesOwner }:
     }
   };
 
-  return <Dialog open={open} onOpenChange={onOpenChange}>
+  return <Dialog open={open} onOpenChange={handleOpenChange}>
     <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto" data-testid="dialog-iifl-historical-reader">
       <DialogHeader>
         <DialogTitle>Read historical IIFL statements</DialogTitle>
@@ -178,21 +222,50 @@ export function IiflHistoricalReportReader({ open, onOpenChange, matchesOwner }:
             onChange={(event) => {
               const chosen = Array.from(event.target.files || []);
               event.target.value = "";
+              setFiles([]);
+              setIndex(0);
+              setPreview(null);
+              setOwnerId("");
+              setBusy(null);
+              setPassword("");
+              setNeedsPassword(false);
+              setPasswordRetry(false);
+              setError("");
               if (chosen.length > 3) {
                 setError("Select no more than three PDFs at a time.");
                 return;
               }
               setFiles(chosen);
-              setIndex(0);
-              setPreview(null);
-              setOwnerId("");
-              setError("");
             }} />
         </label>
         {file && <p className="font-medium text-sm">Reviewing {index + 1} of {files.length}: {file.name}</p>}
         {busy === "preview" && <p className="flex items-center gap-2 text-sm"><Loader2 className="size-4 animate-spin" /> Reading PDF…</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {error && file && !preview && !busy && <Button variant="outline" onClick={advance}>Skip this PDF</Button>}
+        {needsPassword && file && !preview && (
+          <div className="space-y-2 rounded-md border p-3">
+            <p className="text-sm text-muted-foreground">
+              We tried the saved tenant PANs first. Enter the PDF password to retry this same file.
+            </p>
+            <label htmlFor="iifl-historical-password" className="text-sm font-medium">PAN/PDF password</label>
+            <input
+              id="iifl-historical-password"
+              type="password"
+              autoComplete="off"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              className="block w-full max-w-sm border rounded px-3 py-2 text-sm bg-background"
+              data-testid="input-iifl-historical-password"
+            />
+            <Button
+              onClick={() => { setPasswordRetry(true); setPreviewAttempt((attempt) => attempt + 1); }}
+              disabled={!password || !!busy}
+              data-testid="button-retry-iifl-historical-password"
+            >
+              Retry same file
+            </Button>
+          </div>
+        )}
+        {error && file && !preview && !busy && !needsPassword && <Button variant="outline" onClick={advance}>Skip this PDF</Button>}
         {preview && <div className="space-y-4">
           <div className="space-y-2">
             <label className="text-sm font-medium">Account holder for this report</label>

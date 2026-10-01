@@ -62,6 +62,56 @@ interface BucketConfig {
   sectionLabel?: string;
 }
 
+type IiflEntityOption = { id: string; name: string };
+const UNRESOLVED_IIFL_OWNER = "__unresolved__";
+const UNASSIGNED_IIFL_OWNER = "__unassigned__";
+
+function normalizeOwnerName(name: string | null | undefined) {
+  return (name || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+}
+
+function suggestedIiflOwner(sourceOwnerName: string | null | undefined, entities: IiflEntityOption[]) {
+  const normalized = normalizeOwnerName(sourceOwnerName);
+  if (!normalized) return null;
+  const matches = entities.filter((entity) => normalizeOwnerName(entity.name) === normalized);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function ownerSelectionIsReviewed(selection: string | undefined, entities: IiflEntityOption[]) {
+  return selection === UNASSIGNED_IIFL_OWNER || entities.some((entity) => entity.id === selection);
+}
+
+function IiflOwnerReview({ index, sourceOwnerName, ownerSelection, entities, onChange }: {
+  index: number;
+  sourceOwnerName: string | null | undefined;
+  ownerSelection: string | undefined;
+  entities: IiflEntityOption[];
+  onChange: (value: string) => void;
+}) {
+  const suggested = suggestedIiflOwner(sourceOwnerName, entities);
+  const unresolved = !ownerSelectionIsReviewed(ownerSelection, entities);
+  return (
+    <div className="min-w-44 space-y-1">
+      <Select value={ownerSelection || UNRESOLVED_IIFL_OWNER} onValueChange={onChange}>
+        <SelectTrigger data-testid={`select-iifl-row-owner-${index}`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={UNRESOLVED_IIFL_OWNER} disabled>Choose an owner</SelectItem>
+          {entities.map((entity) => <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>)}
+          <SelectItem value={UNASSIGNED_IIFL_OWNER}>Unassigned</SelectItem>
+        </SelectContent>
+      </Select>
+      <p className={`text-[10px] ${unresolved ? "text-amber-700" : "text-muted-foreground"}`}
+        data-testid={`source-owner-iifl-${index}`}>
+        Source owner: {sourceOwnerName?.trim() || "Not identified"}
+      </p>
+      {suggested && <p className="text-[10px] text-muted-foreground">Suggested exact match: {suggested.name}; confirm in the owner list.</p>}
+      {unresolved && <p className="text-[10px] text-amber-700">Owner unresolved — choose an owner or explicitly select Unassigned.</p>}
+    </div>
+  );
+}
+
 function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -80,6 +130,16 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
     refetchInterval: 60_000,
     staleTime: 60_000,
   });
+  const entitiesQuery = useQuery<IiflEntityOption[]>({
+    queryKey: ["/api/entities"],
+    queryFn: async () => {
+      const response = await fetch("/api/entities");
+      if (!response.ok) throw new Error("Could not load tenant entities");
+      return response.json();
+    },
+    enabled: config.bucket === "IIFL",
+  });
+  const iiflEntities = entitiesQuery.data || [];
   const storedLineHoldings: EquityLineHolding[] = Array.isArray(holdingsPayload)
     ? holdingsPayload
     : holdingsPayload?.holdings || [];
@@ -144,6 +204,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               </DialogHeader>
               <ImportPanel
                 config={config}
+                iiflEntities={iiflEntities}
                 onRedemption={file => { setShowImport(false); setRedemptionFile(file); }}
                 onDone={() => {
                   setShowImport(false);
@@ -194,6 +255,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               <AddIiflStatementDialog
                 open={showStatement}
                 onOpenChange={setShowStatement}
+                entities={iiflEntities}
                 onDone={() => {
                   setShowStatement(false);
                   queryClient.invalidateQueries({ queryKey: [config.queryKey] });
@@ -485,6 +547,8 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
 type ParsedRow = {
   name: string;
   entityName?: string | null;
+  sourceOwnerName?: string | null;
+  ownerSelection?: string;
   quantity?: number | null;
   avgCost?: number | null;
   marketPrice?: number | null;
@@ -496,7 +560,12 @@ type ParsedRow = {
   source?: string | null;
 };
 
-function ImportPanel({ config, onDone, onRedemption }: { config: BucketConfig; onDone: () => void; onRedemption: (file: File) => void }) {
+function ImportPanel({ config, iiflEntities, onDone, onRedemption }: {
+  config: BucketConfig;
+  iiflEntities: IiflEntityOption[];
+  onDone: () => void;
+  onRedemption: (file: File) => void;
+}) {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [parsing, setParsing] = useState(false);
@@ -521,7 +590,14 @@ function ImportPanel({ config, onDone, onRedemption }: { config: BucketConfig; o
       if (parsed.length === 0) {
         toast({ title: "No holdings found", description: "Couldn't detect any holdings for this section in that file.", variant: "destructive" });
       }
-      setRows(parsed);
+      setRows(config.bucket === "IIFL"
+        ? parsed.map((row) => ({
+          ...row,
+          sourceOwnerName: row.entityName || null,
+          entityName: null,
+          ownerSelection: UNRESOLVED_IIFL_OWNER,
+        }))
+        : parsed);
     } catch (err: any) {
       toast({ title: "Parse failed", description: err.message, variant: "destructive" });
     } finally {
@@ -531,12 +607,24 @@ function ImportPanel({ config, onDone, onRedemption }: { config: BucketConfig; o
 
   const handleImport = async () => {
     if (!rows || rows.length === 0) return;
+    if (config.bucket === "IIFL" && rows.some((row) => !ownerSelectionIsReviewed(row.ownerSelection, iiflEntities))) return;
     setImporting(true);
     try {
+      const rowsToImport = config.bucket === "IIFL"
+        ? rows.map((row) => {
+          const { sourceOwnerName: _sourceOwnerName, ownerSelection, ...payloadRow } = row;
+          return {
+            ...payloadRow,
+            entityName: ownerSelection === UNASSIGNED_IIFL_OWNER
+              ? null
+              : iiflEntities.find((entity) => entity.id === ownerSelection)?.name || null,
+          };
+        })
+        : rows;
       const res = await fetch(`${config.apiBase}/import`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows }),
+        body: JSON.stringify({ rows: rowsToImport }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Import failed");
@@ -576,6 +664,7 @@ function ImportPanel({ config, onDone, onRedemption }: { config: BucketConfig; o
               <thead className="bg-muted/50 sticky top-0">
                 <tr className="text-left">
                   <th className="px-2 py-1.5 font-semibold">Name</th>
+                  {config.bucket === "IIFL" && <th className="px-2 py-1.5 font-semibold">Owner</th>}
                   <th className="px-2 py-1.5 font-semibold text-right">Qty</th>
                   <th className="px-2 py-1.5 font-semibold text-right">Invested</th>
                   <th className="px-2 py-1.5 font-semibold text-right">Current</th>
@@ -586,8 +675,14 @@ function ImportPanel({ config, onDone, onRedemption }: { config: BucketConfig; o
                   <tr key={i} className="border-t" data-testid={`row-preview-${i}`}>
                     <td className="px-2 py-1.5">
                       <div className="font-medium">{r.name}</div>
-                      {r.entityName && <div className="text-muted-foreground">{r.entityName}</div>}
+                      {config.bucket !== "IIFL" && r.entityName && <div className="text-muted-foreground">{r.entityName}</div>}
                     </td>
+                    {config.bucket === "IIFL" && <td className="px-2 py-1.5">
+                      <IiflOwnerReview index={i} sourceOwnerName={r.sourceOwnerName} ownerSelection={r.ownerSelection}
+                        entities={iiflEntities}
+                        onChange={(value) => setRows((previous) => previous?.map((row, rowIndex) =>
+                          rowIndex === i ? { ...row, ownerSelection: value } : row) || null)} />
+                    </td>}
                     <td className="px-2 py-1.5 text-right font-mono">{fmtQty(r.quantity)}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{fmtINR(r.purchaseValue)}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{fmtINR(r.currentValue)}</td>
@@ -596,7 +691,9 @@ function ImportPanel({ config, onDone, onRedemption }: { config: BucketConfig; o
               </tbody>
             </table>
           </div>
-          <Button onClick={handleImport} disabled={importing} className="w-full" data-testid="button-confirm-import">
+          <Button onClick={handleImport}
+            disabled={importing || (config.bucket === "IIFL" && rows.some((row) => !ownerSelectionIsReviewed(row.ownerSelection, iiflEntities)))}
+            className="w-full" data-testid="button-confirm-import">
             {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
             Import {rows.length} {rows.length === 1 ? config.itemLabel : config.itemLabel + "s"}
           </Button>
@@ -806,6 +903,8 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
 type IiflHoldingRow = {
   name: string;
   entityName?: string | null;
+  sourceOwnerName?: string | null;
+  ownerSelection?: string;
   quantity?: number | null;
   avgCost?: number | null;
   marketPrice?: number | null;
@@ -818,27 +917,37 @@ type IiflHoldingRow = {
 function AddIiflStatementDialog({
   open,
   onOpenChange,
+  entities,
   onDone,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
+  entities: IiflEntityOption[];
   onDone: () => void;
 }) {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
+  const parseRequestRef = useRef(0);
   const [step, setStep] = useState<"upload" | "review">("upload");
   const [parsing, setParsing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [fileName, setFileName] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [password, setPassword] = useState("");
+  const [needsPassword, setNeedsPassword] = useState(false);
   const [asOfDate, setAsOfDate] = useState<string>("");
   const [rows, setRows] = useState<IiflHoldingRow[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
 
   const reset = () => {
+    parseRequestRef.current += 1;
     setStep("upload");
     setParsing(false);
     setSaving(false);
     setFileName("");
+    setSelectedFile(null);
+    setPassword("");
+    setNeedsPassword(false);
     setAsOfDate("");
     setRows([]);
     setErrors([]);
@@ -850,19 +959,35 @@ function AddIiflStatementDialog({
     onOpenChange(v);
   };
 
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const parseFile = async (file: File, pdfPassword?: string) => {
+    const requestId = ++parseRequestRef.current;
+    setSelectedFile(file);
     setFileName(file.name);
     setParsing(true);
     setErrors([]);
     try {
       const fd = new FormData();
       fd.append("file", file);
+      if (pdfPassword) fd.append("password", pdfPassword);
       const res = await fetch("/api/iifl-investments/statement/parse", { method: "POST", body: fd });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Could not parse statement");
-      const parsed: IiflHoldingRow[] = data.holdings || [];
+      if (requestId !== parseRequestRef.current) return;
+      if (!res.ok) {
+        if (data.code === "PASSWORD_REQUIRED") {
+          setNeedsPassword(true);
+          setErrors([data.message || "The PDF is password-protected. Enter its password to retry."]);
+          return;
+        }
+        throw new Error(data.message || "Could not parse statement");
+      }
+      setNeedsPassword(false);
+      setPassword("");
+      const parsed: IiflHoldingRow[] = (data.holdings || []).map((row: IiflHoldingRow) => ({
+        ...row,
+        sourceOwnerName: row.entityName || null,
+        entityName: null,
+        ownerSelection: UNRESOLVED_IIFL_OWNER,
+      }));
       if (parsed.length === 0 && (!data.errors || data.errors.length === 0)) {
         setErrors(["No holdings found in the statement — please check the file or add positions manually."]);
       } else {
@@ -872,11 +997,28 @@ function AddIiflStatementDialog({
         if (parsed.length > 0) setStep("review");
       }
     } catch (err: any) {
+      if (requestId !== parseRequestRef.current) return;
       setErrors([err.message || "Failed to parse statement"]);
       toast({ title: "Parse failed", description: err.message, variant: "destructive" });
     } finally {
-      setParsing(false);
+      if (requestId === parseRequestRef.current) setParsing(false);
     }
+  };
+
+  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    parseRequestRef.current += 1;
+    setStep("upload");
+    setRows([]);
+    setAsOfDate("");
+    setPassword("");
+    setNeedsPassword(false);
+    setErrors([]);
+    setSelectedFile(file);
+    setFileName(file.name);
+    void parseFile(file);
   };
 
   const updateRow = (i: number, field: keyof IiflHoldingRow, value: string) => {
@@ -897,14 +1039,22 @@ function AddIiflStatementDialog({
 
   const handleSave = async () => {
     if (rows.length === 0) return;
+    if (rows.some((row) => !ownerSelectionIsReviewed(row.ownerSelection, entities))) return;
     const defaultIso = asOfDate ? assetDateToIso(asOfDate) : null;
     if (asOfDate && (!defaultIso || defaultIso > todayIsoInIst())) {
       toast({ title: "Invalid statement date", description: "Use DD-MM-YY and do not enter a future date.", variant: "destructive" });
       return;
     }
     const payload = rows.map((row) => {
+      const { sourceOwnerName: _sourceOwnerName, ownerSelection, ...holding } = row;
       const rawDate = row.asOfDate || asOfDate || "";
-      return { ...row, asOfDate: rawDate ? assetDateToIso(rawDate) : null };
+      return {
+        ...holding,
+        entityName: ownerSelection === UNASSIGNED_IIFL_OWNER
+          ? null
+          : entities.find((entity) => entity.id === ownerSelection)?.name || null,
+        asOfDate: rawDate ? assetDateToIso(rawDate) : null,
+      };
     });
     if (payload.some((row, index) => (rows[index].asOfDate || asOfDate) && (!row.asOfDate || row.asOfDate > todayIsoInIst()))) {
       toast({ title: "Invalid holding date", description: "Every As Of date must use DD-MM-YY and cannot be in the future.", variant: "destructive" });
@@ -976,6 +1126,30 @@ function AddIiflStatementDialog({
                 ))}
               </div>
             )}
+            {needsPassword && selectedFile && (
+              <div className="space-y-2 rounded-md border p-3">
+                <p className="text-sm text-muted-foreground">
+                  We tried the saved tenant PANs first. Enter the PDF password to retry this same file.
+                </p>
+                <label htmlFor="iifl-statement-password" className="text-sm font-medium">PAN/PDF password</label>
+                <input
+                  id="iifl-statement-password"
+                  type="password"
+                  autoComplete="off"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="w-full max-w-sm border rounded px-3 py-2 text-sm bg-background"
+                  data-testid="input-iifl-statement-password"
+                />
+                <Button
+                  onClick={() => { if (selectedFile) void parseFile(selectedFile, password); }}
+                  disabled={parsing || !password}
+                  data-testid="button-retry-iifl-statement-password"
+                >
+                  Retry same file
+                </Button>
+              </div>
+            )}
           </div>
         )}
 
@@ -1007,6 +1181,7 @@ function AddIiflStatementDialog({
                 <thead className="bg-muted/60 sticky top-0">
                   <tr className="text-left">
                     <th className="px-2 py-2 font-semibold min-w-[160px]">Security</th>
+                    <th className="px-2 py-2 font-semibold min-w-[180px]">Owner</th>
                     <th className="px-2 py-2 font-semibold text-right">Qty</th>
                     <th className="px-2 py-2 font-semibold text-right">Avg Cost</th>
                     <th className="px-2 py-2 font-semibold text-right">Mkt Price</th>
@@ -1027,7 +1202,12 @@ function AddIiflStatementDialog({
                           className="w-full border-0 bg-transparent focus:outline-none focus:ring-1 focus:ring-primary rounded px-1 font-medium"
                           data-testid={`input-name-${i}`}
                         />
-                        {r.entityName && <div className="text-muted-foreground text-[10px] px-1">{r.entityName}</div>}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <IiflOwnerReview index={i} sourceOwnerName={r.sourceOwnerName} ownerSelection={r.ownerSelection}
+                          entities={entities}
+                          onChange={(value) => setRows((previous) => previous.map((row, rowIndex) =>
+                            rowIndex === i ? { ...row, ownerSelection: value } : row))} />
                       </td>
                       {(["quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue", "irrPct"] as const).map((field) => (
                         <td key={field} className="px-2 py-1.5 text-right">
@@ -1067,10 +1247,12 @@ function AddIiflStatementDialog({
               </table>
             </div>
             <div className="flex gap-2 justify-between">
-              <Button variant="outline" onClick={() => { setStep("upload"); setErrors([]); }} data-testid="button-back-upload">
+              <Button variant="outline" onClick={() => { reset(); }} data-testid="button-back-upload">
                 ← Re-upload
               </Button>
-              <Button onClick={handleSave} disabled={saving || rows.length === 0} data-testid="button-confirm-statement">
+              <Button onClick={handleSave}
+                disabled={saving || rows.length === 0 || rows.some((row) => !ownerSelectionIsReviewed(row.ownerSelection, entities))}
+                data-testid="button-confirm-statement">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                 Save {rows.length} Holding{rows.length !== 1 ? "s" : ""}
               </Button>

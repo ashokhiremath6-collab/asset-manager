@@ -8,3 +8,15 @@ description: How to interpret historical IIFL / 360 ONE Portfolio Analysis Repor
 **Why:** The transaction and cash-flow sections can refer to the same economic event, while a year's opening balance represents earlier capital rather than a new contribution. Tax deductions can appear as separate lines. Automatically combining these numbers would double-count flows or invent a return; even an "Equity" report category can contain AIF funds rather than ordinary shares.
 
 **How to apply:** Preserve original reports and exact dated row evidence, check the detailed-holdings date against the cover as-of date, and require explicit owner, asset identity, and event reconciliation before any values or cash flows enter a performance ledger. Do not route older reports through current-holdings imports.
+
+IIFL owner suggestions are not confirmed ownership. Require explicit row-level review, and preserve same-named securities and broker cash balances separately for different owners.
+
+**Why:** The user reported trust holdings saved under another owner and a broker cash entry visible for only one of two owners. A family report title or shared custodian name is not evidence that the positions share an owner, and a missing cash row does not authorize copying another account's balance.
+
+**How to apply:** Keep source owner evidence separate from the reviewed selection. Repair existing records only against confirmed source evidence; never manufacture the missing account balance. Across all current import paths, collapsed aggregates and detailed holdings must not coexist without an explicit coverage review.
+
+Protected historical statements must be decrypted only for parsing; preserve the original upload as document identity and audit evidence.
+
+**Why:** PAN-based decryption changes the PDF bytes. Fingerprinting a decrypted preview while retaining an encrypted original would make confirmation and duplicate detection inconsistent.
+
+**How to apply:** Authorize the tenant before automatic PAN lookup, keep password retries bound to the selected file, and use original bytes for fingerprinting and archiving. Never retain entered passwords with report records.

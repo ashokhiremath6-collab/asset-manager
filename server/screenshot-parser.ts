@@ -674,7 +674,8 @@ Also extract a top-level asOfDate (the statement / "as on" date as "YYYY-MM-DD",
 Rules:
 - Amounts are absolute rupees unless the statement clearly states figures are in Lakhs/Crores — if so, convert to absolute rupees.
 - Strip ₹ symbols, commas, and other formatting from numbers.
-- Include EVERY holding row; do not summarise or truncate.
+- Determine each row's entityName from the beneficial owner shown on that individual row or the nearest account/entity section that contains it. Never use a family report title, advisor, relationship manager, or report-wide heading as the owner. If the row's owner cannot be established from its own row or nearest account/entity section, use null; do not guess.
+- Include EVERY individual security, cash, and cash-equivalent account-balance row; do not summarise, combine, deduplicate, or truncate rows. The same security or cash label under different owners must remain separate rows.
 - Return STRICT JSON of exactly this shape:
 {"asOfDate":string|null,"holdings":[{"name":string,"entityName":string|null,"quantity":number|null,"avgCost":number|null,"marketPrice":number|null,"purchaseValue":number|null,"currentValue":number|null,"irrPct":number|null,"asOfDate":string|null}]}
 No commentary outside the JSON.`;

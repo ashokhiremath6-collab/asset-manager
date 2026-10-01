@@ -12,6 +12,7 @@ import { pmsStatementValuationDate } from "./pms-statement-date";
 import { pmsEffectiveStatementValue, pmsStatementCostAndGain } from "./pms-statement-row";
 import { buildPmsFundGroupKey } from "./pms-cash-flow-xirr";
 import { preservePmsInitialCapital } from "./pms-initial-capital";
+import { orchestrateIiflImport } from "./iifl-import-ownership";
 import { investorApiBoundary } from "./investor-access-policy";
 import { registerInvestorAccessRoutes } from "./investor-access";
 import { getWorkspaceRevision, registerWorkspaceUpdates } from "./workspace-updates";
@@ -2425,9 +2426,42 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
         const dateError = purchaseDateValidationError(row?.purchaseDate);
         if (dateError) return res.status(400).json({ message: dateError });
       }
-      // A detailed (expanded) Wealth Register import supersedes any previously
-      // imported collapsed group-total row for this bucket — remove those so
-      // totals are not double-counted.
+      if (bucket === "IIFL") {
+        const result = await orchestrateIiflImport(
+          rows,
+          tenantId,
+          {
+            getEntities: (activeTenantId) => storage.getEntities(undefined, activeTenantId),
+            getExistingRows: (activeTenantId) =>
+              storage.getEquityLineHoldings("IIFL", undefined, activeTenantId),
+          },
+          async (ownedRows) => {
+            const created: any[] = [];
+            for (const r of ownedRows) {
+              const parsed = equityLineBodySchema.safeParse({ ...r, name: String(r?.name || "").trim() });
+              if (!parsed.success || !parsed.data.name) continue;
+              created.push(await storage.createEquityLineHolding({
+                ...parsed.data,
+                bucket,
+                source: parsed.data.source || "Import",
+                userId,
+                tenantId,
+              }));
+            }
+            return created;
+          },
+        );
+        if (!result.ok) {
+          return res.status(result.status).json({
+            message: result.message,
+            row: result.rowIndex,
+          });
+        }
+        return res.json({ imported: result.created.length, holdings: result.created });
+      }
+      // Keep the existing summary replacement behavior for other equity
+      // buckets. IIFL has already returned through its conservative aggregate /
+      // detail preflight and never deletes imported summary evidence here.
       const isGroupTotalNote = (n: any) => typeof n === "string" && n.startsWith("Group total");
       const importingDetail = rows.some(
         (r) => r?.source === "Wealth Register Report" && !isGroupTotalNote(r?.notes),
@@ -21463,29 +21497,51 @@ Respond with ONLY valid JSON:
       const userId = (req.user as any)?.id || "";
       const rows: any[] = Array.isArray(req.body?.holdings) ? req.body.holdings : [];
       if (rows.length === 0) { res.status(400).json({ message: "No holdings to save" }); return; }
-      const created: any[] = [];
-      for (const r of rows) {
-        const name = typeof r?.name === "string" ? r.name.trim() : "";
-        if (!name) continue;
-        const toNum = (v: any) => { const n = parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, "")); return isFinite(n) ? n : null; };
-        created.push(await storage.createEquityLineHolding({
-          name,
-          bucket: "IIFL",
-          entityName: r.entityName || null,
-          quantity: toNum(r.quantity),
-          avgCost: toNum(r.avgCost),
-          marketPrice: toNum(r.marketPrice),
-          purchaseValue: toNum(r.purchaseValue),
-          currentValue: toNum(r.currentValue),
-          irrPct: toNum(r.irrPct),
-          purchaseDate: (typeof r.asOfDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.asOfDate)) ? r.asOfDate : null,
-          source: "IIFL Statement",
-          notes: null,
-          userId,
-          tenantId,
-        }));
+      // Statement rows are detailed positions by definition; ignore any client
+      // notes marker so aggregate classification matches what this route saves.
+      const statementRows = rows.map((row) => ({ ...row, notes: null }));
+      const result = await orchestrateIiflImport(
+        statementRows,
+        tenantId,
+        {
+          getEntities: (activeTenantId) => storage.getEntities(undefined, activeTenantId),
+          getExistingRows: (activeTenantId) =>
+            storage.getEquityLineHoldings("IIFL", undefined, activeTenantId),
+        },
+        async (ownedRows) => {
+          const created: any[] = [];
+          for (const r of ownedRows) {
+            const name = typeof r?.name === "string" ? r.name.trim() : "";
+            if (!name) continue;
+            const toNum = (v: any) => { const n = parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, "")); return isFinite(n) ? n : null; };
+            created.push(await storage.createEquityLineHolding({
+              name,
+              bucket: "IIFL",
+              entityName: r.entityName,
+              quantity: toNum(r.quantity),
+              avgCost: toNum(r.avgCost),
+              marketPrice: toNum(r.marketPrice),
+              purchaseValue: toNum(r.purchaseValue),
+              currentValue: toNum(r.currentValue),
+              irrPct: toNum(r.irrPct),
+              purchaseDate: (typeof r.asOfDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.asOfDate)) ? r.asOfDate : null,
+              source: "IIFL Statement",
+              notes: null,
+              userId,
+              tenantId,
+            }));
+          }
+          return created;
+        },
+      );
+      if (!result.ok) {
+        res.status(result.status).json({
+          message: result.message,
+          row: result.rowIndex,
+        });
+        return;
       }
-      res.json({ imported: created.length, holdings: created });
+      res.json({ imported: result.created.length, holdings: result.created });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to save statement" });
     }

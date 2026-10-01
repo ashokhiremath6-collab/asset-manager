@@ -3,6 +3,7 @@ import multer from "multer";
 import crypto from "crypto";
 import path from "path";
 import { and, desc, eq } from "drizzle-orm";
+import { unlockPdfIfNeeded } from "./pdf-unlock";
 import { entities, iiflHistoricalReports } from "@shared/schema";
 import {
   checkTenantRole,
@@ -16,6 +17,15 @@ const ROOT = "/api/iifl-investments/historical-reports";
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 type ReportPayload = Awaited<ReturnType<typeof parseIiflHistoricalReport>>;
+type UploadMiddleware = (req: Request, res: Response, next: NextFunction) => void;
+type RoleGateFactory = (minRole: "analyst" | "viewer") => UploadMiddleware;
+type HistoricalRouteDependencies = {
+  unlockPdf: typeof unlockPdfIfNeeded;
+  parseReport: typeof parseIiflHistoricalReport;
+  roleGate: RoleGateFactory;
+  uploadSingle: UploadMiddleware;
+  withTenantDbContext: typeof withTenantDbContext;
+};
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -73,9 +83,10 @@ function roleGate(minRole: "analyst" | "viewer") {
 
 function withPdfUpload(
   handler: (req: Request, res: Response, next: NextFunction) => Promise<void>,
+  uploadSingle: UploadMiddleware,
 ) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    upload.single("file")(req, res, (error: unknown) => {
+    uploadSingle(req, res, (error: unknown) => {
       if (error) {
         handleUploadError(error, res);
         return;
@@ -92,23 +103,56 @@ function fileFingerprint(req: Request): string | null {
   return file ? fingerprintPdf(file.buffer) : null;
 }
 
-async function parseUploadedPdf(buffer: Buffer): Promise<ReportPayload> {
-  return parseIiflHistoricalReport(buffer);
+async function parseUploadedPdf(
+  buffer: Buffer,
+  tenantId: string,
+  password: string | undefined,
+  dependencies: Pick<HistoricalRouteDependencies, "unlockPdf" | "parseReport">,
+): Promise<ReportPayload> {
+  const parseBuffer = await dependencies.unlockPdf(buffer, tenantId, password);
+  return dependencies.parseReport(parseBuffer);
 }
 
-export function registerIiflHistoricalReportRoutes(app: Express): void {
-  app.post(`${ROOT}/preview`, roleGate("analyst"), withPdfUpload(async (req, res) => {
+export function registerIiflHistoricalReportRoutes(
+  app: Express,
+  overrides: Partial<HistoricalRouteDependencies> = {},
+): void {
+  const dependencies: HistoricalRouteDependencies = {
+    unlockPdf: unlockPdfIfNeeded,
+    parseReport: parseIiflHistoricalReport,
+    roleGate,
+    uploadSingle: (req, res, next) => upload.single("file")(req, res, next),
+    withTenantDbContext,
+    ...overrides,
+  };
+
+  const passwordRequired = (error: unknown): boolean =>
+    (error as { code?: string } | null)?.code === "PASSWORD_REQUIRED";
+  const reportReadError = (res: Response, error: unknown): void => {
+    if (passwordRequired(error)) {
+      res.status(400).json({
+        code: "PASSWORD_REQUIRED",
+        message: "This PDF is password-protected or the password is incorrect. Enter the PDF password or verify the account holder's PAN.",
+      });
+      return;
+    }
+    res.status(422).json({ message: "This PDF could not be read as a supported IIFL / 360 ONE historical report." });
+  };
+
+  app.post(`${ROOT}/preview`, dependencies.roleGate("analyst"), withPdfUpload(async (req, res) => {
     const buffer = ensurePdf(req, res);
     if (!buffer) return;
+    const tenantId = res.locals.iiflHistoricalTenantId as string;
+    const password = typeof req.body?.password === "string" ? req.body.password : undefined;
     try {
-      const report = await parseUploadedPdf(buffer);
+      const report = await parseUploadedPdf(buffer, tenantId, password, dependencies);
       res.json({ report, fingerprint: fingerprintPdf(buffer) });
-    } catch {
-      res.status(422).json({ message: "This PDF could not be read as a supported IIFL / 360 ONE historical report." });
+    } catch (error) {
+      reportReadError(res, error);
     }
-  }));
+  }, dependencies.uploadSingle));
 
-  app.post(ROOT, roleGate("analyst"), withPdfUpload(async (req, res) => {
+  app.post(ROOT, dependencies.roleGate("analyst"), withPdfUpload(async (req, res) => {
     const buffer = ensurePdf(req, res);
     if (!buffer) return;
     const actualFingerprint = fingerprintPdf(buffer);
@@ -132,14 +176,19 @@ export function registerIiflHistoricalReportRoutes(app: Express): void {
     const file = (req as Request & { file?: Express.Multer.File }).file!;
     let report: ReportPayload;
     try {
-      report = await parseUploadedPdf(buffer);
-    } catch {
-      res.status(422).json({ message: "This PDF could not be read as a supported IIFL / 360 ONE historical report." });
+      report = await parseUploadedPdf(
+        buffer,
+        tenantId,
+        typeof req.body?.password === "string" ? req.body.password : undefined,
+        dependencies,
+      );
+    } catch (error) {
+      reportReadError(res, error);
       return;
     }
 
     try {
-      const created = await withTenantDbContext(userId, tenantId, async (tx) => {
+      const created = await dependencies.withTenantDbContext(userId, tenantId, async (tx) => {
         const [entity] = await tx.select({ id: entities.id })
           .from(entities)
           .where(and(eq(entities.id, entityId), eq(entities.tenantId, tenantId)))
@@ -184,7 +233,7 @@ export function registerIiflHistoricalReportRoutes(app: Express): void {
       }
       throw error;
     }
-  }));
+  }, dependencies.uploadSingle));
 
   app.get(ROOT, roleGate("viewer"), async (req, res) => {
     try {
