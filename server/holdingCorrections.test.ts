@@ -42,6 +42,25 @@ test("ledger identity corrections never allow financial, date or owner changes",
   assert.equal(isLedgerIdentityCorrection("debt_fund", { isin: "INF200K01SH3" }), false);
 });
 
+test("fund descriptions are audited metadata, support clearing and cannot alter financial fields", () => {
+  const changes = validateHoldingChanges(["description"], { description: "  Long-term growth\nReviewed annually.  " });
+  assert.deepEqual(changes, { description: "Long-term growth\nReviewed annually." });
+  assert.equal(isLedgerIdentityCorrection("equity_holding", changes), true);
+  assert.equal(isLedgerIdentityCorrection("equity_line", changes), false);
+  assert.equal(isLedgerIdentityCorrection("equity_holding", { ...changes, quantity: 12 }), false);
+  assert.throws(() => validateHoldingChanges(["description"], { description: { text: "bad" } }), /text or null/);
+  assert.throws(() => validateHoldingChanges(["description"], { description: "x".repeat(2001) }), /2000/);
+  const source = Object.freeze({ quantity: 4.491, currentValue: 9741.29 });
+  const saved = applyHoldingCorrectionOverlay(source, [{ afterValues: changes }], "equity_holding");
+  assert.equal(saved.description, changes.description);
+  assert.equal(saved.quantity, source.quantity);
+  assert.equal(saved.currentValue, source.currentValue);
+  const cleared = applyHoldingCorrectionOverlay(saved, [
+    { afterValues: validateHoldingChanges(["description"], { description: "  " }) },
+  ], "equity_holding");
+  assert.equal(cleared.description, null);
+});
+
 test("holding correction overlays compose without changing source evidence", () => {
   const source = Object.freeze({ id: "h1", quantity: 10, currentValue: 100, rawRowJson: { original: true } });
   const effective = applyHoldingCorrectionOverlay(source, [

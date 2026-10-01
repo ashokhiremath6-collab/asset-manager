@@ -13,6 +13,7 @@ import { MfStatementHistoryReview } from "@/components/MfStatementHistoryReview"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -47,6 +48,7 @@ export interface ChevronRow {
   deleteConfirmText?: string;
   /** Main description of the investment. */
   name: string;
+  description?: string | null;
   /** Optional investment-specific information directly below the name. */
   nameCaption?: string | null;
   /** Small letters below the name (typically the entity). */
@@ -238,6 +240,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
           <DialogTitle className="pr-6 leading-snug">{row.name}</DialogTitle>
           {row.subLabelTitle && <p className="text-sm font-medium">{row.subLabelTitle}: {row.subLabel || "Unassigned"}</p>}
           {row.nameCaption && <p className="text-xs text-muted-foreground">{row.nameCaption}</p>}
+          {row.description && <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{row.description}</p>}
           {(row.subLabel || row.groupLabel) && (
             <div className="text-xs text-muted-foreground">
               {[row.subLabelTitle ? null : row.subLabel, row.groupLabel].filter(Boolean).join(" · ")}
@@ -388,7 +391,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
 /** One editable field in the row "⋮ → Edit entry" dialog. */
 export interface ChevronEditField {
   /** Which ChevronRow value pre-fills the input. */
-  key: "name" | "entityId" | "folio" | "isin" | "purchaseDate" | "quantity" | "avgCost" | "marketPrice" | "purchaseValue" | "currentValue" | "irr";
+  key: "name" | "description" | "entityId" | "folio" | "isin" | "purchaseDate" | "quantity" | "avgCost" | "marketPrice" | "purchaseValue" | "currentValue" | "irr";
   /** Field name sent in the PATCH/PUT body (backing table's column, e.g. "companyName"). */
   apiKey: string;
   label?: string;
@@ -396,6 +399,7 @@ export interface ChevronEditField {
 
 const EDIT_FIELD_DEFAULTS: Record<ChevronEditField["key"], { label: string; numeric: boolean }> = {
   name: { label: "Name", numeric: false },
+  description: { label: "Additional description", numeric: false },
   entityId: { label: "Entity", numeric: false },
   folio: { label: "Folio Number", numeric: false },
   isin: { label: "ISIN", numeric: false },
@@ -565,7 +569,7 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
         </div>}
         <div className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
           <span className="font-medium text-foreground">Audit note.</span> {transactionDerived
-            ? "All holding details are shown together. ISIN and folio/account details are editable; the demat/account reference is optional for direct stocks. These changes do not rewrite transactions. Fields marked read-only are protected because this holding is linked to investment history."
+            ? "All holding details are shown together. ISIN, folio/account details and any additional description are editable; the demat/account reference is optional for direct stocks. These changes do not rewrite transactions. Fields marked read-only are protected because this holding is linked to investment history."
             : notice || "Only changed values are submitted. This correction is retained with the source record and may update valuations, returns, and allocation totals."}
         </div>
         <div className={`grid gap-3 ${configuredFields.length > 4 ? "sm:grid-cols-2" : ""}`}>
@@ -573,9 +577,22 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
             const def = EDIT_FIELD_DEFAULTS[f.key];
             const readOnly = transactionDerived && !fields.includes(f);
             return (
-              <div key={f.key}>
+              <div key={f.key} className={f.key === "description" ? "sm:col-span-full" : undefined}>
                 <label htmlFor={`holding-edit-${f.key}`} className="block text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{f.label || def.label}{readOnly && <span className="ml-2 normal-case tracking-normal">(read-only)</span>}</label>
-                {f.key === "entityId" ? (
+                {f.key === "description" ? (
+                  <Textarea
+                    id="holding-edit-description"
+                    value={draft.description ?? ""}
+                    onChange={(e) => setDraft(d => ({ ...d, description: e.target.value }))}
+                    readOnly={readOnly}
+                    disabled={!!correctionFamily && correctionStateLoading}
+                    placeholder="e.g. Fund strategy, investment purpose or other useful details"
+                    maxLength={2000}
+                    rows={3}
+                    className="text-sm"
+                    data-testid="input-edit-description"
+                  />
+                ) : f.key === "entityId" ? (
                   <>
                     <Select
                       value={draft.entityId || "__none__"}

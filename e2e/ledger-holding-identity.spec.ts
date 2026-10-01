@@ -79,15 +79,15 @@ for (const family of ["equity_holding", "equity_line"]) {
     await page.route(`**/api/holding-corrections/${family}/${family}`, route => {
       if (route.request().method() === "GET") return route.fulfill({ json: {
         version, sourceKind: "TRANSACTION_DERIVED", canDirectEdit: false,
-        editableIdentityFields: ["isin", "accountId"],
+        editableIdentityFields: family === "equity_holding" ? ["isin", "accountId", "description"] : ["isin", "accountId"],
       } });
       const body = route.request().postDataJSON();
       expect(body.expectedVersion).toBe(version++);
       expect(body.changes).toEqual(family === "equity_holding"
-        ? { isin: "INE009A01021" }
+        ? version === 1 ? { isin: "INE009A01021", description: "Long-term growth allocation.\nReviewed annually." } : { description: null }
         : { isin: "INF200K01SH3", accountId: "001234/90" });
       expect(body.reason).toBe("Verified against statement");
-      saved = body.changes;
+      saved = { ...saved, ...body.changes };
       return route.fulfill({ json: { version, effectiveValues: { ...source, ...saved } } });
     });
     const open = async () => {
@@ -105,6 +105,10 @@ for (const family of ["equity_holding", "equity_line"]) {
     await expect(page.getByTestId("input-edit-isin")).toBeEditable();
     await expect(page.getByTestId("input-edit-folio")).toBeEditable();
     await page.getByTestId("input-edit-isin").fill(family === "equity_holding" ? "INE009A01021" : "INF200K01SH3");
+    if (family === "equity_holding") {
+      await expect(page.getByLabel("Additional description")).toBeEditable();
+      await page.getByLabel("Additional description").fill("Long-term growth allocation.\nReviewed annually.");
+    }
     if (family === "equity_line") await page.getByTestId("input-edit-folio").fill("001234/90");
     await page.getByTestId("input-correction-reason").fill("Verified against statement");
     await page.getByTestId("button-save-edit").click();
@@ -113,6 +117,17 @@ for (const family of ["equity_holding", "equity_line"]) {
     await open();
     await expect(page.getByTestId("input-edit-isin")).toHaveValue(family === "equity_holding" ? "INE009A01021" : "INF200K01SH3");
     await expect(page.getByTestId("input-edit-folio")).toHaveValue(family === "equity_holding" ? "" : "001234/90");
+    if (family === "equity_holding") await expect(page.getByLabel("Additional description")).toHaveValue("Long-term growth allocation.\nReviewed annually.");
+    if (family === "equity_holding") {
+      await page.getByLabel("Additional description").fill("");
+      await page.getByTestId("input-correction-reason").fill("Verified against statement");
+      await page.getByTestId("button-save-edit").click();
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await page.reload();
+      await open();
+      await expect(page.getByLabel("Additional description")).toHaveValue("");
+      await expect(page.getByTestId("input-edit-isin")).toHaveValue("INE009A01021");
+    }
     expect(source.quantity).toBe(100);
     expect(source.purchaseDate).toBe("2023-01-01");
   });

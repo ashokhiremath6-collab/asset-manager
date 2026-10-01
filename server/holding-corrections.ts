@@ -67,7 +67,7 @@ const conservativeImported = () => "IMPORTED" as const;
 const adapters: Record<HoldingFamily, Adapter> = {
   equity_holding: {
     table: equityHoldings,
-    editable: ["companyName", "entityId", "accountId", "isin", "quantity", "avgCost", "purchaseValue", "marketPrice", "currentValue", "purchaseDate"],
+    editable: ["companyName", "entityId", "accountId", "isin", "description", "quantity", "avgCost", "purchaseValue", "marketPrice", "currentValue", "purchaseDate"],
     sourceKind: conservativeImported,
     tenantRecord: async (tx, id, tenantId) => {
       const [row] = await tx.select({ holding: equityHoldings })
@@ -155,6 +155,11 @@ export function validateHoldingChanges(editable: readonly string[], input: unkno
   const normalizedEntries: Array<[string, unknown]> = [];
   for (const [key, originalValue] of entries) {
     let value = originalValue;
+    if (key === "description") {
+      if (value !== null && typeof value !== "string") throw new Error("Description must be text or null");
+      value = typeof value === "string" ? value.trim() || null : null;
+      if (typeof value === "string" && value.length > 2000) throw new Error("Description must be at most 2000 characters");
+    }
     if (key === "sourceFolio") {
       if (typeof value !== "string" || !value.trim()) throw new Error("Folio number cannot be empty");
       value = value.trim();
@@ -401,7 +406,7 @@ export async function overlayHoldingRowSets(
 export function isLedgerIdentityCorrection(family: string, changes: Record<string, unknown>): boolean {
   const keys = Object.keys(changes);
   return (family === "equity_holding" || family === "equity_line")
-    && keys.length > 0 && keys.every(key => key === "isin" || key === "accountId");
+    && keys.length > 0 && keys.every(key => key === "isin" || key === "accountId" || (family === "equity_holding" && key === "description"));
 }
 
 export function registerHoldingCorrectionRoutes(app: Express) {
@@ -448,7 +453,8 @@ export function registerHoldingCorrectionRoutes(app: Express) {
         holdingId: source.id,
         sourceKind: transactionDerived ? "TRANSACTION_DERIVED" : adapters[family].sourceKind(source),
         canDirectEdit: !transactionDerived,
-        editableIdentityFields: ["equity_holding", "equity_line"].includes(family) ? ["isin", "accountId"] : [],
+        editableIdentityFields: family === "equity_holding" ? ["isin", "accountId", "description"]
+          : family === "equity_line" ? ["isin", "accountId"] : [],
         correctionEndpoint: transactionDerived ? `/api/trade-transactions/${ledgerRow.id}` : undefined,
         correctionMode: adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY",
         version: corrections.length ? corrections[corrections.length - 1].version : 0,

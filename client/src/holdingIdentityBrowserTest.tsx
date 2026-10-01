@@ -17,7 +17,8 @@ function Fixture() {
       editEndpoint={id => `/api/holding-corrections/${family}/${id}`}
       editFields={[{ key: "isin", apiKey: "isin" }, { key: "folio", apiKey: "accountId" },
         { key: "quantity", apiKey: "quantity" }, { key: "purchaseDate", apiKey: "purchaseDate" },
-        { key: "avgCost", apiKey: "avgCost" }, { key: "currentValue", apiKey: "currentValue" }]}
+        { key: "avgCost", apiKey: "avgCost" }, { key: "currentValue", apiKey: "currentValue" },
+        ...(family === "equity_holding" ? [{ key: "description" as const, apiKey: "description" }] : [])]}
       rows={data.filter((r: any) => r.id === family).map((r: any) => ({
         ...r, name: family, groupId: family, groupLabel: family,
         folio: r.accountId, currency: "INR",

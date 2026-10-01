@@ -438,6 +438,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         ? "Open an individual holding to remove its entry." : null,
       deleteConfirmText: `Remove ${h.companyName} (${h.entityName || "Unassigned"}) from this mutual fund snapshot and current totals? Source evidence and linked transaction records are retained for audit; linked transactions are excluded from the working ledger. Other asset categories are not removed. This is not a sale and creates no proceeds.`,
       name: h.companyName,
+      description: h.description ?? null,
        nameCaption: [h.roundoff ? "Closed · small residual rounded to zero" : null, h.isin ? `ISIN: ${h.isin}` : null].filter(Boolean).join(" · "),
       subLabel: h.portfolioName || null,
       groupId: h.entityName && h.entityName !== "Unknown" ? h.entityName : "Unassigned",
@@ -1060,7 +1061,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                 <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
               ) : (
                 chevronRows.length === 0 ? <div className="px-4 py-12 text-center text-sm text-muted-foreground" data-testid="fund-section-empty">No {sectionTitle.toLowerCase()} match this filter.{equityEtfs && " Nifty BeES and other recognized equity ETFs appear here after import. Liquid, debt and commodity ETFs are excluded."}</div> :
-                <ChevronHoldingsTable rows={chevronRows} groupXirr={ownerXirr} testIdPrefix="mf" showBenchmark rowSort="name" deleteEndpoint={(id) => `/api/holdings/${id}`} editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. Saving records an audited correction overlay." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "folio", apiKey: "accountId" }, { key: "isin", apiKey: "isin" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
+                <ChevronHoldingsTable rows={chevronRows} groupXirr={ownerXirr} testIdPrefix="mf" showBenchmark rowSort="name" deleteEndpoint={(id) => `/api/holdings/${id}`} editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. Saving records an audited correction overlay." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "folio", apiKey: "accountId" }, { key: "isin", apiKey: "isin" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }, { key: "description", apiKey: "description" }]} />
               )}
             </CardContent>
           </Card>
