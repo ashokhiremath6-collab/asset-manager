@@ -23,7 +23,7 @@ import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToT
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import { bootstrapCanonicalData } from "./canonical-bootstrap";
 import { alternativePurchaseSummary } from "./alternative-purchase-summary";
-import { calculateMfHoldingPerformance, qualifyMfPositionRoundoff } from "./mf-holding-performance";
+import { calculateMfHoldingPerformance, qualifyMfPositionRoundoff, qualifyMfClosedPosition } from "./mf-holding-performance";
 import { mfStatementCoversTrade, correctedMfHistoryMode, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
 import { retainDailyQuoteProvenance, expectedQuoteDate, isQuoteCurrent, quoteDate, shouldReplaceQuote, type DailyQuote } from "./daily-quote";
@@ -5937,28 +5937,34 @@ export async function registerRoutes(
           const displayHolding = roundoff
             ? { ...h, quantity: 0, purchaseValue: 0, roundoff }
             : h;
+          const closureDate = roundoff?.terminalDate || qualifyMfClosedPosition({
+            holding: { ...h, id: h.id, currency: h.currency || p.currency },
+            portfolioId: p.id, portfolioCurrency: p.currency, transactions: portfolioTransactions,
+            allowIdentityMatch: identityCounts.get(holdingCashFlowIdentityKey({ ...h, id: h.id })) === 1,
+            currentValue: rawCurrentValue,
+          })?.terminalDate;
           const displayQuantity = displayHolding.quantity;
           const displayPurchaseValue = displayHolding.purchaseValue;
           const currentValue = roundoff ? 0 : rawCurrentValue;
           const marketPrice = liveNav ? liveNav.nav : (h.marketPrice ?? null);
           const statementDate = h.__snapshotAsOfDate || latest.asOfDate || null;
-          const valuationDate = roundoff?.terminalDate || (liveNav ? amfiDateToIso(liveNav.date) : snapshotDateToIso(statementDate));
+          const valuationDate = closureDate || (liveNav ? amfiDateToIso(liveNav.date) : snapshotDateToIso(statementDate));
           const valuation = buildValuationMark({
             value: currentValue == null ? null : Number(currentValue),
             currency: String(h.currency || p.currency || "INR").toUpperCase(),
             asOfDate: valuationDate,
-            source: roundoff ? "statement" : liveNav ? "nav" : (
+            source: closureDate ? "statement" : liveNav ? "nav" : (
               h.valuationSource === "manual" || h.source === "manual" || h.sourceKind === "manual"
                 ? "manual"
                 : "statement"
             ),
-            expectedDate: roundoff ? null : liveNav ? amfiDateToIso(liveNav.date) || expectedNavDate : expectedNavDate,
-            reason: roundoff || liveNav ? null : "No matching dated AMFI NAV available",
+            expectedDate: closureDate ? null : liveNav ? amfiDateToIso(liveNav.date) || expectedNavDate : expectedNavDate,
+            reason: closureDate || liveNav ? null : "No matching dated AMFI NAV available",
           });
           valuationMarks.push(valuation);
           if (typeof displayQuantity === "number" && displayQuantity > 0) eligibleHoldings++;
           if (liveNav) {
-            if (!roundoff) {
+            if (!closureDate) {
               pricedLive++;
               if (!liveNavDate || parseAmfiDate(liveNav.date) > parseAmfiDate(liveNavDate)) liveNavDate = liveNav.date;
             }
@@ -5973,7 +5979,7 @@ export async function registerRoutes(
             holding: { ...displayHolding, id: h.id, currency: h.currency || p.currency },
             portfolioId: p.id, transactions: portfolioTransactions,
             allowIdentityMatch: identityCounts.get(holdingCashFlowIdentityKey({ ...h, id: h.id })) === 1,
-            currentValue, valuationDate: roundoff ? roundoff.terminalDate : liveNav ? liveNav.date : statementDate,
+            currentValue, valuationDate: closureDate || (liveNav ? liveNav.date : statementDate),
             statementDate, sourceName: latest.sourceName, roundoff,
           });
           allHoldings.push({
@@ -6004,9 +6010,9 @@ export async function registerRoutes(
             priceDate: valuation.asOfDate,
             terminalXirrAsOf: performance.calculatedXirr != null ? valuation.asOfDate : null,
             valuation,
-            livePriced: !!liveNav && !roundoff,
-            liveNavDateMs: liveNav && !roundoff ? parseAmfiDate(liveNav.date) : null,
-            liveNavStale: liveNav && !roundoff ? isAmfiNavDateStale(liveNav.date) : null,
+            livePriced: !!liveNav && !closureDate,
+            liveNavDateMs: liveNav && !closureDate ? parseAmfiDate(liveNav.date) : null,
+            liveNavStale: liveNav && !closureDate ? isAmfiNavDateStale(liveNav.date) : null,
           });
         }
       }
@@ -9285,14 +9291,18 @@ export async function registerRoutes(
         const displayHolding = roundoff
           ? { ...mfHolding, quantity: 0, purchaseValue: 0, roundoff }
           : mfHolding;
+        const closureDate = roundoff?.terminalDate || qualifyMfClosedPosition({
+          holding: mfHolding, portfolioId: portfolio.id, portfolioCurrency: portfolio.currency,
+          transactions: linkedTransactions, allowIdentityMatch, currentValue: rawCurrentValue,
+        })?.terminalDate;
         const currentValue = roundoff ? 0 : rawCurrentValue;
         const valuation = buildValuationMark({
           value: currentValue == null ? null : Number(currentValue),
           currency: String(holding.currency || portfolio.currency || "INR").toUpperCase(),
-          asOfDate: roundoff?.terminalDate || (live ? amfiDateToIso(live.date) : snapshotDateToIso(snapshot.asOfDate)),
-          source: roundoff ? "statement" : live ? "nav" : "statement",
-          expectedDate: roundoff ? null : expectedNavDate,
-          reason: roundoff || live ? null : "No matching dated AMFI NAV available",
+          asOfDate: closureDate || (live ? amfiDateToIso(live.date) : snapshotDateToIso(snapshot.asOfDate)),
+          source: closureDate ? "statement" : live ? "nav" : "statement",
+          expectedDate: closureDate ? null : expectedNavDate,
+          reason: closureDate || live ? null : "No matching dated AMFI NAV available",
         });
         const performance = calculateMfHoldingPerformance({
           holding: displayHolding,
@@ -9300,7 +9310,7 @@ export async function registerRoutes(
           transactions: linkedTransactions,
           allowIdentityMatch,
           currentValue,
-          valuationDate: roundoff ? roundoff.terminalDate : live ? live.date : snapshot.asOfDate,
+          valuationDate: closureDate || (live ? live.date : snapshot.asOfDate),
           statementDate: snapshot.asOfDate,
           sourceName: snapshot.sourceName, roundoff,
         });

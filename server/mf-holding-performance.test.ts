@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateMfHoldingPerformance, qualifyMfPositionRoundoff } from "./mf-holding-performance";
+import { calculateMfHoldingPerformance, qualifyMfPositionRoundoff, qualifyMfClosedPosition } from "./mf-holding-performance";
 import { assetDateToIso } from "@shared/asset-date";
+import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
+import { calculateMfPortfolioXirr } from "@shared/mf-portfolio-xirr";
 
 const options = {
   holding: { id: "fund", companyName: "Example Fund", entityId: "owner", currency: "INR",
@@ -9,6 +11,58 @@ const options = {
   portfolioId: "portfolio", allowIdentityMatch: true, transactions: [],
   currentValue: 900, valuationDate: "10-Sep-2026", statementDate: "02-Aug-2026",
 };
+const closedInput = {
+  ...options,
+  holding: { ...options.holding, quantity: 0, purchaseValue: 0, currentValue: 0 },
+  currentValue: 0, valuationDate: "2026-09-05", statementDate: "2026-09-05",
+  transactions: [
+    { id: "closed-buy", action: "BUY", quantity: 139438.9, amount: 2899855, tradeDate: "2024-02-19" },
+    { id: "closed-sale", action: "SELL", quantity: 139438.9, amount: 2877056.8, tradeDate: "2026-09-15" },
+  ].map(row => ({ ...row, appliedHoldingId: "fund", portfolioId: "portfolio", entityId: "owner", currency: "INR" })),
+};
+
+test("a complete exit after the statement dates zero valuation to the redemption and calculates portfolio XIRR", () => {
+  const closure = qualifyMfClosedPosition(closedInput);
+  assert.equal(closure?.terminalDate, "2026-09-15");
+  assert.equal(closure?.ledgerUnits, 0);
+  assert.equal(qualifyMfPositionRoundoff(closedInput), null, "an exact zero is not a residual roundoff");
+  for (const valuationDate of ["2026-09-05", "2026-09-30", null]) {
+    const result = calculateMfHoldingPerformance({ ...closedInput, valuationDate });
+    assert.equal(result.calculationStatus, "ok");
+    assert.equal(result.asOfDate, "2026-09-15");
+    assert.ok(result.calculatedXirr! < 0 && result.calculatedXirr! > -1);
+    assert.deepEqual(result.ledgerIds, ["closed-buy", "closed-sale"]);
+    assert.deepEqual(result.aggregateFlows?.filter(flow => flow.amount !== 0), [
+      { date: "2024-02-19", amount: -2899855 }, { date: "2026-09-15", amount: 2877056.8 },
+    ]);
+    const positions = buildMfPortfolioPositions([{ ...closedInput.holding, portfolioId: "portfolio", performance: result }],
+      closedInput.transactions, [{ id: "portfolio", currency: "INR" }], []);
+    const portfolio = calculateMfPortfolioXirr(positions);
+    assert.equal(portfolio.status, "calculated");
+    assert.equal(portfolio.value, result.calculatedXirr);
+  }
+});
+
+test("zero balances do not authorize closing dates for incomplete, conflicting or invalid exit histories", () => {
+  const rejected = [
+    { ...closedInput, transactions: closedInput.transactions.slice(0, 1) },
+    { ...closedInput, transactions: closedInput.transactions.slice(1) },
+    { ...closedInput, holding: { ...closedInput.holding, quantity: 1 } },
+    { ...closedInput, currentValue: 1 },
+    { ...closedInput, holding: { ...closedInput.holding, currentValue: null } },
+    { ...closedInput, holding: { ...closedInput.holding, purchaseValue: 1 } },
+    { ...closedInput, transactions: closedInput.transactions.map(row => ({ ...row, entityId: "other-owner" })) },
+    { ...closedInput, transactions: closedInput.transactions.map(row => ({ ...row, appliedHoldingId: "other-holding" })) },
+    { ...closedInput, transactions: closedInput.transactions.map(row => ({ ...row, positionLinkBlocked: true })) },
+    { ...closedInput, transactions: closedInput.transactions.map(row => ({ ...row, currency: "USD" })) },
+    { ...closedInput, transactions: [closedInput.transactions[0], { ...closedInput.transactions[1], tradeDate: "2099-09-15" }] },
+    { ...closedInput, transactions: [closedInput.transactions[0], { ...closedInput.transactions[1], quantity: 140000 }] },
+    { ...closedInput, transactions: [closedInput.transactions[0], { ...closedInput.transactions[1], amount: NaN }] },
+    { ...closedInput, transactions: [...closedInput.transactions, { ...closedInput.transactions[0], id: "reopened", tradeDate: "2026-09-20" }] },
+  ];
+  for (const input of rejected) assert.equal(qualifyMfClosedPosition(input), null);
+  assert.equal(calculateMfHoldingPerformance(rejected[0]).calculationStatus, "incomplete");
+});
 test("September dates and negative calculated returns are supported; statement XIRR stays separate", () => {
   assert.equal(assetDateToIso("30-Sept-2024"), "2024-09-30");
   assert.equal(assetDateToIso("31-Sept-2024"), null);

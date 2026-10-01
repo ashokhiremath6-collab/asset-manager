@@ -5,6 +5,12 @@ description: Why MF historical NAV coverage stays stricter than stock carry-forw
 
 Do not automatically extend the stock report's unlimited nearest-earlier price policy to historical mutual-fund NAVs. Keep the seven-day historical NAV limit unless the user explicitly approves a disclosed estimate policy for funds.
 
+For a fully exited fund, the zero terminal valuation must follow its complete reconciled exit history, not an older imported statement date or a newer live NAV date. This does not relax historical NAV coverage for open positions.
+
+**Why:** A reviewed redemption can correctly reduce a current holding to zero while its snapshot still retains a pre-sale statement date. Using that statement date as the XIRR cutoff excludes the already-saved sale and falsely reports unreconciled remaining units.
+
+**How to apply:** Require an exact owner/position link, valid dated monetary flows, and a complete ledger reconciling to the explicit zero balance. Keep the source statement date unchanged; align the effective zero valuation and XIRR cutoff with the reconciled terminal cash-flow date across holding and portfolio consumers. Incomplete or contradictory histories must remain unavailable.
+
 **Why:** The user previously approved extended stale closes specifically for stocks. Treating an old NAV from a discontinued or changed scheme as a current historical boundary would silently broaden that approval.
 
 **How to apply:** Past fund boundaries need an exact scheme identity and an eligible dated NAV. Today's reconciliation may use the current register's dated NAV or statement mark, with its actual observation date visible.

@@ -21,12 +21,25 @@ export type MfPositionRoundoff = {
   terminalDate: string;
 };
 
-/** Approve only a fully evidenced, nearly-zero INR MF position for read-time closure. */
-export function qualifyMfPositionRoundoff(options: LedgerOptions & {
+type MfClosureOptions = LedgerOptions & {
   holding: LedgerOptions["holding"] & { currentValue?: number | null; purchaseValue?: number | null };
   portfolioCurrency?: string | null;
   currentValue: number | null;
-}): MfPositionRoundoff | null {
+};
+
+/** A zero holding is dated by its complete exit ledger, not an older statement/NAV. */
+export function qualifyMfClosedPosition(options: MfClosureOptions): { terminalDate: string; ledgerUnits: number } | null {
+  if (options.holding.quantity !== 0 || options.holding.currentValue !== 0
+    || options.holding.purchaseValue !== 0 || options.currentValue !== 0
+    || isEquityEtfHolding({ companyName: options.holding.companyName })
+    || String(options.holding.currency || "").toUpperCase() !== "INR"
+    || String(options.portfolioCurrency || options.holding.currency || "").toUpperCase() !== "INR") return null;
+  const closure = qualifyMfLedgerClosure(options, 1e-6);
+  return closure ? { terminalDate: closure.terminalDate, ledgerUnits: closure.ledgerUnits } : null;
+}
+
+/** Approve only a fully evidenced, nearly-zero INR MF position for read-time closure. */
+export function qualifyMfPositionRoundoff(options: MfClosureOptions): MfPositionRoundoff | null {
   const { holding, currentValue } = options;
   const savedUnits = Number(holding.quantity);
   const pricedValue = Number(currentValue);
@@ -40,7 +53,12 @@ export function qualifyMfPositionRoundoff(options: LedgerOptions & {
     || !Number.isFinite(savedValue) || savedValue <= 0 || savedValue > MF_ROUNDOFF_VALUE_LIMIT_INR
     || !Number.isFinite(savedPurchaseValue) || savedPurchaseValue <= 0
     || savedPurchaseValue > MF_ROUNDOFF_VALUE_LIMIT_INR) return null;
+  return qualifyMfLedgerClosure(options, MF_ROUNDOFF_UNIT_LIMIT);
+}
 
+function qualifyMfLedgerClosure(options: MfClosureOptions, unitTolerance: number): MfPositionRoundoff | null {
+  const { holding } = options;
+  const savedUnits = Number(holding.quantity);
   const current = selectCurrentLedgerVersions(options.transactions);
   const identity = holdingCashFlowIdentityKey(holding);
   const related = current.filter(trade =>
@@ -75,9 +93,9 @@ export function qualifyMfPositionRoundoff(options: LedgerOptions & {
   if (selected.length !== related.length) return null;
   const projection = projectHoldingLedger(ledgerOptions);
   if (!projection || projection.purchasedQuantity <= 0 || projection.soldQuantity <= 0
-    || projection.soldQuantity < projection.purchasedQuantity - MF_ROUNDOFF_UNIT_LIMIT
-    || Math.abs(projection.netQuantity) > MF_ROUNDOFF_UNIT_LIMIT
-    || Math.abs(projection.netQuantity - savedUnits) > MF_ROUNDOFF_UNIT_LIMIT
+    || projection.soldQuantity < projection.purchasedQuantity - unitTolerance
+    || Math.abs(projection.netQuantity) > unitTolerance
+    || Math.abs(projection.netQuantity - savedUnits) > unitTolerance
     || projection.cashFlows.length !== related.length) return null;
   const terminalDate = projection.cashFlows
     .map(flow => flow.date.toISOString().slice(0, 10)).sort().at(-1);
@@ -95,9 +113,10 @@ export function qualifyMfPositionRoundoff(options: LedgerOptions & {
   let running = 0;
   for (const [date, delta] of [...daily].sort(([a], [b]) => a.localeCompare(b))) {
     running += delta;
-    if (running < -(date === terminalDate ? MF_ROUNDOFF_UNIT_LIMIT : 0.0001)) return null;
+    if (running < -(date === terminalDate ? unitTolerance : 0.0001)) return null;
   }
-  return { savedUnits, savedValue, savedPurchaseValue, ledgerUnits: projection.netQuantity, terminalDate };
+  return { savedUnits, savedValue: Number(holding.currentValue), savedPurchaseValue: Number(holding.purchaseValue),
+    ledgerUnits: projection.netQuantity, terminalDate };
 }
 
 export function calculateMfHoldingPerformance(options: LedgerOptions & {
@@ -113,7 +132,8 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
   roundoff?: MfPositionRoundoff | null;
 }): AssetPerformanceComparison & { calculationBasis: string; aggregateFlows: Array<{ date: string; amount: number }> | null; ledgerIds: string[] } {
   const { holding } = options;
-  const terminalDate = options.roundoff?.terminalDate || assetDateToIso(options.valuationDate);
+  const terminalDate = options.roundoff?.terminalDate
+    || qualifyMfClosedPosition(options)?.terminalDate || assetDateToIso(options.valuationDate);
   const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
     ? Object.entries(holding.rawRowJson) : [];
   const rowValuationDate = raw.find(([key]) => /^\s*valuation\s+date\s*$/i.test(key))?.[1];
