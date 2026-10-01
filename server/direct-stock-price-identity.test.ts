@@ -35,7 +35,7 @@ test("provider repairs never override a private identity", () => {
     { status: "private", providerTicker: "543782.BO" }, "India"), undefined);
 });
 
-test("today's reconstructed boundary uses the page's exact dated mark and preserves quantity checks", async () => {
+test("today's reconstructed boundary uses current shares and the page's exact dated mark without requiring inception purchases", async () => {
   const h = { id: "position", portfolioId: "book", entityId: "owner", companyName: "Example",
     workingHistoryKey: "position", currency: "INR", quantity: 10, currentValue: 999, snapshotDate: "2026-09-01" };
   const row = { id: "buy", portfolioId: "book", entityId: "owner", name: "Example", currency: "INR",
@@ -48,9 +48,15 @@ test("today's reconstructed boundary uses the page's exact dated mark and preser
   assert.equal(result.investments[0].currentHoldingId, "position");
   assert.equal(result.investments[0].status, "ok");
   context.prepared[0].quantity = 9;
+  const missingInception = await datedStocksFromContext(context, "2026-09-21", "2026-09-21", "2026-09-21", marks);
+  assert.equal(missingInception.investments[0].status, "ok");
+  assert.equal(missingInception.investments[0].closingQuantity, 10);
+  assert.equal(missingInception.investments[0].endValue, 1234.56);
+  context.current[0].quantity = -1;
   const invalid = await datedStocksFromContext(context, "2026-09-21", "2026-09-21", "2026-09-21", marks);
   assert.equal(invalid.investments[0].status, "unavailable");
   assert.equal(invalid.investments[0].endValue, null);
+  context.current[0].quantity = 10;
   context.prepared[0].quantity = 10;
   const missing = await datedStocksFromContext(context, "2026-09-21", "2026-09-21", "2026-09-21", new Map());
   assert.equal(missing.investments[0].status, "unavailable");

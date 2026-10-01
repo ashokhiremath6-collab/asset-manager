@@ -21,7 +21,8 @@ const tolerance = (q: number) => Math.max(1e-6, Math.abs(q) * 1e-5);
 /**
  * End-of-day trade-date positions. Both boundaries are actual requested dates;
  * movements are (from, to]. No current value or undated price is backfilled.
- * The immutable ledger/correction chain is selected before reaching this function.
+ * Anchor effective current shares and reverse subsequent immutable ledger
+ * movements. Missing inception purchases do not invalidate a later position.
  */
 export async function buildDatedStockHistory(input: {
   from: string; to: string; today: string; securities: CompleteHistorySecurity[];
@@ -33,27 +34,57 @@ export async function buildDatedStockHistory(input: {
     while (cursor < input.securities.length) {
       const security = input.securities[cursor++];
       const history = security.workingHistory;
-      const events = (history?.events || []).filter(e => e.date <= input.today);
+      // Saved aggregate purchase summaries are not actual dated share movements.
+      const events = (history?.events || []).filter(e =>
+        e.date <= input.today && !e.id.startsWith("saved-purchase:"));
       const reasons = [...(history?.issues || [])];
-      if (!history || !events.length || security.historyBasis === "SAVED_PURCHASE") {
-        reasons.push("Verified transaction history is unavailable; a current purchase summary cannot prove a past position.");
+      let anchor = history?.currentPositionQuantity;
+      // Compatibility for explicitly constructed working histories. Production
+      // always supplies the current-holding anchor, including an explicit null.
+      if (anchor === undefined && history && security.quantityReconciliation.currentQuantity > 0) {
+        anchor = security.quantityReconciliation.currentQuantity;
       }
-      let balance = 0;
-      // Same-day fills have no reliable chronological ordering: validate daily closes.
+      if (anchor == null && history && events.length &&
+        security.quantityReconciliation.status === "MATCHED" &&
+        security.quantityReconciliation.currentQuantity === 0 &&
+        security.quantityReconciliation.ledgerQuantity === 0) {
+        // No current holding is NOT a zero balance. Only a complete, valid
+        // acquisition/exit ledger can independently establish the zero anchor.
+        const fullDays = new Map<string, number>();
+        let fullBalance = 0, validExit = true;
+        for (const e of events) {
+          if (!Number.isFinite(e.quantity) || !Number.isFinite(e.amount)) validExit = false;
+          if (["BUY", "SUBSCRIPTION", "SELL", "REDEMPTION", "MERGER_IN", "MERGER_OUT"].includes(e.action) && e.quantity <= 0) validExit = false;
+          fullDays.set(e.date, (fullDays.get(e.date) || 0) + units(e));
+        }
+        for (const [, delta] of [...fullDays].sort(([a], [b]) => a.localeCompare(b))) {
+          fullBalance += delta;
+          if (fullBalance < -tolerance(fullBalance)) validExit = false;
+        }
+        if (validExit && Math.abs(fullBalance) <= tolerance(fullBalance) &&
+          events.some(e => ["BUY", "SUBSCRIPTION", "MERGER_IN"].includes(e.action) && e.quantity > 0)) anchor = 0;
+      }
+      if (!history || anchor == null || !Number.isFinite(anchor) || anchor < 0) {
+        reasons.push("An effective current share position or independently verified full exit is unavailable.");
+      }
+      const laterEvents = events.filter(e => e.date > input.from);
+      // Reverse daily closes, not individual fills with unknown same-day order.
+      // Only movements after the earliest requested close affect reconstruction.
       const byDate = new Map<string, number>();
-      for (const event of events) {
+      for (const event of laterEvents) {
         if (!Number.isFinite(event.quantity) || !Number.isFinite(event.amount)) reasons.push("Invalid recorded transaction quantity or amount.");
+        if (["BUY", "SUBSCRIPTION", "SELL", "REDEMPTION", "MERGER_IN", "MERGER_OUT"].includes(event.action) && event.quantity <= 0) {
+          reasons.push("Invalid recorded share movement.");
+        }
         byDate.set(event.date, (byDate.get(event.date) || 0) + units(event));
       }
-      for (const [, delta] of [...byDate].sort(([a], [b]) => a.localeCompare(b))) {
-        balance += delta;
-        if (balance < -tolerance(balance)) reasons.push("Recorded sales exceed acquired shares; opening evidence or a correction is missing.");
-      }
-      if (Math.abs(balance - security.quantityReconciliation.currentQuantity) > tolerance(security.quantityReconciliation.currentQuantity)) {
-        reasons.push("Transaction quantities do not reconcile to today's position. Historical quantities are not verified.");
+      let balance = anchor ?? NaN;
+      for (const [, delta] of [...byDate].sort(([a], [b]) => b.localeCompare(a))) {
+        balance -= delta;
+        if (balance < -tolerance(balance)) reasons.push("Reversing later transactions produces negative shares; check the current position or missing interval transactions.");
       }
       const quantityValid = reasons.length === 0;
-      const at = (date: string) => events.filter(e => e.date <= date).reduce((q, e) => q + units(e), 0);
+      const at = (date: string) => anchor! - events.filter(e => e.date > date).reduce((q, e) => q + units(e), 0);
       const openingQuantity = quantityValid ? Math.max(0, at(input.from)) : null;
       const closingQuantity = quantityValid ? Math.max(0, at(input.to)) : null;
       if (input.securities.some(other => other !== security && other.entityId === security.entityId &&
@@ -67,7 +98,7 @@ export async function buildDatedStockHistory(input: {
       const income = sum(["DIVIDEND", "INTEREST"]), fees = sum(["FEE"]);
       // Provider close series can be split-adjusted. Do not multiply historical
       // pre-action units by an adjusted price and call that an actual valuation.
-      const corporateActionGap = events.some(e => e.action === "SPLIT" || e.action.startsWith("MERGER_"));
+      const corporateActionGap = laterEvents.some(e => e.action === "SPLIT" || e.action.startsWith("MERGER_"));
       if (corporateActionGap) reasons.push("Corporate-action quantities are recorded; dated valuation requires verified unadjusted prices and transfer treatment.");
       async function boundary(quantity: number | null, date: string) {
         if (quantity === null || corporateActionGap) return null;
@@ -75,6 +106,11 @@ export async function buildDatedStockHistory(input: {
         try {
           const v = await input.value(security, quantity, date);
           if (!v || !Number.isFinite(v.marketValue) || v.marketValue <= 0 || !isValidIso(v.priceDate) || v.priceDate > date) return null;
+          if (events.some(e => (e.action === "SPLIT" || e.action.startsWith("MERGER_")) &&
+            e.date > v.priceDate && e.date <= date)) {
+            reasons.push("The available historical price predates a recorded corporate action; its price/share basis is not verified.");
+            return null;
+          }
           return v;
         } catch { return null; }
       }
@@ -113,11 +149,13 @@ export async function buildDatedStockHistory(input: {
   investments.sort((a, b) => (a.entityName || "").localeCompare(b.entityName || "") || a.name.localeCompare(b.name));
   const totals = [...new Set(investments.map(r => r.currency))].map(currency =>
     aggregatePeriodRows(investments.filter(r => r.currency === currency), "DIRECT_EQUITY", currency, input.from, input.to));
-  return { from: input.from, to: input.to, dateBasis: "end-of-day-trade-date" as const, investments, totals,
+  return { from: input.from, to: input.to, dateBasis: "end-of-day-trade-date" as const,
+    quantityBasis: "current-position-backtrack" as const, investments, totals,
     complete: investments.length > 0 && investments.every(r => r.status === "ok"),
     warnings: [
       ...(investments.some(r => r.valuationEstimated) ? ["Some stock valuations use earlier available closing prices more than seven days old. These valuations, movements and returns are estimates; actual price dates are shown for each position."] : []),
       "The latest available closing price on or before each selected date is used automatically; extended gaps are carried forward as estimates, never filled with a future price.",
+      "Shares are reconstructed from effective current positions by reversing recorded share movements after each selected day's close. Missing inception purchases are not required; unrecorded interval transactions can affect the reconstructed positions.",
       "Coverage is for retained recorded positions and transactions. Older unrecorded exits cannot be inferred.",
       "Purchases and sales are transfers between investments and cash, not automatically net-worth gains. No bank entries are created.",
       "Market / other movement is the valuation residual; separately recorded income and fees are disclosed rather than hidden in it."],

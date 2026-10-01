@@ -1,10 +1,10 @@
 ---
 name: Direct Equity April opening source
-description: User-approved source and audit conditions for reconstructing 1 April 2026 direct-equity positions.
+description: User-approved current-position backtracking for dated Direct Stocks and the April opening.
 ---
 
-Prefer reconstructing the 1 April 2026 opening share positions from current reconciled holdings and complete contract-note history from that date onward, rather than requesting a dedicated April Excel position upload. Duplicate source notes must not produce duplicate economic fills; distinct fills sharing a trade ID must survive.
+Start dated Direct Stocks quantities from effective current holdings and reverse actual share movements after the selected close: subtract later purchases and add back later sales. Missing purchases before the selected date, or an inception ledger that does not sum to current shares, must not block this reconstruction. Prefer this method for the April opening rather than requesting a dedicated April Excel position upload.
 
-**Why:** The user chose to have all contract notes since 1 April uploaded and asked to cancel the separate April Excel opening window. Existing saved note imports only begin in August, so the opening cannot yet be verified from the current ledger.
+**Why:** The user chose current positions plus contract-note history instead of a separate opening file, and on 2026-10-01 explicitly corrected the implementation for requiring lifetime purchase reconciliation. Only movements between the selected position and the current anchor are relevant.
 
-**How to apply:** After the missing notes arrive, reconcile exact owner, book/account and security identity, correction/reversal chains, holdings already reflecting applied or history-only notes, and non-trade quantity changes such as splits, mergers and transfers. Reverse verified share movements from the effective current position; distinguish the opening before 1 April trades from that day's closing position. Mark gaps unavailable rather than assuming zero trades. Do not change existing balances as part of reconstruction.
+**How to apply:** Use exact owner, book/account and security identity, effective correction/reversal chains, and both applied and history-only actual transactions. Synthetic aggregate purchase summaries are not transactions to reverse. Missing current rows do not prove zero or a full exit. Preserve identity conflicts, impossible reverse balances and corporate-action price gaps; disclose that unrecorded interval movements can affect the result. Distinguish the opening before 1 April trades from that day's closing position. Do not change balances or weaken since-inception XIRR evidence requirements.

@@ -84,7 +84,8 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
       <p className="text-sm text-muted-foreground">Reconstruct recorded holdings at a past day’s close, or compare two closing positions. Read-only: current holdings, trades and bank balances are never changed.</p>
       {controlledPosition && <p className="text-sm text-muted-foreground">
         All stocks · {scopeLabel || "Selected owners"}. Shares and values are for the selected date, including positions since sold.
-        Missing evidence remains unavailable; today’s balances are not substituted.
+        Shares start from the current position, with later purchases subtracted and later sales added back.
+        Historical prices are applied separately; current prices are not substituted.
       </p>}
       {!controlledPosition && <section className="rounded border p-3 text-sm space-y-2" data-testid="stock-history-scope">
         <p><strong>History scope: All stocks · {scopeLabel || "Selected owners"}</strong></p>
@@ -173,7 +174,10 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
           <td className="p-2 tabular-nums">{range?.mode === "bridge" && <>{money(r.startValue, r.currency)}<br /></>}{money(r.endValue, r.currency)}</td>
           {range?.mode === "bridge" && <><td className="p-2">{money(r.purchases, r.currency)} / {money(r.sales, r.currency)}</td>
             <td className="p-2">{money(r.income, r.currency)} / {money(r.fees, r.currency)}</td><td className="p-2">{money(r.marketMovement, r.currency)}</td></>}
-          <td className="p-2 text-xs">{r.quantityStatus === "verified" ? "Quantity reconciled" : "History unresolved"}
+          <td className="p-2 text-xs">{r.quantityStatus === "verified"
+            ? query.data.quantityBasis === "current-position-backtrack"
+              ? "Current shares adjusted for later transactions" : "Quantity reconciled"
+            : "History unresolved"}
             <p>{controlledPosition ? `Price date: ${r.endValuationDate || "—"}` :
               `Prices: ${r.startValuationDate || "—"} / ${r.endValuationDate || "—"}`}</p>
             {r.valuationEstimated && <p className="text-muted-foreground">Estimated using latest available earlier close.</p>}

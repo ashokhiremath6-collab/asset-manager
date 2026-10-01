@@ -98,6 +98,8 @@ export type CompleteHistorySecurity = {
   /** Optional read-only input for dated position reconstruction, never new trades. */
   workingHistory?: {
     portfolioId: string | null; isin: string | null; ticker: string | null;
+    /** Effective current holdings only; null is not evidence of a zero/exit. */
+    currentPositionQuantity?: number | null;
     issues: string[];
     events: Array<{ id: string; action: string; date: string; quantity: number; amount: number }>;
   };
@@ -628,6 +630,9 @@ export function buildDirectEquityCompleteHistory(input: {
       }
     }
     const currentQuantity = bucket.holdings.reduce((sum, holding) => sum + (Number.isFinite(Number(holding.quantity)) ? Number(holding.quantity) : 0), 0);
+    const currentPositionQuantity = bucket.holdings.length > 0 && bucket.holdings.every(h =>
+      h.quantity != null && String(h.quantity).trim() !== "" &&
+      Number.isFinite(Number(h.quantity)) && Number(h.quantity) >= 0) ? currentQuantity : null;
     const terminalValue = bucket.holdings.reduce((sum, holding) => sum + (Number(holding.quantity || 0) > 0 && Number.isFinite(Number(holding.currentValue)) ? Number(holding.currentValue) : 0), 0);
     let invalidValuation = false;
     let afterValuation = false;
@@ -668,7 +673,10 @@ export function buildDirectEquityCompleteHistory(input: {
         portfolioId: bucket.holdings[0]?.portfolioId || bucket.rows[0]?.portfolioId || null,
         isin: bucket.holdings[0]?.isin || bucket.rows.find(r => r.isin)?.isin || null,
         ticker: bucket.holdings[0]?.ticker || bucket.rows.find(r => r.ticker)?.ticker || null,
+        currentPositionQuantity,
         issues: [
+          ...(bucket.holdings.length > 0 && currentPositionQuantity === null
+            ? ["The effective current share quantity is invalid or missing."] : []),
           ...bucket.holdings.flatMap(h => h.workingHistoryIssue ? [h.workingHistoryIssue] : []),
           ...bucket.rows.filter(r => r.positionLinkBlocked && !r.positionLinkHistorical)
             .map(r => r.positionLinkReason || "Unresolved historical position association."),
