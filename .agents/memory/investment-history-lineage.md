@@ -80,3 +80,9 @@ An explicitly approved obsolete fund transaction may be excluded from portfolio 
 **Why:** The user approved ignoring a specific orphaned, history-only purchase after confirming that the current position already reconciled independently. This approval does not permit excluding all older entries or treating them as closed investments.
 
 **How to apply:** Bind the exception to the exact reviewed record and its unchanged financial facts, history-only mode and verified missing-source state. Resolve correction chains first; changed, relinked or replacement records need fresh review. Keep other unresolved history blocked and describe its actual link failure.
+
+A reviewed missing-source stock purchase is an association, not an obsolete-history exclusion. Preserve its actual cash-flow date and amount even when the current register's saved purchase summary differs.
+
+**Why:** The user authorized only the diagnosed stock history-link repair, with no transaction, balance or reconciliation changes. Discarding the purchase or substituting the register's summary would change its economic history rather than repair the association.
+
+**How to apply:** Require the reviewed transaction fingerprint and a unique, scoped approved stock lineage. Apply the link only at read time; do not use names, bypass a known rejected source, or generalize it to other orphaned purchases. Verify effective corrected production evidence and count the original purchase once.
