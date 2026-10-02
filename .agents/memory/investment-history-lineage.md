@@ -86,3 +86,9 @@ A reviewed missing-source stock purchase is an association, not an obsolete-hist
 **Why:** The user authorized only the diagnosed stock history-link repair, with no transaction, balance or reconciliation changes. Discarding the purchase or substituting the register's summary would change its economic history rather than repair the association.
 
 **How to apply:** Require the reviewed transaction fingerprint and a unique, scoped approved stock lineage. Apply the link only at read time; do not use names, bypass a known rejected source, or generalize it to other orphaned purchases. Verify effective corrected production evidence and count the original purchase once.
+
+An isolated position replay does not establish that the displayed portfolio XIRR will recover. Compare the displayed family branch with the reviewed owner's scope, and replay its complete effective ledger before making that claim.
+
+**Why:** A reviewed owner's purchase can sit outside the displayed family branch, while a different owner's same-company broker evidence remains separately counted. Additional saved entries can also invalidate a position that passed a single-purchase fixture.
+
+**How to apply:** Keep identical company names across owners separate. Verify statement selection, full correction chains and broker evidence projections together; never remove competing entries merely to produce an available total.

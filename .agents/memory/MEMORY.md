@@ -97,6 +97,7 @@
 - [Integration test global state](integration-test-global-state.md) — separate test processes and synthetic tenants still share database-backed market caches.
 - [CAS vault removal](cas-vault-removal.md) — vault removal retains import evidence; replacement is atomic and never relabels a historical source PDF.
 - [Investment history lineage](investment-history-lineage.md) — snapshot rows are evidence, not permanent positions; rejected links and complete correction chains must survive every calculation stage.
+- [Production export budgets](production-export-budget.md) — paginate large financial-ledger exports; oversized JSON-valued SQL rows can be truncated to no usable data.
 - [Correction overlay Date values](correction-overlay-date-values.md) — JSON corrections can turn Date fields into strings; version against raw source timestamps.
 - [Workspace update delivery](workspace-update-delivery.md) — shared post-save signals, ordered source/total refreshes and bounded recovery; never replay writes or regenerate signed reviews.
 - [MF dated valuation policy](mf-dated-valuation-policy.md) — stock stale-close approval does not extend to funds; preserve seven-day historical NAV limits and current mark dates.
