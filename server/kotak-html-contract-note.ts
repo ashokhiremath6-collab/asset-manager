@@ -219,7 +219,9 @@ function extractTables(html: string): HtmlTable[] {
     const raw = token.raw;
     if (raw.startsWith("<!--") || /^<!/i.test(raw)) continue;
     const isClosing = /^<\//.test(raw);
-    const tagName = raw.match(/^<\/?([a-z][\w:-]*)/i)?.[1]?.toLowerCase();
+    // Legacy MSHTML emits pseudo-tags such as <style="..."> in cells.
+    // They are not STYLE elements and must not hide following trade sections.
+    const tagName = raw.match(/^<\/?([a-z][\w:-]*)(?=[\s/>])/i)?.[1]?.toLowerCase();
     if (!tagName) continue;
 
     if (skipTag) {

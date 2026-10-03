@@ -23,6 +23,21 @@ test("HTML scanning preserves quoted greater-than signs and rejects unfinished c
   assert.match(broken.reason || "", /unfinished comment/);
 });
 
+test("legacy MSHTML pseudo-style tags do not suppress the following main summary", async () => {
+  const html = syntheticKotakHtml().replace(
+    "<table><tr><td>BSE EQUITY",
+    '<table><tr><td>Office address<td><style="padding-left: 10px; text-align: justify" align=top>Example broker office</table><table><tr><td>BSE EQUITY',
+  );
+  const result = parseKotakHtmlContractNote(Buffer.from(html));
+  assert.ok(result.parsed, result.reason);
+  assert.equal(result.detailRowCount, 2);
+  assert.equal(result.summaryRowCount, 1);
+  const parsed = await parseContractNoteFile(Buffer.from(html), "legacy.htm", "text/html");
+  assert.equal(parsed.trades.length, 2);
+  assert.equal(parsed.tradeDate, "2026-09-15");
+  assert.equal(parsed.trades.reduce((sum, row) => sum + Number(row.quantity), 0), 3);
+});
+
 function syntheticKotakHtml(options: {
   summaryAmount?: string;
   removeSecondFill?: boolean;

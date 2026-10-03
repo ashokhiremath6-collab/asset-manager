@@ -158,3 +158,9 @@ Deterministic broker parsers may claim complete extraction only after inventoryi
 **Why:** Legacy Kotak HTML can reconcile its first summary and annex perfectly while additional sections or headerless physical fills remain unread. These fills can lack a side column because their side comes from a separate total; requiring a side column to detect them silently loses evidence.
 
 **How to apply:** Reject unsupported extra sections and physical-fill signatures outside the verified annex. Reconcile every supported fill, retain exact printed identifier conflicts as blockers, and never extend HTML layout support through an unverified fallback.
+
+An extraction error saying that a contract-note section is missing does not establish that the uploaded document is incomplete.
+
+**Why:** A complete legacy broker HTML note had both its summary and physical annex, but malformed presentational markup caused the reader to skip the summary and report it as missing.
+
+**How to apply:** Inspect the actual uploaded source before asking the user to regenerate the document. Distinguish unsupported extraction from absent source evidence; keep monetary reconciliation strict when extending layout support.
