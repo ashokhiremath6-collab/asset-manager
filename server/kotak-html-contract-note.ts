@@ -7,7 +7,15 @@ type KotakHtmlParse = {
   tableCount?: number;
   detailRowCount?: number;
   summaryRowCount?: number;
+  mainSummaryFound?: boolean;
+  annexFound?: boolean;
   reason?: string;
+};
+
+type HtmlSectionCoverage = {
+  tableCount?: number;
+  mainSummaryFound?: boolean;
+  annexFound?: boolean;
 };
 
 type MainSecurity = {
@@ -656,7 +664,11 @@ function parsePrintedHeader(tables: HtmlTable[], allText: string): { noteNumber:
   return { noteNumber: noteNumbers[0], tradeDate: tradeDates[0] };
 }
 
-function verifyHtmlDocument(tables: HtmlTable[], allText: string): Record<string, unknown> {
+function verifyHtmlDocument(
+  tables: HtmlTable[],
+  allText: string,
+  coverage: HtmlSectionCoverage,
+): Record<string, unknown> {
   if (!/KOTAK\s+SECURITIES\s+LTD/i.test(allText) ||
       !/CONTRACT\s+NOTE(?:\s+CUM\s+TAX\s+INVOICE)?/i.test(allText)) {
     throw new Error("HTML contract-note layout is not a supported Kotak contract note.");
@@ -665,6 +677,8 @@ function verifyHtmlDocument(tables: HtmlTable[], allText: string): Record<string
   const distinctExchanges = Array.from(new Set(exchangeLabels));
   const defaultExchange = distinctExchanges.length === 1 ? distinctExchanges[0] : "";
   const tradeSections = inspectTradeSections(tables);
+  coverage.mainSummaryFound = tradeSections.mainTable >= 0;
+  coverage.annexFound = tradeSections.annexTable >= 0;
   if (tradeSections.mainTable < 0 || tradeSections.annexTable < 0) {
     throw new Error("Kotak HTML contract note is missing its supported main-summary or annex section.");
   }
@@ -797,14 +811,16 @@ function verifyHtmlDocument(tables: HtmlTable[], allText: string): Record<string
 
 export function parseKotakHtmlContractNote(buffer: Buffer): KotakHtmlParse {
   let decoded: { html: string; charset: string };
+  const coverage: HtmlSectionCoverage = {};
   try {
     decoded = decodeHtml(buffer);
     const tables = extractTables(decoded.html);
+    coverage.tableCount = tables.length;
     const allText = tables.flatMap(table => table.rows.flatMap(row => row)).join("\n");
     if (!/KOTAK\s+SECURITIES\s+LTD/i.test(allText)) {
       return { recognized: false, parsed: null, charset: decoded.charset, tableCount: tables.length };
     }
-    const parsed = verifyHtmlDocument(tables, allText);
+    const parsed = verifyHtmlDocument(tables, allText, coverage);
     return {
       recognized: true,
       parsed,
@@ -812,9 +828,11 @@ export function parseKotakHtmlContractNote(buffer: Buffer): KotakHtmlParse {
       tableCount: tables.length,
       detailRowCount: (parsed.trades as unknown[]).length,
       summaryRowCount: (parsed.equitySummary as unknown[]).length,
+      mainSummaryFound: coverage.mainSummaryFound,
+      annexFound: coverage.annexFound,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Kotak HTML extraction failed.";
-    return { recognized: true, parsed: null, reason: message };
+    return { recognized: true, parsed: null, reason: message, ...coverage };
   }
 }

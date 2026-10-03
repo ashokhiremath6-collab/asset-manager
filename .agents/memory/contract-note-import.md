@@ -164,3 +164,9 @@ An extraction error saying that a contract-note section is missing does not esta
 **Why:** A complete legacy broker HTML note had both its summary and physical annex, but malformed presentational markup caused the reader to skip the summary and report it as missing.
 
 **How to apply:** Inspect the actual uploaded source before asking the user to regenerate the document. Distinguish unsupported extraction from absent source evidence; keep monetary reconciliation strict when extending layout support.
+
+Successful parsing in the workspace, even with production compilation settings, is not verification of the published upload path.
+
+**Why:** The provided HTML copies parsed correctly locally while the user confirmed continued failures after publishing.
+
+**How to apply:** State exactly what was verified. Correlate live failures with a reader version, source fingerprint and section-coverage flags, without logging document contents. Do not claim the live import is fixed from local parser tests alone.

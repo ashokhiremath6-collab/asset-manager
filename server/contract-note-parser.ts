@@ -3,6 +3,7 @@ import { PDFParse } from "pdf-parse";
 import * as XLSX from "xlsx";
 import { openai } from "./replit_integrations/image/client";
 import { parseKotakHtmlContractNote } from "./kotak-html-contract-note";
+import { diagnostic } from "./diagnostic-log";
 
 // ---------------------------------------------------------------------------
 // Extended canonical trade shape
@@ -76,7 +77,7 @@ export interface ContractNoteParseResult {
 // ---------------------------------------------------------------------------
 // Parser version — bump when logic changes materially
 // ---------------------------------------------------------------------------
-const PARSER_VERSION = "3.5.0";
+const PARSER_VERSION = "3.5.1";
 
 // ---------------------------------------------------------------------------
 // LLM prompt — handles arbitrary broker layouts, preserves verbatim originals
@@ -1595,13 +1596,22 @@ export async function parseContractNoteFile(
   if (isHtml) {
     sourceFormat = "html";
     const html = parseKotakHtmlContractNote(buffer);
+    const coverageFlag = (value: boolean | undefined) => value === undefined ? "UNKNOWN" : value ? "1" : "0";
+    // Only bounded parser metadata is logged, never filenames, headers or rows.
+    diagnostic("contract_note.html_read", {
+      stage: `kotak_html_v${PARSER_VERSION.replace(/\./g, "_")}`,
+      operationId: fileHash.slice(0, 16),
+      code: `MAIN_${coverageFlag(html.mainSummaryFound)}_ANNEX_${coverageFlag(html.annexFound)}_TABLES_${html.tableCount ?? "UNKNOWN"}`,
+      failed: !html.parsed,
+    });
+    const readerReference = `Reader ${PARSER_VERSION}; file reference ${fileHash.slice(0, 16)}.`;
     if (!html.recognized) {
-      throw new Error("Unsupported HTML contract-note layout. HTML imports are limited to fully verifiable Kotak contract notes; nothing was imported.");
+      throw new Error(`Unsupported HTML contract-note layout. HTML imports are limited to fully verifiable Kotak contract notes; nothing was imported. ${readerReference}`);
     }
     if (!html.parsed) {
       throw new Error(
         `${html.reason || "This Kotak HTML contract note could not be verified against its physical annex and printed totals."} ` +
-        "Nothing was imported. Upload a complete, readable Kotak HTML/HTM note or a PDF/CSV export.",
+        `Nothing was imported. ${readerReference} Keep the original file for investigation; its contents could not be verified by this reader.`,
       );
     }
     parsedChunks.push(html.parsed);

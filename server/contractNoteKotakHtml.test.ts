@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { readFile } from "node:fs/promises";
+import { build } from "esbuild";
 import { parseContractNoteFile } from "./contract-note-parser";
 import { parseKotakHtmlContractNote } from "./kotak-html-contract-note";
 
@@ -36,6 +39,64 @@ test("legacy MSHTML pseudo-style tags do not suppress the following main summary
   assert.equal(parsed.trades.length, 2);
   assert.equal(parsed.tradeDate, "2026-09-15");
   assert.equal(parsed.trades.reduce((sum, row) => sum + Number(row.quantity), 0), 3);
+});
+
+test("missing sections retain safe coverage diagnostics and a reader/file reference", async () => {
+  const html = syntheticKotakHtml().replace("Exchange Code", "Unsupported exchange heading");
+  const result = parseKotakHtmlContractNote(Buffer.from(html));
+  assert.equal(result.parsed, null);
+  assert.equal(result.mainSummaryFound, false);
+  assert.equal(result.annexFound, true);
+  assert.ok(result.tableCount && result.tableCount > 0);
+  await assert.rejects(
+    parseContractNoteFile(Buffer.from(html), "private-filename.htm", "text/html"),
+    error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /Reader 3\.5\.1; file reference [a-f0-9]{16}/);
+      assert.doesNotMatch(error.message, /private-filename|TEST CLIENT|EXAMPLE.*COMPANY/);
+      return true;
+    },
+  );
+});
+
+test("the production-minified complete parser verifies legacy HTML and preserves rejection checks", async () => {
+  // Use the actual production dependency allowlist and compilation flags.
+  const script = await readFile("script/build.ts", "utf8");
+  const allowlistSource = script.match(/const allowlist = (\[[\s\S]*?\]);/)?.[1];
+  assert.ok(allowlistSource);
+  const allowlist = new Function(`return ${allowlistSource}`)() as string[];
+  const pkg = JSON.parse(await readFile("package.json", "utf8"));
+  const dependencies = [...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {})];
+  const output = await build({
+    entryPoints: ["server/contract-note-parser.ts"],
+    platform: "node",
+    bundle: true,
+    format: "cjs",
+    write: false,
+    minify: true,
+    define: { "process.env.NODE_ENV": '"production"' },
+    external: dependencies.filter(name => !allowlist.includes(name)),
+  });
+  const module = { exports: {} as { parseContractNoteFile?: typeof parseContractNoteFile } };
+  new Function("exports", "require", "module", output.outputFiles[0].text)(
+    module.exports, createRequire(import.meta.url), module,
+  );
+  const compiledParse = module.exports.parseContractNoteFile;
+  assert.ok(compiledParse);
+  const html = syntheticKotakHtml().replace(
+    "<table><tr><td>BSE EQUITY",
+    '<table><tr><td>Office<td><style="text-align: justify" align=top>Example office</table><table><tr><td>BSE EQUITY',
+  );
+  const parsed = await compiledParse(Buffer.from(html), "legacy.htm", "text/html");
+  assert.equal(parsed.parserVersion, "3.5.1");
+  assert.equal(parsed.sourceMetadata.extractionVerification, "VERIFIED");
+  assert.equal(parsed.summaryReconciliationComplete, true);
+  assert.equal(parsed.trades.length, 2);
+  assert.deepEqual(parsed.trades.map(row => [row.tradeId, row.quantity]), [["7001", 2], ["7002", 1]]);
+  await assert.rejects(
+    compiledParse(Buffer.from(syntheticKotakHtml({ removeSecondFill: true })), "incomplete.htm", "text/html"),
+    /Reader 3\.5\.1; file reference [a-f0-9]{16}/,
+  );
 });
 
 function syntheticKotakHtml(options: {
