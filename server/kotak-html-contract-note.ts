@@ -132,6 +132,41 @@ function decodeHtml(buffer: Buffer): { html: string; charset: string } {
  * Links, CSS, scripts, forms, and other active content are never followed or
  * executed. The small tokenizer also tolerates common MSHTML omitted tags.
  */
+function* htmlTokens(html: string): Generator<{ index: number; raw: string }> {
+  let cursor = 0;
+  while (cursor < html.length) {
+    const start = html.indexOf("<", cursor);
+    if (start < 0) return;
+    cursor = start + 1;
+    if (html.startsWith("<!--", start)) {
+      const end = html.indexOf("-->", cursor + 3);
+      if (end < 0) throw new Error("HTML contract note contains an unfinished comment.");
+      cursor = end + 3;
+      yield { index: start, raw: html.slice(start, cursor) };
+      continue;
+    }
+    const nameStart = html[cursor] === "/" ? cursor + 1 : cursor;
+    if (html[cursor] !== "!" && !/[a-z]/i.test(html[nameStart] || "")) continue;
+    let quote: string | null = null;
+    let end = cursor;
+    for (; end < html.length; end++) {
+      const char = html[end];
+      if (quote) {
+        if (char === quote) quote = null;
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === ">") {
+        break;
+      }
+    }
+    if (end === html.length) {
+      throw new Error("HTML contract note contains an unfinished tag or quoted attribute. Upload the complete HTML file or a PDF/CSV export.");
+    }
+    cursor = end + 1;
+    yield { index: start, raw: html.slice(start, cursor) };
+  }
+}
+
 function extractTables(html: string): HtmlTable[] {
   const tables: HtmlTable[] = [];
   const tableStack: Array<{
@@ -144,9 +179,7 @@ function extractTables(html: string): HtmlTable[] {
   let totalCells = 0;
   let totalText = 0;
   let skipTag: string | null = null;
-  const tokenRe = /<!--[\s\S]*?-->|<![^>]*>|<\/?[a-z][\w:-]*(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?\s*\/?>/gi;
   let cursor = 0;
-  let token: RegExpExecArray | null;
 
   const finishCell = (state: (typeof tableStack)[number]) => {
     if (state.cell == null) return;
@@ -180,10 +213,10 @@ function extractTables(html: string): HtmlTable[] {
     state.cell.push(text);
   };
 
-  while ((token = tokenRe.exec(html))) {
+  for (const token of htmlTokens(html)) {
     appendText(html.slice(cursor, token.index));
-    cursor = token.index + token[0].length;
-    const raw = token[0];
+    cursor = token.index + token.raw.length;
+    const raw = token.raw;
     if (raw.startsWith("<!--") || /^<!/i.test(raw)) continue;
     const isClosing = /^<\//.test(raw);
     const tagName = raw.match(/^<\/?([a-z][\w:-]*)/i)?.[1]?.toLowerCase();

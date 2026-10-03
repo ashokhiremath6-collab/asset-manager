@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { trackEvent } from "@/lib/analytics";
+import { uploadContractNotePreview } from "@/lib/contract-note-upload";
 import { AlertTriangle, Loader2, Upload } from "lucide-react";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
@@ -248,6 +249,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   const [password, setPassword] = useState("");
   const entryMode = "HISTORY_ONLY" as const;
   const [parsing, setParsing] = useState(false);
+  const [parseError, setParseError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importedNoteId, setImportedNoteId] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ContractNoteParse | null>(null);
@@ -319,6 +321,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     latestFile.current = file;
     setFileName(file.name);
     setParsing(true);
+    setParseError(null);
     setParsed(null);
     setEntityName("");
     setHoldingLinkRequest(null);
@@ -331,10 +334,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       fd.append("entryMode", selectedEntryMode);
       if ("bucket" in target) fd.append("bucket", target.bucket);
       else fd.append("portfolioId", target.portfolioId);
-      const res = await fetch("/api/contract-notes/parse", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Could not read the contract note");
-      const p: ContractNoteParse = data;
+      const isHtml = /\.html?$/i.test(file.name) || /html/i.test(file.type);
+      const p = await uploadContractNotePreview<ContractNoteParse>(fd, isHtml ? 45_000 : 120_000);
       if (p.trades.length === 0) {
         toast({ title: "No trades found", description: "Couldn't detect any direct-equity trades in that file.", variant: "destructive" });
       }
@@ -362,7 +363,9 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               : "low",
       });
     } catch (err: any) {
-      toast({ title: "Parse failed", description: err.message, variant: "destructive" });
+      const message = err instanceof Error ? err.message : "Could not read the contract note. Retry the file.";
+      setParseError(message);
+      toast({ title: "Parse failed", description: message, variant: "destructive" });
     } finally {
       setParsing(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -501,8 +504,18 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           <input ref={fileRef} type="file" accept=".pdf,.htm,.html,.csv,.xls,.xlsx" onChange={handleFile} className="hidden" data-testid="input-contract-note-file" />
           <Button variant="outline" className="w-full justify-start" onClick={() => fileRef.current?.click()} disabled={parsing} data-testid="button-choose-contract-note">
             {parsing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Upload className="h-4 w-4 mr-2" />}
-            {fileName || "Choose PDF, HTML, CSV or Excel"}
+            {parsing ? `Reading ${fileName}…` : fileName || "Choose PDF, HTML, CSV or Excel"}
           </Button>
+          {parseError && (
+            <div role="alert" className="text-sm text-destructive space-y-2" data-testid="contract-note-parse-error">
+              <p>{parseError}</p>
+              <Button type="button" variant="outline" size="sm" disabled={parsing}
+                data-testid="button-retry-contract-note"
+                onClick={() => { if (latestFile.current) void parseFile(latestFile.current); }}>
+                Retry same file
+              </Button>
+            </div>
+          )}
           <p className="text-xs text-muted-foreground">
             PDF, HTML (.htm/.html), CSV, XLS or XLSX. Legacy Kotak HTML notes are supported, with extracted fills checked against the note’s printed totals.
           </p>

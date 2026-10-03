@@ -1,7 +1,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { parseContractNoteFile } from "./contract-note-parser";
 import { parseKotakHtmlContractNote } from "./kotak-html-contract-note";
+
+test("malformed whitespace-heavy HTML tags fail promptly instead of blocking the server", () => {
+  const html = syntheticKotakHtml() + '<td ' + " ".repeat(100_000) + '"unterminated';
+  const child = spawnSync(process.execPath, ["--import", "tsx", "-e", `
+    const { parseKotakHtmlContractNote } = require("./server/kotak-html-contract-note.ts");
+    const result = parseKotakHtmlContractNote(Buffer.from(process.argv[1]));
+    if (result.parsed || !/unfinished tag/.test(result.reason || "")) process.exit(1);
+  `, html], { timeout: 5_000 });
+  assert.equal(child.error, undefined, child.error?.message);
+  assert.equal(child.status, 0, child.stderr?.toString());
+});
+
+test("HTML scanning preserves quoted greater-than signs and rejects unfinished comments", () => {
+  const valid = syntheticKotakHtml().replace(/<table/gi, '<table data-label="a > b"');
+  assert.ok(parseKotakHtmlContractNote(Buffer.from(valid)).parsed);
+  const broken = parseKotakHtmlContractNote(Buffer.from(valid + "<!-- unfinished"));
+  assert.equal(broken.parsed, null);
+  assert.match(broken.reason || "", /unfinished comment/);
+});
 
 function syntheticKotakHtml(options: {
   summaryAmount?: string;
