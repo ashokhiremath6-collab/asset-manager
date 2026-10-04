@@ -67,8 +67,11 @@ export function normalizeDatedStockCurrentIdentities<T extends Record<string, an
     const ids = new Set(exactIdentityMatches.map(identity => identity!.id));
     const currentIsin = normalizeSecurityIsin(candidate.isin);
     const approvedIsin = normalizeSecurityIsin(approved?.normalizedIsin);
+    // A directory record may have an approved ticker but no ISIN yet. Missing
+    // directory evidence is not a contradiction of a saved statement ISIN.
+    // Different exact matches or two different known ISINs still fail closed.
     const conflict = lineageConflict || (!!approved &&
-      (ids.size > 1 || (currentIsin && (!approvedIsin || currentIsin !== approvedIsin))));
+      (ids.size > 1 || (currentIsin && approvedIsin && currentIsin !== approvedIsin)));
     if (conflict) {
       return { ...holding, __datedStockIdentityIssue:
         "Conflicting security identity evidence; existing identifiers were preserved and no directory identity was applied." } as T;

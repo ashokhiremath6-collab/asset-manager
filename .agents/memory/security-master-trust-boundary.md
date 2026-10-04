@@ -38,3 +38,11 @@ For already approved NSE listings with a verified ISIN, use the official exchang
 **Why:** An exchange rename can freeze the old provider quote while the holding's ISIN is unchanged. A tenant-provided ISIN alone is insufficient authority to redirect a different canonical security, and autoscale startup must remain read-only for global identities.
 
 **How to apply:** Validate the downloaded exchange directory's shape, row count, and ISIN uniqueness; persist the dated directory as market-data cache. Match an approved listing's ISIN (or a curated exact reference), reject conflicting identities, and retain the old mapping on fetch failure or ambiguous evidence. Corporate actions that change the ISIN still need separate review.
+
+## Partial directory coverage in dated holdings
+
+An approved listed security can have a valid provider ticker but no directory ISIN. A saved statement ISIN remains usable in that case; absence in the directory is not contrary evidence.
+
+**Why:** Production directory records for several listed stocks were incomplete, and treating the blank as a disagreement hid both their dated shares and market values.
+
+**How to apply:** Preserve the statement identifier and the approved ticker without updating the global directory from tenant data. Still block genuinely different known identifiers, competing exact directory matches, rejected links and conflicting position lineage.

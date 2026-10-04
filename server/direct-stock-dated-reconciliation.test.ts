@@ -85,6 +85,62 @@ test("trusted exact security IDs fill blank current identifiers and exact broker
   assert.equal(report.currencies[0].securities[0].securityKey, `holding:${holding.id}`);
 });
 
+test("a listed directory record without an ISIN does not invalidate a saved position ISIN", async () => {
+  const incomplete = { ...approved, normalizedIsin: null };
+  const lookup = resolver();
+  lookup.byId.set(approved.id, incomplete);
+  lookup.byIsin.clear();
+  lookup.byTicker.set(approved.providerTicker, incomplete);
+  const holding = {
+    id: "holding-directory-gap", portfolioId: book.id, entityId: owner, companyName: "Example",
+    securityId: approved.id, isin: approved.normalizedIsin, ticker: null, currency: "INR",
+    quantity: 30, purchaseValue: 200, purchaseDate: "2025-01-01", currentValue: 300,
+  };
+  const current = normalizeDatedStockCurrentIdentities([holding], lookup);
+  assert.equal(current[0].isin, approved.normalizedIsin);
+  assert.equal(current[0].ticker, approved.providerTicker);
+  assert.equal((current[0] as any).__datedStockIdentityIssue, undefined);
+  assert.equal(incomplete.normalizedIsin, null, "read-time resolution must not rewrite the directory");
+  const prepared = prepareDirectStockWorkingHistory(current, [{
+    id: "later-sale", portfolioId: book.id, entityId: owner, appliedHoldingId: holding.id,
+    isin: approved.normalizedIsin, name: "Example", currency: "INR", action: "SELL",
+    quantity: 10, amount: 100, tradeDate: "2026-09-01",
+  }]);
+  const report = buildDirectEquityCompleteHistory({ holdings: current.map(h => ({
+    ...h, workingHistoryKey: h.id,
+  })), ledgerRows: prepared, terminalDate: "2026-10-04", includeWorkingHistory: true });
+  const dated = await buildDatedStockHistory({ from: "2026-08-06", to: "2026-08-06",
+    today: "2026-10-04", securities: report.currencies.flatMap(c => c.securities), value });
+  assert.equal(dated.investments[0].closingQuantity, 40);
+  assert.equal(dated.investments[0].endValue, 400);
+  assert.equal(dated.investments[0].quantityStatus, "verified");
+  assert.equal(dated.investments[0].status, "ok");
+});
+
+test("different known ISINs still block resolution even if the saved ISIN is absent from the directory", () => {
+  const holding = {
+    id: "holding-known-conflict", portfolioId: book.id, entityId: owner,
+    securityId: approved.id, isin: "INE999A01000", ticker: null, currency: "INR", quantity: 5,
+  };
+  const current = normalizeDatedStockCurrentIdentities([holding], resolver());
+  assert.equal(current[0].isin, holding.isin);
+  assert.equal(current[0].ticker, null);
+  assert.match((current[0] as any).__datedStockIdentityIssue, /Conflicting security identity/);
+});
+
+test("an ISIN belonging to another exact directory identity remains a conflict when the linked directory ISIN is missing", () => {
+  const lookup = resolver();
+  const incomplete = { ...approved, normalizedIsin: null };
+  lookup.byId.set(approved.id, incomplete);
+  const other = { ...approved, id: "security-other" };
+  lookup.byIsin.set(approved.normalizedIsin, other);
+  const current = normalizeDatedStockCurrentIdentities([{
+    id: "holding-two-identities", securityId: approved.id, isin: approved.normalizedIsin,
+    quantity: 5, currency: "INR",
+  }], lookup);
+  assert.match((current[0] as any).__datedStockIdentityIssue, /Conflicting security identity/);
+});
+
 test("conflicting saved identities remain unchanged and rejected links are never rebound", () => {
   const other = { ...approved, id: "security-b", normalizedIsin: "INE000B01000", providerTicker: "OTHER.NS" };
   const lookup = resolver();

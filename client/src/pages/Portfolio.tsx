@@ -1104,6 +1104,24 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       {historicalCoverageCount} position{historicalCoverageCount === 1 ? "" : "s"} have incomplete quantity or value coverage; see the dated rows.
                     </p>
                   )}
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    This view reconstructs shares and dated market values. Historical purchase cost, gains and XIRR are not calculated here; blank fields do not mean zero.
+                  </p>
+                  {historicalCoverageCount > 0 && (
+                    <details className="mt-2 text-xs">
+                      <summary className="cursor-pointer">Unresolved dated positions ({historicalCoverageCount})</summary>
+                      <ul className="mt-2 space-y-1">
+                        {historicalFilteredHoldings.filter((h: any) =>
+                          h.incompleteHistoricalCoverage || h.quantity == null || h.currentValue == null
+                        ).map((h: any) => (
+                          <li key={h.id}>
+                            {h.companyName} · {h.entityName || "Unassigned"}:{" "}
+                            {h.currentValueNote || h.nameCaption || "Dated quantity or valuation unavailable."}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                 </section>
               </>
             )}
@@ -1179,6 +1197,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                        valuationSource: h.livePriced ? "market-close" : "statement",
                        priceDate: historicalStocksView ? h.priceDate ?? null : h.valuation?.asOfDate ?? (activeSnapshot?.asOfDate || null),
                        priceStatus: historicalStocksView ? h.priceStatus : h.valuation?.status,
+                       priceNote: historicalStocksView ? h.priceNote : undefined,
+                       currentValueNote: historicalStocksView ? h.currentValueNote : undefined,
+                       nameCaption: historicalStocksView ? h.nameCaption : undefined,
                       purchaseDate: h.purchaseDate ?? null,
                       purchaseValue: h.purchaseValue ?? null,
                       currentValue: h.currentValue ?? null,

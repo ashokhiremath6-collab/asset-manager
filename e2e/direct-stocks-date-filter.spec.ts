@@ -295,7 +295,8 @@ test("Direct Stocks date filter uses historical positions in the normal holdings
   await allHoldingsGroup.click();
   await expect(aprilRow).toBeVisible();
   await expect(aprilRow).toContainText("April Verified Stock");
-  await expect(aprilRow).toContainText("Juniper Test Owner");
+  await expect(aprilRow).toContainText(/Juniper Test Owner/i);
+  await expect(datedHoldings).toContainText("blank fields do not mean zero");
   await expect(aprilRow).toContainText("4");
   await expect(aprilRow).toContainText("105.13");
   await expect(datedHoldings.getByTestId("text-de-value-april-inr")).toContainText("₹421");
