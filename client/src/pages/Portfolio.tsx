@@ -45,6 +45,7 @@ import {
   isValidDirectStockDatedViewDate,
   mapDirectStockDatedRows,
   summarizeDirectStockDatedRows,
+  directStockDatedGroupXirr,
 } from "@/lib/direct-stock-dated-view";
 import { selectHoldingXirr } from "@/lib/holding-xirr-display";
 import { stockXirrColumns } from "@/lib/stock-xirr-columns";
@@ -1105,8 +1106,28 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     </p>
                   )}
                   <p className="mt-1 text-xs text-muted-foreground">
-                    This view reconstructs shares and dated market values. Historical purchase cost, gains and XIRR are not calculated here; blank fields do not mean zero.
+                    Cost is the remaining-share average cost from reconciled dated trades; gains are unrealized.
+                    Overall XIRR includes prior exits and re-entries; Current Holdings XIRR covers the open investment cycle.
+                    Returns end at the displayed price date. Missing evidence leaves metrics unavailable; blank fields do not mean zero.
                   </p>
+                  <details className="mt-2 text-xs" data-testid="direct-stock-dated-performance-evidence">
+                    <summary className="cursor-pointer">Dated cost, gains and XIRR evidence</summary>
+                    <ul className="mt-2 space-y-2">
+                      {historicalFilteredHoldings.map((h: any) => {
+                        const p = h.historicalPerformance;
+                        return <li key={h.id}>
+                          <strong>{h.companyName} · {h.entityName || "Unassigned"}</strong>
+                          <p data-private>Remaining cost: {p?.purchaseValue == null ? "Unavailable" : formatCurrencyPlain(p.purchaseValue, h.currency as CurrencyCode)} ·
+                            Realized gain: {p?.realizedGain == null ? "Unavailable" : formatCurrencyPlain(p.realizedGain, h.currency as CurrencyCode)} ·
+                            Total gain including income less fees: {p?.totalGain == null ? "Unavailable" : formatCurrencyPlain(p.totalGain, h.currency as CurrencyCode)}</p>
+                          {p?.costReasons?.length > 0 && <p>Cost / gains: {p.costReasons.join(" ")}</p>}
+                          {p?.returnReasons?.length > 0 && <p>Overall XIRR: {p.returnReasons.join(" ")}</p>}
+                          {p?.currentHoldingsXirrReason && <p>Current Holdings XIRR: {p.currentHoldingsXirrReason}</p>}
+                          {!p && <p>Dated performance evidence is unavailable.</p>}
+                        </li>;
+                      })}
+                    </ul>
+                  </details>
                   {historicalCoverageCount > 0 && (
                     <details className="mt-2 text-xs">
                       <summary className="cursor-pointer">Unresolved dated positions ({historicalCoverageCount})</summary>
@@ -1152,9 +1173,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <CardContent className="p-0">
                   <ChevronHoldingsTable
                     testIdPrefix="de"
-                    xirrLabel={isDirectEquity && !historicalStocksView ? "Overall XIRR" : undefined}
-                    showCurrentHoldingsXirr={isDirectEquity && !historicalStocksView}
-                    groupXirr={isDirectEquity && !historicalStocksView ? xirrColumns.groups : undefined}
+                    xirrLabel={isDirectEquity ? "Overall XIRR" : undefined}
+                    showCurrentHoldingsXirr={isDirectEquity}
+                    requireCompleteFinancialTotals={historicalStocksView}
+                    groupXirr={historicalStocksView ? directStockDatedGroupXirr(historicalFilteredHoldings)
+                      : isDirectEquity ? xirrColumns.groups : undefined}
                     deleteEndpoint={isDirectEquity && !historicalStocksView ? (id) => `/api/holdings/${id}` : undefined}
                     editEndpoint={!historicalStocksView ? (id) => `/api/holdings/${id}` : undefined}
                     correctionFamily={historicalStocksView ? undefined : "equity_holding"}
@@ -1181,13 +1204,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       subLabel: [h.scopeLabel || h.entityName, h.portfolioName].filter(Boolean).join(" · ") || null,
                       groupId: holdingsListing === "alphabetical" ? "all-holdings" : (h.sector || "Other"),
                       groupLabel: holdingsListing === "alphabetical" ? "All Holdings" : (h.sector || "Other"),
-                      irr: historicalStocksView ? null : isDirectEquity ? positionXirr(h)?.xirrPct ?? null : selectHoldingXirr(
+                      irr: historicalStocksView ? h.irr : isDirectEquity ? positionXirr(h)?.xirrPct ?? null : selectHoldingXirr(
                         !!h.livePriced,
                         h.irr,
                         computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate),
                       ),
-                      currentHoldingsXirr: historicalStocksView ? null : positionXirr(h)?.currentHoldingsXirrPct ?? null,
-                      currentHoldingsXirrReason: historicalStocksView ? undefined : positionXirr(h)?.currentHoldingsXirrReason
+                      currentHoldingsXirr: historicalStocksView ? h.currentHoldingsXirr : positionXirr(h)?.currentHoldingsXirrPct ?? null,
+                      currentHoldingsXirrReason: historicalStocksView ? h.currentHoldingsXirrReason : positionXirr(h)?.currentHoldingsXirrReason
                         || positionXirr(h)?.reconciliation.warnings[0]
                         || (positionXirr(h)?.currentCycleStartDate ? `Current investment cycle began ${positionXirr(h)!.currentCycleStartDate}. Includes partial sales and dividends.` : "Current-cycle history is loading or unavailable."),
                       quantity: h.companyName?.toLowerCase() === "cash" ? null : h.quantity ?? null,

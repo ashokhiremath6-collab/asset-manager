@@ -3,8 +3,10 @@ import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-re
 import { calculateXIRR } from "@shared/xirr";
 import type { HistoricalHoldingValue } from "./historical-gains-valuation";
 import { isValidIso } from "./gains-statement";
+import { datedStockPerformance } from "./direct-stock-dated-performance";
 
 export type DatedStockRow = PeriodInvestmentRow & {
+  performance: ReturnType<typeof datedStockPerformance>;
   currentHoldingId: string | null;
   displayHolding?: {
     id: string; companyName: string; entityId: string | null; entityName: string | null;
@@ -144,7 +146,15 @@ export async function buildDatedStockHistory(input: {
         ...flows.map(f => ({ ...f, date: new Date(`${f.date}T00:00:00Z`) })),
         { date: new Date(`${input.to}T00:00:00Z`), amount: end!.marketValue },
       ]) : null;
+      const performance = datedStockPerformance({
+        events, to: input.to, quantity: closingQuantity, value: end?.marketValue ?? null,
+        priceDate: end?.priceDate ?? null,
+        issues: [...(history?.issues || []), ...(history?.performanceIssues || []),
+          ...(history?.performanceEvidenceIssues || []).filter(i => !i.date || i.date <= input.to).map(i => i.reason),
+          ...reasons.filter(r => /another currency/.test(r))],
+      });
       investments.push({
+        performance,
         currentHoldingId: security.securityKey.startsWith("holding:") ? security.securityKey.slice(8) : null,
         key: `${security.entityId || "unassigned"}|${security.currency}|${security.securityKey}`,
         name: security.name, assetClass: "DIRECT_EQUITY", currency: security.currency,

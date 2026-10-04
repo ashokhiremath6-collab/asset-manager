@@ -132,7 +132,7 @@ async function prepareDirectStocksPage(
       });
     }
     const otherOwner = url.searchParams.get("entityIds") === "other";
-    const investments = otherOwner
+    let investments: any[] = otherOwner
       ? [{
         key: `cedar-${date}`,
         name: "Cedar Historical Position",
@@ -221,6 +221,34 @@ async function prepareDirectStocksPage(
           reasons: [],
           events: [],
         }];
+    if (!otherOwner && date === "2026-08-06") investments = [
+      {
+        key: "august-verified", name: "August Verified Stock", entityId: "astec", entityName: "Juniper Test Owner",
+        displayHolding: displayHolding("august-verified", "August Verified Stock", "astec", "Juniper Test Owner", "Technology"),
+        currency: "INR", closingQuantity: 15, quantityStatus: "verified", endValue: 300,
+        endValuationDate: date, valuationEstimated: false, reasons: [], events: [],
+        performance: {
+          purchaseValue: 150, avgCost: 10, realizedGain: 75, unrealizedGain: 150, totalGain: 233,
+          gainPct: 100, xirrPct: 20.5, currentHoldingsXirrPct: 55.25, currentHoldingsXirrReason: null,
+          purchaseDate: "2024-01-01", costReasons: [], returnReasons: [],
+          xirrFlows: [{ date: "2024-01-01", amount: -100 }, { date, amount: 300 }],
+          currentCycleFlows: [{ date: "2026-01-01", amount: -200 }, { date, amount: 300 }],
+        },
+      },
+      {
+        key: "august-incomplete", name: "August Incomplete Cost Stock", entityId: "astec", entityName: "Juniper Test Owner",
+        displayHolding: displayHolding("august-incomplete", "August Incomplete Cost Stock", "astec", "Juniper Test Owner", "Technology"),
+        currency: "INR", closingQuantity: 7, quantityStatus: "verified", endValue: 140,
+        endValuationDate: date, valuationEstimated: false, reasons: [], events: [],
+        performance: {
+          purchaseValue: null, avgCost: null, realizedGain: null, unrealizedGain: null, totalGain: null,
+          gainPct: null, xirrPct: null, currentHoldingsXirrPct: null, purchaseDate: null,
+          costReasons: ["Actual dated trades do not reconcile; missing inception purchases."],
+          returnReasons: ["Missing inception purchases."], currentHoldingsXirrReason: "Missing inception purchases.",
+          xirrFlows: null, currentCycleFlows: [],
+        },
+      },
+    ];
     const totals = otherOwner
       ? [{ currency: "INR", startValue: 0, endValue: 230.75, complete: true, investmentCount: 1, estimatedCount: 0, excludedCount: 0 }]
       : date === "2026-04-01"
@@ -301,8 +329,8 @@ test("Direct Stocks date filter uses historical positions in the normal holdings
   await expect(aprilRow).toContainText("105.13");
   await expect(datedHoldings.getByTestId("text-de-value-april-inr")).toContainText("₹421");
   await expect(aprilRow.getByRole("cell").nth(1)).toContainText("—");
-  await expect(aprilRow.getByRole("cell").nth(4)).toContainText("—");
-  await expect(aprilRow.getByRole("cell").nth(6)).toContainText("—");
+   await expect(aprilRow.getByRole("cell").nth(5)).toContainText("—");
+   await expect(aprilRow.getByRole("cell").nth(7)).toContainText("—");
   await expect(datedHoldings.getByTestId("text-de-xirr-april-inr")).toHaveCount(0);
   await expect(datedHoldings.getByTestId("row-de-holding-april-zero")).toHaveCount(0);
   await expect(datedHoldings.getByTestId("row-de-holding-april-price-gap")).toContainText(
@@ -350,6 +378,32 @@ test("Direct Stocks date filter uses historical positions in the normal holdings
   expect(latestDatedRequest(datedRequests).searchParams.get("from")).toBe("2026-05-15");
   expect(latestDatedRequest(datedRequests).searchParams.get("to")).toBe("2026-05-15");
   expect(writes).toEqual([]);
+});
+
+test("6 August shows verified cost, gains and both dated XIRRs without filling incomplete history or totals", async ({ page }) => {
+  const { datedRequests, writes, requests } = await prepareDirectStocksPage(page);
+  await page.getByTestId("input-direct-stocks-holdings-date").fill("2026-08-06");
+  await expect.poll(() => datedRequests.length).toBe(1);
+  const holdings = page.getByTestId("direct-stock-dated-holdings");
+  const row = holdings.getByTestId("row-de-holding-august-verified");
+  await expect(row).toBeVisible();
+  await expect(holdings.getByTestId("text-de-xirr-august-verified")).toHaveText("20.50%");
+  await expect(holdings.getByTestId("text-de-current-xirr-august-verified")).toHaveText("55.25%");
+  await expect(row.getByRole("cell").nth(5)).toHaveText("10");
+  await expect(row.getByRole("cell").nth(7)).toContainText("150");
+  await expect(row.getByRole("cell").nth(9)).toContainText("150");
+  await expect(row.getByRole("cell").nth(10)).toContainText("100.00%");
+  await expect(holdings.getByTestId("row-de-holding-august-incomplete").getByRole("cell").nth(7)).toContainText("—");
+  await expect(holdings.getByTestId("row-de-group-all-holdings")).toContainText("Unavailable");
+  await expect(holdings.locator("tfoot")).toContainText("Unavailable");
+  const evidence = holdings.getByTestId("direct-stock-dated-performance-evidence");
+  await evidence.locator("summary").click();
+  await expect(evidence).toContainText("Realized gain:");
+  await expect(evidence).toContainText("233");
+  await expect(evidence).toContainText("missing inception purchases");
+  await expect(row.getByTestId("button-de-row-menu-august-verified")).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(requests.filter(request => /\/api\/holdings\/[^/]+\/performance$/.test(request))).toEqual([]);
 });
 
 test("historical holdings search, sector, industry grouping, and portfolios use historical metadata", async ({ page }) => {

@@ -61,3 +61,9 @@ Historical Direct Stocks is an all-stock owner-scoped report, while the current 
 **Why:** A reported historical/current mismatch was partly an all-stock versus “Stocks 1 + 2 + 3” comparison. Present-day allocations do not establish the strategy ownership of past cash flows.
 
 **How to apply:** Keep current strategy subtotals separately labelled; do not prorate historical trades using current allocations. A today-boundary comparison must reuse the current page's dated valuation marks and preserve missing history, price dates and quantity failures rather than force equality.
+
+Approval to backtrack historical shares from today's position does not authorize synthesizing historical purchase cost or inception cash flows. Quantity/value coverage and performance coverage are distinct.
+
+**Why:** A saved aggregate purchase cost can hide multiple acquisitions, prior exits and distributions. Valid dated shares can coexist with unavailable cost and XIRR; a plausible return would otherwise misrepresent incomplete evidence.
+
+**How to apply:** Preserve dated shares and marks when actual inception trades are missing. Refuse unknown intraday cost/cycle ordering and unverified corporate-action continuity. Historical financial totals must not treat unavailable cost or gains as zero.

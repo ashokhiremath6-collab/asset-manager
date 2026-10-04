@@ -209,6 +209,8 @@ test("corrected history and matched broker evidence contribute a period transact
   assert.equal(r.investments[0].flows.length, 1);
   assert.equal(r.investments[0].events.length, 1);
   assert.equal(r.investments[0].events[0].id, "correct-buy");
+  assert.equal(r.investments[0].performance.purchaseValue, 700);
+  assert.equal(r.investments[0].performance.costReasons.length, 0);
 });
 
 test("a broker reconciliation conflict still blocks current-anchored dated history", async () => {

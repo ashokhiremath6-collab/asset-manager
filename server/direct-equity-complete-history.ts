@@ -101,6 +101,9 @@ export type CompleteHistorySecurity = {
     /** Effective current holdings only; null is not evidence of a zero/exit. */
     currentPositionQuantity?: number | null;
     issues: string[];
+    /** Calculation blockers separate from current-anchor quantity coverage. */
+    performanceIssues?: string[];
+    performanceEvidenceIssues?: Array<{ date: string | null; reason: string }>;
     events: Array<{ id: string; action: string; date: string; quantity: number; amount: number }>;
   };
   entityId: string | null;
@@ -577,6 +580,11 @@ export function buildDirectEquityCompleteHistory(input: {
   }
 
   const securities: CompleteHistorySecurity[] = [];
+  const invalidPerformanceRows = input.ledgerRows.filter(row =>
+    !row.reversalOfTransactionId && !superseded.has(row.id) &&
+    TRADE_ACTIONS.has(row.action) && !row.action.startsWith("MERGER_") && row.action !== "SPLIT" &&
+    row.legKind !== "CASH" && row.legKind !== "FX" && row.reconciliationStatus !== "MATCHED_EXISTING" &&
+    (!dateOk(row.tradeDate) || !cashAmount(row)));
   for (const bucket of Array.from(buckets.values())) {
     const manual = bucket.rows.filter(r => !r.contractNoteImportId);
     const contract = bucket.rows.filter(r => !!r.contractNoteImportId);
@@ -674,6 +682,15 @@ export function buildDirectEquityCompleteHistory(input: {
         isin: bucket.holdings[0]?.isin || bucket.rows.find(r => r.isin)?.isin || null,
         ticker: bucket.holdings[0]?.ticker || bucket.rows.find(r => r.ticker)?.ticker || null,
         currentPositionQuantity,
+        performanceIssues: [
+          ...(incompleteCheckpoint ? ["Statement quantity bridge is not reconciled."] : []),
+        ],
+        performanceEvidenceIssues: invalidPerformanceRows.filter(row =>
+            owner(row.entityId) === bucket.entityId && currencyOf(row.currency) === bucket.currency &&
+            ((!!row.appliedHoldingId && bucket.holdings.some(h => h.id === row.appliedHoldingId)) ||
+              (canonicalIdentity(row) === securityKey && row.portfolioId === (bucket.holdings[0]?.portfolioId || bucket.rows[0]?.portfolioId))))
+          .map(row => ({ date: dateOk(row.tradeDate) ? row.tradeDate! : null,
+            reason: "An associated transaction has a missing or invalid cash amount/date; excluded evidence cannot establish complete performance." })),
         issues: [
           ...(bucket.holdings.length > 0 && currentPositionQuantity === null
             ? ["The effective current share quantity is invalid or missing."] : []),

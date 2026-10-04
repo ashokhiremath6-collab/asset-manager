@@ -1,4 +1,5 @@
 import { assetDateToIso } from "@shared/asset-date";
+import { calculateXIRR } from "@shared/xirr";
 import type { ChevronRow } from "@/components/ChevronHoldingsTable";
 
 export const DIRECT_STOCKS_FIRST_DATE = "2026-04-01";
@@ -28,6 +29,7 @@ export function mapDirectStockDatedRows(
   portfolioId?: string;
   ticker?: string;
   incompleteHistoricalCoverage: boolean;
+  historicalPerformance: any;
 }> {
   return (investments || []).flatMap((investment: any, index: number) => {
     if (investment.closingQuantity === 0 && investment.quantityStatus === "verified") return [];
@@ -56,6 +58,8 @@ export function mapDirectStockDatedRows(
       || reasons.length > 0
       || value == null;
     const price = value != null && quantity != null && quantity > 0 ? value / quantity : null;
+    const performance = investment.performance;
+    const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? v : null;
 
     return [{
       id: key,
@@ -70,21 +74,23 @@ export function mapDirectStockDatedRows(
       subLabel: [entityName || "Unassigned", metadata.portfolioName].filter(Boolean).join(" · "),
       groupId: listing === "industry" ? `industry:${sector}` : "all-holdings",
       groupLabel: listing === "industry" ? sector : "All Holdings",
-      purchaseDate: metadata.purchaseDate ?? null,
+      purchaseDate: performance?.purchaseDate ?? null,
       quantity,
-      avgCost: null,
+      avgCost: finite(performance?.avgCost),
       marketPrice: price,
       priceDate: investment.endValuationDate ?? null,
       priceNote: investment.valuationEstimated
         ? "Estimated using an earlier available close"
         : investment.endValuationDate ? "Dated closing price" : "Price unavailable",
       priceStatus: investment.endValuationDate ? "statement" : "unavailable",
-      purchaseValue: null,
+      purchaseValue: finite(performance?.purchaseValue),
       currentValue: value,
-      gainValue: null,
-      gainPct: null,
-      irr: null,
-      currentHoldingsXirr: null,
+      gainValue: finite(performance?.unrealizedGain),
+      gainPct: finite(performance?.gainPct),
+      irr: finite(performance?.xirrPct),
+      currentHoldingsXirr: finite(performance?.currentHoldingsXirrPct),
+      currentHoldingsXirrReason: performance?.currentHoldingsXirrReason,
+      historicalPerformance: performance,
       currency,
       isin: metadata.isin ?? null,
       folio: metadata.accountId ?? null,
@@ -94,6 +100,8 @@ export function mapDirectStockDatedRows(
         Portfolio: metadata.portfolioName,
         Account: metadata.accountId,
         "Source holding ID": metadata.id,
+        "Realized gain": finite(performance?.realizedGain),
+        "Total gain including income less fees": finite(performance?.totalGain),
       },
       currentValueNote: value == null
         ? reasons[0] || "Dated valuation unavailable"
@@ -113,6 +121,7 @@ export function mapDirectStockDatedRows(
       portfolioId?: string;
       ticker?: string;
       incompleteHistoricalCoverage: boolean;
+      historicalPerformance: any;
     }];
   });
 }
@@ -139,4 +148,36 @@ export function summarizeDirectStockDatedRows(rows: ChevronRow[]) {
     summaries.set(currency, summary);
   }
   return Array.from(summaries.values()).sort((a, b) => a.currency.localeCompare(b.currency));
+}
+
+/** Cash-flow aggregates for displayed positions, never weighted holding returns. */
+export function directStockDatedGroupXirr(rows: ReturnType<typeof mapDirectStockDatedRows>) {
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const key = row.groupId.startsWith("industry:") ? row.sector : row.groupId;
+    groups.set(key, [...(groups.get(key) || []), row]);
+  }
+  return Object.fromEntries([...groups].map(([key, entries]) => {
+    const mixedCurrency = new Set(entries.map(e => e.currency)).size > 1;
+    const combine = (cycle: boolean) => {
+      if (mixedCurrency || entries.some(e => !e.historicalPerformance?.xirrFlows ||
+        (cycle && e.historicalPerformance?.currentHoldingsXirrReason))) return null;
+      const flows = entries.flatMap(e => cycle
+        ? e.historicalPerformance.currentCycleFlows : e.historicalPerformance.xirrFlows);
+      const rate = calculateXIRR(flows.map((f: any) => ({
+        date: new Date(`${f.date}T00:00:00Z`), amount: f.amount,
+      })));
+      return rate == null ? null : rate * 100;
+    };
+    const value = combine(false), current = combine(true);
+    const reason = mixedCurrency ? "Different currencies cannot be combined without dated FX."
+      : "Every displayed position requires verified dated cash flows and an ending valuation.";
+    return [key, {
+      status: value == null ? "unavailable" as const : "calculated" as const,
+      value, reason: value == null ? reason : null,
+      description: "Combined lifetime cash flows of the displayed positions, including their prior cycles. Not an average.",
+      currentHoldingsXirr: current,
+      currentHoldingsXirrReason: current == null ? reason : null,
+    }];
+  }));
 }
