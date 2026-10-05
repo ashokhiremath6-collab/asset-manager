@@ -1,6 +1,7 @@
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { normalizeDbsIsin, normalizeDbsSecurityCode } from "./dbs-statement-identifiers";
 
 // Keep this in step with cas-parser: the worker is emitted beside the server
 // bundle, while development uses the installed pdfjs worker.
@@ -66,7 +67,7 @@ export async function extractDbsPositionedPages(data: Uint8Array): Promise<DbsPo
 
 function sectionFor(line: string): "Cash" | "Equity" | "Fixed Income" | "Fund" | "Alternatives" | null {
   if (/^(?:your\s+)?total\s+cash|cash\s+and\s+cash\s+(?:investments|equivalents)/i.test(line)) return "Cash";
-  if (/^(?:your\s+)?total\s+equity/i.test(line)) return "Equity";
+  if (/^(?:your\s+)?total\s+(?:equity|equities)\b/i.test(line)) return "Equity";
   if (/^(?:your\s+)?total\s+fixed\s+income/i.test(line)) return "Fixed Income";
   if (/^(?:your\s+)?total\s+fund/i.test(line)) return "Fund";
   if (/^(?:your\s+)?total\s+alternatives\b/i.test(line)) return "Alternatives";
@@ -129,15 +130,16 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     all.some(candidate => candidate.page === row.page && /\bPortfolio Details\b/i.test(candidate.line)),
   ).at(-1)?.index ?? -1;
   const portfolioStart = portfolioAsset;
-  const equity = all.findIndex((row, index) => index > portfolioAsset && /\bYour Total Equity\b/i.test(row.line));
-  if (portfolioAsset < 0 || equity < 0 || !/DBS Bank Ltd/i.test(rawText)) return { recognized: false };
+  // Portfolio/account marks and the actual tables identify this layout.
+  // Equity is not a mandatory heading (cash/fund-only statements are valid).
+  if (portfolioAsset < 0 || !/DBS Bank Ltd/i.test(rawText)) return { recognized: false };
   const transactionalStart = all.findIndex((row, index) => index > portfolioAsset && /\b(?:Your |Investment )?Transactional Details\b/i.test(row.line));
   if (transactionalStart < 0) {
     throw new Error(
       "The recognized DBS statement layout has no Transactional Details section. Nothing was staged.",
     );
   }
-  const portfolioLines = all.slice(portfolioAsset, transactionalStart < 0 ? all.length : transactionalStart);
+  let portfolioLines = all.slice(portfolioAsset, transactionalStart < 0 ? all.length : transactionalStart);
   const transactionalEnd = transactionalStart < 0
     ? -1
     : all.findIndex((row, index) => index > transactionalStart && /\bAdditional Information\b/i.test(row.line));
@@ -174,11 +176,30 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   // The newer cash-equivalents statement widens Quantity/Description and
   // shifts the native value columns. Recognize its actual printed header,
   // rather than widening the legacy bands and mixing adjacent columns.
-  const wideHoldingPages = new Set(pages.filter(page => page.lines.some(row =>
-    row.items.some(item => item.text === "Description" && item.x >= 160 && item.x < 180) &&
-    row.items.some(item => item.text === "Security Code" && item.x >= 370 && item.x < 410) &&
-    row.items.some(item => item.text === "Cost Value" && item.x >= 435 && item.x < 475),
-  )).map(page => page.page));
+  const descriptionHeader = /^(?:Description|Security Description|Investment Description)$/i;
+  const securityHeader = /^(?:Security Code|Security Identifier|ISIN\/Security Code)$/i;
+  const costHeader = /^(?:Cost Value|Book Cost|Purchase Cost)$/i;
+  const pageOffsets = new Map<number, number>();
+  for (const page of pages) {
+    const offsets = page.lines.flatMap(row => {
+      const description = row.items.find(item => descriptionHeader.test(clean(item.text)));
+      const code = row.items.find(item => securityHeader.test(clean(item.text)));
+      const cost = row.items.find(item => costHeader.test(clean(item.text)));
+      if (!description || !code || !cost) return [];
+      const offset = description.x - 168;
+      return Math.abs(offset) <= 100 &&
+        Math.abs(code.x - 386 - offset) <= 8 && Math.abs(cost.x - 450 - offset) <= 8 ? [offset] : [];
+    });
+    if (offsets.length && offsets.every(offset => Math.abs(offset - offsets[0]) <= 2)) {
+      pageOffsets.set(page.page, offsets[0]);
+    }
+  }
+  const wideHoldingPages = new Set(pageOffsets.keys());
+  // Translate only Portfolio Details coordinates. Original text, PDFs and
+  // independently validated transaction coordinates remain untouched.
+  portfolioLines = portfolioLines.map(row => ({
+    ...row, items: row.items.map(item => ({ ...item, x: item.x - (pageOffsets.get(row.page) || 0) })),
+  }));
   const quantityEnd = (row: DbsPositionedLine) => wideHoldingPages.has(row.page) ? 168 : 136;
   const isCurrency = (value: string | undefined) => !!value && /^(USD|SGD|EUR|GBP|AUD|HKD|JPY|CHF|CAD|NZD)$/i.test(value);
   const isHoldingStart = (row: DbsPositionedLine) =>
@@ -234,7 +255,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
         (section === "Fund" && isFundClassificationLine(candidate)) ||
         /\b(?:Your )?Transactional Details\b/i.test(candidate.line)));
     const block = portfolioLines.slice(index, end < 0 ? portfolioLines.length : end);
-    const items = block.filter(candidate => !candidate.items.some(item => item.text === "Description"))
+    const items = block.filter(candidate => !candidate.items.some(item => descriptionHeader.test(clean(item.text))))
       .flatMap(candidate => candidate.items);
     const wide = wideHoldingPages.has(row.page);
     const currency = inBand(row.items, 25, 85).find(isCurrency)?.toUpperCase() || currencyFrom(row.line);
@@ -243,7 +264,10 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       continue;
     }
     const codeValues = inBand(items, wide ? 364 : 315, wide ? 435 : 410).map(clean).filter(Boolean);
-    const isin = codeValues.find(value => /^[A-Z]{2}[A-Z0-9]{9,15}(?:\(C\))?$/i.test(value)) || null;
+    const labeledIsin = (value: string) => /^ISIN(?:\s*[:#]\s*|\s+)[A-Z]{2}/i.test(value) && !!normalizeDbsIsin(value);
+    const labeledCode = (value: string) => /^(?:Security Code|Ticker|Bloomberg Code)\s*[:#]\s*\S+/i.test(value);
+    const isin = [...codeValues, ...items.filter(item => labeledIsin(item.text)).map(item => item.text)]
+      .find(value => !!normalizeDbsIsin(value)) || null;
     // Prefer the printed market/security code and retain ISIN separately.
     // Some DBS fund codes contain a currency suffix such as "ID(USD)", which
     // is not shaped like an ordinary two-letter exchange suffix.
@@ -251,8 +275,9 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       value !== isin &&
       /[A-Z]/i.test(value) &&
       !/^(?:Average|Leader|Laggard|Not Rated)\b/i.test(value)
-    ) || isin;
-    const name = clean(inBand(items, wide ? 168 : 135, wide ? 364 : 335).join(" "));
+    ) || normalizeDbsSecurityCode(items.find(item => labeledCode(item.text))?.text) || normalizeDbsIsin(isin);
+    const name = clean(items.filter(item => !labeledIsin(item.text) && !labeledCode(item.text))
+      .filter(item => item.x >= (wide ? 168 : 135) && item.x < (wide ? 364 : 335)).map(item => item.text).join(" "));
     if (!name) {
       validationErrors.push("A Portfolio Details row has no unambiguous instrument description.");
       continue;
@@ -269,7 +294,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     // The modern Alternatives table adds commitment/contribution columns.
     // Its printed header, not the surrounding Equity table, owns the bands.
     const alternatives = section === "Alternatives";
-    if (alternatives && (!wide || !pages.find(page => page.page === row.page)?.lines.some(candidate =>
+    if (alternatives && (!wide || !portfolioLines.filter(candidate => candidate.page === row.page).some(candidate =>
       candidate.items.some(item => item.text === "Net Capital Contribution" && item.x >= 490 && item.x < 530)))) {
       validationErrors.push("An Alternatives table has unsupported positioned columns.");
       continue;

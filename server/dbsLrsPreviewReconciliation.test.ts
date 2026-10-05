@@ -166,7 +166,7 @@ test("mismatch diagnostics retain the full quantity equation", () => {
     evidence: scoped("entity-1", [{ id: "prior", portfolioId: "one", asOfDate: "2026-07-31", sourceName: "DBS Investment Statement:prior" }],
       [{ snapshotId: "prior", accountId: "ACC-1", companyName: "Example", quantity: 200000, rawRowJson: { statementClassification: "Equity", securityCode: "SEC-1" } }]),
   });
-  assert.match(result.exceptions[0], /sec1: opening 200000, selected movement 0, closing 130000, difference 70000/);
+  assert.match(result.exceptions[0], /sec-1: opening 200000, selected movement 0, closing 130000, difference 70000/);
 });
 
 test("DBS split and ticker change reconcile through the same printed ISIN", () => {

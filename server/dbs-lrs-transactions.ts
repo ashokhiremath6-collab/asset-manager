@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { dbsSecurityIdentifiers } from "./dbs-statement-identifiers";
 
 export const LRS_ACTIONS = [
   "BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE",
@@ -218,20 +219,20 @@ export function reconcileLrsHoldings(
   // ISIN only when the statement holdings give one unambiguous identity.
   const codeIsins = new Map<string, Set<string>>();
   for (const holding of [...opening, ...closing]) {
-    const code = identity(holding.securityCode || null, holding.securityName);
-    const isin = holding.isin?.trim().toUpperCase();
-    if (code && isin && /^[A-Z]{2}[A-Z0-9]{9,15}$/.test(isin)) {
+    const { code, isin } = dbsSecurityIdentifiers(holding);
+    if (code && isin) {
       const known = codeIsins.get(code) || new Set<string>();
       known.add(isin);
       codeIsins.set(code, known);
     }
   }
   const keyFor = (code: string | null | undefined, name: string, isin?: string | null) => {
-    const value = isin?.trim().toUpperCase();
-    if (value && /^[A-Z]{2}[A-Z0-9]{9,15}$/.test(value)) return identity(value, "");
-    const fallback = identity(code || null, name);
-    const matches = codeIsins.get(fallback);
-    return matches?.size === 1 ? identity([...matches][0], "") : fallback;
+    const identifiers = dbsSecurityIdentifiers({ securityCode: code, isin });
+    if (identifiers.isin) return identifiers.isin.toLowerCase();
+    const fallback = identifiers.code;
+    const matches = fallback ? codeIsins.get(fallback) : undefined;
+    return matches?.size === 1 ? [...matches][0].toLowerCase()
+      : fallback?.toLowerCase() || `unidentified:${identity(null, name)}`;
   };
   const keys = new Set([...opening, ...closing].map(row => keyFor(row.securityCode, row.securityName, row.isin)));
   const instruments = Array.from(keys).map(key => {
@@ -255,6 +256,19 @@ export function reconcileLrsHoldings(
     ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT"].includes(row.action));
   const exceptions = instruments.filter(row => !row.reconciled).map(row =>
     `${row.identity}: opening ${row.opening}, selected movement ${row.movement}, closing ${row.closing}, difference ${row.difference}.`);
+  if ([...opening, ...closing].some(holding => {
+    const identifiers = dbsSecurityIdentifiers(holding);
+    return identifiers.conflicting || (!identifiers.isin && !identifiers.code);
+  })) exceptions.push("A holding has missing or conflicting printed security identifiers; its identity requires review.");
+  const needsCodeAlias = [...opening, ...closing, ...rows.filter(row =>
+    row.legKind === "SECURITY" && row.settlementStatus !== "PENDING" &&
+    ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "DELIVERY_IN"].includes(row.action))];
+  if (needsCodeAlias.some(row => {
+    const ids = dbsSecurityIdentifiers(row);
+    return !ids.isin && !!ids.code && (codeIsins.get(ids.code)?.size || 0) > 1;
+  })) {
+    exceptions.push("A printed security code points to multiple ISINs; resolve the identity ambiguity before importing.");
+  }
   if (unmatched.length) exceptions.push(`${unmatched.length} selected security movement(s) have no matched holding identity.`);
   return { available: true as const, reconciled: exceptions.length === 0, exceptions, instruments };
 }

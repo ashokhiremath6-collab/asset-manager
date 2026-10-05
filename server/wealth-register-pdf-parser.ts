@@ -1031,7 +1031,7 @@ export function supportedWealthRegisterPdfKind(
     /\bDBS\s+Bank\s+Ltd\b/i.test(rawText) &&
     /\b(?:Consolidated\s+Statement\s+Overview|Investment\s+Statement)\b/i.test(rawText) &&
     /\bPortfolio\s+Details\b/i.test(rawText) &&
-    /\bYour\s+Total\s+Equity\b/i.test(rawText) &&
+    /\bYour\s+Total\s+(?:Assets?|Cash|Equity|Equities|Fixed\s+Income|Fund|Alternatives)\b/i.test(rawText) &&
     /\bStatement\s+as\s+of\b/i.test(rawText);
   return isDbsStatement ? "dbs-investment-statement" : null;
 }

@@ -1,5 +1,6 @@
 import type { WealthGroup, WealthHolding, WealthTransactionEvent } from "./wealth-register-parser";
 import { reconcileLrsCash, reconcileLrsHoldings, type DbsLrsTransaction, type LrsOpeningHolding } from "./dbs-lrs-transactions";
+import { normalizeDbsAccountId, sameDbsSecurity } from "./dbs-statement-identifiers";
 
 export type DbsPriorSnapshot = { id: string; portfolioId?: string | null; asOfDate: string; sourceName?: string | null };
 export type DbsPriorHolding = {
@@ -48,7 +49,7 @@ const nativeCurrency = (holding: DbsPriorHolding) =>
 const securityCode = (holding: DbsPriorHolding) =>
   String(holding.rawRowJson?.securityCode || holding.rawRowJson?.ISIN || "").trim() || null;
 const isCashGroup = (group: WealthGroup) => /\bcash\b/i.test(group.classification || group.section || "");
-const accountKey = (account: string, currency: string) => `${account || "unassigned"}:${currency}`;
+const accountKey = (account: string, currency: string) => `${normalizeDbsAccountId(account) || "unassigned"}:${currency}`;
 
 export type DbsPreviewReconciliation = {
   key: string;
@@ -75,7 +76,7 @@ export function reconcileDbsPreviewGroup(input: {
   startApril2025History?: boolean;
 }): DbsPreviewReconciliation {
   const classification = String(input.group.classification || "").trim().toLowerCase();
-  const accounts = Array.from(new Set(input.group.holdings.map(h => h.accountId || "")));
+  const accounts = Array.from(new Set(input.group.holdings.map(h => normalizeDbsAccountId(h.accountId))));
   const key = `${input.group.groupKey}:${accounts.sort().join("|") || "unassigned"}`;
   const targetTime = dateValue(input.reportDate);
   const april2025Start = dateValue("2025-04-30");
@@ -90,7 +91,7 @@ export function reconcileDbsPreviewGroup(input: {
     const matching = input.evidence.holdings.filter(holding =>
       holding.snapshotId === candidate.id &&
       classificationOf(holding) === classification &&
-      accounts.includes(holding.accountId || ""));
+      accounts.includes(normalizeDbsAccountId(holding.accountId)));
     // A dated DBS snapshot must actually cover this classification/account.
     if (matching.length) { prior = candidate; priorRows = matching; break; }
   }
@@ -98,26 +99,23 @@ export function reconcileDbsPreviewGroup(input: {
   // One physical statement can be saved as several section snapshots. A
   // reporting-layout change does not reset an instrument's opening units.
   const currentGroups = input.currentGroups || [input.group];
-  const sameIdentity = (opening: DbsPriorHolding, closing: WealthHolding) => {
-    const priorIsin = String(opening.rawRowJson?.isin || opening.rawRowJson?.ISIN || "").trim().toUpperCase();
-    const closingIsin = String(closing.isin || "").trim().toUpperCase();
-    if (priorIsin && closingIsin) return priorIsin === closingIsin;
-    const code = norm(securityCode(opening));
-    return !!code && code === norm(closing.securityCode);
-  };
+  const sameIdentity = (opening: DbsPriorHolding, closing: WealthHolding) => sameDbsSecurity({
+    isin: opening.rawRowJson?.isin || opening.rawRowJson?.ISIN,
+    securityCode: securityCode(opening),
+  }, closing);
   const statementRows = (snapshot: DbsPriorSnapshot) => {
     const ids = new Set(eligible.filter(peer => peer.asOfDate === snapshot.asOfDate &&
       peer.sourceName === snapshot.sourceName).map(peer => peer.id));
     return input.evidence.holdings.filter(holding => ids.has(holding.snapshotId) &&
-      accounts.includes(holding.accountId || ""));
+      accounts.includes(normalizeDbsAccountId(holding.accountId)));
   };
   const matchesClosing = (opening: DbsPriorHolding, closing: WealthHolding) =>
-    (opening.accountId || "") === (closing.accountId || "") && sameIdentity(opening, closing);
+    normalizeDbsAccountId(opening.accountId) === normalizeDbsAccountId(closing.accountId) && sameIdentity(opening, closing);
   // A newly named section (e.g. Alternatives, formerly Alternatives Fund)
   // may have no same-class predecessor at all.
   if (!prior && !isCashGroup(input.group)) {
     prior = eligible.find(candidate => input.evidence.holdings.some(opening =>
-      opening.snapshotId === candidate.id && accounts.includes(opening.accountId || "") &&
+      opening.snapshotId === candidate.id && accounts.includes(normalizeDbsAccountId(opening.accountId)) &&
       !!classificationOf(opening) && input.group.holdings.some(closing => matchesClosing(opening, closing)))) || null;
   }
   if (input.startApril2025History) {
@@ -152,7 +150,7 @@ export function reconcileDbsPreviewGroup(input: {
       const destinations = currentGroups.flatMap(section => section.holdings)
         .filter(closing => matchesClosing(opening, closing));
       const predecessors = peers.filter(candidate =>
-        (candidate.accountId || "") === (opening.accountId || "") &&
+        normalizeDbsAccountId(candidate.accountId) === normalizeDbsAccountId(opening.accountId) &&
         sameIdentity(candidate, {
           isin: opening.rawRowJson?.isin || opening.rawRowJson?.ISIN || null,
           securityCode: securityCode(opening),
@@ -178,9 +176,7 @@ export function reconcileDbsPreviewGroup(input: {
     const code = norm(securityCode(row));
     if (!isin && !code) return true;
     const sameIdentity = (candidate: { isin?: string | null; securityCode?: string | null }) => {
-      const candidateIsin = String(candidate.isin || "").trim().toUpperCase();
-      if (isin && candidateIsin) return isin === candidateIsin;
-      return !!code && norm(candidate.securityCode) === code;
+      return sameDbsSecurity({ isin, securityCode: securityCode(row) }, candidate);
     };
     const sameQuantity = (quantity: number | null | undefined) =>
       Number.isFinite(Number(quantity)) &&
@@ -189,13 +185,13 @@ export function reconcileDbsPreviewGroup(input: {
       group.groupKey !== input.group.groupKey &&
       String(group.classification || "").trim().toLowerCase() !== classification);
     const currentMatches = otherSections.flatMap(group => group.holdings
-      .filter(holding => holding.accountId === row.accountId &&
+      .filter(holding => normalizeDbsAccountId(holding.accountId) === normalizeDbsAccountId(row.accountId) &&
         sameIdentity(holding) && sameQuantity(holding.quantity))
       .map(() => String(group.classification || "").trim().toLowerCase()));
     if (currentMatches.length !== 1) return true;
     const destinationClassification = currentMatches[0];
     const latestAccountDate = Math.max(...input.evidence.holdings
-      .filter(holding => holding.accountId === row.accountId)
+      .filter(holding => normalizeDbsAccountId(holding.accountId) === normalizeDbsAccountId(row.accountId))
       .map(holding => snapshotDateById.get(holding.snapshotId) ?? Number.NEGATIVE_INFINITY)
       .filter(date => date < targetTime));
     // Adjacent statements can themselves evidence the unchanged move; no
@@ -209,7 +205,7 @@ export function reconcileDbsPreviewGroup(input: {
       const snapshotDate = snapshotDateById.get(holding.snapshotId);
       return snapshotDate === latestAccountDate &&
         snapshotDate > dateValue(prior.asOfDate) &&
-        holding.accountId === row.accountId &&
+        normalizeDbsAccountId(holding.accountId) === normalizeDbsAccountId(row.accountId) &&
         classificationOf(holding) === destinationClassification &&
         sameIdentity({
           isin: holding.rawRowJson?.isin || holding.rawRowJson?.ISIN,
@@ -240,7 +236,7 @@ export function reconcileDbsPreviewGroup(input: {
     // ledger row itself.
     cashRows = selected.map(row => {
       const candidates = input.group.holdings.filter(holding => (holding.currency || "INR").toUpperCase() === row.currency);
-      if (candidates.length === 1) return { ...row, cashAccount: candidates[0].accountId || row.cashAccount };
+      if (candidates.length === 1) return { ...row, cashAccount: normalizeDbsAccountId(candidates[0].accountId || row.cashAccount) };
       if (candidates.length > 1) ambiguousCashAlias = true;
       return row;
     });

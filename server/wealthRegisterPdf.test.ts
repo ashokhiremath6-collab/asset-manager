@@ -17,6 +17,68 @@ import {
 import { parseDbsConsolidatedPositionedPages } from "./dbs-consolidated-statement-parser";
 import { dbsAlternativesPages, dbsCashEquivalentsPages, dbsPdf } from "./test-fixtures/dbs-investment";
 
+test("printed header aliases and horizontally moved holding tables retain exact financial values", async () => {
+  const { tryParseWealthRegisterPdf } = await import("./wealth-register-pdf-parser");
+  const pages = dbsAlternativesPages();
+  for (const page of pages.slice(1, 5)) {
+    for (const row of page.lines) {
+      row.items = row.items.map(item => ({ x: item.x + 35, text: ({
+        "Description": "Security Description", "Security Code": "Security Identifier", "Cost Value": "Book Cost",
+        "Your Total Equity": "Your Total Equities",
+      } as Record<string, string>)[item.text] || item.text }));
+      row.line = row.items.map(item => item.text).join(" ");
+    }
+  }
+  const result = await tryParseWealthRegisterPdf(dbsPdf(pages, 6));
+  assert.ok(result);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.reportingTotal, 8228);
+  const equity = result.groups.find(g => g.classification === "Equity")!;
+  assert.deepEqual(equity.holdings.map(h => [h.quantity, h.purchaseValue, h.marketPrice, h.currentValue]),
+    [[200, 5000, 30, 6000], [2.5, 30, 20, 50]]);
+  assert.deepEqual(result.groups.find(g => g.classification === "Alternatives")!.holdings.map(h => h.currentValue), [40, 30]);
+});
+
+test("labeled ISIN and ticker elsewhere in the position replace a missing identifier column", async () => {
+  const { tryParseWealthRegisterPdf } = await import("./wealth-register-pdf-parser");
+  const pages = dbsCashEquivalentsPages();
+  for (const row of pages[2].lines) {
+    row.items = row.items.filter(item => !["TEST UW", "US0000000001"].includes(item.text));
+    row.line = row.items.map(item => item.text).join(" ");
+  }
+  const lines = pages[2].lines;
+  lines.splice(8, 0, ...["ISIN: US0000000001", "Ticker: TEST UW"].map(text => ({
+    page: 3, y: 0, items: [{ x: 180, text }], line: text,
+  })));
+  lines.forEach((row, i) => { row.y = 1200 - i * 25; });
+  const result = await tryParseWealthRegisterPdf(dbsPdf(pages, 6));
+  assert.ok(result);
+  assert.deepEqual(result.errors, []);
+  const holding = result.groups.find(g => g.classification === "Equity")!.holdings[0];
+  assert.equal(holding.securityCode, "TEST UW");
+  assert.equal(holding.isin, "ISIN: US0000000001");
+  assert.equal(holding.currentValue, 6000);
+  assert.doesNotMatch(holding.companyName, /ISIN|Ticker/);
+});
+
+test("cash-only statements are identified without a mandatory Equity heading", async () => {
+  const { tryParseWealthRegisterPdf } = await import("./wealth-register-pdf-parser");
+  const pages = dbsCashEquivalentsPages().filter(page => page.page !== 3);
+  for (const page of pages) {
+    page.lines = page.lines.filter(row => !row.line.includes("Equities"));
+    for (const row of page.lines) {
+      row.items = row.items.map(item => ({ ...item, text: item.text.replace(/8,005.00/g, "140.00") }));
+      row.line = row.items.map(item => item.text).join(" ");
+    }
+  }
+  pages[2].lines = pages[2].lines.slice(0, pages[2].lines.findIndex(row => row.line === "Equity Transactions:"));
+  const result = await tryParseWealthRegisterPdf(dbsPdf(pages, 6));
+  assert.ok(result);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.reportingTotal, 140);
+  assert.deepEqual(result.groups.map(g => g.classification), ["Cash"]);
+});
+
 test("September Alternatives retains its own price bands, exact identities and pending buys", async () => {
   const { tryParseWealthRegisterPdf } = await import("./wealth-register-pdf-parser");
   const result = await tryParseWealthRegisterPdf(dbsPdf(dbsAlternativesPages(), 6));
