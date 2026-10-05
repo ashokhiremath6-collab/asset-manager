@@ -3,6 +3,77 @@ import { clickEntryAction } from "./entry-menu";
 
 const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
 
+async function openStatementReview(page: Page, mismatch = false) {
+  await setup(page);
+  const groups = ["Cash", "Equity"].map((classification, i) => ({
+    groupKey: `${classification.toLowerCase()}::${classification}`, subcategory: classification,
+    classification, assetType: "FOREIGN_STOCKS", currency: "USD", reportingCurrency: "SGD",
+    reportingTotal: i ? 900 : 100,
+    entityResolution: { extractedName: "Owner Alpha", entityId: null, needsReview: true },
+    holdings: [{ companyName: "Synthetic investment", entityName: "Owner Alpha",
+      quantity: 1, currentValue: i ? 900 : 100, currency: "USD" }],
+    reconciliation: { key: `${classification}-review`, status: "UNAVAILABLE", exceptions: ["No prior statement."] },
+  }));
+  let rechecks = 0;
+  const confirmations: any[] = [];
+  await page.route("**/api/snapshots/upload-wealth-register", route => route.fulfill(json({
+    sourceKind: "dbs-investment-statement", reportTitle: "Synthetic DBS Statement",
+    reportDate: "2026-09-30", reportingTotal: 1000, reportingCurrency: "SGD",
+    parseSessionId: "review-session", groups, transactionEvents: [], errors: [],
+  })));
+  await page.route("**/api/snapshots/recheck-wealth-register", route => {
+    rechecks++;
+    const body = route.request().postDataJSON();
+    expect(Object.values(body.entitySelections)).toEqual(["owner-a", "owner-a"]);
+    return route.fulfill(json({ reconciliationReceipt: `receipt-${rechecks}`, reconciliationFingerprint: "fingerprint",
+      reconciliations: Object.fromEntries(groups.map(g => [g.groupKey, { ...g.reconciliation,
+        status: mismatch ? "MISMATCH" : "UNAVAILABLE",
+        exceptions: [mismatch ? "Quantity difference requires review." : "No prior statement."] }])) }));
+  });
+  await page.route("**/api/snapshots/confirm-wealth-register", route => {
+    confirmations.push(route.request().postDataJSON());
+    return route.fulfill(json({ created: [] }));
+  });
+  await clickEntryAction(page, "button-import-lrs");
+  await page.getByRole("dialog").locator('input[type="file"]').setInputFiles({
+    name: "synthetic.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-synthetic"),
+  });
+  return { confirmations, get rechecks() { return rechecks; } };
+}
+
+test("DBS confirmation explains missing reviews and imports using the immediate recheck receipt", async ({ page }) => {
+  const state = await openStatementReview(page);
+  const confirm = page.getByTestId("button-confirm-wealth-import");
+  const blockers = page.getByTestId("wealth-import-blockers");
+  await expect(confirm).toBeDisabled();
+  await expect(blockers).toContainText("Confirm the family entity");
+  await page.getByTestId("wealth-group-Cash").getByRole("combobox").click();
+  await page.getByRole("option", { name: "Owner Alpha", exact: true }).click();
+  await expect(blockers).not.toContainText("Confirm the family entity");
+  await expect(blockers).toContainText("Click Check reconciliation");
+  await page.getByRole("button", { name: "Check reconciliation", exact: true }).click();
+  await expect(blockers).not.toContainText("Click Check reconciliation");
+  await expect(confirm).toBeDisabled();
+  await page.getByTestId("wealth-group-Cash").getByRole("checkbox").nth(1).check();
+  await expect(confirm).toBeEnabled();
+  await expect(blockers).toHaveCount(0);
+  await confirm.click();
+  await expect.poll(() => state.confirmations.length).toBe(1);
+  expect(state.rechecks).toBe(2);
+  expect(state.confirmations[0].reconciliationReceipt).toBe("receipt-2");
+  expect(state.confirmations[0].unavailableReconciliationKeys.sort()).toEqual(["Cash-review", "Equity-review"]);
+});
+
+test("DBS confirmation keeps a genuine mismatch blocked with an actionable reason", async ({ page }) => {
+  const state = await openStatementReview(page, true);
+  await page.getByTestId("wealth-group-Cash").getByRole("combobox").click();
+  await page.getByRole("option", { name: "Owner Alpha", exact: true }).click();
+  await page.getByRole("button", { name: "Check reconciliation", exact: true }).click();
+  await expect(page.getByTestId("wealth-import-blockers")).toContainText("Resolve the reconciliation mismatch");
+  await expect(page.getByTestId("button-confirm-wealth-import")).toBeDisabled();
+  expect(state.confirmations).toHaveLength(0);
+});
+
 test("LRS rows and history show INR XIRR without native-return fallbacks", async ({ page }) => {
   const state = await setup(page);
   state.entries[0] = { ...manual, irr: 8 } as any;

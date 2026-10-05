@@ -617,6 +617,39 @@ export default function ForeignStocks() {
 
   const dbsStatementTotalsMatch = wealthParsed?.sourceKind !== "dbs-investment-statement" ||
     dbsStatementReportingTotalsMatch(wealthParsed);
+  const wealthImportBlockers: string[] = [];
+  if (wealthParsed) {
+    const selected = wealthParsed.groups.filter((g: any) => wealthSelected.has(g.groupKey || g.subcategory));
+    const selectedTransactions = (wealthParsed.transactionEvents || []).filter((row: any) =>
+      wealthTransactionSelections.has(row.canonicalRowId));
+    if (!dbsStatementTotalsMatch) wealthImportBlockers.push("The section totals do not match the printed statement total.");
+    if (!selected.length) wealthImportBlockers.push("Select at least one section.");
+    if (wealthParsed.sourceKind === "dbs-investment-statement" && wealthParsed.reportDate === "2025-04-30" &&
+      (wealthSelected.size !== wealthParsed.groups.length || wealthTransactionSelections.size !== (wealthParsed.transactionEvents || []).length)) {
+      wealthImportBlockers.push("Keep every section and transaction selected for the April opening.");
+    }
+    if (selected.some((g: any) => g.entityResolution?.needsReview && !wealthEntitySelections[g.groupKey || g.subcategory])) {
+      wealthImportBlockers.push("Confirm the family entity using the selector inside each selected section.");
+    }
+    if (selectedTransactions.some((row: any) => row.settlementStatus === "UNPRICED" &&
+      (!wealthSettlementClarifications[row.canonicalRowId]?.outcome || (wealthSettlementClarifications[row.canonicalRowId]?.note || "").trim().length < 5))) {
+      wealthImportBlockers.push("Clarify each unpriced redemption and add a note of at least five characters.");
+    }
+    if (selectedTransactions.some((row: any) => row.settlementStatus === "NEEDS_ACTION" &&
+      (!wealthSettlementClarifications[row.canonicalRowId]?.movement || (wealthSettlementClarifications[row.canonicalRowId]?.note || "").trim().length < 5))) {
+      wealthImportBlockers.push("Choose the unit movement for each unknown transaction and add a note of at least five characters.");
+    }
+    if (wealthParsed.sourceKind === "dbs-investment-statement" && !wealthReconciliationChecked) {
+      wealthImportBlockers.push("Click Check reconciliation after completing your selections.");
+    }
+    if (selected.some((g: any) => g.reconciliation?.status === "MISMATCH")) {
+      wealthImportBlockers.push("Resolve the reconciliation mismatch shown inside the selected section before importing.");
+    }
+    if (selected.some((g: any) => g.reconciliation?.status === "UNAVAILABLE" &&
+      !wealthUnavailableAcknowledgments.has(g.reconciliation.key))) {
+      wealthImportBlockers.push("After checking reconciliation, tick the history-only acknowledgment inside a section with unavailable opening evidence.");
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -1099,25 +1132,20 @@ export default function ForeignStocks() {
                 {wealthParsed.sourceKind === "dbs-investment-statement" && <Button variant="outline" disabled={wealthConfirming} onClick={recheckWealthReconciliation}>{wealthReconciliationChecked ? "Recheck reconciliation" : "Check reconciliation"}</Button>}
                 <Button
                   data-testid="button-confirm-wealth-import"
-                    disabled={!dbsStatementTotalsMatch || wealthSelected.size === 0 || wealthConfirming ||
-                      (wealthParsed.sourceKind === "dbs-investment-statement" && wealthParsed.reportDate === "2025-04-30" && (wealthSelected.size !== wealthParsed.groups.length ||
-                        wealthTransactionSelections.size !== (wealthParsed.transactionEvents || []).length)) ||
-                     wealthParsed.transactionEvents?.some((row: any) => wealthTransactionSelections.has(row.canonicalRowId) && row.settlementStatus === "UNPRICED" &&
-                       (!wealthSettlementClarifications[row.canonicalRowId]?.outcome || (wealthSettlementClarifications[row.canonicalRowId]?.note || "").trim().length < 5)) ||
-                     wealthParsed.transactionEvents?.some((row: any) => wealthTransactionSelections.has(row.canonicalRowId) && row.settlementStatus === "NEEDS_ACTION" &&
-                       (!wealthSettlementClarifications[row.canonicalRowId]?.movement || (wealthSettlementClarifications[row.canonicalRowId]?.note || "").trim().length < 5)) ||
-                     (wealthParsed.sourceKind === "dbs-investment-statement" && !wealthReconciliationChecked) ||
-                     wealthParsed.groups.some((g: any) =>
-                     wealthSelected.has(g.groupKey || g.subcategory) &&
-                     g.entityResolution?.needsReview &&
-                      !wealthEntitySelections[g.groupKey || g.subcategory]) ||
-                      wealthParsed.groups.some((g: any) => wealthSelected.has(g.groupKey || g.subcategory) &&
-                        (g.reconciliation?.status === "UNAVAILABLE" && !wealthUnavailableAcknowledgments.has(g.reconciliation.key)))}
+                    disabled={wealthConfirming || wealthImportBlockers.length > 0}
                   onClick={handleWealthConfirm}
                 >
                     {wealthConfirming ? "Importing..." : !dbsStatementTotalsMatch ? "Import blocked" : `Import ${wealthSelected.size} Section${wealthSelected.size !== 1 ? "s" : ""}`}
                 </Button>
               </DialogFooter>
+              {wealthImportBlockers.length > 0 && (
+                <div role="status" data-testid="wealth-import-blockers" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <p className="font-medium">Before you can import</p>
+                  <ul className="mt-1 list-disc space-y-1 pl-4">
+                    {wealthImportBlockers.map(message => <li key={message}>{message}</li>)}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
 

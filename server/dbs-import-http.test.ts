@@ -6,7 +6,7 @@ import { eq, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { registerRoutes } from "./routes";
 import { dbsStatementDocuments, entities, equityHoldings, portfolios, snapshots, tenantMembers, tenants, tradeTransactions, users } from "@shared/schema";
-import { dbsCashEquivalentsPages, dbsPages, dbsPdf, dbsSettlementPages } from "./test-fixtures/dbs-investment";
+import { dbsAlternativesPages, dbsCashEquivalentsPages, dbsPages, dbsPdf, dbsSettlementPages } from "./test-fixtures/dbs-investment";
 import { clearDatedFxCacheForTests } from "./dated-fx";
 
 const tag = `dbs-gate-${crypto.randomUUID()}`;
@@ -78,6 +78,28 @@ test("cash-equivalents statement reaches the real upload preview without saving 
   assert.equal(preview.transactionEvents.length, 4);
   assert.ok(preview.parseSessionId);
   assert.deepEqual(await db.select({ id: portfolios.id }).from(portfolios).where(eq(portfolios.tenantId, tenantId)), existing);
+});
+
+test("September Alternatives and pending purchase survive authoritative upload and recheck", async () => {
+  const form = new FormData();
+  form.append("file", new Blob([new Uint8Array(dbsPdf(dbsAlternativesPages(), 6))],
+    { type: "application/pdf" }), "synthetic-alternatives.pdf");
+  const response = await fetch(`${base}/api/snapshots/upload-wealth-register`, { method: "POST", body: form });
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const preview = await response.json();
+  assert.equal(preview.reportingTotal, 8228);
+  assert.equal(preview.groups.length, 4);
+  const selectedGroups = preview.groups.map((g: any) => g.groupKey);
+  const review = await fetch(`${base}/api/snapshots/recheck-wealth-register`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ parseSessionId: preview.parseSessionId, selectedGroups,
+      selectedTransactionRowIds: preview.transactionEvents.map((t: any) => t.canonicalRowId),
+      entitySelections: Object.fromEntries(selectedGroups.map((key: string) => [key, entityId])) }),
+  });
+  assert.equal(review.status, 200, JSON.stringify(await review.clone().json()));
+  assert.ok((await review.json()).reconciliationReceipt);
+  assert.deepEqual(preview.transactionEvents.filter((t: any) => t.action === "BUY" && t.settlementStatus === "PENDING")
+    .map((t: any) => t.signedCashAmount), [null, null]);
 });
 
 const settlementRouteTest = async () => {

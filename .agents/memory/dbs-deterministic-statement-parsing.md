@@ -19,4 +19,10 @@ Keep generated fixture font metrics and horizontal cell gaps consistent with the
 
 Some DBS cash tables print "Pending settlement transactions" after "Balance in your favour"; those rows are not part of the closing cash balance. A redemption security row can omit its settlement amount while the same statement's cash table prints the credit. **Why:** Pending credits cannot be counted in the closing cash or current security position, but an exact one-to-one settled cash leg is authoritative evidence of the redemption payment. **How to apply:** Link only an unambiguous settled cash credit with the same reference, currency and value date; preserve that provenance. If no such leg exists, keep the amount unavailable rather than assuming zero. Repeated table/account headings across a page break must not reset pending state, and pending headings must terminate the preceding transaction block.
 
+A printed settlement amount does not make a pending purchase settled.
+
+**Why:** DBS can print both a pending note purchase and its cash debit with an October value date in a September report, without including the note in September closing holdings.
+
+**How to apply:** Retain both physical pending legs and their printed amounts as evidence, but do not count them in closing quantity, cash, or XIRR until settlement is evidenced. Validate the full normalized preview, not only the positioned extraction.
+
 An ELN/FCN knock-in may terminate the note by delivering shares, while a knockout may return principal and coupon. **Why:** A security movement without a printed cash settlement does not prove a cash receipt, and delivered shares do not prove a cash-funded purchase. **How to apply:** Ask the reviewer about ambiguous statement rows; keep source evidence and reviewer reasoning distinct from confirmed cash or cost basis. A share delivery can explain units, but return history remains unavailable until its economic basis is evidenced.

@@ -124,6 +124,64 @@ export function dbsCashEquivalentsPages(): DbsPositionedPage[] {
   ];
 }
 
+/** Synthetic September table with bonds, Alternatives and a pending purchase. */
+export function dbsAlternativesPages(): DbsPositionedPage[] {
+  const pages = dbsCashEquivalentsPages();
+  for (const row of pages.flatMap(page => page.lines)) {
+    row.items = row.items.map(item => ({ ...item, text: item.text
+      .replace("8,005.00", "8,228.00")
+      .replace("Fixed Income 0.00", "Fixed Income 132.00")
+      .replace("Alternatives 0.00", "Alternatives 91.00") }));
+    row.line = row.items.map(item => item.text).join(" ");
+  }
+  const positioned = (page: number, rows: Array<Array<[number, string]>>): DbsPositionedPage => ({
+    page, lines: rows.map((entries, i) => ({
+      page, y: 1200 - i * 25,
+      items: entries.map(([x, text]) => ({ x, text })),
+      line: entries.map(([, text]) => text).join(" "),
+    })),
+  });
+  const baseHeader: Array<[number, string]> = [
+    [40, "Ccy"], [132, "Quantity/"], [168, "Description"], [386, "Security Code"],
+    [450, "Cost Value"], [535, "Market Price"], [591, "Market Value"],
+    [656, "Accr. Interest"], [747, "Value"],
+  ];
+  const bond = positioned(4, [
+    [[40, "Portfolio Details"]], [[40, "Your Total Fixed Income"]], baseHeader,
+    [[40, "Fixed Income"], [739, "132.00"]],
+    [[40, "USD"], [151, "100"], [168, "Synthetic Bond"], [431, "-"], [455, "110.00"],
+      [555, "100.00%"], [603, "100.00"], [680, "2.00"], [735, "130.00"]],
+    [[383, "US0000000003"], [458, "110.00%"], [535, "30-SEP-2026"], [603, "-10.00"]],
+  ]);
+  const alternatives = positioned(5, [
+    [[40, "Portfolio Details"]], [[40, "Your Total Alternatives"]],
+    [[40, "Ccy"], [104, "Quantity/Notional"], [168, "Description"], [386, "Security Code"],
+      [450, "Cost Value"], [496, "Net Capital Contribution"], [593, "Market Price"],
+      [658, "Market Value"], [747, "Value"]],
+    [[40, "Total Alternatives"], [739, "91.00"]],
+    [[40, "Precious Metals"], [739, "91.00"]],
+    [[40, "USD"], [151, "10"], [168, "Synthetic Precious Metals Fund"], [365, "TEST ID(USD)"],
+      [447, "37.00"], [574, "-"], [609, "4.00"], [670, "40.00"], [735, "52.00"]],
+    [[370, "IE0000000001USD"], [461, "3.70"], [592, "30-SEP-2026"], [670, "3.00"]],
+    [[396, "Average (A)"], [684, "8.11"]],
+    [[40, "USD"], [151, "2.5"], [168, "Synthetic Physical Gold Fund"], [379, "GOLD SW(C)"],
+      [447, "40.00"], [574, "-"], [605, "12.00"], [670, "30.00"], [735, "39.00"]],
+    [[374, "CH0000000002(C)"], [457, "16.00"], [592, "30-SEP-2026"], [671, "-10.00"]],
+    [[402, "Not Rated"], [681, "-25.00"]],
+  ]);
+  const activity = pages.pop()!;
+  const rows = activity.lines.map(row => row.items.map(item => [item.x, item.text] as [number, string]));
+  rows.splice(rows.findIndex(row => row.some(([, text]) => text === "Equity Transactions:")), 0,
+    [[40, "18-SEP-2026"], [112, "01-OCT-2026"], [178, "700000004"], [222, "Buy"],
+      [336, "Synthetic Pending Note"], [627, "500.00"], [781, "-395.00"]]);
+  rows.splice(rows.length - 1, 0,
+    [[40, "Pending settlement transactions:"]],
+    [[40, "18-SEP-2026"], [145, "01-OCT-2026"], [247, "XS0000000004"],
+      [349, "Synthetic Pending Note"], [692, "500"], [788, "USD"]],
+    [[40, "700000004"], [145, "Buy"], [772, "500.00"]]);
+  return [...pages, bond, alternatives, positioned(6, rows)];
+}
+
 /** Synthetic positioned tables for actual upload/confirm regression tests. */
 export function dbsSettlementPages(kind: "pending" | "pending-continuation" | "unpriced" | "unclear"): DbsPositionedPage[] {
   const pages = dbsPages();

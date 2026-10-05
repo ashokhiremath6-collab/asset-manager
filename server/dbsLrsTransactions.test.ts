@@ -9,6 +9,21 @@ import {
 
 const normalize = (rows: any[]) => normalizeDbsLrsTransactions(rows).rows;
 
+test("priced pending purchases are evidence, not settled quantity or return cash flow", () => {
+  const input = { reference: "PENDING-1", transactionDate: "2026-09-17", valueDate: "2026-10-01",
+    action: "BUY", securityCode: "XS0000000004", securityName: "Synthetic pending note",
+    quantity: 500, amount: 500, currency: "USD", legKind: "SECURITY",
+    settlementStatus: "PENDING", pendingAfterClose: true };
+  const result = normalizeDbsLrsTransactions([input]);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.rows[0].signedCashAmount, null);
+  assert.deepEqual(economicLrsCashFlows(result.rows), []);
+  assert.equal(reconcileLrsHoldings([], [], result.rows).reconciled, true);
+  for (const invalid of [{ amount: null }, { amount: 0 }, { pendingAfterClose: false }, { credit: 500 }]) {
+    assert.match(normalizeDbsLrsTransactions([{ ...input, ...invalid }]).errors[0], /inconsistent settlement/);
+  }
+});
+
 test("DBS rows retain paired cash/security legs without double-counting XIRR", () => {
   const rows = normalize([
     { reference: "REF-1", transactionDate: "2025-01-03", valueDate: "2025-01-05", action: "SUBSCRIPTION", securityCode: "FUND-X", securityName: "Global Fund", quantity: 10, price: 12, currency: "USD", debit: 120, cashAccount: "CASH-A", rowOrdinal: 2, legKind: "SECURITY", tableSource: "Fund Transactions" },

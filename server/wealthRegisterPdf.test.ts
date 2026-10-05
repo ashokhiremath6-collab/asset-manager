@@ -15,7 +15,37 @@ import {
   supportedWealthRegisterPdfKind,
 } from "./wealth-register-pdf-parser";
 import { parseDbsConsolidatedPositionedPages } from "./dbs-consolidated-statement-parser";
-import { dbsCashEquivalentsPages, dbsPdf } from "./test-fixtures/dbs-investment";
+import { dbsAlternativesPages, dbsCashEquivalentsPages, dbsPdf } from "./test-fixtures/dbs-investment";
+
+test("September Alternatives retains its own price bands, exact identities and pending buys", async () => {
+  const { tryParseWealthRegisterPdf } = await import("./wealth-register-pdf-parser");
+  const result = await tryParseWealthRegisterPdf(dbsPdf(dbsAlternativesPages(), 6));
+  assert.ok(result);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.reportingTotal, 8228);
+  assert.deepEqual(result.groups.map(g => [g.classification, g.reportingTotal]),
+    [["Cash", 140], ["Equity", 7865], ["Fixed Income", 132], ["Alternatives", 91]]);
+  const alternative = result.groups.find(g => g.classification === "Alternatives")!;
+  assert.equal(alternative.assetType, "FOREIGN_STOCKS");
+  assert.deepEqual(alternative.holdings.map(h => [h.securityCode, h.isin, h.quantity, h.purchaseValue, h.avgCost, h.marketPrice, h.currentValue]),
+    [["TEST ID(USD)", "IE0000000001USD", 10, 37, 3.7, 4, 40],
+      ["GOLD SW(C)", "CH0000000002(C)", 2.5, 40, 16, 12, 30]]);
+  assert.doesNotMatch(alternative.holdings[0].companyName, /TEST|IE000/);
+  const pending = result.transactionEvents!.filter(t => t.action === "BUY" && t.settlementStatus === "PENDING");
+  assert.deepEqual(pending.map(t => [t.legKind, t.valueDate, t.signedCashAmount]),
+    [["CASH", "2026-10-01", null], ["SECURITY", "2026-10-01", null]]);
+});
+
+test("Alternatives coverage still blocks missing positions and unsupported column headers", () => {
+  for (const missingHeader of [false, true]) {
+    const pages = dbsAlternativesPages();
+    const alternative = pages[4];
+    alternative.lines = alternative.lines.filter(row => missingHeader
+      ? !row.items.some(item => item.text === "Net Capital Contribution")
+      : !row.items.some(item => item.text === "GOLD SW(C)"));
+    assert.throws(() => parseDbsConsolidatedPositionedPages(pages), /coverage|unsupported|unresolved|no parsed holdings/);
+  }
+});
 
 test("cash-equivalents DBS PDF upload reads shifted columns and plural totals without AI", async () => {
   const { tryParseWealthRegisterPdf } = await import("./wealth-register-pdf-parser");

@@ -129,7 +129,9 @@ export function normalizeDbsLrsTransactions(
     if (!["SETTLED", "PENDING", "UNPRICED", "NEEDS_ACTION", "NONCASH"].includes(settlementStatus) ||
         (settlementStatus === "PENDING" && (input.pendingAfterClose !== true ||
           (legKind === "CASH" ? (debit === null) === (credit === null)
-            : legKind !== "SECURITY" || action !== "REDEMPTION" || debit !== null || credit !== null))) ||
+            : legKind !== "SECURITY" || !["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION"].includes(action) ||
+              debit !== null || credit !== null ||
+              (action !== "REDEMPTION" && !(amount !== null && amount > 0))))) ||
         (settlementStatus === "NEEDS_ACTION" && action !== "REVIEW") ||
         (settlementStatus === "NONCASH" && (legKind !== "SECURITY" || action !== "DELIVERY_IN" || amount !== null || debit !== null || credit !== null)) ||
         (settlementStatus === "UNPRICED" && (legKind !== "SECURITY" || action !== "REDEMPTION" || amount !== null || debit !== null || credit !== null)) ||

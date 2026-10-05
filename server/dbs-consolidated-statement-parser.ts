@@ -64,11 +64,12 @@ export async function extractDbsPositionedPages(data: Uint8Array): Promise<DbsPo
   }
 }
 
-function sectionFor(line: string): "Cash" | "Equity" | "Fixed Income" | "Fund" | null {
+function sectionFor(line: string): "Cash" | "Equity" | "Fixed Income" | "Fund" | "Alternatives" | null {
   if (/^(?:your\s+)?total\s+cash|cash\s+and\s+cash\s+(?:investments|equivalents)/i.test(line)) return "Cash";
   if (/^(?:your\s+)?total\s+equity/i.test(line)) return "Equity";
   if (/^(?:your\s+)?total\s+fixed\s+income/i.test(line)) return "Fixed Income";
   if (/^(?:your\s+)?total\s+fund/i.test(line)) return "Fund";
+  if (/^(?:your\s+)?total\s+alternatives\b/i.test(line)) return "Alternatives";
   return null;
 }
 
@@ -102,6 +103,7 @@ function action(line: string): string | null {
 }
 
 function transactionClassification(table: string): string | null {
+  if (/^Alternatives\s+Transactions?\b/i.test(table)) return "Alternatives";
   if (/^Alternatives Fund\b/i.test(table)) return "Alternatives Fund";
   if (/^Mutual Fund\b/i.test(table)) return "Mutual Fund";
   if (/^Equity\b/i.test(table)) return "Equity";
@@ -198,11 +200,12 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   for (let index = 0; index < portfolioLines.length; index++) {
     const row = portfolioLines[index];
     const printedLabel = rowLabel(row);
-    if (/^(?:Cash(?: and Cash Equivalents)?|Equity|Total Equities|Fixed Income)$/i.test(printedLabel)) {
+    if (/^(?:Cash(?: and Cash Equivalents)?|Equity|Total Equities|Fixed Income|Total Alternatives)$/i.test(printedLabel)) {
       const total = rowTotal(row);
       if (total !== null) {
         const canonical = /^fixed income$/i.test(printedLabel)
           ? "Fixed Income"
+          : /^total alternatives$/i.test(printedLabel) ? "Alternatives"
           : /^(?:equity|total equities)$/i.test(printedLabel) ? "Equity" : "Cash";
         expectedReportingTotals.set(reportingKey(canonical, canonical), total);
       }
@@ -239,7 +242,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       validationErrors.push("A Portfolio Details row has no unambiguous currency.");
       continue;
     }
-    const codeValues = inBand(items, wide ? 374 : 315, wide ? 435 : 410).map(clean).filter(Boolean);
+    const codeValues = inBand(items, wide ? 364 : 315, wide ? 435 : 410).map(clean).filter(Boolean);
     const isin = codeValues.find(value => /^[A-Z]{2}[A-Z0-9]{9,15}(?:\(C\))?$/i.test(value)) || null;
     // Prefer the printed market/security code and retain ISIN separately.
     // Some DBS fund codes contain a currency suffix such as "ID(USD)", which
@@ -249,7 +252,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       /[A-Z]/i.test(value) &&
       !/^(?:Average|Leader|Laggard|Not Rated)\b/i.test(value)
     ) || isin;
-    const name = clean(inBand(items, wide ? 168 : 135, wide ? 374 : 335).join(" "));
+    const name = clean(inBand(items, wide ? 168 : 135, wide ? 364 : 335).join(" "));
     if (!name) {
       validationErrors.push("A Portfolio Details row has no unambiguous instrument description.");
       continue;
@@ -263,10 +266,18 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     const at = (min: number, max: number, which = 0) => number(inBand(items, min, max).filter(value => number(value) !== null)[which]);
     const quantity = number(inBand(row.items, 85, quantityEnd(row)).find(value => number(value) !== null));
     const fund = section === "Fund";
-    const marketMin = wide ? 510 : fund ? 550 : 460;
-    const marketMax = wide ? 580 : fund ? 640 : 535;
-    const valueMin = wide ? 580 : fund ? 640 : 535;
-    const valueMax = wide ? 642 : fund ? 720 : 647;
+    // The modern Alternatives table adds commitment/contribution columns.
+    // Its printed header, not the surrounding Equity table, owns the bands.
+    const alternatives = section === "Alternatives";
+    if (alternatives && (!wide || !pages.find(page => page.page === row.page)?.lines.some(candidate =>
+      candidate.items.some(item => item.text === "Net Capital Contribution" && item.x >= 490 && item.x < 530)))) {
+      validationErrors.push("An Alternatives table has unsupported positioned columns.");
+      continue;
+    }
+    const marketMin = wide ? alternatives ? 580 : 510 : fund ? 550 : 460;
+    const marketMax = wide ? alternatives ? 642 : 580 : fund ? 640 : 535;
+    const valueMin = wide ? alternatives ? 642 : 580 : fund ? 640 : 535;
+    const valueMax = wide ? alternatives ? 720 : 642 : fund ? 720 : 647;
     const marketValues = inBand(items, marketMin, marketMax);
     const valueValues = inBand(items, valueMin, valueMax);
     const nativeCurrentValue = section === "Cash"
@@ -279,13 +290,13 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       continue;
     }
     if (section !== "Cash" && (!(quantity && quantity > 0) || !code)) {
-      validationErrors.push("A Portfolio Details security row has unresolved quantity or identity.");
+      validationErrors.push(`A ${classification} Portfolio Details row on page ${row.page} has unresolved quantity or identity.`);
       continue;
     }
     const holding: Record<string, unknown> = {
       companyName: name, entityName: customer, accountId: portfolio, currency, quantity: section === "Cash" ? 1 : quantity,
-      purchaseValue: section === "Cash" ? null : at(wide ? 435 : 410, wide ? 510 : 460, 0),
-      avgCost: section === "Cash" ? null : at(wide ? 435 : 410, wide ? 510 : 460, 1),
+      purchaseValue: section === "Cash" ? null : at(wide ? 435 : 410, wide ? alternatives ? 490 : 510 : 460, 0),
+      avgCost: section === "Cash" ? null : at(wide ? 435 : 410, wide ? alternatives ? 490 : 510 : 460, 1),
       marketPrice: section === "Cash" ? null : number(marketValues.find(value => number(value) !== null)),
       currentValue: nativeCurrentValue,
       gainValue: section === "Cash" ? null : number(valueValues.filter(value => number(value) !== null)[1]),
@@ -335,7 +346,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   // classified Portfolio Details, but never guess for exited/unknown funds.
   const fundClassifications = new Map<string, Set<string>>();
   for (const group of groups.values()) {
-    if (group.section !== "Fund") continue;
+    if (group.section !== "Fund" && group.section !== "Alternatives") continue;
     for (const holding of group.holdings) {
       const values = holding as Record<string, unknown>;
       const code = clean(String(values.securityCode || "")).toUpperCase();
@@ -357,7 +368,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   const isTransactionStart = (row: DbsPositionedLine) =>
     row.items.some(item => item.x >= 25 && item.x < 90 && date(item.text));
   const isTransactionTable = (row: DbsPositionedLine) =>
-    /(?:Cash|Equity|Fixed Income|Fund)\s+Transaction/i.test(row.line);
+    /(?:Cash|Equity|Fixed Income|Fund|Alternatives)\s+Transaction/i.test(row.line);
   const isAccountLine = (row: DbsPositionedLine) => /\bAccount\s+No\./i.test(row.line);
   const isPendingHeading = (row: DbsPositionedLine) =>
     /^\s*Pending\s+settlement\s+transactions\s*:?\s*$/i.test(row.line);
