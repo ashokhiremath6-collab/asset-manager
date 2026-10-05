@@ -11,6 +11,12 @@ Supported DBS statement layouts must be parsed locally from positioned PDF text 
 
 For generated PDF fixtures, leave roughly 20 points of vertical separation between logical text rows. **Why:** PDF text extraction can merge closely spaced rows into one tab-delimited line even when the positioned-row extractor separates them, causing a direct parser test to pass while the upload route rejects the same PDF. **How to apply:** Exercise both the positioned parser and the actual PDF upload path when adding a supported-layout regression.
 
+Keep generated fixture font metrics and horizontal cell gaps consistent with the target layout.
+
+**Why:** PDF.js may join touching adjacent cells even when they are separate PDF text objects. A readable quantity can become part of the description, so manually positioned fixtures alone do not establish upload coverage.
+
+**How to apply:** Check the rendered text extraction as well as the positioned fixture. Do not relax financial column or subtotal checks to accommodate a malformed synthetic PDF.
+
 Some DBS cash tables print "Pending settlement transactions" after "Balance in your favour"; those rows are not part of the closing cash balance. A redemption security row can omit its settlement amount while the same statement's cash table prints the credit. **Why:** Pending credits cannot be counted in the closing cash or current security position, but an exact one-to-one settled cash leg is authoritative evidence of the redemption payment. **How to apply:** Link only an unambiguous settled cash credit with the same reference, currency and value date; preserve that provenance. If no such leg exists, keep the amount unavailable rather than assuming zero. Repeated table/account headings across a page break must not reset pending state, and pending headings must terminate the preceding transaction block.
 
 An ELN/FCN knock-in may terminate the note by delivering shares, while a knockout may return principal and coupon. **Why:** A security movement without a printed cash settlement does not prove a cash receipt, and delivered shares do not prove a cash-funded purchase. **How to apply:** Ask the reviewer about ambiguous statement rows; keep source evidence and reviewer reasoning distinct from confirmed cash or cost basis. A share delivery can explain units, but return history remains unavailable until its economic basis is evidenced.

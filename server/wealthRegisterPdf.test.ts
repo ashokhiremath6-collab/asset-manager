@@ -15,6 +15,57 @@ import {
   supportedWealthRegisterPdfKind,
 } from "./wealth-register-pdf-parser";
 import { parseDbsConsolidatedPositionedPages } from "./dbs-consolidated-statement-parser";
+import { dbsCashEquivalentsPages, dbsPdf } from "./test-fixtures/dbs-investment";
+
+test("cash-equivalents DBS PDF upload reads shifted columns and plural totals without AI", async () => {
+  const { tryParseWealthRegisterPdf } = await import("./wealth-register-pdf-parser");
+  const pages = dbsCashEquivalentsPages();
+  const rawText = pages.flatMap(page => page.lines.map(row => row.line)).join("\n");
+  const sections = extractDbsInvestmentSections(rawText)!;
+  assert.ok(sections.portfolioDetails.startsWith("Your Total Cash and Cash Equivalents"));
+  assert.doesNotMatch(sections.portfolioDetails, /999,999|Transactional Details 4/);
+  const result = await tryParseWealthRegisterPdf(dbsPdf(pages, 6));
+  assert.ok(result);
+  assert.equal(result.sourceKind, "dbs-investment-statement");
+  assert.equal(result.reportDate, "2026-09-30");
+  assert.equal(result.reportingTotal, 8005);
+  assert.equal(result.reportingCurrency, "SGD");
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.groups.map(group => [group.classification, group.reportingTotal]), [["Cash", 140], ["Equity", 7865]]);
+  const equity = result.groups.find(group => group.classification === "Equity")!;
+  assert.deepEqual(equity.holdings.map(row => [row.quantity, row.purchaseValue, row.avgCost, row.marketPrice, row.currentValue]),
+    [[200, 5000, 25, 30, 6000], [2.5, 30, 12, 20, 50]]);
+  assert.doesNotMatch(equity.holdings[0].companyName, /Description|Security Code|ESG/);
+  assert.deepEqual(result.groups[0].holdings.map(row => [row.currency, row.currentValue]), [["SGD", 10], ["USD", 100]]);
+  assert.equal(result.transactionEvents?.length, 4);
+  const pending = result.transactionEvents!.filter(row => row.settlementStatus === "PENDING");
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].valueDate, "2026-10-01");
+});
+
+test("cash-equivalents layout still rejects missing cash or equity positions", () => {
+  for (const pageNumber of [2, 3]) {
+    const pages = dbsCashEquivalentsPages();
+    pages[pageNumber - 1].lines = pages[pageNumber - 1].lines.filter(row =>
+      !(row.items[0]?.text === "USD" && row.items[1]?.text === (pageNumber === 2 ? "100.00" : "200")));
+    assert.throws(() => parseDbsConsolidatedPositionedPages(pages), /coverage|unresolved|completely/);
+  }
+});
+
+test("cash-equivalents PDF rejects omitted settled cash and uncovered summary totals", async () => {
+  const { tryParseWealthRegisterPdf } = await import("./wealth-register-pdf-parser");
+  const missingCash = dbsCashEquivalentsPages();
+  missingCash[3].lines = missingCash[3].lines.filter(row => !row.line.includes("700000002"));
+  await assert.rejects(() => tryParseWealthRegisterPdf(dbsPdf(missingCash, 6)), /cash transactions.*balances/i);
+  const uncovered = dbsCashEquivalentsPages();
+  for (const row of uncovered[0].lines) {
+    row.items = row.items.map(item => ({ ...item, text: item.text
+      .replace("Alternatives 0.00", "Alternatives 20.00")
+      .replace("Total Assets 8,005.00", "Total Assets 8,025.00") }));
+    row.line = row.items.map(item => item.text).join(" ");
+  }
+  await assert.rejects(() => tryParseWealthRegisterPdf(dbsPdf(uncovered, 6)), /section totals.*do not match/i);
+});
 
 const deterministicDbsStatement = `
 DBS Bank Ltd

@@ -6,7 +6,7 @@ import { eq, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { registerRoutes } from "./routes";
 import { dbsStatementDocuments, entities, equityHoldings, portfolios, snapshots, tenantMembers, tenants, tradeTransactions, users } from "@shared/schema";
-import { dbsPages, dbsPdf, dbsSettlementPages } from "./test-fixtures/dbs-investment";
+import { dbsCashEquivalentsPages, dbsPages, dbsPdf, dbsSettlementPages } from "./test-fixtures/dbs-investment";
 import { clearDatedFxCacheForTests } from "./dated-fx";
 
 const tag = `dbs-gate-${crypto.randomUUID()}`;
@@ -62,6 +62,22 @@ after(async () => {
   if (tenantId) await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, tenantId));
   if (tenantId) await db.delete(tenants).where(eq(tenants.id, tenantId));
   if (userId) await db.delete(users).where(eq(users.id, userId));
+});
+
+test("cash-equivalents statement reaches the real upload preview without saving holdings", async () => {
+  const existing = await db.select({ id: portfolios.id }).from(portfolios).where(eq(portfolios.tenantId, tenantId));
+  const form = new FormData();
+  form.append("file", new Blob([new Uint8Array(dbsPdf(dbsCashEquivalentsPages(), 6))],
+    { type: "application/pdf" }), "synthetic-cash-equivalents.pdf");
+  const response = await fetch(`${base}/api/snapshots/upload-wealth-register`, { method: "POST", body: form });
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const preview = await response.json();
+  assert.equal(preview.sourceKind, "dbs-investment-statement");
+  assert.equal(preview.reportingTotal, 8005);
+  assert.equal(preview.groups.length, 2);
+  assert.equal(preview.transactionEvents.length, 4);
+  assert.ok(preview.parseSessionId);
+  assert.deepEqual(await db.select({ id: portfolios.id }).from(portfolios).where(eq(portfolios.tenantId, tenantId)), existing);
 });
 
 const settlementRouteTest = async () => {

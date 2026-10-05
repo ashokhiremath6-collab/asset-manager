@@ -251,7 +251,7 @@ function dbsClassification(section: string, subcategory: string, classification:
 
 /** Removes contents/index and banking pages before DBS extraction reaches AI. */
 export function extractDbsPortfolioDetailsText(rawText: string): string | null {
-  const startMatch = [...rawText.matchAll(/Your\s+Total\s+Asset\b/ig)].at(-1);
+  const startMatch = [...rawText.matchAll(/Your\s+Total\s+(?:Assets?|Cash\s+and\s+Cash\s+Equivalents)\b/ig)].at(-1);
   if (!startMatch || startMatch.index == null) return null;
   const start = startMatch.index;
   const tail = rawText.slice(start);
@@ -272,7 +272,7 @@ export function extractDbsInvestmentSections(rawText: string): {
   // The contents page also prints "Transactional Details <page>". Anchor the
   // search after the actual holdings start so that TOC text is never sent as
   // the transaction section.
-  const actualHoldingsStart = [...afterPortfolioHeading.matchAll(/\bYour\s+Total\s+Asset\b/ig)].at(-1);
+  const actualHoldingsStart = [...afterPortfolioHeading.matchAll(/\bYour\s+Total\s+(?:Assets?|Cash\s+and\s+Cash\s+Equivalents)\b/ig)].at(-1);
   const afterActualHoldings = actualHoldingsStart?.index == null
     ? afterPortfolioHeading
     : afterPortfolioHeading.slice(actualHoldingsStart.index);
@@ -955,13 +955,14 @@ export function applyDbsStatementReportingTotals(
   if (summaryStart < 0) {
     throw new Error("The DBS Investment Statement SGD summary could not be found. Nothing was staged.");
   }
-  const summaryEndOffset = rawLines.slice(summaryStart + 1).findIndex(line => /^Total Investment\b/i.test(line));
+  const summaryEndOffset = rawLines.slice(summaryStart + 1).findIndex(line => /^Total Investments?\b/i.test(line));
   const summaryLines = rawLines.slice(
     summaryStart + 1,
     summaryEndOffset < 0 ? rawLines.length : summaryStart + 1 + summaryEndOffset + 1,
   );
   const reportingCurrency = rawLines[summaryStart].match(/^Investment Statement\s+([A-Z]{3})\s+equivalent$/i)?.[1]?.toUpperCase() || "SGD";
-  const grandTotal = printedTotalForLabel(summaryLines, "Total Asset");
+  const grandTotal = printedTotalForLabel(summaryLines, "Total Asset")
+    ?? printedTotalForLabel(summaryLines, "Total Assets");
   if (grandTotal === null) {
     throw new Error("The DBS Investment Statement total could not be read. Nothing was staged.");
   }
@@ -970,6 +971,17 @@ export function applyDbsStatementReportingTotals(
   for (const label of ["Cash and Cash Investments", "Equity", "Fixed Income", "Fund"]) {
     const amount = printedTotalForLabel(summaryLines, label);
     if (amount !== null) topLevelTotals.set(label.toLowerCase(), amount);
+  }
+  // September's layout uses new labels for the same reporting-currency
+  // categories. Keep these aliases exact; unknown asset classes still fail
+  // the classified-subtotal/grand-total coverage check below.
+  if (!topLevelTotals.has("cash and cash investments")) {
+    const amount = printedTotalForLabel(summaryLines, "Cash and Cash Equivalents");
+    if (amount !== null) topLevelTotals.set("cash and cash investments", amount);
+  }
+  if (!topLevelTotals.has("equity")) {
+    const amount = printedTotalForLabel(summaryLines, "Equities");
+    if (amount !== null) topLevelTotals.set("equity", amount);
   }
   const detailLines = portfolioDetailsText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const detailedTotals = new Map<string, number>();

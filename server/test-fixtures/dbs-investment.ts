@@ -32,8 +32,96 @@ export function dbsPages(): DbsPositionedPage[] {
   })) }];
 }
 
-export function dbsPdf(pages = dbsPages()): Buffer {
-  return classicPdf(pages, { width: 900, height: 1315 });
+export function dbsPdf(pages = dbsPages(), fontSize = 9): Buffer {
+  return classicPdf(pages, { width: 900, height: 1315, fontSize });
+}
+
+/** Synthetic cash-equivalents layout; no source customer/account/position data. */
+export function dbsCashEquivalentsPages(): DbsPositionedPage[] {
+  const page = (pageNumber: number, rows: Array<Array<[number, string]>>): DbsPositionedPage => ({
+    page: pageNumber,
+    lines: rows.map((entries, index) => ({
+      page: pageNumber, y: 1200 - index * 25,
+      items: entries.map(([x, text]) => ({ x, text })),
+      line: entries.map(([, text]) => text).join(" "),
+    })),
+  });
+  const header: Array<[number, string]> = [
+    [40, "Ccy"], [132, "Quantity/"], [168, "Description"], [386, "Security Code"],
+    [450, "Cost Value"], [535, "Market Price"], [591, "Market Value"],
+    [656, "Accr. Interest"], [747, "Value"], [769, "% of Total"],
+  ];
+  return [
+    page(1, [
+      [[40, "DBS Bank Ltd"]],
+      [[40, "Investment Statement SGD equivalent"]],
+      [[40, "Cash and Cash Equivalents 140.00"]],
+      [[40, "Equities 7,865.00"]],
+      [[40, "Fixed Income 0.00"]],
+      [[40, "Alternatives 0.00"]],
+      [[40, "Total Assets 8,005.00"]],
+      [[40, "Total Investments 8,005.00"]],
+      [[40, "Statement as of 30-SEP-2026"]],
+      [[40, "Customer Name: Synthetic Investor"]],
+      [[40, "Portfolio Number: TEST-1"]],
+      [[40, "Banking Statement SGD equivalent"]],
+      [[40, "Total Assets 999,999.00"]],
+      [[40, "Portfolio Details 2"]],
+      [[40, "Your Total Asset 2"]],
+      [[40, "Transactional Details 4"]],
+    ]),
+    page(2, [
+      [[40, "Portfolio Details"]],
+      [[40, "Your Total Cash and Cash Equivalents"]],
+      [[40, "Total Assets"], [725, "8,005.00"], [781, "100.00"]],
+      [[40, "Total Cash and Cash Equivalents"], [739, "140.00"]],
+      [[40, "Cash and Cash Equivalents"], [687, "0.00"], [739, "140.00"]],
+      header,
+      [[40, "SGD"], [141, "10.00"], [168, "Synthetic SGD Cash"], [687, "0.00"], [744, "10.00"]],
+      [[40, "USD"], [141, "100.00"], [168, "Synthetic USD Cash"], [687, "0.00"], [739, "130.00"]],
+    ]),
+    page(3, [
+      [[40, "Portfolio Details"]],
+      [[40, "Your Total Equity"]],
+      header,
+      [[40, "Total Assets"], [725, "8,005.00"]],
+      [[40, "Total Equities"], [725, "7,865.00"]],
+      [[40, "North America"], [687, "0.00"], [725, "7,865.00"]],
+      [[40, "USD"], [151, "200"], [168, "Synthetic Equity"], [400, "TEST UW"],
+        [455, "5,000.00"], [555, "30.00"], [603, "6,000.00"], [699, "-"], [735, "7,800.00"]],
+      [[168, "Issuer: Synthetic Issuer"], [383, "US0000000001"], [457, "25.00"],
+        [535, "30-SEP-2026"], [603, "1,000.00"], [684, "20.00"]],
+      [[40, "Portfolio Details"]],
+      [[40, "Your Total Equity"]],
+      header,
+      [[40, "USD"], [151, "2.5"], [168, "Synthetic Fractional Equity"], [400, "OTHER UW"],
+        [455, "30.00"], [555, "20.00"], [603, "50.00"], [699, "-"], [735, "65.00"]],
+      [[383, "US0000000002"], [457, "12.00"], [535, "30-SEP-2026"],
+        [603, "20.00"], [684, "66.67"]],
+    ]),
+    page(4, [
+      [[40, "Your Transactional Details"]],
+      [[40, "Cash Transactions:"]],
+      [[40, "Account No. MCSA TEST-SGD-1"]],
+      [[40, "31-AUG-2026"], [336, "Balance carried forward"], [781, "10.00"]],
+      [[40, "30-SEP-2026"], [336, "Balance in your favour"], [781, "10.00"]],
+      [[40, "Account No. MCSA TEST-USD-1"]],
+      [[40, "31-AUG-2026"], [336, "Balance carried forward"], [781, "120.00"]],
+      [[40, "09-SEP-2026"], [112, "10-SEP-2026"], [178, "700000001"], [222, "Buy"],
+        [336, "Synthetic Equity"], [627, "30.00"], [781, "90.00"]],
+      [[40, "20-SEP-2026"], [112, "21-SEP-2026"], [178, "700000002"], [222, "Dividend Cash"],
+        [336, "Synthetic Equity"], [712, "10.00"], [781, "100.00"]],
+      [[40, "30-SEP-2026"], [336, "Balance in your favour"], [781, "100.00"]],
+      [[40, "Pending settlement transactions:"]],
+      [[40, "30-SEP-2026"], [112, "01-OCT-2026"], [178, "700000003"], [222, "Dividend Cash"],
+        [336, "Synthetic Equity"], [712, "5.00"], [781, "105.00"]],
+      [[40, "Equity Transactions:"]],
+      [[40, "09-SEP-2026"], [145, "10-SEP-2026"], [247, "TEST UW"],
+        [349, "Synthetic Equity"], [692, "1"], [788, "USD"]],
+      [[40, "700000001"], [145, "Buy"], [349, "Issuer: Synthetic Issuer"], [772, "30.00"]],
+      [[40, "Additional Information"]],
+    ]),
+  ];
 }
 
 /** Synthetic positioned tables for actual upload/confirm regression tests. */

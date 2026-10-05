@@ -65,7 +65,7 @@ export async function extractDbsPositionedPages(data: Uint8Array): Promise<DbsPo
 }
 
 function sectionFor(line: string): "Cash" | "Equity" | "Fixed Income" | "Fund" | null {
-  if (/^(?:your\s+)?total\s+cash|cash\s+and\s+cash\s+investments/i.test(line)) return "Cash";
+  if (/^(?:your\s+)?total\s+cash|cash\s+and\s+cash\s+(?:investments|equivalents)/i.test(line)) return "Cash";
   if (/^(?:your\s+)?total\s+equity/i.test(line)) return "Equity";
   if (/^(?:your\s+)?total\s+fixed\s+income/i.test(line)) return "Fixed Income";
   if (/^(?:your\s+)?total\s+fund/i.test(line)) return "Fund";
@@ -123,7 +123,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   // whose page is a Portfolio Details page, rather than on a later repeated
   // page header (which can appear after the table has begun).
   const portfolioAsset = all.map((row, index) => ({ row, index })).filter(({ row }) =>
-    /\bYour Total Asset\b/i.test(row.line) &&
+    /\bYour Total (?:Assets?|Cash and Cash Equivalents)\b/i.test(row.line) &&
     all.some(candidate => candidate.page === row.page && /\bPortfolio Details\b/i.test(candidate.line)),
   ).at(-1)?.index ?? -1;
   const portfolioStart = portfolioAsset;
@@ -169,10 +169,19 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   let classification = "";
   const inBand = (items: DbsPositionedItem[], min: number, max: number) =>
     items.filter(item => item.x >= min && item.x < max).map(item => item.text);
+  // The newer cash-equivalents statement widens Quantity/Description and
+  // shifts the native value columns. Recognize its actual printed header,
+  // rather than widening the legacy bands and mixing adjacent columns.
+  const wideHoldingPages = new Set(pages.filter(page => page.lines.some(row =>
+    row.items.some(item => item.text === "Description" && item.x >= 160 && item.x < 180) &&
+    row.items.some(item => item.text === "Security Code" && item.x >= 370 && item.x < 410) &&
+    row.items.some(item => item.text === "Cost Value" && item.x >= 435 && item.x < 475),
+  )).map(page => page.page));
+  const quantityEnd = (row: DbsPositionedLine) => wideHoldingPages.has(row.page) ? 168 : 136;
   const isCurrency = (value: string | undefined) => !!value && /^(USD|SGD|EUR|GBP|AUD|HKD|JPY|CHF|CAD|NZD)$/i.test(value);
   const isHoldingStart = (row: DbsPositionedLine) =>
     isCurrency(row.items.find(item => item.x >= 25 && item.x < 85)?.text) &&
-    row.items.some(item => item.x >= 85 && item.x < 136 && number(item.text) !== null);
+    row.items.some(item => item.x >= 85 && item.x < quantityEnd(row) && number(item.text) !== null);
   const reportingKey = (groupSection: string, groupClassification: string) =>
     `${groupSection}|${groupClassification}`;
   const rowLabel = (row: DbsPositionedLine) =>
@@ -189,12 +198,12 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   for (let index = 0; index < portfolioLines.length; index++) {
     const row = portfolioLines[index];
     const printedLabel = rowLabel(row);
-    if (/^(?:Cash|Equity|Fixed Income)$/i.test(printedLabel)) {
+    if (/^(?:Cash(?: and Cash Equivalents)?|Equity|Total Equities|Fixed Income)$/i.test(printedLabel)) {
       const total = rowTotal(row);
       if (total !== null) {
         const canonical = /^fixed income$/i.test(printedLabel)
           ? "Fixed Income"
-          : /^equity$/i.test(printedLabel) ? "Equity" : "Cash";
+          : /^(?:equity|total equities)$/i.test(printedLabel) ? "Equity" : "Cash";
         expectedReportingTotals.set(reportingKey(canonical, canonical), total);
       }
     }
@@ -222,13 +231,15 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
         (section === "Fund" && isFundClassificationLine(candidate)) ||
         /\b(?:Your )?Transactional Details\b/i.test(candidate.line)));
     const block = portfolioLines.slice(index, end < 0 ? portfolioLines.length : end);
-    const items = block.flatMap(candidate => candidate.items);
+    const items = block.filter(candidate => !candidate.items.some(item => item.text === "Description"))
+      .flatMap(candidate => candidate.items);
+    const wide = wideHoldingPages.has(row.page);
     const currency = inBand(row.items, 25, 85).find(isCurrency)?.toUpperCase() || currencyFrom(row.line);
     if (!currency) {
       validationErrors.push("A Portfolio Details row has no unambiguous currency.");
       continue;
     }
-    const codeValues = inBand(items, 315, 410).map(clean).filter(Boolean);
+    const codeValues = inBand(items, wide ? 374 : 315, wide ? 435 : 410).map(clean).filter(Boolean);
     const isin = codeValues.find(value => /^[A-Z]{2}[A-Z0-9]{9,15}(?:\(C\))?$/i.test(value)) || null;
     // Prefer the printed market/security code and retain ISIN separately.
     // Some DBS fund codes contain a currency suffix such as "ID(USD)", which
@@ -238,7 +249,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       /[A-Z]/i.test(value) &&
       !/^(?:Average|Leader|Laggard|Not Rated)\b/i.test(value)
     ) || isin;
-    const name = clean(inBand(items, 135, 335).join(" "));
+    const name = clean(inBand(items, wide ? 168 : 135, wide ? 374 : 335).join(" "));
     if (!name) {
       validationErrors.push("A Portfolio Details row has no unambiguous instrument description.");
       continue;
@@ -250,16 +261,16 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     const key = `${section}|${classification}`;
     if (!groups.has(key)) groups.set(key, { section, classification, subcategory: classification, asOfDate: statementDate, currency, holdings: [] });
     const at = (min: number, max: number, which = 0) => number(inBand(items, min, max).filter(value => number(value) !== null)[which]);
-    const quantity = number(inBand(row.items, 85, 136).find(value => number(value) !== null));
+    const quantity = number(inBand(row.items, 85, quantityEnd(row)).find(value => number(value) !== null));
     const fund = section === "Fund";
-    const marketMin = fund ? 550 : 460;
-    const marketMax = fund ? 640 : 535;
-    const valueMin = fund ? 640 : 535;
-    const valueMax = fund ? 720 : 647;
+    const marketMin = wide ? 510 : fund ? 550 : 460;
+    const marketMax = wide ? 580 : fund ? 640 : 535;
+    const valueMin = wide ? 580 : fund ? 640 : 535;
+    const valueMax = wide ? 642 : fund ? 720 : 647;
     const marketValues = inBand(items, marketMin, marketMax);
     const valueValues = inBand(items, valueMin, valueMax);
     const nativeCurrentValue = section === "Cash"
-      ? at(90, 136)
+      ? quantity
       : number(valueValues.find(value => number(value) !== null));
     const reportingValue = at(720, 780);
     const reportingAccrued = section === "Fixed Income" ? at(640, 720) : 0;
@@ -273,7 +284,8 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
     }
     const holding: Record<string, unknown> = {
       companyName: name, entityName: customer, accountId: portfolio, currency, quantity: section === "Cash" ? 1 : quantity,
-      purchaseValue: section === "Cash" ? null : at(410, 460, 0), avgCost: section === "Cash" ? null : at(410, 460, 1),
+      purchaseValue: section === "Cash" ? null : at(wide ? 435 : 410, wide ? 510 : 460, 0),
+      avgCost: section === "Cash" ? null : at(wide ? 435 : 410, wide ? 510 : 460, 1),
       marketPrice: section === "Cash" ? null : number(marketValues.find(value => number(value) !== null)),
       currentValue: nativeCurrentValue,
       gainValue: section === "Cash" ? null : number(valueValues.filter(value => number(value) !== null)[1]),
@@ -315,7 +327,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       continue;
     }
     if (parsed !== undefined && Math.abs(parsed - expected) > 0.05) {
-      validationErrors.push("Parsed holding coverage does not match a printed Portfolio Details subtotal.");
+      validationErrors.push(`Parsed holding coverage for ${key} (${parsed.toFixed(2)}) does not match a printed Portfolio Details subtotal (${expected.toFixed(2)}).`);
     }
   }
   // A DBS "Fund Transaction" header does not name its fund subcategory.
