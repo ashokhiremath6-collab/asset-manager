@@ -95,6 +95,31 @@ export function reconcileDbsPreviewGroup(input: {
     if (matching.length) { prior = candidate; priorRows = matching; break; }
   }
   const selected = input.transactions as DbsLrsTransaction[];
+  // One physical statement can be saved as several section snapshots. A
+  // reporting-layout change does not reset an instrument's opening units.
+  const currentGroups = input.currentGroups || [input.group];
+  const sameIdentity = (opening: DbsPriorHolding, closing: WealthHolding) => {
+    const priorIsin = String(opening.rawRowJson?.isin || opening.rawRowJson?.ISIN || "").trim().toUpperCase();
+    const closingIsin = String(closing.isin || "").trim().toUpperCase();
+    if (priorIsin && closingIsin) return priorIsin === closingIsin;
+    const code = norm(securityCode(opening));
+    return !!code && code === norm(closing.securityCode);
+  };
+  const statementRows = (snapshot: DbsPriorSnapshot) => {
+    const ids = new Set(eligible.filter(peer => peer.asOfDate === snapshot.asOfDate &&
+      peer.sourceName === snapshot.sourceName).map(peer => peer.id));
+    return input.evidence.holdings.filter(holding => ids.has(holding.snapshotId) &&
+      accounts.includes(holding.accountId || ""));
+  };
+  const matchesClosing = (opening: DbsPriorHolding, closing: WealthHolding) =>
+    (opening.accountId || "") === (closing.accountId || "") && sameIdentity(opening, closing);
+  // A newly named section (e.g. Alternatives, formerly Alternatives Fund)
+  // may have no same-class predecessor at all.
+  if (!prior && !isCashGroup(input.group)) {
+    prior = eligible.find(candidate => input.evidence.holdings.some(opening =>
+      opening.snapshotId === candidate.id && accounts.includes(opening.accountId || "") &&
+      !!classificationOf(opening) && input.group.holdings.some(closing => matchesClosing(opening, closing)))) || null;
+  }
   if (input.startApril2025History) {
     if (input.reportDate !== "2025-04-30") throw new Error("The new history opening is permitted only for the April 2025 DBS statement.");
     return {
@@ -115,6 +140,30 @@ export function reconcileDbsPreviewGroup(input: {
         ? "No preceding DBS statement from the April 2025 opening onward covers this entity, account, and classification. Older statements are retained but excluded from this history."
         : "No preceding trusted DBS statement covers this entity, account, and classification."],
     };
+  }
+  let ambiguousReclassification = false;
+  if (!isCashGroup(input.group)) {
+    const peers = statementRows(prior);
+    const incoming = peers.filter(opening => {
+      if (!classificationOf(opening) || classificationOf(opening) === classification ||
+        !input.group.holdings.some(closing => matchesClosing(opening, closing))) return false;
+      // Never pick one of duplicate opening records or allocate the same
+      // opening to two selected destinations. Names and prices are not keys.
+      const destinations = currentGroups.flatMap(section => section.holdings)
+        .filter(closing => matchesClosing(opening, closing));
+      const predecessors = peers.filter(candidate =>
+        (candidate.accountId || "") === (opening.accountId || "") &&
+        sameIdentity(candidate, {
+          isin: opening.rawRowJson?.isin || opening.rawRowJson?.ISIN || null,
+          securityCode: securityCode(opening),
+        } as WealthHolding));
+      if (destinations.length !== 1 || predecessors.length !== 1) {
+        ambiguousReclassification = true;
+        return false;
+      }
+      return true;
+    });
+    priorRows = [...priorRows, ...incoming];
   }
   // DBS can move an unchanged instrument between printed classifications
   // (e.g. Mutual Fund -> Alternatives Fund). Do not treat the old category's
@@ -149,6 +198,13 @@ export function reconcileDbsPreviewGroup(input: {
       .filter(holding => holding.accountId === row.accountId)
       .map(holding => snapshotDateById.get(holding.snapshotId) ?? Number.NEGATIVE_INFINITY)
       .filter(date => date < targetTime));
+    // Adjacent statements can themselves evidence the unchanged move; no
+    // imaginary intervening statement or redemption is required.
+    const previousMonthEnd = new Date(targetTime);
+    previousMonthEnd.setUTCDate(0);
+    if (latestAccountDate === dateValue(prior!.asOfDate) &&
+      latestAccountDate === previousMonthEnd.getTime() &&
+      statementRows(prior!).some(holding => holding === row)) return false;
     const documentedBetween = input.evidence.holdings.some(holding => {
       const snapshotDate = snapshotDateById.get(holding.snapshotId);
       return snapshotDate === latestAccountDate &&
@@ -195,10 +251,12 @@ export function reconcileDbsPreviewGroup(input: {
   const cash = isCashGroup(input.group)
     ? reconcileLrsCash(openingCash, closingCash, cashRows)
     : reconcileLrsCash({}, {}, []);
-  const reconciled = isCashGroup(input.group) ? cash.reconciled && !ambiguousCashAlias : holdings.reconciled;
+  const reconciled = isCashGroup(input.group) ? cash.reconciled && !ambiguousCashAlias
+    : holdings.reconciled && !ambiguousReclassification;
   const exceptions = isCashGroup(input.group)
     ? [...cash.exceptions, ...(ambiguousCashAlias ? ["Multiple closing cash accounts share a currency; MCSA account mapping requires review."] : [])]
     : holdings.exceptions;
+  if (ambiguousReclassification) exceptions.push("The reclassified opening has multiple matching predecessor holdings or selected destinations. Resolve the identity ambiguity before importing.");
   if (!reconciled) exceptions.push(
     `Compared with the last saved DBS statement dated ${prior.asOfDate}. If statements between that date and ${input.reportDate} are missing, import them in date order first.`,
   );

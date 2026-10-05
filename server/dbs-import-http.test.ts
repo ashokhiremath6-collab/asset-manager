@@ -270,6 +270,70 @@ test("DBS PDF preview is server-owned; unrechecked confirmation writes nothing",
   }
 });
 
+test("reclassified fund opening clears recheck and final confirmation, but changed evidence still blocks", async () => {
+  const [priorPortfolio] = await db.insert(portfolios).values({
+    name: "Synthetic reclassified fund", type: "FOREIGN_STOCKS", tenantId, userId, entityId,
+  }).returning();
+  const [priorSnapshot] = await db.insert(snapshots).values({
+    portfolioId: priorPortfolio.id, asOfDate: "2026-08-31", totalValue: 120,
+    sourceName: "DBS Investment Statement:synthetic-reclassification", fileType: "pdf",
+  }).returning();
+  const [priorHolding] = await db.insert(equityHoldings).values({
+    snapshotId: priorSnapshot.id, entityId, companyName: "Synthetic Security", quantity: 1,
+    accountId: "TEST-RECLASS", currentValue: 120,
+    rawRowJson: { statementClassification: "Mutual Fund", securityCode: "US0000000001",
+      ISIN: "US0000000001", nativeCurrency: "SGD", nativeCurrentValue: 120 },
+  }).returning();
+  const pages = dbsPages().map(page => ({
+    ...page, lines: page.lines.map(line => {
+      const items = line.items.map(item => ({ ...item, text: item.text
+        .replace("31-Aug-2026", "30-Sep-2026").replace("TEST-1", "TEST-RECLASS") }));
+      return { ...line, items, line: items.map(item => item.text).join(" ") };
+    }),
+  }));
+  const form = new FormData();
+  form.append("file", new Blob([new Uint8Array(dbsPdf(pages))], { type: "application/pdf" }), "synthetic-reclassification.pdf");
+  const upload = await fetch(`${base}/api/snapshots/upload-wealth-register`, { method: "POST", body: form });
+  assert.equal(upload.status, 200, JSON.stringify(await upload.clone().json()));
+  const preview = await upload.json();
+  const selection = { parseSessionId: preview.parseSessionId,
+    selectedGroups: preview.groups.map((g: any) => g.groupKey),
+    entitySelections: Object.fromEntries(preview.groups.map((g: any) => [g.groupKey, entityId])) };
+  const post = (route: string, body: object) => fetch(`${base}/api/snapshots/${route}-wealth-register`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const recheck = await post("recheck", selection);
+  assert.equal(recheck.status, 200);
+  const reviewed = await recheck.json();
+  assert.equal((Object.values(reviewed.reconciliations)[0] as any).status, "RECONCILED");
+  const confirmation = { ...selection, reconciliationReceipt: reviewed.reconciliationReceipt,
+    reconciliationFingerprint: reviewed.reconciliationFingerprint };
+  await db.update(equityHoldings).set({ quantity: 2 }).where(eq(equityHoldings.id, priorHolding.id));
+  const blocked = await post("confirm", confirmation);
+  assert.equal(blocked.status, 409);
+  assert.match((await blocked.json()).message, /opening 2.*closing 1/);
+  await db.update(equityHoldings).set({ quantity: 1 }).where(eq(equityHoldings.id, priorHolding.id));
+  const fresh = await (await post("recheck", selection)).json();
+  const originalFetch = globalThis.fetch;
+  clearDatedFxCacheForTests();
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("finance.yahoo.com/v8/finance/chart/SGDINR")) return Promise.resolve(new Response(
+      JSON.stringify({ chart: { result: [{ meta: { symbol: "SGDINR=X", currency: "INR", exchangeTimezoneName: "Asia/Kolkata" },
+        timestamp: [Date.parse("2026-09-30T10:00:00Z") / 1000],
+        indicators: { quote: [{ close: [60] }] } }] } }),
+      { status: 200, headers: { "Content-Type": "application/json" } }));
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const saved = await post("confirm", { ...selection, reconciliationReceipt: fresh.reconciliationReceipt,
+      reconciliationFingerprint: fresh.reconciliationFingerprint });
+    assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));
+    assert.equal((await saved.json()).created[0].status, "imported");
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearDatedFxCacheForTests();
+  }
+});
+
 test("DBS PDF routes retain pending cash and ask for clarification on unpriced redemption", settlementRouteTest);
 
 test("April 2025 automatically becomes a reconciled opening without consuming 2022 evidence", async () => {

@@ -29,6 +29,80 @@ test("reconciles 200000 opening plus 130000 buy minus 200000 sell to 130000 clos
   assert.equal(result.status, "RECONCILED");
 });
 
+const reclassificationFixture = () => {
+  const snapshots = ["Equity", "Mutual Fund", "Alternatives Fund"].map((name, i) => ({
+    id: `aug-${i}`, portfolioId: "one", asOfDate: "2026-08-31", sourceName: "DBS Investment Statement:same-document",
+  }));
+  const holdings = [50, 10, 4].map((quantity, i) => ({
+    snapshotId: `aug-${i}`, accountId: "ACC-1", companyName: `Prior name ${i}`, quantity,
+    rawRowJson: { statementClassification: ["Equity", "Mutual Fund", "Alternatives Fund"][i],
+      securityCode: `CODE-${i}`, ISIN: `US000000000${i}` },
+  }));
+  const equity: any = { ...group, holdings: holdings.slice(0, 2).map((h, i) => ({
+    companyName: `Renamed investment ${i}`, accountId: "ACC-1", securityCode: `CODE-${i}`,
+    isin: `US000000000${i}`, quantity: h.quantity,
+  })) };
+  const alternatives: any = { groupKey: "alternatives::Alternatives", classification: "Alternatives",
+    holdings: [{ companyName: "Renamed alternative", accountId: "ACC-1",
+      securityCode: "CODE-2", isin: "US0000000002", quantity: 4 }] };
+  return { snapshots, holdings, equity, alternatives };
+};
+
+test("new layout follows same-document fund opening units into Equity and renamed Alternatives", () => {
+  const f = reclassificationFixture();
+  const evidence = scoped("entity-1", f.snapshots, f.holdings);
+  for (const current of [f.equity, f.alternatives]) {
+    const result = reconcileDbsPreviewGroup({ group: current, currentGroups: [f.equity, f.alternatives],
+      reportDate: "2026-09-30", transactions: [], evidence });
+    assert.equal(result.status, "RECONCILED");
+    assert.deepEqual(result.holdings.instruments.map((r: any) => r.opening),
+      current === f.equity ? [50, 10] : [4]);
+  }
+  // A section still containing other funds must not manufacture a redemption
+  // for the unchanged holding now shown in the selected Equity section.
+  const mutual: any = { groupKey: "fund::Mutual Fund", classification: "Mutual Fund", holdings: [] };
+  assert.equal(reconcileDbsPreviewGroup({ group: { ...mutual, holdings: [
+    { accountId: "ACC-1", companyName: "New fund", securityCode: "NEW", quantity: 3 },
+  ] }, currentGroups: [f.equity, mutual, f.alternatives], reportDate: "2026-09-30",
+    transactions: [{ ...row("BUY", 3), securityCode: "NEW" }], evidence }).status, "RECONCILED");
+});
+
+test("reclassified opening still needs exact dated movement evidence for changed quantities", () => {
+  const f = reclassificationFixture();
+  f.equity.holdings[1].quantity = 12;
+  const run = (transactions: any[]) => reconcileDbsPreviewGroup({
+    group: f.equity, reportDate: "2026-09-30", transactions,
+    evidence: scoped("entity-1", f.snapshots, f.holdings),
+  });
+  assert.equal(run([]).status, "MISMATCH");
+  assert.equal(run([{ ...row("BUY", 2), securityCode: "CODE-1" }]).status, "RECONCILED");
+});
+
+test("reclassification cannot borrow another account, owner, document or conflicting ISIN", () => {
+  for (const change of ["account", "owner", "document", "isin"]) {
+    const f = reclassificationFixture();
+    if (change === "account") f.holdings[1].accountId = "OTHER";
+    if (change === "owner") f.snapshots[1].portfolioId = "two";
+    if (change === "document") f.snapshots[1].sourceName = "DBS Investment Statement:other-document";
+    if (change === "isin") f.holdings[1].rawRowJson.ISIN = "US9999999999";
+    assert.equal(reconcileDbsPreviewGroup({ group: f.equity, reportDate: "2026-09-30", transactions: [],
+      evidence: scoped("entity-1", f.snapshots, f.holdings) }).status, "MISMATCH", change);
+  }
+});
+
+test("duplicate predecessor identities or selected destinations never clear a reclassification", () => {
+  for (const duplicate of ["opening", "destination"]) {
+    const f = reclassificationFixture();
+    if (duplicate === "opening") f.holdings.push({ ...f.holdings[1] });
+    const currentGroups = [f.equity, f.alternatives];
+    if (duplicate === "destination") f.alternatives.holdings.push({ ...f.equity.holdings[1] });
+    const result = reconcileDbsPreviewGroup({ group: f.equity, currentGroups,
+      reportDate: "2026-09-30", transactions: [], evidence: scoped("entity-1", f.snapshots, f.holdings) });
+    assert.equal(result.status, "MISMATCH");
+    assert.match(result.exceptions.join(" "), /multiple matching/);
+  }
+});
+
 test("entity-scoped evidence excludes another entity with matching account, classification, and security", () => {
   const snapshots = [
     { id: "own-old", portfolioId: "one", asOfDate: "2026-06-30", sourceName: "DBS Investment Statement:old" },

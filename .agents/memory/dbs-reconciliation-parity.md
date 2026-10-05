@@ -31,4 +31,10 @@ An unchanged holding can be reclassified between DBS statement sections without 
 
 **Why:** A live fund remained at exactly the same units while DBS moved its printed classification. An old-section-only predecessor search falsely reported those units as missing.
 
-**How to apply:** Match the exact owner-scoped account, security identifier, and unchanged quantity across a saved intervening statement and a selected current destination section. Reconcile the destination separately. Never use a guessed sale or an unselected destination to clear a mismatch.
+**How to apply:** Match the exact owner-scoped account and security identifier across the whole physical predecessor statement, not only its section heading. Peer section snapshots must have the same source-document identity and date; ambiguous predecessors or destinations stay blocked. Reconcile incoming opening units plus actual selected movements against the destination's closing units. An unchanged transfer out of a section requires either the immediately preceding month-end statement or verified intervening evidence, and its destination must be selected. Never invent a sale or borrow another owner's opening.
+
+DBS reporting-layout changes can put Mutual Fund positions under Equity and rename Alternatives Fund to Alternatives.
+
+**Why:** The August-to-September layout change produced zero-opening mismatches even though the saved predecessor contained the exact identifiers and unchanged quantities.
+
+**How to apply:** Treat the section heading as reporting metadata, not the security's identity. Follow exact dated position evidence across the heading change without changing saved holdings, guessing flows, or weakening final transactional checks.
