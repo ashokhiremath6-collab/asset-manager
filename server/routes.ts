@@ -9041,8 +9041,10 @@ export async function registerRoutes(
         const workingHoldings = portfolio.type === "DIRECT_EQUITY" ? markDirectStockIdentityConflicts(scopedHoldings) : scopedHoldings;
         const selectedLedger = portfolio.type === "DIRECT_EQUITY"
           ? selectWorkingDirectStockVersions({ ledgerRows: ledger, contractNoteImports: noteVersions }) : ledger;
-        return { holdings: workingHoldings, ledgerTransactions: ["DIRECT_EQUITY", "MUTUAL_FUND"].includes(portfolio.type)
-          ? await resolveInvestmentPositionLinks(tx, tenantId, workingHoldings, selectedLedger, true, portfolio.type === "DIRECT_EQUITY") : ledger,
+        return { holdings: workingHoldings, ledgerTransactions: portfolio.type === "DIRECT_EQUITY"
+          ? await resolveStockLedgerSnapshotLinks(tx, tenantId, workingHoldings, selectedLedger)
+          : portfolio.type === "MUTUAL_FUND"
+            ? await resolveInvestmentPositionLinks(tx, tenantId, workingHoldings, selectedLedger) : ledger,
           categoryAssignments: assignments };
       },
     );

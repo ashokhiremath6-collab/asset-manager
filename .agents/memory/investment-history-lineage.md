@@ -92,3 +92,9 @@ An isolated position replay does not establish that the displayed portfolio XIRR
 **Why:** A reviewed owner's purchase can sit outside the displayed family branch, while a different owner's same-company broker evidence remains separately counted. Additional saved entries can also invalidate a position that passed a single-purchase fixture.
 
 **How to apply:** Keep identical company names across owners separate. Verify statement selection, full correction chains and broker evidence projections together; never remove competing entries merely to produce an available total.
+
+Approval to reconnect stock history and review overlaps does not authorize replacing manual transaction amounts with broker net amounts.
+
+**Why:** On 2026-10-05 the user approved a read-only continuity repair with saved balances and amounts unchanged. Broker evidence can overlap a manual trade while differing in charges; counting both is wrong, but silently changing the chosen cash flow is also outside that approval.
+
+**How to apply:** Bind reviewed evidence to unchanged source facts, scope and a unique approved lineage. Preserve both originals, count the reviewed manual event once, and disclose that derived historical cost may differ from the saved statement summary. Removed holdings may support a separately verified closed cycle, never a revived position.

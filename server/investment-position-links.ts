@@ -122,6 +122,7 @@ export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
   tx: any, tenantId: string, current: InvestmentPosition[], trades: T[],
   preserveExitedStockIdentity = true,
   allowLegacyStockCopies = false,
+  reviewProjection?: (sources: InvestmentPosition[], trades: T[]) => { sources: InvestmentPosition[]; trades: T[] },
 ): Promise<Array<T & LinkedTrade>> {
   // Reviewed cross-portfolio MF links are applied before the ordinary
   // same-book resolver. The source rows remain immutable in the ledger.
@@ -169,7 +170,9 @@ export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
   });
   const reviewed = projectReviewedNotePositionLinks(tenantId, trades, notes, sources);
   const referenced = new Set(reviewed.map(row => row.appliedHoldingId).filter(Boolean));
-  return projectInvestmentPositionLinks(current, sources.filter(h => referenced.has(h.id)), reviewed, preserveExitedStockIdentity, allowLegacyStockCopies);
+  const retained = sources.filter(h => referenced.has(h.id));
+  const projected = reviewProjection ? reviewProjection(retained, reviewed) : { sources: retained, trades: reviewed };
+  return projectInvestmentPositionLinks(current, projected.sources, projected.trades, preserveExitedStockIdentity, allowLegacyStockCopies);
 }
 
 /**
