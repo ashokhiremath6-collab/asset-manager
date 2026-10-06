@@ -1004,6 +1004,10 @@ function numericBankAccountLabel(line: PositionedLine): string | null {
 function parseMonthlyCashHoldings(pages: PositionedPage[]): IiflHistoricalHolding[] {
   const summaryTotal = cashSummaryTotal(pages);
   const holdings: IiflHistoricalHolding[] = [];
+  const readAmount = (row: PositionedLine): number | null =>
+    numberFromFragments(numericFragments([row]).filter((fragment) =>
+      fragment.center >= 950 && fragment.center < 1250,
+    ));
   const brokerRows = pages.flatMap((page) => page.lines
     .filter((line) => /360 ONE WEALTH BROKER/i.test(line.text))
     .map((line) => ({ page, line })));
@@ -1013,10 +1017,6 @@ function parseMonthlyCashHoldings(pages: PositionedPage[]): IiflHistoricalHoldin
   }
   if (brokerRows.length === 1) {
     const { page, line: brokerLine } = brokerRows[0];
-    const readAmount = (row: PositionedLine): number | null =>
-      numberFromFragments(numericFragments([row]).filter((fragment) =>
-        fragment.center >= 950 && fragment.center < 1250,
-      ));
     const brokerAmount = readAmount(brokerLine);
     if (brokerAmount == null) unsupported("the broker-cash row has no readable signed value");
     holdings.push({
@@ -1073,7 +1073,46 @@ function parseMonthlyCashHoldings(pages: PositionedPage[]): IiflHistoricalHoldin
       unsupported("the printed broker-cash and bank rows do not reconcile to their cash-section total");
     }
   } else {
-    unsupported("the monthly cash total has no separately identifiable broker-cash account row");
+    const cashSections = holdingSections(pages).filter((page) =>
+      lineContains(page.lines, /^CASH AND CASH EQUIVALENTS?$/i));
+    if (cashSections.length !== 1) {
+      unsupported("the monthly cash total has no separately identifiable broker-cash account row");
+    }
+    const section = cashSections[0];
+    const heading = lineContains(section.lines, /^CASH AND CASH EQUIVALENTS?$/i)!;
+    const totalLine = section.lines.find((row) =>
+      row.y > heading.y &&
+      row.items.some((item) => center(item) < 200 && /^total$/i.test(item.text.trim())));
+    if (!totalLine) unsupported("the bank-only cash section has no printed subtotal");
+    const printedTotal = readAmount(totalLine);
+    if (printedTotal == null) unsupported("the bank-only cash subtotal has no readable signed value");
+
+    const body = section.lines.filter((row) => row.y > heading.y && row.y < totalLine.y);
+    const bankRows = body.filter((row) => !row.items.every((item) =>
+      /^(?:Particulars|Amount\s*\*?)$/i.test(item.text.trim())));
+    if (!bankRows.length) unsupported("the bank-only cash section has no identifiable account rows");
+    const identifiers = new Set<string>();
+    for (const row of bankRows) {
+      const identifier = numericBankAccountLabel(row);
+      const amount = readAmount(row);
+      if (!identifier || amount == null) {
+        unsupported("a bank-only cash row is missing its numeric account label or signed balance");
+      }
+      if (identifiers.has(identifier)) unsupported("the bank-only cash section repeats an account label");
+      identifiers.add(identifier);
+      holdings.push({
+        name: "Bank balance",
+        identifier,
+        category: "BANK",
+        quantity: null,
+        holdingCost: null,
+        marketValue: amount,
+        priceDate: null,
+      });
+    }
+    if (Math.abs(holdings.reduce((sum, holding) => sum + holding.marketValue, 0) - printedTotal) > 0.01) {
+      unsupported("the bank-only cash rows do not reconcile to their printed subtotal");
+    }
   }
 
   const extractedTotal = holdings.reduce((sum, holding) => sum + holding.marketValue, 0);

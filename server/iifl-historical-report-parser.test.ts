@@ -236,6 +236,11 @@ function monthlySyntheticReport(
     directEquityFirst?: boolean;
     providedCashFlow?: boolean;
     providedCashFlowRow?: boolean;
+    bankOnlyCash?: boolean;
+    bankAmount?: string;
+    cashSubtotal?: string;
+    bankOnlyBalance?: number;
+    additionalBankLabel?: string;
   } = {},
 ): Buffer {
   const pages = Array.from({ length: 8 }, () => [] as Array<{ text: string; x: number; y: number }>);
@@ -243,7 +248,8 @@ function monthlySyntheticReport(
   put(1, "Report As On Date", 341, 139);
   put(1, "30 Jun 2026", 367, 160);
   put(5, "Cash and Cash Equivalents", 44, 746);
-  put(5, kind === "trust" ? "-6,195.00" : "2,245,449.00", 280, 746);
+  const bankOnlyBalance = options.bankOnlyBalance ?? 2_250_169;
+  put(5, options.bankOnlyCash ? bankOnlyBalance.toFixed(2) : kind === "trust" ? "-6,195.00" : "2,245,449.00", 280, 746);
 
   put(6, "Detailed Holding Statement as on 30 Jun 2026", 82, 157);
   put(6, "MANAGED ACCOUNTS EQUITY", 847, 235);
@@ -330,19 +336,29 @@ function monthlySyntheticReport(
   const brokerY = kind === "trust" ? 500 : 290;
   const bankY = kind === "trust" ? 530 : 321;
   const totalY = kind === "trust" ? 560 : 349;
-  if (options.includeBrokerLabel !== false) put(cashPage, "360 ONE WEALTH BROKER", 30, brokerY);
-  put(cashPage, kind === "trust" ? "-6,195.00" : "-4,720.00", 1040, brokerY);
+  if (options.bankOnlyCash) put(cashPage, "CASH AND CASH EQUIVALENT", 850, 230);
+  if (options.bankOnlyCash) {
+    put(cashPage, "Particulars", 30, 260);
+    put(cashPage, "Amount *", 1040, 260);
+  } else {
+    if (options.includeBrokerLabel !== false) put(cashPage, "360 ONE WEALTH BROKER", 30, brokerY);
+    put(cashPage, kind === "trust" ? "-6,195.00" : "-4,720.00", 1040, brokerY);
+  }
   if (kind === "personal") {
     put(cashPage, options.bankLabel ?? "00000000000000", 30, bankY);
-    put(cashPage, "2,250,169.00", 1040, bankY);
+    put(cashPage, options.bankAmount ?? (options.bankOnlyCash ? bankOnlyBalance.toFixed(2) : "2,250,169.00"), 1040, bankY);
+    if (options.additionalBankLabel) {
+      put(cashPage, options.additionalBankLabel, 30, bankY + 14);
+      put(cashPage, "0.00", 1040, bankY + 14);
+    }
   }
   put(cashPage, "Total", 30, totalY);
-  put(cashPage, kind === "trust" ? "-6,195.00" : "2,245,449.00", 1040, totalY);
+  put(cashPage, options.cashSubtotal ?? (options.bankOnlyCash ? bankOnlyBalance.toFixed(2) : kind === "trust" ? "-6,195.00" : "2,245,449.00"), 1040, totalY);
 
   put(8, "Transaction Statement Report From 01 Jun 26 to 30 Jun 26", 80, 167);
   put(8, "No data available to generate Transaction Statement", 80, 200);
   put(8, "Total Portfolio Value", 868, 200);
-  put(8, kind === "trust" ? "207,749,817.52" : "119,996,420.83", 913, 225);
+  put(8, options.bankOnlyCash ? (117_750_971.83 + bankOnlyBalance).toFixed(2) : kind === "trust" ? "207,749,817.52" : "119,996,420.83", 913, 225);
   put(8, "Corporate Action Statement From 01 Jun 26 to 30 Jun 26", 80, 760);
   if (options.directEquityFirst) {
     for (const item of pages[5]) {
@@ -539,6 +555,42 @@ test("retains personal broker cash and the separate bank row in the monthly port
   assert.equal(report.cashFlowCoverage, "not_provided");
   assert.deepEqual(report.cashFlows, []);
   assert.deepEqual(report.transactions, []);
+});
+
+test("retains an explicit bank-only monthly cash section without inventing broker cash", async () => {
+  const report = await parseIiflHistoricalReport(monthlySyntheticReport("personal", { bankOnlyCash: true }));
+  assert.equal(report.holdings.length, 3);
+  assert.equal(report.holdings[2].category, "BANK");
+  assert.equal(report.holdings[2].identifier, "00000000000000");
+  assert.equal(report.holdings[2].marketValue, 2_250_169);
+  assert.ok(!report.holdings.some((holding) => holding.category === "BROKER CASH"));
+  assert.ok(Math.abs(report.holdings.reduce((sum, holding) => sum + holding.marketValue, 0) - report.portfolioTotal!) < 0.01);
+});
+
+test("rejects unidentified bank-only rows and balances that fail subtotal or summary reconciliation", async () => {
+  for (const options of [
+    { bankLabel: "Unsettled trades" },
+    { bankAmount: "unreadable" },
+    { cashSubtotal: "2,250,170.00" },
+    { bankAmount: "2,250,170.00", cashSubtotal: "2,250,170.00" },
+    { cashSubtotal: "unreadable" },
+    { additionalBankLabel: "00000000000000" },
+  ]) {
+    await assert.rejects(parseIiflHistoricalReport(monthlySyntheticReport("personal", {
+      bankOnlyCash: true, ...options,
+    })), /bank-only cash|do not reconcile to the printed cash total/);
+  }
+});
+
+test("bank-only cash retains explicit zero and negative balances, and distinct accounts", async () => {
+  for (const balance of [0, -4_720]) {
+    const report = await parseIiflHistoricalReport(monthlySyntheticReport("personal", {
+      bankOnlyCash: true, bankOnlyBalance: balance, additionalBankLabel: "11111111111111",
+    }));
+    assert.deepEqual(report.holdings.filter((holding) => holding.category === "BANK").map((holding) => holding.marketValue), [balance, 0]);
+    assert.ok(!report.holdings.some((holding) => holding.category === "BROKER CASH"));
+    assert.ok(Math.abs(report.holdings.reduce((sum, holding) => sum + holding.marketValue, 0) - report.portfolioTotal!) < 0.01);
+  }
 });
 
 test("reconciles full wrapped unlisted-equity row spans to printed subtotals", async () => {

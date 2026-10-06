@@ -33,6 +33,12 @@ Monthly layouts can put Direct Equity and Managed Accounts Equity on the same ph
 
 **How to apply:** Scope headers and subtotals to each table section, retain the source's direct/unlisted distinction, and recognise monthly holdings independently of cash-flow presence. Preserve readable dated rows even when template no-data text exists; require quantities, costs, section values and the full monthly portfolio total to reconcile before archiving.
 
+A monthly cash section may contain only numbered bank accounts, without a broker-cash row.
+
+**Why:** A genuine monthly report printed a bank-only cash balance that reconciled to both the cash summary and full portfolio; requiring a broker row incorrectly rejected that evidence.
+
+**How to apply:** Accept separately identifiable bank rows within the printed cash section, including explicit zero or negative balances. Require unique account labels, readable signed balances, the section subtotal, the cash summary and full portfolio reconciliation. Never invent a broker row or infer missing cash from a residual.
+
 An approved owner-only repair preserves every saved amount, quantity, date and source. Apply a reviewed multi-row repair atomically with an audit trail; do not silently migrate separately owner-bound financial history.
 
 **Why:** Approval to correct ownership does not authorize replacing newer saved values with older statement values or changing linked cash flows, trades or valuation history.
