@@ -39,6 +39,12 @@ A monthly cash section may contain only numbered bank accounts, without a broker
 
 **How to apply:** Accept separately identifiable bank rows within the printed cash section, including explicit zero or negative balances. Require unique account labels, readable signed balances, the section subtotal, the cash summary and full portfolio reconciliation. Never invent a broker row or infer missing cash from a residual.
 
+Recognised 360 ONE client reports must use the same verified financial extraction in both current-holding review and historical archival. A failed recognised report must not bypass reconciliation through an AI fallback.
+
+**Why:** A report that passed the historical reader still produced an empty result through the separate current-statement AI path. Fixing only one entry path did not fix the user's upload.
+
+**How to apply:** Reuse reconciled dated positions in current review, preserve separate bank identities, and leave workspace ownership unselected. Show explicit client-level owner evidence only as a review hint, never infer it from a family title or assign it automatically. Other document formats may retain their existing extraction path.
+
 An approved owner-only repair preserves every saved amount, quantity, date and source. Apply a reviewed multi-row repair atomically with an audit trail; do not silently migrate separately owner-bound financial history.
 
 **Why:** Approval to correct ownership does not authorize replacing newer saved values with older statement values or changing linked cash flows, trades or valuation history.

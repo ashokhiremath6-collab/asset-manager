@@ -640,6 +640,7 @@ export async function parsePmsStatement(
 
 export interface IiflHoldingRow {
   name: string;
+  sourceOwnerName?: string | null;
   entityName?: string | null;
   quantity?: number | null;
   avgCost?: number | null;
@@ -715,14 +716,21 @@ export async function parseIiflStatement(
     } else if (isPdf) {
       const { PDFParse } = await import("pdf-parse");
       let text = "";
+      let reader: InstanceType<typeof PDFParse> | undefined;
       try {
-        const p = new PDFParse({ data: buffer });
-        const r = await p.getText();
-        text = (r?.text || "").slice(0, 24000);
+        reader = new PDFParse({ data: buffer });
+        const r = await reader.getText();
+        text = r?.text || "";
       } catch {
         text = "";
+      } finally {
+        await reader?.destroy().catch(() => undefined);
       }
       if (!text.trim()) return empty(["Could not read text from the PDF. It may be scanned/image-only — upload a screenshot instead."]);
+      const { parseKnownIiflCurrentReport } = await import("./iifl-current-report-parser");
+      const knownReport = await parseKnownIiflCurrentReport(buffer, text);
+      if (knownReport) return knownReport;
+      text = text.slice(0, 24000);
       const response = await openai.chat.completions.create({
         model: "gpt-5",
         messages: [

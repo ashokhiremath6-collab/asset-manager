@@ -1015,7 +1015,7 @@ function AddIiflStatementDialog({
       setPassword("");
       const parsed: IiflHoldingRow[] = (data.holdings || []).map((row: IiflHoldingRow) => ({
         ...row,
-        sourceOwnerName: row.entityName || null,
+        sourceOwnerName: row.sourceOwnerName || row.entityName || null,
         entityName: null,
         ownerSelection: UNRESOLVED_IIFL_OWNER,
       }));
