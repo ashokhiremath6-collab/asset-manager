@@ -355,6 +355,22 @@ function unlistedHoldingColumnValues(
   };
 }
 
+// A physical page may contain several differently shaped tables. Keep each
+// section's headings, rows and subtotal together instead of using its first header.
+function holdingSections(pages: PositionedPage[]): PositionedPage[] {
+  return pages.flatMap((page) => {
+    const starts = page.lines.flatMap((line, index) =>
+      line.items.some((item) =>
+        /^(?:MANAGED ACCOUNTS (?:EQUITY|DEBT)|DIRECT EQUITY|UNLISTED EQUITY|CASH AND CASH EQUIVALENTS?)$/i.test(item.text.trim()),
+      ) ? [index] : []);
+    const boundaries = [...new Set([0, ...starts, page.lines.length])];
+    return boundaries.slice(0, -1).map((start, index) => ({
+      ...page,
+      lines: page.lines.slice(start, boundaries[index + 1]),
+    }));
+  });
+}
+
 function parseHoldings(
   pages: PositionedPage[],
   reportDate: string,
@@ -370,7 +386,7 @@ function parseHoldings(
   let sawDetailedHeading = false;
   let sawManagedAccountsTable = false;
 
-  for (const page of pages) {
+  for (const page of holdingSections(pages)) {
     const detailedHeading = lineContains(page.lines, /Detailed Holding Statement as on/i);
     if (detailedHeading) {
       inDetailedStatement = true;
@@ -390,7 +406,10 @@ function parseHoldings(
     } else if (includeDebt && lineContains(page.lines, /MANAGED ACCOUNTS DEBT/i)) {
       activeCategory = "MANAGED ACCOUNTS DEBT";
     }
-    if (includeDebt && lineContains(page.lines, /UNLISTED EQUITY/i)) activeTable = false;
+    if (lineContains(page.lines, /^(?:UNLISTED|DIRECT) EQUITY$/i)) {
+      activeTable = false;
+      continue;
+    }
     if (lineContains(page.lines, /CASH AND CASH EQUIVALENT|Transaction Statement Report From/i)) {
       activeTable = false;
       inDetailedStatement = false;
@@ -511,16 +530,17 @@ function parseHoldings(
   return holdings;
 }
 
-function parseMonthlyUnlistedHoldings(pages: PositionedPage[]): IiflHistoricalHolding[] {
+function parseMonthlyShareHoldings(pages: PositionedPage[]): IiflHistoricalHolding[] {
   const holdings: IiflHistoricalHolding[] = [];
   let sawUnlistedTable = false;
 
-  for (const page of pages) {
+  for (const page of holdingSections(pages)) {
     const heading = page.lines.find((line) =>
-      line.items.some((item) => /UNLISTED EQUITY/i.test(item.text)) &&
+      line.items.some((item) => /^(?:UNLISTED|DIRECT) EQUITY$/i.test(item.text.trim())) &&
       line.items.some((item) => center(item) > 500),
     );
     if (!heading) continue;
+    const directEquity = /DIRECT EQUITY/i.test(heading.text);
 
     const headerLine = page.lines
       .filter((line) => line.y > heading.y && line.items.some((item) => /^Instrument Name$/i.test(item.text.trim())))
@@ -529,10 +549,10 @@ function parseMonthlyUnlistedHoldings(pages: PositionedPage[]): IiflHistoricalHo
     sawUnlistedTable = true;
 
     const headers = page.lines
-      .filter((line) => Math.abs(line.y - headerLine.y) <= 22)
+      .filter((line) => Math.abs(line.y - headerLine.y) <= (directEquity ? 36 : 22))
       .flatMap((line) => line.items);
     const instrument = exactHeaderCenter(headers, /^Instrument Name$/i, "unlisted instrument name");
-    const quantity = exactHeaderCenter(headers, /^Quantity$/i, "unlisted quantity");
+    const quantity = exactHeaderCenter(headers, directEquity ? /^Gross Qty$/i : /^Quantity$/i, "share quantity");
     const holdingCost = exactHeaderCenter(headers, /^Cost\s*\*?$/i, "unlisted holding cost");
     const marketValue = exactHeaderCenter(headers, /^Market Value\s*\*?$/i, "unlisted market value");
     const priceUnit = exactHeaderCenter(headers, /^Price\s*\/?\s*Unit$/i, "unlisted price-unit");
@@ -610,7 +630,7 @@ function parseMonthlyUnlistedHoldings(pages: PositionedPage[]): IiflHistoricalHo
         values.marketValue == null || values.quantity < 0 || values.holdingCost < 0 || values.marketValue < 0) {
         unsupported("a detected unlisted-equity row has a missing name, quantity, cost, or market value");
       }
-      const cleaned = cleanHoldingName(rawName, "UNLISTED EQUITY");
+      const cleaned = cleanHoldingName(rawName, directEquity ? "DIRECT EQUITY" : "UNLISTED EQUITY");
       tableHoldings.push({
         ...cleaned,
         quantity: values.quantity,
@@ -949,18 +969,13 @@ function hasSupportedMonthlyLayout(
   const allText = normalizeSpaces(pages.map((page) => page.text).join(" "));
   const twoDigitTransactionPeriod = /Transaction Statement Report From\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{2}\s+to\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{2}\b/i
     .test(allText);
-  const hasNoTransactionData = /No data available to generate Transaction Statement/i.test(allText);
   const hasDetailedHoldings = pages.some((page) =>
     lineContains(page.lines, /Detailed Holding Statement as on/i),
   );
   const hasPriceAsOn = pages.some((page) =>
     page.lines.some((line) => line.items.some((item) => /^Price As on$/i.test(item.text.trim()))),
   );
-  const hasCashFlowSection = pages.some((page) =>
-    lineContains(page.lines, /Cash Flow Statement From/i),
-  );
-  return twoDigitTransactionPeriod && hasNoTransactionData &&
-    hasDetailedHoldings && hasPriceAsOn && !hasCashFlowSection;
+  return twoDigitTransactionPeriod && hasDetailedHoldings && hasPriceAsOn;
 }
 
 function cashSummaryTotal(pages: PositionedPage[]): number {
@@ -1110,8 +1125,7 @@ export async function parseIiflHistoricalReport(buffer: Buffer): Promise<IiflHis
 
     const transactionPeriod = statementPeriod(pages, /Transaction Statement Report/);
     const cashFlowPeriod = statementPeriod(pages, /Cash Flow Statement/);
-    const supportedMonthlyLayout = !cashFlowPeriod &&
-      hasSupportedMonthlyLayout(pages, reportDate, transactionPeriod);
+    const supportedMonthlyLayout = hasSupportedMonthlyLayout(pages, reportDate, transactionPeriod);
     if (!transactionPeriod || (!cashFlowPeriod && !supportedMonthlyLayout)) {
       unsupported("both transaction and cash-flow statement periods must be present");
     }
@@ -1123,9 +1137,9 @@ export async function parseIiflHistoricalReport(buffer: Buffer): Promise<IiflHis
     const warnings: string[] = [];
     const holdings = parseHoldings(pages, reportDate, warnings, supportedMonthlyLayout);
     if (supportedMonthlyLayout) {
-      const unlistedHoldings = parseMonthlyUnlistedHoldings(pages);
+      const shareHoldings = parseMonthlyShareHoldings(pages);
       const firstDebtIndex = holdings.findIndex((holding) => holding.category.startsWith("MANAGED ACCOUNTS DEBT"));
-      holdings.splice(firstDebtIndex < 0 ? holdings.length : firstDebtIndex, 0, ...unlistedHoldings);
+      holdings.splice(firstDebtIndex < 0 ? holdings.length : firstDebtIndex, 0, ...shareHoldings);
       holdings.push(...parseMonthlyCashHoldings(pages));
     }
     const transactions = parseTransactions(pages, warnings, supportedMonthlyLayout);
@@ -1148,7 +1162,7 @@ export async function parseIiflHistoricalReport(buffer: Buffer): Promise<IiflHis
     }
     warnings.push("Reported XIRR values are not imported or recalculated.");
     if (supportedMonthlyLayout) {
-      warnings.push("The monthly holdings include individual Managed Accounts Equity and Debt rows, unlisted-equity positions, and separate signed broker-cash/bank rows; table subtotals are excluded.");
+      warnings.push("The monthly holdings include individual Managed Accounts Equity and Debt rows, direct/unlisted-equity positions, and separate signed broker-cash/bank rows; table subtotals are excluded.");
     } else {
       warnings.push("Holdings contain individual Managed Accounts Equity rows only; cash equivalents and table subtotals are excluded. Portfolio total includes the statement's other portfolio components.");
     }

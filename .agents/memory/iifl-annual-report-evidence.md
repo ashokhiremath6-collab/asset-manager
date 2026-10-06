@@ -27,6 +27,12 @@ Monthly reports may omit a cash-flow section while retaining dated holdings and 
 
 **How to apply:** Resolve ownership from the client/account section, preserve each signed cash line separately, and distinguish absent sections from printed no-data notices. Reconcile all supported holding categories, but never overwrite newer saved valuations with an older report or promote archived monthly evidence into XIRR automatically.
 
+Monthly layouts can put Direct Equity and Managed Accounts Equity on the same physical page, and can either include or omit a cash-flow section. A no-data notice can coexist with actual dated rows in the PDF text.
+
+**Why:** A real monthly report failed when the first share-table header was interpreted as a managed-account header. Its cash-flow section also made the reader misclassify its monthly holdings as the narrower annual layout.
+
+**How to apply:** Scope headers and subtotals to each table section, retain the source's direct/unlisted distinction, and recognise monthly holdings independently of cash-flow presence. Preserve readable dated rows even when template no-data text exists; require quantities, costs, section values and the full monthly portfolio total to reconcile before archiving.
+
 An approved owner-only repair preserves every saved amount, quantity, date and source. Apply a reviewed multi-row repair atomically with an audit trail; do not silently migrate separately owner-bound financial history.
 
 **Why:** Approval to correct ownership does not authorize replacing newer saved values with older statement values or changing linked cash flows, trades or valuation history.

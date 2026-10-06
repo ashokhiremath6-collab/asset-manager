@@ -233,6 +233,9 @@ function monthlySyntheticReport(
     unlistedSubtotalCost?: string;
     unlistedSubtotalMarketValue?: string;
     unlistedSubtotalQuantity?: string;
+    directEquityFirst?: boolean;
+    providedCashFlow?: boolean;
+    providedCashFlowRow?: boolean;
   } = {},
 ): Buffer {
   const pages = Array.from({ length: 8 }, () => [] as Array<{ text: string; x: number; y: number }>);
@@ -341,6 +344,35 @@ function monthlySyntheticReport(
   put(8, "Total Portfolio Value", 868, 200);
   put(8, kind === "trust" ? "207,749,817.52" : "119,996,420.83", 913, 225);
   put(8, "Corporate Action Statement From 01 Jun 26 to 30 Jun 26", 80, 760);
+  if (options.directEquityFirst) {
+    for (const item of pages[5]) {
+      if (item.y >= 490 && item.y <= 655) {
+        item.y -= 300;
+        if (item.text === "UNLISTED EQUITY") item.text = "DIRECT EQUITY";
+        if (item.text === "Quantity") {
+          item.text = "Gross Qty";
+          item.y -= 29;
+        }
+      } else if (item.y >= 235 && item.y <= 393) {
+        item.y += 250;
+      }
+    }
+  }
+  if (options.providedCashFlow) {
+    put(8, "Cash Flow Statement From 01 Jun 26 to 30 Jun 26", 80, 470);
+    for (const [text, x] of [
+      ["Date", 35], ["Ledger Name", 111], ["Portfolio Name", 241],
+      ["Narration", 441], ["Inflow*", 820], ["Outflow*", 949], ["Cumulative", 1068],
+    ] as Array<[string, number]>) put(8, text, x, 520);
+    put(8, "No data available to generate Cash Flow Report", 35, 560);
+    if (options.providedCashFlowRow) {
+      put(8, "19-Jun-26", 35, 590);
+      put(8, "Corpus Cash", 111, 590);
+      put(8, "Reviewed Portfolio", 241, 590);
+      put(8, "-10.00", 949, 590);
+      put(8, "-10.00", 1068, 590);
+    }
+  }
   return makePdf(pages);
 }
 
@@ -435,6 +467,53 @@ test("reads the narrowly supported June monthly trust layout without inferring t
   assert.equal(report.cashFlows.length, 0);
   assert.equal(report.cashFlowCoverage, "not_provided");
   assert.ok(report.warnings.some((warning) => /does not establish zero flows or complete cash-flow coverage/.test(warning)));
+});
+
+test("monthly direct equity precedes managed equity on the same page and retains printed cash-flow coverage", async () => {
+  const report = await parseIiflHistoricalReport(monthlySyntheticReport("trust", {
+    directEquityFirst: true,
+    providedCashFlow: true,
+  }));
+  assert.deepEqual(report.holdings.map((holding) => holding.category), [
+    "MANAGED ACCOUNTS EQUITY", "DIRECT EQUITY", "MANAGED ACCOUNTS DEBT", "BROKER CASH",
+  ]);
+  assert.equal(report.holdings[1].quantity, 39_000);
+  assert.equal(report.holdings[1].holdingCost, 24_180_000);
+  assert.equal(report.holdings[1].marketValue, 81_900_000);
+  assert.ok(Math.abs(report.holdings.reduce((sum, holding) => sum + holding.marketValue, 0) - report.portfolioTotal!) < 0.01);
+  assert.equal(report.cashFlowCoverage, "printed_no_data");
+  assert.deepEqual(report.cashFlows, []);
+  assert.deepEqual(report.transactions, []);
+});
+
+test("monthly direct equity still rejects incorrect row cost, value, and subtotal quantity", async () => {
+  for (const options of [
+    { unlistedHoldingCost: "24,181,000.00" },
+    { unlistedMarketValue: "81,901,000.00" },
+    { unlistedSubtotalQuantity: "40,000.00" },
+  ]) {
+    await assert.rejects(parseIiflHistoricalReport(monthlySyntheticReport("trust", {
+      directEquityFirst: true, providedCashFlow: true, ...options,
+    })), /do not reconcile to the printed subtotal/);
+  }
+});
+
+test("monthly cash-flow rows take precedence over a template no-data notice", async () => {
+  const report = await parseIiflHistoricalReport(monthlySyntheticReport("trust", {
+    directEquityFirst: true, providedCashFlow: true, providedCashFlowRow: true,
+  }));
+  assert.equal(report.cashFlowCoverage, "rows_present");
+  assert.equal(report.cashFlows.length, 1);
+  assert.equal(report.cashFlows[0].date, "2026-06-19");
+  assert.equal(report.cashFlows[0].amount, -10);
+});
+
+test("monthly direct equity reconciles to the full portfolio, not only its own subtotal", async () => {
+  await assert.rejects(parseIiflHistoricalReport(monthlySyntheticReport("trust", {
+    directEquityFirst: true,
+    unlistedMarketValue: "81,901,000.00",
+    unlistedSubtotalMarketValue: "81,901,000.00",
+  })), /do not reconcile to the printed portfolio total/);
 });
 
 test("retains personal broker cash and the separate bank row in the monthly portfolio total", async () => {
