@@ -190,10 +190,10 @@ test("IIFL route validates against tenant entities before writing and does not c
   const statementRoute = routes.slice(statementStart, statementEnd);
 
   assert.notEqual(statementStart, -1);
-  assert.match(statementRoute, /orchestrateIiflImport\(/);
-  assert.match(statementRoute, /getEntities: \(activeTenantId\) => storage\.getEntities\(undefined, activeTenantId\)/);
-  assert.match(statementRoute, /storage\.createEquityLineHolding\(/);
-  assert.ok(statementRoute.indexOf("orchestrateIiflImport(") < statementRoute.indexOf("storage.createEquityLineHolding("));
+  assert.match(statementRoute, /resolveIiflStatementOwnership\(rows, await storage\.getEntities\(undefined, tenantId\), tenantId\)/);
+  assert.match(statementRoute, /updateIiflStatementValues\(tx, tenantId, userId, reviewed\.data\)/);
+  assert.doesNotMatch(statementRoute, /storage\.createEquityLineHolding\(/);
+  assert.ok(statementRoute.indexOf("resolveIiflStatementOwnership(") < statementRoute.indexOf("updateIiflStatementValues("));
   assert.doesNotMatch(statementRoute, /\.find\(/);
 });
 

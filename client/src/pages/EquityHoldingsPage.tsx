@@ -1,8 +1,9 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { DatedMfHistoryPanel } from "@/components/DatedMfHistoryPanel";
 import { PromoterHistoryPanel } from "@/components/PromoterHistoryPanel";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { iiflStatementNameKey, iiflStatementOwnerKey, iiflStatementReviewKey, suggestIiflStatementTarget } from "@shared/iifl-statement-update";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
@@ -258,9 +259,10 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                 open={showStatement}
                 onOpenChange={setShowStatement}
                 entities={iiflEntities}
+                existingHoldings={allLineHoldings}
                 onDone={() => {
                   setShowStatement(false);
-                  queryClient.invalidateQueries({ queryKey: [config.queryKey] });
+                  queryClient.invalidateQueries();
                 }}
               />
             </>
@@ -933,6 +935,8 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
 
 type IiflHoldingRow = {
   name: string;
+  targetHoldingId?: string;
+  duplicateHoldingIds?: string[];
   entityName?: string | null;
   sourceOwnerName?: string | null;
   ownerSelection?: string;
@@ -949,11 +953,13 @@ function AddIiflStatementDialog({
   open,
   onOpenChange,
   entities,
+  existingHoldings,
   onDone,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   entities: IiflEntityOption[];
+  existingHoldings: EquityLineHolding[];
   onDone: () => void;
 }) {
   const { toast } = useToast();
@@ -969,6 +975,10 @@ function AddIiflStatementDialog({
   const [asOfDate, setAsOfDate] = useState<string>("");
   const [rows, setRows] = useState<IiflHoldingRow[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
+  const [confirmedUpdates, setConfirmedUpdates] = useState(false);
+  const existingReviewState = JSON.stringify(existingHoldings.map(holding =>
+    [iiflStatementReviewKey(holding), holding.currentValue]));
+  useEffect(() => { setConfirmedUpdates(false); }, [existingReviewState]);
 
   const reset = () => {
     parseRequestRef.current += 1;
@@ -982,6 +992,7 @@ function AddIiflStatementDialog({
     setAsOfDate("");
     setRows([]);
     setErrors([]);
+    setConfirmedUpdates(false);
     if (fileRef.current) fileRef.current.value = "";
   };
 
@@ -1053,6 +1064,7 @@ function AddIiflStatementDialog({
   };
 
   const updateRow = (i: number, field: keyof IiflHoldingRow, value: string) => {
+    setConfirmedUpdates(false);
     setRows((prev) => {
       const next = [...prev];
       const num = ["quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue", "irrPct"] as const;
@@ -1068,9 +1080,34 @@ function AddIiflStatementDialog({
 
   const removeRow = (i: number) => setRows((prev) => prev.filter((_, idx) => idx !== i));
 
+  const selectStatementOwner = (index: number, ownerSelection: string) => {
+    const entityName = ownerSelection === UNASSIGNED_IIFL_OWNER ? null
+      : entities.find(entity => entity.id === ownerSelection)?.name ?? null;
+    setConfirmedUpdates(false);
+    setRows(previous => previous.map((row, i) => {
+      if (i !== index) return row;
+      const reviewed = { ...row, ownerSelection, entityName,
+        targetHoldingId: suggestIiflStatementTarget(existingHoldings, row.name, entityName) };
+      return { ...reviewed, duplicateHoldingIds: reviewed.targetHoldingId
+        ? duplicateCandidates(reviewed).map(holding => holding.id) : [] };
+    }));
+  };
+  const duplicateCandidates = (row: IiflHoldingRow) => existingHoldings.filter(holding =>
+    holding.id !== row.targetHoldingId && holding.source === "IIFL Statement" &&
+    iiflStatementOwnerKey(holding.entityName) === iiflStatementOwnerKey(row.entityName) &&
+    iiflStatementNameKey(holding.name) === iiflStatementNameKey(row.name) &&
+    Math.abs((holding.currentValue ?? 0) - (row.currentValue ?? 0)) <= 1);
+
   const handleSave = async () => {
     if (rows.length === 0) return;
     if (rows.some((row) => !ownerSelectionIsReviewed(row.ownerSelection, entities))) return;
+    if (!confirmedUpdates || rows.some(row => !row.targetHoldingId)) return;
+    if (rows.some(row => !existingHoldings.some(holding => holding.id === row.targetHoldingId) ||
+        (row.duplicateHoldingIds ?? []).some(id => !existingHoldings.some(holding => holding.id === id)))) {
+      setConfirmedUpdates(false);
+      toast({ title: "Investments changed", description: "Review the latest existing investments before saving.", variant: "destructive" });
+      return;
+    }
     const defaultIso = asOfDate ? assetDateToIso(asOfDate) : null;
     if (asOfDate && (!defaultIso || defaultIso > todayIsoInIst())) {
       toast({ title: "Invalid statement date", description: "Use DD-MM-YY and do not enter a future date.", variant: "destructive" });
@@ -1085,6 +1122,10 @@ function AddIiflStatementDialog({
           ? null
           : entities.find((entity) => entity.id === ownerSelection)?.name || null,
         asOfDate: rawDate ? assetDateToIso(rawDate) : null,
+        reviewKey: iiflStatementReviewKey(existingHoldings.find(existing => existing.id === row.targetHoldingId)!),
+        duplicates: (row.duplicateHoldingIds ?? []).map(id => ({
+          holdingId: id, reviewKey: iiflStatementReviewKey(existingHoldings.find(existing => existing.id === id)!),
+        })),
       };
     });
     if (payload.some((row, index) => (rows[index].asOfDate || asOfDate) && (!row.asOfDate || row.asOfDate > todayIsoInIst()))) {
@@ -1096,11 +1137,12 @@ function AddIiflStatementDialog({
       const res = await fetch("/api/iifl-investments/statement", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ holdings: payload }),
+        body: JSON.stringify({ holdings: payload, confirmValueUpdate: true }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Save failed");
-      toast({ title: `Saved ${data.imported} holding${data.imported === 1 ? "" : "s"} from statement` });
+      toast({ title: `Updated ${data.updated} existing investment${data.updated === 1 ? "" : "s"}`,
+        description: `${data.archived} duplicate upload row${data.archived === 1 ? "" : "s"} archived. No investments or contributions added.` });
       reset();
       onDone();
     } catch (err: any) {
@@ -1114,9 +1156,9 @@ function AddIiflStatementDialog({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Add IIFL Statement</DialogTitle>
+          <DialogTitle>Update values from IIFL Statement</DialogTitle>
           <DialogDescription>
-            Upload a current IIFL / 360 ONE account statement (PDF or screenshot). This adds new current holding rows after review. For older reports, use Historical statements instead.
+            Upload a current IIFL / 360 ONE account statement to refresh existing investments. Select each original investment below. Cost, quantity basis, purchase date and capital history are preserved. For older reports, use Historical statements.
           </DialogDescription>
         </DialogHeader>
 
@@ -1186,6 +1228,69 @@ function AddIiflStatementDialog({
 
         {step === "review" && (
           <div className="space-y-4">
+            <div className="rounded-md border bg-muted/30 p-3 space-y-3">
+              <p className="text-sm font-medium">Update existing investments — no new investments will be created</p>
+              <p className="text-xs text-muted-foreground">
+                Choose the owner in each statement row, then check its proposed original investment here.
+                Only current values are updated. Existing cost, quantity basis, purchase date and cash flows stay unchanged.
+                Investments absent from this statement stay unchanged.
+              </p>
+              {rows.map((row, index) => {
+                const choices = existingHoldings.filter(holding =>
+                  iiflStatementOwnerKey(holding.entityName) === iiflStatementOwnerKey(row.entityName));
+                const selected = choices.find(holding => holding.id === row.targetHoldingId);
+                return (
+                  <div key={index} className="rounded border bg-background p-3 space-y-2">
+                    <p className="text-sm font-medium">{index + 1}. {row.name}</p>
+                    <IiflOwnerReview index={index} sourceOwnerName={row.sourceOwnerName}
+                      ownerSelection={row.ownerSelection} entities={entities}
+                      onChange={value => selectStatementOwner(index, value)} />
+                    <label className="block text-xs" htmlFor={`iifl-update-target-${index}`}>Existing investment to update</label>
+                    <select id={`iifl-update-target-${index}`} className="w-full rounded border bg-background p-2 text-sm"
+                      value={row.targetHoldingId || ""}
+                      disabled={!ownerSelectionIsReviewed(row.ownerSelection, entities) || saving}
+                      onChange={event => {
+                        const targetHoldingId = event.target.value;
+                        setConfirmedUpdates(false);
+                        setRows(previous => previous.map((item, i) => i === index
+                          ? { ...item, targetHoldingId, duplicateHoldingIds: targetHoldingId
+                            ? duplicateCandidates({ ...item, targetHoldingId }).map(holding => holding.id) : [] } : item));
+                      }}>
+                      <option value="">Choose an existing investment — unmatched rows are not added</option>
+                      {choices.map(holding => <option key={holding.id} value={holding.id}>
+                        {holding.name} · {holding.source || "Existing record"} · {fmtINR(holding.currentValue || 0)}
+                      </option>)}
+                    </select>
+                    {selected && <p className="text-xs">
+                      Current value: {fmtINR(selected.currentValue || 0)} → {fmtINR(row.currentValue || 0)}.
+                      Original cost retained: {fmtINR(selected.purchaseValue || 0)}.
+                    </p>}
+                    {row.targetHoldingId && duplicateCandidates(row).map(duplicate => (
+                      <label key={duplicate.id} className="flex gap-2 items-start text-xs">
+                        <input type="checkbox" disabled={saving}
+                          checked={(row.duplicateHoldingIds ?? []).includes(duplicate.id)}
+                          onChange={event => {
+                            const checked = event.target.checked;
+                            setConfirmedUpdates(false);
+                            setRows(previous => previous.map((item, i) => i === index ? {
+                              ...item, duplicateHoldingIds: checked
+                                ? [...(item.duplicateHoldingIds ?? []), duplicate.id]
+                                : (item.duplicateHoldingIds ?? []).filter(id => id !== duplicate.id),
+                            } : item));
+                          }} />
+                        Archive duplicate upload: {duplicate.name} · {fmtINR(duplicate.currentValue || 0)}.
+                        Its record and audit history will be retained, but it will no longer count in current totals.
+                      </label>
+                    ))}
+                  </div>
+                );
+              })}
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" checked={confirmedUpdates} disabled={saving}
+                  onChange={event => setConfirmedUpdates(event.target.checked)} />
+                I confirm these statement rows update the selected existing investments and any checked upload rows are duplicates.
+              </label>
+            </div>
             {errors.length > 0 && (
               <div className="space-y-1">
                 {errors.map((e, i) => (
@@ -1235,15 +1340,15 @@ function AddIiflStatementDialog({
                         />
                       </td>
                       <td className="px-2 py-1.5">
-                        <IiflOwnerReview index={i} sourceOwnerName={r.sourceOwnerName} ownerSelection={r.ownerSelection}
-                          entities={entities}
-                          onChange={(value) => setRows((previous) => previous.map((row, rowIndex) =>
-                            rowIndex === i ? { ...row, ownerSelection: value } : row))} />
+                        <span>{entities.find(entity => entity.id === r.ownerSelection)?.name ||
+                          (r.ownerSelection === UNASSIGNED_IIFL_OWNER ? "Reviewed unassigned" : "Choose owner above")}</span>
                       </td>
                       {(["quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue", "irrPct"] as const).map((field) => (
                         <td key={field} className="px-2 py-1.5 text-right">
                           <input
                             type="number"
+                            readOnly={field !== "currentValue"}
+                            title={field !== "currentValue" ? "Statement reference only. Original investment fields are preserved." : "New current value"}
                             step="any"
                             value={r[field] ?? ""}
                             onChange={(e) => updateRow(i, field, e.target.value)}
@@ -1282,10 +1387,11 @@ function AddIiflStatementDialog({
                 ← Re-upload
               </Button>
               <Button onClick={handleSave}
-                disabled={saving || rows.length === 0 || rows.some((row) => !ownerSelectionIsReviewed(row.ownerSelection, entities))}
+                disabled={saving || !confirmedUpdates || rows.length === 0 ||
+                  rows.some(row => !row.targetHoldingId || !ownerSelectionIsReviewed(row.ownerSelection, entities))}
                 data-testid="button-confirm-statement">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                Save {rows.length} Holding{rows.length !== 1 ? "s" : ""}
+                Update {rows.length} Existing Investment{rows.length !== 1 ? "s" : ""}
               </Button>
             </div>
           </div>

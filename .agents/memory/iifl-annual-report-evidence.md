@@ -45,6 +45,12 @@ Recognised 360 ONE client reports must use the same verified financial extractio
 
 **How to apply:** Reuse reconciled dated positions in current review, preserve separate bank identities, and leave workspace ownership unselected. Show explicit client-level owner evidence only as a review hint, never infer it from a family title or assign it automatically. Other document formats may retain their existing extraction path.
 
+Current IIFL statements refresh values of existing investments; they are not additional investments or capital contributions. Preserve original cost, ownership, quantity basis and purchase date.
+
+**Why:** The user explicitly clarified that the uploaded positions were existing investments with updated values. Legacy Wealth Register rows can use one aggregate unit while the statement reports millions of fund units; substituting the statement NAV into that unit basis creates incorrect totals.
+
+**How to apply:** Require reviewed owner-scoped links to existing positions and derive any displayed price using the existing unit basis. Never add unmatched rows through statement confirmation. Permit explicit audited archival of erroneous statement copies only after checking identity, valuation and bound history; retain the rows and evidence, and exclude reviewed archives consistently from current totals. Missing statement positions do not prove a sale.
+
 An approved owner-only repair preserves every saved amount, quantity, date and source. Apply a reviewed multi-row repair atomically with an audit trail; do not silently migrate separately owner-bound financial history.
 
 **Why:** Approval to correct ownership does not authorize replacing newer saved values with older statement values or changing linked cash flows, trades or valuation history.

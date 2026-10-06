@@ -3538,6 +3538,7 @@ export async function registerRoutes(
       .where(and(eq(table.id, assetId), eq(table.tenantId, tenantId)))
       .limit(1);
     if (!row) return null;
+    if (assetClass === "IIFL" && row.rawRowJson?.iiflStatementSupersededBy) return null;
     if ((assetClass === "IIFL" || assetClass === "PROMOTER") && row.bucket !== assetClass) return null;
     if (assetClass === "INSURANCE_INVESTMENT" && resolvedInsurancePurpose(row) !== "INVESTMENT") {
       return null;
@@ -21505,53 +21506,25 @@ Respond with ONLY valid JSON:
       const userId = (req.user as any)?.id || "";
       const rows: any[] = Array.isArray(req.body?.holdings) ? req.body.holdings : [];
       if (rows.length === 0) { res.status(400).json({ message: "No holdings to save" }); return; }
-      // Statement rows are detailed positions by definition; ignore any client
-      // notes marker so aggregate classification matches what this route saves.
-      const statementRows = rows.map((row) => ({ ...row, notes: null }));
-      const result = await orchestrateIiflImport(
-        statementRows,
-        tenantId,
-        {
-          getEntities: (activeTenantId) => storage.getEntities(undefined, activeTenantId),
-          getExistingRows: (activeTenantId) =>
-            storage.getEquityLineHoldings("IIFL", undefined, activeTenantId),
-        },
-        async (ownedRows) => {
-          const created: any[] = [];
-          for (const r of ownedRows) {
-            const name = typeof r?.name === "string" ? r.name.trim() : "";
-            if (!name) continue;
-            const toNum = (v: any) => { const n = parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, "")); return isFinite(n) ? n : null; };
-            created.push(await storage.createEquityLineHolding({
-              name,
-              bucket: "IIFL",
-              entityName: r.entityName,
-              quantity: toNum(r.quantity),
-              avgCost: toNum(r.avgCost),
-              marketPrice: toNum(r.marketPrice),
-              purchaseValue: toNum(r.purchaseValue),
-              currentValue: toNum(r.currentValue),
-              irrPct: toNum(r.irrPct),
-              purchaseDate: (typeof r.asOfDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.asOfDate)) ? r.asOfDate : null,
-              source: "IIFL Statement",
-              notes: null,
-              userId,
-              tenantId,
-            }));
-          }
-          return created;
-        },
-      );
-      if (!result.ok) {
-        res.status(result.status).json({
-          message: result.message,
-          row: result.rowIndex,
-        });
+      if (req.body?.confirmValueUpdate !== true) {
+        res.status(400).json({ message: "Review the existing investments to update. Statements refresh values; they do not add investments." });
         return;
       }
-      res.json({ imported: result.created.length, holdings: result.created });
+      const { resolveIiflStatementOwnership } = await import("./iifl-import-ownership");
+      const ownership = resolveIiflStatementOwnership(rows, await storage.getEntities(undefined, tenantId), tenantId);
+      if (!ownership.ok) { res.status(400).json({ message: ownership.message }); return; }
+      const { updateIiflStatementValues, iiflStatementUpdateRowsSchema } = await import("./iifl-statement-update");
+      const reviewed = iiflStatementUpdateRowsSchema.safeParse(ownership.rows);
+      if (!reviewed.success) {
+        res.status(400).json({ message: "Select an existing investment and valid dated current value for every statement row." });
+        return;
+      }
+      const outcome = await withTenantDbContext(userId, tenantId, tx =>
+        updateIiflStatementValues(tx, tenantId, userId, reviewed.data));
+      invalidateScorecardCache(tenantId);
+      res.json(outcome);
     } catch (err: any) {
-      res.status(500).json({ message: err.message || "Failed to save statement" });
+      res.status(err?.status === 409 ? 409 : 500).json({ message: err.message || "Failed to save statement" });
     }
   });
 
