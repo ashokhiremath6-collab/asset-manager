@@ -6,6 +6,8 @@
 // never double-counts money movements in the Period Performance report.
 
 import { normalizeDateToIso } from "./xirr";
+import { activeCashFlows, reconcilePmsContributionDuplicates, pmsContributionReference, type PmsCashFlowForXirr } from "./pms-cash-flow-xirr";
+import { PmsStatementValidationError } from "./pms-statement-semantics";
 
 export const CAPITAL_FLOW_TYPES = ["INVESTMENT", "WITHDRAWAL", "DISTRIBUTION"] as const;
 export type CapitalFlowType = (typeof CAPITAL_FLOW_TYPES)[number];
@@ -67,7 +69,7 @@ export function normalizeExtractedCapitalFlows(raw: unknown): {
   return { flows, dropped };
 }
 
-export interface ExistingFlowLike {
+export interface ExistingFlowLike extends PmsCashFlowForXirr {
   date: string;
   type: string;
   amount: number;
@@ -75,7 +77,7 @@ export interface ExistingFlowLike {
 
 const flowKey = (f: ExistingFlowLike): string => {
   const iso = normalizeDateToIso(f.date) || f.date;
-  return `${iso}|${f.type}|${Math.abs(f.amount).toFixed(2)}`;
+  return `${iso}|${f.type === "CONTRIBUTION" ? "INVESTMENT" : f.type}|${Math.abs(f.amount).toFixed(2)}`;
 };
 
 /**
@@ -88,17 +90,34 @@ export function dedupeCapitalFlows(
   candidates: ExtractedCapitalFlow[],
   existing: ExistingFlowLike[],
 ): { toInsert: ExtractedCapitalFlow[]; skipped: ExtractedCapitalFlow[] } {
-  const seen = new Set(existing.map(flowKey));
+  // Correction chains must resolve before comparison, but keep statement
+  // originals here so repeated imports are still recognized on their dates.
+  const active = activeCashFlows(existing, false);
+  const seenCandidates = new Set<string>();
   const toInsert: ExtractedCapitalFlow[] = [];
   const skipped: ExtractedCapitalFlow[] = [];
   for (const c of candidates) {
     const key = flowKey(c);
-    if (seen.has(key)) {
+    const reference = pmsContributionReference(c);
+    const matches = active.filter(flow => flowKey(flow) === key && (
+      !reference || !pmsContributionReference(flow) || reference === pmsContributionReference(flow)));
+    const candidateKey = `${key}|${reference || ""}`;
+    if (seenCandidates.has(candidateKey) || (matches.length &&
+      matches.filter(flow => flow.sourceType === "MANUAL").length <= 1)) {
       skipped.push(c);
     } else {
-      seen.add(key);
+      seenCandidates.add(candidateKey);
       toInsert.push(c);
     }
   }
-  return { toInsert, skipped };
+  const pending = toInsert.map((flow, index) => ({ ...flow, id: `pending:${index}`, sourceType: "STATEMENT" }));
+  const completeReview = reconcilePmsContributionDuplicates([...active, ...pending]);
+  if (completeReview.ambiguous.size) throw new PmsStatementValidationError(
+    "A statement contribution has multiple possible manual matches within three days. Review the dates and transfer references before importing.");
+  const duplicateIds = new Set([...completeReview.duplicates.keys()].map(flow => flow.id));
+  const fresh = toInsert.filter((flow, index) => {
+    if (!duplicateIds.has(`pending:${index}`)) return true;
+    skipped.push(flow); return false;
+  });
+  return { toInsert: fresh, skipped };
 }

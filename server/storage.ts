@@ -1289,8 +1289,12 @@ export class DatabaseStorage implements IStorage {
     const client = tx ?? db;
     const native = await client.select().from(pmsCashFlows)
       .where(eq(pmsCashFlows.portfolioId, portfolioId)).orderBy(desc(pmsCashFlows.date));
-    if (native.length) return native;
     const [portfolio] = await client.select().from(portfolios).where(eq(portfolios.id, portfolioId));
+    if (native.length) return native.map(row => ({
+      ...row, pmsLedger: portfolio?.type === "PMS",
+      fundGroupKey: portfolio?.type === "PMS"
+        ? `${portfolio.name.trim().replace(/\s+/g, " ").toUpperCase()}::${portfolio.entityId || ""}::${String(portfolio.currency || "INR").toUpperCase()}` : row.fundGroupKey,
+    }));
     const provenance = String(portfolio?.provenance || "");
     if (portfolio?.type !== "ALTERNATIVES" || !provenance.startsWith("fixed_income:")) return native;
     const sourceId = provenance.slice("fixed_income:".length);

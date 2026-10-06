@@ -23,7 +23,7 @@ export function buildPmsXirrReview(input: Parameters<typeof calculatePmsStatemen
   });
 }
 
-const key = (flow: { date: string; type: string; amount: number }) => `${flow.date}:${flow.type}:${Number(flow.amount).toFixed(2)}`;
+const key = (flow: { date: string; type: string; amount: number }) => `${flow.date}:${flow.type === "CONTRIBUTION" ? "INVESTMENT" : flow.type}:${Number(flow.amount).toFixed(2)}`;
 /** Read-time join: historical dated money movements + newest independent valuation.
  * Never create a cash flow from snapshot purchase cost or market value.
  */
@@ -47,12 +47,13 @@ export function calculatePmsStatementPerformance(input: {
   const terminalDating = terminal ? dating(terminal) : { date: null, sourceDate: null, assumption: null };
   const terminalDate = terminalDating.date;
   const value = terminal?.latest.totalValue;
-  const active = activeCashFlows(input.flows);
+  const active = activeCashFlows(input.flows, true);
   const byId = new Map(input.flows.filter(flow => flow.id).map(flow => [flow.id!, flow]));
   function matchingActive(flow: any) {
     const originals = new Set(input.flows.filter(row => key(row) === key(flow)).map(row => row.id).filter(Boolean));
     return active.filter(row => {
       if (key(row) === key(flow)) return true;
+      if (row.duplicateStatementFlows?.some(statement => key(statement) === key(flow))) return true;
       let id = row.supersedesId;
       const seen = new Set<string>();
       while (id && !seen.has(id)) {
@@ -114,12 +115,16 @@ export function calculatePmsStatementPerformance(input: {
     .map(flow => assetDateToIso(flow.date)!).sort()[0];
   let comparison = calculatePmsXirrComparison({
     scope: { currency: input.currency, entityId: input.entityId },
-    flows: input.flows, currentValue: value == null ? NaN : Number(value), terminalDate,
+    flows: active, currentValue: value == null ? NaN : Number(value), terminalDate,
     reportedXirrPct: reported.valuePct, expectedOpeningDate,
     includeCashFlows: true,
   });
   const blocked = missingExtractedFlows > 0 || unreadableFlowRows > 0;
   const calculationWarnings: string[] = [];
+  const duplicateStatementFlows = active.flatMap(flow =>
+    (flow.duplicateStatementFlows || []).map(statement => ({ ...statement, manualDate: flow.date, manualId: flow.id })));
+  if (duplicateStatementFlows.length) calculationWarnings.push(
+    `${duplicateStatementFlows.length} statement contribution(s) already recorded manually were counted once. Exact amounts matched within three calendar days; actual manual transfer dates and original statement evidence were retained.`);
   // A small date mismatch is not missing money. Keep actual ledger dates and
   // assess its effect rather than silently repairing history or bypassing gaps.
   const openingGapDays = firstContributionDate && expectedOpeningDate
@@ -127,7 +132,7 @@ export function calculatePmsStatementPerformance(input: {
   if (!blocked && comparison.missingOpeningInvestment && openingGapDays > 0 && openingGapDays <= 3) {
     const actual = calculatePmsXirrComparison({
       scope: { currency: input.currency, entityId: input.entityId },
-      flows: input.flows, currentValue: value == null ? NaN : Number(value), terminalDate,
+      flows: active, currentValue: value == null ? NaN : Number(value), terminalDate,
       reportedXirrPct: reported.valuePct, expectedOpeningDate: firstContributionDate, includeCashFlows: true,
     });
     const alternate = calculatePmsXirrComparison({
@@ -147,6 +152,14 @@ export function calculatePmsStatementPerformance(input: {
   const calculated = blocked ? null : comparison.calculatedPostTaxXirr;
   return {
     ...comparison,
+    duplicateStatementFlows,
+    capitalReconciliation: {
+      contributedCapital: comparison.totalInvested,
+      returnedCapital: comparison.totalReturned,
+      netCashCapital: comparison.netInvested,
+      sourceSnapshotCost: terminal?.holdings.reduce((sum, holding) =>
+        sum + Number(holding.pmsLedgerCapital?.sourcePurchaseValue ?? holding.purchaseValue ?? 0), 0) ?? null,
+    },
     calculatedXirr: blocked ? null : comparison.calculatedXirr,
     calculatedPostTaxXirr: calculated,
     xirrCashFlows: blocked ? [] : comparison.xirrCashFlows,

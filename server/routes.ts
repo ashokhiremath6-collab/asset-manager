@@ -7815,7 +7815,11 @@ export async function registerRoutes(
         const { buildPmsFundGroupKey } = await import("./pms-cash-flow-xirr");
         const fundGroupKey = buildPmsFundGroupKey({ name, entityId, currency });
         const evidence = `[from statement dated ${asOfDate}${req.file?.originalname ? `: ${req.file.originalname}` : ""}]`;
-        for (const f of flowsToInsert) {
+        const finalGroup = (await storage.getPortfolios(undefined, tenantId, tx)).filter(
+          p => p.type === "PMS" && buildPmsFundGroupKey(p) === fundGroupKey);
+        const finalExisting = (await Promise.all(finalGroup.map(p => storage.getPmsCashFlows(p.id, tx)))).flat();
+        const finalFlows = dedupeCapitalFlows(flowsToInsert, finalExisting).toInsert;
+        for (const f of finalFlows) {
           await tx.insert(schema.pmsCashFlows).values({
             portfolioId: portfolio.id,
             date: f.date,
@@ -19274,7 +19278,7 @@ RULES:
         const stored = await tx.select().from(pmsCashFlows).where(and(
           eq(pmsCashFlows.tenantId, tenantId), inArray(pmsCashFlows.portfolioId, group.map(p => p.id)),
         )).for("update");
-        const active = activeCashFlows(stored);
+        const active = activeCashFlows(stored, true);
         if (active.some(row => row.currency !== (portfolio.currency || "INR") || (row.entityId && row.entityId !== portfolio.entityId)))
           throw new Error("Existing cash-flow ownership or currency conflicts with this PMS. Review the ledger first.");
         const review = reconcilePmsHistory(input, active, new Date().toISOString().slice(0, 10));

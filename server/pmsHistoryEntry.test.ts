@@ -49,5 +49,5 @@ test("history endpoint enforces tenant role, locked group, reconciliation and at
   assert.match(source, /pg_advisory_xact_lock/);
   assert.match(source, /buildPmsFundGroupKey\(p\) === groupKey/);
   assert.ok(source.indexOf("if (review.gaps.length)") < source.indexOf("storage.createPmsCashFlow"));
-  assert.match(source, /activeCashFlows\(stored\)/);
+  assert.match(source, /activeCashFlows\(stored, true\)/);
 });

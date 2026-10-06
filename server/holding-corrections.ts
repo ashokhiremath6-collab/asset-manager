@@ -507,7 +507,7 @@ export async function overlayHoldingRows<T extends Record<string, any>>(
     list.push(correction);
     byHolding.set(correction.holdingId, list);
   }
-  return rows.map(originalSourceValues => {
+  const effective = rows.map(originalSourceValues => {
     // Reconciled STF rows retain statement identity/date alongside source evidence.
     const raw = originalSourceValues.rawRowJson;
     const sourceValues = family === "equity_line" && originalSourceValues.bucket === "STF" && raw?.reconciliationRunId
@@ -535,6 +535,11 @@ export async function overlayHoldingRows<T extends Record<string, any>>(
       },
     };
   });
+  if (family === "equity_holding") {
+    const { projectPmsLedgerCapital } = await import("./pms-ledger-capital");
+    return projectPmsLedgerCapital(tx, tenantId, effective);
+  }
+  return effective;
 }
 
 /** Build a successor snapshot row from effective values, never UI-only metadata. */

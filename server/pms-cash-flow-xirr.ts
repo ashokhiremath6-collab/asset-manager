@@ -12,6 +12,15 @@ export interface PmsCashFlowForXirr {
   currency?: string | null;
   entityId?: string | null;
   portfolioId?: string | null;
+  tenantId?: string | null;
+  fundGroupKey?: string | null;
+  sourceType?: string | null;
+  description?: string | null;
+  evidenceReference?: string | null;
+  /** Read-time flags, never persisted financial transactions. */
+  pmsLedger?: boolean;
+  deduplicationIssue?: string | null;
+  duplicateStatementFlows?: Array<{ id?: string | null; date: string; type: string; amount: number; description?: string | null }>;
 }
 
 export type CashFlowScope = {
@@ -22,6 +31,7 @@ export type CashFlowScope = {
 
 /** Parent identity is authoritative; never silently drop contradictory money. */
 export function cashFlowScopeIssue(flow: PmsCashFlowForXirr, scope?: CashFlowScope): string | null {
+  if (flow.deduplicationIssue) return flow.deduplicationIssue;
   if (!scope) return null;
   if (flow.currency && flow.currency.trim().toUpperCase() !== scope.currency.trim().toUpperCase()) {
     return "Saved cash-flow currency conflicts with this asset. Review the original entries before calculating XIRR.";
@@ -60,14 +70,81 @@ function isoDate(raw: string | null | undefined): Date | null {
     : null;
 }
 
-export function activeCashFlows<T extends PmsCashFlowForXirr>(flows: T[]): T[] {
+export function activeCashFlows<T extends PmsCashFlowForXirr>(flows: T[], pms?: boolean): T[] {
   const superseded = new Set(
     flows
       .map((flow) => flow.supersedesId)
       .filter((id): id is string => typeof id === "string" && id.length > 0),
   );
-  return flows.filter((flow) =>
+  const active = flows.filter((flow) =>
     flow.entryKind !== "REVERSAL" && (!flow.id || !superseded.has(flow.id)));
+  return pms === true || (pms !== false && active.some(flow => flow.pmsLedger))
+    ? reconcilePmsContributionDuplicates(active).flows : active;
+}
+
+export function pmsContributionReference(flow: Pick<PmsCashFlowForXirr, "evidenceReference" | "description">): string | null {
+  const explicit = flow.evidenceReference?.trim().toUpperCase();
+  return explicit && /^[A-Z0-9]{12,32}$/.test(explicit) ? explicit
+    : flow.description?.toUpperCase().match(/\bUTR(?:\s+REFERENCE)?(?:\s+NUMBER)?\s*[:#-]?\s*([A-Z0-9]{12,32})\b/)?.[1] || null;
+}
+
+/** Exact paise and a unique manual/statement pair within three calendar days.
+ * Retain the bank-transfer date and both sources. Never merge two manual
+ * transfers, other payment types, conflicting references or ambiguous pairs.
+ * Call only on a PMS ledger (or a caller-validated mandate import).
+ */
+export function reconcilePmsContributionDuplicates<T extends PmsCashFlowForXirr>(active: T[]) {
+  const source = (flow: T) => flow.sourceType?.toUpperCase() === "STATEMENT"
+    || flow.sourceType?.toUpperCase() === "IMPORT"
+    || /\[from statement dated \d{4}-\d{2}-\d{2}:/i.test(flow.description || "") ? "STATEMENT"
+      : flow.sourceType?.toUpperCase() === "MANUAL" ? "MANUAL" : "UNKNOWN";
+  const sameScope = (a: T, b: T) => {
+    if (a.pmsLedger === false || b.pmsLedger === false) return false;
+    if (a.tenantId && b.tenantId && a.tenantId !== b.tenantId) return false;
+    if (a.entityId && b.entityId && a.entityId !== b.entityId) return false;
+    if ((a.currency || "INR").toUpperCase() !== (b.currency || "INR").toUpperCase()) return false;
+    // Legacy manual-corpus rows used name-only keys. The same persisted
+    // portfolio, tenant, owner and currency is stronger than that stale label.
+    if (a.portfolioId && a.portfolioId === b.portfolioId && (
+      !a.fundGroupKey || !b.fundGroupKey
+      || a.fundGroupKey.split("::")[0] === b.fundGroupKey.split("::")[0])) return true;
+    if (a.fundGroupKey && b.fundGroupKey) return a.fundGroupKey === b.fundGroupKey;
+    return !a.portfolioId || !b.portfolioId || a.portfolioId === b.portfolioId;
+  };
+  const manuals = active.filter(flow => source(flow) === "MANUAL" && CONTRIBUTION_TYPES.has(flow.type));
+  const statements = active.filter(flow => source(flow) === "STATEMENT" && CONTRIBUTION_TYPES.has(flow.type));
+  const possible = new Map<T, T[]>();
+  const reverse = new Map<T, T[]>();
+  for (const statement of statements) {
+    const matches = manuals.filter(manual => {
+      const a = isoDate(manual.date), b = isoDate(statement.date);
+      const leftRef = pmsContributionReference(manual), rightRef = pmsContributionReference(statement);
+      return a && b && sameScope(manual, statement)
+        && Number(manual.amount) > 0 && Number(statement.amount) > 0
+        && Math.round(Number(manual.amount) * 100) === Math.round(Number(statement.amount) * 100)
+        && Math.abs(a.getTime() - b.getTime()) <= 3 * 86_400_000
+        && (!leftRef || !rightRef || leftRef === rightRef);
+    });
+    possible.set(statement, matches);
+    for (const manual of matches) reverse.set(manual, [...(reverse.get(manual) || []), statement]);
+  }
+  const duplicates = new Map<T, T>();
+  const ambiguous = new Set<T>();
+  for (const [statement, matches] of possible) {
+    if (matches.length === 1 && reverse.get(matches[0])?.length === 1) duplicates.set(statement, matches[0]);
+    else if (matches.length) { ambiguous.add(statement); matches.forEach(manual => ambiguous.add(manual)); }
+  }
+  const flows = active.filter(flow => !duplicates.has(flow)).map(flow => {
+    const linked = [...duplicates].filter(([, manual]) => manual === flow).map(([statement]) => ({
+      id: statement.id, date: statement.date, type: statement.type, amount: statement.amount, description: statement.description,
+    }));
+    if (!linked.length && !ambiguous.has(flow)) return flow;
+    return { ...flow,
+      duplicateStatementFlows: [...(flow.duplicateStatementFlows || []), ...linked],
+      ...(ambiguous.has(flow) ? { deduplicationIssue: "More than one manual or statement contribution matches the same amount within three days. Review the transfer references before calculating PMS performance." } : {}),
+    };
+  });
+  return { flows, duplicates, ambiguous };
 }
 
 export function selectReportedPmsXirrPct(

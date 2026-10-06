@@ -5,7 +5,11 @@ description: Rules for statement-extracted pms_cash_flows rows — dedupe scope,
 
 Statement import (both the per-fund "Add Statement" flow and create-new import) can extract dated capital flows (INVESTMENT / WITHDRAWAL / DISTRIBUTION) and record them into pms_cash_flows.
 
-**Rule:** Candidate flows must be deduped against ALL existing flows of the fund's group — portfolios with the same normalized name + entityId + currency — keyed by ISO date + type + absolute amount (2dp). Never insert without this check.
+**Rule:** Candidate flows must be deduped against the active correction-resolved flows of the full mandate group (normalized name + owner + currency). INVESTMENT and CONTRIBUTION are aliases. Match a statement contribution to a uniquely matching manual contribution at exact paise within three calendar days; retain the manual transfer date and both sources. Conflicting transfer references or competing matches require review, not automatic merging. Never merge two manual transfers or apply this date window to income/withdrawals or other asset classes.
+
+**Why:** Statement settlement dates differ from manually entered bank-transfer dates, including a three-day difference. Exact-date dedup inflated contributions, while a stale saved capital figure understated summary capital. Original rows must remain audit evidence rather than being deleted.
+
+**How to apply:** Use the same PMS-only reconciliation for imports, continuity checks, history, XIRR and period calculations. Wealth summaries use dated contributions less returned value at the valuation boundary when opening evidence is present; preserve snapshot cost separately as source evidence. Legacy manual-corpus group keys can contain only the fund name: trust validated parent scope, not that shortened label. Recheck imports inside the atomic save.
 
 **Why:** PMS statements usually repeat the fund's full contribution history, and re-imports create new portfolio rows; without group-wide dedupe every re-import would double-count money movements and corrupt period IRR.
 

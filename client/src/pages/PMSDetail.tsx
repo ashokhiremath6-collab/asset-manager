@@ -434,6 +434,25 @@ export function PerformanceTaxSection({ portfolioId, currency, fundName, ownerNa
         </div>
         {irrData && (
           <>
+          {assetLabel === "PMS" && !!irrData.duplicateStatementFlows?.length && (
+            <div className="rounded-md border bg-muted/30 p-3 text-sm" data-testid="pms-contribution-deduplication">
+              <p className="font-medium">Manual contributions and matching statement entries are counted once.</p>
+              <p>Amounts match exactly within three calendar days. The manual bank-transfer dates are used; original statement entries remain retained as evidence.</p>
+              <details className="mt-2"><summary className="cursor-pointer">View matched statement entries</summary>
+                {irrData.duplicateStatementFlows.map((flow: any, index: number) => <p key={flow.id || index}>
+                  {fmtAmt(flow.amount)} · manual {formatAssetDate(flow.manualDate)} · statement {formatAssetDate(flow.date)}
+                </p>)}
+              </details>
+            </div>
+          )}
+          {assetLabel === "PMS" && irrData.capitalReconciliation && (
+            <p className="text-xs text-muted-foreground" data-testid="pms-capital-provenance">
+              Contributions through this valuation: {fmtAmt(irrData.capitalReconciliation.contributedCapital)}.
+              Returned cash: {fmtAmt(irrData.capitalReconciliation.returnedCapital)}.
+              Invested capital in wealth summaries uses contributions less returned cash.
+              {" "}Original saved snapshot capital/cost: {fmtAmt(irrData.capitalReconciliation.sourceSnapshotCost)}; retained as source evidence, not an additional contribution.
+            </p>
+          )}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <MetricTile label="Total Inflows" value={fmtAmt(irrData.recordedTotalInvested == null ? null
               : irrData.recordedTotalInvested + (irrData.openingPurchaseUsed?.amount || 0))}

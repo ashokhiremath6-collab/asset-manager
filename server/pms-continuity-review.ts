@@ -21,7 +21,7 @@ export async function reviewPmsContinuity(tx: TenantDbTx, input: {
   const ids = group.map(row => row.id);
   const historyRows = ids.length ? await tx.select().from(snapshots).where(inArray(snapshots.portfolioId, ids)) : [];
   const ledger = ids.length ? await tx.select().from(pmsCashFlows).where(and(eq(pmsCashFlows.tenantId, input.tenantId), inArray(pmsCashFlows.portfolioId, ids))) : [];
-  const active = activeCashFlows(ledger);
+  const active = activeCashFlows(ledger, true);
   const pending = dedupeCapitalFlows(input.pendingFlows, ledger).toInsert;
   const holdings = historyRows.length ? await tx.select().from(equityHoldings).where(inArray(equityHoldings.snapshotId, historyRows.map(row => row.id))) : [];
   const effective = await overlayHoldingRows(tx, input.tenantId, "equity_holding", holdings);
