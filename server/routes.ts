@@ -98,6 +98,7 @@ import { reconcileDbsPreviewGroup, scopeDbsEntityEvidence } from "./dbs-lrs-prev
 import { matchesWealthReconciliationReceipt, storeWealthReconciliationReceipt, validateWealthRegisterParseSession, type WealthRegisterParseSession } from "./wealth-register-session";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { unlockPdfIfNeeded, isPdfUpload } from "./pdf-unlock";
+import { retainPmsStatementSource, pmsStatementSource } from "./pms-statement-upload";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript, extractPdfText } from "./concall-summary";
 import { generateAiForecast, type AiForecastContext, type ForensicSummary } from "./ai-forecast";
 import { fetchExchangePdf } from "./exchange-pdf";
@@ -1851,6 +1852,7 @@ async function unlockReqPdfs(req: ExpressRequest, res: Response, tenantId: strin
   ];
   for (const f of list) {
     if (!isPdfUpload(f.originalname, f.mimetype)) continue;
+    if (req.path.startsWith("/api/pms/")) retainPmsStatementSource(f);
     try {
       f.buffer = await unlockPdfIfNeeded(f.buffer, tenantId, typeof req.body?.password === "string" ? req.body.password : undefined);
     } catch (err: any) {
@@ -7626,7 +7628,7 @@ export async function registerRoutes(
       const { parsePmsStatement } = await import("./screenshot-parser");
       const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname);
       res.json({ ...result, statementReceipt: result.capitalEvidence
-        ? issuePmsStatementReceipt(result.capitalEvidence, file.buffer, tenantId, getUserId(req)) : null });
+        ? issuePmsStatementReceipt(result.capitalEvidence, pmsStatementSource(file), tenantId, getUserId(req)) : null });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to parse statement" });
     }
@@ -7734,7 +7736,7 @@ export async function registerRoutes(
           : [];
         assertPmsStatementDateAvailable(sameGroupStatements, asOfDate);
         const capitalEvidence = req.file
-          ? verifyPmsStatementReceipt(req.body?.statementReceipt, req.file.buffer, tenantId, userId) : null;
+          ? verifyPmsStatementReceipt(req.body?.statementReceipt, pmsStatementSource(req.file), tenantId, userId) : null;
         if (capitalEvidence) {
           flowsToInsert = validatePmsFlowSelection(capitalEvidence,
             typeof req.body?.capitalFlows === "string" && req.body.capitalFlows.trim()
@@ -7748,7 +7750,7 @@ export async function registerRoutes(
         const continuity = await reviewPmsContinuity(tx, {
           tenantId, actorId: userId, scope: { name, entityId, currency }, asOfDate, currentValue, rSI,
           figures: { pmsCapital, irrPct, r1m, r3m, r1y, r3y, r5y },
-          pendingFlows: flowsToInsert, file: req.file?.buffer, token: req.body?.continuityToken, reason: req.body?.continuityReason,
+          pendingFlows: flowsToInsert, file: req.file ? pmsStatementSource(req.file) : undefined, token: req.body?.continuityToken, reason: req.body?.continuityReason,
         });
         flowsSkipped += flowsToInsert.length - continuity.pendingFlows.length;
         flowsToInsert = continuity.pendingFlows;
@@ -7916,7 +7918,7 @@ export async function registerRoutes(
         ? (await import("./alternative-statement-review")).alternativeStatementReview(result)
         : result;
       res.json({ ...reviewed, statementReceipt: result.capitalEvidence
-        ? issuePmsStatementReceipt(result.capitalEvidence, file.buffer, tenantId, getUserId(req)) : null });
+        ? issuePmsStatementReceipt(result.capitalEvidence, pmsStatementSource(file), tenantId, getUserId(req)) : null });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to parse statement" });
     }
@@ -8030,7 +8032,7 @@ export async function registerRoutes(
           assertPmsStatementDateAvailable(sameGroupStatements, asOfDate);
         }
         const capitalEvidence = req.file && portfolio.type === "PMS"
-          ? verifyPmsStatementReceipt(req.body?.statementReceipt, req.file.buffer, tenantId, getUserId(req)) : null;
+          ? verifyPmsStatementReceipt(req.body?.statementReceipt, pmsStatementSource(req.file), tenantId, getUserId(req)) : null;
         if (capitalEvidence) {
           capitalFlowTools ??= await import("./pms-capital-flows");
           capitalFlowCandidates = validatePmsFlowSelection(capitalEvidence,
@@ -8046,7 +8048,7 @@ export async function registerRoutes(
         const continuity = portfolio.type === "PMS" ? await reviewPmsContinuity(tx, {
           tenantId, actorId: getUserId(req), scope: portfolio, asOfDate, currentValue, rSI,
           figures: { pmsCapital, irrPct, r1m, r3m, r1y, r3y, r5y, purchaseDate },
-          pendingFlows: capitalFlowCandidates, file: req.file?.buffer, token: req.body?.continuityToken, reason: req.body?.continuityReason,
+          pendingFlows: capitalFlowCandidates, file: req.file ? pmsStatementSource(req.file) : undefined, token: req.body?.continuityToken, reason: req.body?.continuityReason,
         }) : null;
         if (purchaseDate && !portfolio.purchaseDate) {
           await storage.updatePortfolio(portfolio.id, { purchaseDate }, tx);

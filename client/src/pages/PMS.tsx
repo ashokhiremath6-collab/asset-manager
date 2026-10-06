@@ -1128,6 +1128,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
   const [fileName, setFileName] = useState<string | null>(null);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [statementReview, setStatementReview] = useState<any>(null);
+  const parseGeneration = useRef(0);
   const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
   const [capitalFlows, setCapitalFlows] = useState<ExtractedCapitalFlow[]>([]);
   const [flowsSelected, setFlowsSelected] = useState<boolean[]>([]);
@@ -1135,6 +1136,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
   const sym = !pms ? "₹" : pms.currency === "USD" ? "$" : pms.currency === "EUR" ? "€" : pms.currency === "GBP" ? "£" : "₹";
 
   const reset = () => {
+    parseGeneration.current++;
     setStatementReview(null);
     setFileName(null);
     setUploadedFile(null);
@@ -1148,12 +1150,14 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
 
   const handleFile = async (file: File | undefined | null) => {
     if (!file || !pms) return;
+    const generation = ++parseGeneration.current;
     setStatementReview(null);
     setFileName(file.name);
     setUploadedFile(file);
     setParsing(true);
     try {
       const r = await api.parsePmsStatement(pms.id, file);
+      if (generation !== parseGeneration.current) return;
       setStatementReview(r);
       setForm({
         asOfDate: r.asOfDate || "",
@@ -1170,9 +1174,10 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
         toast({ title: "Extracted", description: "Review the figures below, then save." });
       }
     } catch (err: any) {
+      if (generation !== parseGeneration.current) return;
       toast({ title: "Could not read statement", description: err.message, variant: "destructive" });
     } finally {
-      setParsing(false);
+      if (generation === parseGeneration.current) setParsing(false);
     }
   };
 

@@ -9,3 +9,9 @@ Rule: any flow that creates a portfolio and then saves its first data (snapshot/
 PMS statement attachments are private financial documents and require an exact, non-null tenant match for listing, viewing, and downloading.
 **Why:** ordinary legacy-row compatibility may accept null tenant ownership, but that fallback is unsafe for original financial documents.
 **How to apply:** resolve every document through its snapshot and portfolio, return not-found for null or mismatched tenants, and never include file bytes in vault listing responses.
+
+PMS review and continuity receipts must bind the original uploaded bytes, not the PDF produced by unlocking.
+
+**Why:** qpdf can regenerate document IDs on each decryption. The same encrypted source uploaded for review and save then produces different unlocked fingerprints and incorrectly fails file verification.
+
+**How to apply:** Capture original bytes before unlocking, keep parsers on unlocked bytes, and use original bytes for both receipt issuance and verification. Retain tenant, actor, expiry and changed-file checks. Reject stale parse responses when the user selects a different file.

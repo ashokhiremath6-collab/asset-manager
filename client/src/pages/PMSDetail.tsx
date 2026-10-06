@@ -1,4 +1,4 @@
-import { useState, Fragment } from "react";
+import { useState, useRef, Fragment } from "react";
 import PmsCapitalReview from "@/components/PmsCapitalReview";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
@@ -719,6 +719,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
   const [fileName, setFileName] = useState<string | null>(null);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [statementReview, setStatementReview] = useState<any>(null);
+  const parseGeneration = useRef(0);
   const [parseWarning, setParseWarning] = useState<{ type: "wrong_doc" | "partial"; message: string } | null>(null);
   const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
   const [capitalFlows, setCapitalFlows] = useState<ExtractedCapitalFlow[]>([]);
@@ -727,6 +728,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
   const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : currency;
 
   const reset = () => {
+    parseGeneration.current++;
     setStatementReview(null);
     setFileName(null);
     setUploadedFile(null);
@@ -739,6 +741,8 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
 
   const handleFile = async (file: File | undefined | null) => {
     if (!file) return;
+    const generation = ++parseGeneration.current;
+    setStatementReview(null);
     setFileName(file.name);
     setUploadedFile(file);
     setParsing(true);
@@ -746,6 +750,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     setParseWarning(null);
     try {
       const r = await api.parsePmsStatement(portfolioId, file, fundName);
+      if (generation !== parseGeneration.current) return;
       setStatementReview(r);
 
       // Hard-block: server signals non-PMS document
@@ -791,9 +796,10 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
         });
       }
     } catch (err: any) {
+      if (generation !== parseGeneration.current) return;
       setParseWarning({ type: "wrong_doc", message: err.message || "Could not read the statement." });
     } finally {
-      setParsing(false);
+      if (generation === parseGeneration.current) setParsing(false);
     }
   };
 
