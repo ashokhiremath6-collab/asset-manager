@@ -133,3 +133,17 @@ mtime_ms = 1790759598295
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/0b606dce-c62c-4dc5-bee5-f9bb7eb57d2d/6f0e3bf9-1c56-44ee-9fee-24cf5072483c"
 storage_version_token = "1790759632090828"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "CyY1WD7SJlkMEMV2pK8G3"
+uri = "file://attached_assets/portfolio-integrity-review-2026-10-07.html"
+type = "html"
+title = "Full portfolio integrity approval table"
+description = "All 78 findings in one table: 75 missing holding references and 3 manual/statement pairs, with full record IDs, amounts, dates, audit states and recommended dispositions. Read-only production review."
+logical_id = "687a6421-a1ae-4ef6-911c-5598cc0ea547"
+content_hash = "sha256:d75c9c04d615a0d0d410551f19c65dae118ed303656490f92f85dd563d0ade38"
+size = 176743
+mtime_ms = 1791397253287
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/687a6421-a1ae-4ef6-911c-5598cc0ea547/b44eb7bb-1224-47c7-a98c-3a7a672394fc"
+storage_version_token = "1791397256701294"
+content_type = "text/html"

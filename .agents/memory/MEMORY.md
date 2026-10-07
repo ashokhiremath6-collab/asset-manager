@@ -119,3 +119,4 @@
 - [LRS coupon exits](lrs-coupon-exits.md) — investigate linked sales before interpreting INR-only bond marks; complete exits close positions, partial unit ratios cannot value bonds.
 - [Task-branch privacy purges](task-branch-privacy-purges.md) — cleaning a task branch does not purge its shared upstream refs; coordinate upstream history cleanup separately.
 - [360 ONE annual report evidence](iifl-annual-report-evidence.md) — annual reports mix prior opening balances, sales, cash lines and TDS; retain them separately until flows are reconciled.
+- [Production reconciliation finality](production-reconciliation-finality.md) — reconciled production positions are final; integrity repairs require exact reviewed items and explicit approval.
