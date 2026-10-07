@@ -3,7 +3,21 @@ export type DailyQuote = {
   currency: string | null;
   source?: "screener" | "yahoo";
   observedAt?: string;
+  priceBasis?: "completed-close";
 };
+
+/** FX is a separate feed; this policy applies to overseas security quotes. */
+export function requiresCompletedClose(symbol: string): boolean {
+  return !/\.(NS|BO)$/i.test(symbol) && !/=X$/i.test(symbol);
+}
+
+export function isCompletedMarketQuote(quote: DailyQuote | undefined, symbol: string, now = new Date()): boolean {
+  const date = quoteDate(quote, symbol);
+  return !!quote && quote.priceBasis === "completed-close" && !!date
+    && Number.isFinite(quote.price) && quote.price > 0
+    && Date.parse(quote.observedAt!) <= now.getTime()
+    && date <= expectedQuoteDate(symbol, now);
+}
 
 /** Expected weekday close, not a claim that an exchange holiday was a session. */
 export function expectedQuoteDate(symbol: string, now = new Date()): string {
@@ -31,6 +45,7 @@ export function quoteDate(quote: DailyQuote | undefined, symbol: string): string
 }
 
 export function isQuoteCurrent(quote: DailyQuote | undefined, symbol: string, now = new Date()): boolean {
+  if (requiresCompletedClose(symbol) && !isCompletedMarketQuote(quote, symbol, now)) return false;
   const date = quoteDate(quote, symbol);
   return !!date && !!quote && Number.isFinite(quote.price) && quote.price > 0
     && Date.parse(quote.observedAt!) <= now.getTime()
@@ -38,6 +53,11 @@ export function isQuoteCurrent(quote: DailyQuote | undefined, symbol: string, no
 }
 
 export function shouldReplaceQuote(previous: DailyQuote | undefined, next: DailyQuote, symbol: string): boolean {
+  if (requiresCompletedClose(symbol)) {
+    if (!isCompletedMarketQuote(next, symbol)) return false;
+    // A verified prior close must replace an unverified newer intraday cache.
+    if (!isCompletedMarketQuote(previous, symbol)) previous = undefined;
+  }
   const nextDate = quoteDate(next, symbol);
   const previousDate = quoteDate(previous, symbol);
   if (!nextDate) return false;
@@ -68,5 +88,6 @@ export function retainDailyQuoteProvenance(quote: DailyQuote): DailyQuote {
     currency: quote.currency,
     ...(quote.source ? { source: quote.source } : {}),
     ...(quote.observedAt ? { observedAt: quote.observedAt } : {}),
+    ...(quote.priceBasis ? { priceBasis: quote.priceBasis } : {}),
   };
 }

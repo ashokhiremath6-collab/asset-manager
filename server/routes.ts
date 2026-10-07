@@ -27,7 +27,8 @@ import { alternativePurchaseSummary } from "./alternative-purchase-summary";
 import { calculateMfHoldingPerformance, qualifyMfPositionRoundoff, qualifyMfClosedPosition } from "./mf-holding-performance";
 import { mfStatementCoversTrade, correctedMfHistoryMode, reviewMfStatementHistory, applyMfStatementHistory } from "./mf-statement-history";
 import { buildMfPortfolioPositions } from "./mf-portfolio-positions";
-import { retainDailyQuoteProvenance, expectedQuoteDate, isQuoteCurrent, quoteDate, shouldReplaceQuote, type DailyQuote } from "./daily-quote";
+import { retainDailyQuoteProvenance, expectedQuoteDate, isQuoteCurrent, quoteDate, shouldReplaceQuote, requiresCompletedClose, isCompletedMarketQuote, type DailyQuote } from "./daily-quote";
+import { selectCompletedMarketClose } from "./completed-market-close";
 import { refreshOfficialNseSymbols } from "./nse-symbol-directory";
 import { valueEquityLine } from "./equity-line-valuation";
 import {
@@ -807,7 +808,7 @@ const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
 const LIVE_QUOTE_LEASE_CACHE_KEY = `${LIVE_QUOTE_DB_CACHE_KEY}:lease`;
 // Revision 16 includes raw Yahoo GBp/GBX handling. Older persisted London
 // GBP bytes are unit-ambiguous and must not be used for valuation.
-const LIVE_QUOTE_RESOLVER_VERSION = 18;
+const LIVE_QUOTE_RESOLVER_VERSION = 19;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -981,7 +982,9 @@ async function getLiveQuotes(symbols: string[]): Promise<Record<string, DailyQuo
   const prices: Record<string, DailyQuote> = {};
   for (const s of Array.from(new Set(symbols))) {
     const cached = liveQuoteCache.get(s);
-    if (cached) prices[s] = retainDailyQuoteProvenance(cached);
+    if (cached && (!requiresCompletedClose(s) || isCompletedMarketQuote(cached, s))) {
+      prices[s] = retainDailyQuoteProvenance(cached);
+    }
   }
   return prices;
 }
@@ -1087,6 +1090,7 @@ export async function fetchClosingQuotes(
     const list = Array.isArray(quotes) ? quotes : [quotes];
     const accepted: Record<string, DailyQuote> = {};
     for (const q of list) {
+      if (q?.symbol && requiresCompletedClose(q.symbol)) continue;
       const price = q?.regularMarketPrice;
       const marketTime = q?.regularMarketTime instanceof Date
         ? q.regularMarketTime.getTime()
@@ -1203,11 +1207,55 @@ export async function fetchClosingQuotes(
     }
   }
   const screenerPromise = runScreenerRefinement();
+  // Overseas securities use completed daily candles, not regularMarketPrice.
+  // Bound concurrency and reuse already-verified closes during other retries.
+  const foreignSymbols = unique.filter(requiresCompletedClose);
+  let foreignCursor = 0;
+  const foreignClosePromise = Promise.all(
+    Array.from({ length: Math.min(4, foreignSymbols.length) }, async () => {
+      while (foreignCursor < foreignSymbols.length) {
+        const symbol = foreignSymbols[foreignCursor++];
+        const now = new Date();
+        const cached = options.cachedQuotes?.get(symbol);
+        if (cached && isQuoteCurrent(cached, symbol, now)) {
+          prices[symbol] = retainDailyQuoteProvenance(cached);
+          continue;
+        }
+        const remaining = (options.refreshDeadline || Infinity) - Date.now();
+        if (remaining <= 0) return;
+        try {
+          const chart = await withProviderTimeout(
+            yahooFinanceRoutes.chart(symbol, {
+              period1: new Date(now.getTime() - 21 * 24 * 60 * 60 * 1000),
+              period2: now,
+              interval: "1d",
+            }, { validateResult: false }),
+            Math.min(8_000, remaining),
+            "completed close timeout",
+          );
+          // Use the request's clock: crossing a cutoff while fetching must
+          // not turn a previously incomplete candle into a verified close.
+          const quote = selectCompletedMarketClose(symbol, chart, now);
+          if (quote) {
+            prices[symbol] = quote;
+            await withProviderTimeout(
+              reportProgress({ [symbol]: quote }),
+              Math.max(250, (options.refreshDeadline || Date.now() + 30_000) - Date.now()),
+              "completed close persistence timeout",
+            );
+          }
+        } catch {
+          console.warn(`[eod-market-data] Completed daily close unavailable for ${symbol}`);
+        }
+      }
+    }),
+  );
   const batchSize = 10;
   // Capture a complete, fresh Yahoo fallback concurrently with Screener.
   const yahooBatches: string[][] = [];
-  for (let i = 0; i < unique.length; i += batchSize) {
-    yahooBatches.push(unique.slice(i, i + batchSize));
+  const latestQuoteSymbols = unique.filter(symbol => !requiresCompletedClose(symbol));
+  for (let i = 0; i < latestQuoteSymbols.length; i += batchSize) {
+    yahooBatches.push(latestQuoteSymbols.slice(i, i + batchSize));
   }
   await Promise.all(yahooBatches.map(async (batch) => {
     try {
@@ -1231,7 +1279,7 @@ export async function fetchClosingQuotes(
   // Yahoo can resolve an HTTP batch successfully while silently omitting one
   // or two valid symbols. Retry those gaps individually while the concurrent
   // Screener fallback continues its reserved budget.
-  const missingYahooSymbols = unique.filter((symbol) => !prices[symbol]);
+  const missingYahooSymbols = latestQuoteSymbols.filter((symbol) => !prices[symbol]);
   await Promise.all(missingYahooSymbols.map(async (symbol) => {
     try {
       const quote = await withProviderTimeout(
@@ -1253,7 +1301,7 @@ export async function fetchClosingQuotes(
 
   // Wait for the concurrent fallback before returning so all callbacks and
   // durable progress writes share one completion boundary.
-  await screenerPromise;
+  await Promise.all([screenerPromise, foreignClosePromise]);
   try {
     const remainingProgressMs = options.refreshDeadline
       ? Math.max(250, options.refreshDeadline - Date.now())
@@ -27347,6 +27395,7 @@ Respond with ONLY valid JSON:
           completedDate: lastCompletedQuoteDate,
           lastAttemptAt: lastQuoteAttemptAt,
           worker: persistedWorker,
+          quotesCurrent: currentQuoteProgress(now).current === currentQuoteProgress(now).expected,
         });
       const navRefreshDue = shouldRunNavRefresh(now,
         {
@@ -27415,6 +27464,7 @@ Respond with ONLY valid JSON:
             completedDate: lastCompletedQuoteDate,
             lastAttemptAt: lastQuoteAttemptAt,
             worker: persistedWorker,
+            quotesCurrent: currentQuoteProgress(lockedNow).current === currentQuoteProgress(lockedNow).expected,
           },
         );
         const lockedNavRefreshDue = shouldRunNavRefresh(

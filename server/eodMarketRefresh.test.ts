@@ -163,9 +163,9 @@ test("normal holdings endpoints do not call external market-data providers", () 
   assert.match(quoteCollector, /withProviderTimeout\(\s*yahooFinanceRoutes\.quote/);
   assert.match(quoteCollector, /normalizeYahooCurrency\(price, q\.currency\)/);
   assert.match(source, /isUnverifiedLegacyLondonGbp/);
-  assert.match(source, /LIVE_QUOTE_RESOLVER_VERSION = 18/);
+  assert.match(source, /LIVE_QUOTE_RESOLVER_VERSION = 19/);
   assert.match(source, /verifiedQuoteUnitSymbols/);
-  assert.match(quoteCollector, /const missingYahooSymbols = unique\.filter/);
+  assert.match(quoteCollector, /const missingYahooSymbols = latestQuoteSymbols\.filter/);
   assert.match(quoteCollector, /yahooFinanceRoutes\.quote\(symbol/);
   assert.match(quoteCollector, /Yahoo individual quote failed/);
   assert.match(quoteCollector, /SCREENER_REFINEMENT_BUDGET_MS\s*=\s*60_000/);

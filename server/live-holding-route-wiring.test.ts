@@ -15,7 +15,7 @@ test("portfolio-facing live routes share persisted FX valuation and never call d
   assert.match(foreignRoute, /calculateAuthoritativeLrsHeadline\(\s*await loadAuthoritativeLrsHoldings/);
   assert.doesNotMatch(foreignRoute, /getDatedFxRate|totalValue:\s*.*snapshot\.totalValue/);
   const routes = [
-    section('const loadAuthoritativeLrsHoldings =', 'app.get("/api/portfolios/lrs-holdings"'),
+    section('const computeAuthoritativeLrsHoldings =', 'app.get("/api/portfolios/lrs-holdings"'),
     section('app.get("/api/snapshots/:id/holdings"', 'app.delete("/api/snapshots/:id"'),
     section('app.get("/api/dashboard"', '// ─── Performance Scorecard'),
     section('app.get("/api/family-groups/summary"', 'app.patch("/api/family-groups/:id"'),

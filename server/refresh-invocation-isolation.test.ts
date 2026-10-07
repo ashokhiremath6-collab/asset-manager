@@ -3,7 +3,8 @@ import test from "node:test";
 import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { isQuoteCurrent, shouldReplaceQuote } from "./daily-quote";
+import { isQuoteCurrent, shouldReplaceQuote, requiresCompletedClose, retainDailyQuoteProvenance } from "./daily-quote";
+import { selectCompletedMarketClose } from "./completed-market-close";
 import { normalizeYahooCurrency, orderRefreshSymbols } from "./market-data-refresh";
 
 const routes = fs.readFileSync(new URL("./routes.ts", import.meta.url), "utf8");
@@ -132,6 +133,7 @@ test("full-universe Yahoo failure reaches the stale tail and skips current cache
     setTimeout, clearTimeout,
     console: { warn() {}, error() {} },
     isQuoteCurrent, shouldReplaceQuote, normalizeYahooCurrency, orderRefreshSymbols,
+    requiresCompletedClose, retainDailyQuoteProvenance, selectCompletedMarketClose,
     quoteAttemptedAtBySymbol: {}, screenerRefinementCursor: 0,
     yahooFinanceRoutes: { quote: async () => {
       yahooFailures++;

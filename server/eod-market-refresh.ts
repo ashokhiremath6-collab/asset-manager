@@ -54,6 +54,7 @@ export function shouldRunQuoteRefresh(
     completedDate: string | null;
     lastAttemptAt: string | null;
     worker?: RefreshWorkerMetadata | null;
+    quotesCurrent?: boolean;
   },
 ): boolean {
   if (state) {
@@ -62,7 +63,8 @@ export function shouldRunQuoteRefresh(
     if (refreshWorkerStatus(state.worker, now) === "in_progress") return false;
     const attemptAt = state.lastAttemptAt || state.worker?.startedAt || null;
     if (refreshCooldownRemaining(attemptAt, now) > 0) return false;
-    return resolverUpgradePending || state.completedDate !== expectedQuoteDate("NSE.NS", now);
+    return resolverUpgradePending || state.quotesCurrent === false
+      || state.completedDate !== expectedQuoteDate("NSE.NS", now);
   }
   return resolverUpgradePending || shouldRunEndOfDayRefresh(now, lastRefreshDate);
 }

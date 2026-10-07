@@ -10,6 +10,12 @@ description: Strict forex work scope, simple native-to-INR conversion, and daily
 
 **Rule:** Portfolio-facing requests must never contact Yahoo, AMFI, Groww, or mfapi.in for prices, NAVs, FX, or performance. Use the most recent persisted daily data; if it is missing, use imported statement values or explicit unavailable fields. Explicit historical transaction-FX requests may fetch a bounded public dated series on demand; current-day rates still use the persisted daily source.
 
+**Rule — explicitly confirmed by the user:** LRS stock valuations must use completed market closes, retaining the preceding session's close while the relevant overseas market is open, rather than periodically sampled latest-trade prices.
+
+**Why:** The user observed LRS totals rising during the open US session and chose completed closing prices only. Reading a saved cache is not itself proof that its contents are closing prices.
+
+**How to apply:** Enforce completed-session evidence both when collecting prices and when consuming existing cached prices. Never relabel an old intraday sample as a close merely because its date is now in the past. Keep each exchange's own session boundary and actual price date. This choice concerns stock prices; do not silently change the currency-conversion policy.
+
 **Rule:** The only automatic provider refresh is once per business day at or after 4:15 PM Asia/Kolkata. Claim the date durably under a cross-process lock before network calls, persist successful feeds before slower enrichment, and track attempt/quote/NAV success independently.
 
 **Why:** Provider latency and outages made ordinary page navigation slow. A durable pre-network claim prevents replica/restart retry storms, while independent completion dates avoid labeling stale data as today's close.
