@@ -282,6 +282,7 @@ import {
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
 import { registerLrsAggregateXirrRoute } from "./lrs-aggregate-xirr";
 import { registerLrsCategoryXirrRoute } from "./lrs-category-xirr";
+import { LrsReadCache } from "./lrs-read-cache";
 import { calculateXIRR, normalizeDateToIso } from "./xirr";
 import { calculateBracketedXIRR } from "@shared/xirr";
 import { privateInvestmentToPrivateEquityFund } from "./private-investment-reclassification";
@@ -3424,7 +3425,11 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   app.use("/api", investorApiBoundary);
-  registerWorkspaceUpdates(app, tenantId => dashboardResponseCache.invalidateTenant(tenantId));
+  const lrsReadCache = new LrsReadCache<any[]>();
+  registerWorkspaceUpdates(app, tenantId => {
+    dashboardResponseCache.invalidateTenant(tenantId);
+    lrsReadCache.invalidateTenant(tenantId);
+  });
   registerInvestorAccessRoutes(app);
   registerHoldingCorrectionRoutes(app);
   await seedEntities();
@@ -4533,7 +4538,7 @@ export async function registerRoutes(
 
   // Batch: flattened holdings across all LRS portfolios (latest snapshot each),
   // powering the LRS list view. Entity/group scoping happens client-side.
-  const loadAuthoritativeLrsHoldings = async (tenantId: string, userId: string) => {
+  const computeAuthoritativeLrsHoldings = async (tenantId: string, userId: string) => {
     try {
       const [allPortfolios, allEntities] = await Promise.all([
         storage.getPortfolios(undefined, tenantId),
@@ -4547,7 +4552,8 @@ export async function registerRoutes(
       };
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
-      const { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors } = await withTenantDbContext(
+      const lrsPortfolioIds = lrsPortfolios.map(p => p.id);
+      const { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors, snapshotRows, holdingRows } = await withTenantDbContext(
         userId,
         tenantId,
         async (tx) => {
@@ -4570,7 +4576,23 @@ export async function registerRoutes(
             .where(eq(lrsEntryMetadata.tenantId, tenantId));
           const advisors = await tx.select().from(lrsAdvisors)
             .where(eq(lrsAdvisors.tenantId, tenantId));
-          return { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors };
+          // Two bounded reads replace one query per historical snapshot.
+          // Retain all snapshots: the existing selector decides the current
+          // owner-aware position, including partial statement coverage.
+          const snapshotRows = lrsPortfolioIds.length
+            ? (await tx.select({ snapshot: snapshots }).from(snapshots)
+                .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId))
+                .where(and(eq(portfolios.tenantId, tenantId), inArray(portfolios.id, lrsPortfolioIds)))
+                .orderBy(desc(snapshots.createdAt))).map(row => row.snapshot)
+            : [];
+          const holdingRows = lrsPortfolioIds.length
+            ? (await tx.select({ holding: equityHoldings }).from(equityHoldings)
+                .innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
+                .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId))
+                .where(and(eq(portfolios.tenantId, tenantId), inArray(portfolios.id, lrsPortfolioIds))))
+                .map(row => row.holding)
+            : [];
+          return { lrsCategoryAssignments, lrsLedgerTransactions, lrsHistoryEvents, metadata, advisors, snapshotRows, holdingRows };
         },
       );
       const lrsMetadataByHoldingId = new Map(metadata.map((row) => [row.holdingId, row]));
@@ -4716,12 +4738,25 @@ export async function registerRoutes(
       const lrsSecurityResolver = await loadSecurityQuoteResolver();
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
-      const rawLrsCandidates = (await Promise.all(lrsPortfolios.map(async (p: any) => {
-        const current = await loadCurrentPortfolioHoldingsAcrossOwners(p);
+      const lrsHoldingsBySnapshot = new Map<string, typeof holdingRows>();
+      for (const holding of holdingRows) {
+        const grouped = lrsHoldingsBySnapshot.get(holding.snapshotId!) || [];
+        grouped.push(holding);
+        lrsHoldingsBySnapshot.set(holding.snapshotId!, grouped);
+      }
+      const rawLrsCandidates = lrsPortfolios.map((p: any) => {
+        const entries = snapshotRows.filter(snapshot => snapshot.portfolioId === p.id)
+          .map(snapshot => ({
+            latest: snapshot,
+            holdings: (lrsHoldingsBySnapshot.get(snapshot.id) || []).map(holding => ({
+              ...holding, __snapshotAsOfDate: snapshot.asOfDate || null,
+            })),
+          }));
+        const current = selectDashboardSnapshotForScope(p, entries, null, false);
         if (!current) return null;
         const { latest, holdings } = current;
         return { portfolio: p, p, latest, holdings, partial: current.partial };
-      }))).filter(Boolean) as Array<{ portfolio: any; p: any; latest: any; holdings: any[]; partial: boolean }>;
+      }).filter(Boolean) as Array<{ portfolio: any; p: any; latest: any; holdings: any[]; partial: boolean }>;
       const correctedLrsHoldings = await overlayHoldingReadForUser(
         userId,
         tenantId,
@@ -5073,6 +5108,21 @@ export async function registerRoutes(
     } catch (err: any) {
       throw err;
     }
+  };
+
+  const loadAuthoritativeLrsHoldings = async (tenantId: string, userId: string) => {
+    // Callers resolve current membership before reaching this shared read.
+    // Do not reuse a stale cache entry if coordination metadata is unavailable.
+    let revision: string;
+    try {
+      revision = await getWorkspaceRevision(tenantId);
+    } catch {
+      return computeAuthoritativeLrsHoldings(tenantId, userId);
+    }
+    return lrsReadCache.read(
+      tenantId, userId, revision,
+      () => computeAuthoritativeLrsHoldings(tenantId, userId),
+    );
   };
 
   app.get("/api/portfolios/lrs-holdings", async (req: Request, res: Response) => {

@@ -23,6 +23,9 @@ import {
 import { LRS_INVESTMENT_TYPES } from "@shared/lrs-entry";
 import { db } from "./db";
 import { registerRoutes } from "./routes";
+import { storage } from "./storage";
+import { calculateAuthoritativeLrsHeadline } from "./lrs-headline";
+import { advanceWorkspaceRevision } from "./workspace-updates";
 
 const TAG = `lrs-api-${process.pid}-${Date.now()}`;
 let userA = "";
@@ -944,6 +947,9 @@ test("LRS advisor and entry APIs preserve history and enforce tenant ownership",
       purchaseDate: "2024-01-01",
     },
   ]).returning();
+  // Direct fixture inserts bypass the HTTP write notifier; publish the same
+  // revision signal a committed statement import would publish.
+  await advanceWorkspaceRevision(tenantA);
   holdings = await request("/api/portfolios/lrs-holdings");
   assert.equal(holdings.body.some((row: any) => row.id === wealthHolding.id), false);
   assert.equal(holdings.body.some((row: any) => row.id === dbsHolding.id), true);
@@ -1480,4 +1486,57 @@ test("reversed imported security sale does not leave its linked cash companion i
     new Map(sourceRowsBefore.map((row) => [row.id, row])),
     "all original ledger and reversal evidence remains persisted unchanged",
   );
+});
+
+test("LRS list, headline and category share a read, and committed edits invalidate it", async () => {
+  const created = await request("/api/lrs/entries", {
+    method: "POST",
+    body: {
+      ...entryBody("BANK CASH", ownerA, `${TAG}-shared-read`, 50),
+      currency: "INR",
+    },
+  });
+  assert.equal(created.status, 201);
+  const holdingId = created.body.id;
+  await advanceWorkspaceRevision(tenantB);
+  const originalLedgerRead = storage.getTradeTransactions;
+  let ledgerReads = 0;
+  storage.getTradeTransactions = function (...args) {
+    ledgerReads++;
+    return originalLedgerRead.apply(this, args);
+  };
+  try {
+    const [list, headline] = await Promise.all([
+      request("/api/portfolios/lrs-holdings"),
+      request(`/api/lrs/headline?entityIds=${ownerA}&investmentType=BANK%20CASH`),
+    ]);
+    assert.equal(list.status, 200);
+    assert.equal(headline.status, 200);
+    const cashRows = list.body.filter((row: any) => row.investmentType === "BANK CASH");
+    const expected = calculateAuthoritativeLrsHeadline(cashRows, {
+      entityIds: new Set([ownerA]), includeUnassigned: false,
+    });
+    assert.equal(headline.body.totalValueInr, expected.valueInr);
+    assert.equal(list.body.find((row: any) => row.id === holdingId).currentValue, 50);
+    const category = await request(`/api/lrs/category-xirr?entityIds=${ownerA}&investmentType=BANK%20CASH`);
+    assert.equal(category.status, 200);
+    assert.equal(ledgerReads, 1, "three endpoint consumers must build the authoritative holdings only once");
+
+    const otherTenant = await request("/api/portfolios/lrs-holdings", { user: "b" });
+    assert.equal(otherTenant.status, 200);
+    assert.ok(!otherTenant.body.some((row: any) => row.id === holdingId));
+    assert.equal(ledgerReads, 2, "another tenant cannot reuse the first tenant's read");
+
+    const edited = await request(`/api/lrs/entries/${holdingId}`, {
+      method: "PATCH", body: { currentValue: 60, marketPrice: 6 },
+    });
+    assert.equal(edited.status, 200);
+    const refreshed = await request("/api/portfolios/lrs-holdings");
+    assert.equal(refreshed.status, 200);
+    assert.equal(refreshed.body.find((row: any) => row.id === edited.body.id).currentValue, 60);
+    assert.ok(!refreshed.body.some((row: any) => row.id === holdingId), "the superseded manual version stays hidden");
+    assert.equal(ledgerReads, 3, "the successful write must invalidate even a still-warm cache");
+  } finally {
+    storage.getTradeTransactions = originalLedgerRead;
+  }
 });

@@ -202,12 +202,15 @@ export default function ForeignStocks() {
   });
   const {
     data: lrsHeadline,
-    isLoading: lrsHeadlineLoading,
+    isLoading: lrsHeadlineQueryLoading,
     isFetching: lrsHeadlineFetching,
-    error: lrsHeadlineError,
+    error: lrsHeadlineQueryError,
     refetch: refetchLrsHeadline,
   } = useQuery<LrsHeadlineDiagnostics>({
     queryKey: ["lrs-headline", aggregateQueryString],
+    // The register loads first. Returns and summary reuse its server-side read
+    // without blocking the table or starting an initial unscoped summary.
+    enabled: lrsHoldings !== undefined,
     queryFn: async () => {
       const response = await fetch(`/api/lrs/headline${aggregateQueryString ? `?${aggregateQueryString}` : ""}`, {
         credentials: "include",
@@ -219,6 +222,9 @@ export default function ForeignStocks() {
     retry: retryLrsRead,
     retryDelay: lrsReadDelay,
   });
+  const lrsHeadlineLoading = holdingsLoading || lrsHeadlineQueryLoading;
+  const lrsHeadlineError = lrsHeadlineQueryError ||
+    (holdingsError && lrsHoldings === undefined ? new Error("LRS holdings could not be loaded.") : null);
   const diagnosticReviewLineages = useMemo(() => (aggregateXirr?.diagnostics?.lineages || []).filter(lineage =>
     (lineage.reviewFlags || []).length > 0 || (lineage.warnings || []).length > 0
   ), [aggregateXirr]);

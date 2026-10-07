@@ -8,3 +8,9 @@ Dashboard loading must batch holding-correction overlays by tenant and family an
 **Why:** With a real 250+ holding workspace, serial correction/source reads pushed the dashboard endpoint to roughly 31–32 seconds, while an empty workspace returned in milliseconds.
 
 **How to apply:** Preserve tenant and entity-scope validation before cache access. Cache keys must include tenant and canonical scope, remain bounded, and use a very short TTL so corrections become visible promptly. Keep phase timing logs around bulk load, corrections, market overlays, and aggregation.
+
+Related LRS views should share an unfiltered authoritative read and apply their own scope afterwards. Batch historical snapshot reads without discarding older owner slices. Any short-lived shared read must use durable workspace revisions as well as local write invalidation.
+
+**Why:** On a populated family workspace, independently rebuilding LRS holdings and the headline each took roughly six to seven seconds. An empty development workspace hides that cost. Process-local invalidation alone cannot cover edits served by another autoscale instance.
+
+**How to apply:** Resolve membership first, isolate cached data by tenant and user, and retain the existing snapshot-selection and financial evidence policies. A write must prevent pre-write in-flight reads from repopulating the cache. Give consumers independent row copies, and never cache a failed read as an empty portfolio.
