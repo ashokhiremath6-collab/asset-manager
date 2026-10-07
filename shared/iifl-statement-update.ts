@@ -4,6 +4,12 @@ export type IiflStatementPosition = {
   updatedAt?: unknown; correction?: unknown;
 };
 
+export const IIFL_BROKER_CASH_TARGET = "__IIFL_BROKER_CASH__";
+export const IIFL_NEW_CASH_REVIEW_KEY = "NEW_IIFL_BROKER_CASH";
+export function isIiflBrokerCash(name: string): boolean {
+  return name.trim().replace(/\s+/g, " ").toLowerCase() === "broker cash";
+}
+
 /** Formatting equivalence is a review suggestion, not proof of security identity. */
 export function iiflStatementNameKey(name: string): string {
   return name.replace(/\(AIF\s+CATEGORY[^)]*\)/gi, "")
@@ -24,6 +30,11 @@ export function iiflStatementOwnerKey(owner: string | null | undefined): string 
 export function suggestIiflStatementTarget(
   rows: IiflStatementPosition[], name: string, owner: string | null,
 ): string {
+  if (isIiflBrokerCash(name)) {
+    const cash = rows.filter(row => isIiflBrokerCash(row.name) &&
+      iiflStatementOwnerKey(row.entityName) === iiflStatementOwnerKey(owner));
+    return cash.length === 1 ? cash[0].id : cash.length === 0 ? IIFL_BROKER_CASH_TARGET : "";
+  }
   const originals = rows.filter(row => row.source !== "IIFL Statement" &&
     iiflStatementOwnerKey(row.entityName) === iiflStatementOwnerKey(owner));
   const exact = originals.filter(row => iiflStatementNameKey(row.name) === iiflStatementNameKey(name));

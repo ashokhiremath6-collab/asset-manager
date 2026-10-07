@@ -21516,7 +21516,7 @@ Respond with ONLY valid JSON:
       const { updateIiflStatementValues, iiflStatementUpdateRowsSchema } = await import("./iifl-statement-update");
       const reviewed = iiflStatementUpdateRowsSchema.safeParse(ownership.rows);
       if (!reviewed.success) {
-        res.status(400).json({ message: "Select an existing investment and valid dated current value for every statement row." });
+        res.status(400).json({ message: "Select an existing investment or broker cash balance and a valid dated value for every statement row." });
         return;
       }
       const outcome = await withTenantDbContext(userId, tenantId, tx =>

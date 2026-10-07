@@ -7,9 +7,59 @@ import { users, tenants, entities, equityLineHoldings, holdingCorrections, asset
 import { storage } from "./storage";
 import { overlayHoldingRows } from "./holding-corrections";
 import { updateIiflStatementValues } from "./iifl-statement-update";
-import { iiflStatementReviewKey } from "@shared/iifl-statement-update";
+import { iiflStatementReviewKey, IIFL_BROKER_CASH_TARGET, IIFL_NEW_CASH_REVIEW_KEY } from "@shared/iifl-statement-update";
 
 after(async () => { await pool.end(); });
+
+test("signed broker cash is atomic, owner-scoped, not a contribution, and updated rather than duplicated", async () => {
+  const tenantId = randomUUID(), actor = randomUUID();
+  const rollback = "ROLLBACK_IIFL_CASH_FIXTURE";
+  await assert.rejects(db.transaction(async tx => {
+    await tx.insert(users).values({ id: actor, username: `cash-test-${actor}`, password: "disabled-test-account" });
+    await tx.insert(tenants).values({ id: tenantId, name: "Synthetic cash tests", slug: `cash-${tenantId}` });
+    await tx.insert(entities).values([
+      { tenantId, userId: actor, name: "Synthetic owner" },
+      { tenantId, userId: actor, name: "Second synthetic owner" },
+    ]);
+    const cashInput = { targetHoldingId: IIFL_BROKER_CASH_TARGET, reviewKey: IIFL_NEW_CASH_REVIEW_KEY,
+      entityName: "Synthetic owner", name: "Broker cash", currentValue: -6195, asOfDate: "2026-09-30" };
+    await assert.rejects(tx.transaction(async inner => {
+      await updateIiflStatementValues(inner, tenantId, actor, [cashInput]);
+      throw new Error("interrupted cash save");
+    }), /interrupted cash save/);
+    assert.equal((await storage.getEquityLineHoldings("IIFL", undefined, tenantId, tx)).length, 0);
+    assert.equal((await tx.select().from(holdingCorrections).where(eq(holdingCorrections.tenantId, tenantId))).length, 0);
+    const result = await updateIiflStatementValues(tx, tenantId, actor, [cashInput]);
+    assert.deepEqual(result, { updated: 1, archived: 0, imported: 0, cashBalancesRecorded: 1 });
+    let rows = await storage.getEquityLineHoldings("IIFL", undefined, tenantId, tx);
+    const cash = rows[0];
+    assert.equal(cash.currentValue, -6195);
+    assert.equal(cash.purchaseValue, null);
+    assert.equal(cash.quantity, null);
+    assert.equal(cash.irrPct, null);
+    assert.equal((cash.rawRowJson as any).asOfDate, "2026-09-30");
+    // A second browser using the old "new cash" review cannot duplicate or overwrite it.
+    await assert.rejects(updateIiflStatementValues(tx, tenantId, actor, [cashInput]), /latest broker cash/);
+    const [effective] = await overlayHoldingRows(tx, tenantId, "equity_line", rows);
+    const repeated = await updateIiflStatementValues(tx, tenantId, actor, [{
+      ...cashInput, targetHoldingId: cash.id, reviewKey: iiflStatementReviewKey(effective),
+    }]);
+    assert.deepEqual(repeated, { updated: 0, archived: 0, imported: 0 });
+    await updateIiflStatementValues(tx, tenantId, actor, [{ ...cashInput, entityName: "Second synthetic owner", currentValue: 0 }]);
+    rows = await storage.getEquityLineHoldings("IIFL", undefined, tenantId, tx);
+    assert.equal(rows.length, 2);
+    assert.equal(rows.reduce((sum, row) => sum + (row.currentValue ?? 0), 0), -6195);
+    assert.equal((await tx.select().from(manualAssetCashFlows).where(eq(manualAssetCashFlows.tenantId, tenantId))).length, 0);
+    assert.equal((await tx.select().from(assetValuationObservations).where(eq(assetValuationObservations.tenantId, tenantId))).length, 0);
+    await assert.rejects(updateIiflStatementValues(tx, tenantId, actor, [{
+      ...cashInput, entityName: "Unknown owner",
+    }]), /workspace/);
+    await assert.rejects(updateIiflStatementValues(tx, tenantId, actor, [{
+      ...cashInput, entityName: "Second synthetic owner", name: "New investment",
+    }]), /Cash cannot create an investment/);
+    throw new Error(rollback);
+  }), new RegExp(rollback));
+});
 
 test("real transaction updates the original, archives only the reviewed copy, retains history and is idempotent", async () => {
   const tenantId = randomUUID(), actor = randomUUID(), entityId = randomUUID();

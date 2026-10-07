@@ -49,7 +49,13 @@ Current IIFL statements refresh values of existing investments; they are not add
 
 **Why:** The user explicitly clarified that the uploaded positions were existing investments with updated values. Legacy Wealth Register rows can use one aggregate unit while the statement reports millions of fund units; substituting the statement NAV into that unit basis creates incorrect totals.
 
-**How to apply:** Require reviewed owner-scoped links to existing positions and derive any displayed price using the existing unit basis. Never add unmatched rows through statement confirmation. Permit explicit audited archival of erroneous statement copies only after checking identity, valuation and bound history; retain the rows and evidence, and exclude reviewed archives consistently from current totals. Missing statement positions do not prove a sale.
+**How to apply:** Require reviewed owner-scoped links to existing positions and derive any displayed price using the existing unit basis. Never add unmatched investment rows through statement confirmation. Permit explicit audited archival of erroneous statement copies only after checking identity, valuation and bound history; retain the rows and evidence, and exclude reviewed archives consistently from current totals. Missing statement positions do not prove a sale.
+
+The update-only investment rule must not force broker cash into a fund. Offer a separately reviewed Cash destination; a missing broker balance may be recorded as signed cash, not as investment capital or a bank account.
+
+**Why:** The user could not confirm a report because its negative broker balance had no original cash destination. Investment-only selection and non-negative investment-value validation incorrectly blocked the whole review.
+
+**How to apply:** Keep broker cash separate from numbered bank balances and funds, review its owner explicitly, retain signed dated balances and audit evidence, and never create contributions or XIRR valuation marks from broker cash.
 
 An approved owner-only repair preserves every saved amount, quantity, date and source. Apply a reviewed multi-row repair atomically with an audit trail; do not silently migrate separately owner-bound financial history.
 

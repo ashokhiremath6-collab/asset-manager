@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { planIiflStatementUpdates, type IiflStatementUpdateRow } from "./iifl-statement-update";
-import { iiflStatementReviewKey, suggestIiflStatementTarget } from "@shared/iifl-statement-update";
+import { iiflStatementReviewKey, suggestIiflStatementTarget, IIFL_BROKER_CASH_TARGET, isIiflBrokerCash } from "@shared/iifl-statement-update";
 
 const original = () => ({
   id: "original", tenantId: "tenant", bucket: "IIFL", name: "Example fund Series 8 Class A2 (AIF CATEGORY II)-07-JUN-2027",
@@ -93,7 +93,27 @@ test("format variants suggest only the exact owner/class/series original, never 
   assert.equal(suggestIiflStatementTarget([row, { ...row, id: "second original" }], update().name, row.entityName), "");
 });
 
-test("statement save is transactional, creates no holding or flow, and current storage excludes only reviewed IIFL archives", async () => {
+test("broker cash offers its own destination, never an investment or another owner's cash", () => {
+  const cash = { ...original(), id: "cash", name: "Broker cash", quantity: 0 };
+  assert.equal(isIiflBrokerCash(" Broker  cash "), true);
+  assert.equal(isIiflBrokerCash("Bank balance [1234]"), false);
+  assert.equal(suggestIiflStatementTarget([original()], "Broker cash", "Example owner"), IIFL_BROKER_CASH_TARGET);
+  assert.equal(suggestIiflStatementTarget([cash], "Broker cash", "Example owner"), "cash");
+  assert.equal(suggestIiflStatementTarget([cash], "Broker cash", "Other owner"), IIFL_BROKER_CASH_TARGET);
+  assert.equal(suggestIiflStatementTarget([cash, { ...cash, id: "second" }], "Broker cash", "Example owner"), "");
+  const row = { ...update(), targetHoldingId: cash.id, reviewKey: iiflStatementReviewKey(cash),
+    name: "Broker cash", currentValue: -6195 };
+  const [plan] = planIiflStatementUpdates("tenant", [row], [cash], "2026-10-07");
+  assert.equal(plan.changes.currentValue, -6195);
+  assert.equal(plan.changes.marketPrice, cash.marketPrice);
+  assert.equal("purchaseValue" in plan.changes, false);
+  assert.throws(() => planIiflStatementUpdates("tenant", [{ ...update(), name: "Broker cash", currentValue: -6195 }],
+    [original()], "2026-10-07"), /never an investment/);
+  assert.throws(() => planIiflStatementUpdates("tenant", [row, { ...row, targetHoldingId: "second" }],
+    [cash, { ...cash, id: "second" }], "2026-10-07"), /one broker cash balance/);
+});
+
+test("statement save is transactional, creates no investment or flow, and current storage excludes only reviewed IIFL archives", async () => {
   const routes = await readFile("server/routes.ts", "utf8");
   const route = routes.slice(routes.indexOf('app.post("/api/iifl-investments/statement",'), routes.indexOf("// ─── Fixed Income Holdings"));
   assert.match(route, /withTenantDbContext/);

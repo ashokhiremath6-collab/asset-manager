@@ -3,7 +3,7 @@ import { DatedMfHistoryPanel } from "@/components/DatedMfHistoryPanel";
 import { PromoterHistoryPanel } from "@/components/PromoterHistoryPanel";
 import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { iiflStatementNameKey, iiflStatementOwnerKey, iiflStatementReviewKey, suggestIiflStatementTarget } from "@shared/iifl-statement-update";
+import { iiflStatementNameKey, iiflStatementOwnerKey, iiflStatementReviewKey, suggestIiflStatementTarget, isIiflBrokerCash, IIFL_BROKER_CASH_TARGET, IIFL_NEW_CASH_REVIEW_KEY } from "@shared/iifl-statement-update";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AssetSerialNumber } from "@/components/AssetSerialNumber";
@@ -1102,7 +1102,8 @@ function AddIiflStatementDialog({
     if (rows.length === 0) return;
     if (rows.some((row) => !ownerSelectionIsReviewed(row.ownerSelection, entities))) return;
     if (!confirmedUpdates || rows.some(row => !row.targetHoldingId)) return;
-    if (rows.some(row => !existingHoldings.some(holding => holding.id === row.targetHoldingId) ||
+    if (rows.some(row => !(isIiflBrokerCash(row.name) && row.targetHoldingId === IIFL_BROKER_CASH_TARGET) &&
+        !existingHoldings.some(holding => holding.id === row.targetHoldingId) ||
         (row.duplicateHoldingIds ?? []).some(id => !existingHoldings.some(holding => holding.id === id)))) {
       setConfirmedUpdates(false);
       toast({ title: "Investments changed", description: "Review the latest existing investments before saving.", variant: "destructive" });
@@ -1122,7 +1123,9 @@ function AddIiflStatementDialog({
           ? null
           : entities.find((entity) => entity.id === ownerSelection)?.name || null,
         asOfDate: rawDate ? assetDateToIso(rawDate) : null,
-        reviewKey: iiflStatementReviewKey(existingHoldings.find(existing => existing.id === row.targetHoldingId)!),
+        reviewKey: row.targetHoldingId === IIFL_BROKER_CASH_TARGET
+          ? IIFL_NEW_CASH_REVIEW_KEY
+          : iiflStatementReviewKey(existingHoldings.find(existing => existing.id === row.targetHoldingId)!),
         duplicates: (row.duplicateHoldingIds ?? []).map(id => ({
           holdingId: id, reviewKey: iiflStatementReviewKey(existingHoldings.find(existing => existing.id === id)!),
         })),
@@ -1141,8 +1144,8 @@ function AddIiflStatementDialog({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Save failed");
-      toast({ title: `Updated ${data.updated} existing investment${data.updated === 1 ? "" : "s"}`,
-        description: `${data.archived} duplicate upload row${data.archived === 1 ? "" : "s"} archived. No investments or contributions added.` });
+      toast({ title: `Saved ${data.updated} value update${data.updated === 1 ? "" : "s"}`,
+        description: `${data.archived} duplicate upload row${data.archived === 1 ? "" : "s"} archived.${data.cashBalancesRecorded ? ` ${data.cashBalancesRecorded} broker cash balance recorded.` : ""} No investments or contributions added.` });
       reset();
       onDone();
     } catch (err: any) {
@@ -1234,10 +1237,13 @@ function AddIiflStatementDialog({
                 Choose the owner in each statement row, then check its proposed original investment here.
                 Only current values are updated. Existing cost, quantity basis, purchase date and cash flows stay unchanged.
                 Investments absent from this statement stay unchanged.
+                Broker cash is separate from investments and bank accounts; negative broker balances are retained as shown.
               </p>
               {rows.map((row, index) => {
+                const cash = isIiflBrokerCash(row.name);
                 const choices = existingHoldings.filter(holding =>
-                  iiflStatementOwnerKey(holding.entityName) === iiflStatementOwnerKey(row.entityName));
+                  iiflStatementOwnerKey(holding.entityName) === iiflStatementOwnerKey(row.entityName) &&
+                  isIiflBrokerCash(holding.name) === cash);
                 const selected = choices.find(holding => holding.id === row.targetHoldingId);
                 return (
                   <div key={index} className="rounded border bg-background p-3 space-y-2">
@@ -1245,7 +1251,7 @@ function AddIiflStatementDialog({
                     <IiflOwnerReview index={index} sourceOwnerName={row.sourceOwnerName}
                       ownerSelection={row.ownerSelection} entities={entities}
                       onChange={value => selectStatementOwner(index, value)} />
-                    <label className="block text-xs" htmlFor={`iifl-update-target-${index}`}>Existing investment to update</label>
+                    <label className="block text-xs" htmlFor={`iifl-update-target-${index}`}>{cash ? "Cash balance to update" : "Existing investment to update"}</label>
                     <select id={`iifl-update-target-${index}`} className="w-full rounded border bg-background p-2 text-sm"
                       value={row.targetHoldingId || ""}
                       disabled={!ownerSelectionIsReviewed(row.ownerSelection, entities) || saving}
@@ -1256,11 +1262,18 @@ function AddIiflStatementDialog({
                           ? { ...item, targetHoldingId, duplicateHoldingIds: targetHoldingId
                             ? duplicateCandidates({ ...item, targetHoldingId }).map(holding => holding.id) : [] } : item));
                       }}>
-                      <option value="">Choose an existing investment — unmatched rows are not added</option>
+                      <option value="">{cash ? "Choose Cash — broker balance" : "Choose an existing investment — unmatched rows are not added"}</option>
+                      {cash && choices.length === 0 && <option value={IIFL_BROKER_CASH_TARGET}>
+                        Cash — IIFL broker balance (not an investment)
+                      </option>}
                       {choices.map(holding => <option key={holding.id} value={holding.id}>
                         {holding.name} · {holding.source || "Existing record"} · {fmtINR(holding.currentValue || 0)}
                       </option>)}
                     </select>
+                    {cash && row.targetHoldingId === IIFL_BROKER_CASH_TARGET && <p className="text-xs">
+                      Record {fmtINR(row.currentValue ?? 0)} as this owner's dated broker cash balance.
+                      No bank account, investment, purchase or contribution is created.
+                    </p>}
                     {selected && <p className="text-xs">
                       Current value: {fmtINR(selected.currentValue || 0)} → {fmtINR(row.currentValue || 0)}.
                       Original cost retained: {fmtINR(selected.purchaseValue || 0)}.
@@ -1288,7 +1301,7 @@ function AddIiflStatementDialog({
               <label className="flex items-start gap-2 text-sm">
                 <input type="checkbox" checked={confirmedUpdates} disabled={saving}
                   onChange={event => setConfirmedUpdates(event.target.checked)} />
-                I confirm these statement rows update the selected existing investments and any checked upload rows are duplicates.
+                I confirm the selected original investments, reviewed cash balances, and any checked duplicate uploads.
               </label>
             </div>
             {errors.length > 0 && (
@@ -1391,7 +1404,7 @@ function AddIiflStatementDialog({
                   rows.some(row => !row.targetHoldingId || !ownerSelectionIsReviewed(row.ownerSelection, entities))}
                 data-testid="button-confirm-statement">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                Update {rows.length} Existing Investment{rows.length !== 1 ? "s" : ""}
+                Save {rows.length} Value Update{rows.length !== 1 ? "s" : ""}
               </Button>
             </div>
           </div>
