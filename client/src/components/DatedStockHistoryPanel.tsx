@@ -154,7 +154,7 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
               <div data-testid={`end-stock-value-${t.currency}`}><p>Stock value on end date · {query.data.to}</p><p className="text-lg font-semibold">{money(t.endValue, t.currency)}</p></div>
               <div><p>Value movement</p><p className="text-lg font-semibold">{money(t.endValue - t.startValue, t.currency)}</p></div>
             </div>}
-          {t.estimatedCount > 0 && <p>{t.estimatedCount} positions automatically valued using older available closes.</p>}
+          {t.estimatedCount > 0 && <p>{t.estimatedCount} positions use estimated prices or approved purchase-history assumptions.</p>}
         </div>)}
         {!!unresolved.length && <section className="rounded border border-amber-300 p-3 text-sm" data-testid="dated-stock-unresolved">
           <h3 className="font-semibold">{unresolved.length} unresolved stock positions — excluded from the totals above</h3>
@@ -171,13 +171,14 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
         </tr></thead><tbody>{rows.map((r: any) => <tr key={r.key} className="border-b align-top">
           <td className="p-2 font-medium">{r.name}<span className="block font-normal text-muted-foreground">{r.entityName || "Unassigned"}</span>
             {r.historyEvidenceNote && <p className="mt-1 max-w-sm text-xs font-normal text-muted-foreground" data-testid="reviewed-closed-stock-evidence">{r.historyEvidenceNote}</p>}
+            {r.historyEstimated && <p className="text-xs font-semibold text-amber-700" data-testid="estimated-closed-stock-history">Estimated history, gain and XIRR—not verified purchase evidence.</p>}
           </td>
           <td className="p-2 tabular-nums">{range?.mode === "bridge" ? `${shares(r.openingQuantity)} / ` : ""}{shares(r.closingQuantity)}</td>
           <td className="p-2 tabular-nums">{range?.mode === "bridge" && <>{money(r.startValue, r.currency)}<br /></>}{money(r.endValue, r.currency)}</td>
           {range?.mode === "bridge" && <><td className="p-2">{money(r.purchases, r.currency)} / {money(r.sales, r.currency)}</td>
             <td className="p-2">{money(r.income, r.currency)} / {money(r.fees, r.currency)}</td><td className="p-2">{money(r.marketMovement, r.currency)}</td></>}
           <td className="p-2 text-xs">{r.quantityStatus === "verified"
-            ? query.data.quantityBasis === "current-position-backtrack"
+            ? r.historyEstimated ? "Estimated history; unit cycle matched." : query.data.quantityBasis === "current-position-backtrack"
               ? "Current shares adjusted for later transactions" : "Quantity reconciled"
             : "History unresolved"}
             <p>{controlledPosition ? `Price date: ${r.endValuationDate || "—"}` :

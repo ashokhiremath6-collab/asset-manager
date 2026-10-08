@@ -440,7 +440,7 @@ export default function Dashboard() {
                              {dashboardClosing != null && asset.complete && dashboardClasses.has(dashboardAssetClassLabel(asset.assetClass)) &&
                                Math.abs((asset.endValue ?? 0) - dashboardClasses.get(dashboardAssetClassLabel(asset.assetClass))!) >= 0.01 &&
                                <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Closing differs from dashboard class</span>}
-                             {!!asset.estimatedCount && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Includes {asset.estimatedCount} earlier valuation{asset.estimatedCount === 1 ? "" : "s"} carried forward</span>}
+                             {!!asset.estimatedCount && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Includes {asset.estimatedCount} position{asset.estimatedCount === 1 ? "" : "s"} with estimated prices or purchase history</span>}
                           </th>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency="INR" />}</td>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency="INR" />}</td>

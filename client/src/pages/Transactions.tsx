@@ -320,9 +320,9 @@ export default function Transactions() {
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {[
                 ["Current open value", fmtMoney(total.terminalValue, currencyReport.currency), ""],
-                ["Realised gain/loss", fmtMoney(total.realizedGain, currencyReport.currency), gainClass(total.realizedGain)],
+                [total.historyEstimated ? "Estimated realised gain/loss" : "Realised gain/loss", fmtMoney(total.realizedGain, currencyReport.currency), gainClass(total.realizedGain)],
                 ["Unrealised gain/loss", fmtMoney(total.unrealizedGain, currencyReport.currency), gainClass(total.unrealizedGain)],
-                ["Since-inception XIRR", fmtPct(total.xirrPct), gainClass(total.xirrPct)],
+                [total.historyEstimated ? "Estimated since-inception XIRR" : "Since-inception XIRR", fmtPct(total.xirrPct), gainClass(total.xirrPct)],
               ].map(([label, value, className]) => <div key={label} className="rounded-md border bg-muted/20 px-3 py-2">
                 <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
                 <span className={`mt-1 block text-base font-semibold tabular-nums ${className}`}>{value}</span>
@@ -342,6 +342,7 @@ export default function Transactions() {
                       <Badge variant="outline">{security.quantityReconciliation?.currentQuantity > 0 ? "Open" :
                         security.quantityReconciliation?.status === "MATCHED" ? "Fully exited" : "History unresolved"}</Badge>
                       {security.historyBasis === "SAVED_PURCHASE" && <Badge variant="outline">Purchase summary only</Badge>}
+                      {security.historyEstimated && <Badge variant="outline" data-testid="estimated-closed-stock-history">Estimated gain / XIRR</Badge>}
                       {(security.historyBasis === "SAVED_PURCHASE" || security.quantityReconciliation?.status !== "MATCHED") && (() => {
                         const position = directHistory?.historyReviewPositions?.find((h: any) => security.securityKey === `holding:${h.id}`);
                         return position ? <a className="text-xs underline" href={`/portfolio/stock/${position.portfolioId}/${position.snapshotId}/${position.id}`}>Review position history</a> : null;

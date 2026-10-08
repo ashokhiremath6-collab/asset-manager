@@ -33,8 +33,8 @@ The reviewed Dr Agarwals sales fully exited a separate older position; they are 
 
 **How to apply:** Keep the exited sales separate from current positions and the separately reviewed purchase. Obtain acquisition evidence or explicit item-specific assumptions and repair approval before changing its historical calculation; saved sale average costs are not dated purchase evidence.
 
-The user said the older Dr Agarwals acquisition history is unavailable and authorized an assumed purchase date. This is permission to use a disclosed date assumption, not confirmation of an actual acquisition date or purchase cost.
+The user said the older Dr Agarwals acquisition history is unavailable and approved an assumed purchase date together with the sales' recorded average cost for this closed position's estimated calculation. These are disclosed assumptions, not verified acquisition evidence.
 
-**Why:** The user explicitly requested a presumed date instead of supplying purchase evidence. Treating that as verified history would misstate the certainty of the return.
+**Why:** The user explicitly requested a presumed date and separately approved the recorded-cost estimate instead of supplying purchase evidence. Treating either assumption as verified history would misstate the certainty of the return.
 
-**How to apply:** Label any resulting XIRR as estimated. Obtain separate approval before using the sales' recorded average cost as an acquisition-cost estimate; do not reuse another position's purchase or conceal the assumptions in verified returns.
+**How to apply:** Label this position's gain and XIRR as estimated, and retain that disclosure in any aggregate containing it. Apply only to the reviewed unchanged sales; do not reuse another position's purchase, imply complete dividend/fee coverage or conceal the assumptions in verified returns.

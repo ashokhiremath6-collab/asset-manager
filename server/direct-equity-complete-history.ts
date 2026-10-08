@@ -113,6 +113,7 @@ export type CompleteHistorySecurity = {
   currency: string;
   historyBasis?: "SAVED_PURCHASE" | "TRANSACTIONS";
   historyEvidenceNote?: string;
+  historyEstimated?: boolean;
   xirrPct: number | null;
   currentHoldingsXirrPct?: number | null;
   currentCycleStartDate?: string | null;
@@ -706,9 +707,10 @@ export function buildDirectEquityCompleteHistory(input: {
       entityId: bucket.entityId, entityName: input.entityNames?.[bucket.entityId || ""] || bucket.holdings[0]?.entityName || bucket.rows[0]?.entityName || bucket.entityId || "Unassigned",
       securityKey, name: bucket.name, currency: bucket.currency,
       historyBasis: events.length && events.every(row => row.id.startsWith("saved-purchase:")) ? "SAVED_PURCHASE" : "TRANSACTIONS",
-      ...(events.find(row => row.evidenceJson?.kind === "USER_CONFIRMED_CLOSED_PURCHASE") ? {
-        historyEvidenceNote: events.find(row => row.evidenceJson?.kind === "USER_CONFIRMED_CLOSED_PURCHASE")!.evidenceJson.note,
+      ...(events.find(row => ["USER_CONFIRMED_CLOSED_PURCHASE", "USER_APPROVED_ESTIMATED_CLOSED_PURCHASE"].includes(row.evidenceJson?.kind)) ? {
+        historyEvidenceNote: events.find(row => ["USER_CONFIRMED_CLOSED_PURCHASE", "USER_APPROVED_ESTIMATED_CLOSED_PURCHASE"].includes(row.evidenceJson?.kind))!.evidenceJson.note,
       } : {}),
+      ...(events.some(row => row.evidenceJson?.kind === "USER_APPROVED_ESTIMATED_CLOSED_PURCHASE") ? { historyEstimated: true } : {}),
       ...stockCurrentCycle(events, reportFlows, currentQuantity, performanceUnavailable),
       xirrPct: xirr == null ? null : xirr * 100, realizedGain: performanceUnavailable ? null : realized,
       unrealizedGain: performanceUnavailable ? null : purchaseValue != null ? terminalValue - purchaseValue : terminalValue - cost, terminalValue,
@@ -736,6 +738,7 @@ function summarize(rows: CompleteHistorySecurity[], entityId: string | null, ent
     : rows.some(r => r.quantityReconciliation.status === "MISMATCH") ? "MISMATCH" as const : "MATCHED" as const;
   return {
     entityId, entityName, currency: rows[0]?.currency || "INR", xirrPct: rate == null ? null : rate * 100,
+    ...(rows.some(r => r.historyEstimated) ? { historyEstimated: true } : {}),
     realizedGain: rows.some(r => r.realizedGain == null) ? null : rows.reduce((n, r) => n + r.realizedGain!, 0),
     unrealizedGain: rows.some(r => r.unrealizedGain == null) ? null : rows.reduce((n, r) => n + r.unrealizedGain!, 0),
     terminalValue: rows.reduce((n, r) => n + r.terminalValue, 0), flowCount: flows.length, flows,
@@ -748,7 +751,10 @@ function summarize(rows: CompleteHistorySecurity[], entityId: string | null, ent
       status: rows.some(r => r.reconciliation.status === "DISCREPANCY") ? "DISCREPANCY"
         : rows.some(r => r.reconciliation.status === "MATCHED") ? "MATCHED"
         : rows.every(r => r.reconciliation.status === "MANUAL_ONLY") ? "MANUAL_ONLY" : "CONTRACT_ONLY",
-      warnings: rows.flatMap(r => r.reconciliation.warnings),
+      warnings: [
+        ...rows.flatMap(r => r.reconciliation.warnings),
+        ...(rows.some(r => r.historyEstimated) ? ["Includes user-approved assumed acquisition history. Gain and XIRR are estimates, not verified returns; original purchase and complete dividend/fee history are unavailable."] : []),
+      ],
     },
     securities: rows,
   };

@@ -156,6 +156,7 @@ export async function buildDatedStockHistory(input: {
       });
       investments.push({
         ...(security.historyEvidenceNote ? { historyEvidenceNote: security.historyEvidenceNote } : {}),
+        ...(security.historyEstimated ? { historyEstimated: true } : {}),
         performance,
         currentHoldingId: security.securityKey.startsWith("holding:") ? security.securityKey.slice(8) : null,
         key: `${security.entityId || "unassigned"}|${security.currency}|${security.securityKey}`,
@@ -179,6 +180,7 @@ export async function buildDatedStockHistory(input: {
     quantityBasis: "current-position-backtrack" as const, investments, totals,
     complete: investments.length > 0 && investments.every(r => r.status === "ok"),
     warnings: [
+      ...(investments.some(r => r.historyEstimated) ? ["Some closed stock history uses user-approved assumed purchase dates and estimated costs. Gains and returns involving that history are estimates, not verified returns; complete dividend/fee coverage is unavailable."] : []),
       ...(investments.some(r => r.valuationEstimated) ? ["Some stock valuations use earlier available closing prices more than seven days old. These valuations, movements and returns are estimates; actual price dates are shown for each position."] : []),
       "The latest available closing price on or before each selected date is used automatically; extended gaps are carried forward as estimates, never filled with a future price.",
       "Shares are reconstructed from effective current positions by reversing recorded share movements after each selected day's close. Missing inception purchases are not required; unrecorded interval transactions can affect the reconstructed positions.",

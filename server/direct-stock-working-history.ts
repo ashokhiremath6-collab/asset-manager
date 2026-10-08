@@ -5,6 +5,7 @@ import type { DirectEquityHoldingRow, DirectEquityLedgerRow } from "./direct-equ
 import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./investment-history-association";
 import { projectClosedStockLedgerHistory } from "./closed-stock-ledger-history";
 import { projectReviewedClosedStockPurchases } from "./reviewed-closed-stock-purchase";
+import { projectReviewedEstimatedClosedStockPurchases } from "./reviewed-estimated-closed-stock-purchase";
 
 type Holding = DirectEquityHoldingRow & { portfolioId?: string | null; purchaseDate?: string | null; rawRowJson?: any };
 
@@ -43,7 +44,7 @@ export function prepareDirectStockWorkingHistory(
     byIdentity.set(key, [...(byIdentity.get(key) || []), h]);
   }
   const active = projectClosedStockLedgerHistory(selectCurrentLedgerVersions(
-    projectReviewedClosedStockPurchases(holdings, rows)));
+    projectReviewedEstimatedClosedStockPurchases(holdings, projectReviewedClosedStockPurchases(holdings, rows))));
   const matched = new Set<string>();
   const prepared = active.map(row => {
     if (row.positionLinkBlocked) return row;

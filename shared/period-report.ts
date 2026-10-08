@@ -37,6 +37,8 @@ export interface PeriodInvestmentRow {
   endPositionDate?: string | null;
   /** Older stock closes carried forward to the requested boundaries by explicit policy. */
   valuationEstimated?: boolean;
+  /** Individually approved acquisition assumptions, not verified transactions. */
+  historyEstimated?: boolean;
   invested: number;   // money put in during the period
   withdrawn: number;  // money taken out during the period
   gain: number | null;
@@ -111,6 +113,6 @@ export function aggregatePeriodRows(
     investmentCount: ok.length,
     excludedCount: rows.length - ok.length,
     complete: rows.length > 0 && ok.length === rows.length,
-    estimatedCount: ok.filter(r => r.valuationEstimated).length,
+    estimatedCount: ok.filter(r => r.valuationEstimated || r.historyEstimated).length,
   };
 }
