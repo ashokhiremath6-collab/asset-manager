@@ -114,6 +114,8 @@ function IiflOwnerReview({ index, sourceOwnerName, ownerSelection, entities, onC
   );
 }
 
+import { ApprovedFundRestoration } from "@/components/ApprovedFundRestoration";
+
 function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -180,6 +182,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
 
   return (
     <div className="min-w-0 w-full max-w-6xl mx-auto p-6 space-y-6" data-testid={`page-equity-${config.bucket.toLowerCase()}`}>
+      {config.bucket === "STF" && <ApprovedFundRestoration kind="hdfc-overnight" />}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2" data-testid="text-page-title">

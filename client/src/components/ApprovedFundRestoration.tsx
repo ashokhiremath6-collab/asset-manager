@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 
-const endpoint = "/api/portfolio-integrity/digital-india-restoration";
+const endpoints = {
+  "digital-india": "/api/portfolio-integrity/digital-india-restoration",
+  "hdfc-overnight": "/api/portfolio-integrity/hdfc-overnight-repair",
+};
 type RepairStatus = {
   applicable: boolean; applied?: boolean; canApply?: boolean; message?: string;
 };
-async function statusRequest(): Promise<RepairStatus> {
+async function statusRequest(endpoint: string): Promise<RepairStatus> {
   const response = await fetch(endpoint, { credentials: "include" });
   const data = await response.json();
   if (!response.ok && response.status !== 409) throw new Error("Could not check the approved fund repair.");
@@ -13,10 +16,14 @@ async function statusRequest(): Promise<RepairStatus> {
 }
 
 /** Execution of an already approved, fixed-scope repair, not a reconciliation review. */
-export function ApprovedFundRestoration() {
+export function ApprovedFundRestoration({ kind = "digital-india" }: {
+  kind?: keyof typeof endpoints;
+} = {}) {
+  const endpoint = endpoints[kind];
+  const overnight = kind === "hdfc-overnight";
   const client = useQueryClient();
-  const status = useQuery({ queryKey: ["approved-digital-india-restoration"],
-    queryFn: statusRequest, retry: false, staleTime: 0 });
+  const status = useQuery({ queryKey: [`approved-${kind}-restoration`],
+    queryFn: () => statusRequest(endpoint), retry: false, staleTime: 0 });
   const apply = useMutation({
     mutationFn: async () => {
       const response = await fetch(endpoint, {
@@ -34,11 +41,26 @@ export function ApprovedFundRestoration() {
   });
   if (status.isPending || (!status.isError && !status.data?.applicable)) return null;
   return <section className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2"
-    aria-label="Approved Digital India fund repair" data-testid="approved-fund-restoration">
-    <h2 className="font-semibold text-sm">Digital India fund — approved restoration</h2>
+    aria-label={overnight ? "Approved HDFC Overnight fund repair" : "Approved Digital India fund repair"}
+    data-testid="approved-fund-restoration">
+    <h2 className="font-semibold text-sm">{overnight
+      ? "HDFC Overnight fund — approved statement repair" : "Digital India fund — approved restoration"}</h2>
     {status.isError || status.data?.message ?
       <p role="alert" className="text-sm">{status.data?.message || status.error?.message}</p> :
       <>
+        {overnight ? <>
+          <p className="text-sm">
+            {status.data?.applied ? "Applied: " : "Ready to apply: "}
+            38.759 remaining units, folio 42021379. One purchase and 40 switches use the approved statement.
+            Original records and correction history are preserved.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Purchase cash paid ₹3,60,00,024 is retained separately from statement allocation ₹3,59,98,200.09.
+            Remaining cost is derived proportionately from that single purchase.
+            No bank credits or destination-fund units are created; other positions are unchanged.
+            Destination links and combined-fund XIRR are not verified by this repair.
+          </p>
+        </> : <>
         <p className="text-sm">
           {status.data?.applied ? "Applied: " : "Ready to apply: "}
           40,400 units, invested value ₹8,81,459.94, confirmed folio.
@@ -48,6 +70,7 @@ export function ApprovedFundRestoration() {
           History differs by 0.971 units. This unit difference remains unresolved;
           this repair does not establish verified XIRR. No other holding is changed.
         </p>
+        </>}
         {!status.data?.applied && status.data?.canApply &&
           <Button onClick={() => apply.mutate()} disabled={apply.isPending}
             data-testid="apply-approved-fund-repair">

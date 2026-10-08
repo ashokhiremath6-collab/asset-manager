@@ -6,5 +6,8 @@ import "./index.css";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 ReactDOM.createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={client}><ApprovedFundRestoration /></QueryClientProvider>,
+  <QueryClientProvider client={client}><ApprovedFundRestoration kind={
+    new URLSearchParams(window.location.search).get("fund") === "hdfc-overnight"
+      ? "hdfc-overnight" : "digital-india"
+  } /></QueryClientProvider>,
 );

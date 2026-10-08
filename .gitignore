@@ -24,6 +24,9 @@ attached_assets/*.htm
 attached_assets/*.html
 attached_assets/*.HTM
 attached_assets/*.HTML
+attached_assets/*.xlsx
+attached_assets/*.xls
+attached_assets/*.xlsm
 attached_assets/*.WEBP
 attached_assets/*.txt
 # Personal financial statement uploads — keep on disk, never commit

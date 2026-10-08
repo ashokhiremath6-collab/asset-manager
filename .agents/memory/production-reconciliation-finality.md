@@ -57,8 +57,8 @@ The reviewed Digital India Regular IDCW fund is still held, and the user confirm
 
 **How to apply:** Restore only this approved position and its history continuity. Preserve the confirmed current figures separately from retained transaction evidence; never invent a redemption, fee or purchase, dismiss the unit discrepancy as rounding, or label its XIRR verified merely because its reference is repaired.
 
-The user clarified that the reviewed HDFC Overnight position retains a small balance after the original April purchase and subsequent switches; the removed entry must not be interpreted as a fully exited investment.
+The user clarified that the reviewed HDFC Overnight position retains a small balance after the original April purchase and subsequent switches; the removed entry must not be interpreted as a fully exited investment. They subsequently confirmed the workbook's owner/folio identity and approved the exact source-fund history replacement plus residual restoration.
 
 **Why:** Although the selected answer described an exit or switch-out, the accompanying financial explanation explicitly stated that units remain.
 
-**How to apply:** Follow the clarified remaining-balance fact, confirm the original and residual folio identity before linking their histories, and obtain exact repair approval before restoring a deliberately removed row. Matching quantities alone does not authorize merging other entries or inventing switch destinations.
+**How to apply:** Keep this approved replacement restricted to the reviewed source-fund entries and residual position. Preserve originals and already-retired correction chains; keep confirmed purchase cash paid separate from statement net allocation without inventing a fee breakdown. Derive the residual lot cost from its single purchase rather than the deleted snapshot. Do not create bank credits, destination units or verified combined-fund returns: source switch descriptions alone do not prove existing destination links.
