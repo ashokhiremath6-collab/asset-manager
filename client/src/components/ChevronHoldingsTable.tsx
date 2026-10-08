@@ -711,7 +711,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   showInrColumns?: boolean;
   showBenchmark?: boolean;
   /** Authoritative cash-flow aggregates keyed by groupId; avoids averaging holding XIRRs. */
-  groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; label?: string; description?: string; partial?: boolean; positionCount?: number; totalPositionCount?: number; currentHoldingsXirr?: number | null; currentHoldingsXirrReason?: string | null }>;
+  groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; label?: string; description?: string; partial?: boolean; positionCount?: number; totalPositionCount?: number; currentHoldingsXirr?: number | null; currentHoldingsXirrReason?: string | null; currentHoldingsXirrCoverage?: string }>;
 }) {
   const hide = new Set(hideColumns || []);
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
@@ -1076,6 +1076,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   {showCurrentHoldingsXirr && <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums"
                     title={g.currentHoldingsXirrReason || "Combined dated cash flows from the current investment cycles; not an average."}>
                     {g.currentHoldingsXirr != null ? `${g.currentHoldingsXirr.toFixed(2)}%` : "—"}
+                    {groupXirr?.[g.id]?.currentHoldingsXirrCoverage && <div className="mt-0.5 text-[10px] font-normal text-amber-800 dark:text-amber-300">
+                      {groupXirr[g.id].currentHoldingsXirrCoverage}
+                    </div>}
                   </td>}
                   {Array.from({ length: 1 + midColsVisible + inrMidColsVisible + Number(showBenchmark) }, (_, i) => <td key={i} />)}
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>

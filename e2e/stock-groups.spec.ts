@@ -23,6 +23,8 @@ test("Stocks 1, 2 and 3 can be viewed separately and together with matching tota
     currencies: [{ currency: "INR", consolidated: { xirrPct: 10 }, securities: holdings.map(h => ({
       entityId: h.entityId, entityName: h.entityName, securityKey: `holding:${h.id}`, name: h.companyName,
       currency: "INR", xirrPct: 10, terminalValue: h.currentValue,
+      currentHoldingsXirrPct: 10,
+      currentCycleFlows: [{ date: "2025-01-01", amount: -h.purchaseValue }, { date: "2026-01-01", amount: h.currentValue }],
       quantityReconciliation: { currentQuantity: 10, ledgerQuantity: 10, status: "MATCHED" },
       reconciliation: { warnings: [] },
       flows: [{ date: "2025-01-01", amount: -h.purchaseValue }, { date: "2026-01-01", amount: h.currentValue }],
@@ -45,6 +47,22 @@ test("Stocks 1, 2 and 3 can be viewed separately and together with matching tota
   await expect(page.getByText("Security 4", { exact: true })).toHaveCount(0);
   await expect(page.getByTestId("direct-stocks-snapshot-total")).toContainText("6,000");
   await expect(page.getByTestId("text-direct-stocks-portfolio-xirr-INR")).toContainText("10.00%");
+  // A present-day partial allocation cannot borrow whole-position history,
+  // but it must not suppress the other two fully linked selected positions.
+  holdings[2].stockCategoryAllocations = [
+    { ...categories[2], quantity: 6 }, { ...categories[3], quantity: 4 },
+  ];
+  await page.reload();
+  await select.click();
+  await page.getByRole("option", { name: "Stocks 1 + 2 + 3", exact: true }).click();
+  const card = page.getByTestId("card-direct-stocks-portfolio-xirr");
+  await expect(card).toContainText("Covered-history XIRR");
+  await expect(card).toContainText("2 included · 1 excluded");
+  await expect(page.getByTestId("text-direct-stocks-portfolio-xirr-INR")).toContainText("10.00%");
+  const total = page.getByTestId("row-de-group-all-holdings");
+  await expect(total).toContainText("Partial · 2/3");
+  await expect(total.locator("td").nth(1)).toContainText("10.00%");
+  await expect(total.locator("td").nth(2)).toContainText("10.00%");
   await page.getByRole("button", { name: "Sidebar: Other", exact: true }).click();
   await expect(page.getByText("Security 1", { exact: true })).toHaveCount(0);
   await expect(page.getByTestId("card-direct-stocks-portfolio-xirr")).toContainText("No history available");

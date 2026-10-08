@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { COMBINED_STOCK_GROUP, COMBINED_STOCK_GROUPS, VARUN_STOCK_GROUP, sliceStockGroup, stockGroupHistory } from "../client/src/lib/stock-group-view";
 import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
+import { stockXirrColumns } from "../client/src/lib/stock-xirr-columns";
 
 const holding = (id: string, cost: number, value: number, category = "Stocks 1", currency = "INR") => ({
   id, companyName: id, entityId: "owner", entityName: "Owner", portfolioId: "book",
@@ -15,6 +16,31 @@ const history = (holdings: ReturnType<typeof holding>[]) => buildDirectEquityCom
     name: h.companyName, currency: h.currency, quantity: 10, action: "BUY",
     amount: h.purchaseValue, tradeDate: "2025-01-01",
   })),
+});
+
+test("filtered card and both table totals exclude partial allocations without blocking eligible history", () => {
+  const a = holding("a", 100, 110);
+  const b = { ...holding("b", 900, 1350, "Stocks 2"), stockCategoryAllocations: [
+    { id: "two", name: "Stocks 2", quantity: 6 }, { id: "other", name: "Other", quantity: 4 },
+  ] };
+  const report = history([a, b]);
+  const before = structuredClone({ a, b, report });
+  const selected = [a, b].map(h => sliceStockGroup(h, COMBINED_STOCK_GROUP)!);
+  const filtered = stockGroupHistory(report, selected);
+  const summary = filtered.currencies[0].consolidated;
+  assert.ok(Math.abs(summary.xirrPct! - 10) < 1e-8);
+  assert.deepEqual(summary.xirrCoverage, { includedPositionCount: 1, excludedPositionCount: 1, totalPositionCount: 2 });
+  assert.equal(filtered.currencies[0].securities.find(row => row.name === "b")!.xirrPct, null);
+  const columns = stockXirrColumns(filtered as any, selected, "alphabetical", false);
+  const total = columns.groups["all-holdings"];
+  assert.ok(Math.abs(total.value! - summary.xirrPct!) < 1e-8);
+  assert.ok(Math.abs(total.currentHoldingsXirr! - 10) < 1e-8);
+  assert.equal(total.label, "Covered-history XIRR");
+  assert.equal(total.positionCount, 1);
+  assert.equal(total.totalPositionCount, 2);
+  assert.equal(total.currentHoldingsXirrCoverage, "Partial · 1/2");
+  assert.equal(columns.positions.get("owner:holding:b")!.xirrPct, null);
+  assert.deepEqual({ a, b, report }, before);
 });
 
 test("combined selection sums split allocations once and excludes unrelated/unassigned holdings", () => {

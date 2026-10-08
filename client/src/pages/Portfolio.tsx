@@ -925,7 +925,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   const consolidated = currencyReport.consolidated;
                   const xirr = consolidated?.xirrPct;
                   const coverage = consolidated?.xirrCoverage;
-                  const isCoveredHistory = stockCategoryFilter === "all" && (coverage?.excludedPositionCount || 0) > 0;
+                  const isCoveredHistory = (coverage?.excludedPositionCount || 0) > 0;
                   return (
                     <div key={currencyReport.currency} className="text-right">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -957,7 +957,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             Could not refresh XIRR. Try again.
           </p>}
           <p className="border-t px-5 py-3 text-xs text-muted-foreground">
-            {stockCategoryFilter === "all" && (directHistory?.currencies || []).some(
+            {(directHistory?.currencies || []).some(
               (currencyReport: any) => (currencyReport.consolidated?.xirrCoverage?.excludedPositionCount || 0) > 0
             ) ? (
               <>

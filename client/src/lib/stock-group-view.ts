@@ -80,8 +80,13 @@ export function stockGroupHistory(report: DirectEquityCompleteHistory, holdings:
   });
   return { currencies: [...new Set(securities.map(s => s.currency))].map(currency => {
     const rows = securities.filter(s => s.currency === currency);
-    const flows = rows.flatMap(s => s.flows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
-    const rate = rows.some(s => s.xirrPct == null) ? null : calculateXIRR(flows);
-    return { currency, securities: rows, consolidated: { xirrPct: rate == null ? null : rate * 100 } };
+    const included = rows.filter(s => s.xirrPct != null && Number.isFinite(s.xirrPct));
+    const flows = included.flatMap(s => s.flows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
+    const rate = calculateXIRR(flows);
+    return { currency, securities: rows, consolidated: {
+      xirrPct: rate == null ? null : rate * 100,
+      xirrCoverage: { includedPositionCount: included.length, excludedPositionCount: rows.length - included.length,
+        totalPositionCount: rows.length },
+    } };
   }) };
 }
