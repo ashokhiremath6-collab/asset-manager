@@ -34,3 +34,9 @@ One-time manual history setup must reconcile dated initial investment, subsequen
 **Why:** The user has cumulative amounts in fund statements but needs to supply the dates of individual transfers once, then record only new events. Totals alone do not establish dates or justify invented flows.
 
 **How to apply:** Include active existing events in the tally, preserve paise, skip repeated date/type/amount entries across the mandate group, save atomically, and retain the user's confirmation as manual evidence—not independent statement verification. Do not change historical valuations as a side effect.
+
+For the reviewed Xponent contribution pairs, the user explicitly confirmed that the manual investment dates and amounts describe the actual contributions; the later statement entries are supporting representations, not additional investments.
+
+**Why:** The user supplied the complete investment schedule, confirming the existing manual-date treatment rather than authorizing additional transfers or corrections.
+
+**How to apply:** Preserve the confirmed manual-date treatment and both sources when revisiting these pairs. Do not create new transactions from this confirmation or broaden the reviewed scope.
