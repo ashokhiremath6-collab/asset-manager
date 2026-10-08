@@ -1,5 +1,6 @@
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import type { InvestmentPosition, LinkedTrade } from "./investment-position-links";
+import { projectReviewedStockPurchaseAssociation } from "./reviewed-stock-purchase-association";
 
 type ReviewedTrade = LinkedTrade & {
   id?: string; tenantId?: string; appliedSnapshotId?: string | null;
@@ -18,7 +19,7 @@ type ReviewedPosition = InvestmentPosition & {
 export function projectReviewedStockHistoryLinks<T extends LinkedTrade>(
   current: InvestmentPosition[], trades: T[],
 ): Array<T & LinkedTrade> {
-  return trades.map(trade => {
+  return projectReviewedStockPurchaseAssociation(current, trades).map(trade => {
     const row = trade as ReviewedTrade;
     if (row.id !== "ec9a3b9a-7a2e-4990-9bdc-a0e8ae93f6e1"
       || row.tenantId !== "e873be72-912d-4be9-adb8-79667d3b0c55"

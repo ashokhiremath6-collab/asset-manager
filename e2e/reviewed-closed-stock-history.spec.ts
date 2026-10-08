@@ -2,6 +2,39 @@ import { test, expect } from "@playwright/test";
 import { approvedClosedStockPurchases } from "../server/reviewed-closed-stock-purchase";
 import { approvedEstimatedClosedStockPurchase } from "../server/reviewed-estimated-closed-stock-purchase";
 import { prepareDirectStockWorkingHistory } from "../server/direct-stock-working-history";
+import { projectStockLedgerSnapshotLinks } from "../server/stock-ledger-snapshot-links";
+import { reviewedPurchaseFixture } from "../server/test-fixtures/reviewed-stock-purchase-association";
+test("approved R009 association displays matched history without creating shares or offering a repair", async ({ page }) => {
+  const { rows, holding } = reviewedPurchaseFixture();
+  const report = buildDirectEquityCompleteHistory({
+    holdings: [holding],
+    ledgerRows: prepareDirectStockWorkingHistory([holding],
+      projectStockLedgerSnapshotLinks([holding], [], rows)),
+    entityNames: { [holding.entityId]: "Example owner" }, terminalDate: "2026-10-08",
+  });
+  const json = (data: unknown) => ({ contentType: "application/json", body: JSON.stringify(data) });
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.url().includes("/api/") && !["GET", "HEAD"].includes(request.method())) writes.push(request.url());
+  });
+  await page.route("**/api/**", route => route.fulfill(json({})));
+  await page.route("**/api/entities", route => route.fulfill(json([{ id: holding.entityId, name: "Example owner" }])));
+  await page.route("**/api/family-groups", route => route.fulfill(json({ groups: [], members: [] })));
+  await page.route("**/api/trade-transactions", route => route.fulfill(json([])));
+  await page.route("**/api/contract-notes/evidence-links/candidates", route => route.fulfill(json([])));
+  await page.route("**/api/trade-transactions/direct-equity-complete-history*", route => route.fulfill(json({
+    ...report, historyRepairCandidates: [], snapshotQuantityChecks: [], historyReviewPositions: [],
+  })));
+  await page.goto("/transaction-history-correction-test.html");
+  const row = page.getByTestId("card-direct-equity-complete-history").getByRole("row")
+    .filter({ hasText: holding.companyName });
+  await expect(row).toContainText("Qty matched");
+  await expect(row).not.toContainText("History unresolved");
+  await expect(row).not.toContainText("Source conflict");
+  await expect(row).not.toContainText("Fully exited");
+  await expect(page.getByTestId("stock-history-repair")).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
 import { buildDirectEquityCompleteHistory } from "../server/direct-equity-complete-history";
 
 test("approved closed purchase appears as fully exited, with calculated return and explicit evidence provenance", async ({ page }) => {

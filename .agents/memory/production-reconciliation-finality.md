@@ -38,3 +38,9 @@ The user said the older Dr Agarwals acquisition history is unavailable and appro
 **Why:** The user explicitly requested a presumed date and separately approved the recorded-cost estimate instead of supplying purchase evidence. Treating either assumption as verified history would misstate the certainty of the return.
 
 **How to apply:** Label this position's gain and XIRR as estimated, and retain that disclosure in any aggregate containing it. Apply only to the reviewed unchanged sales; do not reuse another position's purchase, imply complete dividend/fee coverage or conceal the assumptions in verified returns.
+
+The user separately approved associating the corrected Dr Agarwals purchase with its matching existing reconciled position, for history calculations only.
+
+**Why:** The approved purchase's missing original reference must not create another investment or reduce the separately confirmed exited history. This approval is an association, not permission to adjust holdings or the retained cost-rounding difference.
+
+**How to apply:** Count the effective corrected purchase once, preserve the full original correction/reversal chain and fail closed if the approved source or target facts change. Keep the other current position and estimated closed cycle separate.

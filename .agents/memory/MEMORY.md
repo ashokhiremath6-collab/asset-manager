@@ -120,3 +120,4 @@
 - [Task-branch privacy purges](task-branch-privacy-purges.md) — cleaning a task branch does not purge its shared upstream refs; coordinate upstream history cleanup separately.
 - [360 ONE annual report evidence](iifl-annual-report-evidence.md) — annual reports mix prior opening balances, sales, cash lines and TDS; retain them separately until flows are reconciled.
 - [Production reconciliation finality](production-reconciliation-finality.md) — reconciled production positions are final; integrity repairs require exact reviewed items and explicit approval.
+- [PostgreSQL REAL review guards](postgres-real-review-guards.md) — exported decimals can differ from exact stored float32 values; compare at storage precision without rewriting financial flows.
