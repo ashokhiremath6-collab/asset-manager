@@ -14,3 +14,9 @@ Discrepancy notices should include an actionable correction path, not just a war
 **Why:** The user explicitly requested a clear route to rectify discrepancies after approving warning-based output.
 
 **How to apply:** Show the conflicting records, direct users to the relevant existing editor, preserve source evidence, and refresh the calculation after a successful correction. Do not imply that legitimately different dates must be made equal.
+
+For the approved Digital India restoration, omit the insignificant cost-difference notice from the main fund banner while preserving the underlying discrepancy and audit evidence.
+
+**Why:** The user explicitly asked to remove this insignificant rupee warning because minor flags clutter the app.
+
+**How to apply:** This is a presentation-only exception for that notice, not permission to rewrite financial amounts, hide the unresolved unit difference, establish verified XIRR, or suppress other discrepancies.

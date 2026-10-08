@@ -18,6 +18,8 @@ test("approved repair runs once on explicit click and shows unresolved history a
   await page.getByTestId("apply-approved-fund-repair").click();
   await expect(page.getByTestId("approved-fund-restoration")).toContainText("Applied:");
   await expect(page.getByTestId("apply-approved-fund-repair")).toHaveCount(0);
+  await expect(page.getByTestId("approved-fund-restoration")).not.toContainText("24.27");
+  await expect(page.getByTestId("approved-fund-restoration")).toContainText("0.971 units");
   await expect(page.getByTestId("approved-fund-restoration")).toContainText("does not establish verified XIRR");
   expect(writes).toBe(1);
 });
