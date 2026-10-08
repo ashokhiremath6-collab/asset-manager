@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { contractNoteImports, equityHoldings, fundHistoryLinks, portfolios, snapshots } from "@shared/schema";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { overlayHoldingRows } from "./holding-corrections";
+import { projectApprovedFundRestorationLinks } from "./approved-fund-restoration";
 import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./investment-history-association";
 import { projectReviewedNotePositionLinks } from "./reviewed-note-position-links";
 import { isExactLegacyStockCopy } from "./legacy-stock-continuity";
@@ -124,6 +125,7 @@ export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
   allowLegacyStockCopies = false,
   reviewProjection?: (sources: InvestmentPosition[], trades: T[]) => { sources: InvestmentPosition[]; trades: T[] },
 ): Promise<Array<T & LinkedTrade>> {
+  trades = projectApprovedFundRestorationLinks(current, trades);
   // Reviewed cross-portfolio MF links are applied before the ordinary
   // same-book resolver. The source rows remain immutable in the ledger.
   if (current.some(h => h.accountId && h.isin)) {

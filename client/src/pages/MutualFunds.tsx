@@ -14,6 +14,7 @@ import { FundRedemptionImport } from "@/components/FundRedemptionImport";
 import { FundHistoryImport } from "@/components/FundHistoryImport";
 import { FundHistoryReplacement } from "@/components/FundHistoryReplacement";
 import { FundHistoryLink } from "@/components/FundHistoryLink";
+import { ApprovedFundRestoration } from "@/components/ApprovedFundRestoration";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -662,6 +663,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
 
   return (
     <div className="min-w-0 space-y-6">
+      {!equityEtfs && <ApprovedFundRestoration />}
       <FundRedemptionImport file={redemptionFile} onClose={() => setRedemptionFile(null)} />
       <FundHistoryImport file={historyFile} onClose={() => setHistoryFile(null)} />
       {historyReplacementFile && (

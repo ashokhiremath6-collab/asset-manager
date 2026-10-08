@@ -51,8 +51,8 @@ The user separately approved associating the corrected Dr Agarwals purchase with
 
 **How to apply:** Count the effective corrected purchase once, preserve the full original correction/reversal chain and fail closed if the approved source or target facts change. Keep the other current position and estimated closed cycle separate.
 
-The reviewed Digital India Regular IDCW fund is still held, and the user confirmed its saved folio identity. Its absent register row must not be treated as a full exit. The user explicitly confirmed that the supplied current unit balance is exact, not rounded.
+The reviewed Digital India Regular IDCW fund is still held, and the user confirmed its saved folio identity. Its absent register row must not be treated as a full exit. The user explicitly confirmed that the supplied current unit balance is exact, not rounded, and approved restoration plus history association only.
 
-**Why:** The user expressly confirmed continuing ownership after the read-only review found no matching register position.
+**Why:** The user expressly confirmed continuing ownership after the read-only review found no matching register position, then approved the specific restoration while preserving and disclosing the history differences.
 
-**How to apply:** Diagnose this as missing current-position continuity, not closed history. Separate confirmed ownership from exact unit reconciliation and approval to restore a current record; never invent a redemption to close its retained transactions or dismiss the unit discrepancy as rounding.
+**How to apply:** Restore only this approved position and its history continuity. Preserve the confirmed current figures separately from retained transaction evidence; never invent a redemption, fee or purchase, dismiss the unit discrepancy as rounding, or label its XIRR verified merely because its reference is repaired.
