@@ -5,11 +5,11 @@ description: Scope boundary for portfolio integrity reviews and subsequent appro
 
 Reconciled positions in production are final. A portfolio integrity review does not authorize re-reconciliation; subsequent repairs must be confined to the exact review items and actions the user approves.
 
-For the reviewed HDFC Flexi Cap history, the user confirmed the existing dated SIP purchases but described a further installment only as expected. That expectation is not confirmation of another financial event.
+For the reviewed HDFC Flexi Cap history, an expected further SIP was initially unconfirmed. The user subsequently supplied statement evidence, confirmed the otherwise absent folio identity, and approved adding only that new installment.
 
 **Why:** The user distinguished actual purchases from an installment that "should have" occurred. Treating a recurring pattern as execution would invent units and investment cash flows.
 
-**How to apply:** Keep the confirmed history separate from any expected SIP. Require the executed purchase date and allotted units or statement evidence before proposing another purchase. Never relink an obsolete history row when a valid purchase is already linked to the final position.
+**How to apply:** Keep confirmed history separate from expected SIPs. Require executed purchase facts or statement evidence and explicit folio confirmation before adding one. An approved new installment authorizes its transaction and corresponding balance increment, not replacing earlier purchases or reconciling their immaterial amount differences. Preserve the original reconciled snapshot and obsolete-history exclusion, and apply the addition atomically with a durable receipt so it cannot repeat.
 
 **Why:** The user explicitly required a read-only, one-time review before approval and prohibited re-reconciling anything outside the approved list.
 

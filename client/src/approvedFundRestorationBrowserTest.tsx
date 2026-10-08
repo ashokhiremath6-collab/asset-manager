@@ -5,9 +5,10 @@ import { ApprovedFundRestoration } from "./components/ApprovedFundRestoration";
 import "./index.css";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const requestedFund = new URLSearchParams(window.location.search).get("fund");
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}><ApprovedFundRestoration kind={
-    new URLSearchParams(window.location.search).get("fund") === "hdfc-overnight"
-      ? "hdfc-overnight" : "digital-india"
+    requestedFund === "hdfc-overnight" || requestedFund === "hdfc-flexi-october"
+      ? requestedFund : "digital-india"
   } /></QueryClientProvider>,
 );

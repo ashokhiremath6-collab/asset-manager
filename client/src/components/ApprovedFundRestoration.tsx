@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 const endpoints = {
   "digital-india": "/api/portfolio-integrity/digital-india-restoration",
   "hdfc-overnight": "/api/portfolio-integrity/hdfc-overnight-repair",
+  "hdfc-flexi-october": "/api/portfolio-integrity/hdfc-flexi-october-purchase",
 };
 type RepairStatus = {
   applicable: boolean; applied?: boolean; canApply?: boolean; message?: string;
@@ -21,6 +22,7 @@ export function ApprovedFundRestoration({ kind = "digital-india" }: {
 } = {}) {
   const endpoint = endpoints[kind];
   const overnight = kind === "hdfc-overnight";
+  const hdfcFlexiOctober = kind === "hdfc-flexi-october";
   const client = useQueryClient();
   const status = useQuery({ queryKey: [`approved-${kind}-restoration`],
     queryFn: () => statusRequest(endpoint), retry: false, staleTime: 0 });
@@ -41,14 +43,27 @@ export function ApprovedFundRestoration({ kind = "digital-india" }: {
   });
   if (status.isPending || (!status.isError && !status.data?.applicable)) return null;
   return <section className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2"
-    aria-label={overnight ? "Approved HDFC Overnight fund repair" : "Approved Digital India fund repair"}
+    aria-label={overnight ? "Approved HDFC Overnight fund repair" : hdfcFlexiOctober
+      ? "Approved HDFC Flexi Cap October SIP repair" : "Approved Digital India fund repair"}
     data-testid="approved-fund-restoration">
     <h2 className="font-semibold text-sm">{overnight
-      ? "HDFC Overnight fund — approved statement repair" : "Digital India fund — approved restoration"}</h2>
+      ? "HDFC Overnight fund — approved statement repair" : hdfcFlexiOctober
+        ? "HDFC Flexi Cap — approved October SIP" : "Digital India fund — approved restoration"}</h2>
     {status.isError || status.data?.message ?
       <p role="alert" className="text-sm">{status.data?.message || status.error?.message}</p> :
       <>
-        {overnight ? <>
+        {hdfcFlexiOctober ? <>
+          <p className="text-sm">
+            {status.data?.applied ? "Applied: " : "Ready to apply: "}
+            Folio 42892646. Purchase dated 7 October 2026: 1.016 units at NAV ₹1,967.695;
+            statement amount ₹1,999.90. Quantity changes from 3.954 to 4.970 units.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {status.data?.applied && "Historical balance updated at approval; later activity may change current units. "}
+            Earlier purchases, the R031 exclusion and other funds are unchanged.
+            This repair does not verify XIRR.
+          </p>
+        </> : overnight ? <>
           <p className="text-sm">
             {status.data?.applied ? "Applied: " : "Ready to apply: "}
             38.759 remaining units, folio 42021379. One purchase and 40 switches use the approved statement.
