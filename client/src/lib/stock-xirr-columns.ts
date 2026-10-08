@@ -2,7 +2,14 @@ import { calculateXIRR } from "@shared/xirr";
 import type { CompleteHistorySecurity, DirectEquityCompleteHistory } from "../../../server/direct-equity-complete-history";
 import { stockGroupHistory } from "./stock-group-view";
 
-type Report = { currencies: Array<{ currency: string; securities: CompleteHistorySecurity[] }> };
+type Report = { currencies: Array<{
+  currency: string;
+  securities: CompleteHistorySecurity[];
+  consolidated?: {
+    xirrPct: number | null;
+    xirrCoverage?: { includedPositionCount: number; excludedPositionCount: number; totalPositionCount: number };
+  };
+}> };
 function aggregate(rows: CompleteHistorySecurity[], current: boolean) {
   const selected = current ? rows.filter(row => row.quantityReconciliation.currentQuantity > 0) : rows;
   if (!selected.length || new Set(selected.map(row => row.currency)).size !== 1 ||
@@ -18,6 +25,7 @@ export function stockXirrColumns(report: Report | undefined, holdings: any[], li
   const groups: Record<string, {
     status: "calculated" | "unavailable"; value: number | null; reason: string | null;
     currentHoldingsXirr: number | null; currentHoldingsXirrReason: string | null;
+    label?: string; description?: string; partial?: boolean; positionCount?: number; totalPositionCount?: number;
   }> = {};
   if (!report) return { positions, groups };
   const visible = stockGroupHistory(report as DirectEquityCompleteHistory, holdings);
@@ -28,13 +36,27 @@ export function stockXirrColumns(report: Report | undefined, holdings: any[], li
     const subset = holdings.filter(h => (listing === "alphabetical" ? "all-holdings" : h.sector || "Other") === id);
     const rows = id === "all-holdings" && includeExited ? report.currencies.flatMap(c => c.securities)
       : stockGroupHistory(report as DirectEquityCompleteHistory, subset).currencies.flatMap(c => c.securities);
-    const value = aggregate(rows, false);
+    // The unfiltered total must use the same covered-history result as the
+    // portfolio card, not reintroduce the old all-or-nothing history veto.
+    // Filtered allocations and mixed currencies retain their existing guards.
+    const consolidated = id === "all-holdings" && includeExited && report.currencies.length === 1
+      ? report.currencies[0].consolidated : undefined;
+    const coverage = consolidated?.xirrCoverage;
+    const value = coverage && coverage.excludedPositionCount > 0
+      ? consolidated!.xirrPct : aggregate(rows, false);
     const current = aggregate(rows, true);
     groups[id] = {
       status: value == null ? "unavailable" : "calculated", value,
       reason: value == null ? "Overall XIRR requires reconciled dated cash flows in one currency." : null,
       currentHoldingsXirr: current,
       currentHoldingsXirrReason: current == null ? "Current-cycle XIRR requires reconciled current cycles in one currency." : null,
+      ...(coverage && coverage.excludedPositionCount > 0 ? {
+        label: "Covered-history XIRR",
+        description: `Covered-history XIRR: ${coverage.includedPositionCount} history groups included; ${coverage.excludedPositionCount} excluded. Not a complete lifetime return.`,
+        partial: true,
+        positionCount: coverage.includedPositionCount,
+        totalPositionCount: coverage.totalPositionCount,
+      } : {}),
     };
   }
   return { positions, groups };

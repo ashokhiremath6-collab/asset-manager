@@ -2,21 +2,54 @@ import { expect, test, type Page } from "@playwright/test";
 
 test("partial portfolio XIRR is labelled with coverage counts and never writes financial records", async ({ page }) => {
   const state = await setup(page);
+  await page.route("**/api/portfolios", route => route.fulfill({ json: [
+    { id: "direct", type: "DIRECT_EQUITY", name: "Direct Equity" },
+  ] }));
+  await page.route("**/api/portfolios/direct/snapshots", route => route.fulfill({ json: [
+    { id: "snapshot", asOfDate: "2026-01-01", totalValue: 1129.3, sourceName: "Test statement",
+      entityNames: ["Fixture Owner"] },
+  ] }));
+  await page.route("**/api/snapshots/snapshot/holdings", route => route.fulfill({ json: [
+    { id: "current", snapshotId: "snapshot", companyName: "Current stock", entityId: "astec",
+      entityName: "Fixture Owner", quantity: 1, currentValue: 1129.3, purchaseValue: 1000, currency: "INR" },
+  ] }));
+  const flow = (date: string, amount: number, id: string) => ({ date, amount, sourceTransactionIds: [id] });
+  const currentFlows = [flow("2025-01-01", -1000, "buy"), flow("2026-01-01", 1129.3, "mark")];
+  const current = {
+    entityId: "astec", entityName: "Fixture Owner", name: "Current stock", securityKey: "holding:current",
+    currency: "INR", xirrPct: 12.93, currentHoldingsXirrPct: 12.93, terminalValue: 1129.3,
+    flows: currentFlows, currentCycleFlows: currentFlows,
+    quantityReconciliation: { ledgerQuantity: 1, currentQuantity: 1, status: "MATCHED" },
+    reconciliation: { warnings: [] },
+  };
   await page.route("**/api/trade-transactions/direct-equity-complete-history?*", route => route.fulfill({ json: {
     currencies: [{
       currency: "INR",
       consolidated: { xirrPct: 17.5,
         xirrCoverage: { includedPositionCount: 2, excludedPositionCount: 1, totalPositionCount: 3 } },
-      securities: [],
+      securities: [
+        current,
+        { ...current, name: "Closed stock", securityKey: "closed", terminalValue: 0, xirrPct: 19.0233333333,
+          currentHoldingsXirrPct: null, currentCycleFlows: [],
+          flows: [flow("2025-01-01", -3000, "closed-buy"), flow("2026-01-01", 3570.7, "closed-sale")],
+          quantityReconciliation: { ledgerQuantity: 0, currentQuantity: 0, status: "MATCHED" } },
+        { ...current, name: "Unmatched history", securityKey: "unmatched", terminalValue: 0, xirrPct: null,
+          currentHoldingsXirrPct: null, flows: [], currentCycleFlows: [],
+          quantityReconciliation: { ledgerQuantity: 1, currentQuantity: 0, status: "MISMATCH" } },
+      ],
     }],
   } }));
-  await page.getByTestId("button-refresh-direct-stock-xirr").click();
+  await page.reload();
   const card = page.getByTestId("card-direct-stocks-portfolio-xirr");
   await expect(card).toContainText("Covered-history XIRR");
   await expect(card).toContainText("17.50%");
   await expect(card).toContainText("2 included · 1 excluded");
   await expect(card).toContainText("not a complete lifetime return");
   await expect(page.getByTestId("direct-stock-history-issues")).toHaveCount(0);
+  const total = page.getByTestId("row-de-group-all-holdings");
+  await expect(total).toContainText("17.50%");
+  await expect(total).toContainText("12.93%");
+  await expect(total).toContainText("Partial · 2/3");
   expect(state.writes).toBe(0);
 });
 

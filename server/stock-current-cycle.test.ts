@@ -10,6 +10,41 @@ const trade = (id: string, date: string, action: string, quantity: number, amoun
 const holding = { id: "holding", portfolioId: "book", entityId: "owner", currency: "INR", companyName: "Example", quantity: 10, currentValue: 800, purchaseValue: 1000, terminalDate: "2026-09-16" };
 const initial = [trade("old-buy", "2020-01-01", "BUY", 10, 100), trade("exit", "2022-01-01", "SELL", 10, 500)];
 const recent = [trade("new-buy", "2026-01-01", "BUY", 12, 1200), trade("partial", "2026-03-01", "SELL", 2, 250), trade("income", "2026-06-01", "DIVIDEND", 0, 25)];
+
+test("the All Holdings total uses the covered portfolio rate without changing current-cycle XIRR", () => {
+  const result = report();
+  const before = structuredClone(result);
+  const original = stockXirrColumns(result, [holding], "alphabetical", true).groups["all-holdings"];
+  const orphan = structuredClone(result.currencies[0].securities[0]);
+  orphan.securityKey = "isin:UNKNOWN";
+  orphan.xirrPct = null;
+  orphan.terminalValue = 0;
+  orphan.quantityReconciliation.currentQuantity = 0;
+  result.currencies[0].securities.push(orphan);
+  result.currencies[0].consolidated.xirrCoverage = {
+    includedPositionCount: 1, excludedPositionCount: 1, totalPositionCount: 2,
+  };
+  const group = stockXirrColumns(result, [holding], "alphabetical", true).groups["all-holdings"];
+  assert.equal(group.value, result.currencies[0].consolidated.xirrPct);
+  assert.equal(group.status, "calculated");
+  assert.equal(group.currentHoldingsXirr, original.currentHoldingsXirr);
+  assert.equal(group.label, "Covered-history XIRR");
+  assert.equal(group.partial, true);
+  assert.equal(group.positionCount, 1);
+  assert.equal(group.totalPositionCount, 2);
+  assert.deepEqual(result.currencies[0].securities[0], before.currencies[0].securities[0]);
+  const filtered = stockXirrColumns(result, [holding], "alphabetical", false).groups["all-holdings"];
+  assert.equal(filtered.partial, undefined, "a filtered holdings view does not inherit whole-portfolio coverage");
+});
+
+test("the All Holdings total never substitutes an INR covered rate into a mixed-currency view", () => {
+  const result = report();
+  const usd = structuredClone(result.currencies[0]);
+  usd.currency = "USD";
+  usd.securities.forEach(row => { row.currency = "USD"; });
+  result.currencies.push(usd);
+  assert.equal(stockXirrColumns(result, [holding], "alphabetical", true).groups["all-holdings"].value, null);
+});
 function report(rows = [...initial, ...recent], h = holding) {
   return buildDirectEquityCompleteHistory({ ledgerRows: rows, holdings: [h], terminalDate: "2026-09-16" });
 }
