@@ -116,6 +116,16 @@ export type DatedFxRate = {
   message?: string;
 };
 
+export type StockHistoryLockStatus = {
+  activeTransactionIds?: string[];
+  locked: boolean;
+  version: number;
+  throughDate?: string;
+  confirmedAt?: string;
+  canLock: boolean;
+  reason?: string;
+};
+
 export type ForeignPortfolioSummary = {
   totalValueInr: number | null;
   knownValueInr?: number;
@@ -413,6 +423,7 @@ export const api = {
     transactions: Array<Pick<ManualTransactionInput, "action" | "quantity" | "price" | "amount" | "tradeDate" | "notes"> & { sourceId?: string }>,
     inputCurrency: string,
     confirmCurrencyChange?: boolean,
+    lockConfirmation?: { confirmLockedHistoryChange: true; expectedLockVersion: number },
   ) =>
     fetchAPI(
       `/portfolios/${encodeURIComponent(portfolioId)}/snapshots/${encodeURIComponent(snapshotId)}/holdings/${encodeURIComponent(holdingId)}/history-reconstruction/confirm`,
@@ -423,8 +434,24 @@ export const api = {
           transactions,
           inputCurrency,
           ...(confirmCurrencyChange ? { confirmCurrencyChange: true } : {}),
+          ...(lockConfirmation ? {
+            confirmLockedHistoryChange: lockConfirmation.confirmLockedHistoryChange,
+            expectedLockVersion: lockConfirmation.expectedLockVersion,
+          } : {}),
         }),
       },
+    ),
+  getStockHistoryLock: (portfolioId: string, snapshotId: string, holdingId: string): Promise<StockHistoryLockStatus> =>
+    fetchAPI(`/portfolios/${encodeURIComponent(portfolioId)}/snapshots/${encodeURIComponent(snapshotId)}/holdings/${encodeURIComponent(holdingId)}/history-lock`),
+  lockStockHistory: (
+    portfolioId: string,
+    snapshotId: string,
+    holdingId: string,
+    expectedActiveTransactionIds: string[],
+  ): Promise<StockHistoryLockStatus> =>
+    fetchAPI(
+      `/portfolios/${encodeURIComponent(portfolioId)}/snapshots/${encodeURIComponent(snapshotId)}/holdings/${encodeURIComponent(holdingId)}/history-lock`,
+      { method: "POST", body: JSON.stringify({ expectedActiveTransactionIds }) },
     ),
   getDatedFxRate: (currency: string, date?: string): Promise<DatedFxRate> => {
     const query = new URLSearchParams({ currency });

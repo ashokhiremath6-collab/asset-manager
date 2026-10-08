@@ -8,6 +8,7 @@ import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./inve
 import { projectReviewedNotePositionLinks } from "./reviewed-note-position-links";
 import { isExactLegacyStockCopy } from "./legacy-stock-continuity";
 import { loadFundLinkPositions, projectFundHistoryLinks } from "./fund-history-links";
+import { assertLockedStockImport, acquireStockHistoryLock } from "./stock-history-locks";
 
 export type InvestmentPosition = {
   id: string; positionId?: string | null; portfolioId?: string | null;
@@ -193,6 +194,7 @@ export async function assignInvestmentPositionIds<T extends { snapshotId: string
   const assigned = new Map<T, string>();
   for (const { snapshot, portfolio } of destinations) {
     if (!["DIRECT_EQUITY", "MUTUAL_FUND"].includes(portfolio.type) || !portfolio.tenantId) continue;
+    if (portfolio.type === "DIRECT_EQUITY") await acquireStockHistoryLock(tx, portfolio.tenantId);
     const records = incoming.filter(h => h.snapshotId === snapshot.id);
     const rows = await tx.select({ holding: equityHoldings, snapshot: snapshots })
       .from(snapshots).innerJoin(equityHoldings, eq(equityHoldings.snapshotId, snapshots.id))
@@ -218,6 +220,12 @@ export async function assignInvestmentPositionIds<T extends { snapshotId: string
       // A source may not be assigned to two incoming folios/positions.
       const unique = source && targets.filter(h => sameInvestmentPosition(h, source)).length === 1;
       assigned.set(records[i], unique ? source.positionId || source.id : randomUUID());
+    }
+    const protectedIncoming = records.map(h => ({ ...normalize(h), positionId: assigned.get(h) }));
+    if (snapshot.evidenceKind !== "HISTORY_ONLY") await assertLockedStockImport(tx, portfolio, protectedIncoming, sources);
+    for (let i = 0; i < records.length; i++) {
+      Object.assign(records[i], Object.fromEntries(["quantity", "purchaseValue", "avgCost", "purchaseDate", "currentValue"]
+        .filter(key => key in protectedIncoming[i]).map(key => [key, (protectedIncoming[i] as any)[key]])));
     }
   }
   return incoming.map(h => assigned.has(h) ? { ...h, positionId: assigned.get(h)! } : h);

@@ -19,6 +19,7 @@ type LedgerTrade = {
   tenantId?: string | null;
   appliedHoldingId?: string | null;
   positionLinkBlocked?: boolean;
+  reconciliationLockExcluded?: boolean;
   positionLinkHistorical?: boolean;
   positionHistoryKey?: string;
   positionLinkReason?: string;
@@ -207,7 +208,9 @@ export function selectCurrentLedgerVersions<T extends Pick<
   "id" | "reversalOfTransactionId" | "correctionOfTransactionId"
   | "tenantId" | "portfolioId" | "appliedHoldingId" | "entityId" | "currency"
   | "sourceFileHash" | "linkedEventId" | "legKind" | "quantity" | "action"
+  | "reconciliationLockExcluded"
 >>(transactions: T[]): T[] {
+  transactions = transactions.filter(trade => !trade.reconciliationLockExcluded);
   const byId = new Map(transactions
     .filter((trade) => !!trade.id)
     .map((trade) => [trade.id!, trade]));

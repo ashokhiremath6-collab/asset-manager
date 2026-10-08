@@ -72,6 +72,7 @@ import {
   familyGroups, type FamilyGroup, type InsertFamilyGroup,
   familyGroupMembers, type FamilyGroupMember, type InsertFamilyGroupMember,
 } from "@shared/schema";
+import { assertStockLedgerMutation, assertStoredStockHoldingWrite, assertStockContainerRemoval } from "./stock-history-locks";
 
 type UserIdFilter = string | string[];
 
@@ -702,12 +703,14 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
   async deletePortfolio(id: string): Promise<void> {
-    const childSnapshots = await db.select().from(snapshots).where(eq(snapshots.portfolioId, id));
-    for (const snap of childSnapshots) {
-      await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snap.id));
-    }
-    await db.delete(snapshots).where(eq(snapshots.portfolioId, id));
-    await db.delete(portfolios).where(eq(portfolios.id, id));
+    await db.transaction(async tx => {
+      const [portfolio] = await tx.select().from(portfolios).where(eq(portfolios.id, id));
+      if (portfolio) await assertStockContainerRemoval(tx, portfolio);
+      const childSnapshots = await tx.select().from(snapshots).where(eq(snapshots.portfolioId, id));
+      for (const snap of childSnapshots) await tx.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snap.id));
+      await tx.delete(snapshots).where(eq(snapshots.portfolioId, id));
+      await tx.delete(portfolios).where(eq(portfolios.id, id));
+    });
   }
 
   // ─── Snapshots ──────────────────────────────────────
@@ -736,9 +739,14 @@ export class DatabaseStorage implements IStorage {
     }).where(eq(snapshots.id, id));
   }
   async deleteSnapshot(id: string): Promise<void> {
-    await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, id));
-    await db.delete(statementAttachments).where(eq(statementAttachments.snapshotId, id));
-    await db.delete(snapshots).where(eq(snapshots.id, id));
+    await db.transaction(async tx => {
+      const [parent] = await tx.select({ portfolio: portfolios }).from(snapshots)
+        .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId)).where(eq(snapshots.id, id));
+      if (parent) await assertStockContainerRemoval(tx, parent.portfolio, id);
+      await tx.delete(equityHoldings).where(eq(equityHoldings.snapshotId, id));
+      await tx.delete(statementAttachments).where(eq(statementAttachments.snapshotId, id));
+      await tx.delete(snapshots).where(eq(snapshots.id, id));
+    });
   }
   async saveStatementAttachment(snapshotId: string, fileName: string, mimeType: string, fileData: Buffer, tx?: DbClient): Promise<void> {
     const client = tx ?? db;
@@ -834,10 +842,16 @@ export class DatabaseStorage implements IStorage {
     return tx.insert(equityHoldings).values(linked).returning();
   }
   async updateHolding(id: string, data: Partial<InsertEquityHolding>, tx?: DbClient): Promise<EquityHolding | undefined> {
+    if (!tx) return db.transaction(transaction => this.updateHolding(id, data, transaction));
+    const [source] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, id));
+    if (source) await assertStoredStockHoldingWrite(tx, source, data);
     const [updated] = await (tx ?? db).update(equityHoldings).set(data).where(eq(equityHoldings.id, id)).returning();
     return updated;
   }
   async deleteHolding(id: string, tx?: DbClient): Promise<void> {
+    if (!tx) return db.transaction(transaction => this.deleteHolding(id, transaction));
+    const [source] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, id));
+    if (source) await assertStoredStockHoldingWrite(tx, source);
     await (tx ?? db).delete(equityHoldings).where(eq(equityHoldings.id, id));
   }
   async updateSnapshotTotalValue(id: string, totalValue: number, tx?: DbClient): Promise<void> {
@@ -1916,13 +1930,21 @@ export class DatabaseStorage implements IStorage {
     return row;
   }
   async createTradeTransaction(data: InsertTradeTransaction & { id?: string; createdAt?: Date }, tx?: DbClient): Promise<TradeTransaction> {
+    if (!tx) return db.transaction(transaction => this.createTradeTransaction(data, transaction));
+    await assertStockLedgerMutation(tx, data, "create");
     const [row] = await (tx ?? db).insert(tradeTransactions).values(data).returning();
     return row;
   }
   async deleteTradeTransaction(id: string, tx?: DbClient): Promise<void> {
+    if (!tx) return db.transaction(transaction => this.deleteTradeTransaction(id, transaction));
+    const [target] = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.id, id));
+    if (target) await assertStockLedgerMutation(tx, target, "delete");
     await (tx ?? db).delete(tradeTransactions).where(eq(tradeTransactions.id, id));
   }
   async updateTradeTransaction(id: string, data: Partial<InsertTradeTransaction>, tx?: DbClient): Promise<TradeTransaction> {
+    if (!tx) return db.transaction(transaction => this.updateTradeTransaction(id, data, transaction));
+    const [target] = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.id, id));
+    if (target) await assertStockLedgerMutation(tx, target, "update");
     const [row] = await (tx ?? db).update(tradeTransactions).set(data).where(eq(tradeTransactions.id, id)).returning();
     return row;
   }

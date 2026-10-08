@@ -262,6 +262,11 @@ import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
+import { registerStockHistoryLockRoutes } from "./stock-history-lock-routes";
+import {
+  acquireStockHistoryLock, loadStockHistoryLocks, lockForHolding,
+  approveLockedHistoryChange, saveStockHistoryLock, permitLockedStockTrade, StockHistoryLockedError,
+} from "./stock-history-locks";
 import { savedPurchaseLinkCandidates } from "./legacy-stock-continuity";
 import { loadDatedStockContext, datedStocksFromContext } from "./direct-stock-dated-service";
 import { aggregatePeriodRows } from "@shared/period-report";
@@ -6359,6 +6364,8 @@ export async function registerRoutes(
         // Cross-instance safety: serialize merges per tenant with an advisory lock.
         await tx.execute(_sql`SELECT pg_advisory_xact_lock(hashtext(${"entity-merge:" + tenantId}))`);
         await tx.execute(_sql`SELECT set_config('app.active_tenant_id', ${tenantId}, true)`);
+        await acquireStockHistoryLock(tx, tenantId);
+        const protectedOwners = new Set((await loadStockHistoryLocks(tx, tenantId)).map(lock => lock.entityId).filter(Boolean));
 
         const rows = await tx.select().from(schema.entities)
           .where(_or(_eq(schema.entities.tenantId, tenantId), _isNull(schema.entities.tenantId)));
@@ -6380,6 +6387,8 @@ export async function registerRoutes(
 
         for (const [, g] of Array.from(groups)) {
           if (g.length < 2) continue;
+          // Never silently rewrite an owner ID used by confirmed stock history.
+          if (g.some(entity => protectedOwners.has(entity.id))) continue;
           // Canonical: prefer an entity linked to the tenant, then one with a PAN, then lowest id (stable).
           const sorted = [...g].sort((a, b) =>
             ((b.tenantId ? 1 : 0) - (a.tenantId ? 1 : 0)) ||
@@ -10087,8 +10096,8 @@ export async function registerRoutes(
       dashboardResponseCache.invalidateTenant(tenantId);
       res.json(result);
     } catch (error) {
-      res.status(error instanceof StockRemovalError ? error.status : 500).json({
-        message: error instanceof StockRemovalError ? error.message : "Could not remove the entry. No partial removal was saved.",
+      res.status(error instanceof StockRemovalError || error instanceof StockHistoryLockedError ? error.status : 500).json({
+        message: error instanceof StockRemovalError || error instanceof StockHistoryLockedError ? error.message : "Could not remove the entry. No partial removal was saved.",
       });
     }
   });
@@ -10292,6 +10301,16 @@ export async function registerRoutes(
     const matchesRequestedOwner = (h: typeof holdings[number]) => portfolio.type === "DIRECT_EQUITY"
       ? (h.entityId || portfolio.entityId || null) === (entityId || portfolio.entityId || null)
       : !entityId || (h.entityId || portfolio.entityId || null) === entityId;
+    let protectedStockTrade = false;
+    if (portfolio.type === "DIRECT_EQUITY") {
+      const selected = holdings.find(h => matchesRequestedOwner(h) && (holdingId ? h.id === holdingId
+        : (name && h.companyName?.toLowerCase() === String(name).trim().toLowerCase())
+          || (ticker && h.ticker?.toLowerCase() === String(ticker).toLowerCase())));
+      if (selected) protectedStockTrade = await permitLockedStockTrade(tx, tenantId, { ...selected,
+        portfolioId: portfolio.id, entityId: selected.entityId || portfolio.entityId || null,
+        currency: selected.currency || portfolio.currency || "INR",
+      }, todayIso);
+    }
 
     // Recompute a holding's IRR after a manual trade. The imported statement
     // IRR is stale the moment quantities change, so we replace it with an
@@ -10483,7 +10502,9 @@ export async function registerRoutes(
       };
       const newQty = (existing.quantity || 0) - qty;
       if (newQty <= 0) {
-        await storage.deleteHolding(existing.id, tx);
+        if (protectedStockTrade) {
+          await storage.updateHolding(existing.id, { quantity: 0, purchaseValue: 0, currentValue: 0, gainValue: 0 }, tx);
+        } else await storage.deleteHolding(existing.id, tx);
       } else {
         const ratio = newQty / (existing.quantity || 1);
         const newPurchase = existing.purchaseValue != null ? existing.purchaseValue * ratio : null;
@@ -10708,6 +10729,8 @@ export async function registerRoutes(
     }
   });
 
+  registerStockHistoryLockRoutes(app, storage, getUserId);
+
   app.post("/api/portfolios/:portfolioId/snapshots/:snapshotId/holdings/:holdingId/history-reconstruction/confirm", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -10811,6 +10834,7 @@ export async function registerRoutes(
         // Serialize with source corrections so the effective position cannot
         // change between the reconciliation check and the audit-only write.
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"holding-correction:" + tenantId + ":equity_holding:" + holdingId}))`);
+        await acquireStockHistoryLock(tx, tenantId);
         const portfolio = await storage.getPortfolioForTenant(portfolioId, tenantId, tx);
         if (!portfolio) throw new LedgerCorrectionError(404, "Portfolio not found");
         if (portfolio.type !== "DIRECT_EQUITY" && portfolio.type !== "FOREIGN_STOCKS") {
@@ -10831,6 +10855,13 @@ export async function registerRoutes(
         }
         if (inputCurrency !== resolvedCurrency) {
           throw new LedgerCorrectionError(409, `Input currency ${inputCurrency} does not match the holding's current native currency ${resolvedCurrency}`);
+        }
+        const protectedHolding = { ...holding, portfolioId: portfolio.id,
+          entityId: holding.entityId || portfolio.entityId || null, currency: resolvedCurrency };
+        const existingHistoryLock = portfolio.type === "DIRECT_EQUITY"
+          ? lockForHolding(await loadStockHistoryLocks(tx, tenantId), protectedHolding) : undefined;
+        if (existingHistoryLock) {
+          approveLockedHistoryChange(tx, existingHistoryLock, req.body?.expectedLockVersion, req.body?.confirmLockedHistoryChange);
         }
 
         const normalizeIdentity = (value: unknown) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -10938,11 +10969,15 @@ export async function registerRoutes(
             valueDate: source?.valueDate || null,
           }, tx));
         }
+        if (portfolio.type === "DIRECT_EQUITY") {
+          await saveStockHistoryLock(tx, tenantId, getUserId(req), protectedHolding,
+            await storage.getTradeTransactions(tenantId, tx), existingHistoryLock, created);
+        }
         return created;
       });
       res.json({ ok: true, transactions: confirmed });
     } catch (error) {
-      if (error instanceof LedgerCorrectionError) {
+      if (error instanceof LedgerCorrectionError || error instanceof StockHistoryLockedError) {
         res.status(error.status).json({ message: error.message });
         return;
       }
@@ -10977,7 +11012,7 @@ export async function registerRoutes(
           const projected = portfolio.type === "DIRECT_EQUITY"
             ? await resolveStockLedgerSnapshotLinks(tx, tenantId, current, scopedLedger)
             : await resolveInvestmentPositionLinks(tx, tenantId, current, scopedLedger);
-          const activeVersions = selectCurrentLedgerVersions(ledger);
+          const activeVersions = selectCurrentLedgerVersions(projected);
           const activeIds = new Set((portfolio.type === "DIRECT_EQUITY"
             ? selectWorkingDirectStockVersions({ ledgerRows: activeVersions, contractNoteImports: noteVersions })
             : activeVersions).map(row => row.id));

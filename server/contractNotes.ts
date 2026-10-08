@@ -12,6 +12,7 @@ import {
   holdingCorrections, portfolios, snapshots,
 } from "@shared/schema";
 import { storage } from "./storage";
+import { permitLockedStockTrade, assertStockLedgerMutation } from "./stock-history-locks";
 import { computeOpenPositionIrr } from "./xirr";
 import { acquirePortfolioWriteLock, getLatestPortfolioSnapshot } from "./portfolio-write-lock";
 import {
@@ -1096,6 +1097,10 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
       }
     }
     let postHoldingId: string | null = existing?.id ?? null;
+    const protectedExisting = existing && portfolio.type === "DIRECT_EQUITY"
+      ? await permitLockedStockTrade(tx, tenantId, { ...existing, portfolioId: portfolio.id,
+        entityId: ledgerEntityId(existing), currency: existing.currency || portfolio.currency || "INR",
+      }, tradeDate) : false;
     let avgCostAtSale: number | null = null;
     let realizedGain: number | null = null;
 
@@ -1108,8 +1113,8 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
         const newCostTotal = oldCostTotal + t.netAmount;
         const newCurrent = currentValueAtExistingMarket(existing, newQty);
         const updated = await storage.updateHolding(existing.id, {
-          ticker: existing.ticker || t.symbol || null,
-          isin: existing.isin || t.isin || null,
+          ticker: protectedExisting ? existing.ticker : existing.ticker || t.symbol || null,
+          isin: protectedExisting ? existing.isin : existing.isin || t.isin || null,
           exchange: existing.exchange || t.exchange || null,
           series: existing.series || t.series || null,
           quantity: newQty,
@@ -1184,10 +1189,12 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
       avgCostAtSale = avgCost;
       realizedGain = t.netAmount - avgCost * sellQty;
       if (fullyExited) {
-        await storage.deleteHolding(existing.id, tx);
+        if (protectedExisting) {
+          await storage.updateHolding(existing.id, { quantity: 0, purchaseValue: 0, currentValue: 0, gainValue: 0 }, tx);
+        } else await storage.deleteHolding(existing.id, tx);
         existing.quantity = 0;
         existing.__deleted = true;
-        postHoldingId = null;
+        postHoldingId = protectedExisting ? existing.id : null;
         results.push({ name: t.name, action: "SELL", applied: "removed", realizedGain });
       } else {
         const ratio = newQty / existing.quantity;
@@ -1196,8 +1203,8 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
           : avgCost * newQty;
         const newCurrent = currentValueAtExistingMarket(existing, newQty);
         const updated = await storage.updateHolding(existing.id, {
-          ticker: existing.ticker || t.symbol || null,
-          isin: existing.isin || t.isin || null,
+          ticker: protectedExisting ? existing.ticker : existing.ticker || t.symbol || null,
+          isin: protectedExisting ? existing.isin : existing.isin || t.isin || null,
           exchange: existing.exchange || t.exchange || null,
           series: existing.series || t.series || null,
           quantity: newQty,
@@ -1269,6 +1276,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
     });
   }
   if (ledgerRows.length > 0) {
+    for (const row of ledgerRows) await assertStockLedgerMutation(tx, row, "create");
     await tx.insert(tradeTransactions).values(ledgerRows);
   }
 

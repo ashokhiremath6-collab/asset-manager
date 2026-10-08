@@ -1,6 +1,7 @@
 import { calculateXIRR } from "@shared/xirr";
 import { stockCurrentCycle } from "./stock-current-cycle";
 import { brokerFillSourceKey } from "./broker-fill-source-key";
+import { isImmaterialUnitDifference } from "@shared/financial-materiality";
 
 /**
  * The report deliberately operates on small, schema-shaped objects.  Keeping it
@@ -43,6 +44,7 @@ export type DirectEquityLedgerRow = {
   brokerOrderId?: string | null;
   reversalOfTransactionId?: string | null;
   correctionOfTransactionId?: string | null;
+  reconciliationLockExcluded?: boolean;
   reconciliationStatus?: string | null;
   reconciliationJson?: { matchedTransactionIds?: string[] } | null;
   evidenceJson?: any;
@@ -181,6 +183,7 @@ export function selectEffectiveDirectEquityLedgerRows<T extends DirectEquityLedg
   }
 
   return input.ledgerRows.filter((row) => {
+    if (row.reconciliationLockExcluded) return false;
     if (!row.contractNoteImportId) return true;
     const importRow = importById.get(row.contractNoteImportId);
     if (!importRow || importRow.reversalOfImportId) return true;
@@ -267,6 +270,7 @@ export function classifyDirectEquityImportRows(input: {
   existingLedgerRows: DirectEquityLedgerRow[];
   incomingRows: DirectEquityIncomingImportRow[];
 }): Record<string, DirectEquityImportClassification> {
+  input = { ...input, existingLedgerRows: input.existingLedgerRows.filter(row => !row.reconciliationLockExcluded) };
   const superseded = new Set(input.existingLedgerRows.flatMap(row =>
     [row.reversalOfTransactionId, row.correctionOfTransactionId]).filter(Boolean) as string[]);
   const activeManual = input.existingLedgerRows.filter(row =>
@@ -345,6 +349,7 @@ export function buildDirectEquitySnapshotQuantityChecks(input: {
   requireAuthoritativeCurrentForPortfolioIds?: string[];
   terminalDate?: string;
 }): DirectEquitySnapshotQuantityCheck[] {
+  input = { ...input, ledgerRows: input.ledgerRows.filter(row => !row.reconciliationLockExcluded) };
   const superseded = new Set(input.ledgerRows.flatMap(r => [r.reversalOfTransactionId, r.correctionOfTransactionId]).filter(Boolean) as string[]);
   const allHoldings = input.snapshots.flatMap(s => s.holdings);
   const listingIsins = new Map<string, Set<string>>();
@@ -497,6 +502,7 @@ export function buildDirectEquityCompleteHistory(input: {
   terminalDate: string;
   snapshotQuantityChecks?: DirectEquitySnapshotQuantityCheck[];
 }): DirectEquityCompleteHistory {
+  input = { ...input, ledgerRows: input.ledgerRows.filter(row => !row.reconciliationLockExcluded) };
   if (!dateOk(input.terminalDate)) throw new Error(`Invalid terminalDate "${input.terminalDate}"`);
   const superseded = new Set(input.ledgerRows.flatMap(r => [r.reversalOfTransactionId, r.correctionOfTransactionId]).filter(Boolean) as string[]);
   const excluded = new Map<string, number>();
@@ -661,7 +667,11 @@ export function buildDirectEquityCompleteHistory(input: {
     const reportFlows = aggregateFlows(flows);
     const quantityReconciliation = hasSplit
       ? (bucket.warnings.push("SPLIT history is unsupported; quantity reconciliation is unavailable."), { ledgerQuantity: quantity, currentQuantity, difference: currentQuantity - quantity, status: "UNAVAILABLE" as const })
-      : { ledgerQuantity: quantity, currentQuantity, difference: quantity - currentQuantity, status: Math.abs(quantity - currentQuantity) <= Math.max(1e-6, Math.abs(currentQuantity) * 1e-5) ? "MATCHED" as const : "MISMATCH" as const };
+      : { ledgerQuantity: quantity, currentQuantity, difference: quantity - currentQuantity, status:
+        Math.abs(quantity - currentQuantity) <= Math.max(1e-6, Math.abs(currentQuantity) * 1e-5)
+        || isImmaterialUnitDifference(quantity, currentQuantity, currentQuantity > 0
+          ? bucket.holdings.reduce((sum, h) => sum + Number(h.currentValue || 0), 0) / currentQuantity : NaN, bucket.currency)
+        ? "MATCHED" as const : "MISMATCH" as const };
     const purchaseValuesAvailable = bucket.holdings.length > 0 && bucket.holdings.every(holding => Number.isFinite(Number(holding.purchaseValue)));
     const purchaseValue = purchaseValuesAvailable ? bucket.holdings.reduce((sum, holding) => sum + Number(holding.purchaseValue), 0) : null;
     const securityKey = bucket.key.split("|").slice(2).join("|");

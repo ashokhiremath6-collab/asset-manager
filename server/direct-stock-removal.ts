@@ -55,6 +55,13 @@ export async function removeDirectStockHolding(
     eq(holdingCorrections.holdingId, id),
   )).orderBy(holdingCorrections.version);
   const effective = applyHoldingCorrectionOverlay(row.holding, history, "equity_holding");
+  if (row.portfolio.type === "DIRECT_EQUITY") {
+    const { assertLockedStockPositionChange } = await import("./stock-history-locks");
+    await assertLockedStockPositionChange(tx, tenantId, { ...effective,
+      portfolioId: row.portfolio.id, entityId: effective.entityId || row.portfolio.entityId || null,
+      currency: effective.currency || row.portfolio.currency || "INR",
+    }, { rawRowJson: { __removedDirectStock: true } });
+  }
   const version = history.at(-1)?.version || 0;
   const owner = (effective.entityId || row.portfolio.entityId || null) as string | null;
   if (expected.expectedVersion !== version || expected.expectedQuantity !== Number(effective.quantity) ||

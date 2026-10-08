@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
-import { ArrowLeft, CalendarDays, Copy, Download, Plus, Save, Search, X, } from "lucide-react";
+import { ArrowLeft, CalendarDays, Copy, Download, LockKeyhole, Plus, Save, Search, ShieldCheck, X, } from "lucide-react";
 import { api } from "@/lib/api";
 import { trackEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,10 @@ import { normalizeInvestmentCurrency, resolveInvestmentCurrency } from "@shared/
 import type { DatedFxRate } from "@/lib/api";
 import { HoldingTransactionHistory } from "@/components/HoldingTransactionHistory";
 import { ValuationStatus } from "@/components/ValuationStatus";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 type Holding = any;
 type Trade = any;
@@ -135,6 +139,8 @@ export default function StockPosition() {
   const [expectedActiveIds, setExpectedActiveIds] = useState<string[]>([]);
   const [historyDirty, setHistoryDirty] = useState(false);
   const [currencyChangeReviewed, setCurrencyChangeReviewed] = useState(false);
+  const [reviewingLockedHistory, setReviewingLockedHistory] = useState(false);
+  const [lockedHistoryApprovalOpen, setLockedHistoryApprovalOpen] = useState(false);
   const holdingsQuery = useQuery<Holding[]>({
     queryKey: ["stock-position-holdings", snapshotId],
     queryFn: () => api.getSnapshotHoldings(snapshotId),
@@ -150,6 +156,18 @@ export default function StockPosition() {
   const portfoliosQuery = useQuery<any[]>({ queryKey: ["/api/portfolios"], queryFn: api.getPortfolios });
   const portfolio = portfoliosQuery.data?.find(item => item.id === portfolioId);
   const isLrs = portfolio?.type === "FOREIGN_STOCKS";
+  const isDirectEquity = portfolio?.type === "DIRECT_EQUITY";
+  const historyLockQuery = useQuery({
+    queryKey: ["stock-history-lock", portfolioId, snapshotId, holdingId],
+    queryFn: () => api.getStockHistoryLock(portfolioId, snapshotId, holdingId),
+    enabled: !!portfolioId && !!snapshotId && !!holdingId && isDirectEquity,
+    staleTime: 30_000,
+  });
+  const historyLock = historyLockQuery.data;
+  const lockedHistory = isDirectEquity && historyLock?.locked === true;
+  const historyControlsDisabled = isDirectEquity && (
+    historyLockQuery.isLoading || historyLockQuery.isFetching || historyLockQuery.isError || (lockedHistory && !reviewingLockedHistory)
+  );
   const investmentCurrency = resolveInvestmentCurrency(holding, portfolio);
   const investmentCurrencyLabel = investmentCurrency || "currency unavailable";
   const tradesQuery = useQuery<Trade[]>({
@@ -164,7 +182,10 @@ export default function StockPosition() {
       String(b.createdAt || "").localeCompare(String(a.createdAt || ""))),
   [tradesQuery.data, holding, holdingId, portfolioId]);
   const activeHistoryTrades = useMemo(
-    () => activeTradeRows(trades).filter(isEditableStockHistoryRow),
+    () => activeTradeRows(trades).filter(trade =>
+      trade.isCurrentVersion !== false &&
+      trade.reconciliationLockExcluded !== true &&
+      isEditableStockHistoryRow(trade)),
     [trades],
   );
   const activeHistoryVersion = activeHistoryTrades.map(trade => trade.id).sort().join("|");
@@ -249,6 +270,25 @@ export default function StockPosition() {
     }
     return rowErrors;
   });
+  const invalidateHistoryViews = async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["stock-history-lock", portfolioId, snapshotId, holdingId] }),
+      client.invalidateQueries({ queryKey: ["trade-transactions"] }),
+      client.invalidateQueries({ queryKey: ["stock-position-holdings", snapshotId] }),
+      client.invalidateQueries({ queryKey: ["holding-performance", holdingId] }),
+    ]);
+  };
+  const lockSavedHistory = useMutation({
+    mutationFn: () => {
+      if (!portfolioId || !snapshotId || !holdingId) throw new Error("This position is missing its identity.");
+      return api.lockStockHistory(portfolioId, snapshotId, holdingId, historyLock?.activeTransactionIds ?? activeHistoryTrades.map(trade => trade.id));
+    },
+    onSuccess: async () => {
+      await invalidateHistoryViews();
+      toast({ title: "History protected", description: "Saved history is protected. No transaction entries or quotes were changed." });
+    },
+    onError: (error: Error) => toast({ title: "History was not protected", description: error.message, variant: "destructive" }),
+  });
   const confirmHistory = useMutation({
     mutationFn: () => {
       if (!holding || !portfolioId) throw new Error("This position is missing its portfolio identity.");
@@ -275,6 +315,9 @@ export default function StockPosition() {
         transactions,
         investmentCurrency,
         hasLegacyCurrencyRows && currencyChangeReviewed ? true : undefined,
+        lockedHistory && reviewingLockedHistory && historyLock
+          ? { confirmLockedHistoryChange: true, expectedLockVersion: historyLock.version }
+          : undefined,
       );
     },
     onSuccess: async () => {
@@ -285,10 +328,10 @@ export default function StockPosition() {
       });
       setHistoryDirty(false);
       setShowErrors(false);
-      await client.invalidateQueries({ queryKey: ["trade-transactions"] });
-      await client.invalidateQueries({ queryKey: ["stock-position-holdings", snapshotId] });
-      await client.invalidateQueries({ queryKey: ["holding-performance", holdingId] });
-       toast({ title: "Full history confirmed", description: `${drafts.length} reconciled transaction${drafts.length === 1 ? " was" : "s were"} recorded. The current holding quantity was unchanged.` });
+      setReviewingLockedHistory(false);
+      setLockedHistoryApprovalOpen(false);
+      await invalidateHistoryViews();
+      toast({ title: "Full history confirmed", description: `${drafts.length} reconciled transaction${drafts.length === 1 ? " was" : "s were"} recorded. The current holding quantity was unchanged.` });
     },
     onError: (error: Error) => toast({ title: "History was not confirmed", description: error.message, variant: "destructive" }),
   });
@@ -310,6 +353,10 @@ export default function StockPosition() {
   const ledgerUnits = historyReconciliation.netQuantity;
   const unitDifference = historyReconciliation.difference;
   const historyTallies = historyReconciliation.reconciled;
+  const canLockSavedHistory = isDirectEquity
+    && historyLock?.canLock === true
+    && !historyLock.locked
+    && activeHistoryTrades.length > 0;
   const holdingCurrency = normalizeInvestmentCurrency(holding.currency);
   const projectedInvestmentCurrency = normalizeInvestmentCurrency(holding.investmentCurrency) || investmentCurrency;
   const hasNumber = (value: unknown) => value !== null && value !== undefined && Number.isFinite(Number(value));
@@ -333,6 +380,7 @@ export default function StockPosition() {
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">{holding.companyName}</h1>
           <Badge variant="outline" className="font-mono">{holding.ticker || (holding.livePriced ? "LISTED" : "UNLISTED")}</Badge>
+          {lockedHistory && <Badge className="gap-1 border-emerald-700/30 bg-emerald-50 text-emerald-800 hover:bg-emerald-50" variant="outline" data-testid="stock-history-locked-badge"><ShieldCheck className="size-3" /> Protected history</Badge>}
           <ValuationStatus
             valuation={holding.valuation}
             source={holding.valuationSource || (holding.livePriced ? "market-close" : "statement")}
@@ -357,6 +405,9 @@ export default function StockPosition() {
         <div className="rounded-md border border-border bg-muted/40 px-4 py-2 text-right"><p className="text-[10px] font-semibold uppercase tracking-[.14em] text-muted-foreground">Position value</p><p className="font-mono text-lg font-semibold" data-private>{positionValue}</p><ValuationStatus valuation={holding.valuation} source={holding.valuationSource || (holding.livePriced ? "market-close" : "statement")} asOfDate={holding.valuation?.asOfDate || holding.asOfDate} stale={holding.valuationStale} className="justify-end" compact />{hasNativeProjection && hasNumber(holding.nativeCurrentValue) && <p className="mt-1 font-mono text-[11px]" data-private data-testid="stock-position-native-current">{money(holding.nativeCurrentValue, projectedInvestmentCurrency!)}</p>}{!hasProjectedInrValue && holdingCurrency && holdingCurrency !== "INR" && holdingCurrency === investmentCurrency && <p className="mt-1 font-mono text-[11px]" data-testid="stock-position-current-inr"><FxEquivalent amount={Number(holding.currentValue)} currency={holdingCurrency} result={currentFx} /></p>}</div>
       </div>
     </div>
+    {lockedHistory && <p className="text-xs text-emerald-800" data-testid="stock-history-locked-date">
+      Saved history protected{historyLock?.throughDate ? ` through ${formatAssetDate(historyLock.throughDate)}` : historyLock?.confirmedAt ? ` on ${formatAssetDate(historyLock.confirmedAt.slice(0, 10))}` : ""}. Quotes and market valuations remain live.
+    </p>}
     <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-6">
       {(() => {
         // Prefer the calculation bundled with the displayed valuation. A separate
@@ -373,9 +424,16 @@ export default function StockPosition() {
     {holding.livePricingUnavailableReason && <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive" data-testid="stock-live-pricing-unavailable">{holding.livePricingUnavailableReason}</div>}
     <section className="rounded-lg border border-border bg-card shadow-sm">
       {historyLinkWarning}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete {isLrs ? "investment" : "share"} history</h2><p className="text-xs text-muted-foreground">Enter new prices and cash amounts in {investmentCurrencyLabel}. Nothing is recorded until the transactions reconcile and you confirm.</p></div><Button variant="outline" size="sm" disabled={!investmentCurrency} onClick={() => { setDrafts((rows) => [...rows, newDraft(investmentCurrency || "")]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete {isLrs ? "investment" : "share"} history</h2><p className="text-xs text-muted-foreground">Enter new prices and cash amounts in {investmentCurrencyLabel}. Nothing is recorded until the transactions reconcile and you confirm.{isDirectEquity ? " A confirmed full history is automatically protected." : ""}</p></div><div className="flex flex-wrap items-center gap-2">
+        {canLockSavedHistory && <Button variant="outline" size="sm" disabled={lockSavedHistory.isPending || historyControlsDisabled} onClick={() => lockSavedHistory.mutate()} data-testid="stock-lock-saved-history"><LockKeyhole className="mr-1.5 size-3.5" />{lockSavedHistory.isPending ? "Protecting…" : "Lock saved history"}</Button>}
+        {lockedHistory && <Button variant={reviewingLockedHistory ? "secondary" : "outline"} size="sm" disabled={confirmHistory.isPending || historyLockQuery.isFetching} onClick={() => setReviewingLockedHistory(value => !value)} data-testid="stock-review-locked-history">{reviewingLockedHistory ? "Stop review" : "Review locked history"}</Button>}
+        <Button variant="outline" size="sm" disabled={!investmentCurrency || historyControlsDisabled} onClick={() => { setDrafts((rows) => [...rows, newDraft(investmentCurrency || "")]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button>
+      </div></div>
+      {isDirectEquity && historyLockQuery.isError && <div className="border-b border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" role="status" data-testid="stock-history-lock-unavailable">History protection status is unavailable. Reconstruction is disabled until its lock status can be verified.</div>}
+      {lockedHistory && !reviewingLockedHistory && <div className="border-b border-emerald-700/20 bg-emerald-50/70 px-5 py-3 text-sm text-emerald-950" data-testid="stock-history-locked-notice"><p className="font-medium">Saved history is protected.</p><p className="mt-0.5 text-xs">Existing entries are unchanged, and quotes are not frozen. Select “Review locked history” to prepare a replacement; approval is required before the replacement is saved and protected atomically.</p></div>}
+      {lockedHistory && reviewingLockedHistory && <div className="border-b border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" data-testid="stock-history-locked-review-notice"><p className="font-medium">Reviewing protected history</p><p className="mt-0.5 text-xs">Edits remain unsaved until you approve the replacement. The current protected history stays intact if you cancel.</p></div>}
       {!investmentCurrency && <div className="border-b border-destructive/30 bg-destructive/5 px-5 py-3 text-sm text-destructive" data-testid="stock-missing-currency">Investment currency is missing or invalid. Correct the holding or portfolio currency before entering or confirming history.</div>}
-      <div className="overflow-x-auto"><div className="min-w-[1160px] p-4"><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] gap-3 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground"><span>Action</span><span>Date</span><span>Quantity</span><span>Price / gross payout (native)</span><span>Tax withheld (native)</span><span>Native net / INR report</span><span>Memo</span><span /></div>
+      <fieldset disabled={historyControlsDisabled} className="contents"><div className="overflow-x-auto"><div className="min-w-[1160px] p-4"><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] gap-3 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground"><span>Action</span><span>Date</span><span>Quantity</span><span>Price / gross payout (native)</span><span>Tax withheld (native)</span><span>Native net / INR report</span><span>Memo</span><span /></div>
       {drafts.map((draft, index) => {
         const inputCurrency = draftInputCurrency(draft);
         return <div key={draft.id} className={`mb-2 rounded-md border p-2 ${showErrors && errors[index].length ? "border-destructive/60 bg-destructive/5" : "border-border bg-background"}`}><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] items-center gap-3">
@@ -389,9 +447,32 @@ export default function StockPosition() {
         <div className="flex gap-1"><Button variant="ghost" size="icon" title="Duplicate row" onClick={() => { setDrafts(rows => { const i=rows.indexOf(draft); return [...rows.slice(0,i+1), {...draft,id:draftId++,sourceId:undefined}, ...rows.slice(i+1)]; }); setHistoryDirty(true); }}><Copy className="size-3.5" /></Button><Button variant="ghost" size="icon" disabled={drafts.length === 1} title="Remove row" onClick={() => { setDrafts(rows => rows.filter(row => row.id !== draft.id)); setHistoryDirty(true); }}><X className="size-3.5" /></Button></div>
       </div>{showErrors && errors[index].map(error => <p key={error} className="mt-1 pl-[113px] text-xs text-destructive">{error}</p>)}</div>;
       })}</div></div>
-      {hasLegacyCurrencyRows && <div className="border-t border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" data-testid="stock-currency-review-warning"><p className="font-semibold">Currency review required</p><p className="mt-0.5 text-xs">One or more draft rows use a stored or unknown currency different from this investment's {investmentCurrency} input currency. They have not been relabelled or converted automatically. Edit any differing amounts to their correct {investmentCurrency} native values before confirming.</p><label className="mt-2 flex items-start gap-2 font-medium"><Checkbox checked={currencyChangeReviewed} onCheckedChange={checked => { const reviewed = checked === true; setCurrencyChangeReviewed(reviewed); if (reviewed) setHistoryDirty(true); }} data-testid="stock-currency-review-checkbox" /><span>I reviewed every submitted price and amount in {investmentCurrency}, including rows previously stored in another currency.</span></label></div>}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3"><div className="text-xs"><p className={historyTallies ? "font-medium text-emerald-700" : "font-medium text-destructive"}>Net history: {num(ledgerUnits)} units · Current position: {num(holdingUnits)} units · {historyTallies ? "Reconciled" : `Difference: ${num(Math.abs(unitDifference))}`}</p><p className="mt-0.5 text-muted-foreground">Prices and cash amounts are submitted in {investmentCurrencyLabel}. Confirmation is atomic and preserves the previous entries in the audit trail.</p></div><Button disabled={confirmHistory.isPending || !investmentCurrency || !historyDirty || !historyTallies || errors.some(row => row.length) || (hasLegacyCurrencyRows && !currencyChangeReviewed)} onClick={() => {setShowErrors(true); if (investmentCurrency && historyTallies && !errors.some(row => row.length) && (!hasLegacyCurrencyRows || currencyChangeReviewed)) confirmHistory.mutate();}}><Save className="mr-2 size-4" />{confirmHistory.isPending ? "Confirming…" : `Confirm full history`}</Button></div>
+      {hasLegacyCurrencyRows && <div className="border-t border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" data-testid="stock-currency-review-warning"><p className="font-semibold">Currency review required</p><p className="mt-0.5 text-xs">One or more draft rows use a stored or unknown currency different from this investment's {investmentCurrency} input currency. They have not been relabelled or converted automatically. Edit any differing amounts to their correct {investmentCurrency} native values before confirming.</p><label className="mt-2 flex items-start gap-2 font-medium"><Checkbox checked={currencyChangeReviewed} onCheckedChange={checked => { const reviewed = checked === true; setCurrencyChangeReviewed(reviewed); if (reviewed) setHistoryDirty(true); }} data-testid="stock-currency-review-checkbox" /><span>I reviewed every submitted price and amount in {investmentCurrency}, including rows previously stored in another currency.</span></label></div>}</fieldset>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3"><div className="text-xs"><p className={historyTallies ? "font-medium text-emerald-700" : "font-medium text-destructive"}>Net history: {num(ledgerUnits)} units · Current position: {num(holdingUnits)} units · {historyTallies ? "Reconciled" : `Difference: ${num(Math.abs(unitDifference))}`}</p><p className="mt-0.5 text-muted-foreground">Prices and cash amounts are submitted in {investmentCurrencyLabel}. Confirmation is atomic and preserves the previous entries in the audit trail.</p></div><Button disabled={historyControlsDisabled || historyLockQuery.isFetching || confirmHistory.isPending || !investmentCurrency || !historyDirty || !historyTallies || errors.some(row => row.length) || (hasLegacyCurrencyRows && !currencyChangeReviewed)} onClick={() => {setShowErrors(true); if (investmentCurrency && historyTallies && !errors.some(row => row.length) && (!hasLegacyCurrencyRows || currencyChangeReviewed)) { if (lockedHistory && reviewingLockedHistory) setLockedHistoryApprovalOpen(true); else confirmHistory.mutate(); }}}><Save className="mr-2 size-4" />{confirmHistory.isPending ? "Confirming…" : `Confirm full history`}</Button></div>
     </section>
+      <AlertDialog open={lockedHistoryApprovalOpen} onOpenChange={setLockedHistoryApprovalOpen}>
+        <AlertDialogContent data-testid="stock-locked-history-approval">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Approve replacement of protected history?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will submit the reconciled history you reviewed, replace the active history version, and protect the new version atomically. The existing entries remain in the audit trail. Cancel leaves the saved history untouched; quotes and market valuations are not affected.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={confirmHistory.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={confirmHistory.isPending || !historyLock || !lockedHistory}
+              onClick={(event) => {
+                event.preventDefault();
+                if (historyLock?.locked && reviewingLockedHistory) confirmHistory.mutate();
+              }}
+              data-testid="stock-approve-locked-history-replacement"
+            >
+              {confirmHistory.isPending ? "Saving…" : "Approve and replace"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
      <section className="rounded-lg border border-border bg-card"><div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3"><div><h2 className="font-semibold">Transaction audit trail</h2><p className="text-xs text-muted-foreground">Confirmed reconstructions append a new active version; all previous evidence remains visible.</p></div><div className="flex items-center gap-2"><Badge variant="outline">{trades.length} entries</Badge></div></div>
       {tradesQuery.isLoading ? (
         <div className="p-5"><Skeleton className="h-24 w-full" /></div>

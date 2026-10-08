@@ -35,6 +35,7 @@ import {
   investmentIdentityWriteLockKey,
 } from "./mf-reconciliation";
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
+import { assertLockedStockPositionChange, StockHistoryLockedError } from "./stock-history-locks";
 
 export type HoldingFamily =
   | "equity_holding"
@@ -691,6 +692,10 @@ export function registerHoldingCorrectionRoutes(app: Express) {
         res.status(503).json({ message: "Selected holdings are busy. Nothing was changed; please retry shortly." });
         return;
       }
+      if (error instanceof StockHistoryLockedError) {
+        res.status(error.status).json({ message: error.message });
+        return;
+      }
       if (error instanceof CorrectionInputError) {
         res.status(error.status).json({ message: error.message });
         return;
@@ -856,6 +861,17 @@ export function registerHoldingCorrectionRoutes(app: Express) {
           return { conflict: true as const, version };
         }
          const before = applyHoldingCorrectionOverlay(source, history, family);
+         if (family === "equity_holding") {
+           const [parent] = await tx.select({ portfolio: portfolios }).from(snapshots)
+             .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId)).where(eq(snapshots.id, source.snapshotId));
+           if (parent?.portfolio.type === "DIRECT_EQUITY") {
+             await assertLockedStockPositionChange(tx, tenantId, {
+               ...before, portfolioId: parent.portfolio.id,
+               entityId: before.entityId || parent.portfolio.entityId || null,
+               currency: before.currency || parent.portfolio.currency || "INR",
+             }, changes);
+           }
+         }
          if (family === "private_investment") {
            try { changes = reconcilePrivateInvestmentEdit(before, changes); }
            catch (error: any) { throw new CorrectionInputError(error.message); }

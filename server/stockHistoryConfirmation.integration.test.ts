@@ -340,6 +340,29 @@ test("reviewed unlinked purchase adoption is tenant-safe, immutable, quantity-pr
   assert.equal(result.status, 200, JSON.stringify(result.body));
   assert.equal(result.body.transactions[0].appliedHoldingId, target.id);
   assert.equal(result.body.transactions[0].correctionOfTransactionId, original.id);
+  const lockPath = path.replace("/history-reconstruction/confirm", "/history-lock");
+  const protectedStatus = await api(lockPath);
+  assert.equal(protectedStatus.status, 200, JSON.stringify(protectedStatus.body));
+  assert.equal(protectedStatus.body.locked, true);
+  assert.equal(protectedStatus.body.version, 1);
+  assert.deepEqual(protectedStatus.body.activeTransactionIds, [result.body.transactions[0].id]);
+  const ledgerCountBeforeLock = (await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantA))).length;
+  const idempotentLock = await api(lockPath, { method: "POST", body: { expectedActiveTransactionIds: [] } });
+  assert.equal(idempotentLock.status, 200);
+  assert.equal(idempotentLock.body.version, 1);
+  assert.equal((await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantA))).length, ledgerCountBeforeLock);
+  assert.equal((await api(lockPath, { user: "viewer", method: "POST", body: { expectedActiveTransactionIds: [] } })).status, 403);
+  const protectedEntry = result.body.transactions[0];
+  const { storage } = await import("./storage");
+  const { withTenantDbContext } = await import("./tenantContext");
+  await assert.rejects(withTenantDbContext(userA, tenantA, tx => storage.deleteTradeTransaction(protectedEntry.id, tx)),
+    /protected/i);
+  await assert.rejects(withTenantDbContext(userA, tenantA, tx => storage.updateHolding(target.id, { quantity: 1 }, tx)),
+    /protected/i);
+  await assert.rejects(withTenantDbContext(userA, tenantA, tx => storage.deleteHolding(target.id, tx)),
+    /protected/i);
+  await assert.rejects(storage.deleteSnapshot(snapshotId), /protected/i);
+  await assert.rejects(storage.deletePortfolio(portfolioId), /protected/i);
   assert.equal((await api(path, { method: "POST", body })).status, 409, "uncertain/replayed save cannot create another purchase");
   assert.deepEqual((await db.select().from(equityHoldings).where(eq(equityHoldings.id, target.id)))[0], target);
   assert.deepEqual((await db.select().from(tradeTransactions).where(eq(tradeTransactions.id, original.id)))[0], original);
