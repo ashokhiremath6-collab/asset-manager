@@ -26,3 +26,9 @@ The user subsequently supplied and confirmed the acquisition details and approve
 **Why:** The user authorized this individual repair while requiring current positions and balances to remain final. A calculation repair must not silently become a new holding, financial rewrite or permission to resolve other items.
 
 **How to apply:** Fail closed if the source or correction chain changes, keep the history separate from later entries, and distinguish removal of the missing-purchase blocker from availability of mid-holding-period prices. Do not claim production resolution until the updated code is published and live behavior is verified.
+
+The reviewed Dr Agarwals sales fully exited a separate older position; they are not reductions of the reconciled current positions.
+
+**Why:** The user explicitly confirmed this separation. Matching sale and purchase quantities across different original holding references does not authorize combining their history.
+
+**How to apply:** Keep the exited sales separate from current positions and the separately reviewed purchase. Obtain the older position's actual acquisition history and item-specific repair approval before changing its historical calculation; saved sale average costs are not dated purchase evidence.
