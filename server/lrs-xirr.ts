@@ -1,4 +1,5 @@
 import { calculateXIRR } from "@shared/xirr";
+import { isImmaterialUnitDifference } from "@shared/financial-materiality";
 import { isLrsIncomeAction } from "@shared/lrs-record-history";
 import { LRS_RECORDED_RETURN_COVERAGE, type LrsCouponFlowCoverage } from "@shared/lrs-coupon-coverage";
 import type { EffectiveLrsRecordHistoryTransaction } from "./lrs-record-history";
@@ -179,8 +180,10 @@ export function calculateLrsHistoryXirr(input: {
     runningUnits = available - day.sells;
     if (Math.abs(runningUnits) <= unitTolerance(runningUnits, 0)) runningUnits = 0;
   }
-  if (!unitsEqual(reconciledQuantity, terminalQuantity) ||
-      !unitsEqual(runningUnits, terminalQuantity)) {
+  const immaterialUnits = (units: number) => isImmaterialUnitDifference(units, terminalQuantity,
+    terminalQuantity > 0 ? terminalValue / terminalQuantity : null, currency);
+  if ((!unitsEqual(reconciledQuantity, terminalQuantity) && !immaterialUnits(reconciledQuantity)) ||
+      (!unitsEqual(runningUnits, terminalQuantity) && !immaterialUnits(runningUnits))) {
     return unavailable("History quantities do not reconcile to the current LRS holding, so complete buy/sell coverage is required.");
   }
   flows.push({ date: terminalDate, amount: terminalValue });

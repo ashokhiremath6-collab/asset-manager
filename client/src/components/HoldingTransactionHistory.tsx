@@ -19,11 +19,13 @@ export type FundRoundoff = {
   terminalDate: string;
 };
 
-export function HoldingTransactionHistory({ trades, allTrades, loading, error, money, showRunningBalance = false, terminalUnits, roundoff }: {
+export function HoldingTransactionHistory({ trades, allTrades, loading, error, money, showRunningBalance = false, terminalUnits, terminalUnitValue, currency, roundoff }: {
   trades: any[]; allTrades: any[]; loading: boolean; error: boolean;
   money: (amount: number, currency?: string | null) => string;
   showRunningBalance?: boolean;
   terminalUnits?: number | null;
+  terminalUnitValue?: number | null;
+  currency?: string | null;
   roundoff?: FundRoundoff | null;
 }) {
   const [audit, setAudit] = useState(false);
@@ -35,7 +37,10 @@ export function HoldingTransactionHistory({ trades, allTrades, loading, error, m
   const activeIds = new Set(activeTradeRows(allTrades).map(t => t.id));
   const current = trades.filter(t => activeIds.has(t.id));
   const { ordered, balances, roundedFinal, balanceIssue, hasOpening } =
-    projectFundHistoryBalances(current, terminalUnits, roundoff);
+    projectFundHistoryBalances(current, terminalUnits, roundoff, {
+      unitValue: terminalUnitValue ?? null,
+      currency: currency ?? null,
+    });
   const visible = audit
     ? trades.slice().sort((a, b) => String(b.tradeDate || "").localeCompare(String(a.tradeDate || "")) ||
         String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || String(b.id).localeCompare(String(a.id)))

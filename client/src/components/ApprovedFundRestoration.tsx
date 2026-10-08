@@ -82,8 +82,7 @@ export function ApprovedFundRestoration({ kind = "digital-india" }: {
           The 20 original purchases and correction history are preserved.
         </p>
         <p className="text-sm text-muted-foreground">
-          History differs by 0.971 units. This unit difference remains unresolved;
-          this repair does not establish verified XIRR. No other holding is changed.
+          Original purchases and correction history are preserved. No other holding is changed.
         </p>
         </>}
         {!status.data?.applied && status.data?.canApply &&

@@ -1,5 +1,6 @@
 import { assetDateToIso } from "./asset-date";
 import { mfStoredUnitRoundingTolerance } from "./mf-history-review";
+import { isImmaterialUnitDifference } from "./financial-materiality";
 
 type HistoryTrade = {
   id: string; action: string; tradeDate: string; quantity: number;
@@ -12,7 +13,8 @@ export function isFundOpeningEvidence(trade: HistoryTrade) {
 
 /** Position-only evidence seeds unit balances, never transaction cash flows. */
 export function projectFundHistoryBalances<T extends HistoryTrade>(trades: T[], terminalUnits?: number | null,
-  roundoff?: { ledgerUnits: number } | null) {
+  roundoff?: { ledgerUnits: number } | null,
+  valuation?: { unitValue: number | null; currency: string | null }) {
   const ordered = trades.map((trade, index) => ({ trade, index })).sort((a, b) =>
     String(assetDateToIso(a.trade.tradeDate) || "").localeCompare(String(assetDateToIso(b.trade.tradeDate) || "")) ||
     String(a.trade.createdAt || "").localeCompare(String(b.trade.createdAt || "")) || a.index - b.index);
@@ -52,7 +54,8 @@ export function projectFundHistoryBalances<T extends HistoryTrade>(trades: T[], 
   if (!balanceIssue && ordered.length && terminalUnits != null && Number.isFinite(terminalUnits)
     && Math.abs(balance - terminalUnits) > Math.max(1e-4,
       mfStoredUnitRoundingTolerance(Math.max(Math.abs(balance), Math.abs(terminalUnits))))) {
-    balanceIssue = `Recorded transactions calculate ${balance.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units; the saved holding has ${terminalUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units. The saved balance may have counted a transaction already included in a statement. Use Reconcile history with statement to review and restore the statement balance. No units have been changed automatically.`;
+    if (!isImmaterialUnitDifference(balance, terminalUnits, valuation?.unitValue, valuation?.currency))
+      balanceIssue = `Recorded transactions calculate ${balance.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units; the saved holding has ${terminalUnits.toLocaleString("en-IN", { maximumFractionDigits: 6 })} units. The saved balance may have counted a transaction already included in a statement. Use Reconcile history with statement to review and restore the statement balance. No units have been changed automatically.`;
   }
   if (wentNegative && !roundedFinal)
     balanceIssue = `${balanceIssue ? `${balanceIssue} ` : ""}The recorded balance goes below zero; check the purchase lots, transaction dates and redemption units.`;

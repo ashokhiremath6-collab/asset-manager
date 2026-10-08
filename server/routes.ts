@@ -9547,6 +9547,8 @@ export async function registerRoutes(
             portfolioId: portfolio.id,
             transactions: eligibleRows,
             allowIdentityMatch: false,
+            terminalUnitValue: Number(effectiveTerminal.quantity) > 0 && effectiveTerminal.currentValue != null
+              ? effectiveTerminal.currentValue / Number(effectiveTerminal.quantity) : null,
           }, (diagnostic) => {
             ledgerProjectionDiagnostic = diagnostic;
           });
@@ -9798,6 +9800,8 @@ export async function registerRoutes(
             portfolioId: portfolio.id,
             transactions: eligibleTransactions,
             allowIdentityMatch,
+            terminalUnitValue: Number(holding.quantity) > 0 && terminalValue != null
+              ? terminalValue / Number(holding.quantity) : null,
           });
       const reportedXirr = typeof holding.irr === "number" && Number.isFinite(holding.irr)
         ? holding.irr

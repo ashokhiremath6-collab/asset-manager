@@ -1,5 +1,6 @@
 import type { XirrCashFlow } from "@shared/xirr";
 import { brokerFillSourceKey } from "./broker-fill-source-key";
+import { isImmaterialUnitDifference } from "@shared/financial-materiality";
 
 type HoldingIdentity = {
   id: string;
@@ -9,6 +10,8 @@ type HoldingIdentity = {
   entityId?: string | null;
   quantity?: number | null;
   currency?: string | null;
+  currentValue?: number | null;
+  marketPrice?: number | null;
 };
 
 type LedgerTrade = {
@@ -150,6 +153,8 @@ type HoldingLedgerOptions = {
   allowIdentityMatch: boolean;
   /** Only for a separately verified saved opening balance; never relax ordinary ledger reconciliation. */
   quantityTolerance?: number;
+  /** Authoritative dated terminal value per unit, never purchase cost or an inferred trade. */
+  terminalUnitValue?: number | null;
   // Coupon instruments often store face/notional quantity rather than
   // equity-like units. Their linked settlement leg is the authoritative cash
   // movement even when the security row's display quantity/price is corrected.
@@ -537,7 +542,11 @@ export function buildHoldingLedgerCashFlows(
   if (!projection) return null;
   const currentQuantity = Number(opts.holding.quantity || 0);
   const tolerance = Math.max(1e-6, Math.abs(currentQuantity) * 1e-5, opts.quantityTolerance || 0);
-  if (Math.abs(projection.netQuantity - currentQuantity) > tolerance) {
+  const unitValue = opts.terminalUnitValue ??
+    (currentQuantity > 0 && typeof opts.holding.currentValue === "number" && Number.isFinite(opts.holding.currentValue)
+      ? opts.holding.currentValue / currentQuantity : opts.holding.marketPrice);
+  if (Math.abs(projection.netQuantity - currentQuantity) > tolerance &&
+    !isImmaterialUnitDifference(projection.netQuantity, currentQuantity, unitValue, opts.holding.currency)) {
     onDiagnostic?.({
       ...(projectionDiagnostic || {
         candidateCount: 0,

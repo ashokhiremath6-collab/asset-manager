@@ -4,6 +4,18 @@ import { calculateLrsHistoryXirr } from "./lrs-xirr";
 import { lrsCouponTermsCaption } from "@shared/lrs-coupon-coverage";
 import type { EffectiveLrsRecordHistoryTransaction } from "./lrs-record-history";
 
+test("INR terminal unit differences below 2000 are non-blocking, without treating USD differences as rupees", () => {
+  const purchase = { ...buy(), quantity: 10, currency: "INR", tradeDate: "2023-01-01", amount: 1000, price: 100 };
+  const terminal = { quantity: 9, currentValue: 900, valuationDate: "2024-01-01", currency: "INR" };
+  assert.equal(calculateLrsHistoryXirr({ transactions: [purchase], terminal }).status, "calculated");
+  assert.equal(calculateLrsHistoryXirr({ transactions: [purchase],
+    terminal: { ...terminal, currentValue: 18000 } }).status, "unavailable");
+  assert.equal(calculateLrsHistoryXirr({ transactions: [{ ...purchase, currency: "USD" }],
+    terminal: { ...terminal, currency: "USD" } }).status, "unavailable");
+  assert.equal(purchase.quantity, 10);
+  assert.equal(terminal.quantity, 9);
+});
+
 test("bond and ELN XIRR combines net coupons with market gains, losses and redemption", () => {
   const purchase = { ...buy(), tradeDate: "2023-01-01", price: 100, amount: 1000 };
   const coupon: EffectiveLrsRecordHistoryTransaction = {

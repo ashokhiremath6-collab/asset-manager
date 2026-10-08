@@ -3,20 +3,20 @@ name: Minor financial discrepancies
 description: Warn and continue for demonstrably immaterial discrepancies without rewriting evidence
 ---
 
-Financial outputs should proceed with a visible remark when a discrepancy is demonstrably insignificant, rather than forcing users to edit legitimate evidence to clear a blocker.
+Financial balance differences strictly below ₹2,000 must not block app operation or XIRR, and should not surface as routine warnings. Preserve the recorded cash flows, balances and audit evidence.
 
-**Why:** The user explicitly requested warning-based output after a one-day PMS inception/contribution mismatch blocked combined XIRR.
+**Why:** On 2026-10-08 the user explicitly instructed ignoring differences below ₹2,000, including for XIRR, because negligible flags and rounding discrepancies cluttered and blocked the app.
 
-**How to apply:** Measure materiality, retain recorded calculation inputs, and disclose conflicting evidence and the impact. Initial implementation is scoped to PMS opening-date discrepancies; this is not permission to ignore missing cash flows, invalid amounts, currency differences, or unverified valuations. Do not silently change ledger dates or declare other asset calculations tolerant without implementing and testing their own rules.
+**How to apply:** Value a unit gap using the authoritative terminal valuation or mark and apply the same strict threshold to calculation and display. Exactly ₹2,000 remains material. Do not silently change quantities, costs, dates or cash flows, and do not invent a balancing transaction. Unknown pricing, foreign-currency values without verified INR conversion, missing identities, missing acquisition history, invalid amounts/dates and incomplete statement coverage cannot be presumed immaterial. Numerical materiality is not permission to waive write-time approval or review fingerprints.
 
-Discrepancy notices should include an actionable correction path, not just a warning.
+Material discrepancy notices should include an actionable correction path, not just a warning.
 
 **Why:** The user explicitly requested a clear route to rectify discrepancies after approving warning-based output.
 
 **How to apply:** Show the conflicting records, direct users to the relevant existing editor, preserve source evidence, and refresh the calculation after a successful correction. Do not imply that legitimately different dates must be made equal.
 
-For the approved Digital India restoration, omit the insignificant cost-difference notice from the main fund banner while preserving the underlying discrepancy and audit evidence.
+For the approved Digital India restoration, omit the insignificant cost and unit-difference notices from the main fund banner while preserving underlying evidence and applying the shared materiality policy to XIRR and history display.
 
-**Why:** The user explicitly asked to remove this insignificant rupee warning because minor flags clutter the app.
+**Why:** The user repeated that minor flags must not clutter or block the app and explicitly extended the instruction to XIRR.
 
-**How to apply:** This is a presentation-only exception for that notice, not permission to rewrite financial amounts, hide the unresolved unit difference, establish verified XIRR, or suppress other discrepancies.
+**How to apply:** Keep the saved position and original purchases unchanged. Use actual dated purchase flows and the actual terminal value for XIRR; allow the demonstrably sub-threshold unit gap without forcing re-reconciliation. Suppress only the immaterial warning, not unrelated or unmeasurable errors.

@@ -110,10 +110,10 @@ test("reconciled ledger takes precedence; partial or wrong-currency history cann
   const result = calculateMfHoldingPerformance({ ...options, transactions: [buy] });
   assert.ok(result.calculatedXirr! > 0);
   assert.match(result.calculationBasis, /currently saved transactions/);
-  const partial = calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, quantity: 50 }] });
+  const partial = calculateMfHoldingPerformance({ ...options, currentValue: 6000, transactions: [{ ...buy, quantity: 50 }] });
   assert.match(partial.unavailableReason!, /net to 50 units, but the current holding has 100 units/);
   for (const row of [{ ...buy, quantity: 50 }, { ...buy, currency: "USD" }, { ...buy, tradeDate: "invalid" }]) {
-    assert.equal(calculateMfHoldingPerformance({ ...options, transactions: [row] }).calculatedXirr, null);
+    assert.equal(calculateMfHoldingPerformance({ ...options, currentValue: 6000, transactions: [row] }).calculatedXirr, null);
   }
   assert.match(calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, currency: "USD" }] }).unavailableReason!, /currency/);
   assert.match(calculateMfHoldingPerformance({ ...options, transactions: [{ ...buy, tradeDate: "invalid" }] }).unavailableReason!, /invalid date/);
@@ -166,7 +166,7 @@ test("an aggregate opening summary cannot replace missing purchase lots after li
   assert.equal(withLots.includedFlowCount, 7);
   assert.deepEqual(withLots.ledgerIds, ["lot-1", "lot-2", "lot-3", "sale-1", "sale-2", "sale-3"]);
   assert.equal(calculateMfHoldingPerformance({
-    ...input, transactions: [{ ...purchases[0], quantity: purchases[0].quantity - 1 }, ...purchases.slice(1), ...redemptions],
+    ...input, transactions: [{ ...purchases[0], quantity: purchases[0].quantity - 200 }, ...purchases.slice(1), ...redemptions],
   }).calculatedXirr, null);
   for (const changed of [
     { ...input, holding: { ...opening, correction: null } },

@@ -205,6 +205,12 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
   const historyAction = row.detailActions?.find((action) =>
     /reconstruct|investment history|transaction history/i.test(action.label));
   const cur = row.currency || "INR";
+  const terminalUnitValue = row.quantity != null && Number.isFinite(row.quantity) && row.quantity > 0
+    && row.currentValue != null && Number.isFinite(row.currentValue) && row.currentValue >= 0
+    ? row.currentValue / row.quantity
+    : row.marketPrice != null && Number.isFinite(row.marketPrice) && row.marketPrice > 0
+      ? row.marketPrice
+      : null;
   const gain = row.gainValue ?? ((row.currentValue ?? 0) - (row.purchaseValue ?? 0));
   const performance: AssetPerformanceComparison = remotePerformance || row.performance || {
     rateUnit: "percentage-points",
@@ -358,7 +364,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             {row.historyTools}
             <MfStatementHistoryReview holdingId={row.statementHistoryHoldingId!} onReconciled={onClose} />
           </div>
-          <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} showRunningBalance terminalUnits={row.quantity} roundoff={row.roundoff} />
+          <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} showRunningBalance terminalUnits={row.quantity} terminalUnitValue={terminalUnitValue} currency={row.currency} roundoff={row.roundoff} />
         </section> : <HoldingTransactionHistory trades={trades} allTrades={allTrades} loading={tradesLoading} error={tradesError} money={fmtMoneyFull} />}
         {((row.detailActions?.length || 0) > 0 || onEdit || onDelete) && (
           <div className="flex justify-end gap-2 mt-2">

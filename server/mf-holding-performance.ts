@@ -198,7 +198,9 @@ export function calculateMfHoldingPerformance(options: LedgerOptions & {
         : Number.isFinite(sourceUnits) && sourceUnits > 0
           ? Math.max(1e-6, 2 ** (Math.floor(Math.log2(sourceUnits)) - 23))
           : undefined;
-      flows = buildHoldingLedgerCashFlows({ ...options, transactions: eligible, quantityTolerance }, diagnostic => {
+      flows = buildHoldingLedgerCashFlows({ ...options, transactions: eligible, quantityTolerance,
+        terminalUnitValue: Number(holding.quantity) > 0 && options.currentValue != null
+          ? options.currentValue / Number(holding.quantity) : holding.marketPrice }, diagnostic => {
         if (diagnostic.reasonCode === "purchase_cash_flow_missing") {
            result.unavailableReason = "No purchase is linked to this holding's XIRR history. Import or reconcile the dated purchase transactions from a statement; do not duplicate the saved redemptions.";
          } else if (diagnostic.reasonCode === "terminal_quantity_mismatch"
