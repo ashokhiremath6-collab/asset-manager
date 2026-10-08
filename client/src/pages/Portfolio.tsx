@@ -922,12 +922,18 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             ) : (
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2" data-private>
                 {(directHistory.currencies || []).map((currencyReport: any) => {
-                  const xirr = currencyReport.consolidated?.xirrPct;
+                  const consolidated = currencyReport.consolidated;
+                  const xirr = consolidated?.xirrPct;
+                  const coverage = consolidated?.xirrCoverage;
+                  const isCoveredHistory = stockCategoryFilter === "all" && (coverage?.excludedPositionCount || 0) > 0;
                   return (
                     <div key={currencyReport.currency} className="text-right">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                         {currencyReport.currency}
                       </p>
+                      {isCoveredHistory && (
+                        <p className="text-[10px] font-semibold text-muted-foreground">Covered-history XIRR</p>
+                      )}
                       <p
                         className={`text-2xl font-bold tabular-nums ${
                           xirr == null ? "text-muted-foreground" : xirr >= 0 ? "text-emerald-600" : "text-rose-600"
@@ -936,6 +942,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       >
                         {xirr == null ? "Unavailable" : fmtPct(xirr)}
                       </p>
+                      {isCoveredHistory && (
+                        <p className="mt-1 text-[10px] text-muted-foreground">
+                          {coverage.includedPositionCount} included · {coverage.excludedPositionCount} excluded
+                        </p>
+                      )}
                     </div>
                   );
                 })}
@@ -946,9 +957,20 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             Could not refresh XIRR. Try again.
           </p>}
           <p className="border-t px-5 py-3 text-xs text-muted-foreground">
-            Overall XIRR includes all purchases, sales and dividends, including exited investments.
-            Current Holdings XIRR covers the open investment cycle since the last full exit, including partial sales and dividends.
-            Both are annualised and use the same dated ending value. Unrealised gain/loss relates only to shares still held.
+            {stockCategoryFilter === "all" && (directHistory?.currencies || []).some(
+              (currencyReport: any) => (currencyReport.consolidated?.xirrCoverage?.excludedPositionCount || 0) > 0
+            ) ? (
+              <>
+                Covered-history XIRR uses only included positions. Excluded history does not contribute cash flows or ending values; this is not a complete lifetime return.
+                Both XIRR measures are annualised and use the same dated ending value. Unrealised gain/loss relates only to shares still held.
+              </>
+            ) : (
+              <>
+                Overall XIRR includes all purchases, sales and dividends, including exited investments.
+                Current Holdings XIRR covers the open investment cycle since the last full exit, including partial sales and dividends.
+                Both are annualised and use the same dated ending value. Unrealised gain/loss relates only to shares still held.
+              </>
+            )}
           </p>
         </Card>
         )

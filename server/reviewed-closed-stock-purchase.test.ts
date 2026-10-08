@@ -91,7 +91,10 @@ test("unrelated sale-only histories remain blocked and do not acquire purchase e
   assert.ok(blocked);
   assert.equal(blocked.realizedGain, null);
   assert.equal(blocked.historyEvidenceNote, undefined);
-  assert.equal(result.currencies[0].consolidated.xirrPct, null);
+  assert.notEqual(result.currencies[0].consolidated.xirrPct, null);
+  assert.deepEqual(result.currencies[0].consolidated.xirrCoverage, {
+    includedPositionCount: 1, excludedPositionCount: 1, totalPositionCount: 2,
+  });
 });
 
 test("dated closed-cycle calculations are available without invented prices, but held-period marks remain required", async () => {

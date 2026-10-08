@@ -109,7 +109,8 @@ test("separate purchase and both current positions are unchanged, not silently a
   const prepared = prepareDirectStockWorkingHistory(holdings, rows);
   assert.equal(prepared.find(r => r.id === separate.id)?.appliedHoldingId, separate.appliedHoldingId);
   assert.equal(prepared.find(r => r.id === separate.id)?.positionLinkBlocked, true);
-  assert.equal(result.currencies[0].consolidated.xirrPct, null);
+  assert.notEqual(result.currencies[0].consolidated.xirrPct, null);
+  assert.ok(result.currencies[0].consolidated.xirrCoverage.excludedPositionCount > 0);
   assert.equal(JSON.stringify({ holdings, rows }), before);
 });
 

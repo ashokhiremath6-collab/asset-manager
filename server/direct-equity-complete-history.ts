@@ -132,6 +132,11 @@ export type CompleteHistorySecurity = {
 
 export type CompleteHistoryEntity = Omit<CompleteHistorySecurity, "securityKey" | "name"> & {
   securities: CompleteHistorySecurity[];
+  xirrCoverage: {
+    includedPositionCount: number;
+    excludedPositionCount: number;
+    totalPositionCount: number;
+  };
 };
 
 export type CompleteHistoryCurrency = {
@@ -732,22 +737,30 @@ export function buildDirectEquityCompleteHistory(input: {
   const currencyNames = Array.from(new Set(securities.map(s => s.currency))).sort();
   return { currencies: currencyNames.map(currency => {
     const rows = securities.filter(s => s.currency === currency);
-    const entities = Array.from(new Set(rows.map(r => r.entityId))).map(entityId => summarize(rows.filter(r => r.entityId === entityId), entityId, input.entityNames?.[entityId || ""] || rows.find(r => r.entityId === entityId)!.entityName));
-    const all = summarize(rows, null, "Consolidated");
+    const entities = Array.from(new Set(rows.map(r => r.entityId))).map(entityId => summarizeDirectEquityHistory(rows.filter(r => r.entityId === entityId), entityId, input.entityNames?.[entityId || ""] || rows.find(r => r.entityId === entityId)!.entityName));
+    const all = summarizeDirectEquityHistory(rows, null, "Consolidated");
     return { currency, securities: rows, entities, consolidated: { ...all, entityId: undefined, entityName: undefined } };
   }) };
 }
 
-function summarize(rows: CompleteHistorySecurity[], entityId: string | null, entityName: string): CompleteHistoryEntity {
-  const events = rows.flatMap(r => r.flows.flatMap(f => f.sourceTransactionIds.map(id => ({ date: f.date, amount: f.amount / f.sourceTransactionIds.length, id }))));
+export function summarizeDirectEquityHistory(rows: CompleteHistorySecurity[], entityId: string | null, entityName: string): CompleteHistoryEntity {
+  // Coverage changes only the combined return, never a position's history or
+  // financial totals. Exclude the whole unavailable group, including its mark.
+  const included = rows.filter(r => r.xirrPct != null && Number.isFinite(r.xirrPct));
+  const events = included.flatMap(r => r.flows.flatMap(f => f.sourceTransactionIds.map(id => ({ date: f.date, amount: f.amount / f.sourceTransactionIds.length, id }))));
   const flows = aggregateFlows(events);
-  const rate = rows.some(r => r.xirrPct == null) ? null : calculateXIRR(flows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
+  const rate = calculateXIRR(flows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
   const ledgerQuantity = rows.reduce((n, r) => n + r.quantityReconciliation.ledgerQuantity, 0);
   const currentQuantity = rows.reduce((n, r) => n + r.quantityReconciliation.currentQuantity, 0);
   const quantityStatus = rows.some(r => r.quantityReconciliation.status === "UNAVAILABLE") ? "UNAVAILABLE" as const
     : rows.some(r => r.quantityReconciliation.status === "MISMATCH") ? "MISMATCH" as const : "MATCHED" as const;
   return {
     entityId, entityName, currency: rows[0]?.currency || "INR", xirrPct: rate == null ? null : rate * 100,
+    xirrCoverage: {
+      includedPositionCount: included.length,
+      excludedPositionCount: rows.length - included.length,
+      totalPositionCount: rows.length,
+    },
     ...(rows.some(r => r.historyEstimated) ? { historyEstimated: true } : {}),
     realizedGain: rows.some(r => r.realizedGain == null) ? null : rows.reduce((n, r) => n + r.realizedGain!, 0),
     unrealizedGain: rows.some(r => r.unrealizedGain == null) ? null : rows.reduce((n, r) => n + r.unrealizedGain!, 0),

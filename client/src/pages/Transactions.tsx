@@ -304,6 +304,8 @@ export default function Transactions() {
           <p className="text-sm text-muted-foreground">No identified direct-stock ledger history or current holdings are available for this entity scope.</p>
         ) : (directHistory.currencies || []).map((currencyReport: any) => {
           const total = currencyReport.consolidated;
+          const xirrCoverage = total.xirrCoverage;
+          const isCoveredHistory = (xirrCoverage?.excludedPositionCount || 0) > 0;
           const quantityMismatch = (currencyReport.securities || []).filter((security: any) => security.quantityReconciliation?.status === "MISMATCH").length;
           return <div key={currencyReport.currency} className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -322,12 +324,18 @@ export default function Transactions() {
                 ["Current open value", fmtMoney(total.terminalValue, currencyReport.currency), ""],
                 [total.historyEstimated ? "Estimated realised gain/loss" : "Realised gain/loss", fmtMoney(total.realizedGain, currencyReport.currency), gainClass(total.realizedGain)],
                 ["Unrealised gain/loss", fmtMoney(total.unrealizedGain, currencyReport.currency), gainClass(total.unrealizedGain)],
-                [total.historyEstimated ? "Estimated since-inception XIRR" : "Since-inception XIRR", fmtPct(total.xirrPct), gainClass(total.xirrPct)],
+                [isCoveredHistory ? "Covered-history XIRR" : total.historyEstimated ? "Estimated since-inception XIRR" : "Since-inception XIRR", fmtPct(total.xirrPct), gainClass(total.xirrPct)],
               ].map(([label, value, className]) => <div key={label} className="rounded-md border bg-muted/20 px-3 py-2">
                 <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
                 <span className={`mt-1 block text-base font-semibold tabular-nums ${className}`}>{value}</span>
+                {label === "Covered-history XIRR" && <span className="mt-1 block text-[10px] text-muted-foreground">
+                  {xirrCoverage.includedPositionCount} included · {xirrCoverage.excludedPositionCount} excluded
+                </span>}
               </div>)}
             </div>
+            {isCoveredHistory && <p className="text-xs text-muted-foreground">
+              Excluded history does not contribute cash flows or ending values; this is not a complete lifetime return.
+            </p>}
             <HistoryCalculationNotes warnings={total.reconciliation?.warnings || []} />
             <div className="overflow-auto rounded-md border">
               <Table>

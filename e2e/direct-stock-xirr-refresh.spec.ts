@@ -1,5 +1,25 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test("partial portfolio XIRR is labelled with coverage counts and never writes financial records", async ({ page }) => {
+  const state = await setup(page);
+  await page.route("**/api/trade-transactions/direct-equity-complete-history?*", route => route.fulfill({ json: {
+    currencies: [{
+      currency: "INR",
+      consolidated: { xirrPct: 17.5,
+        xirrCoverage: { includedPositionCount: 2, excludedPositionCount: 1, totalPositionCount: 3 } },
+      securities: [],
+    }],
+  } }));
+  await page.getByTestId("button-refresh-direct-stock-xirr").click();
+  const card = page.getByTestId("card-direct-stocks-portfolio-xirr");
+  await expect(card).toContainText("Covered-history XIRR");
+  await expect(card).toContainText("17.50%");
+  await expect(card).toContainText("2 included · 1 excluded");
+  await expect(card).toContainText("not a complete lifetime return");
+  await expect(page.getByTestId("direct-stock-history-issues")).toHaveCount(0);
+  expect(state.writes).toBe(0);
+});
+
 async function setup(page: Page) {
   await page.addInitScript(() => localStorage.setItem("masterEntityFilter", "entity:astec"));
   const state = { fixed: false, fail: false, reads: 0, writes: 0 };

@@ -48,9 +48,13 @@ test("reviewed broker fills join the exact closed manual cycle, counted only onc
   assert.equal(report.consolidated.reconciliation.matchedContractRows, 10);
   assert.deepEqual(report.consolidated.flows, calculate([buy, sell, ...other]).consolidated.flows);
   assert.deepEqual(originals, before, "stored fills and manual rows remain unchanged");
-  assert.equal(calculate(projectManualEvidenceLinks(
+  const changed = calculate(projectManualEvidenceLinks(
     [{ ...buy }, { ...sell, amount: 11500 }, ...fills], [note],
-  )).consolidated.xirrPct, null, "changed reviewed history fails closed");
+  ));
+  assert.ok(changed.securities.some(row => row.xirrPct == null),
+    "changed reviewed evidence stays unavailable at position level");
+  assert.ok(changed.consolidated.xirrCoverage.excludedPositionCount > 0);
+  assert.notEqual(changed.consolidated.xirrPct, null, "eligible manual history is not suppressed by excluded evidence");
 });
 
 test("partial, reversed, corrected, oversold and conflicting missing-source histories still block XIRR", () => {
