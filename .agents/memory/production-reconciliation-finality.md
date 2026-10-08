@@ -5,6 +5,12 @@ description: Scope boundary for portfolio integrity reviews and subsequent appro
 
 Reconciled positions in production are final. A portfolio integrity review does not authorize re-reconciliation; subsequent repairs must be confined to the exact review items and actions the user approves.
 
+User-confirmed manual reconciliation supersedes earlier repair proposals and unanswered questions about that position.
+
+**Why:** On 2026-10-08 the user manually reconciled a position previously under investigation and supplied a screen showing reconciled history and a calculated XIRR.
+
+**How to apply:** Leave the newly confirmed history unchanged. Do not replay an older proposed repair or treat earlier missing information as an outstanding blocker; inspect the latest saved history if further verification is needed.
+
 For the reviewed HDFC Flexi Cap history, an expected further SIP was initially unconfirmed. The user subsequently supplied statement evidence, confirmed the otherwise absent folio identity, and approved adding only that new installment.
 
 **Why:** The user distinguished actual purchases from an installment that "should have" occurred. Treating a recurring pattern as execution would invent units and investment cash flows.
