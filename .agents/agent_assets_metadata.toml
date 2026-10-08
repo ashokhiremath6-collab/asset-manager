@@ -161,3 +161,17 @@ mtime_ms = 1791430415886
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/c7dcbc32-7023-490a-b4c2-2d5e9ddb4368/caa9acc1-b6a9-4047-93d4-d5d5dd1821dd"
 storage_version_token = "1791430463828163"
 content_type = "text/html"
+
+[[outputs]]
+id = "OeWQJ12eNdZfmN64ngdgd"
+uri = "file://attached_assets/hdfc-overnight-proposed-repair-2026-10-08.html"
+type = "html"
+title = "HDFC Overnight — full proposed repair table"
+description = "Read-only comparison: all 41 transaction rows and the 38.759-unit residual restoration. Includes exact existing record IDs, statement figures, proposed actions and preserved audit evidence. No financial data changed."
+logical_id = "b72aba2a-0213-4de5-b769-5576da9a3422"
+content_hash = "sha256:261dc17c817dc79431d6749e1531c79a63b857ed75ca6bc9e0004907bd1b7772"
+size = 82883
+mtime_ms = 1791452031879
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/b72aba2a-0213-4de5-b769-5576da9a3422/38440b72-78de-4e09-b670-3f16850ee022"
+storage_version_token = "1791452070912897"
+content_type = "text/html"
