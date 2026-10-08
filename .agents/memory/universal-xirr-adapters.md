@@ -11,6 +11,12 @@ description: Cross-asset rules for calculated-versus-reported performance withou
 
 If complete dated history or a trustworthy terminal valuation is missing, show “Calculated XIRR unavailable—complete history required.” Do not infer missing flows from purchase value. Any malformed active authoritative flow invalidates the calculation; never skip it and claim complete coverage. Keep currencies isolated, and retain flows after the terminal date in the ledger while excluding them until a newer valuation exists.
 
+**Eligible-position coverage:** The user approved preventing an unlinked position from hiding returns for eligible positions. For fund aggregates, exclude the entire unsupported position rather than individual inconvenient transactions; disclose partial coverage, included counts and each excluded position's reason. Preserve all financial records and value totals.
+
+**Why:** An unrelated missing holding reference repeatedly blocked otherwise usable portfolio returns after the approved reconciliation repairs. This approval changes return presentation, not financial reconciliation or snapshot-based summary accounting.
+
+**How to apply:** Include verified closed history alongside eligible current positions and solve combined cash flows, never average rates. Exclude every claimant of an ambiguously allocated transaction; never pick an arbitrary winner. An aggregate with no eligible positions stays unavailable, and mixed currencies still require explicit conversion. Do not present a partial result as the return of the whole portfolio. Extend this policy to other asset adapters in separately scoped steps, without reopening final reconciled production records.
+
 **Debt Funds exception:** The user explicitly authorized a one-time-purchase assumption when no cash-flow history exists. Use the corrected saved purchase date and invested amount with the dated valuation, never today's date. Explain the assumption in the UI.
 
 **Why:** These Debt Fund positions are typically single purchases; blanket missing-ledger suppression hid usable returns even after their dates were supplied.

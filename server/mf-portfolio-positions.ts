@@ -26,7 +26,7 @@ export function buildMfPortfolioPositions(holdings: any[], transactions: Transac
   for (const row of selectCurrentLedgerVersions(transactions)) {
     if (!row.portfolioId || !portfolioIds.has(row.portfolioId) || (row.id && used.has(row.id))) continue;
     // Only the specifically reviewed obsolete entry is audit-only for this
-    // aggregate. Other unmatched history must continue to block XIRR.
+    // aggregate. Other unmatched history remains visible as excluded positions.
     if (isReviewedMfHistoryExclusion(row)) continue;
     const rejected = row.positionLinkBlocked && !row.positionLinkHistorical;
     const key = JSON.stringify([row.portfolioId, (row.currency || "").toUpperCase(),

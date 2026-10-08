@@ -705,7 +705,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   showInrColumns?: boolean;
   showBenchmark?: boolean;
   /** Authoritative cash-flow aggregates keyed by groupId; avoids averaging holding XIRRs. */
-  groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; label?: string; description?: string; currentHoldingsXirr?: number | null; currentHoldingsXirrReason?: string | null }>;
+  groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; label?: string; description?: string; partial?: boolean; positionCount?: number; totalPositionCount?: number; currentHoldingsXirr?: number | null; currentHoldingsXirrReason?: string | null }>;
 }) {
   const hide = new Set(hideColumns || []);
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
@@ -845,6 +845,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         : groupXirr !== undefined ? "Aggregate XIRR is loading or unavailable." : null;
       g.irrLabel = aggregateXirr?.label;
       g.irrDescription = aggregateXirr?.description;
+      g.irrCoverage = aggregateXirr?.partial
+        ? `Partial · ${aggregateXirr.positionCount}/${aggregateXirr.totalPositionCount}` : null;
       g.currentHoldingsXirr = aggregateXirr?.currentHoldingsXirr;
       g.currentHoldingsXirrReason = aggregateXirr?.currentHoldingsXirrReason;
       g.missingCost = requireCompleteFinancialTotals && g.rows.some((r: ChevronRow) => r.purchaseValue == null);
@@ -1063,6 +1065,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     title={(g.irr != null ? g.irrDescription : g.irrUnavailableReason) || undefined}
                   >
                     {g.irr != null ? `${g.irr.toFixed(2)}%` : g.irrLabel || "—"}
+                    {g.irrCoverage && <div className="mt-0.5 text-[10px] font-normal text-amber-800 dark:text-amber-300">{g.irrCoverage}</div>}
                   </td>
                   {showCurrentHoldingsXirr && <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums"
                     title={g.currentHoldingsXirrReason || "Combined dated cash flows from the current investment cycles; not an average."}>

@@ -35,6 +35,7 @@ import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { calculateMfPortfolioXirr, type MfPortfolioPosition } from "@shared/mf-portfolio-xirr";
 import { isEquityEtfHolding } from "@shared/equity-etf";
 import { DatedMfHistoryPanel } from "@/components/DatedMfHistoryPanel";
+import { FundXirrCoverage } from "@/components/FundXirrCoverage";
 
 export function ReconciliationWorkspace({ data, entities, loading, pending, resolutionVersion, onResolve, onCreate }: { data: any; entities: any[]; loading: boolean; pending: boolean; resolutionVersion: number; onResolve: (item: any, body: any) => void; onCreate: (item: any) => void }) {
   const runs = data?.runs || [];
@@ -413,7 +414,10 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       const key = position.entityName && position.entityName !== "Unknown" ? position.entityName : "Unassigned";
       grouped.set(key, [...(grouped.get(key) || []), position]);
     }
-    return Object.fromEntries([...grouped].map(([owner, positions]) => [owner, calculateMfPortfolioXirr(positions, xirrNow)]));
+    return Object.fromEntries([...grouped].map(([owner, positions]) => {
+      const result = calculateMfPortfolioXirr(positions, xirrNow);
+      return [owner, result];
+    }));
   }, [performancePositions, xirrNow]);
 
   const visibleMfPortfolios = useMemo(() => {
@@ -957,6 +961,10 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {portfolioXirr.reason || `Combined dated cash flows · ${portfolioXirr.positionCount} investments, including exited positions`}
                   </p>
+                  <p className={`mt-1 text-xs ${portfolioXirr.partial ? "font-medium text-amber-800 dark:text-amber-300" : "text-muted-foreground"}`}>
+                    Eligible positions: {portfolioXirr.positionCount} / {portfolioXirr.totalPositionCount}
+                    {portfolioXirr.partial ? ` · Partial — ${portfolioXirr.excludedCount} excluded` : ""}
+                  </p>
                   {portfolioXirr.value == null && !equityEtfs && (
                     <Button variant="link" size="sm" className="mt-1 h-auto px-0 text-xs"
                       data-testid="button-mf-portfolio-import-history"
@@ -980,6 +988,10 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {currentHoldingsXirr.reason || `Combined dated cash flows · ${currentHoldingsXirr.positionCount} still-held investments; excludes exited funds`}
                   </p>
+                  <p className={`mt-1 text-xs ${currentHoldingsXirr.partial ? "font-medium text-amber-800 dark:text-amber-300" : "text-muted-foreground"}`}>
+                    Eligible positions: {currentHoldingsXirr.positionCount} / {currentHoldingsXirr.totalPositionCount}
+                    {currentHoldingsXirr.partial ? ` · Partial — ${currentHoldingsXirr.excludedCount} excluded` : ""}
+                  </p>
                   {currentHoldingsXirr.value == null && !equityEtfs && (
                     <Button variant="link" size="sm" className="mt-1 h-auto px-0 text-xs" onClick={() => historyInputRef.current?.click()}>
                       Upload fund transaction history (.xlsx)
@@ -1000,6 +1012,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
                 </CardContent>
               </Card>
             </div>
+            <FundXirrCoverage positions={portfolioXirr.positionResults} />
             {staleNavFeed && (
               <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200" data-testid="alert-mf-stale-nav">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />

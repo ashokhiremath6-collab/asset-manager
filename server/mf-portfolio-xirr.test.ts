@@ -21,14 +21,21 @@ test("headline solves combined dated flows, not a weighted average of holding ra
     calculateMfPortfolioXirr([row]).value! * row.flows!.at(-1)!.amount, 0) / 13000;
   assert.ok(Math.abs(result.value! - weighted) > 0.5);
 });
-test("scope, mixed currency, inconsistent dates, duplicate ledger allocation and missing coverage", () => {
+test("invalid positions are excluded, mixed currencies stay separate, ambiguous allocations exclude both claimants", () => {
   const row = position("ok", "2024-01-01", 1000, 1200);
   assert.equal(calculateMfPortfolioXirr([row]).status, "calculated");
   for (const bad of [
     { ...row, id: "bad", flows: null, reason: "Invalid saved purchase date" },
-    { ...row, id: "bad", currency: "USD" },
     { ...row, id: "bad", valuationDate: null },
-  ]) assert.equal(calculateMfPortfolioXirr([row, bad]).status, "unavailable");
+  ]) {
+    const result = calculateMfPortfolioXirr([row, bad]);
+    assert.equal(result.status, "calculated");
+    assert.equal(result.value, calculateMfPortfolioXirr([row]).value);
+    assert.equal(result.partial, true);
+    assert.equal(result.positionCount, 1);
+    assert.equal(result.excludedCount, 1);
+  }
+  assert.equal(calculateMfPortfolioXirr([row, { ...row, id: "usd", currency: "USD" }]).status, "unavailable");
   assert.equal(calculateMfPortfolioXirr([{ ...row, ledgerIds: ["trade"] }, { ...row, id: "other", ledgerIds: ["trade"] }]).status, "unavailable");
 });
 test("portfolio XIRR warning identifies the owner when two entities hold the same fund", () => {
@@ -36,9 +43,10 @@ test("portfolio XIRR warning identifies the owner when two entities hold the sam
   const chitra = { ...position("uti", "2024-02-19", 500, 0), entityName: "Chitra Hiremath",
     flows: null, reason: "The saved transactions cannot be reconciled with this holding. Review its dated history." };
   const result = calculateMfPortfolioXirr([cellular, chitra]);
-  assert.equal(result.status, "unavailable");
-  assert.equal(result.reason,
-    "uti (Chitra Hiremath): The saved transactions cannot be reconciled with this holding. Review its dated history.");
+  assert.equal(result.status, "calculated");
+  assert.equal(result.value, calculateMfPortfolioXirr([cellular]).value);
+  assert.equal(result.excludedPositions[0].entityName, "Chitra Hiremath");
+  assert.equal(result.excludedPositions[0].reason, chitra.reason);
 });
 const portfolios = [{ id: "p", currency: "INR" }];
 const owners = [{ id: "owner", name: "Owner" }];
@@ -149,6 +157,7 @@ test("missing, invalid and future dates block calculation, but older valuations 
     assert.equal(calculateMfPortfolioXirr([{ ...row, valuationDate: date }]).status, "unavailable", String(date));
   }
   // 18:30 UTC is midnight in India. Dec 31 becomes two days old.
+  row.flows![1].date = "2024-12-31";
   assert.equal(calculateAtDate([{ ...row, valuationDate: "2024-12-31" }],
     new Date("2025-01-01T18:29:59Z")).status, "calculated");
   assert.equal(calculateAtDate([{ ...row, valuationDate: "2024-12-31" }],

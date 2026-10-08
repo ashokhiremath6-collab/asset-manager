@@ -16,7 +16,66 @@ export type MfPortfolioPosition = {
   reason: string | null;
 };
 
+function validDate(date: string | null): date is string {
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = Date.parse(`${date}T00:00:00Z`);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === date;
+}
+
+function positionIssue(position: MfPortfolioPosition, today: string): string | null {
+  if (!position.flows?.length)
+    return position.reason || "Saved cash flows or valuation are unavailable.";
+  if (!position.currency?.trim()) return "A reporting currency is required.";
+  if (!position.closed) {
+    if (!validDate(position.valuationDate)) return "A valid valuation date is required for every open holding.";
+    if (position.valuationDate > today) return "A holding has a future valuation date.";
+  }
+  for (const flow of position.flows) {
+    if (!validDate(flow.date) || !Number.isFinite(flow.amount))
+      return "Invalid cash-flow date or amount.";
+    if (flow.date > today) return "A cash flow has a future date.";
+    if (position.valuationDate && flow.date > position.valuationDate)
+      return "A cash flow falls after the closing valuation.";
+  }
+  return null;
+}
+
+// Read-time coverage only: source positions and ledger evidence are never changed.
+// Reject all claimants of an ambiguous transaction, not whichever is encountered last.
 export function calculateMfPortfolioXirr(positions: MfPortfolioPosition[], now = new Date()) {
+  const today = new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+  const claimants = new Map<string, number>();
+  for (const position of positions) for (const id of new Set(position.ledgerIds)) {
+    claimants.set(id, (claimants.get(id) || 0) + 1);
+  }
+  const issues = positions.map(position => position.ledgerIds.some(id => (claimants.get(id) || 0) > 1)
+    ? "A transaction matches more than one position. Its investment identity must be resolved."
+    : positionIssue(position, today));
+  const eligible = positions.filter((_, index) => !issues[index]);
+  const excludedPositions = positions.flatMap((position, index) => issues[index]
+    ? [{ id: position.id, companyName: position.companyName, entityName: position.entityName, reason: issues[index]! }]
+    : []);
+  const positionResults = positions.map((position, index) => {
+    const result = issues[index] ? null : calculateCompleteMfPortfolioXirr([position], now);
+    return { id: position.id, companyName: position.companyName, entityName: position.entityName,
+      closed: !!position.closed, included: !issues[index],
+      status: result?.status || "unavailable" as const,
+      value: result?.value ?? null, reason: issues[index] || result?.reason || null };
+  });
+  const result = calculateCompleteMfPortfolioXirr(eligible, now);
+  const partial = excludedPositions.length > 0;
+  const coverage = `Eligible positions only: ${eligible.length} of ${positions.length} included; ${excludedPositions.length} excluded.`;
+  return {
+    ...result,
+    reason: !eligible.length && positions.length
+      ? "No eligible positions have usable linked cash flows and valuations." : result.reason,
+    description: partial ? `${coverage} ${result.description}` : result.description,
+    partial, excludedCount: excludedPositions.length, totalPositionCount: positions.length,
+    excludedPositions, positionResults,
+  };
+}
+
+function calculateCompleteMfPortfolioXirr(positions: MfPortfolioPosition[], now = new Date()) {
   const unavailable = (reason: string) => ({ status: "unavailable" as const, value: null, reason,
     description: reason, positionCount: positions.length, estimated: false });
   const positionLabel = (position: MfPortfolioPosition) =>
@@ -52,7 +111,7 @@ export function calculateMfPortfolioXirr(positions: MfPortfolioPosition[], now =
       used.add(id);
     }
     for (const flow of position.flows) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(flow.date) || !Number.isFinite(Date.parse(flow.date)) || !Number.isFinite(flow.amount))
+      if (!validDate(flow.date) || !Number.isFinite(flow.amount))
         return unavailable(`${positionLabel(position)}: invalid cash-flow date or amount.`);
       dates.set(flow.date, (dates.get(flow.date) || 0) + flow.amount);
     }
