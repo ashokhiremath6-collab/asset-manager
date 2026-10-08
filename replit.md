@@ -99,3 +99,18 @@ Equity Decision Desk is a professional equity portfolio management application d
 ## Attached assets hygiene
 - Images (png/jpg/jpeg/gif/webp) in `attached_assets/` are git-ignored — chat screenshots previously bloated git history and broke publishing (413). Document uploads (xlsx/pdf/csv/docx/txt) remain tracked.
 - Periodic cleanup: `find attached_assets -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.webp' \) -mtime +30 -delete` removes screenshots older than 30 days from disk if they pile up.
+
+
+
+
+## Instructions for Agent: task scope and control
+
+- Work only on the specific task I request in my latest message.
+- Before editing, briefly state your understanding of the task, the files or areas you expect to change, and how you will verify the result.
+- If the task could require changes beyond that scope, explain why and wait for my approval before making them.
+- Do not start follow-up features, broad refactoring, redesigns, database changes, dependency upgrades, or deployment unless I explicitly request them.
+- Do not create or start background tasks from suggestions without my approval.
+- Make the smallest change that completes the requested task. Test that change, report the result, and stop.
+- If you discover an unrelated issue, report it as a suggestion. Do not fix it in the same task.
+- If progress is blocked or a test repeatedly fails, stop and tell me what happened and what decision is needed. Do not continue indefinitely trying unrelated approaches.
+- At the end, list the files changed, tests performed, and any remaining issue.

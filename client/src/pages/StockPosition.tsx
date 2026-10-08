@@ -141,6 +141,7 @@ export default function StockPosition() {
   const [currencyChangeReviewed, setCurrencyChangeReviewed] = useState(false);
   const [reviewingLockedHistory, setReviewingLockedHistory] = useState(false);
   const [lockedHistoryApprovalOpen, setLockedHistoryApprovalOpen] = useState(false);
+  const [applyPurchaseCost, setApplyPurchaseCost] = useState(false);
   const holdingsQuery = useQuery<Holding[]>({
     queryKey: ["stock-position-holdings", snapshotId],
     queryFn: () => api.getSnapshotHoldings(snapshotId),
@@ -199,7 +200,7 @@ export default function StockPosition() {
     <p className="mt-1">The original entries remain visible below. Review the existing records; do not add duplicate transactions.</p>
   </div> : null;
   useEffect(() => {
-    if (!tradesQuery.isSuccess || historyDirty) return;
+    if (!tradesQuery.isSuccess || historyDirty || applyPurchaseCost) return;
     const rows = activeHistoryTrades
       .slice()
       .sort((a, b) => String(a.tradeDate || "").localeCompare(String(b.tradeDate || "")) || String(a.createdAt || "").localeCompare(String(b.createdAt || "")))
@@ -223,7 +224,7 @@ export default function StockPosition() {
     }]);
     setExpectedActiveIds(activeHistoryTrades.map(trade => trade.id));
     setCurrencyChangeReviewed(false);
-  }, [activeHistoryVersion, tradesQuery.isSuccess, historyDirty, investmentCurrency, holding?.purchaseDate]);
+  }, [activeHistoryVersion, tradesQuery.isSuccess, historyDirty, applyPurchaseCost, investmentCurrency, holding?.purchaseDate]);
   const hasLegacyCurrencyRows = !!investmentCurrency && drafts.some(draft =>
     draft.currency !== investmentCurrency
   );
@@ -318,6 +319,7 @@ export default function StockPosition() {
         lockedHistory && reviewingLockedHistory && historyLock
           ? { confirmLockedHistoryChange: true, expectedLockVersion: historyLock.version }
           : undefined,
+        applyPurchaseCost && purchaseCostMismatch ? { expectedPurchaseValue: Number(holding.purchaseValue) } : undefined,
       );
     },
     onSuccess: async () => {
@@ -327,6 +329,7 @@ export default function StockPosition() {
         reconciled: true,
       });
       setHistoryDirty(false);
+      setApplyPurchaseCost(false);
       setShowErrors(false);
       setReviewingLockedHistory(false);
       setLockedHistoryApprovalOpen(false);
@@ -359,6 +362,12 @@ export default function StockPosition() {
   const ledgerUnits = historyReconciliation.netQuantity;
   const unitDifference = historyReconciliation.difference;
   const historyTallies = historyReconciliation.reconciled;
+  const singlePurchase = drafts.length === 1 && drafts[0].action === "BUY"
+    && Math.abs(Number(drafts[0].quantity) - holdingUnits) <= 1e-6
+    ? nativeAmount(drafts[0]) : null;
+  const purchaseCostMismatch = isDirectEquity && !!investmentCurrency && singlePurchase != null
+    && Number.isFinite(Number(holding.purchaseValue))
+    && Math.abs(singlePurchase - Number(holding.purchaseValue)) > 0.02;
   const canLockSavedHistory = isDirectEquity
     && historyLock?.canLock === true
     && !historyLock.locked
@@ -432,7 +441,7 @@ export default function StockPosition() {
       {historyLinkWarning}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete {isLrs ? "investment" : "share"} history</h2><p className="text-xs text-muted-foreground">Enter new prices and cash amounts in {investmentCurrencyLabel}. Nothing is recorded until the transactions reconcile and you confirm.{isDirectEquity ? " A confirmed full history is automatically protected." : ""}</p></div><div className="flex flex-wrap items-center gap-2">
         {canLockSavedHistory && <Button variant="outline" size="sm" disabled={lockSavedHistory.isPending || historyControlsDisabled} onClick={() => lockSavedHistory.mutate()} data-testid="stock-lock-saved-history"><LockKeyhole className="mr-1.5 size-3.5" />{lockSavedHistory.isPending ? "Protecting…" : "Lock saved history"}</Button>}
-        {lockedHistory && <Button variant={reviewingLockedHistory ? "secondary" : "outline"} size="sm" disabled={confirmHistory.isPending || historyLockQuery.isFetching} onClick={() => setReviewingLockedHistory(value => !value)} data-testid="stock-review-locked-history">{reviewingLockedHistory ? "Stop review" : "Review locked history"}</Button>}
+        {lockedHistory && <Button variant={reviewingLockedHistory ? "secondary" : "outline"} size="sm" disabled={confirmHistory.isPending || historyLockQuery.isFetching} onClick={() => { setReviewingLockedHistory(value => !value); setApplyPurchaseCost(false); }} data-testid="stock-review-locked-history">{reviewingLockedHistory ? "Stop review" : "Review locked history"}</Button>}
         <Button variant="outline" size="sm" disabled={!investmentCurrency || historyControlsDisabled} onClick={() => { setDrafts((rows) => [...rows, newDraft(investmentCurrency || "")]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button>
       </div></div>
       {isDirectEquity && historyLockQuery.isError && <div className="border-b border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" role="status" data-testid="stock-history-lock-unavailable">History protection status is unavailable. Reconstruction is disabled until its lock status can be verified.</div>}
@@ -454,7 +463,12 @@ export default function StockPosition() {
       </div>{showErrors && errors[index].map(error => <p key={error} className="mt-1 pl-[113px] text-xs text-destructive">{error}</p>)}</div>;
       })}</div></div>
       {hasLegacyCurrencyRows && <div className="border-t border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" data-testid="stock-currency-review-warning"><p className="font-semibold">Currency review required</p><p className="mt-0.5 text-xs">One or more draft rows use a stored or unknown currency different from this investment's {investmentCurrency} input currency. They have not been relabelled or converted automatically. Edit any differing amounts to their correct {investmentCurrency} native values before confirming.</p><label className="mt-2 flex items-start gap-2 font-medium"><Checkbox checked={currencyChangeReviewed} onCheckedChange={checked => { const reviewed = checked === true; setCurrencyChangeReviewed(reviewed); if (reviewed) setHistoryDirty(true); }} data-testid="stock-currency-review-checkbox" /><span>I reviewed every submitted price and amount in {investmentCurrency}, including rows previously stored in another currency.</span></label></div>}</fieldset>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3"><div className="text-xs"><p className={historyTallies ? "font-medium text-emerald-700" : "font-medium text-destructive"}>Net history: {num(ledgerUnits)} units · Current position: {num(holdingUnits)} units · {historyTallies ? "Reconciled" : `Difference: ${num(Math.abs(unitDifference))}`}</p><p className="mt-0.5 text-muted-foreground">Prices and cash amounts are submitted in {investmentCurrencyLabel}. Confirmation is atomic and preserves the previous entries in the audit trail.</p></div><Button disabled={historyControlsDisabled || historyLockQuery.isFetching || confirmHistory.isPending || !investmentCurrency || !historyDirty || !historyTallies || errors.some(row => row.length) || (hasLegacyCurrencyRows && !currencyChangeReviewed)} onClick={() => {setShowErrors(true); if (investmentCurrency && historyTallies && !errors.some(row => row.length) && (!hasLegacyCurrencyRows || currencyChangeReviewed)) { if (lockedHistory && reviewingLockedHistory) setLockedHistoryApprovalOpen(true); else confirmHistory.mutate(); }}}><Save className="mr-2 size-4" />{confirmHistory.isPending ? "Confirming…" : `Confirm full history`}</Button></div>
+      {purchaseCostMismatch && !historyControlsDisabled && <label className="flex items-start gap-2 border-t px-5 py-3 text-sm">
+        <Checkbox checked={applyPurchaseCost} disabled={confirmHistory.isPending}
+          onCheckedChange={value => setApplyPurchaseCost(value === true)} data-testid="stock-apply-purchase-price" />
+        <span>Apply this purchase price to the position: {money(Number(drafts[0].price), investmentCurrencyLabel)} per share · invested value {money(singlePurchase, investmentCurrencyLabel)}. Quantity and market value stay unchanged.</span>
+      </label>}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3"><div className="text-xs"><p className={historyTallies ? "font-medium text-emerald-700" : "font-medium text-destructive"}>Net history: {num(ledgerUnits)} units · Current position: {num(holdingUnits)} units · {historyTallies ? "Reconciled" : `Difference: ${num(Math.abs(unitDifference))}`}</p><p className="mt-0.5 text-muted-foreground">Prices and cash amounts are submitted in {investmentCurrencyLabel}. Confirmation is atomic and preserves the previous entries in the audit trail.</p></div><Button disabled={historyControlsDisabled || historyLockQuery.isFetching || confirmHistory.isPending || !investmentCurrency || (!historyDirty && !(applyPurchaseCost && purchaseCostMismatch)) || !historyTallies || errors.some(row => row.length) || (hasLegacyCurrencyRows && !currencyChangeReviewed)} onClick={() => {setShowErrors(true); if (investmentCurrency && historyTallies && !errors.some(row => row.length) && (!hasLegacyCurrencyRows || currencyChangeReviewed)) { if (lockedHistory && reviewingLockedHistory) setLockedHistoryApprovalOpen(true); else confirmHistory.mutate(); }}}><Save className="mr-2 size-4" />{confirmHistory.isPending ? "Confirming…" : `Confirm full history`}</Button></div>
     </section>
       <AlertDialog open={lockedHistoryApprovalOpen} onOpenChange={setLockedHistoryApprovalOpen}>
         <AlertDialogContent data-testid="stock-locked-history-approval">
@@ -462,6 +476,7 @@ export default function StockPosition() {
             <AlertDialogTitle>Approve replacement of protected history?</AlertDialogTitle>
             <AlertDialogDescription>
               This will submit the reconciled history you reviewed, replace the active history version, and protect the new version atomically. The existing entries remain in the audit trail. Cancel leaves the saved history untouched; quotes and market valuations are not affected.
+              {applyPurchaseCost && purchaseCostMismatch && <> The position's purchase price and invested value will also be updated to the reviewed single purchase; its quantity remains unchanged.</>}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

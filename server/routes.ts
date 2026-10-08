@@ -10943,6 +10943,33 @@ export async function registerRoutes(
           throw new LedgerCorrectionError(409, `History does not reconcile: net transactions are ${reconciliation.netQuantity}, but the current position is ${currentQuantity}`);
         }
 
+        if (req.body?.applyPurchasePriceToPosition === true) {
+          const purchase = normalized[0];
+          if (portfolio.type !== "DIRECT_EQUITY" || normalized.length !== 1 || purchase.action !== "BUY"
+            || Math.abs(purchase.quantity - currentQuantity) > 1e-6 || !(purchase.price! > 0)) {
+            throw new LedgerCorrectionError(409, "Purchase-price correction requires one reviewed purchase for the full current share quantity.");
+          }
+          if (!Number.isFinite(req.body?.expectedPurchaseValue)
+            || Number(req.body.expectedPurchaseValue) !== Number(holding.purchaseValue)) {
+            throw new LedgerCorrectionError(409, "The position's purchase cost changed. Review the current position before applying this price.");
+          }
+          const changes = {
+            avgCost: purchase.price!, purchaseValue: purchase.amount,
+            gainValue: Number(holding.currentValue || 0) - purchase.amount,
+          };
+          const [latest] = await tx.select({ version: holdingCorrections.version }).from(holdingCorrections)
+            .where(and(eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "equity_holding"),
+              eq(holdingCorrections.holdingId, holdingId))).orderBy(desc(holdingCorrections.version)).limit(1);
+          await tx.insert(holdingCorrections).values({
+            tenantId, holdingFamily: "equity_holding", holdingId, correctionMode: "OVERLAY",
+            version: (latest?.version || 0) + 1,
+            beforeValues: { avgCost: holding.avgCost, purchaseValue: holding.purchaseValue, gainValue: holding.gainValue },
+            afterValues: changes, actorUserId: getUserId(req),
+            reason: "Explicitly approved purchase price from reviewed single-purchase history",
+          });
+          Object.assign(protectedHolding, changes);
+        }
+
         for (const row of active) {
           await appendReversalEvidenceOnly(tx, row, getUserId(req), "Superseded by confirmed full-history reconstruction");
         }

@@ -366,6 +366,31 @@ test("reviewed unlinked purchase adoption is tenant-safe, immutable, quantity-pr
   assert.equal((await api(path, { method: "POST", body })).status, 409, "uncertain/replayed save cannot create another purchase");
   assert.deepEqual((await db.select().from(equityHoldings).where(eq(equityHoldings.id, target.id)))[0], target);
   assert.deepEqual((await db.select().from(tradeTransactions).where(eq(tradeTransactions.id, original.id)))[0], original);
+  const priceReview = {
+    inputCurrency: "USD", expectedActiveTransactionIds: [protectedEntry.id],
+    confirmLockedHistoryChange: true, expectedLockVersion: 1,
+    applyPurchasePriceToPosition: true, expectedPurchaseValue: 250,
+    transactions: [{ sourceId: protectedEntry.id, action: "BUY", quantity: 25, price: 8, tradeDate: "2024-01-02" }],
+  };
+  assert.equal((await api(path, { method: "POST", body: {
+    ...priceReview, confirmLockedHistoryChange: false,
+  } })).status, 409, "protected purchase cost still requires explicit approval");
+  assert.equal((await api(path, { method: "POST", body: {
+    ...priceReview, expectedPurchaseValue: 251,
+  } })).status, 409, "stale purchase cost cannot overwrite the current position");
+  const repriced = await api(path, { method: "POST", body: priceReview });
+  assert.equal(repriced.status, 200, JSON.stringify(repriced.body));
+  const refreshed = await api(`/api/snapshots/${snapshotId}/holdings`);
+  assert.equal(refreshed.status, 200);
+  const corrected = refreshed.body.find((row: any) => row.id === target.id);
+  assert.equal(corrected.avgCost, 8);
+  assert.equal(corrected.purchaseValue, 200);
+  assert.equal(corrected.quantity, 25);
+  assert.equal(corrected.currentValue, 300);
+  assert.equal((await api(lockPath)).body.version, 2, "the corrected purchase cost remains protected");
+  assert.equal((await api(path, { method: "POST", body: priceReview })).status, 409, "a repeated save cannot apply twice");
+  assert.deepEqual((await db.select().from(equityHoldings).where(eq(equityHoldings.id, target.id)))[0], target,
+    "the source statement stays immutable");
 });
 
 test("dated positions and Dashboard bridge honor exact dates, owners and read-only history", async () => {
