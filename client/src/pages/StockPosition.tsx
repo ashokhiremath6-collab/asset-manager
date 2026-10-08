@@ -333,7 +333,13 @@ export default function StockPosition() {
       await invalidateHistoryViews();
       toast({ title: "Full history confirmed", description: `${drafts.length} reconciled transaction${drafts.length === 1 ? " was" : "s were"} recorded. The current holding quantity was unchanged.` });
     },
-    onError: (error: Error) => toast({ title: "History was not confirmed", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => {
+      setLockedHistoryApprovalOpen(false);
+      if (isDirectEquity) {
+        void client.invalidateQueries({ queryKey: ["stock-history-lock", portfolioId, snapshotId, holdingId] });
+      }
+      toast({ title: "History was not confirmed", description: error.message, variant: "destructive" });
+    },
   });
   if (holdingsQuery.isLoading || portfoliosQuery.isLoading) return <div className="space-y-5"><Skeleton className="h-8 w-72" /><Skeleton className="h-44 w-full" /><Skeleton className="h-72 w-full" /></div>;
   if (holdingsQuery.isError) return <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-7"><h1 className="text-lg font-semibold">Position data is unavailable</h1><p className="mt-1 text-sm text-muted-foreground">The register could not be read. No ledger changes were made.</p><Button className="mt-4" onClick={() => holdingsQuery.refetch()}>Try again</Button></div>;

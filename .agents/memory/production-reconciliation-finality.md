@@ -13,6 +13,12 @@ User-confirmed manual reconciliation supersedes earlier repair proposals and una
 
 Protect confirmed transaction history and position associations without freezing live market valuations.
 
+The initial reconciliation-protection scope is Direct Stocks only. Finish its protection and necessary verification without adding adjacent financial repairs or widening protection to other asset classes.
+
+**Why:** The user explicitly chose Direct Stocks first and subsequently repeated that the work must stay confined to that approved task.
+
+**How to apply:** Use the existing confirmed history as the baseline; stale imports and retired versions must not replace it. Do not treat this protection request as approval for ownership cleanups, new reconciliation work or changes to production records.
+
 **Why:** On 2026-10-08 the user reported that reconciled positions appeared to change automatically and asked for protection against recurring reconciliation errors.
 
 **How to apply:** Any reconciliation-lock design must prevent imports, superseded records and automatic identity matching from replacing approved history. Keep genuine new transactions and dated market-price/NAV updates separate from changes to the approved baseline; changing XIRR with a new dated valuation is not itself a reconciliation failure.
