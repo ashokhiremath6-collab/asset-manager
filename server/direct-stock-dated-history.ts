@@ -8,6 +8,7 @@ import { datedStockPerformance } from "./direct-stock-dated-performance";
 export type DatedStockRow = PeriodInvestmentRow & {
   performance: ReturnType<typeof datedStockPerformance>;
   currentHoldingId: string | null;
+  historyEvidenceNote?: string;
   displayHolding?: {
     id: string; companyName: string; entityId: string | null; entityName: string | null;
     sector: string | null; isin: string | null; ticker: string | null;
@@ -154,6 +155,7 @@ export async function buildDatedStockHistory(input: {
           ...reasons.filter(r => /another currency/.test(r))],
       });
       investments.push({
+        ...(security.historyEvidenceNote ? { historyEvidenceNote: security.historyEvidenceNote } : {}),
         performance,
         currentHoldingId: security.securityKey.startsWith("holding:") ? security.securityKey.slice(8) : null,
         key: `${security.entityId || "unassigned"}|${security.currency}|${security.securityKey}`,

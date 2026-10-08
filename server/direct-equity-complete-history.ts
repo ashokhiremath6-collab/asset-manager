@@ -112,6 +112,7 @@ export type CompleteHistorySecurity = {
   name: string;
   currency: string;
   historyBasis?: "SAVED_PURCHASE" | "TRANSACTIONS";
+  historyEvidenceNote?: string;
   xirrPct: number | null;
   currentHoldingsXirrPct?: number | null;
   currentCycleStartDate?: string | null;
@@ -705,6 +706,9 @@ export function buildDirectEquityCompleteHistory(input: {
       entityId: bucket.entityId, entityName: input.entityNames?.[bucket.entityId || ""] || bucket.holdings[0]?.entityName || bucket.rows[0]?.entityName || bucket.entityId || "Unassigned",
       securityKey, name: bucket.name, currency: bucket.currency,
       historyBasis: events.length && events.every(row => row.id.startsWith("saved-purchase:")) ? "SAVED_PURCHASE" : "TRANSACTIONS",
+      ...(events.find(row => row.evidenceJson?.kind === "USER_CONFIRMED_CLOSED_PURCHASE") ? {
+        historyEvidenceNote: events.find(row => row.evidenceJson?.kind === "USER_CONFIRMED_CLOSED_PURCHASE")!.evidenceJson.note,
+      } : {}),
       ...stockCurrentCycle(events, reportFlows, currentQuantity, performanceUnavailable),
       xirrPct: xirr == null ? null : xirr * 100, realizedGain: performanceUnavailable ? null : realized,
       unrealizedGain: performanceUnavailable ? null : purchaseValue != null ? terminalValue - purchaseValue : terminalValue - cost, terminalValue,

@@ -333,7 +333,9 @@ export default function Transactions() {
               <Table>
                 <TableHeader><TableRow><TableHead>Security</TableHead><TableHead>Entity</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Ledger / current units</TableHead><TableHead className="text-right">Realised</TableHead><TableHead className="text-right">Unrealised</TableHead><TableHead className="text-right">XIRR</TableHead></TableRow></TableHeader>
                 <TableBody>{(currencyReport.securities || []).map((security: any) => <TableRow key={`${security.entityId || "unassigned"}-${security.securityKey}`}>
-                  <TableCell className="font-medium">{security.name}<span className="block font-mono text-[10px] text-muted-foreground">{security.securityKey}</span></TableCell>
+                  <TableCell className="font-medium">{security.name}<span className="block font-mono text-[10px] text-muted-foreground">{security.securityKey}</span>
+                    {security.historyEvidenceNote && <p className="mt-1 max-w-sm text-xs font-normal text-muted-foreground" data-testid="reviewed-closed-stock-evidence">{security.historyEvidenceNote}</p>}
+                  </TableCell>
                   <TableCell className="text-sm text-muted-foreground">{security.entityName}</TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">

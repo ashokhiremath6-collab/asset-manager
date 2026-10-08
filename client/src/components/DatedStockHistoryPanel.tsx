@@ -169,7 +169,9 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
           {range?.mode === "bridge" && <><th className="p-2">Purchases / sales</th><th className="p-2">Income / fees</th><th className="p-2">Market / other movement</th></>}
           <th className="p-2">Evidence</th>
         </tr></thead><tbody>{rows.map((r: any) => <tr key={r.key} className="border-b align-top">
-          <td className="p-2 font-medium">{r.name}<span className="block font-normal text-muted-foreground">{r.entityName || "Unassigned"}</span></td>
+          <td className="p-2 font-medium">{r.name}<span className="block font-normal text-muted-foreground">{r.entityName || "Unassigned"}</span>
+            {r.historyEvidenceNote && <p className="mt-1 max-w-sm text-xs font-normal text-muted-foreground" data-testid="reviewed-closed-stock-evidence">{r.historyEvidenceNote}</p>}
+          </td>
           <td className="p-2 tabular-nums">{range?.mode === "bridge" ? `${shares(r.openingQuantity)} / ` : ""}{shares(r.closingQuantity)}</td>
           <td className="p-2 tabular-nums">{range?.mode === "bridge" && <>{money(r.startValue, r.currency)}<br /></>}{money(r.endValue, r.currency)}</td>
           {range?.mode === "bridge" && <><td className="p-2">{money(r.purchases, r.currency)} / {money(r.sales, r.currency)}</td>

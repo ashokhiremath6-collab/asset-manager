@@ -19,4 +19,10 @@ The reviewed Coromandel Engineering position is fully exited. Do not recreate a 
 
 **Why:** The user explicitly confirmed that the sale disposed of the entire holding.
 
-**How to apply:** Separate confirmed exit status from evidence for dated acquisitions and XIRR. The confirmation does not authorize inventing a purchase date, purchase cash flow or financial repair.
+**How to apply:** Separate confirmed exit status from evidence for dated acquisitions and XIRR. Exit confirmation alone does not authorize inventing purchase facts.
+
+The user subsequently supplied and confirmed the acquisition details and approved this Coromandel closed-history repair only. Use those confirmed facts as explicitly labelled read-time historical evidence, bound to the unchanged original sale and ownership; preserve the original cost/gain fields as audit evidence rather than competing active calculations.
+
+**Why:** The user authorized this individual repair while requiring current positions and balances to remain final. A calculation repair must not silently become a new holding, financial rewrite or permission to resolve other items.
+
+**How to apply:** Fail closed if the source or correction chain changes, keep the history separate from later entries, and distinguish removal of the missing-purchase blocker from availability of mid-holding-period prices. Do not claim production resolution until the updated code is published and live behavior is verified.
