@@ -14,3 +14,9 @@ The user approved separate closed-history treatment only for the reviewed fully 
 **Why:** The user explicitly approved this treatment only as the first individual step. The remaining integrity items and broader XIRR/summary changes have not been approved.
 
 **How to apply:** Check the exact records against the original review before acting. Do not extend this approval to other missing-reference histories or interpret it as blanket approval for the later calculation changes.
+
+The reviewed Coromandel Engineering position is fully exited. Do not recreate a current holding or link the sale to another current position merely to resolve its missing reference.
+
+**Why:** The user explicitly confirmed that the sale disposed of the entire holding.
+
+**How to apply:** Separate confirmed exit status from evidence for dated acquisitions and XIRR. The confirmation does not authorize inventing a purchase date, purchase cash flow or financial repair.
