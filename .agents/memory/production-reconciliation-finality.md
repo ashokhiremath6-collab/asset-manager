@@ -31,4 +31,10 @@ The reviewed Dr Agarwals sales fully exited a separate older position; they are 
 
 **Why:** The user explicitly confirmed this separation. Matching sale and purchase quantities across different original holding references does not authorize combining their history.
 
-**How to apply:** Keep the exited sales separate from current positions and the separately reviewed purchase. Obtain the older position's actual acquisition history and item-specific repair approval before changing its historical calculation; saved sale average costs are not dated purchase evidence.
+**How to apply:** Keep the exited sales separate from current positions and the separately reviewed purchase. Obtain acquisition evidence or explicit item-specific assumptions and repair approval before changing its historical calculation; saved sale average costs are not dated purchase evidence.
+
+The user said the older Dr Agarwals acquisition history is unavailable and authorized an assumed purchase date. This is permission to use a disclosed date assumption, not confirmation of an actual acquisition date or purchase cost.
+
+**Why:** The user explicitly requested a presumed date instead of supplying purchase evidence. Treating that as verified history would misstate the certainty of the return.
+
+**How to apply:** Label any resulting XIRR as estimated. Obtain separate approval before using the sales' recorded average cost as an acquisition-cost estimate; do not reuse another position's purchase or conceal the assumptions in verified returns.
