@@ -147,3 +147,17 @@ mtime_ms = 1791397253287
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/687a6421-a1ae-4ef6-911c-5598cc0ea547/b44eb7bb-1224-47c7-a98c-3a7a672394fc"
 storage_version_token = "1791397256701294"
 content_type = "text/html"
+
+[[outputs]]
+id = "nD4S5RVQyn2Ak2x3JL_oy"
+uri = "file://attached_assets/portfolio-integrity-itemwise-recommendations-2026-10-08.html"
+type = "html"
+title = "Portfolio integrity — full item-wise approval table"
+description = "All 78 original review items, exact transaction IDs, evidence, proposed treatment, remaining blockers and separate approval gates. Read-only; nothing applied."
+logical_id = "c7dcbc32-7023-490a-b4c2-2d5e9ddb4368"
+content_hash = "sha256:7a80fc67b37cd17cd071cb010f234935171df3a6f547e241c0a9d6ee83604bd2"
+size = 346996
+mtime_ms = 1791430415886
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:2ce79d10-bca3-4e9e-b39a-5552de7132b0/c7dcbc32-7023-490a-b4c2-2d5e9ddb4368/caa9acc1-b6a9-4047-93d4-d5d5dd1821dd"
+storage_version_token = "1791430463828163"
+content_type = "text/html"
