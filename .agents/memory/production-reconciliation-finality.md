@@ -11,6 +11,12 @@ User-confirmed manual reconciliation supersedes earlier repair proposals and una
 
 **How to apply:** Leave the newly confirmed history unchanged. Do not replay an older proposed repair or treat earlier missing information as an outstanding blocker; inspect the latest saved history if further verification is needed.
 
+Protect confirmed transaction history and position associations without freezing live market valuations.
+
+**Why:** On 2026-10-08 the user reported that reconciled positions appeared to change automatically and asked for protection against recurring reconciliation errors.
+
+**How to apply:** Any reconciliation-lock design must prevent imports, superseded records and automatic identity matching from replacing approved history. Keep genuine new transactions and dated market-price/NAV updates separate from changes to the approved baseline; changing XIRR with a new dated valuation is not itself a reconciliation failure.
+
 For the reviewed HDFC Flexi Cap history, an expected further SIP was initially unconfirmed. The user subsequently supplied statement evidence, confirmed the otherwise absent folio identity, and approved adding only that new installment.
 
 **Why:** The user distinguished actual purchases from an installment that "should have" occurred. Treating a recurring pattern as execution would invent units and investment cash flows.
