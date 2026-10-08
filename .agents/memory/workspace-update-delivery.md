@@ -27,8 +27,8 @@ Background revalidation must not cancel the first unresolved read of an active s
 
 **How to apply:** Fetch independent snapshot evidence with bounded concurrency, preserve cached holdings during unrelated refreshes, and let committed writes or changed workspace revisions still trigger an authoritative refresh.
 
-Keep routine unchanged-revision revalidation quiet; show the global refresh banner for actual saved changes or a changed workspace revision, and surface failures rather than hiding them.
+Keep routine unchanged-revision revalidation quiet; show refresh progress for actual saved changes or a changed workspace revision, but do not show a global read-refresh failure or “Retry refresh” popup.
 
 **Why:** A published session showed "Refreshing saved data" repeatedly across pages without any saves because regaining focus forced a full refresh and the fallback timer visibly refreshed everything.
 
-**How to apply:** On focus, check the revision before refreshing. Preserve bounded fallback reads for missed notifications but do not present routine checks as new saved activity; retain visible errors if those reads fail.
+**How to apply:** On focus, check the revision before refreshing. Preserve bounded fallback reads for missed notifications but do not present routine checks as new saved activity. On 2026-10-08 the user explicitly rejected the global retry-refresh popup and chose manual refresh when needed. Keep page-level source errors and genuine/uncertain save warnings visible; suppress only the advisory global refresh-failure notice, without replaying writes or removing background recovery.
