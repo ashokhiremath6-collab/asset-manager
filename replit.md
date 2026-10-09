@@ -111,6 +111,7 @@ Equity Decision Desk is a professional equity portfolio management application d
 - Do not start follow-up features, broad refactoring, redesigns, database changes, dependency upgrades, or deployment unless I explicitly request them.
 - Do not create or start background tasks from suggestions without my approval.
 - Make the smallest change that completes the requested task. Test that change, report the result, and stop.
+- Locate relevant code with targeted searches and read only necessary sections. Avoid repeated investigation or rerunning passing checks unless new evidence or a change makes them necessary.
 - If you discover an unrelated issue, report it as a suggestion. Do not fix it in the same task.
 - If progress is blocked or a test repeatedly fails, stop and tell me what happened and what decision is needed. Do not continue indefinitely trying unrelated approaches.
 - At the end, list the files changed, tests performed, and any remaining issue.
