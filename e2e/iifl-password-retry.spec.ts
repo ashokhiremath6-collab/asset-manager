@@ -8,6 +8,37 @@ async function openIiflPage(page: import("@playwright/test").Page) {
   await page.getByTestId("fixture-asset").selectOption("iifl");
 }
 
+for (const date of ["2026-04-30", "2026-05-31"]) {
+  test(`monthly IIFL ${date} opens a dated signed-value preview without saving`, async ({ page }) => {
+    let saves = 0;
+    await page.route("**/api/**", route => route.fulfill({ json: [] }));
+    await page.route("**/api/family-groups", route => route.fulfill({ json: { groups: [], members: [] } }));
+    await page.route("**/api/iifl-investments/statement/parse", route => route.fulfill({ json: {
+      asOfDate: date, errors: [], holdings: [
+        { name: "Reviewed managed fund", quantity: 10, avgCost: 100, marketPrice: 125,
+          purchaseValue: 1000, currentValue: 1250, irrPct: null, asOfDate: date },
+        { name: "Broker cash", quantity: null, avgCost: null, marketPrice: null,
+          purchaseValue: null, currentValue: -20, irrPct: null, asOfDate: date },
+      ],
+    } }));
+    await page.route("**/api/iifl-investments/statement", route => {
+      saves++;
+      return route.fulfill({ json: { imported: 2 } });
+    });
+    await openIiflPage(page);
+    await clickEntryAction(page, "button-add-statement");
+    await page.getByTestId("input-statement-file").setInputFiles({
+      name: "anonymous-monthly-report.pdf", mimeType: "application/pdf", buffer: pdf,
+    });
+    await expect(page.getByTestId("input-name-0")).toHaveValue("Reviewed managed fund");
+    await expect(page.getByTestId("input-name-1")).toHaveValue("Broker cash");
+    await expect(page.getByTestId("input-currentValue-1")).toHaveValue("-20");
+    await expect(page.getByTestId("input-date-0")).toHaveValue(date === "2026-04-30" ? "30-04-26" : "31-05-26");
+    await expect(page.getByTestId("input-irrPct-0")).toHaveValue("");
+    expect(saves).toBe(0);
+  });
+}
+
 test("current IIFL statement retries the selected PDF password and stays in review", async ({ page }) => {
   let parseAttempts = 0;
   let saveAttempts = 0;

@@ -859,33 +859,34 @@ function parseCashFlows(
     const heading = lineContains(page.lines, /Cash Flow Statement From/i);
     const nextHeading = lineContains(page.lines, /Corporate Action Statement From/i);
     if (heading) {
+      // A repeated title on a continuation/total page is not a new table.
+      if (!sectionActive) layout = null;
       sectionActive = true;
       sawSection = true;
-      layout = null;
     }
     if (!sectionActive) continue;
     const startY = heading?.y ?? -Infinity;
     const endY = nextHeading?.y ?? Infinity;
     const sectionLines = page.lines.filter((row) => row.y > startY && row.y < endY);
+    const noDataPattern = /No data available to generate Cash Flow Report/i;
+    if (sectionLines.some((line) => noDataPattern.test(line.text))) {
+      sawNoDataNotice = true;
+    }
     if (lineContains(page.lines, /Ledger Name/i)) {
       layout = cashFlowTableLayout(page.lines);
     }
-    // An annual report may put only the next section's title at the bottom
-    // of the transaction page. Its cash-flow table starts on the next page.
-    // Defer only a genuinely empty section body (apart from known footers),
-    // never dated rows or unidentified financial content without a header.
-    if (!layout && heading && sectionLines.every((line) =>
+    // Monthly and annual reports may start this section with only a title,
+    // a no-data notice and footers. Keep reading subsequent pages: a no-data
+    // template notice can coexist with actual rows. Never skip dated rows or
+    // unidentified content merely because that notice was printed.
+    if (!layout && sectionLines.every((line) =>
       !parseDateItems(line.items) &&
-      /^(?:\d+\s+of\s+\d+|PORTFOLIO ANALYSIS\s+REPORT\b|Relationship Manager\s*:)/i.test(line.text),
+      /^(?:No data available to generate Cash Flow Report\s*$|\d+\s+of\s+\d+|PORTFOLIO ANALYSIS\s+REPORT\b|Relationship Manager\s*:)/i.test(line.text),
     )) {
       if (nextHeading) sectionActive = false;
       continue;
     }
     if (!layout) unsupported("the cash-flow table headings could not be located for its dated rows");
-
-    if (normalizeSpaces(page.text).match(/No data available to generate Cash Flow Report/i)) {
-      sawNoDataNotice = true;
-    }
 
     for (const line of sectionLines) {
       const dateLikeItems = line.items.filter((item) =>

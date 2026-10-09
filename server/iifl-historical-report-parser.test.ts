@@ -67,11 +67,14 @@ function syntheticReport(options: {
   wrappedSubtotalDigit?: string;
   cashFlowHeadingOnPreviousPage?: boolean;
   unexpectedCashFlowBody?: boolean;
+  cashFlowHeaders?: boolean;
+  cashFlowNoticeBeforePageBreak?: boolean;
+  cashFlowTotalContinuation?: boolean;
 } = {}): Buffer {
   const reportDate = options.reportDate ?? "31 Mar 2026";
   const holdingsDate = options.holdingsDate ?? reportDate;
   const shift = options.shiftedLedgerColumns ?? 0;
-  const pages = Array.from({ length: 8 }, () => [] as Array<{ text: string; x: number; y: number }>);
+  const pages = Array.from({ length: options.cashFlowTotalContinuation ? 9 : 8 }, () => [] as Array<{ text: string; x: number; y: number }>);
   const put = (page: number, text: string, x: number, y: number) => pages[page - 1].push({ text, x, y });
 
   put(1, "Report As On Date", 341, 139);
@@ -128,6 +131,9 @@ function syntheticReport(options: {
   }
   if (options.cashFlowHeadingOnPreviousPage) {
     put(7, "Cash Flow Statement From 01 Apr 25 to 31 Mar 26", 80, 760);
+    if (options.cashFlowNoticeBeforePageBreak) {
+      put(7, "No data available to generate Cash Flow Report", 80, 775);
+    }
     put(7, "PORTFOLIO ANALYSIS REPORT - CLIENT", 30, 809);
     put(7, "Relationship Manager : Example adviser", 640, 813);
     put(7, "7 of 8", 1088, 813);
@@ -166,14 +172,16 @@ function syntheticReport(options: {
   if (options.cashFlowAmount === null) {
     put(8, "No data available to generate Cash Flow Report", 80, 375);
   }
-  put(8, "Date", 35, 409);
-  put(8, "Ledger Name", 111, 409);
-  put(8, "Portfolio Name", 241, 409);
-  put(8, "Narration", 441, 409);
-  put(8, "Inflow*", 820, 409);
-  put(8, "Outflow*", 949, 409);
-  put(8, "Cumulative", 1068, 395);
-  put(8, "Amount*", 1080, 409);
+  if (options.cashFlowHeaders !== false) {
+    put(8, "Date", 35, 409);
+    put(8, "Ledger Name", 111, 409);
+    put(8, "Portfolio Name", 241, 409);
+    put(8, "Narration", 441, 409);
+    put(8, "Inflow*", 820, 409);
+    put(8, "Outflow*", 949, 409);
+    put(8, "Cumulative", 1068, 395);
+    put(8, "Amount*", 1080, 409);
+  }
   if (options.cashFlowAmount !== null) {
     put(8, "10-Apr-25", 35, 438);
     put(8, "Corpus Cash", 111, 438);
@@ -181,9 +189,18 @@ function syntheticReport(options: {
     put(8, options.cashFlowAmount ?? "-10.00", 931 + shift, 438);
     put(8, "-10.00", 1068 + shift, 438);
   }
-  put(8, "Total Portfolio Value", 868, 700);
-  put(8, "450.00", 913, 725);
-  put(8, "Corporate Action Statement From 01 Apr 25 to 31 Mar 26", 80, 760);
+  const totalY = options.cashFlowHeaders === false ? 300 : 700;
+  put(8, "Total Portfolio Value", 868, totalY);
+  put(8, "450.00", 913, totalY + 25);
+  if (options.cashFlowTotalContinuation) {
+    put(9, "Cash Flow Statement From 01 Apr 25 to 31 Mar 26", 80, 150);
+    put(9, "Total", 80, 200);
+    put(9, "0.00", 820, 200);
+    put(9, "-10.00", 949, 200);
+    put(9, "Corporate Action Statement From 01 Apr 25 to 31 Mar 26", 80, 260);
+  } else {
+    put(8, "Corporate Action Statement From 01 Apr 25 to 31 Mar 26", 80, 760);
+  }
 
   return makePdf(pages);
 }
@@ -219,6 +236,43 @@ test("annual cash-flow continuation rejects financial rows without a readable ta
   await assert.rejects(parseIiflHistoricalReport(syntheticReport({
     cashFlowHeadingOnPreviousPage: true,
     unexpectedCashFlowBody: true,
+  })), /cash-flow table headings could not be located/);
+});
+
+test("an explicitly empty cash-flow section does not require absent table headers", async () => {
+  const report = await parseIiflHistoricalReport(syntheticReport({
+    cashFlowAmount: null, cashFlowHeaders: false,
+  }));
+  assert.deepEqual(report.cashFlows, []);
+  assert.equal(report.cashFlowCoverage, "printed_no_data");
+  assert.equal(report.holdings.length, 2);
+});
+
+test("a no-data notice before a page break never hides later dated cash flows", async () => {
+  const report = await parseIiflHistoricalReport(syntheticReport({
+    cashFlowHeadingOnPreviousPage: true, cashFlowNoticeBeforePageBreak: true,
+  }));
+  assert.equal(report.cashFlowCoverage, "rows_present");
+  assert.equal(report.cashFlows.length, 1);
+  assert.equal(report.cashFlows[0].amount, -10);
+});
+
+test("a repeated cash-flow title preserves the table layout on a totals-only continuation", async () => {
+  const report = await parseIiflHistoricalReport(syntheticReport({
+    cashFlowTotalContinuation: true,
+  }));
+  assert.equal(report.cashFlows.length, 1);
+  assert.equal(report.cashFlowCoverage, "rows_present");
+  assert.equal(report.cashFlows[0].amount, -10);
+});
+
+test("a no-data notice never excuses dated cash rows with missing headers", async () => {
+  await assert.rejects(parseIiflHistoricalReport(syntheticReport({
+    cashFlowHeadingOnPreviousPage: true, cashFlowNoticeBeforePageBreak: true,
+    unexpectedCashFlowBody: true,
+  })), /cash-flow table headings could not be located/);
+  await assert.rejects(parseIiflHistoricalReport(syntheticReport({
+    cashFlowHeaders: false,
   })), /cash-flow table headings could not be located/);
 });
 
