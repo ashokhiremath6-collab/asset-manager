@@ -19,6 +19,12 @@ type FetchLike = (input: string, init?: RequestInit) => Promise<{
 }>;
 type Quote = { date: string; rate: number };
 type AnnualCache = { quotes: Map<string, number>; expiresAt: number };
+export type DatedFxPersistence = {
+  load(currency: string, year: string): Promise<{
+    quotes: Quote[]; expiresAt: number;
+  } | null>;
+  save(value: { currency: string; year: string; quotes: Quote[]; expiresAt: number }): Promise<void>;
+};
 
 const caches = new Map<string, AnnualCache>();
 const inFlight = new Map<string, Promise<void>>();
@@ -104,9 +110,11 @@ async function fetchAnnualWindow(
   requestedDate: string,
   fetcher: FetchLike,
   now: () => number,
+  persistence?: DatedFxPersistence,
 ): Promise<void> {
   const year = requestedDate.slice(0, 4);
   const key = `${currency}:${year}`;
+  const previous = caches.get(key);
   if (getCache(key, now())) return;
 
   const pending = inFlight.get(key);
@@ -116,10 +124,26 @@ async function fetchAnnualWindow(
   }
 
   const task = (async () => {
+    let saved = previous?.quotes.size ? previous : null;
+    if (persistence) {
+      try {
+        const durable = await persistence.load(currency, year);
+        if (durable?.quotes.length) {
+          saved = { quotes: new Map(durable.quotes.map(quote => [quote.date, quote.rate])),
+            expiresAt: durable.expiresAt };
+          if (saved.expiresAt > now()) {
+            setCache(key, saved);
+            return;
+          }
+        }
+      } catch {
+        console.warn("[dated-fx] Persistent rate cache could not be read");
+      }
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), NETWORK_TIMEOUT_MS);
     const cacheFailure = () => setCache(key, {
-      quotes: new Map(),
+      quotes: saved?.quotes ?? new Map(),
       expiresAt: now() + FAILURE_CACHE_MS,
     });
     try {
@@ -130,23 +154,30 @@ async function fetchAnnualWindow(
       const end = addDays(`${year}-12-31`, 1);
       const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}`
         + `?period1=${unixSeconds(start)}&period2=${unixSeconds(end)}&interval=1d&events=history`;
-      const response = await fetcher(url, {
-        signal: controller.signal,
-        headers: { "User-Agent": "Mozilla/5.0 dated-fx/1.0" },
-      });
-      if (!response.ok) {
-        cacheFailure();
-        return;
+      for (const host of ["query1", "query2"]) {
+        try {
+          const response = await fetcher(url.replace("query1", host), {
+            signal: controller.signal,
+            headers: { "User-Agent": "Mozilla/5.0 dated-fx/1.0" },
+          });
+          if (!response.ok) continue;
+          const quotes = parseYahooQuotes(await response.json(), symbol);
+          if (!quotes?.length) continue;
+          const expiresAt = now() + CACHE_MS;
+          setCache(key, { quotes: new Map(quotes.map(quote => [quote.date, quote.rate])), expiresAt });
+          if (persistence) {
+            try {
+              await persistence.save({ currency, year, quotes, expiresAt });
+            } catch {
+              console.warn("[dated-fx] Verified rates could not be persisted");
+            }
+          }
+          return;
+        } catch {
+          if (controller.signal.aborted) break;
+        }
       }
-      const quotes = parseYahooQuotes(await response.json(), symbol);
-      if (!quotes) {
-        cacheFailure();
-        return;
-      }
-      setCache(key, {
-        quotes: new Map(quotes.map(quote => [quote.date, quote.rate])),
-        expiresAt: now() + CACHE_MS,
-      });
+      cacheFailure();
     } catch {
       cacheFailure();
     } finally {
@@ -164,7 +195,7 @@ async function fetchAnnualWindow(
 export async function getDatedFxRate(
   currencyInput: unknown,
   requestedDate = currentIstIsoDate(),
-  options: { fetcher?: FetchLike; now?: () => number } = {},
+  options: { fetcher?: FetchLike; now?: () => number; persistence?: DatedFxPersistence } = {},
 ): Promise<DatedFxResult> {
   const currency = normalizeInvestmentCurrency(currencyInput);
   if (!currency) {
@@ -183,7 +214,10 @@ export async function getDatedFxRate(
 
   const fetcher = options.fetcher ?? (globalThis.fetch as FetchLike);
   const now = options.now ?? Date.now;
-  await fetchAnnualWindow(currency, requestedDate, fetcher, now);
+  // Injected fetchers remain isolated from the application database in tests.
+  const persistence = options.persistence ?? (options.fetcher ? undefined
+    : (await import("./dated-fx-cache")).datedFxPersistence);
+  await fetchAnnualWindow(currency, requestedDate, fetcher, now, persistence);
   const cached = getCache(`${currency}:${requestedDate.slice(0, 4)}`, now());
   if (cached) {
     for (let days = 0; days <= 7; days++) {

@@ -1294,7 +1294,7 @@ export default function ForeignStocks() {
           {categoryXirr?.overall?.reason && <p className="text-xs text-amber-800 mt-1">{categoryXirr.overall.reason}</p>}
           {!!categoryXirr?.overall?.exclusions.length && (
             <details className="mt-2 text-xs">
-              <summary className="cursor-pointer">Positions excluded because their history is unavailable ({categoryXirr.overall.exclusions.length})</summary>
+              <summary className="cursor-pointer">Positions excluded — see history or exchange-rate reasons ({categoryXirr.overall.exclusions.length})</summary>
               <ul className="mt-2 space-y-1">
                 {categoryXirr.overall.exclusions.map(row => <li key={row.holdingId}>{row.name || row.holdingId}: {row.reason}</li>)}
               </ul>

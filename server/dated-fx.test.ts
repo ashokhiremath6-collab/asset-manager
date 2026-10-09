@@ -123,5 +123,36 @@ test("failed annual lookups are short-cached to avoid outage hammering", async (
   };
   await getDatedFxRate("EUR", "2025-02-01", { fetcher });
   await getDatedFxRate("EUR", "2025-08-01", { fetcher });
-  assert.equal(calls, 1);
+  assert.equal(calls, 2); // One attempt per endpoint, not one request per holding.
+});
+
+test("temporary primary failure uses the alternate endpoint for every affected holding", async () => {
+  clearDatedFxCacheForTests();
+  const response = yahooResponse([["2025-03-12", 86.2], ["2025-03-25", 86.4]]);
+  const calls: string[] = [];
+  const fetcher = async (url: string) => {
+    calls.push(url);
+    return url.includes("query1") ? { ok: false, async json() { return {}; } } : response();
+  };
+  const results = await Promise.all(["2025-03-12", "2025-03-25"].map(date =>
+    getDatedFxRate("USD", date, { fetcher })));
+  assert.ok(results.every(result => result.status === "available"));
+  assert.equal(calls.length, 2);
+});
+
+test("verified historical rates survive a restart and an upstream outage without inventing dates", async () => {
+  clearDatedFxCacheForTests();
+  let stored: any = null;
+  const persistence = { async load() { return stored; }, async save(value: any) { stored = value; } };
+  const first = await getDatedFxRate("USD", "2025-03-25", {
+    fetcher: yahooResponse([["2025-03-25", 86.4]]), now: () => 1000, persistence,
+  });
+  assert.equal(first.rateToInr, 86.4);
+  clearDatedFxCacheForTests();
+  const options = { fetcher: async () => { throw new Error("upstream unavailable"); },
+    now: () => stored.expiresAt + 1, persistence };
+  const recovered = await getDatedFxRate("USD", "2025-03-25", options);
+  assert.equal(recovered.rateToInr, 86.4);
+  assert.equal(recovered.date, "2025-03-25");
+  assert.equal((await getDatedFxRate("USD", "2025-04-10", options)).status, "unavailable");
 });
