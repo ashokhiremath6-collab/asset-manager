@@ -96,6 +96,7 @@ import {
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { convertDbsHoldingToInr, dbsStatementImportLockIdentity } from "./dbs-statement-import";
 import { buildLrsPurchaseDateLookup } from "./lrs-purchase-date-continuity";
+import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
 import { reconcileDbsPreviewGroup, scopeDbsEntityEvidence } from "./dbs-lrs-preview-reconciliation";
 import { matchesWealthReconciliationReceipt, storeWealthReconciliationReceipt, validateWealthRegisterParseSession, type WealthRegisterParseSession } from "./wealth-register-session";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
@@ -4820,6 +4821,13 @@ export async function registerRoutes(
       const correctedLrsById = new Map(correctedLrsHoldings.map((holding) => [holding.id, holding]));
       const lrsPortfolioById = new Map(lrsPortfolios.map(p => [p.id, p]));
       const lrsSnapshotById = new Map(snapshotRows.map(snapshot => [snapshot.id, snapshot]));
+      const lrsStatementContinuity = buildLrsStatementContinuity(correctedLrsHoldings.map(holding => ({
+        holding,
+        portfolio: lrsPortfolioById.get(lrsSnapshotById.get(holding.snapshotId)?.portfolioId || "") || {},
+        metadata: lrsMetadataByHoldingId.get(holding.id) || null,
+        snapshotAsOfDate: lrsSnapshotById.get(holding.snapshotId)?.asOfDate || "",
+        snapshotCreatedAt: lrsSnapshotById.get(holding.snapshotId)?.createdAt,
+      })));
       const priorLrsPurchaseDate = buildLrsPurchaseDateLookup(
         correctedLrsHoldings.map(holding => ({
           ...holding,
@@ -4889,7 +4897,7 @@ export async function registerRoutes(
         for (const h of holdings) {
           // Prefer the holding's own entity link; fall back to the portfolio's.
           const entityId = h.entityId || p.entityId || null;
-          const metadata = lrsMetadataByHoldingId.get(h.id);
+          const metadata = lrsStatementContinuity.get(h.id)?.metadata || lrsMetadataByHoldingId.get(h.id);
           const sym = metadata?.isManualEntry ? undefined : symByHolding.get(h.id);
           const effectiveHolding = { ...h, entityId };
           const identityKey = `${p.id}:${holdingCashFlowIdentityKey(effectiveHolding)}`;
@@ -5019,7 +5027,8 @@ export async function registerRoutes(
             ? currentValueInr - purchaseValueInr
             : null;
           const lrsXirr = calculateLrsHistoryXirr({
-            transactions: (lrsQuantityHistoryByHoldingId.get(currentLrsHoldingId(h.id)) || []) as any,
+            transactions: Array.from(new Set((lrsStatementContinuity.get(h.id)?.ids || [h.id]).map(currentLrsHoldingId)))
+              .flatMap(id => lrsQuantityHistoryByHoldingId.get(id) || []) as any,
             terminal: {
               quantity: displayHolding.quantity ?? null,
               currentValue: nativeCurrentValue,

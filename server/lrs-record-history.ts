@@ -18,6 +18,7 @@ import {
 import { isLrsIncomeAction, type LrsRecordHistoryAction } from "@shared/lrs-record-history";
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import { normalizeDateToIso } from "./xirr";
+import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import {
@@ -147,6 +148,7 @@ type ScopedHolding = {
   metadata: typeof lrsEntryMetadata.$inferSelect | null;
   portfolio: typeof portfolios.$inferSelect;
   snapshotAsOfDate: string;
+  snapshotCreatedAt?: Date | string;
 };
 
 const routeParam = (req: Request, name: string): string => {
@@ -166,6 +168,7 @@ async function loadScopedLrsHoldings(tx: TenantDbTx, tenantId: string) {
     metadata: lrsEntryMetadata,
     portfolio: portfolios,
     snapshotAsOfDate: snapshots.asOfDate,
+    snapshotCreatedAt: snapshots.createdAt,
   }).from(equityHoldings)
     .innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
     .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId))
@@ -183,6 +186,8 @@ export type LrsHistoryReadSnapshot = {
   events: Array<typeof lrsRecordHistoryEvents.$inferSelect>;
   correctedHoldings: Map<string, typeof equityHoldings.$inferSelect & Record<string, any>>;
 };
+
+const statementContinuityBySnapshot = new WeakMap<LrsHistoryReadSnapshot, ReturnType<typeof buildLrsStatementContinuity<ScopedHolding>>>();
 
 /** An explicit record revision can replace an automatically retired settlement
  * companion, but can never revive a directly corrected/reversed trade. */
@@ -222,7 +227,7 @@ export async function loadLrsHistoryReadSnapshot(tx: TenantDbTx, tenantId: strin
   };
 }
 
-async function loadLineage(tx: TenantDbTx, tenantId: string, targetId: string, snapshot?: LrsHistoryReadSnapshot) {
+async function loadLineage(tx: TenantDbTx, tenantId: string, targetId: string, snapshot?: LrsHistoryReadSnapshot, statementContinuity = false) {
   if (snapshot && snapshot.tenantId !== tenantId) throw new Error("LRS history snapshot tenant mismatch");
   const rows = snapshot?.rows ?? await loadScopedLrsHoldings(tx, tenantId);
   const byId = new Map(rows.map((row) => [row.holding.id, row as ScopedHolding]));
@@ -253,6 +258,18 @@ async function loadLineage(tx: TenantDbTx, tenantId: string, targetId: string, s
     }
   }
   let current = target;
+  if (statementContinuity) {
+    let lookup = snapshot ? statementContinuityBySnapshot.get(snapshot) : undefined;
+    if (!lookup) {
+      lookup = buildLrsStatementContinuity(rows as ScopedHolding[]);
+      if (snapshot) statementContinuityBySnapshot.set(snapshot, lookup);
+    }
+    const continuity = lookup.get(targetId);
+    if (continuity) {
+      for (const id of continuity.ids) ids.add(id);
+      current = { ...continuity.head, metadata: continuity.metadata } as ScopedHolding;
+    }
+  }
   const visited = new Set<string>();
   while (!visited.has(current.holding.id)) {
     visited.add(current.holding.id);
@@ -391,7 +408,7 @@ export async function loadEffectiveLrsRecordHistory(
   holdingId: string,
   snapshot?: LrsHistoryReadSnapshot,
 ): Promise<EffectiveLrsRecordHistoryTransaction[] | null> {
-  const lineage = await loadLineage(tx, tenantId, holdingId, snapshot);
+  const lineage = await loadLineage(tx, tenantId, holdingId, snapshot, true);
   if (!lineage) return null;
   const [events, allImported] = snapshot ? [
     snapshot.events.filter(row => lineage.ids.includes(row.holdingId)),
@@ -454,7 +471,7 @@ export async function loadEffectiveLrsCurrentHolding(
   valuationDate: string | null; currency: string | null; irr: number | null;
   investmentType: string | null;
 } | null> {
-  const lineage = await loadLineage(tx, tenantId, holdingId, snapshot);
+  const lineage = await loadLineage(tx, tenantId, holdingId, snapshot, true);
   if (!lineage) return null;
   const holding = snapshot
     ? snapshot.correctedHoldings.get(lineage.current.holding.id)
@@ -642,7 +659,7 @@ export async function loadEffectiveLrsLedgerCashFlows(
   soldQuantity: number;
 } | null> {
   const snapshot = options?.snapshot;
-  const lineage = await loadLineage(tx, tenantId, holdingId, snapshot);
+  const lineage = await loadLineage(tx, tenantId, holdingId, snapshot, true);
   if (!lineage) return null;
   const terminal = snapshot
     ? snapshot.correctedHoldings.get(lineage.current.holding.id)

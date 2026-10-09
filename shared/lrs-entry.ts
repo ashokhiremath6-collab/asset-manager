@@ -42,6 +42,11 @@ export function toLrsDisplayInvestmentType(
   if (/^(ordinary shares?|common stock|exchange traded fund|american depositary receipt|depositary receipt)\b/i.test(name)) {
     return "ORDINARY SHARES";
   }
+  if (/^(equity linked note|ELN)\b/i.test(name)) return "ELN";
+  if (investmentType) return String(investmentType).startsWith("ELN") ? "ELN" : investmentType;
+  if (/^participation certificate\b/i.test(name)) return "PARTICIPATION CERTIFICATE";
+  if (/^(bond|floating rate note|fixed rate note)\b/i.test(name)) return "BONDS & DEBENTURES";
+  if (/\/MCSA\s+[A-Z]{3}$/i.test(name)) return "BANK CASH";
   if (String(investmentType || "").startsWith("ELN")) return "ELN";
   return investmentType || null;
 }

@@ -7,6 +7,12 @@ description: Manual valuation authority, evidence-preserving removals, and indep
 **Why:** The user clarified that these groups hold balances in different currencies; all other investment categories must remain unchanged.
 **How to apply:** Keep currency-specific balances in LRS value, treat their XIRR as not applicable, and never automatically move securities into these groups or duplicate balances in Bank Cash.
 
+Exclude ELNs from the combined LRS XIRR without removing them from holdings or wealth totals.
+
+**Why:** The user explicitly requested an overall blended cash-flow XIRR for the other investments, with ELNs ignored for that calculation.
+
+**How to apply:** Combine dated cash flows rather than averaging position percentages. Identify any other position excluded for unavailable history; never invent flows or rewrite confirmed transactions to obtain a return.
+
 LRS removal is a current-view exclusion, not a sale or destruction of statement/trade evidence. Excluded rows must still carry their effective corrected owner, account, and instrument through snapshot selection and DBS supersession before being hidden.
 
 **Why:** hiding the row too early resurrects an older Wealth Register holding; ignoring its ownership correction can resurrect another owner's older snapshot. Corrections may update the exclusion's identity but must never restore its quantity or current value.

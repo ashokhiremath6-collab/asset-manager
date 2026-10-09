@@ -252,6 +252,11 @@ export default function ForeignStocks() {
     [lrsHoldings, filteredHoldings, lrsPayloadCoverage],
   );
   const { data: categoryXirr, isLoading: categoryXirrLoading, error: categoryXirrError } = useQuery<{
+    overall?: {
+      status: "calculated" | "unavailable"; value: number | null; reason: string | null;
+      includedHoldingCount: number; excludedElnCount: number;
+      exclusions: Array<{ holdingId: string; name: string | null; reason: string | null }>;
+    };
     holdingReturns: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; valuationDate: string | null; includedFlowCount: number }>;
     categories: Record<string, {
       status: "calculated" | "unavailable"; value: number | null; reason: string | null;
@@ -1219,11 +1224,11 @@ export default function ForeignStocks() {
                   Diagnostics
                 </Button>
               </div>
-              {aggregateXirrLoading ? (
+              {categoryXirrLoading ? (
                 <p className="text-lg font-semibold text-muted-foreground">Loading…</p>
-              ) : aggregateXirr?.headline.status === "calculated" && aggregateXirr.headline.value != null ? (
+              ) : categoryXirr?.overall?.status === "calculated" && categoryXirr.overall.value != null ? (
                 <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-aggregate-xirr">
-                  {aggregateXirr.headline.value.toFixed(2)}%
+                  {categoryXirr.overall.value.toFixed(2)}%
                 </p>
               ) : (
                 <div data-testid="foreign-aggregate-xirr-incomplete">
@@ -1234,12 +1239,12 @@ export default function ForeignStocks() {
                     </p>
                   ) : (
                     <p className="mt-1 line-clamp-3 text-xs text-muted-foreground">
-                      {aggregateXirr?.headline.reason || "Complete dated history and FX coverage are required."}
+                      {categoryXirr?.overall?.reason || "Complete dated history and FX coverage are required."}
                     </p>
                   )}
                 </div>
               )}
-              <p className="text-xs text-muted-foreground mt-1">Money-weighted from INR cash flows</p>
+              <p className="text-xs text-muted-foreground mt-1">Money-weighted from INR cash flows · ELNs excluded</p>
             </CardContent>
           </Card>
           <Card>
@@ -1274,6 +1279,29 @@ export default function ForeignStocks() {
         </div>
       )}
       <ValuationCoverageNotice coverage={lrsValuationCoverage} />
+      <Card className="mb-4" data-testid="lrs-overall-xirr">
+        <CardContent className="pt-4 pb-4">
+          <p className="text-sm font-medium">Overall XIRR (INR) — ELNs excluded</p>
+          <p className="text-xl font-semibold mt-1">
+            {categoryXirrLoading ? "Loading…" : categoryXirr?.overall?.status === "calculated" && categoryXirr.overall.value != null
+              ? `${categoryXirr.overall.value.toFixed(2)}%` : "Unavailable"}
+          </p>
+          <p className="text-xs text-muted-foreground mt-1">
+            Combined dated cash flows, not an average of position returns. Cash balances remain in portfolio value but are not investments for XIRR.
+            {categoryXirr?.overall ? ` ${categoryXirr.overall.includedHoldingCount} positions included; ${categoryXirr.overall.excludedElnCount} ELNs excluded.` : ""}
+          </p>
+          {categoryXirrError && <p className="text-xs text-amber-800 mt-1">XIRR could not be loaded.</p>}
+          {categoryXirr?.overall?.reason && <p className="text-xs text-amber-800 mt-1">{categoryXirr.overall.reason}</p>}
+          {!!categoryXirr?.overall?.exclusions.length && (
+            <details className="mt-2 text-xs">
+              <summary className="cursor-pointer">Positions excluded because their history is unavailable ({categoryXirr.overall.exclusions.length})</summary>
+              <ul className="mt-2 space-y-1">
+                {categoryXirr.overall.exclusions.map(row => <li key={row.holdingId}>{row.name || row.holdingId}: {row.reason}</li>)}
+              </ul>
+            </details>
+          )}
+        </CardContent>
+      </Card>
       <LrsStatementHistory
         entityIds={globalEntityFilter.entityIds === null && localFilter.entityIds === null ? null : aggregateEntityIds}
         includeUnassigned={(globalEntityFilter.entityIds === null || globalEntityFilter.includeUnassigned) &&

@@ -174,7 +174,17 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
           includedFlowCount: result.includedFlowCount,
         }];
       })));
-      res.json({ rateUnit: "percentage-points", currency: "INR", scope: "current-holdings", categories, holdingReturns });
+      const overall = await calculateLrsAggregateXirr(valuedLineages, fx, { excludeUnavailable: true });
+      res.json({ rateUnit: "percentage-points", currency: "INR", scope: "current-holdings", categories, holdingReturns,
+        overall: {
+          status: overall.status, value: overall.value, reason: overall.reason,
+          includedHoldingCount: overall.includedLineageCount,
+          excludedElnCount: overall.excludedElnLineageCount,
+          exclusions: overall.lineageDiagnostics.filter(row => row.status === "unavailable").map(row => ({
+            holdingId: row.holdingId, name: row.name, reason: row.reason,
+          })),
+        },
+      });
     } catch (error) {
       console.error("[lrs-category-xirr]", error);
       res.status(500).json({ message: "Failed to calculate LRS asset-class XIRRs" });

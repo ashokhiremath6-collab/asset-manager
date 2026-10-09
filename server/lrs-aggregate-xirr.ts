@@ -2,7 +2,7 @@ import type { Express, Request, Response } from "express";
 import { eq } from "drizzle-orm";
 import { lrsEntryMetadata } from "@shared/schema";
 import { calculateXIRR, calculateBracketedXIRR } from "@shared/xirr";
-import { toLrsDisplayInvestmentType } from "@shared/lrs-entry";
+import { isLrsCashBalanceType, toLrsDisplayInvestmentType } from "@shared/lrs-entry";
 import type { TenantDbTx } from "./tenantContext";
 import {
   applyEffectiveLrsHistoryToTerminal,
@@ -208,6 +208,12 @@ function diagnoseAggregateLineages(lineages: AggregateLineage[], includeEln = fa
       diagnostic.reason = "ELN lineages are explicitly excluded from aggregate XIRR.";
       return diagnostic;
     }
+    if (isLrsCashBalanceType(lineage.investmentType)) {
+      diagnostic.status = "excluded";
+      diagnostic.stage = "eligibility";
+      diagnostic.reason = "Liquidity cash balances do not have an investment XIRR.";
+      return diagnostic;
+    }
     if (lineage.coverageError) {
       fail("discovery", lineage.coverageError);
       return diagnostic;
@@ -288,12 +294,13 @@ function diagnoseAggregateLineages(lineages: AggregateLineage[], includeEln = fa
 export async function calculateLrsAggregateXirr(
   lineages: AggregateLineage[],
   resolveFx: (currency: string, date: string) => Promise<DatedFxResult>,
-  options: { includeEln?: boolean } = {},
+  options: { includeEln?: boolean; excludeUnavailable?: boolean } = {},
 ): Promise<LrsAggregateXirrResult> {
   const lineageDiagnostics = diagnoseAggregateLineages(lineages, options.includeEln);
   const excludedElnLineageCount = lineages.filter((lineage) =>
     !options.includeEln && lineage.investmentType?.startsWith("ELN")).length;
-  const included = lineages.filter((lineage) => options.includeEln || !lineage.investmentType?.startsWith("ELN"));
+  const included = lineages.filter((lineage) => !isLrsCashBalanceType(lineage.investmentType)
+    && (options.includeEln || !lineage.investmentType?.startsWith("ELN")));
   const unavailable = (reason: string, flowCount = 0): LrsAggregateXirrResult => ({
     status: "unavailable", value: null, reason, currency: "INR", valuationDate: null,
     includedFlowCount: flowCount, includedLineageCount: included.length, excludedElnLineageCount,
@@ -397,7 +404,7 @@ export async function calculateLrsAggregateXirr(
     });
   }
   const unavailableDiagnostics = lineageDiagnostics.filter(row => row.status === "unavailable");
-  if (unavailableDiagnostics.length > 0) {
+  if (unavailableDiagnostics.length > 0 && !options.excludeUnavailable) {
     return unavailable(
       unavailableDiagnostics.map(row =>
         `${row.name || row.holdingId} (${row.holdingId}) [${row.stage}]: ${row.reason}`).join("; "),
@@ -415,9 +422,11 @@ export async function calculateLrsAggregateXirr(
     return unavailable("The complete INR cash-flow history does not produce a calculable aggregate XIRR.", inrFlows.length);
   }
   return {
-    status: "calculated", value: rate * 100, reason: null, currency: "INR",
+    status: "calculated", value: rate * 100,
+    reason: unavailableDiagnostics.length ? `${unavailableDiagnostics.length} position(s) excluded: ${unavailableDiagnostics.map(row => row.name || row.holdingId).join("; ")}. See individual history reasons.` : null,
+    currency: "INR",
     valuationDate: [...valuationDates, ...nativeFlows.map(flow => flow.date)].sort().at(-1) ?? null,
-    includedFlowCount: inrFlows.length, includedLineageCount: included.length,
+    includedFlowCount: inrFlows.length, includedLineageCount: lineageDiagnostics.filter(row => row.status === "included").length,
     excludedElnLineageCount,
     lineageDiagnostics,
   };
