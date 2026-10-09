@@ -19,7 +19,7 @@ import { isLrsIncomeAction, type LrsRecordHistoryAction } from "@shared/lrs-reco
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import { normalizeDateToIso } from "./xirr";
 import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
-import { applyConfirmedGoldHistory, applyConfirmedMetaHistory, isReviewedLrsPosition, selectReviewedLrsCalculationRows } from "./lrs-reviewed-calculation";
+import { applyConfirmedChitraHistory, applyConfirmedGoldHistory, applyConfirmedMetaHistory, isReviewedLrsPosition, selectReviewedLrsCalculationRows } from "./lrs-reviewed-calculation";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import {
@@ -442,10 +442,10 @@ export async function loadEffectiveLrsRecordHistory(
   // Corrections can move to another holding or action. Resolve the complete
   // tenant ledger before selecting this lineage, including for buys and sales.
   const resolved = currentLrsImportedEvidence(allImported, events);
-  const imported = applyConfirmedGoldHistory(applyConfirmedMetaHistory(resolved.rows.filter(row =>
+  const imported = applyConfirmedChitraHistory(applyConfirmedGoldHistory(applyConfirmedMetaHistory(resolved.rows.filter(row =>
     row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId)).map(row => ({
       ...row, appliedHoldingId: lineage.current.holding.id, portfolioId: lineage.current.portfolio.id,
-    })))).filter(row => ["BUY", "SELL", "DIVIDEND", "INTEREST"].includes(row.action || ""));
+    }))))).filter(row => ["BUY", "SELL", "DIVIDEND", "INTEREST"].includes(row.action || ""));
   const latest = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
   for (const event of resolved.events) {
     if (!latest.has(event.recordId) || latest.get(event.recordId)!.version < event.version) {
@@ -732,7 +732,7 @@ export async function loadEffectiveLrsLedgerCashFlows(
     : revised;
   const reviewedCalculation = options?.reviewedCalculation === true
     && lineage.ids.some(isReviewedLrsPosition);
-  const confirmedRows = applyConfirmedGoldHistory(applyConfirmedMetaHistory(nativeRows), true);
+  const confirmedRows = applyConfirmedChitraHistory(applyConfirmedGoldHistory(applyConfirmedMetaHistory(nativeRows), true), true);
   const eligible = reviewedCalculation
     ? selectReviewedLrsCalculationRows(confirmedRows) : confirmedRows;
   const emitDiagnostic = (diagnostic: HoldingLedgerDiagnostic) => onDiagnostic?.({

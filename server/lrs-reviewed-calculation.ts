@@ -228,3 +228,73 @@ export function applyConfirmedGoldHistory<T extends Row>(source: T[], retainSett
     evidenceJson: { ...row.evidenceJson, reviewedHistoryCashAmount: true },
   });
 }
+
+/** Only the two screenshot-reviewed Chitra positions; source evidence stays immutable. */
+export function applyConfirmedChitraHistory<T extends Row>(source: T[], retainSettlementEvidence = false): T[] {
+  const byId = new Map(source.map(row => [row.id, row]));
+  const real = (actual: number | null | undefined, expected: number) =>
+    actual != null && Number.isFinite(actual) && Math.fround(actual) === Math.fround(expected);
+  const owner = (row?: T): row is T => !!row &&
+    row.tenantId === "e873be72-912d-4be9-adb8-79667d3b0c55" &&
+    row.entityId === "428bb4b2-6b7a-452f-96a8-8c97e8408888" && row.currency === "USD";
+  const pinnedBuy = (row: T | undefined, date: string, quantity: number, price: number, amount: number) =>
+    owner(row) && row.action === "BUY" && row.tradeDate === date &&
+    real(row.quantity, quantity) && real(row.price, price) && real(row.amount, amount);
+  const first = byId.get("743b60ce-ae3c-4eb6-9781-8e1d41fd4a38");
+  const legacy = byId.get("1457c9ec-20d3-43b6-a581-c0d64cfec9f6");
+  const security = byId.get("0e094e25-855b-4ab3-8cb2-b57e6b12251a");
+  const settlement = byId.get("ef38d407-eff4-4124-a15c-3e720ceb7c53");
+  if (pinnedBuy(first, "2024-09-24", 130, 190.4, 24752) &&
+    pinnedBuy(legacy, "2025-05-18", 77, 264.94, 20400.38) &&
+    pinnedBuy(security, "2026-05-18", 77, 264.94, 1962358.9) &&
+    owner(settlement) && first && legacy && security && samePosition(first, legacy) &&
+    samePosition(first, security) && samePosition(first, settlement) &&
+    security.legKind === "SECURITY" && settlement.legKind === "CASH" &&
+    settlement.action === "BUY" && settlement.quantity === 0 &&
+    security.linkedEventId && security.linkedEventId === settlement.linkedEventId &&
+    settlement.tradeDate === "2026-05-19" && settlement.valueDate === "2026-05-19" &&
+    security.valueDate === "2026-05-19" &&
+    real(security.signedCashAmount, -20430.98) && real(settlement.signedCashAmount, -20430.98) &&
+    security.evidenceJson?.settlementStatus === "SETTLED" && settlement.evidenceJson?.settlementStatus === "SETTLED") {
+    return source.filter(row => row !== legacy && (retainSettlementEvidence || row !== settlement)).map(row =>
+      row === first ? { ...row, tradeDate: "2024-09-25", price: 190.69, amount: 24789.12,
+        signedCashAmount: -24789.12, evidenceJson: { ...row.evidenceJson, reviewedHistoryCashAmount: true } } :
+      row === security ? { ...row, price: 265.34, amount: 20430.98,
+        signedCashAmount: -20430.98, legKind: retainSettlementEvidence ? row.legKind : null,
+        linkedEventId: retainSettlementEvidence ? row.linkedEventId : null,
+        evidenceJson: { ...row.evidenceJson, reviewedHistoryCashAmount: true } } : row);
+  }
+  const nvidia = byId.get("362ae69a-a350-4e0c-8aa0-4609ab989892");
+  if (!pinnedBuy(nvidia, "2024-09-23", 263, 115.39, 30347.57) || !nvidia) return source;
+  const excluded = new Set<string>();
+  const duplicateReceipts = [
+    ["63266548-8e99-4ff7-9fd1-1c9fa1d1f681", "1cbf0e41-0c47-4087-b3e7-20bf21d48b6a", "2024-12-26"],
+    ["24f7f517-5dad-43da-b8b4-3cefb2ae9258", "cf000e40-f75e-47ca-8b21-06444e55ad03", "2025-04-02"],
+    ["ffdba6e4-5004-4aea-a18e-189929cefca6", "cf000e40-f75e-47ca-8b21-06444e55ad03", "2025-04-02"],
+    ["e972f2c4-ac80-4948-ae4e-4c12273c7fd9", "f2087918-9c5b-4fd7-91af-becdbf040d28", "2025-12-24"],
+    ["13fa8e31-dab1-42f1-803a-f0ab23c941f9", "3fa56e5e-ab42-426c-922d-07fd07e100bd", "2026-03-31"],
+  ] as const;
+  for (const [id, receiptId, date] of duplicateReceipts) {
+    const duplicate = byId.get(id), receipt = byId.get(receiptId);
+    if (duplicate && receipt && samePosition(nvidia, duplicate) && samePosition(nvidia, receipt) &&
+      duplicate.action === "DIVIDEND" && receipt.action === "DIVIDEND" &&
+      duplicate.tradeDate === date && receipt.tradeDate === date &&
+      real(duplicate.amount, 1.84) && real(receipt.signedCashAmount ?? receipt.amount, 1.84) &&
+      (receipt.legKind == null || receipt.evidenceJson?.settlementStatus === "SETTLED")) excluded.add(id);
+  }
+  // These exact notices record no paid cash. Never manufacture a receipt or a zero payment.
+  for (const [id, date, valueDate] of [
+    ["5ed2300d-dd87-481d-8ae7-d2551bdd5a28", "2026-03-31", "2026-04-01"],
+    ["928e9332-e630-4c2f-ad74-82ad76e8d904", "2026-09-30", "2026-10-01"],
+  ] as const) {
+    const notice = byId.get(id);
+    if (notice && samePosition(nvidia, notice) && notice.action === "DIVIDEND" &&
+      notice.tradeDate === date && notice.valueDate === valueDate && notice.legKind === "CASH" &&
+      notice.amount == null && notice.signedCashAmount == null &&
+      notice.evidenceJson?.settlementStatus === "PENDING") excluded.add(id);
+  }
+  return source.filter(row => !excluded.has(row.id || "")).map(row => row !== nvidia ? row : {
+    ...row, tradeDate: "2024-09-24", price: 115.56, amount: 30393.09, signedCashAmount: -30393.09,
+    evidenceJson: { ...row.evidenceJson, reviewedHistoryCashAmount: true },
+  });
+}
