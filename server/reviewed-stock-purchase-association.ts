@@ -32,6 +32,64 @@ type Position = InvestmentPosition & {
   avgCost?: number | null;
 };
 
+/** Approved retirement of an obsolete opening, never a new purchase or financial rewrite. */
+export function projectReviewedAgarwalOpeningRetirement<T extends LinkedTrade>(
+  current: InvestmentPosition[], trades: T[],
+): T[] {
+  const r = approvedStockPurchaseAssociation;
+  const scoped = (row: Row) => row.tenantId === r.tenantId && row.portfolioId === r.portfolioId
+    && row.entityId === r.entityId && row.currency === "INR";
+  const realEquals = (actual: unknown, expected: number) =>
+    typeof actual === "number" && Number.isFinite(actual) && Math.fround(actual) === Math.fround(expected);
+  const root = "ecff90e7-14f0-48d2-a77f-e44f5a5fea5b";
+  const targets = current.filter(h => (h.positionId || h.id) === root
+    && h.portfolioId === r.portfolioId && h.entityId === r.entityId && h.currency === "INR"
+    && h.securityId === r.securityId && !h.accountId && !h.isin && !isRemovedStockHolding(h));
+  if (targets.length !== 1) return trades;
+  const rows = trades as Row[];
+  const active = selectCurrentLedgerVersions(rows);
+  const purchases = [
+    { id: "a47af264-9744-4801-be95-132eeedfe11b", quantity: 36502, price: 800, amount: 29201600 },
+    { id: "e91c59ef-af5a-413c-8d0d-cd40f59edc0e", quantity: 850, price: 779.63, amount: 662685.5 },
+  ];
+  if (purchases.some(facts => {
+    const row = active.find(row => row.id === facts.id);
+    return !row || !scoped(row) || row.appliedHoldingId !== targets[0].id
+      || row.positionLinkBlocked || row.action !== "BUY" || row.entryMode !== "HISTORY_ONLY"
+      || row.tradeDate !== "2022-10-19" || row.quantity !== facts.quantity
+      || !realEquals(row.price, facts.price) || !realEquals(row.amount, facts.amount)
+      || row.contractNoteImportId;
+  })) return trades;
+  const chain = [
+    { id: "f190598a-9394-41d5-8ae1-93a246b8bff1", action: "BUY", date: "2026-08-25", amount: 135699810 },
+    { id: "59077ddd-db61-4ea0-8f26-73d831e8f72c", action: "SELL", date: "2026-08-25", amount: -135699810,
+      reversal: "f190598a-9394-41d5-8ae1-93a246b8bff1" },
+    { id: "90faf17f-0091-4457-94c7-3906984b3125", action: "BUY", date: "2024-04-01", amount: 135699810,
+      correction: "f190598a-9394-41d5-8ae1-93a246b8bff1" },
+  ] as Array<{ id: string; action: string; date: string; amount: number; reversal?: string; correction?: string }>;
+  const ids = new Set(chain.map(row => row.id));
+  if (rows.some(row => !ids.has(row.id)
+    && (ids.has(row.correctionOfTransactionId) || ids.has(row.reversalOfTransactionId)))) return trades;
+  if (!active.some(row => row.id === chain[2].id)) return trades;
+  if (chain.some(facts => {
+    const matches = rows.filter(row => row.id === facts.id);
+    const row = matches[0];
+    return matches.length !== 1 || !scoped(row) || row.action !== facts.action
+      || row.tradeDate !== facts.date || row.quantity !== 37352 || !realEquals(row.price, 3633)
+      || !realEquals(row.amount, facts.amount) || row.entryMode !== "APPLIED" || row.contractNoteImportId
+      || (row.reversalOfTransactionId || null) !== (facts.reversal || null)
+      || (row.correctionOfTransactionId || null) !== (facts.correction || null);
+  })) return trades;
+  // Exclude the entire old correction chain: excluding only its final row
+  // would incorrectly reactivate the original opening after version selection.
+  return trades.map(trade => ids.has((trade as Row).id) ? {
+    ...trade, appliedHoldingId: targets[0].id,
+    positionLinkBlocked: false, positionLinkSourceMissing: false,
+    reconciliationLockExcluded: true,
+    positionLinkReason: "User-approved superseded opening. The confirmed 2022 purchases remain authoritative; original audit records are retained.",
+  } : trade);
+}
+
 /** Fail closed if the approved correction chain, source or target facts change. */
 export function projectReviewedStockPurchaseAssociation<T extends LinkedTrade>(
   current: InvestmentPosition[], trades: T[],
