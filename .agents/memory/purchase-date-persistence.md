@@ -8,3 +8,9 @@ Do not infer that publishing deleted purchase dates just because a table display
 **Why:** During a reported cross-section date loss, private-investment dates remained in both source records and audited corrections while other sections had no saved source dates. A missing edit control was also distinct from persistence.
 
 **How to apply:** Verify a successful date save by reading its authoritative stored representation, respect investmentDate versus purchaseDate mapping, and never fabricate missing historical dates or overwrite surviving corrections.
+
+For LRS, the user explicitly reported that purchase dates were visible before the September DBS statements were imported.
+
+**Why:** A newly displayed statement position can lose continuity with previously saved dates without the historical date having been deleted.
+
+**How to apply:** Treat this as a reported import regression. Check the previous position and its effective corrections before asking the user to supply purchase dates again; any production restoration still requires exact identity matching and scoped approval.
