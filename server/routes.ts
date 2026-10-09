@@ -18405,7 +18405,19 @@ RULES:
       const rawFunds = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
         storage.getPrivateEquityFunds(undefined, tenantId, tx));
       const funds = await overlayHoldingRead(req, tenantId, "private_equity", rawFunds);
-      res.json(funds);
+      const statementMarks = rawFunds.length ? await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+        tx.select({ assetId: assetValuationObservations.assetId, date: assetValuationObservations.valuationDate })
+          .from(assetValuationObservations).where(and(
+            eq(assetValuationObservations.tenantId, tenantId),
+            eq(assetValuationObservations.assetClass, "PRIVATE_EQUITY"),
+            eq(assetValuationObservations.sourceType, "STATEMENT"),
+            inArray(assetValuationObservations.assetId, rawFunds.map(fund => fund.id)),
+          )).orderBy(desc(assetValuationObservations.createdAt), desc(assetValuationObservations.id))) : [];
+      const statementDates = new Map<string, string>();
+      for (const mark of statementMarks) {
+        if (!statementDates.has(mark.assetId)) statementDates.set(mark.assetId, mark.date);
+      }
+      res.json(funds.map(fund => ({ ...fund, lastStatementDate: statementDates.get(fund.id) || null })));
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

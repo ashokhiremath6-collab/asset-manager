@@ -866,6 +866,8 @@ export default function PrivateEquity() {
           <CardContent className="p-0">
             <ChevronHoldingsTable
               testIdPrefix="pe"
+              hideColumns={["quantity", "avgCost", "marketPrice"]}
+              showStatementDate
               rows={filteredFunds.map((fund: any): ChevronRow => {
                 const entity = entities?.find((e: any) => e.id === fund.entityId);
                 const purchase = fund.calledCapital ?? fund.committedCapital;
@@ -882,6 +884,7 @@ export default function PrivateEquity() {
                   groupLabel: fund.strategy || fund.fundManager || "Other",
                   irr: fund.irr ?? null,
                   purchaseDate: fund.investmentDate || null,
+                  statementDate: fund.lastStatementDate || null,
                   quantity: null,
                   avgCost: null,
                   marketPrice: null,

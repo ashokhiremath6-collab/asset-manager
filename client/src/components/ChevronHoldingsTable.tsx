@@ -65,6 +65,7 @@ export interface ChevronRow {
   currentHoldingsXirrReason?: string | null;
   /** Purchase date shown right after IRR. */
   purchaseDate?: string | null;
+  statementDate?: string | null;
   quantity?: number | null;
   avgCost?: number | null;
   avgCostInr?: number | null;
@@ -661,7 +662,7 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr, xirrLabel, showCurrentHoldingsXirr = false, requireCompleteFinancialTotals = false }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr, xirrLabel, showCurrentHoldingsXirr = false, requireCompleteFinancialTotals = false, showStatementDate = false }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   xirrLabel?: string;
@@ -670,6 +671,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   requireCompleteFinancialTotals?: boolean;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
   purchaseDateLabel?: string;
+  showStatementDate?: boolean;
   /**
    * When provided, the Purchase Date cell becomes editable inline. Given a row
    * id, returns the URL to PATCH with `{ purchaseDate }` (row ids must be the
@@ -714,7 +716,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   groupXirr?: Record<string, { status: "calculated" | "unavailable"; value: number | null; reason: string | null; label?: string; description?: string; partial?: boolean; positionCount?: number; totalPositionCount?: number; currentHoldingsXirr?: number | null; currentHoldingsXirrReason?: string | null; currentHoldingsXirrCoverage?: string }>;
 }) {
   const hide = new Set(hideColumns || []);
-  const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
+  const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length + Number(showStatementDate);
   const inrMidColsVisible = showInrColumns
     ? (["avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length
     : 0;
@@ -1022,6 +1024,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
               ...(showCurrentHoldingsXirr ? [["Current Holdings XIRR", null]] : []),
               ...(showBenchmark ? [["Benchmark XIRR %", null]] : []),
               [purchaseDateLabel, null],
+              ...(showStatementDate ? [["Last Statement Date", null]] : []),
               ["Quantity / Units", "quantity"],
               [showInrColumns ? "Average Cost (Native)" : "Average Cost", "avgCost"],
               ...(showInrColumns && !hide.has("avgCost") ? [["Average Cost (INR)", null]] : []),
@@ -1204,6 +1207,11 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         formatAssetDate(h.purchaseDate)
                       )}
                     </td>
+                    {showStatementDate && (
+                      <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums whitespace-nowrap" data-testid={`text-${testIdPrefix}-statement-date-${h.id}`}>
+                        {formatAssetDate(h.statementDate)}
+                      </td>
+                    )}
                     {!hide.has("quantity") && (
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground">
                       {h.quantity != null ? (isLiquidBeesHolding(h) || (h.quantity !== 0 && Math.round(h.quantity) === 0)
