@@ -523,20 +523,12 @@ export default function DebtFunds() {
   // Funds with no purchase date + zero gain have no cost basis (CAS import sets invested=current)
   const noCostBasisTotal = funds.length > 0 && Math.abs(totalGain) < 1 && funds.every((f: any) => f.purchaseDate == null);
 
-  const fundsWithYtm = funds.filter((f: any) => f.ytm != null);
-  const weightedYtm = fundsWithYtm.length > 0
-    ? fundsWithYtm.reduce((s: number, f: any) => s + f.ytm * (f.currentValue || 0), 0) / fundsWithYtm.reduce((s: number, f: any) => s + (f.currentValue || 0), 0)
-    : null;
-
   const fundsWithDuration = funds.filter((f: any) => f.modifiedDuration != null);
   const weightedDuration = fundsWithDuration.length > 0
     ? fundsWithDuration.reduce((s: number, f: any) => s + f.modifiedDuration * (f.currentValue || 0), 0) / fundsWithDuration.reduce((s: number, f: any) => s + (f.currentValue || 0), 0)
     : null;
 
   const fundsWithMaturity = funds.filter((f: any) => f.averageMaturity != null);
-  const weightedMaturity = fundsWithMaturity.length > 0
-    ? fundsWithMaturity.reduce((s: number, f: any) => s + f.averageMaturity * (f.currentValue || 0), 0) / fundsWithMaturity.reduce((s: number, f: any) => s + (f.currentValue || 0), 0)
-    : null;
 
   const creditAgg = { aaa: 0, aa: 0, a: 0, bbb: 0, belowBBB: 0, sovereign: 0, cash: 0 };
   let creditTotal = 0;
@@ -778,59 +770,41 @@ export default function DebtFunds() {
         </Card>
       )}
 
-      <div className="grid grid-cols-3 md:grid-cols-6 gap-3" data-private>
-        {!noCostBasisTotal && (
-          <Card data-testid="card-total-invested" className="border-border/60">
-            <CardContent className="px-4 py-3">
-              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Invested</p>
-              <p className="text-lg font-bold font-mono tracking-tight mt-1"><AmountWithTooltip value={totalInvested} display={fmtCurrency(totalInvested)} /></p>
-            </CardContent>
-          </Card>
-        )}
-        <Card data-testid="card-current-value" className="border-border/60">
-          <CardContent className="px-4 py-3">
-            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value</p>
-            <p className="text-lg font-bold font-mono tracking-tight mt-1"><AmountWithTooltip value={totalCurrent} display={fmtCurrency(totalCurrent)} /></p>
-          </CardContent>
-        </Card>
-        {!noCostBasisTotal && (
-          <Card data-testid="card-total-returns" className="border-border/60">
-            <CardContent className="px-4 py-3">
-              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Returns</p>
-              <p className={`text-lg font-bold font-mono tracking-tight mt-1 ${totalGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                <AmountWithTooltip value={totalGain} display={fmtCurrency(totalGain)} />
-              </p>
-              <p className={`text-[11px] font-medium mt-0.5 ${totalGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                {totalGainPct >= 0 ? "+" : ""}{totalGainPct.toFixed(2)}%
-              </p>
-            </CardContent>
-          </Card>
-        )}
-        <Card data-testid="card-avg-ytm" className="border-border/60">
-          <CardContent className="px-4 py-3">
-            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Wtd. Avg YTM</p>
-            <p className="text-lg font-bold font-mono tracking-tight mt-1 text-blue-600">
-              {weightedYtm != null ? `${weightedYtm.toFixed(2)}%` : "—"}
-            </p>
-          </CardContent>
-        </Card>
-        <Card data-testid="card-avg-duration" className="border-border/60">
-          <CardContent className="px-4 py-3">
-            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Wtd. Avg Duration</p>
-            <p className="text-lg font-bold font-mono tracking-tight mt-1">
-              {weightedDuration != null ? `${weightedDuration.toFixed(2)} yrs` : "—"}
-            </p>
-          </CardContent>
-        </Card>
-        <Card data-testid="card-avg-maturity" className="border-border/60">
-          <CardContent className="px-4 py-3">
-            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Wtd. Avg Maturity</p>
-            <p className="text-lg font-bold font-mono tracking-tight mt-1">
-              {weightedMaturity != null ? `${weightedMaturity.toFixed(2)} yrs` : "—"}
-            </p>
-          </CardContent>
-        </Card>
-      </div>
+      <Card data-testid="card-fund-yields" className="border-border/60" data-private>
+        <CardContent className="px-4 py-3">
+          <h2 className="text-sm font-semibold">Fund returns — annualised XIRR</h2>
+          <p className="text-xs text-muted-foreground mt-1">
+            Your investment return from saved history and dated valuations; not a fixed coupon or the fund’s YTM.
+          </p>
+          <div className="grid gap-x-6 sm:grid-cols-2 lg:grid-cols-3 mt-3">
+            {funds.map((fund: any) => {
+              const rate = fundXirr(fund);
+              return (
+                <div key={fund.id} data-testid={`fund-yield-${fund.id}`} className="flex items-start justify-between gap-3 border-t py-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{fund.fundName}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {[entities.find(e => e.id === fund.entityId)?.name, fund.sourceFolio ? `Folio: ${fund.sourceFolio}` : null].filter(Boolean).join(" · ")}
+                    </p>
+                    {rate != null && fund.performance?.asOfDate && (
+                      <p className="text-xs text-muted-foreground">As of {formatAssetDate(fund.performance.asOfDate)}</p>
+                    )}
+                    {rate == null && (
+                      <p className="text-xs text-muted-foreground">
+                        {fund.performance?.unavailableReason || "Purchase history and a dated valuation are needed."}
+                      </p>
+                    )}
+                  </div>
+                  <span data-testid={`text-fund-yield-${fund.id}`} className={`shrink-0 font-mono font-semibold ${rate == null ? "text-muted-foreground" : rate >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                    {rate == null ? "Unavailable" : `${rate.toFixed(2)}%`}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          {funds.length === 0 && <p className="text-sm text-muted-foreground mt-3">No current debt fund positions in this scope.</p>}
+        </CardContent>
+      </Card>
       <ValuationCoverageNotice coverage={
         (funds.length > 0 || casHoldingsList.length > 0)
           ? summarizeValuations(funds.length > 0 ? funds : casHoldingsList)
