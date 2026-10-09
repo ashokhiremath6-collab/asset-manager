@@ -104,7 +104,7 @@ const adapters: Record<HoldingFamily, Adapter> = {
   },
   private_equity: {
     table: privateEquityFunds,
-    editable: ["fundName", "entityId", "fundManager", "strategy", "vintageYear", "committedCapital", "calledCapital", "distributions", "nav", "currency", "status", "investmentDate", "maturityDate", "notes"],
+    editable: ["fundName", "entityId", "fundManager", "strategy", "vintageYear", "committedCapital", "calledCapital", "distributions", "nav", "currency", "status", "investmentDate", "maturityDate", "notes", "latestEntryDate"],
     sourceKind: conservativeImported,
     tenantRecord: directTenantRecord(privateEquityFunds),
   },
@@ -199,7 +199,7 @@ export function validateHoldingChanges(editable: readonly string[], input: unkno
     if (requiredNames.has(key) && (typeof value !== "string" || !value.trim())) {
       throw new Error(`${key} cannot be empty`);
     }
-    if ((key === "purchaseDate" || key === "investmentDate") && value != null) {
+    if ((key === "purchaseDate" || key === "investmentDate" || key === "latestEntryDate") && value != null) {
       const dateError = purchaseDateValidationError(value);
       if (dateError) throw new Error(dateError.replace(/^Purchase date/, key));
     }
@@ -898,7 +898,8 @@ export function registerHoldingCorrectionRoutes(app: Express) {
          }
         // Identity metadata stays audited and never rewrites source trades.
         // equity_line folios live in the overlay, not an undeclared DB column.
-        const mode = (family === "equity_line" && ("isin" in changes || "accountId" in changes))
+        const mode = (family === "private_equity" && "latestEntryDate" in changes)
+          || (family === "equity_line" && ("isin" in changes || "accountId" in changes))
           ? "OVERLAY" : adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY";
         if (mode === "DIRECT") {
           const directChanges = family === "private_investment"

@@ -20,12 +20,12 @@ test("Private Equity replaces empty pricing columns with the saved statement dat
   });
   await page.goto("/asset-entry-menu-test.html");
   await page.getByTestId("fixture-asset").selectOption("privateEquity");
-  await expect(page.getByRole("columnheader", { name: "Last Statement Date", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Latest Entry Date", exact: true })).toBeVisible();
   for (const name of ["Quantity / Units", "Average Cost", "Current Market Price"]) {
     await expect(page.getByRole("columnheader", { name, exact: true })).toHaveCount(0);
   }
-  await expect(page.getByTestId("text-pe-statement-date-dated")).toHaveText("30-09-26");
-  await expect(page.getByTestId("text-pe-statement-date-undated")).toHaveText("—");
+  await expect(page.getByTestId("input-pe-entry-date-dated")).toHaveValue("2026-09-30");
+  await expect(page.getByTestId("input-pe-entry-date-undated")).toHaveValue("");
   const table = page.getByTestId("text-pe-statement-date-dated").locator("xpath=ancestor::table");
   const columns = await table.locator("thead th").count();
   for (const row of await table.locator("tbody tr, tfoot tr").all()) {

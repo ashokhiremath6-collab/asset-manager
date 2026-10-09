@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, MoreVertical, Pencil, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -662,7 +662,7 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr, xirrLabel, showCurrentHoldingsXirr = false, requireCompleteFinancialTotals = false, showStatementDate = false }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns, showSerialNumbers = true, showInrColumns = false, showBenchmark = false, groupXirr, xirrLabel, showCurrentHoldingsXirr = false, requireCompleteFinancialTotals = false, showStatementDate = false, statementDateLabel = "Last Statement Date", renderStatementDate }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   xirrLabel?: string;
@@ -672,6 +672,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
   purchaseDateLabel?: string;
   showStatementDate?: boolean;
+  statementDateLabel?: string;
+  renderStatementDate?: (row: ChevronRow) => ReactNode;
   /**
    * When provided, the Purchase Date cell becomes editable inline. Given a row
    * id, returns the URL to PATCH with `{ purchaseDate }` (row ids must be the
@@ -1024,7 +1026,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
               ...(showCurrentHoldingsXirr ? [["Current Holdings XIRR", null]] : []),
               ...(showBenchmark ? [["Benchmark XIRR %", null]] : []),
               [purchaseDateLabel, null],
-              ...(showStatementDate ? [["Last Statement Date", null]] : []),
+              ...(showStatementDate ? [[statementDateLabel, null]] : []),
               ["Quantity / Units", "quantity"],
               [showInrColumns ? "Average Cost (Native)" : "Average Cost", "avgCost"],
               ...(showInrColumns && !hide.has("avgCost") ? [["Average Cost (INR)", null]] : []),
@@ -1209,7 +1211,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     </td>
                     {showStatementDate && (
                       <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums whitespace-nowrap" data-testid={`text-${testIdPrefix}-statement-date-${h.id}`}>
-                        {formatAssetDate(h.statementDate)}
+                        {renderStatementDate ? renderStatementDate(h) : formatAssetDate(h.statementDate)}
                       </td>
                     )}
                     {!hide.has("quantity") && (

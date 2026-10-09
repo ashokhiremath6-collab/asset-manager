@@ -1,4 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { PrivateEquityEntryDate } from "@/components/PrivateEquityEntryDate";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -868,6 +869,8 @@ export default function PrivateEquity() {
               testIdPrefix="pe"
               hideColumns={["quantity", "avgCost", "marketPrice"]}
               showStatementDate
+              statementDateLabel="Latest Entry Date"
+              renderStatementDate={row => <PrivateEquityEntryDate id={row.id} name={row.name} date={row.statementDate} />}
               rows={filteredFunds.map((fund: any): ChevronRow => {
                 const entity = entities?.find((e: any) => e.id === fund.entityId);
                 const purchase = fund.calledCapital ?? fund.committedCapital;
@@ -884,7 +887,7 @@ export default function PrivateEquity() {
                   groupLabel: fund.strategy || fund.fundManager || "Other",
                   irr: fund.irr ?? null,
                   purchaseDate: fund.investmentDate || null,
-                  statementDate: fund.lastStatementDate || null,
+                  statementDate: fund.latestEntryDate ?? fund.lastStatementDate ?? null,
                   quantity: null,
                   avgCost: null,
                   marketPrice: null,
