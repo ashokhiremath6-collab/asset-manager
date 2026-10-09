@@ -1,0 +1,10 @@
+---
+name: LRS statement continuity policy
+description: Future LRS statements must extend confirmed position history rather than repeatedly reset reconciliation.
+---
+
+Every newly read LRS statement must connect to the preceding confirmed account and position history. A new document is new evidence, not a new investment or permission to replace confirmed history.
+
+**Why:** The user reported recurring reconciliation differences and lost purchase dates and assignments after newer statement imports, and required continuity on every future statement.
+
+**How to apply:** Plan LRS imports around permanent, exact owner/account/security/native-currency identity and retained confirmed history. Repeated statement observations must not become repeated transactions. If continuity cannot be established safely, isolate the incoming exception rather than silently replacing confirmed records or forcing the user to reconcile the whole portfolio again.

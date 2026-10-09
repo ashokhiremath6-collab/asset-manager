@@ -122,3 +122,4 @@
 - [360 ONE annual report evidence](iifl-annual-report-evidence.md) — annual reports mix prior opening balances, sales, cash lines and TDS; retain them separately until flows are reconciled.
 - [Production reconciliation finality](production-reconciliation-finality.md) — reconciled production positions are final; integrity repairs require exact reviewed items and explicit approval.
 - [PostgreSQL REAL review guards](postgres-real-review-guards.md) — exported decimals can differ from exact stored float32 values; compare at storage precision without rewriting financial flows.
+- [LRS statement continuity](lrs-statement-continuity-policy.md) — every new statement must extend confirmed history; repeated observations must not reset positions or duplicate transactions.
