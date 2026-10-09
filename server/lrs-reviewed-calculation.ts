@@ -30,7 +30,7 @@ type Row = {
   legKind?: string | null; linkedEventId?: string | null;
   correctionOfTransactionId?: string | null;
   sourceFileHash?: string | null;
-  evidenceJson?: { settlementStatus?: string; confirmedMetaHistory?: boolean } | null;
+  evidenceJson?: { settlementStatus?: string; reviewedHistoryCashAmount?: boolean } | null;
 };
 
 const unitAction = (action?: string | null) =>
@@ -190,6 +190,41 @@ export function applyConfirmedMetaHistory<T extends Row>(source: T[]): T[] {
     return { ...row, tradeDate: fact[6], valueDate: fact[6], quantity, price: fact[7], amount,
       signedCashAmount: fact[1] === "BUY" ? -amount : amount,
       legKind: null, linkedEventId: null,
-      evidenceJson: { ...row.evidenceJson, confirmedMetaHistory: true } };
+      evidenceJson: { ...row.evidenceJson, reviewedHistoryCashAmount: true } };
+  });
+}
+
+/** Exact, user-reviewed Gold subscription; repeated valuations are not trades. */
+export function applyConfirmedGoldHistory<T extends Row>(source: T[], retainSettlementEvidence = false): T[] {
+  const legacy = source.find(row => row.id === "79163d72-161f-4862-bdb1-e110f071a654");
+  const security = source.find(row => row.id === "cd640df9-2780-48da-a6d1-87f7a5292f2b");
+  const settlement = source.find(row => row.id === "b9a25853-a34e-43e5-bf1a-ecedd51cfbed");
+  const real = (actual: number | null | undefined, expected: number) =>
+    actual != null && Number.isFinite(actual) && Math.fround(actual) === Math.fround(expected);
+  if (!legacy || !security || !settlement ||
+    legacy.tenantId !== "e873be72-912d-4be9-adb8-79667d3b0c55" ||
+    legacy.entityId !== "385d6231-c13c-476c-85b1-5e5035137e62" ||
+    !samePosition(legacy, security) || !samePosition(legacy, settlement) ||
+    legacy.currency !== "USD" || legacy.action !== "BUY" || legacy.tradeDate !== "2025-05-22" ||
+    !real(legacy.quantity, 450.656) || !real(legacy.price, 55.02) || !real(legacy.amount, 24795.094) ||
+    security.action !== "SUBSCRIPTION" || security.tradeDate !== "2026-05-19" ||
+    security.valueDate !== "2026-05-22" || security.legKind !== "SECURITY" ||
+    !real(security.quantity, 450.656) || !real(security.price, 55.02) ||
+    !real(security.amount, 2401205) || !real(security.signedCashAmount, -25000) ||
+    settlement.action !== "SUBSCRIPTION" || settlement.tradeDate !== "2026-05-20" ||
+    settlement.valueDate !== "2026-05-22" || settlement.legKind !== "CASH" ||
+    settlement.quantity !== 0 || !real(settlement.amount, 2401205) ||
+    !real(settlement.signedCashAmount, -25000) ||
+    !security.linkedEventId || security.linkedEventId !== settlement.linkedEventId ||
+    security.evidenceJson?.settlementStatus !== "SETTLED" ||
+    settlement.evidenceJson?.settlementStatus !== "SETTLED") return source;
+  return source.filter(row => row !== legacy && (retainSettlementEvidence || row !== settlement)).map(row =>
+    row === settlement ? { ...row, action: "BUY", amount: 25000 } : row !== security ? row : {
+    ...row, action: "BUY", tradeDate: settlement.tradeDate, amount: 25000,
+    // Effective acquisition cost, not a claim about the quoted dealing NAV.
+    price: 25000 / Number(security.quantity), signedCashAmount: -25000,
+    legKind: retainSettlementEvidence ? row.legKind : null,
+    linkedEventId: retainSettlementEvidence ? row.linkedEventId : null,
+    evidenceJson: { ...row.evidenceJson, reviewedHistoryCashAmount: true },
   });
 }

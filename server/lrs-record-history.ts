@@ -19,7 +19,7 @@ import { isLrsIncomeAction, type LrsRecordHistoryAction } from "@shared/lrs-reco
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import { normalizeDateToIso } from "./xirr";
 import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
-import { applyConfirmedMetaHistory, isReviewedLrsPosition, selectReviewedLrsCalculationRows } from "./lrs-reviewed-calculation";
+import { applyConfirmedGoldHistory, applyConfirmedMetaHistory, isReviewedLrsPosition, selectReviewedLrsCalculationRows } from "./lrs-reviewed-calculation";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import {
@@ -327,7 +327,7 @@ export function importedDisplay(row: typeof tradeTransactions.$inferSelect) {
   const price = income ? null : Number(row.price ?? 0);
   const fees = income ? 0 : Number(row.charges ?? 0);
   const amount = income ? Math.abs(Number(row.signedCashAmount ?? row.amount))
-    : row.evidenceJson?.confirmedMetaHistory === true && row.signedCashAmount != null &&
+    : row.evidenceJson?.reviewedHistoryCashAmount === true && row.signedCashAmount != null &&
       Number.isFinite(Number(row.signedCashAmount))
       ? Math.abs(Number(row.signedCashAmount))
       : deriveLrsHistoryAmount({ action: action as "BUY" | "SELL", quantity: quantity!, price: price!, fees });
@@ -442,10 +442,10 @@ export async function loadEffectiveLrsRecordHistory(
   // Corrections can move to another holding or action. Resolve the complete
   // tenant ledger before selecting this lineage, including for buys and sales.
   const resolved = currentLrsImportedEvidence(allImported, events);
-  const imported = applyConfirmedMetaHistory(resolved.rows.filter(row => row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId)
-    && ["BUY", "SELL", "DIVIDEND", "INTEREST"].includes(row.action || "")).map(row => ({
+  const imported = applyConfirmedGoldHistory(applyConfirmedMetaHistory(resolved.rows.filter(row =>
+    row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId)).map(row => ({
       ...row, appliedHoldingId: lineage.current.holding.id, portfolioId: lineage.current.portfolio.id,
-    })));
+    })))).filter(row => ["BUY", "SELL", "DIVIDEND", "INTEREST"].includes(row.action || ""));
   const latest = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
   for (const event of resolved.events) {
     if (!latest.has(event.recordId) || latest.get(event.recordId)!.version < event.version) {
@@ -732,7 +732,7 @@ export async function loadEffectiveLrsLedgerCashFlows(
     : revised;
   const reviewedCalculation = options?.reviewedCalculation === true
     && lineage.ids.some(isReviewedLrsPosition);
-  const confirmedRows = applyConfirmedMetaHistory(nativeRows);
+  const confirmedRows = applyConfirmedGoldHistory(applyConfirmedMetaHistory(nativeRows), true);
   const eligible = reviewedCalculation
     ? selectReviewedLrsCalculationRows(confirmedRows) : confirmedRows;
   const emitDiagnostic = (diagnostic: HoldingLedgerDiagnostic) => onDiagnostic?.({
