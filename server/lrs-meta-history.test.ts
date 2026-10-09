@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { applyConfirmedMetaHistory } from "./lrs-reviewed-calculation";
-import { importedDisplay, loadEffectiveLrsLedgerCashFlows, loadEffectiveLrsRecordHistory } from "./lrs-record-history";
+import { importedDisplay, loadEffectiveLrsLedgerCashFlows, loadEffectiveLrsRecordHistory, projectLrsPositionTrades } from "./lrs-record-history";
+import { reconcileStockHistory } from "../shared/stock-history-reconciliation";
 
 const facts: Array<[string, string, string, number, number | null, number]> = [
   ["8d3a143e-11bf-471e-a6ea-c9a3be4957c8", "BUY", "2020-08-10", 70, 274.53, 19217.1],
@@ -47,6 +48,16 @@ test("later corrections, incomplete evidence and unrelated owners cannot acquire
 });
 test("history API and XIRR use the same nine confirmed trades and single settled dividend receipt", async () => {
   const transactions: any[] = rows();
+  // Full audit chains automatically retire this cash companion. The explicitly
+  // reviewed sale must still reach the repair; an active-only fixture misses this.
+  transactions[0].legKind = "SECURITY";
+  transactions[0].linkedEventId = "08320a7714e8dd8aa4cbeffb24648ce8";
+  transactions[0].correctionOfTransactionId = "original-sale";
+  transactions[8].linkedEventId = transactions[0].linkedEventId;
+  transactions[8].valueDate = "2026-08-07";
+  transactions.push({ ...transactions[0], id: "original-sale", correctionOfTransactionId: null,
+    action: "SELL", tradeDate: "2026-08-06", quantity: 35, price: 594.1, amount: 20793.34,
+    sourceFileHash: "statement" });
   transactions.push({ ...transactions[0], id: "2f4bc553-7fd8-4057-a98d-1aa79f430ada",
     action: "DIVIDEND", tradeDate: "2025-06-25", valueDate: "2025-06-26",
     quantity: 0, price: null, amount: 14446.219, signedCashAmount: Math.fround(169.05),
@@ -78,5 +89,11 @@ test("history API and XIRR use the same nine confirmed trades and single settled
   assert.equal(ledger?.soldQuantity, 304);
   assert.equal(ledger?.projectedQuantity, 296);
   assert.equal(ledger?.cashFlows.length, 10);
+  const pageRows = projectLrsPositionTrades(history!, transactions, { holdingId: holding.id,
+    portfolioId: "portfolio", entityId: holding.entityId });
+  const active = pageRows.filter(row => row.isCurrentVersion);
+  assert.equal(reconcileStockHistory(active as any, 296).reconciled, true);
+  assert.ok(active.every(row => row.appliedHoldingId === holding.id && row.linkedEventId == null));
+  assert.ok(pageRows.some(row => row.id === "original-sale" && row.historySuperseded));
   assert.equal(JSON.stringify(snapshot), before);
 });

@@ -284,6 +284,7 @@ import {
   applyEffectiveLrsHistoryToTerminal,
   loadEffectiveLrsCurrentHolding,
   loadEffectiveLrsRecordHistory,
+  loadEffectiveLrsPositionTrades,
   importedDisplay,
   registerLrsRecordHistoryRoutes,
 } from "./lrs-record-history";
@@ -11101,6 +11102,11 @@ export async function registerRoutes(
       const portfolio = snapshot?.portfolioId ? await storage.getPortfolio(snapshot.portfolioId) : null;
       if (!source || !snapshot || !portfolio) return res.status(404).json({ message: "Holding not found" });
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      if (portfolio.type === "FOREIGN_STOCKS") {
+        const data = await withTenantDbContext(getUserId(req), tenantId, tx =>
+          loadEffectiveLrsPositionTrades(tx, tenantId, positionHoldingId));
+        return res.json(data || []);
+      }
       if (["DIRECT_EQUITY", "MUTUAL_FUND"].includes(portfolio.type)) {
         const rows = await storage.getHoldingsBySnapshot(snapshot.id);
         const data = await withTenantDbContext(getUserId(req), tenantId, async tx => {

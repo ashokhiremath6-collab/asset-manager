@@ -19,7 +19,7 @@ import { isLrsIncomeAction, type LrsRecordHistoryAction } from "@shared/lrs-reco
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import { normalizeDateToIso } from "./xirr";
 import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
-import { applyConfirmedChitraHistory, applyConfirmedGoldHistory, applyConfirmedMetaHistory, isReviewedLrsPosition, selectReviewedLrsCalculationRows } from "./lrs-reviewed-calculation";
+import { applyConfirmedChitraHistory, applyConfirmedGoldHistory, applyConfirmedMetaHistory, isReviewedLrsPosition, isReviewedMetaSettlement, selectReviewedLrsCalculationRows } from "./lrs-reviewed-calculation";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import {
@@ -204,7 +204,8 @@ function currentLrsImportedEvidence(
   const revisedIds = new Set(retainedEvents.map(event => event.sourceTradeTransactionId || event.recordId));
   const activeIds = new Set(selectCurrentLedgerVersions(trades).map(row => row.id));
   return {
-    rows: trades.filter(row => activeIds.has(row.id) || (!retiredIds.has(row.id) && revisedIds.has(row.id))),
+    rows: trades.filter(row => activeIds.has(row.id) || (!retiredIds.has(row.id) &&
+      (revisedIds.has(row.id) || isReviewedMetaSettlement(row)))),
     events: retainedEvents,
   };
 }
@@ -477,6 +478,38 @@ export async function loadEffectiveLrsRecordHistory(
     if (!event.isDeleted) output.push(displayEvent(event));
   }
   return output.sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.id.localeCompare(b.id));
+}
+
+/** The reconstruction page consumes the same connected, native-currency history as XIRR. */
+export async function loadEffectiveLrsPositionTrades(tx: TenantDbTx, tenantId: string, holdingId: string) {
+  const snapshot = await loadLrsHistoryReadSnapshot(tx, tenantId);
+  const lineage = await loadLineage(tx, tenantId, holdingId, snapshot, true);
+  if (!lineage) return null;
+  const history = await loadEffectiveLrsRecordHistory(tx, tenantId, holdingId, snapshot);
+  return projectLrsPositionTrades(history || [], snapshot.trades.filter(row =>
+    !!row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId)),
+  { holdingId, portfolioId: lineage.target.portfolio.id, entityId: lineage.current.holding.entityId });
+}
+
+export function projectLrsPositionTrades(
+  history: EffectiveLrsRecordHistoryTransaction[],
+  originals: Array<typeof tradeTransactions.$inferSelect>,
+  position: { holdingId: string; portfolioId: string; entityId: string | null },
+) {
+  const byId = new Map(originals.map(row => [row.id, row]));
+  const activeIds = new Set(history.map(row => row.id));
+  const identity = { appliedHoldingId: position.holdingId, resolvedHoldingId: position.holdingId,
+    portfolioId: position.portfolioId, entityId: position.entityId };
+  return [
+    ...originals.filter(row => !activeIds.has(row.id)).map(row => ({ ...row, ...identity,
+      isCurrentVersion: false, historySuperseded: true })),
+    ...history.map(row => ({ ...byId.get(row.id), ...identity, id: row.id, action: row.action,
+      tradeDate: row.tradeDate, quantity: row.quantity ?? 0, price: row.price,
+      amount: row.amount, currency: row.currency, charges: row.fees,
+      grossAmount: row.grossAmount, withholdingTax: row.taxWithheld, notes: row.notes,
+      legKind: null, linkedEventId: null, reversalOfTransactionId: null, correctionOfTransactionId: null,
+      isCurrentVersion: true, historySuperseded: false })),
+  ];
 }
 
 /** The corrected/manual lineage head supplies the terminal LRS valuation. */

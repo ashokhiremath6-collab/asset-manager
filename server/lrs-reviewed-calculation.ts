@@ -194,6 +194,18 @@ export function applyConfirmedMetaHistory<T extends Row>(source: T[]): T[] {
   });
 }
 
+/** The reviewed 35-share sale's cash evidence survives only automatic companion retirement. */
+export function isReviewedMetaSettlement(row: Row): boolean {
+  return row.id === "767c6b34-ac1d-4763-b40f-de996fa68667" &&
+    row.tenantId === "e873be72-912d-4be9-adb8-79667d3b0c55" &&
+    row.entityId === "385d6231-c13c-476c-85b1-5e5035137e62" &&
+    row.currency === "USD" && row.action === "SELL" && row.tradeDate === "2026-08-07" &&
+    row.valueDate === "2026-08-07" && row.quantity === 0 && row.legKind === "CASH" &&
+    row.linkedEventId === "08320a7714e8dd8aa4cbeffb24648ce8" &&
+    row.amount != null && Math.fround(row.amount) === Math.fround(1974535.6) &&
+    row.signedCashAmount != null && Math.fround(row.signedCashAmount) === Math.fround(20793.34);
+}
+
 /** Exact, user-reviewed Gold subscription; repeated valuations are not trades. */
 export function applyConfirmedGoldHistory<T extends Row>(source: T[], retainSettlementEvidence = false): T[] {
   const legacy = source.find(row => row.id === "79163d72-161f-4862-bdb1-e110f071a654");
