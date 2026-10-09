@@ -133,3 +133,46 @@ export function uniqueReviewedLrsLineages<T extends { holdingId: string }>(
   }
   return [...byKey.values()];
 }
+
+/**
+ * Item-specific, user-confirmed Meta history. Originals remain audit evidence.
+ * Apply only while all nine reviewed source records are still unchanged;
+ * later user corrections must never be overwritten by this read-time repair.
+ */
+export function applyConfirmedMetaHistory<T extends Row>(source: T[]): T[] {
+  const facts = [
+    ["8d3a143e-11bf-471e-a6ea-c9a3be4957c8", "BUY", "2020-08-10", 70, 274.53, 19217.1, "2020-09-10", 274.53, 19217.18],
+    ["4c42c128-cc33-490a-9642-9d81028300a3", "BUY", "2021-03-31", 240, 121.12, 29068.8, "2021-03-31", 121.12, 29067.83],
+    ["f96d3fc1-2c57-40ff-b704-795fc5630092", "BUY", "2021-05-21", 150, 299.12, 44868, "2021-05-21", 313.83, 47074.50],
+    ["ff991f37-b45c-413d-9a76-6480c34b4118", "SELL", "2025-11-04", 50, 636.04, 31802, "2025-11-04", 636.04, 31802.23],
+    ["22733f4d-52c5-4c3b-a924-dedb23c5b2d0", "SELL", "2025-11-05", 19, 630.96, 11988.24, "2025-11-05", 630.96, 11988.29],
+    ["fb12bc17-6591-42e1-9678-a2bd9a6e7a92", "SELL", "2025-11-10", 200, 630.05, 126010, "2025-11-10", 630.05, 126010.70],
+    ["0088f5c8-1f04-4354-a0e2-aa20a071013e", "BUY", "2026-05-18", 60, 614.08, 36844.8, "2026-05-18", 614.08, 36844.78],
+    ["47d703ce-65b8-45d4-8000-2e17b4580bf3", "BUY", "2026-06-03", 80, 614.08, 49126.4, "2026-06-03", 616.61, 49329.08],
+    ["767c6b34-ac1d-4763-b40f-de996fa68667", "SELL", "2026-08-07", 0, null, 1974535.6, "2026-08-06", 594.10, 20793.34],
+  ] as const;
+  const selected = selectReviewedLrsCalculationRows(source);
+  const byId = new Map(selected.map(row => [row.id, row]));
+  const anchor = byId.get(facts[0][0]);
+  if (!anchor || anchor.tenantId !== "e873be72-912d-4be9-adb8-79667d3b0c55" ||
+    anchor.entityId !== "385d6231-c13c-476c-85b1-5e5035137e62") return source;
+  for (const [id, action, date, quantity, price, amount] of facts) {
+    const row = byId.get(id);
+    if (!row || !samePosition(anchor, row) || row.currency !== "USD" ||
+      row.action !== action || row.tradeDate !== date || row.quantity !== quantity ||
+      (price === null ? row.price != null : row.price == null || Math.fround(row.price) !== Math.fround(price)) ||
+      row.amount == null || Math.fround(row.amount) !== Math.fround(amount)) return source;
+  }
+  const sale = byId.get(facts[8][0])!;
+  if (sale.legKind !== "CASH" || sale.signedCashAmount == null ||
+    Math.fround(sale.signedCashAmount) !== Math.fround(20793.34)) return source;
+  const approved = new Map(facts.map(fact => [fact[0], fact]));
+  return selected.map(row => {
+    const fact = approved.get(row.id as typeof facts[number][0]);
+    if (!fact) return row;
+    const amount = fact[8], quantity = fact[0] === facts[8][0] ? 35 : fact[3];
+    return { ...row, tradeDate: fact[6], valueDate: fact[6], quantity, price: fact[7], amount,
+      signedCashAmount: fact[1] === "BUY" ? -amount : amount,
+      legKind: null, linkedEventId: null };
+  });
+}

@@ -19,7 +19,7 @@ import { isLrsIncomeAction, type LrsRecordHistoryAction } from "@shared/lrs-reco
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import { normalizeDateToIso } from "./xirr";
 import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
-import { isReviewedLrsPosition, selectReviewedLrsCalculationRows } from "./lrs-reviewed-calculation";
+import { applyConfirmedMetaHistory, isReviewedLrsPosition, selectReviewedLrsCalculationRows } from "./lrs-reviewed-calculation";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import {
@@ -439,8 +439,10 @@ export async function loadEffectiveLrsRecordHistory(
   // Corrections can move to another holding or action. Resolve the complete
   // tenant ledger before selecting this lineage, including for buys and sales.
   const resolved = currentLrsImportedEvidence(allImported, events);
-  const imported = resolved.rows.filter(row => row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId)
-    && ["BUY", "SELL", "DIVIDEND", "INTEREST"].includes(row.action || ""));
+  const imported = applyConfirmedMetaHistory(resolved.rows.filter(row => row.appliedHoldingId && lineage.ids.includes(row.appliedHoldingId)
+    && ["BUY", "SELL", "DIVIDEND", "INTEREST"].includes(row.action || "")).map(row => ({
+      ...row, appliedHoldingId: lineage.current.holding.id, portfolioId: lineage.current.portfolio.id,
+    })));
   const latest = new Map<string, typeof lrsRecordHistoryEvents.$inferSelect>();
   for (const event of resolved.events) {
     if (!latest.has(event.recordId) || latest.get(event.recordId)!.version < event.version) {
@@ -727,8 +729,9 @@ export async function loadEffectiveLrsLedgerCashFlows(
     : revised;
   const reviewedCalculation = options?.reviewedCalculation === true
     && lineage.ids.some(isReviewedLrsPosition);
+  const confirmedRows = applyConfirmedMetaHistory(nativeRows);
   const eligible = reviewedCalculation
-    ? selectReviewedLrsCalculationRows(nativeRows) : nativeRows;
+    ? selectReviewedLrsCalculationRows(confirmedRows) : confirmedRows;
   const emitDiagnostic = (diagnostic: HoldingLedgerDiagnostic) => onDiagnostic?.({
     ...diagnostic,
     reasonCode: options?.nativeOnly && diagnostic.reasonCode === "no_cash_flows" && revised.length > 0 && eligible.length === 0
