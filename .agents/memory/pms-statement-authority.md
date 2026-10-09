@@ -5,6 +5,12 @@ description: Holdings valuations and original capital have different authority; 
 
 Initial investment is stable across monthly reports. A holdings report can update valuation and securities cost, but cannot establish or replace original contributed capital. Distinguish additional contributed capital from the initial contribution.
 
+For Roha monthly statements, use the first-page account summary and check for investor dividend payouts; do not extract underlying securities' buy/sell transactions as investor cash flows.
+
+**Why:** The user explicitly directed that these trades are internal to the fund and unnecessary for this statement review.
+
+**How to apply:** Keep extraction scoped to the account summary and actual investor payouts. A dividend received internally by the fund is not evidence of a payout to the investor.
+
 **Why:** A holdings-cost column was interpreted as invested capital and swapped with market value. An account-performance statement and a holdings report describe different financial quantities, despite referring to the same mandate.
 
 **How to apply:** Preserve confirmed initial capital across the tenant-scoped mandate/owner/currency history. Treat ambiguous legacy capital as unverified; never silently promote it. Conflicting explicit initial amounts require review. Do not erase legitimate additional corpus when carrying initial capital forward.
