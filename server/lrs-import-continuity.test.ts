@@ -46,3 +46,42 @@ test("duplicate predecessors, removed entries and backdated uploads cannot repla
   assert.equal(run([{ ...old, metadata: { deletedAt: new Date() } }]).status, "unlinked");
   assert.equal(run([old], incoming, "owner", "2026-05-31").status, "unlinked");
 });
+test("another statement for the same reporting date extends the confirmed position", () => {
+  assert.equal(run([old], incoming, "owner", "2026-06-30").predecessorId, "old");
+});
+test("three repeated reporting-date statements follow the head and nearest confirmed ancestor", () => {
+  const first = { ...old, snapshotAsOfDate: "2026-08-31" };
+  const second = { ...first, holding: { ...first.holding, id: "second", purchaseDate: "2021-06-16",
+    rawRowJson: { ...first.holding.rawRowJson, supersedesHoldingId: "old" } },
+    metadata: { ...first.metadata, advisorId: "corrected-advisor", investmentType: "ETF" } };
+  const third = { ...second, holding: { ...second.holding, id: "third", purchaseDate: null,
+    rawRowJson: { ...second.holding.rawRowJson, supersedesHoldingId: "second" } }, metadata: null };
+  const before = JSON.stringify([first, second, third]);
+  for (const rows of [[first, second, third], [third, first, second]]) {
+    const result = run(rows);
+    assert.equal(result.predecessorId, "third");
+    assert.equal(result.purchaseDate, "2021-06-16");
+    assert.equal(result.metadata?.advisorId, "corrected-advisor");
+    assert.equal(result.metadata?.investmentType, "ETF");
+  }
+  assert.equal(JSON.stringify([first, second, third]), before);
+});
+test("independent same-date positions and cyclic links are not guessed", () => {
+  const duplicate = { ...old, holding: { ...old.holding, id: "duplicate" } };
+  assert.equal(run([old, duplicate], incoming, "owner", "2026-06-30").status, "ambiguous");
+  const first = { ...old, holding: { ...old.holding,
+    rawRowJson: { ...old.holding.rawRowJson, supersedesHoldingId: "duplicate" } } };
+  const second = { ...duplicate, holding: { ...duplicate.holding,
+    rawRowJson: { ...duplicate.holding.rawRowJson, supersedesHoldingId: "old" } } };
+  assert.equal(run([first, second]).status, "ambiguous");
+});
+test("later uploads keep corrected ownership and metadata without using another account or currency", () => {
+  const latest = { ...old, snapshotAsOfDate: "2026-08-31",
+    holding: { ...old.holding, id: "august", rawRowJson: { ...old.holding.rawRowJson, supersedesHoldingId: "old" } } };
+  const other = { ...latest, holding: { ...latest.holding, id: "other-account", accountId: "S-999" },
+    metadata: { ...latest.metadata, advisorId: "wrong-advisor" } };
+  const result = run([old, latest, other]);
+  assert.equal(result.predecessorId, "august");
+  assert.equal(result.metadata?.advisorId, "advisor");
+  assert.equal(result.purchaseDate, old.holding.purchaseDate);
+});

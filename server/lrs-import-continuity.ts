@@ -42,24 +42,41 @@ export function selectLrsImportPredecessor(rows: Row[], incoming: any, owner: st
   if (!report || !account) return { status: "unlinked" as const };
   const matches = rows.filter(row => {
     const date = normalizeDateToIso(row.snapshotAsOfDate);
-    return !row.metadata?.deletedAt && !!date && date < report
+    return !row.metadata?.deletedAt && !!date && date <= report
       && (row.holding.entityId || row.portfolio.entityId) === owner
       && normalizeDbsAccountId(row.holding.accountId) === account
       && currency(row.holding, row.portfolio.currency) === currency(incoming, nativeCurrency)
       && sameDbsSecurity(identity(row.holding), identity(incoming));
   }).sort((a, b) => normalizeDateToIso(b.snapshotAsOfDate)!.localeCompare(normalizeDateToIso(a.snapshotAsOfDate)!));
   if (!matches.length) return { status: "unlinked" as const };
-  const latest = normalizeDateToIso(matches[0].snapshotAsOfDate);
-  if (matches.filter(row => normalizeDateToIso(row.snapshotAsOfDate) === latest).length !== 1)
+  // Repeated reports for the same date extend the existing chain; their
+  // already superseded ancestors are not competing current positions.
+  const superseded = new Set(matches.map(row => row.holding.rawRowJson?.supersedesHoldingId).filter(Boolean));
+  const heads = matches.filter(row => !superseded.has(row.holding.id));
+  const latest = heads.length ? normalizeDateToIso(heads[0].snapshotAsOfDate) : null;
+  const latestHeads = heads.filter(row => normalizeDateToIso(row.snapshotAsOfDate) === latest);
+  if (latestHeads.length !== 1)
     return { status: "ambiguous" as const };
+  const predecessor = latestHeads[0];
+  const byId = new Map(matches.map(row => [row.holding.id, row]));
+  const ordered: Row[] = [];
+  const visited = new Set<string>();
+  let ancestor: Row | undefined = predecessor;
+  while (ancestor && !visited.has(ancestor.holding.id)) {
+    visited.add(ancestor.holding.id);
+    ordered.push(ancestor);
+    ancestor = byId.get(ancestor.holding.rawRowJson?.supersedesHoldingId);
+  }
+  if (ancestor) return { status: "ambiguous" as const };
+  ordered.push(...matches.filter(row => !visited.has(row.holding.id)));
   const metadata: Record<string, any> = {};
   for (const field of ["advisorId", "investmentType", "couponRate", "maturityDate", "notes"] as const) {
-    const value = matches.find(row => row.metadata?.[field] != null && row.metadata[field] !== "")?.metadata?.[field];
+    const value = ordered.find(row => row.metadata?.[field] != null && row.metadata[field] !== "")?.metadata?.[field];
     if (value != null) metadata[field] = value;
   }
   return {
-    status: "linked" as const, predecessorId: matches[0].holding.id,
-    purchaseDate: matches.find(row => !!row.holding.purchaseDate)?.holding.purchaseDate || null,
+    status: "linked" as const, predecessorId: predecessor.holding.id,
+    purchaseDate: ordered.find(row => !!row.holding.purchaseDate)?.holding.purchaseDate || null,
     metadata,
   };
 }
