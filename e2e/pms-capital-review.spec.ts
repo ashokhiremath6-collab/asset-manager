@@ -1,5 +1,43 @@
 import { expect, test } from "@playwright/test";
 
+test("Roha preview separates summary income and time-weighted return without saving", async ({ page }) => {
+  let saves = 0;
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/parse")) return route.fulfill({ json: {
+      documentType: "pms_statement", fundName: "Roha Emerging Champions Portfolio",
+      asOfDate: "2026-09-30", invested: null, currentValue: 2200, irrPct: null,
+      rSI: 15.20, capitalFlows: [], statementReceipt: "synthetic-review", errors: [],
+      capitalEvidence: { statementKind: "account_performance", initialInvestment: null,
+        rohaSummary: { inceptionDate: "2021-05-27", netCapital: 1000,
+          incomeReceived: 100, reportedTimeWeightedReturn: 15.20 },
+        cashFlowEvidence: { flows: [], droppedRows: 0, status: "summary_only", pagesReviewed: [1] } },
+    } });
+    if (path === "/api/entities") return route.fulfill({ json: [{ id: "owner-fixture", name: "Synthetic owner" }] });
+    if (path === "/api/portfolios/pms-list") return route.fulfill({ json: [{
+      id: "pms-fixture", name: "Roha Emerging Champions Portfolio",
+      entityId: "owner-fixture", entityName: "Synthetic owner", currency: "INR",
+      latestValue: 2000, investedValue: 1000, holdingsCount: 1, asOfDate: "2026-08-31",
+    }] });
+    if (route.request().method() === "POST") saves++;
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/asset-entry-menu-test.html");
+  await page.getByTestId("fixture-asset").selectOption("pms");
+  await page.getByTestId("input-import-pms-excel").setInputFiles({
+    name: "synthetic-roha.png", mimeType: "image/png", buffer: Buffer.from("fixture image"),
+  });
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("roha-summary-review")).toContainText("first-page account summary");
+  await expect(dialog.getByTestId("roha-summary-review")).toContainText("15.20% — not XIRR");
+  await expect(dialog.getByTestId("roha-summary-review")).toContainText("not an investor payout");
+  await expect(dialog.getByTestId("roha-summary-review")).toContainText("No explicitly dated investor dividend payout");
+  await expect(dialog.getByTestId("input-stmt-import-irr")).toHaveValue("");
+  await expect(dialog.getByTestId("input-stmt-import-invested")).toHaveValue("");
+  await expect(dialog.getByTestId("input-stmt-import-current")).toHaveValue("2200");
+  expect(saves).toBe(0);
+});
+
 for (const kind of ["account_performance", "holdings"]) {
   test(`${kind} review keeps initial capital separate and sends server review receipt`, async ({ page }) => {
     if (kind === "holdings") await page.setViewportSize({ width: 390, height: 844 });

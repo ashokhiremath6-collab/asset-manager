@@ -3,6 +3,7 @@ import { spawnSync } from "child_process";
 import { writeFileSync, readFileSync, unlinkSync, readdirSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
+import { extractRohaFirstPage, scopeRohaSummary } from "./roha-first-page";
 
 /**
  * Renders the first `maxPages` pages of a PDF buffer to PNG images using the
@@ -306,6 +307,8 @@ export interface PmsStatementParseResult {
 
 const PMS_STATEMENT_PROMPT = `You are a financial data extraction expert. Extract headline figures from this PMS (Portfolio Management Service) statement or equity register.
 
+ROHA PERFORMANCE APPRAISAL: use its first-page account summary only. Ignore all internal securities trades. Return portfolioInceptionDate, netCapital (Net Capital In (+) / Out (-)), and incomeReceived separately; net capital is NOT initial investment. Returns are time-weighted: put the portfolio's since-inception percentage in rSI and return irrPct:null. Income Received and reinvested dividends are NOT investor payouts. Extract only explicitly dated dividends paid out to the client as DISTRIBUTION, with investorPayout:true; otherwise capitalFlows:[].
+
 Extract the following fields. If this does NOT appear to be a PMS / portfolio statement (e.g. it is a bank statement, email, invoice, salary slip, CAS statement, or any non-portfolio document), set "isPmsDocument" to false and all other fields to null.
 
 - isPmsDocument: true if this is a PMS account statement, performance report, equity register, or an investment portfolio valuation (including AIF / InvIT holdings such as Neo Wealth Portfolio Position Analysis). false for non-investment documents.
@@ -431,8 +434,8 @@ export async function parsePmsStatement(
       if (!jsonMatch) return empty([response.choices[0]?.finish_reason === "length"
         ? "Statement extraction exceeded its response budget. No figures were accepted; retry with the complete original statement."
         : "Could not read the statement figures from the image. Try a clearer screenshot."]);
-      parsed = readPmsExtractionJson(response);
-      if (parsed?.isPmsDocument) historyReview = await readHistory([buffer], mediaType);
+      parsed = scopeRohaSummary(readPmsExtractionJson(response));
+      if (parsed?.isPmsDocument && !parsed.rohaSummary) historyReview = await readHistory([buffer], mediaType);
     } else if (isPdf) {
       let pdfPageCount = 0;
       let renderedPages: Buffer[] | null = null;
@@ -447,22 +450,32 @@ export async function parsePmsStatement(
       let text = "";
       try {
         const p = new PDFParse({ data: buffer });
-        const r = await p.getText();
-        pdfPageCount = Number(r.total) || 0;
-        text = r?.text || "";
-        await p.destroy();
-        if (text.length > 150000 || pdfPageCount > 30) {
-          return empty(["This statement is too long for complete extraction. Upload an account-level statement of at most 30 pages containing the full cash-flow history; no partial history has been accepted."]);
+        try {
+          const first = await p.getText({ partial: [1] });
+          parsed = extractRohaFirstPage(first.text || "");
+          if (parsed) {
+            pdfPageCount = Number(first.total) || 0;
+            text = first.text || "";
+          } else {
+            const r = await p.getText();
+            pdfPageCount = Number(r.total) || 0;
+            text = r?.text || "";
+            if (text.length > 150000 || pdfPageCount > 30) {
+              return empty(["This statement is too long for complete extraction. Upload an account-level statement of at most 30 pages containing the full cash-flow history; no partial history has been accepted."]);
+            }
+            const { extractWallfortGrandTotal } = await import("./pms-wallfort-grand-total");
+            verifiedWallfortTotal = extractWallfortGrandTotal(text, pdfPageCount);
+          }
+        } finally {
+          await p.destroy();
         }
-        const { extractWallfortGrandTotal } = await import("./pms-wallfort-grand-total");
-        verifiedWallfortTotal = extractWallfortGrandTotal(text, pdfPageCount);
       } catch {
         text = "";
       }
 
       // ── Step 2: text-based pass (if text layer exists) ──────────────────
-      let textParsed: any = null;
-      if (text.trim()) {
+      let textParsed: any = parsed?.rohaSummary ? parsed : null;
+      if (text.trim() && !textParsed) {
         const resp = await openai.chat.completions.create({
           model: "gpt-5",
           messages: [
@@ -485,7 +498,7 @@ export async function parsePmsStatement(
         p?.r1m == null && p?.r3m == null && p?.r1y == null &&
         p?.r3y == null && p?.r5y == null && p?.rSI == null;
 
-      const needsVision = !text.trim() || allReturnsMissing(textParsed);
+      const needsVision = !textParsed?.rohaSummary && (!text.trim() || allReturnsMissing(textParsed));
 
       if (needsVision) {
         try {
@@ -541,7 +554,7 @@ export async function parsePmsStatement(
       } else {
         parsed = textParsed;
       }
-      if (parsed?.isPmsDocument) {
+      if (parsed?.isPmsDocument && !parsed.rohaSummary) {
         try {
           historyReview = await readHistory(await completeImages());
         } catch (error: any) {
@@ -567,6 +580,7 @@ export async function parsePmsStatement(
     parsed = { ...parsed, statementKind: "holdings", ...verifiedWallfortTotal };
   }
   const capitalEvidence = classifyPmsStatement(parsed || {});
+  if (parsed?.rohaSummary) capitalEvidence.rohaSummary = parsed.rohaSummary;
   if (verifiedWallfortTotal) capitalEvidence.warnings.push(
     "Wallfort's complete Grand Total omits the gain cell. Unrealised gain was calculated from reconciled section totals and the printed Grand Total cost and market value; it is not contributed capital.",
   );
@@ -614,6 +628,10 @@ export async function parsePmsStatement(
   const normalizedFlows = normalizeExtractedCapitalFlows(parsed?.capitalFlows);
   const capitalFlows = historyReview?.flows ?? normalizedFlows.flows;
   capitalEvidence.cashFlowEvidence = historyReview ?? { flows: capitalFlows, droppedRows: normalizedFlows.dropped };
+  if (parsed?.rohaSummary) capitalEvidence.cashFlowEvidence = {
+    flows: capitalFlows, droppedRows: normalizedFlows.dropped, status: "summary_only",
+    pagesReviewed: [1], issues: ["Only the Roha account summary was reviewed; existing investor history is preserved."],
+  };
   if (historyReview) errors.push(...historyReview.issues);
   else if (normalizedFlows.dropped) errors.push(`${normalizedFlows.dropped} capital-flow rows could not be read. Cash-flow history is incomplete and must be reconciled.`);
 
