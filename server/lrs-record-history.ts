@@ -19,6 +19,7 @@ import { isLrsIncomeAction, type LrsRecordHistoryAction } from "@shared/lrs-reco
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import { normalizeDateToIso } from "./xirr";
 import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
+import { isReviewedLrsPosition, selectReviewedLrsCalculationRows } from "./lrs-reviewed-calculation";
 import type { TenantDbTx, TenantRole } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import {
@@ -651,12 +652,13 @@ export async function loadEffectiveLrsLedgerCashFlows(
   holdingId: string,
   onDiagnostic?: (diagnostic: HoldingLedgerDiagnostic) => void,
   throughDate?: string,
-  options?: { nativeOnly?: boolean; snapshot?: LrsHistoryReadSnapshot },
+  options?: { nativeOnly?: boolean; snapshot?: LrsHistoryReadSnapshot; reviewedCalculation?: boolean },
 ): Promise<{
   cashFlows: Array<{ date: string; amount: number; currency: string }>;
   projectedQuantity: number;
   purchasedQuantity: number;
   soldQuantity: number;
+  reviewedCalculation?: boolean;
 } | null> {
   const snapshot = options?.snapshot;
   const lineage = await loadLineage(tx, tenantId, holdingId, snapshot, true);
@@ -707,9 +709,13 @@ export async function loadEffectiveLrsLedgerCashFlows(
   // Individual holding performance uses its native-currency evidence. The
   // category adapter opts into exactly that boundary; lifetime aggregation
   // retains its existing mixed-currency policy until separately reviewed.
-  const eligible = options?.nativeOnly
+  const nativeRows = options?.nativeOnly
     ? revised.filter(row => row.currency?.toUpperCase() === investmentCurrency?.toUpperCase())
     : revised;
+  const reviewedCalculation = options?.reviewedCalculation === true
+    && lineage.ids.some(isReviewedLrsPosition);
+  const eligible = reviewedCalculation
+    ? selectReviewedLrsCalculationRows(nativeRows) : nativeRows;
   const emitDiagnostic = (diagnostic: HoldingLedgerDiagnostic) => onDiagnostic?.({
     ...diagnostic,
     reasonCode: options?.nativeOnly && diagnostic.reasonCode === "no_cash_flows" && revised.length > 0 && eligible.length === 0
@@ -742,6 +748,7 @@ export async function loadEffectiveLrsLedgerCashFlows(
   }, emitDiagnostic);
   if (!projection) return { cashFlows: [], projectedQuantity: 0, purchasedQuantity: 0, soldQuantity: 0 };
   return {
+    reviewedCalculation,
     projectedQuantity: projection.netQuantity,
     purchasedQuantity: projection.purchasedQuantity,
     soldQuantity: projection.soldQuantity,

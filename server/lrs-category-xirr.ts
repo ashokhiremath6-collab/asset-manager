@@ -7,6 +7,8 @@ import type { HoldingLedgerDiagnostic } from "./holding-xirr-cashflows";
 import { loadEffectiveLrsLedgerCashFlows, loadEffectiveLrsRecordHistory, loadLrsHistoryReadSnapshot } from "./lrs-record-history";
 import { normalizeDateToIso } from "./xirr";
 import { LRS_RECORDED_RETURN_COVERAGE } from "@shared/lrs-coupon-coverage";
+import { isReviewedLrsPosition, uniqueReviewedLrsLineages } from "./lrs-reviewed-calculation";
+import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
 
 export type CurrentLrsXirrHolding = {
   id: string;
@@ -60,9 +62,11 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
         (!type || row.investmentType === type));
       // Exempt only cash subtotals, not portfolio values or the separate headline.
       const investments = holdings.filter(row => !isLrsCashBalanceType(row.investmentType));
+      const calculationAliases = new Map<string, string>();
       const lineages = await deps.withTenant(userId, tenantId, async tx => {
         const evidence = deps.loadLedger || investments.length === 0 ? undefined
           : await (deps.loadReadSnapshot || loadLrsHistoryReadSnapshot)(tx, tenantId);
+        const continuity = evidence ? buildLrsStatementContinuity(evidence.rows) : undefined;
         return Promise.all(investments.map(async (row): Promise<AggregateLineage> => {
           const currency = (row.investmentCurrency || row.currency || "").trim().toUpperCase();
           const rawDate = row.priceDate || row.valuationDate || row.asOfDate;
@@ -77,11 +81,15 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
           const history = evidence
             ? await loadEffectiveLrsRecordHistory(tx, tenantId, row.id, evidence)
             : [];
-          const revisedHistory = history?.some(item => item.isRecordHistoryRevision) ? history : null;
+          const source = continuity?.get(row.id);
+          const reviewed = isReviewedLrsPosition(row.id) || source?.ids.some(isReviewedLrsPosition);
+          if (reviewed && source) calculationAliases.set(row.id, source.head.holding.id);
+          const revisedHistory = !reviewed
+            && history?.some(item => item.isRecordHistoryRevision) ? history : null;
           const ledger = revisedHistory ? null
             : await (deps.loadLedger || loadEffectiveLrsLedgerCashFlows)(
               tx, tenantId, row.id, value => { diagnostic = value; }, valuationDate || undefined,
-              { nativeOnly: true, snapshot: evidence },
+              { nativeOnly: true, snapshot: evidence, reviewedCalculation: true },
             );
           return {
             holdingId: row.id,
@@ -102,6 +110,8 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
             ledgerSoldQuantity: ledger?.soldQuantity,
             ledgerDiagnostic: diagnostic,
             coverageError: isLrsCouponInstrument(row.investmentType) && row.xirrEvidence?.status === "unavailable"
+              && !(ledger?.reviewedCalculation && diagnostic?.status === "ok"
+                && Math.abs(ledger.projectedQuantity - Number(row.quantity)) < 0.0001)
               ? row.xirrEvidence.reason || "Complete dated bond history is required."
               : ledger && diagnostic?.status !== "unavailable" && ledger.cashFlows.length > 0
               && ledger.projectedQuantity <= 1e-9 && Number(row.quantity) > 1e-9
@@ -136,10 +146,12 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
           terminal: { ...lineage.terminal, currentValue: inrValue / rate.rateToInr },
         };
       }));
+      const combinedLineages = uniqueReviewedLrsLineages(valuedLineages, calculationAliases);
+      const duplicateStatementViews = valuedLineages.length - combinedLineages.length;
       const categories = Object.fromEntries(await Promise.all(
-        Array.from(new Set(valuedLineages.map(row => row.investmentType || "Unassigned"))).map(async category => {
+        Array.from(new Set(combinedLineages.map(row => row.investmentType || "Unassigned"))).map(async category => {
           const result = await calculateLrsAggregateXirr(
-            valuedLineages.filter(row => (row.investmentType || "Unassigned") === category), fx, { includeEln: true },
+            combinedLineages.filter(row => (row.investmentType || "Unassigned") === category), fx, { includeEln: true },
           );
           // Separate lines remain inspectable even when the HTTP response log
           // is truncated; no complete transaction histories are logged here.
@@ -174,10 +186,14 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
           includedFlowCount: result.includedFlowCount,
         }];
       })));
-      const overall = await calculateLrsAggregateXirr(valuedLineages, fx, { excludeUnavailable: true });
+      const overall = await calculateLrsAggregateXirr(combinedLineages, fx, { excludeUnavailable: true });
       res.json({ rateUnit: "percentage-points", currency: "INR", scope: "current-holdings", categories, holdingReturns,
         overall: {
-          status: overall.status, value: overall.value, reason: overall.reason,
+           status: overall.status, value: overall.value,
+           reason: duplicateStatementViews > 0
+             ? `${overall.reason || ""} ${duplicateStatementViews} older statement views of the same holdings are counted only once.`.trim()
+             : overall.reason,
+           duplicateStatementViews,
           includedHoldingCount: overall.includedLineageCount,
           excludedElnCount: overall.excludedElnLineageCount,
           exclusions: overall.lineageDiagnostics.filter(row => row.status === "unavailable").map(row => ({
