@@ -13,6 +13,12 @@ User-confirmed manual reconciliation supersedes earlier repair proposals and una
 
 Protect confirmed transaction history and position associations without freezing live market valuations.
 
+Confirmed Direct Stocks repairs must have enforced protection at the write/import boundary, not just a successful calculation or a “matched” label.
+
+**Why:** The user reported repeated recurrence after reconciliation and explicitly required the confirmed outcome to be hard-wired.
+
+**How to apply:** Protect only the approved positions; reject stale replacements, preserve superseded audit evidence, and require explicit approval for changes to confirmed history. Keep live prices and genuine later transactions available.
+
 The initial reconciliation-protection scope is Direct Stocks only. Finish its protection and necessary verification without adding adjacent financial repairs or widening protection to other asset classes.
 
 **Why:** The user explicitly chose Direct Stocks first and subsequently repeated that the work must stay confined to that approved task.

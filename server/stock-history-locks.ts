@@ -4,6 +4,7 @@ import { holdingCorrections, equityHoldings, snapshots, portfolios, tradeTransac
 import { assetDateToIso } from "@shared/asset-date";
 import { isImmaterialUnitDifference, isImmaterialInrDifference } from "@shared/financial-materiality";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { reviewedStockHistoryProtection, reviewedStockProtectionScope } from "./reviewed-stock-history-protection";
 
 // Lock receipts reuse the existing append-only, tenant-isolated correction
 // journal. They are metadata, not holdings corrections or financial events.
@@ -62,6 +63,19 @@ export async function loadStockHistoryLocks(tx: any, tenantId: string): Promise<
     const { fingerprint, ...payload } = value;
     if (digest(payload) !== fingerprint) throw new StockHistoryLockedError("A saved history protection receipt failed its integrity check.");
     latest.set(receipt.holdingId, value);
+  }
+  if (tenantId === reviewedStockProtectionScope.tenantId) {
+    for (const reviewed of reviewedStockHistoryProtection) {
+      if (latest.has(reviewed.positionId)) continue;
+      const payload = {
+        ...reviewedStockProtectionScope, ...reviewed, version: 1, holdingId: reviewed.positionId,
+        transactions: reviewed.transactions.map(row => ({
+          ...row, tenantId, portfolioId: reviewedStockProtectionScope.portfolioId,
+          entityId: reviewed.entityId, currency: "INR", appliedHoldingId: reviewed.positionId,
+        })),
+      };
+      latest.set(reviewed.positionId, { ...payload, fingerprint: digest(payload) });
+    }
   }
   const locks = [...latest.values()];
   // Only checked-out transaction objects may be cached, never the shared DB.
@@ -179,7 +193,10 @@ export function projectLockedStockLedger<T extends Row>(current: Row[], trades: 
           positionLinkReason: "Superseded or unapproved replacement of protected history; retained as audit evidence." };
       }
       if (target && !protectedIds.has(row.id) && sameScope(row, lock)
-        && row.appliedHoldingId === target.id && assetDateToIso(row.tradeDate)!
+        && (row.appliedHoldingId === target.id
+          || (row.contractNoteImportId && lock.baseline.reviewedEvidenceIsin
+            && clean(row.isin) === clean(lock.baseline.reviewedEvidenceIsin)))
+        && assetDateToIso(row.tradeDate)!
         < lock.throughDate && !retired.has(row.id)) {
         return { ...row, reconciliationLockExcluded: true,
           positionLinkReason: "New evidence predates protected history and requires explicit review." };
@@ -215,7 +232,10 @@ export async function assertStockLedgerMutation(tx: any, data: Row, kind: "creat
       < lock.throughDate) {
       const [source] = data.appliedHoldingId ? await tx.select().from(equityHoldings)
         .where(eq(equityHoldings.id, data.appliedHoldingId)) : [];
-      if (source && root(source) === lock.positionId && !authorizedPositions.get(tx)?.has(lock.positionId)) {
+      const reviewedBrokerEvidence = data.contractNoteImportId && lock.baseline.reviewedEvidenceIsin
+        && clean(data.isin) === clean(lock.baseline.reviewedEvidenceIsin);
+      if (((source && root(source) === lock.positionId) || reviewedBrokerEvidence)
+        && !authorizedPositions.get(tx)?.has(lock.positionId)) {
         throw new StockHistoryLockedError("This new entry predates protected history. Review locked history before adding a backdated transaction.");
       }
     }
