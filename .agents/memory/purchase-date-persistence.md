@@ -14,3 +14,9 @@ For LRS, the user explicitly reported that purchase dates were visible before th
 **Why:** A newly displayed statement position can lose continuity with previously saved dates without the historical date having been deleted.
 
 **How to apply:** Treat this as a reported import regression. Check the previous position and its effective corrections before asking the user to supply purchase dates again; any production restoration still requires exact identity matching and scoped approval.
+
+Recover a missing LRS display date from retained evidence without creating a replacement purchase or relinking transactions merely to populate that date.
+
+**Why:** The user requested recovery from earlier saved records because they may not remember the dates, while confirmed production financial history remains final. A purchase date is not proof of complete XIRR coverage.
+
+**How to apply:** Keep date continuity separate from cash-flow reconciliation; require the same owner, exact account and security identifier, preserve corrections, and leave conflicts unresolved rather than selecting a convenient date.

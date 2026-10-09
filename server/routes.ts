@@ -95,6 +95,7 @@ import {
 } from "./wealth-register-pdf-parser";
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { convertDbsHoldingToInr, dbsStatementImportLockIdentity } from "./dbs-statement-import";
+import { buildLrsPurchaseDateLookup } from "./lrs-purchase-date-continuity";
 import { reconcileDbsPreviewGroup, scopeDbsEntityEvidence } from "./dbs-lrs-preview-reconciliation";
 import { matchesWealthReconciliationReceipt, storeWealthReconciliationReceipt, validateWealthRegisterParseSession, type WealthRegisterParseSession } from "./wealth-register-session";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
@@ -4814,11 +4815,22 @@ export async function registerRoutes(
         userId,
         tenantId,
         "equity_holding",
-        rawLrsCandidates.flatMap((candidate) => candidate.holdings),
+        holdingRows,
       );
       const correctedLrsById = new Map(correctedLrsHoldings.map((holding) => [holding.id, holding]));
+      const lrsPortfolioById = new Map(lrsPortfolios.map(p => [p.id, p]));
+      const lrsSnapshotById = new Map(snapshotRows.map(snapshot => [snapshot.id, snapshot]));
+      const priorLrsPurchaseDate = buildLrsPurchaseDateLookup(
+        correctedLrsHoldings.map(holding => ({
+          ...holding,
+          entityId: holding.entityId || lrsPortfolioById.get(
+            lrsSnapshotById.get(holding.snapshotId!)?.portfolioId || "",
+          )?.entityId || null,
+        })),
+        lrsQuantityHistoryByHoldingId,
+      );
       const lrsCandidates = rawLrsCandidates.map((candidate) => {
-        const holdings = candidate.holdings.map((holding) => correctedLrsById.get(holding.id) || holding);
+        const holdings = candidate.holdings.map((holding) => ({ ...holding, ...correctedLrsById.get(holding.id) }));
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
           if (lrsMetadataByHoldingId.get(h.id)?.deletedAt) continue;
@@ -5033,7 +5045,8 @@ export async function registerRoutes(
             preferLinkedSettlementCash: isLrsCouponInstrument(investmentType),
           };
           const ledgerCashFlows = buildHoldingLedgerCashFlows(ledgerOptions);
-          const purchaseDate = deriveHoldingLedgerPurchaseDate(ledgerOptions) || h.purchaseDate || null;
+          const purchaseDate = deriveHoldingLedgerPurchaseDate(ledgerOptions) || h.purchaseDate
+            || priorLrsPurchaseDate(effectiveHolding, valuation.asOfDate || latest.asOfDate) || null;
           const displayMetrics = livePrice && (displayHolding.quantity || 0) > 0
             ? computeLiveHoldingMetrics({
                 quantity: displayHolding.quantity,
