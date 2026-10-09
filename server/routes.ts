@@ -289,6 +289,7 @@ import {
 } from "./lrs-record-history";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
 import { loadLrsImportContinuity, selectLrsImportPredecessor } from "./lrs-import-continuity";
+import { loadLrsDuplicateFilter, planLrsImportTransactions, LrsImportDuplicateConflict } from "./lrs-import-duplicates";
 import { registerLrsAggregateXirrRoute } from "./lrs-aggregate-xirr";
 import { registerLrsCategoryXirrRoute } from "./lrs-category-xirr";
 import { LrsReadCache } from "./lrs-read-cache";
@@ -7266,6 +7267,8 @@ export async function registerRoutes(
         }
         const priorLrsRows = isDbsStatement ? await loadLrsImportContinuity(tx, tenantId) : [];
         const claimedLrsPredecessors = new Set<string>();
+        const recordedLrsTransactions = isDbsStatement
+          ? await loadLrsDuplicateFilter(tx, tenantId, priorLrsRows) : null;
         const results: { portfolioName: string; holdings: number; classification: string | null; status: "imported" | "already imported" }[] = [];
         const statementSnapshots: string[] = [];
         const statementEvidenceKinds = new Set<string>();
@@ -7412,7 +7415,33 @@ export async function registerRoutes(
               });
             }
           }
-          for (const row of group.transactions || []) {
+          const matchDbsHolding = (row: any) => createdHoldings.find((holding: any) => {
+            const raw = holding.rawRowJson || {};
+            return row.securityCode && (raw.securityCode || raw.ISIN)
+              ? String(row.securityCode).trim().toUpperCase() === String(raw.securityCode || raw.ISIN).trim().toUpperCase()
+              : row.securityName && row.securityName === holding.companyName;
+          });
+          let transactionRows = group.transactions || [];
+          let duplicateTransactions = 0;
+          if (recordedLrsTransactions) {
+            try {
+              const planned = planLrsImportTransactions<any>(transactionRows, row => {
+                const paired = transactionRows.filter((candidate: any) => candidate.linkedEventId === row.linkedEventId &&
+                  candidate.legKind === "SECURITY" && !!row.linkedEventId);
+                const holding = matchDbsHolding(row) || (paired.length === 1 ? matchDbsHolding(paired[0]) : null);
+                const accounts = new Set(createdHoldings.map(holding => holding.accountId).filter(Boolean));
+                return { tenantId, entityId: group.selectedEntityId, accountId: holding?.accountId ||
+                  row.cashAccount || (accounts.size === 1 ? [...accounts][0]! : ""),
+                  securityCode: (holding?.rawRowJson as any)?.securityCode || row.securityCode };
+              }, recordedLrsTransactions);
+              transactionRows = planned.rows;
+              duplicateTransactions = planned.duplicateCount;
+            } catch (error) {
+              if (error instanceof LrsImportDuplicateConflict) throw new LedgerCorrectionError(409, error.message);
+              throw error;
+            }
+          }
+          for (const row of transactionRows) {
             const normalizeIdentity = (value: unknown) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
             const matchedHolding = createdHoldings.find((holding: any) => {
               const raw = holding.rawRowJson || {};
