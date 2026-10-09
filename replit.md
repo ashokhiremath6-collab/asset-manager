@@ -21,6 +21,14 @@ Equity Decision Desk is a professional equity portfolio management application d
 - If two genuinely different attempts fail, stop and report the exact blocker instead of continuing to iterate. State clearly what is done, what is unverified, and whether anything has been published.
 - When asked to stop, stop immediately: do not run one more check, restart, or background task. Give a concise status instead.
 
+## Direct Stocks reconciliation and contract-note continuity
+- Every subsequent approved reconciliation must have enforced history protection, not merely a matching calculation or label.
+- Future share actions are to be recorded through contract notes. Apply each genuinely new transaction incrementally to the existing confirmed position and ledger.
+- New contract notes must never replace, rebuild, redate, reprice, delete or reactivate previously confirmed or superseded history. Genuine new trades may change current units, cost and cash flows only by their own transaction effects; live valuations remain independent.
+- Repeated notes or overlapping fills are evidence, not additional transactions. Confirmation must be idempotent so a repeat import cannot apply the same trade twice.
+- Conflicting identity, quantities or historical evidence must stop the affected change for explicit review while leaving confirmed history intact. Changes to protected history require a separate, explicitly approved audited replacement.
+- Do not claim all positions are protected until their protection has been implemented and verified; apply these requirements to each subsequently approved reconciliation.
+
 ## Multi-Tenant Architecture Rules (apply to all NEW work; do NOT refactor existing routes/old code unless explicitly asked)
 
 1. Tenant-owned/private data must include `tenant_id`.
