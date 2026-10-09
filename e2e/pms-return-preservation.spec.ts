@@ -37,10 +37,18 @@ test("PMS summary combines dated cash flows and remains visible when empty", asy
   let rows: Record<string, unknown>[] = ["Fund A", "Fund B"].map((name, i) => ({
     id: `fund-${i}`, name, entityId: "owner", entityName: "Owner", currency: "INR",
     latestValue: 110, investedValue: 100, holdingsCount: 1, irr: null,
-    calculationStatus: "ok", calculationCurrency: "INR", calculationAsOfDate: "2026-01-01",
-    calculatedXirrPct: 10, asOfDate: "2026-01-01",
-    xirrCashFlows: [{ date: "2025-01-01", amount: -100 }, { date: "2026-01-01", amount: 110 }],
+    calculationStatus: "ok", calculationCurrency: "INR", calculationAsOfDate: i === 0 ? "2026-01-31" : "2026-02-28",
+    calculatedXirrPct: 10, asOfDate: i === 0 ? "2026-01-31" : "2026-02-28",
+    xirrCashFlows: [{ date: i === 0 ? "2025-01-31" : "2025-02-28", amount: -100 },
+      { date: i === 0 ? "2026-01-31" : "2026-02-28", amount: 110 }],
   }));
+  rows = rows.map(row => ({ ...row, xirrReview: [{
+    date: row.calculationAsOfDate, calculationAsOfDate: row.calculationAsOfDate,
+    calculationStatus: "ok", calculationCurrency: "INR", unavailableReason: null,
+    currentValue: row.latestValue, xirrCashFlows: row.xirrCashFlows,
+    includedFlowCount: 1, afterValuationFlowCount: 0, missingExtractedFlows: 0,
+    unreadableFlowRows: 0, invalidFlowCount: 0, missingOpeningInvestment: false,
+  }] }));
   const writes: string[] = [];
   await page.route("**/api/**", route => {
     if (route.request().method() !== "GET") writes.push(route.request().url());
@@ -53,6 +61,11 @@ test("PMS summary combines dated cash flows and remains visible when empty", asy
   await expect(page.getByTestId("text-pms-blended-xirr")).toHaveText("10.00%");
   await expect(page.getByTestId("pms-xirr-coverage")).toContainText("2 of 2 portfolios");
   await expect(page.getByTestId("pms-xirr-summary")).toContainText("not an average of returns");
+  await expect(page.getByTestId("pms-xirr-summary")).toContainText("2026-01-31 to 2026-02-28");
+  const working = page.getByTestId("pms-xirr-review");
+  await working.locator("summary").first().click();
+  await expect(working.getByText("Combined calculated XIRR: 10.00%", { exact: true })).toBeVisible();
+  await expect(working).toContainText("2 of 2 portfolios have calculable");
   rows = [];
   await page.reload();
   await page.getByTestId("fixture-asset").selectOption("pms");

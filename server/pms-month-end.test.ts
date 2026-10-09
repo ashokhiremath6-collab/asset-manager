@@ -66,6 +66,25 @@ test("headline, group totals and review combine the assumed month-end flows", ()
   rows[0].calculationStatus = "incomplete";
   assert.equal(summarizePmsReturns(rows).xirr, null, "never restore a weighted-average fallback");
 });
+test("different supported month-ends calculate without moving valuations or actual flows", () => {
+  const funds = [inputs("August fund", "2026-09-06"), inputs("September fund", "2026-09-30")];
+  const rows = funds.map(input => {
+    const result = calculatePmsStatementPerformance(input);
+    return { ...result, id: input.reportingFundName, name: input.reportingFundName, entityName: "Owner",
+      latestValue: result.currentValue, calculationAsOfDate: result.asOfDate, xirrReview: buildPmsXirrReview(input) };
+  });
+  const before = JSON.stringify(rows);
+  const summary = summarizePmsReturns(rows);
+  const review = reviewPmsXirr(rows);
+  assert.ok(summary.xirr != null && Number.isFinite(summary.xirr));
+  assert.ok(summary.xirr! < 20 && summary.xirr! > 18);
+  assert.equal(review.xirr, summary.xirr, "working must reproduce the headline");
+  assert.equal(review.includedPortfolios, 2);
+  assert.deepEqual(review.positions.map(p => p.evidence?.date), ["2026-08-31", "2026-09-30"]);
+  assert.match(summary.description, /2026-08-31 to 2026-09-30/);
+  assert.equal(JSON.stringify(rows), before, "no history or valuations are rewritten");
+  assert.equal(reviewPmsXirr(rows, "2026-09-30").xirr, null, "an explicit historical date still needs evidence for every fund");
+});
 test("date assumptions do not bypass opening or extracted-flow safeguards", () => {
   const input = inputs("Fund", "2026-09-06");
   input.flows = [{ ...opening, date: "2025-09-15" }];

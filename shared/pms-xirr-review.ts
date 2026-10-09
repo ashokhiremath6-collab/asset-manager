@@ -28,10 +28,10 @@ export interface PmsReviewRow {
 export function reviewPmsXirr(rows: PmsReviewRow[], requestedDate?: string) {
   const dates = Array.from(new Set(rows.flatMap(row => (row.xirrReview || []).map(e => e.date)))).sort().reverse();
   const commonDates = dates.filter(date => rows.every(row => row.xirrReview?.some(e => e.date === date)));
-  const date = requestedDate || commonDates[0] || dates[0] || null;
+  const date = requestedDate || null;
   const positions = rows.map(row => {
-    const evidence = row.xirrReview?.find(e => e.date === date);
     const latestEvidence = [...(row.xirrReview || [])].sort((a, b) => b.date.localeCompare(a.date))[0];
+    const evidence = requestedDate ? row.xirrReview?.find(e => e.date === date) : latestEvidence;
     const gaps: string[] = [];
     if (!evidence) {
       gaps.push(date ? `No saved statement valuation on ${date}.` : "No saved statement valuation.");

@@ -82,12 +82,12 @@ test("an explicit ledger correction replaces the earlier flow, including its cor
   assert.equal(result.xirrCashFlows?.filter(flow => flow.amount === -3500000).length, 1);
   assert.equal(result.xirrCashFlows?.find(flow => flow.amount === -3500000)?.date, "2018-06-01");
 });
-test("combined PMS XIRR uses actual pooled flows, refuses mixed currencies, missing history and different terminal dates", () => {
+test("combined PMS XIRR uses actual pooled flows and refuses mixed currencies, missing history and missing terminal dates", () => {
   const result = run();
   const row = { calculationStatus: "ok", calculationCurrency: "INR", calculationAsOfDate: result.asOfDate, xirrCashFlows: result.xirrCashFlows };
   const combined = calculateCombinedPmsXirr([row, row]);
   assert.ok(Math.abs(combined.xirr! - result.calculatedPostTaxXirr! * 100) < 0.00001);
   assert.equal(calculateCombinedPmsXirr([row, { ...row, calculationCurrency: "USD" }]).xirr, null);
   assert.equal(calculateCombinedPmsXirr([row, { ...row, calculationStatus: "incomplete" }]).xirr, null);
-  assert.equal(calculateCombinedPmsXirr([row, { ...row, calculationAsOfDate: "2026-07-31" }]).xirr, null);
+  assert.equal(calculateCombinedPmsXirr([row, { ...row, calculationAsOfDate: null }]).xirr, null);
 });

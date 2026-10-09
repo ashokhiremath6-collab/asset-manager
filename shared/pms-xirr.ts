@@ -18,8 +18,11 @@ export function selectPmsDisplayReturn(row: {
 
 export function summarizePmsReturns(rows: Array<Parameters<typeof calculateCombinedPmsXirr>[0][number] & Parameters<typeof selectPmsDisplayReturn>[0] & { latestValue: number }>) {
   const combined = calculateCombinedPmsXirr(rows);
+  const dates = [...new Set(rows.map(row => row.calculationAsOfDate).filter((date): date is string => !!date))].sort();
+  const valuationBasis = dates.length === 1 ? `as of ${dates[0]}`
+    : `using each portfolio's latest month-end valuation (${dates[0]} to ${dates[dates.length - 1]}); values are not carried forward to one common date`;
   if (combined.xirr != null) return { ...combined, label: "Combined calculated XIRR",
-    description: `Combined dated cash flows across ${rows.length} portfolios as of ${rows[0].calculationAsOfDate}; not an average of returns.` };
+    description: `Combined dated cash flows across ${rows.length} portfolios ${valuationBasis}; not an average of returns.` };
   return { ...combined, label: "Combined calculated XIRR",
     description: "No weighted-average or partial-portfolio return is substituted." };
 }
@@ -35,8 +38,10 @@ export function calculateCombinedPmsXirr(rows: Array<{
   const reason = !rows.length ? "No portfolios in this view."
     : includedPortfolios !== rows.length ? "Complete cash-flow history is required for every portfolio in this view."
     : currencies.size !== 1 || currencies.has(undefined) ? "Different calculation currencies cannot be combined."
-    : dates.size !== 1 || dates.has(undefined) || dates.has(null) ? "Matching terminal statement dates are required for a combined portfolio XIRR."
+    : dates.has(undefined) || dates.has(null) || dates.has("") ? "A dated terminal statement valuation is required for every portfolio."
     : null;
+  // Each validated portfolio contributes its terminal value on its own date.
+  // Different reporting month-ends do not require guessed common-date values.
   const xirr = reason ? null : calculateXIRR(rows.flatMap(row => row.xirrCashFlows!.map(flow => ({
     date: new Date(`${flow.date}T00:00:00Z`), amount: flow.amount,
   }))));

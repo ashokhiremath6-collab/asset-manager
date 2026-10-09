@@ -13,15 +13,15 @@ export function PmsXirrReview({ rows }: { rows: PmsReviewRow[] }) {
     <div className="mt-4 space-y-4 text-sm">
       <p>Scope: {rows.length} portfolios in the sidebar family scope, matching the headline. Contributions are negative; cash received is positive. Closing values are added once. Internal stock trades and retained dividends are not external cash flows.</p>
       <p>Approved reporting basis: mid-month PMS reports represent the preceding month-end; existing month-end dates stay unchanged. Clearview’s 26 August 2026 value is assumed unchanged at 31 August. Original statement dates and actual cash-flow dates are retained. Later cash movements wait for a later valuation.</p>
-      <label className="flex flex-wrap items-center gap-2">Closing statement date
+      <label className="flex flex-wrap items-center gap-2">Valuation basis
         <select className="rounded border bg-background p-2" value={review.date || ""} onChange={e => setRequested(e.target.value)}>
-          {!review.dates.length && <option value="">No statement dates available</option>}
+          <option value="">Latest month-end statement for each portfolio</option>
           {review.dates.map(date => <option key={date} value={date}>{date}{review.commonDates.includes(date) ? " — all portfolios have a valuation on the reporting basis" : ""}</option>)}
         </select>
       </label>
-      {!review.commonDates.length && <p className="text-amber-700">No common valuation date under the approved reporting basis. No additional values are estimated, carried forward or treated as zero.</p>}
+      {!review.date && <p className="text-muted-foreground">Each portfolio uses its own latest month-end valuation. No values are estimated or carried forward to a common date; actual cash-flow dates are unchanged.</p>}
       <p className="font-semibold">{review.xirr == null ? `Combined XIRR unavailable: ${review.reason || "The recorded cash flows do not support a solvable XIRR."}` : `Combined calculated XIRR: ${review.xirr.toFixed(2)}%`}</p>
-      <p>{review.includedPortfolios} of {rows.length} portfolios have calculable cash flows at the selected date. No partial subset is presented as the whole portfolio.</p>
+      <p>{review.includedPortfolios} of {rows.length} portfolios have calculable cash flows on this valuation basis. No partial subset is presented as the whole portfolio.</p>
       {review.positions.map(p => <div key={p.id} className="rounded border p-3 space-y-2">
         <div className="flex flex-wrap justify-between gap-2"><strong>{p.name} · {p.entityName || "Unassigned"}</strong><Link className="underline" href={`/pms/${p.id}`}>Review portfolio</Link></div>
         {p.gaps.length ? <ul className="list-disc pl-5 text-amber-700">{p.gaps.map(g => <li key={g}>{g}</li>)}</ul> : <p>Ready at this date in {p.evidence?.calculationCurrency}.</p>}
