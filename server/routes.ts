@@ -288,6 +288,7 @@ import {
   registerLrsRecordHistoryRoutes,
 } from "./lrs-record-history";
 import { calculateLrsHistoryXirr } from "./lrs-xirr";
+import { loadLrsImportContinuity, selectLrsImportPredecessor } from "./lrs-import-continuity";
 import { registerLrsAggregateXirrRoute } from "./lrs-aggregate-xirr";
 import { registerLrsCategoryXirrRoute } from "./lrs-category-xirr";
 import { LrsReadCache } from "./lrs-read-cache";
@@ -7261,7 +7262,10 @@ export async function registerRoutes(
       const created = await withTenantDbContext(userId, tenantId, async tx => {
         if (isDbsStatement) {
           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`dbs-statement-import:${tenantId}:${validation.session.fileHash || "unknown"}`}))`);
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`lrs-import-continuity:${tenantId}`}))`);
         }
+        const priorLrsRows = isDbsStatement ? await loadLrsImportContinuity(tx, tenantId) : [];
+        const claimedLrsPredecessors = new Set<string>();
         const results: { portfolioName: string; holdings: number; classification: string | null; status: "imported" | "already imported" }[] = [];
         const statementSnapshots: string[] = [];
         const statementEvidenceKinds = new Set<string>();
@@ -7349,10 +7353,25 @@ export async function registerRoutes(
           statementSnapshots.push(snapshot.id);
           statementEvidenceKinds.add(snapshotEvidenceKind || "HISTORY_ONLY");
           const holdingsToInsert = [];
+          const continuityToInsert = new Map<string, ReturnType<typeof selectLrsImportPredecessor>>();
           for (const holding of group.holdings) {
             const resolved = isDbsStatement
               ? { entityId: group.selectedEntityId, needsReview: false }
               : await resolveEntityId(holding.entityName || "", userId, tenantId, tx);
+            const continuity = isDbsStatement
+              ? selectLrsImportPredecessor(priorLrsRows, holding, group.selectedEntityId,
+                group.reportDate || asOfDate, group.investmentCurrency)
+              : null;
+            if (continuity?.status === "ambiguous") {
+              throw new LedgerCorrectionError(409, `Multiple preceding LRS positions match ${holding.companyName}. Nothing was imported; confirmed history is unchanged.`);
+            }
+            if (continuity?.status === "linked") {
+              if (claimedLrsPredecessors.has(continuity.predecessorId)) {
+                throw new LedgerCorrectionError(409, `Multiple incoming LRS positions claim the same preceding position for ${holding.companyName}. Nothing was imported.`);
+              }
+              claimedLrsPredecessors.add(continuity.predecessorId);
+              continuityToInsert.set(continuity.predecessorId, continuity);
+            }
             holdingsToInsert.push({
               snapshotId: snapshot.id,
               entityId: resolved.entityId,
@@ -7374,16 +7393,25 @@ export async function registerRoutes(
               gainValue: holding.gainValue || null,
               gainPct: holding.gainPct || null,
               irr: holding.irrPct ?? null,
-              purchaseDate: null,
+              purchaseDate: continuity?.status === "linked" ? continuity.purchaseDate : null,
               needsReview: isDbsStatement ? false : holding.needsReview || resolved.needsReview,
               rawHoldingText: holding.rawHoldingText || holding.companyName,
               rawRowJson: {
                 ...(holding.rawRowJson || {}),
                 investmentCurrency: holding.currency || group.investmentCurrency,
+                ...(continuity?.status === "linked" ? { supersedesHoldingId: continuity.predecessorId } : {}),
               },
             });
           }
           const createdHoldings = await storage.createHoldings(holdingsToInsert, tx);
+          for (const holding of createdHoldings) {
+            const continuity = continuityToInsert.get((holding.rawRowJson as any)?.supersedesHoldingId);
+            if (continuity?.status === "linked" && Object.keys(continuity.metadata).length) {
+              await tx.insert(lrsEntryMetadata).values({
+                ...continuity.metadata, tenantId, holdingId: holding.id, isManualEntry: false,
+              });
+            }
+          }
           for (const row of group.transactions || []) {
             const normalizeIdentity = (value: unknown) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
             const matchedHolding = createdHoldings.find((holding: any) => {
