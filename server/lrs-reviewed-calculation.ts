@@ -30,7 +30,7 @@ type Row = {
   legKind?: string | null; linkedEventId?: string | null;
   correctionOfTransactionId?: string | null;
   sourceFileHash?: string | null;
-  evidenceJson?: { settlementStatus?: string } | null;
+  evidenceJson?: { settlementStatus?: string; confirmedMetaHistory?: boolean } | null;
 };
 
 const unitAction = (action?: string | null) =>
@@ -167,12 +167,29 @@ export function applyConfirmedMetaHistory<T extends Row>(source: T[]): T[] {
   if (sale.legKind !== "CASH" || sale.signedCashAmount == null ||
     Math.fround(sale.signedCashAmount) !== Math.fround(20793.34)) return source;
   const approved = new Map(facts.map(fact => [fact[0], fact]));
-  return selected.map(row => {
+  const incomeDuplicates = [
+    ["0967370b-3ac4-4da7-bf0f-457c1f74454d", "2025-06-26", 169.05, "2f4bc553-7fd8-4057-a98d-1aa79f430ada"],
+    ["a4fe5de3-d1b0-4310-8513-52b4efc2a5f9", "2025-06-26", 169.05, "2f4bc553-7fd8-4057-a98d-1aa79f430ada"],
+    ["3691c3c4-e6bf-4f4a-9469-ec5423632fcf", "2026-03-25", 70.19, "94efeec4-f031-465f-aa0a-ab0a7650c6f3"],
+  ] as const;
+  const redundantIncomeIds = new Set<string>();
+  for (const [id, date, amount, receiptId] of incomeDuplicates) {
+    const duplicate = byId.get(id), receipt = byId.get(receiptId);
+    if (duplicate && receipt && samePosition(anchor, duplicate) && samePosition(anchor, receipt) &&
+      duplicate.action === "DIVIDEND" && receipt.action === "DIVIDEND" &&
+      duplicate.tradeDate === date && duplicate.currency === "USD" && receipt.currency === "USD" &&
+      Math.fround(Number(duplicate.amount)) === Math.fround(amount) &&
+      Math.fround(Number(receipt.signedCashAmount)) === Math.fround(amount) &&
+      days(receipt.valueDate || receipt.tradeDate, date) <= 1 &&
+      receipt.evidenceJson?.settlementStatus === "SETTLED") redundantIncomeIds.add(id);
+  }
+  return selected.filter(row => !redundantIncomeIds.has(row.id || "")).map(row => {
     const fact = approved.get(row.id as typeof facts[number][0]);
     if (!fact) return row;
     const amount = fact[8], quantity = fact[0] === facts[8][0] ? 35 : fact[3];
     return { ...row, tradeDate: fact[6], valueDate: fact[6], quantity, price: fact[7], amount,
       signedCashAmount: fact[1] === "BUY" ? -amount : amount,
-      legKind: null, linkedEventId: null };
+      legKind: null, linkedEventId: null,
+      evidenceJson: { ...row.evidenceJson, confirmedMetaHistory: true } };
   });
 }

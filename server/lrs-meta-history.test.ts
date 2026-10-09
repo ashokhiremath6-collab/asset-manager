@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { applyConfirmedMetaHistory } from "./lrs-reviewed-calculation";
+import { importedDisplay, loadEffectiveLrsLedgerCashFlows, loadEffectiveLrsRecordHistory } from "./lrs-record-history";
 
 const facts: Array<[string, string, string, number, number | null, number]> = [
   ["8d3a143e-11bf-471e-a6ea-c9a3be4957c8", "BUY", "2020-08-10", 70, 274.53, 19217.1],
@@ -32,6 +33,8 @@ test("confirmed Meta history restores the sale, exact dates and cash amounts wit
   assert.equal(result[8].tradeDate, "2026-08-06");
   assert.equal(result[8].signedCashAmount, 20793.34);
   assert.equal(result.length, 9);
+  assert.equal(importedDisplay(result[1] as any).amount, 29067.83);
+  assert.equal(importedDisplay(result[8] as any).quantity, 35);
   assert.equal(JSON.stringify(source), before);
 });
 test("later corrections, incomplete evidence and unrelated owners cannot acquire the Meta repair", () => {
@@ -41,4 +44,39 @@ test("later corrections, incomplete evidence and unrelated owners cannot acquire
   assert.equal(applyConfirmedMetaHistory(other), other);
   const incomplete = rows().slice(1);
   assert.equal(applyConfirmedMetaHistory(incomplete), incomplete);
+});
+test("history API and XIRR use the same nine confirmed trades and single settled dividend receipt", async () => {
+  const transactions: any[] = rows();
+  transactions.push({ ...transactions[0], id: "2f4bc553-7fd8-4057-a98d-1aa79f430ada",
+    action: "DIVIDEND", tradeDate: "2025-06-25", valueDate: "2025-06-26",
+    quantity: 0, price: null, amount: 14446.219, signedCashAmount: Math.fround(169.05),
+    legKind: "CASH", linkedEventId: "income", evidenceJson: { settlementStatus: "SETTLED" } });
+  for (const id of ["0967370b-3ac4-4da7-bf0f-457c1f74454d", "a4fe5de3-d1b0-4310-8513-52b4efc2a5f9"]) {
+    transactions.push({ ...transactions[0], id, action: "DIVIDEND", tradeDate: "2025-06-26",
+      quantity: 0, price: null, amount: Math.fround(169.05), signedCashAmount: null,
+      correctionOfTransactionId: `original-${id}` });
+  }
+  transactions.forEach(row => { row.appliedHoldingId = "dcbaabbb-33bc-4068-8401-2cbcd4290445"; });
+  const holding: any = { id: transactions[0].appliedHoldingId, snapshotId: "snapshot",
+    entityId: transactions[0].entityId, accountId: "S-392549-0", companyName: "Meta Platforms Inc",
+    currency: "INR", quantity: 296, rawRowJson: { securityCode: "META UW", nativeCurrency: "USD",
+      nativeCurrentValue: 214653.28, nativeMarketPrice: 725.18 } };
+  const snapshot: any = { tenantId: transactions[0].tenantId, trades: transactions, events: [],
+    rows: [{ holding, portfolio: { id: "portfolio", entityId: holding.entityId, currency: "USD" },
+      metadata: { investmentType: "ORDINARY SHARES" }, snapshotAsOfDate: "2026-09-30" }],
+    correctedHoldings: new Map([[holding.id, holding]]) };
+  const before = JSON.stringify(snapshot);
+  const tx: any = new Proxy({}, { get() { throw new Error("Unexpected database access"); } });
+  const history = await loadEffectiveLrsRecordHistory(tx, snapshot.tenantId, holding.id, snapshot);
+  const ledger = await loadEffectiveLrsLedgerCashFlows(tx, snapshot.tenantId, holding.id, undefined, undefined,
+    { snapshot, nativeOnly: true, reviewedCalculation: true });
+  assert.equal(history?.filter(row => row.action === "BUY").length, 5);
+  assert.equal(history?.filter(row => row.action === "SELL").length, 4);
+  assert.equal(history?.filter(row => row.action === "DIVIDEND").length, 1);
+  assert.equal(history?.find(row => row.id === facts[1][0])?.amount, 29067.83);
+  assert.equal(ledger?.purchasedQuantity, 600);
+  assert.equal(ledger?.soldQuantity, 304);
+  assert.equal(ledger?.projectedQuantity, 296);
+  assert.equal(ledger?.cashFlows.length, 10);
+  assert.equal(JSON.stringify(snapshot), before);
 });

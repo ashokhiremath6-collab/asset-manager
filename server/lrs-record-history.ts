@@ -327,7 +327,10 @@ export function importedDisplay(row: typeof tradeTransactions.$inferSelect) {
   const price = income ? null : Number(row.price ?? 0);
   const fees = income ? 0 : Number(row.charges ?? 0);
   const amount = income ? Math.abs(Number(row.signedCashAmount ?? row.amount))
-    : deriveLrsHistoryAmount({ action: action as "BUY" | "SELL", quantity: quantity!, price: price!, fees });
+    : row.evidenceJson?.confirmedMetaHistory === true && row.signedCashAmount != null &&
+      Number.isFinite(Number(row.signedCashAmount))
+      ? Math.abs(Number(row.signedCashAmount))
+      : deriveLrsHistoryAmount({ action: action as "BUY" | "SELL", quantity: quantity!, price: price!, fees });
   return {
     id: row.id,
     version: 1,
