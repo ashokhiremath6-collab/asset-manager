@@ -21,11 +21,43 @@ test("a calculated PMS and missing ledgers do not hide other statement returns",
   await expect(page.getByTestId("text-pms-xirr-reported:owner")).toHaveText("21.39%");
   await expect(page.getByTestId("text-pms-xirr-calculated:owner")).toHaveText("19.25%");
   await expect(page.getByTestId("text-pms-xirr-zero:owner")).toHaveText("0.00%");
-  await expect(page.getByTestId("text-pms-blended-xirr")).toHaveText("—");
+  await expect(page.getByTestId("pms-xirr-summary")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "PMS Portfolio XIRR" })).toBeVisible();
+  await expect(page.getByTestId("text-pms-blended-xirr")).toHaveText("Unavailable");
+  await expect(page.getByTestId("pms-xirr-coverage")).toContainText("0 of 4 portfolios");
   await expect(page.getByText("Combined calculated XIRR", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("Complete cash-flow history is required for every portfolio in this view.").first()).toBeVisible();
   await page.getByRole("button", { name: "Detailed", exact: true }).click();
   await expect(page.getByTestId("text-pms-irr-reported")).toHaveText("21.39%");
   await expect(page.getByTestId("text-pms-irr-calculated")).toHaveText("19.25%");
   await expect(page.getByTestId("text-pms-irr-zero")).toHaveText("0.00%");
+});
+
+test("PMS summary combines dated cash flows and remains visible when empty", async ({ page }) => {
+  let rows: Record<string, unknown>[] = ["Fund A", "Fund B"].map((name, i) => ({
+    id: `fund-${i}`, name, entityId: "owner", entityName: "Owner", currency: "INR",
+    latestValue: 110, investedValue: 100, holdingsCount: 1, irr: null,
+    calculationStatus: "ok", calculationCurrency: "INR", calculationAsOfDate: "2026-01-01",
+    calculatedXirrPct: 10, asOfDate: "2026-01-01",
+    xirrCashFlows: [{ date: "2025-01-01", amount: -100 }, { date: "2026-01-01", amount: 110 }],
+  }));
+  const writes: string[] = [];
+  await page.route("**/api/**", route => {
+    if (route.request().method() !== "GET") writes.push(route.request().url());
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ json: path === "/api/portfolios/pms-list" ? rows
+      : path === "/api/entities" ? [{ id: "owner", name: "Owner" }] : [] });
+  });
+  await page.goto("/asset-entry-menu-test.html");
+  await page.getByTestId("fixture-asset").selectOption("pms");
+  await expect(page.getByTestId("text-pms-blended-xirr")).toHaveText("10.00%");
+  await expect(page.getByTestId("pms-xirr-coverage")).toContainText("2 of 2 portfolios");
+  await expect(page.getByTestId("pms-xirr-summary")).toContainText("not an average of returns");
+  rows = [];
+  await page.reload();
+  await page.getByTestId("fixture-asset").selectOption("pms");
+  await expect(page.getByTestId("pms-xirr-summary")).toBeVisible();
+  await expect(page.getByTestId("text-pms-blended-xirr")).toHaveText("Unavailable");
+  await expect(page.getByTestId("pms-xirr-summary")).toContainText("No portfolios in this view.");
+  expect(writes).toEqual([]);
 });

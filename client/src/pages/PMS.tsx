@@ -424,7 +424,7 @@ export default function PMS() {
 
       {/* Summary stats */}
       {!isLoading && (pmsList?.length ?? 0) > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" data-testid="pms-summary-banner">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" data-testid="pms-summary-banner">
           <Card className="border-border/60">
             <CardContent className="px-5 py-4">
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total AUM</p>
@@ -448,12 +448,23 @@ export default function PMS() {
               <p className="text-xs text-muted-foreground mt-0.5">{entityOptions.join(" · ") || "—"}</p>
             </CardContent>
           </Card>
-          <Card className="border-border/60">
-            <CardContent className="px-5 py-4">
-              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">{blendedXirr.label}</p>
+        </div>
+      )}
+
+      {!isLoading && (
+        <Card className="border-border/60" data-testid="pms-xirr-summary">
+          <CardContent className="px-5 py-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <h2 className="text-sm font-semibold">PMS Portfolio XIRR</h2>
+                <p className="text-xs text-muted-foreground mt-1">{blendedXirr.label}</p>
+                <p className="text-xs text-muted-foreground mt-1" data-testid="pms-xirr-coverage">
+                  Cash-flow history available for {blendedXirr.includedPortfolios} of {globalPortfolioCount} portfolios in the sidebar scope.
+                </p>
+              </div>
               <p
                 className={cn(
-                  "text-2xl font-bold font-mono tracking-tight mt-1.5",
+                  "text-2xl font-bold font-mono tracking-tight sm:text-right",
                   blendedXirr.xirr == null
                     ? "text-muted-foreground"
                     : blendedXirr.xirr >= 0
@@ -462,14 +473,14 @@ export default function PMS() {
                 )}
                 data-testid="text-pms-blended-xirr"
               >
-                {blendedXirr.xirr == null ? "—" : `${blendedXirr.xirr.toFixed(2)}%`}
+                {blendedXirr.xirr == null ? "Unavailable" : `${blendedXirr.xirr.toFixed(2)}%`}
               </p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {blendedXirr.reason || blendedXirr.description}
-              </p>
-            </CardContent>
-          </Card>
-        </div>
+            </div>
+            <p className="text-xs text-muted-foreground mt-3">
+              {blendedXirr.reason || blendedXirr.description}
+            </p>
+          </CardContent>
+        </Card>
       )}
 
       {!isLoading && globalBase.length > 0 && <>
