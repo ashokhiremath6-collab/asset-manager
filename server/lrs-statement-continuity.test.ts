@@ -87,3 +87,57 @@ test("combined XIRR excludes ELNs, cash and flagged missing history without aver
   assert.equal(result.excludedElnLineageCount, 1);
   assert.match(result.reason!, /Missing history/);
 });
+test("explicit statement links retain confirmed manual history and select one terminal position", async () => {
+  const first = { ...row("manual", "2025-01-31", { quantity: 1, currency: "USD" }),
+    metadata: { isManualEntry: true, investmentType: "ORDINARY SHARES", advisorId: "adviser",
+      valuationDate: "2025-01-31" } };
+  const next = row("next", "2025-02-28", { quantity: 1, currentValue: 120, currency: "USD",
+    rawRowJson: { investmentCurrency: "USD", securityCode: "ASML UW", supersedesHoldingId: "manual" } });
+  const last = row("last", "2025-03-31", { quantity: 1, currentValue: 130, currency: "USD",
+    rawRowJson: { investmentCurrency: "USD", securityCode: "ASML UW", supersedesHoldingId: "next" } });
+  const rows: any[] = [first, next, last].map(value => ({ ...value,
+    portfolio: { id: "portfolio", entityId: "owner", currency: "USD" } }));
+  const lookup = buildLrsStatementContinuity(rows);
+  assert.deepEqual(new Set(lookup.get("manual")!.ids), new Set(["manual", "next", "last"]));
+  assert.equal(lookup.get("next")!.head.holding.id, "last");
+  const snapshot: LrsHistoryReadSnapshot = { tenantId: "tenant", rows, events: [],
+    correctedHoldings: new Map(rows.map(value => [value.holding.id, value.holding])),
+    trades: [{ id: "buy", tenantId: "tenant", appliedHoldingId: "manual", entityId: "owner",
+      portfolioId: "portfolio", action: "BUY", quantity: 1, price: 100, amount: 100,
+      currency: "USD", tradeDate: "2025-01-01" }] as any };
+  const before = JSON.stringify(snapshot);
+  const tx: any = new Proxy({}, { get() { throw new Error("Unexpected database operation"); } });
+  for (const id of ["manual", "next", "last"]) {
+    const terminal = await loadEffectiveLrsCurrentHolding(tx, "tenant", id, snapshot);
+    const ledger = await loadEffectiveLrsLedgerCashFlows(tx, "tenant", id, undefined, undefined,
+      { snapshot, nativeOnly: true });
+    assert.equal(terminal?.holdingId, "last");
+    assert.equal(terminal?.currentValue, 130);
+    assert.equal(terminal?.advisorId, "adviser");
+    assert.equal(terminal?.valuationDate, "2025-03-31");
+    assert.equal(ledger?.cashFlows.length, 1);
+    assert.equal(ledger?.projectedQuantity, 1);
+  }
+  assert.equal(JSON.stringify(snapshot), before);
+});
+test("explicit cross-owner links, branching chains and cycles are unavailable rather than merged", () => {
+  const first = row("first", "2025-01-31");
+  const linked = (id: string, predecessor: string, patch: any = {}) => row(id, "2025-02-28", {
+    rawRowJson: { investmentCurrency: "USD", securityCode: "ASML UW", supersedesHoldingId: predecessor }, ...patch });
+  assert.ok(buildLrsStatementContinuity([first, linked("other", "first", { entityId: "other-owner" })])
+    .invalidIds.has("other"));
+  const branch = buildLrsStatementContinuity([first, linked("a", "first"), linked("b", "first")]);
+  assert.ok(branch.invalidIds.has("first"));
+  assert.equal(branch.has("a"), false);
+  const cycle = buildLrsStatementContinuity([linked("a", "b"), linked("b", "a")]);
+  assert.ok(cycle.invalidIds.has("a"));
+});
+test("adding a persisted connection keeps older exact-account statement evidence in the same calculation", () => {
+  const legacy = row("legacy", "2024-12-31");
+  const prior = row("prior", "2025-06-30");
+  const current = row("current", "2025-09-30", {
+    rawRowJson: { investmentCurrency: "USD", securityCode: "ASML UW", supersedesHoldingId: "prior" } });
+  const lookup = buildLrsStatementContinuity([current, prior, legacy]);
+  assert.deepEqual(new Set(lookup.get("current")!.ids), new Set(["legacy", "prior", "current"]));
+  assert.equal(lookup.get("legacy")!.head.holding.id, "current");
+});

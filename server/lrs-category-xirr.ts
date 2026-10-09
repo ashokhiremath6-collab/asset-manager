@@ -83,7 +83,7 @@ export function registerLrsCategoryXirrRoute(app: Express, deps: Dependencies) {
             : [];
           const source = continuity?.get(row.id);
           const reviewed = isReviewedLrsPosition(row.id) || source?.ids.some(isReviewedLrsPosition);
-          if (reviewed && source) calculationAliases.set(row.id, source.head.holding.id);
+          if (source) calculationAliases.set(row.id, source.head.holding.id);
           const revisedHistory = !reviewed
             && history?.some(item => item.isRecordHistoryRevision) ? history : null;
           const ledger = revisedHistory ? null

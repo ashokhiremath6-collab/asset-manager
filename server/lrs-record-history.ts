@@ -234,6 +234,19 @@ async function loadLineage(tx: TenantDbTx, tenantId: string, targetId: string, s
   const byId = new Map(rows.map((row) => [row.holding.id, row as ScopedHolding]));
   const target = byId.get(targetId);
   if (!target) return null;
+  if (statementContinuity) {
+    let lookup = snapshot ? statementContinuityBySnapshot.get(snapshot) : undefined;
+    if (!lookup) {
+      lookup = buildLrsStatementContinuity(rows as ScopedHolding[]);
+      if (snapshot) statementContinuityBySnapshot.set(snapshot, lookup);
+    }
+    if (lookup.invalidIds.has(targetId)) return null;
+    const linked = lookup.get(targetId);
+    if (linked) return {
+      target, current: { ...linked.head, metadata: linked.metadata } as ScopedHolding,
+      ids: linked.ids,
+    };
+  }
 
   const adjacency = new Map<string, Set<string>>();
   const connect = (left: string, right: string | null) => {

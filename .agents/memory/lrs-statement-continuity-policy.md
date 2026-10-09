@@ -8,3 +8,9 @@ Every newly read LRS statement must connect to the preceding confirmed account a
 **Why:** The user reported recurring reconciliation differences and lost purchase dates and assignments after newer statement imports, and required continuity on every future statement.
 
 **How to apply:** Plan LRS imports around permanent, exact owner/account/security/native-currency identity and retained confirmed history. Repeated statement observations must not become repeated transactions. If continuity cannot be established safely, isolate the incoming exception rather than silently replacing confirmed records or forcing the user to reconcile the whole portfolio again.
+
+Confirmed manual history remains part of a position when a later statement explicitly succeeds it. Explicit reviewed continuity takes precedence over grouping rows merely by statement date.
+
+**Why:** A new statement must not detach confirmed purchase history or make the same position appear twice in combined returns.
+
+**How to apply:** Use the same connected position history for individual and combined calculations. Missing or conflicting links are unavailable evidence, not permission to invent history or rewrite confirmed records.
