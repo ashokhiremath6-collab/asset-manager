@@ -18,7 +18,8 @@ export async function loadApprovedFlexiOctoberState(tx: TenantDbTx, tenantId: st
   if (receipts.length > 1) throw new Error("Multiple approval receipts exist. Nothing was changed.");
   // Durable even after a later statement, correction, reversal or removal:
   // replaying this fixed approval must never recreate the investment.
-  if (receipts.length === 1) return { applicable: true, applied: true, holdingId: f.holdingId } as const;
+  if (receipts.length === 1) return { applicable: true, applied: true,
+    appliedAt: receipts[0].createdAt, holdingId: f.holdingId } as const;
   const [owner] = await tx.select().from(entities).where(and(
     eq(entities.tenantId, tenantId), eq(entities.id, f.entityId)));
   const [book] = await tx.select().from(portfolios).where(and(

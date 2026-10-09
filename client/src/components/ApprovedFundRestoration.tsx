@@ -7,7 +7,7 @@ const endpoints = {
   "hdfc-flexi-october": "/api/portfolio-integrity/hdfc-flexi-october-purchase",
 };
 type RepairStatus = {
-  applicable: boolean; applied?: boolean; canApply?: boolean; message?: string;
+  applicable: boolean; applied?: boolean; appliedAt?: string | null; canApply?: boolean; message?: string;
 };
 async function statusRequest(endpoint: string): Promise<RepairStatus> {
   const response = await fetch(endpoint, { credentials: "include" });
@@ -42,6 +42,12 @@ export function ApprovedFundRestoration({ kind = "digital-india" }: {
     },
   });
   if (status.isPending || (!status.isError && !status.data?.applicable)) return null;
+  // Expire only completed notices, using the saved audit date rather than a
+  // browser-local dismissal. Pending repairs and errors remain visible.
+  const appliedAt = status.data?.appliedAt ? Date.parse(status.data.appliedAt) : NaN;
+  if (!status.isError && !status.data?.message && !apply.isError &&
+      status.data?.applied && Number.isFinite(appliedAt) &&
+      Date.now() >= appliedAt + 7 * 24 * 60 * 60 * 1000) return null;
   return <section className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2"
     aria-label={overnight ? "Approved HDFC Overnight fund repair" : hdfcFlexiOctober
       ? "Approved HDFC Flexi Cap October SIP repair" : "Approved Digital India fund repair"}

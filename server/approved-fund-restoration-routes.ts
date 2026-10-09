@@ -42,6 +42,7 @@ async function loadRepairState(tx: TenantDbTx, tenantId: string) {
         and(eq(equityHoldings.isin, fund.isin), eq(equityHoldings.accountId, fund.accountId)))));
   const restored = matches.find(r => isApprovedFundRestoration(r.holding));
   if (restored && matches.length === 1) return { applicable: true, applied: true,
+    appliedAt: audit.find(r => (r.afterValues as any)?.approvedFundRestoration)?.createdAt ?? null,
     portfolioId: restored.book.id, holdingId: restored.holding.id,
     summary: approvedFundHistorySummary(rows) } as const;
   if (matches.length) throw new Error("A matching fund record already exists; it must not be duplicated.");

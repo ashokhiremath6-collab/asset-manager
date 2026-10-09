@@ -30,6 +30,7 @@ async function setup(page: Page) {
   });
   await page.goto("/mutual-funds-cas-import-test.html");
   await expect(page.getByTestId("row-mf-holding-fund-a")).toBeVisible();
+  await expect(page.getByTestId("text-mf-folio-fund-a")).toHaveText("Folio: TEST-FOLIO");
   return state;
 }
 

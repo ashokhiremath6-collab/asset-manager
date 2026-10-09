@@ -18,6 +18,7 @@ export async function loadApprovedOvernightState(tx: TenantDbTx, tenantId: strin
     sql`${holdingCorrections.afterValues}->${receiptKey}->>'repairId' = ${f.id}`));
   if (receipts.length > 1) throw new Error("Multiple repair receipts exist. Nothing was changed.");
   if (receipts.length === 1) return { applicable: true, applied: true,
+    appliedAt: receipts[0].createdAt,
     holdingId: receipts[0].holdingId } as const;
   const [owner] = await tx.select().from(entities).where(and(
     eq(entities.tenantId, tenantId), eq(entities.id, f.entityId)));

@@ -1126,6 +1126,12 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                           {h.nameCaption && (
                             <div className="text-[11px] text-muted-foreground mt-0.5">{h.nameCaption}</div>
                           )}
+                          {h.folio && (
+                            <div className="text-[11px] text-muted-foreground mt-0.5"
+                              data-testid={`text-${testIdPrefix}-folio-${h.id}`}>
+                              Folio: {h.folio}
+                            </div>
+                          )}
                           {h.subLabel && !h.subLabelTitle && (
                             <div className="text-[11px] text-muted-foreground lowercase mt-0.5">{h.subLabel.toLowerCase()}</div>
                           )}
