@@ -8,17 +8,37 @@ export const patelReview = {
     { date: "2025-12-23", quantity: 8225, price: 27, amount: 222075 },
   ],
   reportedSalePrice: 24.02,
+  purchaseIdPrefix: "reviewed-patel-purchase",
 };
-const purchaseId = (date: string) => `reviewed-patel-purchase:${date}`;
-const owned = (row: Row) => row.tenantId === patelReview.tenantId
-  && row.portfolioId === patelReview.portfolioId && row.entityId === patelReview.entityId
-  && row.currency === patelReview.currency && row.isin === patelReview.isin;
-const saleSource = (row: Row) => owned(row) && row.contractNoteImportId === patelReview.noteId;
-const buySource = (row: Row) => owned(row)
-  && patelReview.purchases.some(purchase => row.id === purchaseId(purchase.date));
+export const siemensReview = {
+  ...sgClosedReviews.find(review => review.isin === "INE003A01024")!,
+  purchases: [
+    { date: "2025-04-21", quantity: 710, price: 2804.20, amount: 1990982 },
+    { date: "2025-06-12", quantity: 300, price: 3318.36, amount: 995508 },
+  ],
+  reportedSalePrice: 3016.75,
+  purchaseIdPrefix: "reviewed-siemens-purchase",
+};
+function matchers(review: typeof patelReview) {
+  const purchaseId = (date: string) => `${review.purchaseIdPrefix}:${date}`;
+  const owned = (row: Row) => row.tenantId === review.tenantId
+    && row.portfolioId === review.portfolioId && row.entityId === review.entityId
+    && row.currency === review.currency && row.isin === review.isin;
+  const saleSource = (row: Row) => owned(row) && row.contractNoteImportId === review.noteId;
+  const buySource = (row: Row) => owned(row)
+    && review.purchases.some(purchase => row.id === purchaseId(purchase.date));
+  return { purchaseId, owned, saleSource, buySource };
+}
 
-/** Reuse the four protected broker sale fills; add only the two approved missing buys. */
+/** Reuse protected broker sale fills; add only the approved missing buys. */
 export function projectReviewedPatelHistory<T extends Row>(rows: T[], tenantId: string): T[] {
+  return projectReviewedPurchases(rows, tenantId, patelReview);
+}
+export function projectReviewedSiemensHistory<T extends Row>(rows: T[], tenantId: string): T[] {
+  return projectReviewedPurchases(rows, tenantId, siemensReview);
+}
+function projectReviewedPurchases<T extends Row>(rows: T[], tenantId: string, patelReview: typeof siemensReview): T[] {
+  const { purchaseId, owned, saleSource, buySource } = matchers(patelReview);
   if (tenantId !== patelReview.tenantId) return rows;
   const sales = rows.filter(saleSource), buys = rows.filter(buySource);
   const affected = rows.filter(row => owned(row) && row.tradeDate <= patelReview.throughDate);
@@ -43,8 +63,8 @@ export function projectReviewedPatelHistory<T extends Row>(rows: T[], tenantId: 
     positionLinkHistorical: valid, positionLinkBlocked: !valid, positionLinkSourceMissing: false,
     positionHistoryKey: `reviewed-closed:${patelReview.portfolioId}:${patelReview.entityId}:${patelReview.isin}`,
     positionLinkReason: valid
-      ? "Approved Patel history: two dated purchases totalling 55,225 shares, fully sold 24 March 2026; zero remain."
-      : "Approved Patel history evidence differs; explicit review is required.",
+      ? `Approved ${patelReview.securityName} history: dated purchases totalling ${patelReview.quantity} shares, fully sold ${patelReview.saleDate}; zero remain.`
+      : `Approved ${patelReview.securityName} history evidence differs; explicit review is required.`,
   };
   const result = rows.map(row => !affected.includes(row) ? row : {
     ...row, ...annotation,
@@ -70,9 +90,12 @@ export function projectReviewedPatelHistory<T extends Row>(rows: T[], tenantId: 
 }
 
 export function reviewedPatelMutationBlocked(row: Row, kind: string) {
-  if (row.tenantId !== patelReview.tenantId) return false;
-  if (patelReview.purchases.some(p => [row.id, row.correctionOfTransactionId, row.reversalOfTransactionId]
-    .includes(purchaseId(p.date)))) return true;
-  return (kind !== "create" && saleSource(row))
-    || (kind === "create" && owned(row) && row.tradeDate <= patelReview.throughDate);
+  return [patelReview, siemensReview].some(review => {
+    if (row.tenantId !== review.tenantId) return false;
+    const { purchaseId, owned, saleSource } = matchers(review);
+    if (review.purchases.some(p => [row.id, row.correctionOfTransactionId, row.reversalOfTransactionId]
+      .includes(purchaseId(p.date)))) return true;
+    return (kind !== "create" && saleSource(row))
+      || (kind === "create" && owned(row) && row.tradeDate <= review.throughDate);
+  });
 }
