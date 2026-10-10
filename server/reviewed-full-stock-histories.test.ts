@@ -14,6 +14,24 @@ test("Every distinct screenshot row is recorded and both complete unit histories
   assert.deepEqual(project(rows, scope.tenantId), rows);
   assert.deepEqual(project([], "different-tenant"), []);
 });
+test("Ashok's approved 24-entry Agarwal baseline is immutable and locks existing history", () => {
+  const h = histories.find(history => history.key === "agarwal-ashok")!;
+  assert.equal(h.receipts.length, 24);
+  assert(Object.isFrozen(h));
+  assert(Object.isFrozen(h.holdingIds));
+  assert(Object.isFrozen(h.receipts));
+  h.receipts.forEach(receipt => assert(Object.isFrozen(receipt)));
+  const original = h.receipts[0][3];
+  assert.equal(Reflect.set(h.receipts[0], "3", original + 1), false);
+  assert.equal(h.receipts[0][3], original);
+  const rows: any[] = project<any>([], scope.tenantId).filter(row => row.reviewedScreenshotHistory === h.key);
+  assert.equal(rows.reduce((sum, row) => sum + (row.action === "BUY" ? row.quantity : row.action === "SELL" ? -row.quantity : 0), 0), 188);
+  rows.forEach(row => {
+    assert(blocked(row, "update"));
+    assert(blocked(row, "delete"));
+  });
+  assert(!blocked({ ...scope, id: "later-trade", isin: h.isin, currency: "INR", tradeDate: "2026-10-11" }, "create"));
+});
 test("Saved settlement cash is retained and the unmatched July sale is never deleted or merged", () => {
   const h = histories[1];
   const existing = { ...scope, id: "existing-buy", currency: "INR", isin: h.isin, appliedHoldingId: h.holdingIds[0],

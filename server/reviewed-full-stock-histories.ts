@@ -55,6 +55,13 @@ export const reviewedFullStockHistories = [
   },
 ];
 
+// The approved 188-share baseline must not be mutated by consumers or imports.
+const lockedAgarwalHistory = reviewedFullStockHistories.find(history => history.key === "agarwal-ashok")!;
+lockedAgarwalHistory.receipts.forEach(receipt => Object.freeze(receipt));
+Object.freeze(lockedAgarwalHistory.receipts);
+Object.freeze(lockedAgarwalHistory.holdingIds);
+Object.freeze(lockedAgarwalHistory);
+
 export function reviewedScreenshotHistoryForHolding(holdingId: string, tenantId: string) {
   if (tenantId !== fullHistoryScope.tenantId) return undefined;
   return reviewedFullStockHistories.find(history => history.holdingIds.includes(holdingId));
