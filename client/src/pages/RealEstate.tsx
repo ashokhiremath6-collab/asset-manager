@@ -20,6 +20,14 @@ import { PropertyDocumentVault } from "@/components/PropertyDocumentVault";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 import { RealEstateHistoryPanel } from "@/components/RealEstateHistoryPanel";
 import type { RealEstateProperty } from "@shared/schema";
+import type { AssetPerformanceComparison } from "@shared/asset-performance";
+import { calculateXIRR } from "@shared/xirr";
+
+type PropertyWithPerformance = RealEstateProperty & {
+  irrPct?: number | null;
+  performance?: AssetPerformanceComparison;
+  xirrCashFlows?: { date: string; amount: number }[];
+};
 
 function fmtINR(val: number | null | undefined) {
   if (val == null) return "—";
@@ -29,25 +37,6 @@ function fmtINR(val: number | null | undefined) {
 function gainPct(purchase?: number | null, current?: number | null): number | null {
   if (purchase == null || current == null || purchase === 0) return null;
   return ((current - purchase) / purchase) * 100;
-}
-
-// Annualized return (IRR / CAGR) for a single cash outflow at purchase and the
-// current market value: (current / purchase)^(1/years) - 1.
-function estimatedAnnualizedReturn(
-  purchase?: number | null,
-  current?: number | null,
-  purchaseDate?: string | null,
-): number | null {
-  if (purchase == null || current == null || purchase <= 0 || current <= 0 || !purchaseDate) return null;
-  const start = new Date(purchaseDate);
-  if (isNaN(start.getTime())) return null;
-  const years = (Date.now() - start.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
-  if (years <= 0) return null;
-  // Annualizing a sub-1-year holding produces misleading spikes
-  // (e.g. a +128% gain over 6 weeks annualizes to ~84,000%), so for
-  // holdings under a year show the absolute (non-annualized) return.
-  if (years < 1) return ((current - purchase) / purchase) * 100;
-  return (Math.pow(current / purchase, 1 / years) - 1) * 100;
 }
 
 function fmtDate(d?: string | null) {
@@ -61,7 +50,7 @@ export default function RealEstate() {
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const [vaultProperty, setVaultProperty] = useState<RealEstateProperty | null>(null);
 
-  const { data: allProperties = [], isLoading } = useQuery<RealEstateProperty[]>({
+  const { data: allProperties = [], isLoading } = useQuery<PropertyWithPerformance[]>({
     queryKey: ["/api/real-estate"],
     queryFn: () => fetch("/api/real-estate").then((r) => r.json()),
   });
@@ -102,7 +91,7 @@ export default function RealEstate() {
       subLabel: (p as any).entityId ? (entityMap.get((p as any).entityId) ?? null) : null,
       groupId: groupLabel,
       groupLabel,
-      irr: null,
+      irr: p.irrPct ?? null,
       quantity: null,
       avgCost: null,
       marketPrice: null,
@@ -114,7 +103,7 @@ export default function RealEstate() {
       gainPct: gainPctVal,
       currency: "INR",
       manualCashFlowTarget: { assetClass: "REAL_ESTATE", id: p.id, name: p.propertyName, currency: "INR" },
-      performance: {
+      performance: p.performance ?? {
         reportedXirr: null,
         calculatedXirr: null,
         calculationStatus: "incomplete",
@@ -123,6 +112,17 @@ export default function RealEstate() {
       rowActions: [{ label: "Documents", onClick: () => setVaultProperty(p) }],
     };
   });
+  const groupXirr = Object.fromEntries([...new Set(chevronRows.map(row => row.groupId))].map(groupId => {
+    const ids = new Set(chevronRows.filter(row => row.groupId === groupId).map(row => row.id));
+    const members = properties.filter(property => ids.has(property.id));
+    const complete = members.every(property => property.performance?.calculationStatus === "ok")
+      && new Set(members.map(property => property.performance?.asOfDate)).size === 1;
+    const rate = complete ? calculateXIRR(members.flatMap(property => (property.xirrCashFlows || [])
+      .map(flow => ({ date: new Date(`${flow.date}T00:00:00Z`), amount: flow.amount })))) : null;
+    return [groupId, { status: rate == null ? "unavailable" as const : "calculated" as const,
+      value: rate == null ? null : rate * 100,
+      reason: rate == null ? "Every property needs usable saved cash flows and a common dated ending valuation." : null }];
+  }));
 
   return (
     <div className="max-w-6xl mx-auto p-6 space-y-6" data-testid="page-real-estate">
@@ -237,14 +237,14 @@ export default function RealEstate() {
           {viewMode === "chevron" ? (
             <Card>
               <CardContent className="p-0">
-                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} hideColumns={["quantity", "avgCost", "marketPrice"]} editEndpoint={(id) => `/api/real-estate/${id}`} editMethod="POST" correctionFamily="real_estate" editNotice="This holding is corrected through an audited overlay. The source record remains intact and purchase basis, valuation, and return totals may change." editFields={[{ key: "name", apiKey: "propertyName", label: "Property Name" }, { key: "purchaseValue", apiKey: "purchasePrice", label: "Purchase Price" }, { key: "currentValue", apiKey: "currentValue" }]} />
+                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} groupXirr={groupXirr} hideColumns={["quantity", "avgCost", "marketPrice"]} editEndpoint={(id) => `/api/real-estate/${id}`} editMethod="POST" correctionFamily="real_estate" editNotice="This holding is corrected through an audited overlay. The source record remains intact and purchase basis, valuation, and return totals may change." editFields={[{ key: "name", apiKey: "propertyName", label: "Property Name" }, { key: "purchaseValue", apiKey: "purchasePrice", label: "Purchase Price" }, { key: "currentValue", apiKey: "currentValue" }]} />
               </CardContent>
             </Card>
           ) : (
           <>
           {properties.map((property, serialIndex) => {
             const g = gainPct(property.purchasePrice, property.currentValue);
-            const irr = estimatedAnnualizedReturn(property.purchasePrice, property.currentValue, property.purchaseDate);
+            const irr = property.irrPct ?? null;
             return (
               <Card key={property.id} data-testid={`card-property-${property.id}`}>
                 <CardContent className="py-4">
@@ -284,14 +284,20 @@ export default function RealEstate() {
                             className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest cursor-help"
                             title="Annualized return (CAGR) for holdings ≥ 1 year; absolute return for holdings under 1 year."
                           >
-                            Annualized estimate
+                            Recorded-history XIRR
                           </div>
                           <div
                             className={`text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5 ${irr == null ? "text-muted-foreground" : irr >= 0 ? "text-emerald-600" : "text-red-600"}`}
                             data-testid={`text-property-irr-${property.id}`}
+                            title={property.performance?.unavailableReason || property.performance?.calculationBasis || undefined}
                           >
-                            {irr == null ? "—" : `${irr >= 0 ? "+" : ""}${irr.toFixed(2)}%`}
+                            {irr == null ? "Unavailable" : `${irr >= 0 ? "+" : ""}${irr.toFixed(2)}%`}
                           </div>
+                          {irr == null && property.performance?.unavailableReason && (
+                            <div className="mt-1 max-w-xs text-xs text-muted-foreground">
+                              {property.performance.unavailableReason}
+                            </div>
+                          )}
                         </div>
                         <div className="text-right">
                           <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current</div>

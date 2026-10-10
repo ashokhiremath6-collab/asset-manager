@@ -9,6 +9,21 @@ import {
 import { withTenantDbContext } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import { buildRealEstateHistory } from "./real-estate-dated-history";
+import { attachRealEstateXirr } from "./real-estate-xirr";
+
+export async function loadRealEstateXirr(userId: string, tenantId: string, properties: any[]) {
+  return withTenantDbContext(userId, tenantId, async tx => {
+    const [flows, marks, improvements] = await Promise.all([
+      tx.select().from(manualAssetCashFlows).where(and(
+        eq(manualAssetCashFlows.tenantId, tenantId), eq(manualAssetCashFlows.assetClass, "REAL_ESTATE"))),
+      tx.select().from(assetValuationObservations).where(and(
+        eq(assetValuationObservations.tenantId, tenantId), eq(assetValuationObservations.assetClass, "REAL_ESTATE"))),
+      tx.select().from(propertyCapitalImprovements).where(eq(propertyCapitalImprovements.tenantId, tenantId)),
+    ]);
+    return attachRealEstateXirr(properties, flows, marks, improvements,
+      new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }));
+  });
+}
 
 export async function loadRealEstateHistory(
   userId: string,

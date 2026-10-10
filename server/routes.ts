@@ -21557,7 +21557,9 @@ Respond with ONLY valid JSON:
         }
       }
     }
-    res.json(await overlayHoldingRead(req, tenantId, "real_estate", properties));
+    const corrected = await overlayHoldingRead(req, tenantId, "real_estate", properties);
+    const { loadRealEstateXirr } = await import("./real-estate-dated-history-store");
+    res.json(await loadRealEstateXirr((req.user as any).id, tenantId, corrected));
   });
 
   app.get("/api/real-estate/history", async (req: Request, res: Response) => {
