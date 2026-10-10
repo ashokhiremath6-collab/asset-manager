@@ -71,6 +71,23 @@ export const sgClosedReviews = [sgClosedScope, {
   ],
 }];
 type Row = Record<string, any>;
+export const astecIrbReview = {
+  ...sgClosedScope,
+  entityId: "a69d4f6d-3478-46af-8eee-2305f007e618",
+  isin: "INE183W23014",
+  holdingIds: [
+    "21eca11a-7d1a-4938-8ec1-797e89dbc237",
+    "959e0cdb-ee9d-4efa-b6fa-c9bc406f1f39",
+    "bc5a2239-a2b6-4385-b338-58d5e3985f30",
+    "b1c962be-1960-4482-b6b2-e4fa89143c07",
+  ],
+  notes: [
+    { id: "41c89a9b-ccb3-4447-bdbe-451ad7dd568e", action: "BUY", date: "2026-05-25", count: 40, units: 94949, cash: 5750158.944278717 },
+    { id: "6656e306-b12d-4c46-911d-c6cd549f908a", action: "BUY", date: "2026-05-27", count: 15, units: 70051, cash: 4242323.658203125 },
+    { id: "5aaffc74-ceb8-4b5c-8a10-6794581785b2", action: "SELL", date: "2026-09-15", count: 1059, units: 142770, cash: 9127537.454051971 },
+    { id: "c739e4d8-c8ec-4008-b142-f3ef61d6f3fd", action: "SELL", date: "2026-09-17", count: 89, units: 22230, cash: 1415760.430644989 },
+  ],
+};
 const owned = (row: Row, review: typeof sgClosedScope) => row.tenantId === review.tenantId
   && row.portfolioId === review.portfolioId && row.entityId === review.entityId
   && row.currency === review.currency;
@@ -88,9 +105,29 @@ export function reviewedSgOpeningForRows(rows: Row[]) {
 }
 
 export function projectReviewedClosedSgHistory<T extends Row>(rows: T[]): T[] {
+  const irbRows = rows.filter(row => owned(row, astecIrbReview) && row.isin === astecIrbReview.isin
+    && astecIrbReview.notes.some(note => note.id === row.contractNoteImportId));
+  const irbComplete = astecIrbReview.notes.every(note => {
+    const fills = irbRows.filter(row => row.contractNoteImportId === note.id);
+    return fills.length === note.count && new Set(fills.map(row => row.id)).size === note.count
+      && fills.every(row => row.action === note.action && row.tradeDate === note.date
+        && !row.reversalOfTransactionId && !row.correctionOfTransactionId
+        && Number.isFinite(row.quantity) && row.quantity > 0 && Number.isFinite(row.amount))
+      && fills.reduce((sum, row) => sum + Number(row.quantity), 0) === note.units
+      && Math.abs(fills.reduce((sum, row) => sum + Math.fround(Number(row.amount)), 0) - note.cash) < 0.02;
+  });
+  const irbIds = new Set(irbRows.map(row => row.id));
   const reviews = new Map(sgClosedReviews.map(review =>
     [review, reviewedSgOpeningForRows(rows.filter(row => source(row, review)))]));
   return rows.map(row => {
+    if (irbIds.has(row.id) && owned(row, astecIrbReview) && row.isin === astecIrbReview.isin) return {
+      ...row, positionLinkHistorical: irbComplete, positionLinkBlocked: !irbComplete,
+      positionLinkSourceMissing: !irbComplete,
+      positionHistoryKey: `reviewed-closed:${astecIrbReview.portfolioId}:${astecIrbReview.entityId}:${astecIrbReview.isin}`,
+      positionLinkReason: irbComplete
+        ? "Approved Astec IRB history: 165,000 units bought and fully sold; original dated broker cash flows retained."
+        : "Protected Astec IRB broker evidence differs from the approved history; explicit review is required.",
+    };
     const review = sgClosedReviews.find(review => source(row, review));
     if (!review) return row;
     const complete = reviews.get(review);
@@ -108,12 +145,17 @@ export function projectReviewedClosedSgHistory<T extends Row>(rows: T[]): T[] {
 }
 
 export function reviewedSgMutationBlocked(row: Row, kind: "create" | "update" | "delete") {
+  if (owned(row, astecIrbReview) && (row.isin === astecIrbReview.isin
+    || astecIrbReview.holdingIds.includes(row.appliedHoldingId))) {
+    if (kind !== "create" && astecIrbReview.notes.some(note => note.id === row.contractNoteImportId)) return true;
+    if (kind === "create" && row.tradeDate && row.tradeDate <= astecIrbReview.throughDate) return true;
+  }
   if (kind !== "create") return sgClosedReviews.some(review => source(row, review));
   return sgClosedReviews.some(review => owned(row, review) && row.tradeDate && row.tradeDate <= review.throughDate
     && (row.isin === review.isin || review.holdingIds.includes(row.appliedHoldingId)));
 }
 export function reviewedSgPositionMutationBlocked(tenantId: string, holding: Row, changes: Row) {
-  if (!sgClosedReviews.some(review => tenantId === review.tenantId
+  if (![...sgClosedReviews, astecIrbReview].some(review => tenantId === review.tenantId
     && review.holdingIds.includes(holding.positionId || holding.id))) return false;
   return ["entityId", "companyName", "currency", "accountId", "isin", "ticker", "securityId",
     "positionId", "quantity", "purchaseValue", "avgCost", "purchaseDate", "rawRowJson"]
