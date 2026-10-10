@@ -23,7 +23,7 @@ Report quantities below are diagnostic evidence, not confirmed current balances.
 
 Do not combine these with Direct Stocks or assume a zero holding from this report:
 
-- Nifty BeES, Ashok: 26,320-share sale dated 10 April 2026.
+- Nifty BeES, Ashok: 26,320-unit sale dated 10 April 2026, ISIN INF204KB14I2, 10 broker fills with recorded proceeds ₹71,35,162.41. Awaiting purchase history and current unit balance; user will return with broker information. Financial records unchanged; skip until supplied.
 - Nifty BeES, Astec: net 4,370 units under ISIN INF204KB14I2.
 - Nifty BeES, unassigned: net 11,300 units under ISIN INF204KB14I2.
 - A row labelled Nifty BeES, Astec: net 3,580 units under different ISIN INE397D01024; identity must be established before linking.
