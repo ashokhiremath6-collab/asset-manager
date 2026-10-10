@@ -48,6 +48,8 @@ export function AlternativeCashFlowEntryPanel({
   const [draft, setDraft] = useState<Draft>(blank);
   const [staged, setStaged] = useState<Staged[]>([]);
   const target = useMemo(() => targets.find((item) => item.id === targetId), [targetId, targets]);
+  const dropdownTargets = useMemo(() => [...targets].sort((a, b) =>
+    a.name.localeCompare(b.name) || (a.entityName || "").localeCompare(b.entityName || "")), [targets]);
   const income = draft.type === "INTEREST" || draft.type === "DIVIDEND";
   const ledgerKey = ["pms-cash-flows", targetId];
 
@@ -123,7 +125,7 @@ export function AlternativeCashFlowEntryPanel({
     </div>
     {!targets.length ? <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Add an alternative investment before recording its cash flows.</p> : <>
       <fieldset disabled={save.isPending} className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 sm:grid-cols-2 lg:grid-cols-6">
-        <div className="space-y-1 lg:col-span-2"><Label>Investment</Label><Select disabled={save.isPending} value={targetId} onValueChange={(value) => { setTargetId(value); setStaged([]); setDraft(blank()); }}><SelectTrigger data-testid="select-alternative-cash-flow-target"><SelectValue placeholder="Select investment" /></SelectTrigger><SelectContent>{targets.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}{item.entityName ? ` · ${item.entityName}` : ""}</SelectItem>)}</SelectContent></Select></div>
+        <div className="space-y-1 lg:col-span-2"><Label>Investment</Label><Select disabled={save.isPending} value={targetId} onValueChange={(value) => { setTargetId(value); setStaged([]); setDraft(blank()); }}><SelectTrigger data-testid="select-alternative-cash-flow-target"><SelectValue placeholder="Select investment" /></SelectTrigger><SelectContent>{dropdownTargets.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}{item.entityName ? ` · ${item.entityName}` : ""}</SelectItem>)}</SelectContent></Select></div>
         <div className="space-y-1"><Label>Type</Label><Select value={draft.type} onValueChange={(type: FlowType) => setDraft((row) => ({ ...row, type, withholdingTax: "" }))}><SelectTrigger data-testid="select-alternative-cash-flow-type"><SelectValue /></SelectTrigger><SelectContent>{types.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></div>
         <div className="space-y-1"><Label>Date</Label><Input value={assetDateInputValue(draft.date)} onChange={(event) => setDraft((row) => ({ ...row, date: event.target.value }))} placeholder="DD-MM-YY" inputMode="numeric" data-testid="input-alternative-cash-flow-date" /></div>
         <div className="space-y-1"><Label>{income ? "Gross" : "Amount"} ({symbol(target?.currency || "INR")})</Label><Input value={draft.amount} onChange={(event) => setDraft((row) => ({ ...row, amount: event.target.value }))} inputMode="decimal" data-testid="input-alternative-cash-flow-amount" /></div>

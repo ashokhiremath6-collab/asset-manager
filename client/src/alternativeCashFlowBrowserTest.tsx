@@ -14,6 +14,8 @@ function AlternativeFixture() {
     const timer = window.setTimeout(() => setTargets([
       { id: "alt-credit-1", name: "Orchard Private Credit Fund", entityName: "Kapoor Family Trust", currency: "INR" },
       { id: "alt-venture-1", name: "Northstar Venture Fund", entityName: "Kapoor Family Trust", currency: "INR" },
+      { id: "alt-alteria", name: "Alteria Capital India Fund II", entityName: null, currency: "INR" },
+      { id: "alt-investec", name: "Investec Emerging India Credit Opportunities Fund I Class A1", entityName: null, currency: "INR" },
     ]), 50);
     return () => window.clearTimeout(timer);
   }, []);
