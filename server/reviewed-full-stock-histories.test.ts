@@ -32,18 +32,23 @@ test("Ashok's approved 24-entry Agarwal baseline is immutable and locks existing
   });
   assert(!blocked({ ...scope, id: "later-trade", isin: h.isin, currency: "INR", tradeDate: "2026-10-11" }, "create"));
 });
-test("Saved settlement cash is retained and the unmatched July sale is never deleted or merged", () => {
+test("Saved cash is retained and the rejected July sale is retired without deleting raw evidence", () => {
   const h = histories[1];
   const existing = { ...scope, id: "existing-buy", currency: "INR", isin: h.isin, appliedHoldingId: h.holdingIds[0],
     action: "BUY", tradeDate: "2022-11-02", quantity: 35, amount: Math.fround(45495.10) };
-  const unmatched = { ...existing, id: "unmatched-sale", appliedHoldingId: null, action: "SELL", quantity: 500,
-    tradeDate: "2025-07-15", amount: 2200000, contractNoteImportId: "7752638f-0243-4516-aaef-7ffe97343d8a" };
+  const unmatched = { ...existing, id: "unmatched-sale", appliedHoldingId: null, action: "SELL", quantity: 2200,
+    tradeDate: "2025-07-15", amount: 9664918.158691406, contractNoteImportId: "7752638f-0243-4516-aaef-7ffe97343d8a" };
   const result: any[] = project<any>([existing, unmatched], scope.tenantId);
-  assert.equal(result.length, 60);
+  assert.equal(result.length, 59);
   assert.equal(result.find(r => r.id === existing.id)?.amount, existing.amount);
-  assert.equal(result.find(r => r.id === unmatched.id)?.amount, unmatched.amount);
-  assert.equal(result.find(r => r.id === unmatched.id)?.positionLinkBlocked, true);
-  assert(!result.find(r => r.id === unmatched.id)?.reviewedScreenshotHistory);
+  assert(!result.some(r => r.id === unmatched.id));
+  assert.equal(unmatched.quantity, 2200);
+  assert.equal(unmatched.amount, 9664918.158691406);
+  assert.deepEqual(project(result, scope.tenantId), result);
+  const changed = { ...unmatched, amount: unmatched.amount + 100 };
+  assert(project<any>([changed], scope.tenantId).some(row => row.id === changed.id));
+  const otherOwner = { ...unmatched, entityId: "another-owner" };
+  assert(project<any>([otherOwner], scope.tenantId).some(row => row.id === otherOwner.id));
   assert(!blocked({ ...existing, id: "new", tradeDate: "2026-10-11" }, "create"));
 });
 test("Promoter broker fills are reused, not duplicated, and promoter flows remain separate", () => {

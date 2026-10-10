@@ -70,6 +70,18 @@ export function reviewedScreenshotHistoryForHolding(holdingId: string, tenantId:
 /** Explicit screenshot receipts reused across reads; never insert another copy of an existing event. */
 export function projectReviewedFullStockHistories<T extends Record<string, any>>(rows: T[], tenantId: string): T[] {
   if (tenantId !== fullHistoryScope.tenantId) return rows;
+  // Explicit user rejection: retire only this reviewed sale, retaining its raw audit evidence.
+  const disputedSale = rows.filter(row => row.tenantId === tenantId
+    && row.entityId === fullHistoryScope.entityId && row.portfolioId === fullHistoryScope.portfolioId
+    && row.isin === "INE934C01018" && row.currency === "INR"
+    && row.contractNoteImportId === "7752638f-0243-4516-aaef-7ffe97343d8a"
+    && row.action === "SELL" && row.tradeDate === "2025-07-15"
+    && !row.correctionOfTransactionId && !row.reversalOfTransactionId);
+  if (disputedSale.reduce((sum, row) => sum + Number(row.quantity), 0) === 2200
+    && Math.abs(disputedSale.reduce((sum, row) => sum + Number(row.amount), 0) - 9664918.158691406) < 2) {
+    const retiredIds = new Set(disputedSale.map(row => row.id));
+    rows = rows.filter(row => !retiredIds.has(row.id));
+  }
   const added: T[] = [];
   const used = new Set<string>();
   const links = new Map<string, any>();

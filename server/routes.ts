@@ -11147,7 +11147,11 @@ export async function registerRoutes(
           status: linked.length ? "Recorded" : "Needs review" };
       }),
       unmatchedBrokerSale: h.key === "agarwal-ashok"
-        ? "The separate 2,200-share sale on 15 July 2025 is retained for review and is not part of this 188-share screenshot history." : null,
+        ? ledger.some(row => row.entityId === fullHistoryScope.entityId
+          && row.contractNoteImportId === "7752638f-0243-4516-aaef-7ffe97343d8a")
+          ? "The disputed July sale differs from the approved removal evidence and requires review."
+          : null
+        : null,
     })));
   });
 
