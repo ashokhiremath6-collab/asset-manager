@@ -56,6 +56,19 @@ export const sgClosedReviews = [sgClosedScope, {
     "67435855-e266-4f4f-b5bb-f860524b7b46",
     "99b19d1f-5afd-47aa-a244-ba8f01e0d815",
   ],
+}, {
+  ...sgClosedScope,
+  entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
+  isin: "INE379A01028", securityName: "ITC HOTELS LIMITED",
+  noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
+  saleDate: "2026-03-24",
+  quantity: 9800, cost: 1996618, netProceeds: 1423985.8833465576,
+  fillCount: 82,
+  holdingIds: [
+    "bbafc419-a04d-46e1-b1ad-0272d4f364d5",
+    "71d0d433-a40c-42a3-8dbf-ed694e57d7c5",
+    "7ed32d17-f553-46b4-ae09-ea2ab930fbe2",
+  ],
 }];
 type Row = Record<string, any>;
 const owned = (row: Row, review: typeof sgClosedScope) => row.tenantId === review.tenantId
