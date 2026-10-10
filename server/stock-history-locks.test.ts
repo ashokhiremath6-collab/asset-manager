@@ -20,7 +20,7 @@ function journal() {
   const receipts: any[] = [];
   const connection = () => ({
     execute: async () => {},
-    select: () => ({ from: () => ({ where: () => ({ orderBy: async () => receipts }) }) }),
+    select: () => ({ from: () => ({ where: () => Object.assign(Promise.resolve([]), { orderBy: async () => receipts }) }) }),
     insert: () => ({ values: async (row: any) => { receipts.unshift(structuredClone(row)); } }),
   });
   return { tx: connection(), connection, receipts };

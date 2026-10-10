@@ -1,3 +1,8 @@
+Cost-only corrections must agree with the protected position baseline while preserving the protected transaction evidence and live market valuation.
+
+**Why:** A confirmed purchase-price replacement can correct XIRR cash flows while an older imported cost remains in holding summaries. Updating only the display without reconciling the protection baseline can then make future statement uploads reject the same approved position.
+
+**How to apply:** Restrict each repair to the explicitly approved position, owner and source facts; retain originals as audit evidence, update cost and unrealized gain consistently across shared reads, and let subsequent explicit cost corrections take precedence. Never infer this approval for other holdings.
 ---
 name: Production reconciliation finality
 description: Scope boundary for portfolio integrity reviews and subsequent approved repairs.

@@ -12,6 +12,7 @@ import { reviewedAstecPromoterMutationBlocked } from "./reviewed-astec-promoter-
 import { reviewedCholaOwnerMutationBlocked } from "./reviewed-chola-owner-links";
 import { reviewedJyotiMutationBlocked } from "./reviewed-jyoti-history";
 import { reviewedFullHistoryMutationBlocked } from "./reviewed-full-stock-histories";
+import { reviewedVarunCostLock } from "./reviewed-varun-purchase-cost";
 
 // Lock receipts reuse the existing append-only, tenant-isolated correction
 // journal. They are metadata, not holdings corrections or financial events.
@@ -85,7 +86,12 @@ export async function loadStockHistoryLocks(tx: any, tenantId: string): Promise<
       latest.set(reviewed.positionId, { ...payload, fingerprint: digest(payload) });
     }
   }
-  const locks = [...latest.values()];
+  const locks = [...latest.values()].map(lock => {
+    const reviewed = reviewedVarunCostLock(lock);
+    if (reviewed === lock) return lock;
+    const { fingerprint: _old, ...payload } = reviewed;
+    return { ...payload, fingerprint: digest(payload) };
+  });
   // Only checked-out transaction objects may be cached, never the shared DB.
   if (heldProtectionLocks.get(tx)?.has(tenantId)) lockCache.set(tx, { tenantId, locks });
   return locks;
