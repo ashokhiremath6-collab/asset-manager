@@ -129,6 +129,13 @@ If the existing method cannot handle an item, report that immediately rather tha
 
 ## Instructions for Agent: task scope and control
 
+### Single Alternatives transaction-entry route
+
+- For new transactions, use **Alternatives → Add / update → Enter transaction history**. Select the investment and transaction type, enter the payment details, and save once.
+- For a fund payout, select **Distribution** within that same workflow. Keep required distribution components and withholding information together with the receipt.
+- **Reconstruct history** is for reviewing or correcting existing history, not a competing route for recording routine new payments.
+- Keep annual tax allocations, valuation uploads and audit corrections separate from new cash transactions. Preserve existing records; do not add alternative forms that can record the same receipt twice.
+
 - Work only on the specific task I request in my latest message.
 - Before editing, briefly state your understanding of the task, the files or areas you expect to change, and how you will verify the result.
 - If the task could require changes beyond that scope, explain why and wait for my approval before making them.
