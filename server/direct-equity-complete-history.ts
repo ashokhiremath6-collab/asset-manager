@@ -733,7 +733,7 @@ export function buildDirectEquityCompleteHistory(input: {
       ...stockCurrentCycle(events, reportFlows, currentQuantity, performanceUnavailable),
       ...(reviewedOpening ? {
         openingPositionEvidence: reviewedOpening,
-        historyEvidenceNote: "User-approved opening: 10,500 shares costing ₹44,66,826.50, fully sold. XIRR unavailable: purchase date is missing; no purchase cash flow was invented.",
+        historyEvidenceNote: `User-approved opening: ${reviewedOpening.quantity.toLocaleString("en-IN")} shares costing ${reviewedOpening.cost.toLocaleString("en-IN", { style: "currency", currency: "INR" })}, fully sold. XIRR unavailable: purchase date is missing; no purchase cash flow was invented.`,
       } : {}),
       xirrPct: xirr == null ? null : xirr * 100, realizedGain: performanceUnavailable ? null : realized,
       unrealizedGain: performanceUnavailable ? null : purchaseValue != null ? terminalValue - purchaseValue : terminalValue - cost, terminalValue,

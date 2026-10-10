@@ -14,45 +14,63 @@ export const sgClosedScope = {
     "8c0e9cd7-e62a-47f3-8d9e-014c01600cf3",
   ],
 };
+// Each approval contributes evidence only; all reviews use the same matcher,
+// calculation and write protections.
+export const sgClosedReviews = [sgClosedScope, {
+  ...sgClosedScope,
+  entityId: "41a585fc-2489-4fd7-afce-f64342954ad2",
+  noteId: "70f1d196-f82d-496a-90ae-5bc6d0fd1b75",
+  quantity: 1030, cost: 386829.375, netProceeds: 615269.3797607422,
+  fillCount: 35,
+  holdingIds: [
+    "bfec36a2-5e08-42a7-a2f9-425324608292",
+    "43eccff0-61bd-4380-ad7e-f7c043621791",
+    "edf485ee-a641-4aef-b32d-3ed5bc69b825",
+  ],
+}];
 type Row = Record<string, any>;
-const owned = (row: Row) => row.tenantId === sgClosedScope.tenantId
-  && row.portfolioId === sgClosedScope.portfolioId && row.entityId === sgClosedScope.entityId
-  && row.currency === sgClosedScope.currency;
-const source = (row: Row) => owned(row) && row.contractNoteImportId === sgClosedScope.noteId
-  && row.isin === sgClosedScope.isin;
+const owned = (row: Row, review: typeof sgClosedScope) => row.tenantId === review.tenantId
+  && row.portfolioId === review.portfolioId && row.entityId === review.entityId
+  && row.currency === review.currency;
+const source = (row: Row, review: typeof sgClosedScope) => owned(row, review) && row.contractNoteImportId === review.noteId
+  && row.isin === review.isin;
 export function reviewedSgOpeningForRows(rows: Row[]) {
-  if (rows.length !== sgClosedScope.fillCount || !rows.every(source)
-    || new Set(rows.map(row => row.id)).size !== sgClosedScope.fillCount
-    || !rows.every(row => row.action === "SELL" && row.tradeDate === sgClosedScope.saleDate)
-    || rows.reduce((sum, row) => sum + Number(row.quantity), 0) !== sgClosedScope.quantity
-    || Math.abs(rows.reduce((sum, row) => sum + Math.fround(Number(row.amount)), 0) - sgClosedScope.netProceeds) > 0.02)
+  const review = sgClosedReviews.find(review => rows.length === review.fillCount && rows.every(row => source(row, review)));
+  if (!review || new Set(rows.map(row => row.id)).size !== review.fillCount
+    || !rows.every(row => row.action === "SELL" && row.tradeDate === review.saleDate)
+    || rows.reduce((sum, row) => sum + Number(row.quantity), 0) !== review.quantity
+    || Math.abs(rows.reduce((sum, row) => sum + Math.fround(Number(row.amount)), 0) - review.netProceeds) > 0.02)
     return null;
-  return { quantity: sgClosedScope.quantity, cost: sgClosedScope.cost, purchaseDate: null,
-    sourceHoldingIds: sgClosedScope.holdingIds };
+  return { quantity: review.quantity, cost: review.cost, purchaseDate: null,
+    sourceHoldingIds: review.holdingIds };
 }
 
 export function projectReviewedClosedSgHistory<T extends Row>(rows: T[]): T[] {
-  const fills = rows.filter(source);
-  if (!fills.length) return rows;
-  const complete = reviewedSgOpeningForRows(fills);
-  return rows.map(row => source(row) ? {
+  const reviews = new Map(sgClosedReviews.map(review =>
+    [review.noteId, reviewedSgOpeningForRows(rows.filter(row => source(row, review)))]));
+  return rows.map(row => {
+    const review = sgClosedReviews.find(review => source(row, review));
+    if (!review) return row;
+    const complete = reviews.get(review.noteId);
+    return {
     ...row, positionLinkHistorical: !!complete,
     ...(!complete ? { positionLinkBlocked: true } : {}),
-    positionHistoryKey: `reviewed-closed:${sgClosedScope.portfolioId}:${sgClosedScope.entityId}:${sgClosedScope.isin}`,
+    positionHistoryKey: `reviewed-closed:${review.portfolioId}:${review.entityId}:${review.isin}`,
     positionLinkReason: complete
-      ? "Approved 10,500-share opening position fully sold. Purchase date is unavailable; no purchase cash flow was created."
+      ? `Approved ${review.quantity.toLocaleString("en-IN")}-share opening position fully sold. Purchase date is unavailable; no purchase cash flow was created.`
       : "Protected SG Mart broker evidence differs from the accepted sale; explicit review is required.",
-  } : row);
+    };
+  });
 }
 
 export function reviewedSgMutationBlocked(row: Row, kind: "create" | "update" | "delete") {
-  if (kind !== "create") return source(row);
-  return owned(row) && row.tradeDate && row.tradeDate <= sgClosedScope.throughDate
-    && (row.isin === sgClosedScope.isin || sgClosedScope.holdingIds.includes(row.appliedHoldingId));
+  if (kind !== "create") return sgClosedReviews.some(review => source(row, review));
+  return sgClosedReviews.some(review => owned(row, review) && row.tradeDate && row.tradeDate <= review.throughDate
+    && (row.isin === review.isin || review.holdingIds.includes(row.appliedHoldingId)));
 }
 export function reviewedSgPositionMutationBlocked(tenantId: string, holding: Row, changes: Row) {
-  if (tenantId !== sgClosedScope.tenantId
-    || !sgClosedScope.holdingIds.includes(holding.positionId || holding.id)) return false;
+  if (!sgClosedReviews.some(review => tenantId === review.tenantId
+    && review.holdingIds.includes(holding.positionId || holding.id))) return false;
   return ["entityId", "companyName", "currency", "accountId", "isin", "ticker", "securityId",
     "positionId", "quantity", "purchaseValue", "avgCost", "purchaseDate", "rawRowJson"]
     .some(key => key in changes && JSON.stringify(changes[key] ?? null) !== JSON.stringify(holding[key] ?? null));

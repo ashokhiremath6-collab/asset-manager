@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sgClosedScope as scope, projectReviewedClosedSgHistory } from "./reviewed-closed-sg-history";
+import { sgClosedScope, sgClosedReviews, projectReviewedClosedSgHistory } from "./reviewed-closed-sg-history";
 import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
 import { assertStockLedgerMutation, assertLockedStockPositionChange, StockHistoryLockedError } from "./stock-history-locks";
-function fixture(): any[] {
+function fixture(scope = sgClosedScope): any[] {
   return Array.from({ length: scope.fillCount }, (_, index) => ({
-    ...scope, id: `sg-fill-${index}`, contractNoteImportId: scope.noteId,
+    ...scope, id: `${scope.noteId}-fill-${index}`, contractNoteImportId: scope.noteId,
     name: "SG MART LIMITED", action: "SELL", tradeDate: scope.saleDate,
     quantity: index === scope.fillCount - 1 ? scope.quantity - scope.fillCount + 1 : 1,
     amount: index === 0 ? 1 + scope.netProceeds - Math.floor(scope.netProceeds)
@@ -13,8 +13,9 @@ function fixture(): any[] {
     price: 1, reconciliationStatus: "RECORDED_NEW", entryMode: "HISTORY_ONLY",
   }));
 }
-test("saved units and cost close the actual sale without an invented purchase date or cash flow", () => {
-  const raw = fixture();
+for (const scope of sgClosedReviews) {
+test(`${scope.entityId}: saved units and cost close the actual sale without an invented purchase date or cash flow`, () => {
+  const raw = fixture(scope);
   const rows = projectReviewedClosedSgHistory(raw);
   assert.deepEqual(projectReviewedClosedSgHistory(rows), rows);
   assert.equal(raw[0].positionLinkHistorical, undefined);
@@ -31,7 +32,7 @@ test("saved units and cost close the actual sale without an invented purchase da
   assert.ok(position.flows.every(flow => flow.amount > 0));
 });
 test("missing or changed broker evidence fails closed and other owners are untouched", () => {
-  const rows = fixture();
+  const rows = fixture(scope);
   assert.ok(projectReviewedClosedSgHistory(rows.slice(1)).every(row => row.positionLinkBlocked));
   const changed = rows.map((row, index) => index ? row : { ...row, amount: row.amount + 10 });
   assert.ok(projectReviewedClosedSgHistory(changed).every(row => row.positionLinkBlocked));
@@ -39,7 +40,7 @@ test("missing or changed broker evidence fails closed and other owners are untou
   assert.deepEqual(projectReviewedClosedSgHistory(other), other);
 });
 test("source edits, deletion, reversals, replays and opening changes are protected; new trades remain incremental", async () => {
-  const row = fixture()[0];
+  const row = fixture(scope)[0];
   await assert.rejects(assertStockLedgerMutation({}, row, "update"), StockHistoryLockedError);
   await assert.rejects(assertStockLedgerMutation({}, row, "delete"), StockHistoryLockedError);
   await assert.rejects(assertStockLedgerMutation({}, { ...row, id: "replay" }, "create"), StockHistoryLockedError);
@@ -50,5 +51,18 @@ test("source edits, deletion, reversals, replays and opening changes are protect
     tradeDate: "2026-10-11", reversalOfTransactionId: row.id }, "create"), StockHistoryLockedError);
   await assertStockLedgerMutation(tx, { ...row, id: "new-buy", action: "BUY", tradeDate: "2026-10-11" }, "create");
   await assert.rejects(assertLockedStockPositionChange({}, scope.tenantId,
-    { id: scope.holdingIds[0], quantity: 10500 }, { quantity: 1 }), StockHistoryLockedError);
+    { id: scope.holdingIds[0], quantity: scope.quantity }, { quantity: 1 }), StockHistoryLockedError);
+});
+}
+test("same-ISIN reviews remain separate by owner and cannot share their sale or opening cost", () => {
+  const rows = projectReviewedClosedSgHistory(sgClosedReviews.flatMap(scope => fixture(scope)));
+  const report = buildDirectEquityCompleteHistory({ holdings: [], ledgerRows: rows, terminalDate: "2026-10-10" });
+  assert.equal(report.currencies[0].securities.length, 2);
+  for (const scope of sgClosedReviews) {
+    const position = report.currencies[0].securities.find(row => row.entityId === scope.entityId)!;
+    assert.equal(position.openingPositionEvidence?.cost, scope.cost);
+    assert.equal(position.quantityReconciliation.status, "MATCHED");
+    assert.equal(position.quantityReconciliation.currentQuantity, 0);
+    assert.match(position.historyEvidenceNote!, new RegExp(scope.quantity.toLocaleString("en-IN")));
+  }
 });
