@@ -78,6 +78,15 @@ export const sgClosedReviews = [sgClosedScope, {
   quantity: 32500, cost: 991391.0625, netProceeds: 1124695.0482711792,
   fillCount: 89,
   holdingIds: ["6a235344-3469-43bc-bdc9-89191511fceb"],
+}, {
+  ...sgClosedScope,
+  entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
+  isin: "INE602A01031", securityName: "PCBL CHEMICAL LIMITED",
+  noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
+  saleDate: "2026-03-24",
+  quantity: 2500, cost: 1021530, netProceeds: 580852.7613372803,
+  fillCount: 98,
+  holdingIds: ["09d11e13-95a4-4cf6-afdf-6015b5fc46cf"],
 }];
 type Row = Record<string, any>;
 export const astecIrbReview = {
