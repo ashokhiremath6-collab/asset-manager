@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { aifDistributionSchema } from "../shared/aif-distributions";
 test("AIF actual component: examples, net cash, correction audit and post-save refresh",async({page})=>{
   const records:any[]=[{id:"test-setup",kind:"SETUP",entryKind:"ORIGINAL",portfolioId:"test-fund",entityId:"test-owner",data:{baselineDate:"2026-01-01",commitment:3000000,capitalPaid:2000000,capitalReturned:0,units:100,accountingPolicy:"PERSONAL",policyNotes:"Reviewed synthetic fixture",category:"II"},createdAt:"2026-01-01",actorUserId:"test-actor"}];
   let reads=0;
@@ -10,6 +11,13 @@ test("AIF actual component: examples, net cash, correction audit and post-save r
   await page.route("**/api/aif/test-fund/records",async r=>{
     const b=r.request().postDataJSON();
     if(b.kind==="DISTRIBUTION"){
+      expect(aifDistributionSchema.safeParse(b.data).success).toBe(true);
+      expect(b.data.bankTreatment).toBe("NEW_CREDIT");
+      expect(b.data.bankEvidence).toBe("");
+      expect(b.data.existingCashFlowId).toBeNull();
+      expect(b.data.cancelledUnits).toBe(0);
+      expect(b.data.unitCost).toBeNull();
+      expect(b.data.capitalReviewReason).toBe("");
       expect(b.data.netReceipt).toBe(960000);expect(b.data.withholding).toBe(40000);
       expect(b.data.components.map((c:any)=>c.amount)).toEqual([400000,600000]);
     }
@@ -18,6 +26,8 @@ test("AIF actual component: examples, net cash, correction audit and post-save r
   });
   await page.goto("/aif-distribution-test.html");
   await expect(page.getByRole("region",{name:"AIF distributions & tax allocations"})).toBeVisible();
+  const advanced = page.getByTestId("aif-advanced-distribution-options");
+  await expect(advanced.locator("input").first()).toBeHidden();
   await page.getByRole("button",{name:"Load example B — draft only"}).click();
   expect(await page.locator("select").evaluateAll(nodes=>nodes.some(n=>(n as HTMLSelectElement).value==="PREVIOUS_INCOME"))).toBe(true);
   await page.getByRole("button",{name:"Load example C — draft only"}).click();
@@ -29,6 +39,7 @@ test("AIF actual component: examples, net cash, correction audit and post-save r
   expect(await page.locator("select").evaluateAll(nodes=>nodes.some(n=>(n as HTMLSelectElement).value==="RETURN_OF_CAPITAL"))).toBe(true);
   const beforeReads=reads;
   await page.locator('select').filter({has:page.locator('option[value="test-bank"]')}).selectOption("test-bank");
+  await expect(advanced).not.toHaveAttribute("open", "");
   await page.screenshot({path:"/tmp/aif-form-verification.png",fullPage:true});
   await page.getByRole("button",{name:"Save distribution",exact:true}).click();
   await expect.poll(()=>records.length).toBe(2);

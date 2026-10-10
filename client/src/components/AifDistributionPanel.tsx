@@ -249,13 +249,18 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
               <Field label="Deduction evidence / description"><Input value={draft.deductionsDescription} onChange={e => setD("deductionsDescription", e.target.value)} /></Field>
               <Field label="Net bank receipt"><Input type="number" min="0" step="0.01" value={draft.netReceipt} onChange={e => setD("netReceipt", Number(e.target.value))} /></Field>
               <Field label="Bank account (same owner and currency)"><select className={controlClass} value={draft.bankAccountId} onChange={e => setD("bankAccountId", e.target.value)}><option value="">Select bank</option>{allowedBanks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
+            </FormGrid>
+            <details className="rounded-md border p-3" data-testid="aif-advanced-distribution-options">
+              <summary className="cursor-pointer text-sm font-medium">Advanced options (optional)</summary>
+              <div className="pt-3"><FormGrid>
               <Field label="Bank treatment"><select className={controlClass} value={draft.bankTreatment} onChange={e => setD("bankTreatment", e.target.value)}><option value="NEW_CREDIT">NEW_CREDIT — record new bank credit</option><option value="ALREADY_IN_BALANCE">ALREADY_IN_BALANCE — already included</option></select></Field>
               <Field label="Existing bank credit / balance evidence"><Input value={draft.bankEvidence} onChange={e => setD("bankEvidence", e.target.value)} placeholder="Statement date, transaction or balance reference" /></Field>
               <Field label="Reuse existing recorded payout (optional)"><select className={controlClass} value={draft.existingCashFlowId || ""} onChange={e => setD("existingCashFlowId", e.target.value || null)}><option value="">Do not link</option>{cashFlows.map(c => <option key={c.id} value={c.id}>{c.date} · {c.type || "Cash flow"} · {money(c.amount, c.currency || draft.currency)} · {c.id}</option>)}</select></Field>
               <Field label="Units cancelled"><Input type="number" min="0" step="any" value={draft.cancelledUnits} onChange={e => setD("cancelledUnits", Number(e.target.value))} /></Field>
               <Field label="Specific cost per cancelled unit (optional)"><Input type="number" min="0" step="0.01" value={draft.unitCost ?? ""} onChange={e => setD("unitCost", e.target.value === "" ? null : Number(e.target.value))} /></Field>
               <Field label="Capital / cost review reason"><Input value={draft.capitalReviewReason} onChange={e => setD("capitalReviewReason", e.target.value)} /></Field>
-            </FormGrid>
+              </FormGrid></div>
+            </details>
             {savedBaseline && <p className="text-xs text-muted-foreground">Receipt date must be on or after setup baseline {savedBaseline}.</p>}
             {draft.status === "PROVISIONAL" && <Field label="Why is this distribution provisional?"><textarea className={`${controlClass} min-h-20 py-2`} value={draft.unresolvedReason} onChange={e => setD("unresolvedReason", e.target.value)} /></Field>}
             <div className="rounded-md border p-3">
