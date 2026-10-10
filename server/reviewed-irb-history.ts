@@ -148,9 +148,11 @@ export function calculateReviewedIrbComparison(input: {
   return comparison;
 }
 
-export function reviewedIrbHoldingPerformance(comparison: ReturnType<typeof calculateReviewedIrbComparison>) {
+export function reviewedIrbHoldingPerformance(
+  comparison: ReturnType<typeof calculateReviewedIrbComparison>, asOfDate: string | null = null,
+) {
   const percent = (value: number | null) => value == null ? null : value * 100;
-  return { ...comparison, rateUnit: "percentage",
+  return { ...comparison, rateUnit: "percentage", currency: "INR", asOfDate,
     calculatedXirr: percent(comparison.calculatedPostTaxXirr),
     calculatedPostTaxXirr: percent(comparison.calculatedPostTaxXirr),
     reportedXirr: percent(comparison.reportedXirr),

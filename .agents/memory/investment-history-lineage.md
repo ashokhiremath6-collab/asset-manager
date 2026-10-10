@@ -37,6 +37,12 @@ An imported closing balance is not the starting balance for backfilled transacti
 
 A reconciliation success must not imply that history is complete merely because the statement balance was restored. Same-name unlinked entries need explicit keep/reverse/not-this-fund decisions; names remain suggestions, not automatic identity proof.
 
+Approved broker history on a non-Direct-Stocks holding must drive calculated XIRR across class lists, holding tables and portfolio summaries. Keep imported percentages separately identified as reported figures.
+
+**Why:** A class-specific single-opening fallback can ignore approved dated purchases, while another table displays an imported percentage. Correct units and a passing history test do not establish return consistency.
+
+**How to apply:** Use one scoped cash-flow calculation across the actual consumer endpoints, including recorded external payouts and correction chains. Verify endpoint wiring as well as the helper, and convert fraction/percentage units only at explicit display boundaries.
+
 **Why:** A repeat review could keep only already-linked redemptions, leaving the original purchase unlinked and XIRR unavailable despite a success notification. Small omitted transactions can also fit within the existing unit-rounding tolerance, so balance agreement alone is not proof of complete history.
 
 **How to apply:** Put unlinked suggestions before already-linked rows, validate both decisions and projected cash flows server-side, and test recovery from a previously partial review. Unchanged confirmed history should not accumulate new reversal/replacement generations on every review.

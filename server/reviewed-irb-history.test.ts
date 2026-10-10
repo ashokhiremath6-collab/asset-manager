@@ -8,6 +8,7 @@ import { loadStockHistoryLocks, projectLockedStockLedger, assertStockLedgerMutat
   assertStoredStockHoldingWrite, assertLockedStockImport, lockableStockHistory,
   permitLockedStockTrade, assertLockedStockPositionChange } from "./stock-history-locks";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { readFileSync } from "node:fs";
 
 const tx = () => ({
   execute: async () => {},
@@ -43,9 +44,23 @@ test("Alternatives summary and detailed holdings share actual units and dated ca
   assert.equal(detail.calculatedXirr, list.calculatedPostTaxXirr! * 100);
   assert.equal(detail.reportedXirr, 25.33);
   assert.notEqual(detail.calculatedXirr, 25.33);
+  assert.ok(list.calculatedPostTaxXirr != null);
+  assert.equal(list.includedFlowCount, 29);
+  assert.equal(list.xirrCashFlows?.length, 30);
   assert.equal(list.xirrCashFlows?.filter(flow => flow.amount === 156007.5).length, 1);
   assert.equal(calculateReviewedIrbComparison({ ...inputs, holding: source,
     transactions: originals.slice(18) }).calculatedXirr, null);
+});
+
+test("all four IRB display routes use the same reviewed calculation", () => {
+  const routes = readFileSync(new URL("./routes.ts", import.meta.url), "utf8");
+  const alternatives = routes.slice(routes.indexOf('app.get("/api/portfolios/alternatives-list"'),
+    routes.indexOf('app.get("/api/portfolios/pms-summary"'));
+  assert.match(alternatives, /alternativePurchaseSummary\(isReviewedIrbPortfolio/);
+  assert.match(alternatives, /comparison = calculateReviewedIrbComparison/);
+  assert.equal((routes.match(/calculateReviewedIrbComparison\(\{/g) || []).length, 4);
+  assert.match(routes, /const performance = isReviewedIrbPortfolio\(portfolio, tenantId\)[\s\S]*?reviewedIrbHoldingPerformance\(calculateReviewedIrbComparison/);
+  assert.match(routes, /const comparison = isReviewedIrbPortfolio\(portfolio, tenantId\) && latestHoldings.length === 1[\s\S]*?calculateReviewedIrbComparison/);
 });
 
 test("approved IRB links 28 fills once to the existing Alternatives holding without changing cash, dates or value", async () => {

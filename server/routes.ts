@@ -9829,7 +9829,14 @@ export async function registerRoutes(
             source: "Indian rupee (identity rate)" },
           { quoteSymbol: liveAllowed ? (symbol || undefined) : undefined },
         );
-        const performance = calculateStockHoldingPerformance({
+        const performance = isReviewedIrbPortfolio(portfolio, tenantId)
+          ? reviewedIrbHoldingPerformance(calculateReviewedIrbComparison({
+            holding: workingHolding, tenantId, transactions: linkedTransactions,
+            payments: await withTenantDbContext(getUserId(req), tenantId, tx => storage.getPmsCashFlows(portfolio.id, tx)),
+            terminalDate: snapshot.asOfDate,
+            reportedXirrPct: typeof holding.irr === "number" ? holding.irr : null,
+          }), snapshotDateToIso(snapshot.asOfDate))
+          : calculateStockHoldingPerformance({
           holding: { ...workingHolding, id: sourceHolding.id }, portfolioId: portfolio.id, transactions: linkedTransactions, quote, snapshotDate: snapshot.asOfDate,
           currency: resolveInvestmentCurrency(holding, portfolio),
           quoteSymbol: symbol,
@@ -19782,7 +19789,12 @@ RULES:
         reportedAsOfDate = reported.valuePct != null ? latestSnapshot.asOfDate || null : null;
       }
 
-      const comparison = calculatePmsXirrComparison({
+      const comparison = isReviewedIrbPortfolio(portfolio, tenantId) && latestHoldings.length === 1
+        ? calculateReviewedIrbComparison({
+          holding: latestHoldings[0], tenantId, payments: flows,
+          transactions: await withTenantDbContext(getUserId(req), tenantId, tx => storage.getTradeTransactions(tenantId, tx)),
+          terminalDate: latestSnapshot?.asOfDate || null, reportedXirrPct,
+        }) : calculatePmsXirrComparison({
         scope: { currency: portfolio.currency || "INR", entityId: portfolio.entityId || null, portfolioIds: groupIds },
         flows,
         currentValue,
