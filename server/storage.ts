@@ -4,6 +4,7 @@ import { activeStockTransactionPredicate } from "./direct-stock-removal";
 // accept an optional tx can participate in withTenantDbContext transactions.
 export type DbClient = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { eq, desc, and, or, ilike, sql, isNull, inArray, getTableColumns } from "drizzle-orm";
+import { reviewedInvestecSnapshot, reviewedInvestecHolding } from "./reviewed-investec-nav";
 import {
   users, type User, type InsertUser,
   passwordResetTokens, type PasswordResetToken,
@@ -715,14 +716,14 @@ export class DatabaseStorage implements IStorage {
 
   // ─── Snapshots ──────────────────────────────────────
   async getSnapshots(): Promise<Snapshot[]> {
-    return db.select().from(snapshots).orderBy(desc(snapshots.createdAt));
+    return (await db.select().from(snapshots).orderBy(desc(snapshots.createdAt))).map(reviewedInvestecSnapshot);
   }
   async getSnapshotsByPortfolio(portfolioId: string, tx?: DbClient): Promise<Snapshot[]> {
-    return (tx ?? db).select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId)).orderBy(desc(snapshots.createdAt));
+    return (await (tx ?? db).select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId)).orderBy(desc(snapshots.createdAt))).map(reviewedInvestecSnapshot);
   }
   async getSnapshot(id: string): Promise<Snapshot | undefined> {
     const [snap] = await db.select().from(snapshots).where(eq(snapshots.id, id));
-    return snap;
+    return snap ? reviewedInvestecSnapshot(snap) : snap;
   }
   async createSnapshot(snapshot: InsertSnapshot, tx?: DbClient): Promise<Snapshot> {
     const [created] = await (tx ?? db).insert(snapshots).values(snapshot).returning();
@@ -775,11 +776,11 @@ export class DatabaseStorage implements IStorage {
       .where(inArray(portfolios.userId, userIds));
     if (userPortfolios.length === 0) return [];
     const portfolioIds = userPortfolios.map(p => p.id);
-    return db
+    return (await db
       .select()
       .from(snapshots)
       .where(inArray(snapshots.portfolioId, portfolioIds))
-      .orderBy(desc(snapshots.createdAt));
+      .orderBy(desc(snapshots.createdAt))).map(reviewedInvestecSnapshot);
   }
 
   async getSnapshotsByTenantId(tenantId: string, tx?: DbClient): Promise<Snapshot[]> {
@@ -790,22 +791,22 @@ export class DatabaseStorage implements IStorage {
       .where(eq(portfolios.tenantId, tenantId));
     if (tenantPortfolios.length === 0) return [];
     const portfolioIds = tenantPortfolios.map(p => p.id);
-    return client
+    return (await client
       .select()
       .from(snapshots)
       .where(inArray(snapshots.portfolioId, portfolioIds))
-      .orderBy(desc(snapshots.createdAt));
+      .orderBy(desc(snapshots.createdAt))).map(reviewedInvestecSnapshot);
   }
 
   // ─── Holdings ───────────────────────────────────────
   async getHolding(id: string): Promise<EquityHolding | undefined> {
     const [holding] = await db.select().from(equityHoldings).where(and(eq(equityHoldings.id, id),
       sql`coalesce(${equityHoldings.rawRowJson}->>'__removedDirectStock', 'false') <> 'true'`));
-    return holding;
+    return holding ? reviewedInvestecHolding(holding) : holding;
   }
 
   async getHoldingsBySnapshot(snapshotId: string, tx?: DbClient): Promise<EquityHolding[]> {
-    return (tx ?? db).select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+    return (await (tx ?? db).select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId))).map(reviewedInvestecHolding);
   }
 
   async getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]> {
