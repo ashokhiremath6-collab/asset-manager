@@ -264,7 +264,8 @@ import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
-import { isReviewedIrbPortfolio } from "./reviewed-irb-history";
+import { isReviewedIrbPortfolio, projectReviewedIrbHolding, calculateReviewedIrbComparison,
+  reviewedIrbHoldingPerformance } from "./reviewed-irb-history";
 import { registerStockHistoryLockRoutes } from "./stock-history-lock-routes";
 import {
   acquireStockHistoryLock, loadStockHistoryLocks, lockForHolding,
@@ -5772,7 +5773,8 @@ export async function registerRoutes(
         if (latest) {
           latestValue = latest.totalValue || 0;
           const holdings = await storage.getHoldingsBySnapshot(latest.id);
-          purchase = alternativePurchaseSummary(holdings, alt.purchaseDate, latest.totalValue);
+          purchase = alternativePurchaseSummary(isReviewedIrbPortfolio(alt, tenantId)
+            ? holdings.map(row => projectReviewedIrbHolding(row, tenantId)) : holdings, alt.purchaseDate, latest.totalValue);
           holdingsCount = holdings.length;
           asOfDate = latest.asOfDate || null;
           statedIrr = typeof latest.rSI === "number"
@@ -5784,7 +5786,7 @@ export async function registerRoutes(
           const flows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
             storage.getPmsCashFlows(alt.id, tx));
           paymentCount = flows.length;
-          const comparison = calculatePmsXirrComparison({
+          let comparison = calculatePmsXirrComparison({
             scope: { currency: alt.currency || "INR", entityId: alt.entityId || null, portfolioIds: [alt.id] },
             flows,
             currentValue: latest.totalValue == null ? NaN : Number(latest.totalValue),
@@ -5796,6 +5798,13 @@ export async function registerRoutes(
               date: snapshotDateToIso(purchase.purchaseDate), amount: purchase.purchaseValue,
             } : null,
           });
+          if (isReviewedIrbPortfolio(alt, tenantId) && holdings.length === 1) {
+            comparison = calculateReviewedIrbComparison({
+              holding: holdings[0], tenantId, payments: flows,
+              transactions: await withTenantDbContext(getUserId(req), tenantId, tx => storage.getTradeTransactions(tenantId, tx)),
+              terminalDate: latest.asOfDate, reportedXirrPct: statedIrr,
+            });
+          }
           irr = comparison.calculatedPostTaxXirr != null
             ? comparison.calculatedPostTaxXirr * 100
             : null;
@@ -9303,6 +9312,8 @@ export async function registerRoutes(
       identityRows.push(transaction);
       ledgerByIdentity.set(tradeCashFlowIdentityKey(transaction), identityRows);
     }
+    const irbPayments = isReviewedIrbPortfolio(portfolio, tenantId)
+      ? await withTenantDbContext(getUserId(req), tenantId, tx => storage.getPmsCashFlows(portfolio.id, tx)) : [];
     const enriched = holdings.map((h: any) => {
       if (isRemovedStockHolding(h)) return { ...h, entityName: entityMap[h.entityId] || null };
       const match = companyMap[h.companyName.toLowerCase()] ||
@@ -9419,7 +9430,12 @@ export async function registerRoutes(
             acceptedValuation: valuation,
             terminalValue: currentValue,
           }) : null;
-      const positionPerformance = stockPerformance || (portfolio.type === "MUTUAL_FUND"
+      const irbPerformance = isReviewedIrbPortfolio(portfolio, tenantId)
+        ? reviewedIrbHoldingPerformance(calculateReviewedIrbComparison({
+          holding: h, tenantId, transactions: ledgerTransactions, payments: irbPayments,
+          terminalDate: snap.asOfDate, reportedXirrPct: irr,
+        })) : null;
+      const positionPerformance = irbPerformance || stockPerformance || (portfolio.type === "MUTUAL_FUND"
         ? calculateMfHoldingPerformance({
             ...ledgerOptions, holding: h, currentValue,
             valuationDate: valuation.asOfDate, statementDate: snapshotHoldingDate, sourceName: snap.sourceName,

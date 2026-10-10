@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { irbScope as scope, reviewedIrbHistoryProtection as approved,
   projectReviewedIrbHolding, projectReviewedIrbTrades } from "./reviewed-irb-history";
+import { calculateReviewedIrbComparison, reviewedIrbHoldingPerformance } from "./reviewed-irb-history";
+import { alternativePurchaseSummary } from "./alternative-purchase-summary";
 import { loadStockHistoryLocks, projectLockedStockLedger, assertStockLedgerMutation,
   assertStoredStockHoldingWrite, assertLockedStockImport, lockableStockHistory,
   permitLockedStockTrade, assertLockedStockPositionChange } from "./stock-history-locks";
@@ -24,6 +26,27 @@ const originals = approved.transactions.map((row, index) => ({
   entityId: index < 18 ? "385d6231-c13c-476c-85b1-5e5035137e62" : scope.entityId,
   appliedHoldingId: null,
 }));
+
+test("Alternatives summary and detailed holdings share actual units and dated cash-flow XIRR, not the reported percentage", () => {
+  const effective = projectReviewedIrbHolding(source, scope.tenantId);
+  const summary = alternativePurchaseSummary([effective], null, source.currentValue);
+  assert.equal(summary.quantity, 102300);
+  assert.equal(summary.purchaseValue, 6195338);
+  const inputs = { tenantId: scope.tenantId, transactions: originals, terminalDate: "2026-08-04",
+    reportedXirrPct: 25.33, payments: [
+      { id: "old-payment", date: "2026-08-01", type: "INVESTMENT", amount: 156007.5 },
+      { id: "payment", date: "2026-08-01", type: "DISTRIBUTION", amount: 156007.5,
+        entryKind: "CORRECTION", supersedesId: "old-payment" },
+    ] };
+  const list = calculateReviewedIrbComparison({ ...inputs, holding: source });
+  const detail = reviewedIrbHoldingPerformance(calculateReviewedIrbComparison({ ...inputs, holding: effective }));
+  assert.equal(detail.calculatedXirr, list.calculatedPostTaxXirr! * 100);
+  assert.equal(detail.reportedXirr, 25.33);
+  assert.notEqual(detail.calculatedXirr, 25.33);
+  assert.equal(list.xirrCashFlows?.filter(flow => flow.amount === 156007.5).length, 1);
+  assert.equal(calculateReviewedIrbComparison({ ...inputs, holding: source,
+    transactions: originals.slice(18) }).calculatedXirr, null);
+});
 
 test("approved IRB links 28 fills once to the existing Alternatives holding without changing cash, dates or value", async () => {
   const before = structuredClone(originals);

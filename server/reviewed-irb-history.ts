@@ -1,5 +1,8 @@
 // Explicitly approved association to the existing Alternatives position.
 // Original broker rows remain stored unchanged, including their former scope.
+import { calculatePmsXirrComparison } from "./pms-cash-flow-xirr";
+import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { snapshotDateToIso } from "@shared/snapshot-date";
 export const irbScope = {
   tenantId: "e873be72-912d-4be9-adb8-79667d3b0c55",
   portfolioId: "2a6bda3c-d5f6-433a-928b-ffe53cd2ba38",
@@ -107,4 +110,50 @@ export function projectReviewedIrbTrades<T extends Row>(rows: T[], tenantId: str
       },
     };
   });
+}
+
+/** One dated calculation for the Alternatives list, holdings and portfolio detail. */
+export function calculateReviewedIrbComparison(input: {
+  holding: Row; tenantId: string; transactions: Row[]; payments: any[];
+  terminalDate: string | null; reportedXirrPct: number | null;
+}) {
+  const holding = projectReviewedIrbHolding(input.holding, input.tenantId);
+  const date = snapshotDateToIso(input.terminalDate);
+  const trades = selectCurrentLedgerVersions(projectReviewedIrbTrades(input.transactions, input.tenantId))
+    .filter(row => row.tenantId === input.tenantId && row.portfolioId === irbScope.portfolioId
+      && row.entityId === irbScope.entityId && row.isin === irbScope.isin
+      && row.currency === "INR" && !row.reconciliationLockExcluded
+      && date && String(row.tradeDate) <= date);
+  const units = trades.reduce((sum, row) => sum + (row.action === "BUY" ? row.quantity
+    : row.action === "SELL" ? -row.quantity : row.action === "SPLIT" ? row.quantity : 0), 0);
+  const comparison = calculatePmsXirrComparison({
+    scope: { currency: "INR", entityId: irbScope.entityId, portfolioIds: [irbScope.portfolioId] },
+    flows: [
+      ...trades.filter(row => ["BUY", "SELL", "DIVIDEND"].includes(row.action)).map(row => ({
+        id: row.id, date: row.tradeDate, amount: row.amount,
+        grossAmount: row.grossAmount, withholdingTax: row.withholdingTax,
+        type: row.action === "BUY" ? "INVESTMENT" : row.action === "SELL" ? "WITHDRAWAL" : "DISTRIBUTION",
+        currency: "INR", entityId: irbScope.entityId, portfolioId: irbScope.portfolioId,
+      })),
+      ...input.payments,
+    ],
+    currentValue: Number(holding.currentValue), terminalDate: date,
+    reportedXirrPct: input.reportedXirrPct, includeCashFlows: true,
+  });
+  if (input.tenantId !== irbScope.tenantId || holding.positionId !== irbScope.positionId
+    || Math.abs(units - Number(holding.quantity)) > 1e-6 || !trades.length) {
+    return { ...comparison, calculatedXirr: null, calculatedPostTaxXirr: null,
+      linkageIssue: "The approved IRB purchases do not reconcile to the dated holding units." };
+  }
+  return comparison;
+}
+
+export function reviewedIrbHoldingPerformance(comparison: ReturnType<typeof calculateReviewedIrbComparison>) {
+  const percent = (value: number | null) => value == null ? null : value * 100;
+  return { ...comparison, rateUnit: "percentage",
+    calculatedXirr: percent(comparison.calculatedPostTaxXirr),
+    calculatedPostTaxXirr: percent(comparison.calculatedPostTaxXirr),
+    reportedXirr: percent(comparison.reportedXirr),
+    calculationStatus: comparison.calculatedPostTaxXirr == null ? "unavailable" : "ok",
+    unavailableReason: comparison.linkageIssue || null };
 }
