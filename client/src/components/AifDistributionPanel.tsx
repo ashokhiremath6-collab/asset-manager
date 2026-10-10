@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, Download, FileText, Plus, RotateCcw, Save } from "lucide-react";
 
 type Option = { id: string; name: string; currency?: string; entityId?: string | null; entityName?: string | null };
-type Options = { entities: Option[]; portfolios: Option[]; bankAccounts: (Option & { currency?: string })[] };
+type Options = { writeReady: boolean; entities: Option[]; portfolios: Option[]; bankAccounts: (Option & { currency?: string })[] };
 type Flow = { id: string; date?: string; amount?: number; type?: string; description?: string; currency?: string };
 type Payload = { records: AifRecord[]; summary?: any; nav?: { date: string; value: number } | null; cashFlows: Flow[] };
 type Mode = "SETUP" | "DISTRIBUTION" | "TAX";
@@ -166,9 +166,9 @@ export function AifDistributionPanel({ portfolioId, entityId }: { portfolioId: s
   const setT = (key: keyof AifTax, value: any) => setTaxDraft(d => ({ ...d, [key]: value }));
 
   return <section id="aif-distribution-panel" className="scroll-mt-4 space-y-5" aria-labelledby="aif-heading">
-    <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-      Preview only: financial recording is not enabled yet. Bank posting, linked corrections, tenant isolation and XIRR integration still require verification. Draft examples do not change your records.
-    </div>
+    {options && !options.writeReady && <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      Recording is unavailable until the AIF database migration and security guards are installed. Draft examples do not change your records.
+    </div>}
     <Card className="overflow-hidden border-primary/20">
       <CardHeader className="bg-muted/30 pb-4">
         <div className="flex flex-wrap items-start justify-between gap-3">

@@ -6409,6 +6409,10 @@ export async function registerRoutes(
         await tx.execute(_sql`SELECT set_config('app.active_tenant_id', ${tenantId}, true)`);
         await acquireStockHistoryLock(tx, tenantId);
         const protectedOwners = new Set((await loadStockHistoryLocks(tx, tenantId)).map(lock => lock.entityId).filter(Boolean));
+        // Append-only AIF evidence must never be silently reassigned by name-based entity merging.
+        for (const table of [schema.aifRecords, schema.aifAttachments]) {
+          for (const row of await tx.select({ entityId: table.entityId }).from(table).where(_eq(table.tenantId, tenantId))) protectedOwners.add(row.entityId);
+        }
 
         const rows = await tx.select().from(schema.entities)
           .where(_or(_eq(schema.entities.tenantId, tenantId), _isNull(schema.entities.tenantId)));

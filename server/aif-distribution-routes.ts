@@ -11,10 +11,18 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 const fail = (message: string, status = 400): never => { throw Object.assign(new Error(message), { status }); };
 const param = (value: string | string[]) => Array.isArray(value) ? value[0] : value;
 const scopeWhere = (tenant: string, entity: string, portfolio: string) => and(eq(aifRecords.tenantId, tenant), eq(aifRecords.entityId, entity), eq(aifRecords.portfolioId, portfolio));
+async function aifWriteReady(tx: TenantDbTx) {
+  const [row] = (await tx.execute(sql`SELECT
+    (SELECT count(*)=2 FROM pg_class WHERE relname IN ('aif_records','aif_attachments') AND relrowsecurity AND relforcerowsecurity)
+    AND (SELECT count(*)=3 FROM pg_trigger WHERE NOT tgisinternal AND tgenabled='O'
+      AND (tgname='aif_evidence_guard' AND tgrelid IN (to_regclass('aif_records'),to_regclass('aif_attachments'))
+        OR tgname='aif_cash_flow_guard' AND tgrelid=to_regclass('pms_cash_flows'))) AS ready`)).rows as any[];
+  return row?.ready === true;
+}
 async function bankRole<T>(tx: TenantDbTx, fn: () => Promise<T>) {
   const info = (await tx.execute(sql`SELECT current_user AS original_role,
     EXISTS(SELECT 1 FROM pg_roles WHERE rolname='bank_cash_runtime') AS available,
-    (SELECT rolbypassrls FROM pg_roles WHERE rolname=current_user) AS bypasses`)).rows[0] as any;
+    (SELECT rolbypassrls OR rolsuper FROM pg_roles WHERE rolname=current_user) AS bypasses`)).rows[0] as any;
   if (info.available) await tx.execute(sql`SET LOCAL ROLE bank_cash_runtime`);
   else if (info.bypasses) fail("Bank isolation is not configured", 503);
   try { return await fn(); }
@@ -39,7 +47,7 @@ function handleError(res: any, error: any) {
 export async function readAif(tx: TenantDbTx, tenant: string, entity: string, portfolio: string) {
   const { nav } = await parent(tx, tenant, entity, portfolio);
   const records = await tx.select().from(aifRecords).where(scopeWhere(tenant, entity, portfolio)).orderBy(aifRecords.createdAt);
-  const flows = await storage.getPmsCashFlows(portfolio, tx);
+  const flows = (await storage.getPmsCashFlows(portfolio, tx)).filter(f => !f.entityId || f.entityId === entity);
   const activeFlows = activeAifRecords(flows.map(f => ({ ...f, kind: "DISTRIBUTION", data: {}, entityId: f.entityId || "" })) as any);
   const setup = activeAifRecords(records as AifRecord[]).find(r => r.kind === "SETUP")?.data;
   const paid = setup ? setup.capitalPaid + activeFlows.filter(f => ["CONTRIBUTION", "INVESTMENT"].includes((f as any).type) && (f as any).date > setup.baselineDate)
@@ -74,10 +82,18 @@ export async function saveAifRecord(tx: TenantDbTx, tenant: string, actor: strin
     kind, entryKind, supersedesId: previous?.id || null, identity, data, reason: body.reason || null,
     attachmentId: data.attachmentId || null, cashFlowId: null as string | null, createdAt: new Date() };
   const before = await readAif(tx, tenant, entity, portfolio);
-  const after = aifSummary([...rows, candidate] as AifRecord[], kind === "SETUP" ? undefined : before.summary.capitalPaid);
+  const paid = kind === "SETUP" && entryKind !== "REVERSAL" ? data.capitalPaid + before.cashFlows
+    .filter(f => ["INVESTMENT","CONTRIBUTION"].includes((f as any).type) && (f as any).date > data.baselineDate)
+    .reduce((sum,f) => sum + Number((f as any).amount),0) : kind === "SETUP" ? undefined : before.summary.capitalPaid;
+  const after = aifSummary([...rows, candidate] as AifRecord[], paid);
   if (kind !== "SETUP" && !activeAifRecords(rows as AifRecord[]).some(r => r.kind === "SETUP")) fail("Set up the reviewed capital/units baseline and accounting policy first");
   if (after.unitsHeld != null && after.unitsHeld < -0.000001) fail("Cancelled units exceed tracked units");
   if (after.allocations.some(a => a.unpaid < 0)) fail("Payment exceeds the earlier allocated income still unpaid");
+  for (const payment of activeAifRecords([...rows, candidate] as AifRecord[]).filter(r => r.kind === "DISTRIBUTION")) {
+    for (const component of payment.data.components.filter((c: any) => c.kind === "PREVIOUS_INCOME")) {
+      if (!after.allocations.some(a => a.aliasIds.includes(component.allocationId))) fail("A paid prior-income allocation cannot be removed; correct or reverse its linked payment first");
+    }
+  }
   if (kind === "SETUP" && after.unreturnedCapital < 0) fail("The proposed baseline cannot cover the recorded capital returned");
   if (kind === "SETUP" && entryKind === "REVERSAL" && activeAifRecords(rows as AifRecord[]).some(r => r.kind !== "SETUP")) fail("Reverse dependent AIF entries before reversing their opening baseline");
   if (kind === "TAX" && entryKind === "REVERSAL" && rows.some(r => activeAifRecords(rows as AifRecord[]).includes(r as AifRecord) && r.kind === "DISTRIBUTION" && r.data.components.some((c: any) => c.allocationId === previous!.id))) fail("Reverse or correct linked prior-income payments before reversing their allocation");
@@ -107,7 +123,7 @@ export async function saveAifRecord(tx: TenantDbTx, tenant: string, actor: strin
         if (balance < 0) fail("This reversal/correction would make bank cash negative; review the bank evidence");
         await tx.insert(bankCashBalances).values({ tenantId: tenant, accountId: bank.id,
           balanceDate: latest.balanceDate > data.receiptDate ? latest.balanceDate : data.receiptDate,
-          latestBalance: balance.toFixed(2), source: "aif_distribution", statementHash: `aif:${id}` });
+          latestBalance: balance.toFixed(2), source: "aif_distribution", statementHash: `aif:${id}`, createdAt: sql`clock_timestamp()` });
       }
     });
     let flowParent = previous?.cashFlowId || data.existingCashFlowId;
@@ -140,10 +156,10 @@ export function registerAifDistributionRoutes(app: Express) {
   app.get("/api/aif/options", async (req, res) => {
     const tenant = await resolveActiveTenantId(req, res); if (!tenant) return;
     try { res.json(await withTenantDbContext((req.user as any).id, tenant, async tx => ({
-      writeReady: false,
+      writeReady: await aifWriteReady(tx),
       entities: await tx.select().from(entities).where(eq(entities.tenantId, tenant)),
       portfolios: await tx.select().from(portfolios).where(and(eq(portfolios.tenantId, tenant), eq(portfolios.type, "ALTERNATIVES"))),
-      bankAccounts: await bankRole(tx, () => tx.select({ id: bankCashAccounts.id, entityId: bankCashAccounts.entityId, bankName: bankCashAccounts.bankName, currency: bankCashAccounts.currency }).from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenant))),
+      bankAccounts: await bankRole(tx, () => tx.select({ id: bankCashAccounts.id, entityId: bankCashAccounts.entityId, name: bankCashAccounts.bankName, bankName: bankCashAccounts.bankName, currency: bankCashAccounts.currency }).from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenant))),
     }))); } catch (e) { handleError(res, e); }
   });
   app.get("/api/aif/:portfolioId", async (req, res) => {
@@ -152,7 +168,13 @@ export function registerAifDistributionRoutes(app: Express) {
   });
   app.post("/api/aif/:portfolioId/records", async (req, res) => {
     const tenant = await resolveActiveTenantId(req, res); if (!tenant || !await checkTenantRole(req,res,tenant,"analyst")) return;
-    res.status(503).json({ message: "AIF recording is not enabled yet. Bank posting, linked corrections, tenant-isolation and XIRR integration checks must pass before financial records can be saved." });
+    try {
+      const saved = await withTenantDbContext((req.user as any).id,tenant,async tx => {
+        if (!await aifWriteReady(tx)) fail("Apply the included AIF migration/security guards before recording financial entries",503);
+        return saveAifRecord(tx,tenant,(req.user as any).id,param(req.params.portfolioId),req.body);
+      });
+      res.status(201).json(saved);
+    } catch(e) { handleError(res,e); }
   });
   app.post("/api/aif/:portfolioId/attachments", upload.single("file"), async (req,res) => {
     const tenant = await resolveActiveTenantId(req,res); if (!tenant || !await checkTenantRole(req,res,tenant,"analyst")) return;
@@ -179,10 +201,10 @@ export function registerAifDistributionRoutes(app: Express) {
     try {
       const result = await withTenantDbContext((req.user as any).id,tenant,tx => readAif(tx,tenant,String(req.query.entityId || ""),param(req.params.portfolioId)));
       const cell = (v:any) => `"${String(v ?? "").replace(/^[=+@-]/,"'$&").replace(/\"/g,'""')}"`;
-      const header = ["Record ID","Entity","Investment","Kind","Audit action","Supersedes","Date","Reference","Currency","Status","Component","Tax character","Gross","TDS","Deductions","Net cash","Unresolved difference","Tax year","Prior allocation","Actor","Recorded at","Reason"];
+      const header = ["Record ID","Entity","Investment","Kind","Audit action","Supersedes","Date","Reference","Currency","Status","Component","Tax character","Component amount","TDS (once per record)","Deductions (once per record)","Net cash (once per record)","Unresolved difference","Tax year","Prior allocation","Actor","Recorded at","Reason","Allocated loss","Units cancelled","Unit cost","Tax certificate","Bank evidence","Unresolved reason"];
       const lines = result.records.flatMap(r => {
         const d = r.data; const parts = r.kind === "DISTRIBUTION" ? d.components.length ? d.components : [{kind:"UNCLASSIFIED",amount:null}] : [{kind:r.kind,amount:d.income,character:d.character}];
-        return parts.map((c:any) => [r.id,r.entityId,r.portfolioId,r.kind,r.entryKind,r.supersedesId,d.receiptDate||d.date||d.baselineDate,d.reference,d.currency,d.status,c.kind,c.character,c.amount,d.withholding,d.deductions,d.netReceipt,r.kind === "DISTRIBUTION" ? reconciliation(d as any).difference : "",d.taxYear,c.allocationId,r.actorUserId,r.createdAt,r.reason].map(cell).join(","));
+        return parts.map((c:any,i:number) => [r.id,r.entityId,r.portfolioId,r.kind,r.entryKind,r.supersedesId,d.receiptDate||d.date||d.baselineDate,d.reference,d.currency,d.status,c.kind,c.character,c.amount,i===0?d.withholding:"",i===0?d.deductions:"",i===0?d.netReceipt:"",i===0&&r.kind === "DISTRIBUTION" ? reconciliation(d as any).difference : "",d.taxYear,c.allocationId,r.actorUserId,r.createdAt,r.reason,i===0?d.loss:"",i===0?d.cancelledUnits:"",d.unitCost,d.taxReference,d.bankEvidence,d.unresolvedReason].map(cell).join(","));
       });
       res.type("text/csv").attachment("aif-component-audit-ledger.csv").send([header.map(cell).join(","),...lines].join("\r\n"));
     } catch(e) { handleError(res,e); }

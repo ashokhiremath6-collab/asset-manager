@@ -1,0 +1,93 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { eq, and, desc, sql } from "drizzle-orm";
+import { db, pool } from "./db";
+import { users, tenants, tenantMembers, entities, portfolios, snapshots, bankCashAccounts, bankCashBalances, pmsCashFlows, aifRecords } from "../shared/schema";
+import { saveAifRecord, readAif } from "./aif-distribution-routes";
+import { calculateAlternativeXirrPct } from "./alternative-xirr";
+
+test("AIF real database: cash, audit, duplicates, prior allocation, isolation, XIRR and rollback", async () => {
+  const rolledBack = new Error("fixture rollback");
+  try {
+    await assert.rejects(db.transaction(async tx => {
+      const actor=randomUUID(), tenant=randomUUID(), otherTenant=randomUUID(), owner=randomUUID(), otherOwner=randomUUID(), portfolio=randomUUID(), bank=randomUUID();
+      await tx.insert(users).values({id:actor,username:`aif-test-${actor}`,password:"synthetic-test-only"});
+      await tx.insert(tenants).values([{id:tenant,name:"AIF test",slug:tenant},{id:otherTenant,name:"Other test",slug:otherTenant}]);
+      await tx.insert(tenantMembers).values({tenantId:tenant,userId:actor,role:"owner",status:"active"});
+      await tx.execute(sql`SELECT set_config('app.active_tenant_id',${tenant},true),set_config('app.current_user_id',${actor},true)`);
+      await tx.insert(entities).values([{id:owner,name:"Synthetic A",tenantId:tenant},{id:otherOwner,name:"Synthetic B",tenantId:otherTenant}]);
+      await tx.insert(portfolios).values({id:portfolio,name:"Synthetic AIF I",type:"ALTERNATIVES",entityId:owner,tenantId:tenant,userId:actor,currency:"INR"});
+      await tx.insert(snapshots).values({portfolioId:portfolio,asOfDate:"2026-09-30",sourceName:"Synthetic fixture",totalValue:1700000});
+      await tx.insert(bankCashAccounts).values({id:bank,tenantId:tenant,entityId:owner,bankName:"Synthetic bank",createdBy:actor,currency:"INR"});
+      await tx.insert(bankCashBalances).values({tenantId:tenant,accountId:bank,balanceDate:"2026-01-01",latestBalance:"10000",source:"manual"});
+      await tx.insert(pmsCashFlows).values({tenantId:tenant,entityId:owner,portfolioId:portfolio,actorUserId:actor,date:"2026-01-01",amount:2000000,type:"INVESTMENT",currency:"INR"});
+      const save=(kind:string,data:any,extra:any={})=>saveAifRecord(tx,tenant,actor,portfolio,{entityId:owner,kind,data,...extra});
+      const rejected=async(fn:()=>Promise<any>,pattern:RegExp)=>{
+        await tx.execute(sql`SAVEPOINT rejected_write`);
+        await assert.rejects(fn,pattern);
+        await tx.execute(sql`ROLLBACK TO SAVEPOINT rejected_write`);
+      };
+      const balance=async()=>Number((await tx.select().from(bankCashBalances).where(eq(bankCashBalances.accountId,bank)).orderBy(desc(bankCashBalances.balanceDate),desc(bankCashBalances.createdAt)).limit(1))[0].latestBalance);
+      await save("SETUP",{baselineDate:"2026-01-01",commitment:3000000,capitalPaid:2000000,capitalReturned:0,units:100,accountingPolicy:"PERSONAL",policyNotes:"Reviewed synthetic baseline",category:"II"});
+      const receipt={distributionDate:"2026-02-01",receiptDate:"2026-02-01",reference:"A",currency:"INR",status:"FINAL",components:[{kind:"INTEREST",amount:400000},{kind:"RETURN_OF_CAPITAL",amount:600000}],withholding:40000,deductions:0,netReceipt:960000,cancelledUnits:0,bankAccountId:bank,bankTreatment:"NEW_CREDIT"};
+      const a=await save("DISTRIBUTION",receipt);
+      assert.equal(await balance(),970000);
+      let view=await readAif(tx,tenant,owner,portfolio);
+      assert.equal(view.summary.unreturnedCapital,1400000);assert.equal(view.summary.incomePaid,400000);
+      assert.equal(view.nav!.value,1700000);
+      const netXirr=calculateAlternativeXirrPct({flows:view.cashFlows as any,currentValue:view.nav!.value,currentValueDate:view.nav!.date}).xirrPct;
+      const expectedXirr=calculateAlternativeXirrPct({flows:[{date:"2026-01-01",amount:2000000,type:"INVESTMENT"},{date:"2026-02-01",amount:960000,type:"DISTRIBUTION"}],currentValue:1700000,currentValueDate:"2026-09-30"}).xirrPct;
+      assert.equal(netXirr,expectedXirr);assert.notEqual(netXirr,calculateAlternativeXirrPct({flows:[{date:"2026-01-01",amount:2000000,type:"INVESTMENT"},{date:"2026-02-01",amount:1000000,type:"DISTRIBUTION"}],currentValue:1700000,currentValueDate:"2026-09-30"}).xirrPct);
+      await rejected(()=>save("DISTRIBUTION",receipt),/already exists/);
+      assert.equal(await balance(),970000);
+      await rejected(()=>saveAifRecord(tx,otherTenant,actor,portfolio,{entityId:otherOwner,kind:"DISTRIBUTION",data:receipt}),/not found/);
+      await rejected(()=>saveAifRecord(tx,tenant,actor,portfolio,{entityId:otherOwner,kind:"SETUP",data:{}}),/not found/);
+      const taxData={taxYear:"2025-26",date:"2026-01-31",form:"Form 64C",reference:"tax-B",character:"Interest",income:200000,loss:0,withholding:0,alreadyRecorded:true,recordedReference:"Prior reviewed income"};
+      const tax=await save("TAX",taxData);
+      const b=await save("DISTRIBUTION",{...receipt,reference:"B",distributionDate:"2026-03-01",receiptDate:"2026-03-01",components:[{kind:"PREVIOUS_INCOME",amount:200000,allocationId:tax.id}],withholding:0,netReceipt:200000});
+      assert.equal(await balance(),1170000);
+      view=await readAif(tx,tenant,owner,portfolio);assert.equal(view.summary.incomePaid,400000);assert.equal(view.summary.allocations[0].unpaid,0);
+      const taxCorrected=await save("TAX",taxData,{entryKind:"CORRECTION",supersedesId:tax.id,reason:"Reference reviewed"});
+      await rejected(()=>save("TAX",{},{entryKind:"REVERSAL",supersedesId:taxCorrected.id,reason:"Must fail with unpaid link"}),/paid prior-income/);
+      const corrected=await save("DISTRIBUTION",{...receipt,netReceipt:900000,components:[{kind:"INTEREST",amount:340000},{kind:"RETURN_OF_CAPITAL",amount:600000}]},{entryKind:"CORRECTION",supersedesId:a.id,reason:"Advice correction"});
+      assert.equal(await balance(),1110000);
+      await rejected(()=>tx.update(aifRecords).set({reason:"Overwrite"}).where(eq(aifRecords.id,a.id)),/append-only/);
+      await tx.execute(sql`SELECT set_config('app.aif_operation','',true)`);
+      await rejected(()=>tx.insert(pmsCashFlows).values({tenantId:tenant,entityId:owner,portfolioId:portfolio,actorUserId:actor,date:"2026-02-01",amount:1,type:"DISTRIBUTION",entryKind:"CORRECTION",supersedesId:corrected.cashFlowId}),/AIF-linked/);
+      await save("DISTRIBUTION",{},{entryKind:"REVERSAL",supersedesId:corrected.id,reason:"Void synthetic receipt"});
+      assert.equal(await balance(),210000);
+      view=await readAif(tx,tenant,owner,portfolio);
+      assert.equal(view.summary.capitalReturned,0);assert.equal(view.summary.netCashReceived,200000);assert.equal(view.cashFlows.length,2);
+      const c=await save("DISTRIBUTION",{...receipt,reference:"C",distributionDate:"2026-04-01",receiptDate:"2026-04-01",status:"PROVISIONAL",components:[],withholding:0,unresolvedReason:"Awaiting advice"});
+      assert.equal(await balance(),1170000);view=await readAif(tx,tenant,owner,portfolio);
+      assert.equal(view.summary.incomePaid,0);assert.equal(view.summary.unclassified.length,1);
+      const existing=await tx.insert(pmsCashFlows).values({tenantId:tenant,entityId:owner,portfolioId:portfolio,actorUserId:actor,date:"2026-04-01",amount:50000,type:"DISTRIBUTION",currency:"INR"}).returning();
+      const already=await save("DISTRIBUTION",{...receipt,reference:"linked-existing",distributionDate:"2026-04-01",receiptDate:"2026-04-01",components:[{kind:"INTEREST",amount:50000}],withholding:0,netReceipt:50000,bankTreatment:"ALREADY_IN_BALANCE",bankEvidence:"Included in imported balance",existingCashFlowId:existing[0].id});
+      assert.equal(await balance(),1170000);view=await readAif(tx,tenant,owner,portfolio);
+      assert.equal(view.cashFlows.filter(f=>f.id===existing[0].id).length,0);
+      assert.equal(view.cashFlows.filter(f=>f.id===already.cashFlowId).length,1);
+      // Invalid reuse fails after attempting a bank credit: the savepoint proves no partial cash survives.
+      const cashBefore=await balance();
+      await rejected(()=>save("DISTRIBUTION",{...receipt,reference:"invalid-link",distributionDate:"2026-04-01",receiptDate:"2026-04-01",existingCashFlowId:b.cashFlowId}),/already changed|must match/);
+      assert.equal(await balance(),cashBefore);
+      // Later receipt remains recorded but does not enter a September terminal valuation's XIRR.
+      const later=await save("DISTRIBUTION",{...receipt,reference:"later",distributionDate:"2026-10-01",receiptDate:"2026-10-01"});
+      view=await readAif(tx,tenant,owner,portfolio);
+      const full=calculateAlternativeXirrPct({flows:view.cashFlows as any,currentValue:1700000,currentValueDate:"2026-09-30"});
+      const withoutLater=calculateAlternativeXirrPct({flows:view.cashFlows.filter(f=>f.id!==later.cashFlowId) as any,currentValue:1700000,currentValueDate:"2026-09-30"});
+      assert.equal(full.xirrPct,withoutLater.xirrPct);
+      await tx.execute(sql`GRANT SELECT ON aif_records TO bank_cash_runtime`);
+      await tx.execute(sql`SET LOCAL ROLE bank_cash_runtime`);
+      const visible = await tx.select().from(aifRecords);
+      assert.ok(visible.length>0);
+      assert.ok(visible.every(r=>r.tenantId===tenant));
+      await tx.execute(sql`SELECT set_config('app.active_tenant_id',${otherTenant},true)`);
+      assert.equal((await tx.select().from(aifRecords)).length,0);
+      await tx.execute(sql`RESET ROLE`);
+      await tx.execute(sql`SELECT set_config('app.active_tenant_id',${tenant},true)`);
+      assert.equal(c.kind,"DISTRIBUTION");
+      throw rolledBack;
+    }),e=>e===rolledBack);
+  } finally { await pool.end(); }
+});

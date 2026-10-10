@@ -15,6 +15,12 @@ Treat bank-statement receipts as cash movements, not investment income or profit
 
 **How to apply:** retain source narrations without inferring tax/return classifications, and require complete dated statement coverage before presenting closing-to-closing cash comparisons.
 
+Balance postings serialized by an account lock must use actual posting time for same-date ordering, not transaction-start time.
+
+**Why:** PostgreSQL `now()` is fixed at transaction start. A transaction that started earlier but waited for a lock can post later with an older timestamp, making the canonical latest-balance reader select a superseded balance. Several postings inside one transaction also share that timestamp.
+
+**How to apply:** use a wall-clock posting timestamp, such as `clock_timestamp()`, for append-only balance adjustments after acquiring the account lock. Preserve the bank evidence date separately; a correction must not manufacture an investment valuation.
+
 Present frequent bank uploads as one consolidated running statement per account, with original sources secondary to that view. Historical Bank Cash snapshots must use dated transaction evidence, not today's latest account balance.
 
 **Why:** The user explicitly wants incremental uploads to support balances on past portfolio dates and a Bank Cash-only bridge. Consolidation means one evolving financial history, not rewriting bank-issued PDFs or extending this work to other asset classes.
