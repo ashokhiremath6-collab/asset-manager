@@ -1,0 +1,46 @@
+# Direct Stocks reconciliation queue
+
+Use this list for each “Next item” request; do not rediscover the queue.
+Update the selected row after each decision. Inspect only that item's records when execution is requested.
+
+Source: the uploaded Direct Stocks report dated 9 October 2026, together with subsequent user decisions.
+Report quantities below are diagnostic evidence, not confirmed current balances. The report predates the completed repairs.
+
+## Next items
+
+| Order | Security | Report owner | Evidence requiring connection | Status |
+|---|---|---|---|---|
+| 1 | South Indian Bank | Ashok | 32,500 shares sold on 24 March 2026; reported proceeds ₹11,24,695.05; purchase history not connected | Awaiting confirmation; the balance question was cancelled, not approved |
+| 2 | GMR Airports | Ashok | Net recorded quantity 54,000; transactions dated 15/18 July 2025 and 24 March 2026; no connected current position | Pending individual review |
+| 3 | PCBL Chemical | Ashok | 2,500 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
+| 4 | IOL Chemicals & Pharmaceuticals | Ashok | 28,500 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
+| 5 | Patel Engineering | Ashok | 55,225 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
+| 6 | Siemens | Ashok | 1,010 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
+| 7 | Zee Entertainment | Ashok | 7,400 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
+| 8 | Triveni Engineering | Astec / unassigned | Astec has 19,827 net recorded shares; an unassigned 19,827-share sale dated 4 March 2026 may correspond, but ownership is unconfirmed | Pending explicit owner and balance confirmation |
+
+## Separate ETF / identity review
+
+Do not combine these with Direct Stocks or assume a zero holding from this report:
+
+- Nifty BeES, Ashok: 26,320-share sale dated 10 April 2026.
+- Nifty BeES, Astec: net 4,370 units under ISIN INF204KB14I2.
+- Nifty BeES, unassigned: net 11,300 units under ISIN INF204KB14I2.
+- A row labelled Nifty BeES, Astec: net 3,580 units under different ISIN INE397D01024; identity must be established before linking.
+
+## Awaiting broker information — skip until supplied
+
+- Entero Healthcare, Ashok: purchase cost / full history; user gave purchase date 1 July 2025 and zero remaining.
+- Entero Healthcare, Astec: full history and ownership of the unassigned 11,000-share sale; user said zero remain.
+- Virtual Galaxy Infotech, Ashok: purchase / full history.
+- Dr Agarwal, Astec: purchase / full history for the 826-share sale.
+
+## Already addressed — do not reopen from the old report
+
+Sealmatic; Varun's Dr Agarwal; Shivalik; Artemis; Astec's closed Cholamandalam;
+Cabernet and Cellular SG Mart; NBCC; Network18; ITC Hotels;
+Cabernet and Astec IRB; Astec Lifesciences promoter history; Ashok's Cholamandalam; Jyoti Structures.
+
+Ashok's Dr Agarwal: approved 24-entry baseline closes at 188 shares.
+The rejected 2,200-share July sale is retired from active history by the approved code-backed rule.
+Publication and live verification are distinct from completing the repair; do not claim either without checking.

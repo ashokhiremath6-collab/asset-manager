@@ -33,6 +33,10 @@ Equity Decision Desk is a professional equity portfolio management application d
 
 If the existing method cannot handle an item, report that immediately rather than turning a record correction into a coding exercise. When explicitly told to change the record and stop, make only the authorized change and stop; disclose any checks or activation left pending.
 
+### Prepared reconciliation queue
+- For “Next item”, use `docs/direct-stocks-reconciliation-queue.md` directly. Keep it updated after each decision; do not repeatedly search the report or rediscover the list.
+- Review only the selected item's records. Skip broker-dependent items until evidence arrives, and never treat a cancelled question as approval.
+
 ### History protection
 - Every subsequent approved reconciliation must have enforced history protection, not merely a matching calculation or label.
 - Future share actions are to be recorded through contract notes. Apply each genuinely new transaction incrementally to the existing confirmed position and ledger.
