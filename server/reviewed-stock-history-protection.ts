@@ -1,5 +1,7 @@
 // Explicitly approved baselines. These are protection metadata, not new
 // financial transactions. A later audited lock receipt supersedes them.
+import { reviewedShivalikHistoryProtection } from "./reviewed-shivalik-history-protection";
+
 export const reviewedStockHistoryProtection = [
   {
     entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
@@ -47,6 +49,7 @@ export const reviewedStockHistoryProtection = [
       "90faf17f-0091-4457-94c7-3906984b3125", "a95edd1a-8e45-44af-8ac4-548538340b54",
     ],
   },
+  reviewedShivalikHistoryProtection,
 ];
 export const reviewedStockProtectionScope = {
   tenantId: "e873be72-912d-4be9-adb8-79667d3b0c55",

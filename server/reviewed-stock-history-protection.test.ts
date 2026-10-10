@@ -15,8 +15,8 @@ const transaction = () => ({
 test("approved locks exist without a new import or database write and are tenant-scoped", async () => {
   const tx = transaction();
   const locks = await loadStockHistoryLocks(tx, scope.tenantId);
-  assert.equal(locks.length, 2);
-  assert.deepEqual(locks.map(l => l.transactions.reduce((q, r) => q + r.quantity, 0)), [540, 37352]);
+  assert.equal(locks.length, 3);
+  assert.deepEqual(locks.map(l => l.transactions.reduce((q, r) => q + r.quantity, 0)), [540, 37352, 2850]);
   assert.deepEqual(await loadStockHistoryLocks(tx, "another-tenant"), []);
 });
 test("protected financial edits, reversals, stale openings and duplicate broker imports are blocked", async () => {
@@ -38,11 +38,15 @@ test("protected financial edits, reversals, stale openings and duplicate broker 
     }))];
     const projected = projectLockedStockLedger([holding], originals, [lock]);
     assert.deepEqual(selectCurrentLedgerVersions(projected).map(r => r.id), lock.transactions.map(r => r.id));
-    const portfolio = { id: lock.portfolioId, tenantId: lock.tenantId, type: "DIRECT_EQUITY" };
+    const portfolio = { id: lock.portfolioId, tenantId: lock.tenantId,
+      entityId: lock.entityId, type: "DIRECT_EQUITY" };
     await assert.rejects(assertLockedStockImport(tx, portfolio,
-      [{ ...holding, quantity: holding.quantity + 100 }], [holding]), StockHistoryLockedError);
+      [{ ...holding, quantity: holding.quantity + 100 }],
+      locks.map(l => ({ ...l.baseline, ...l, id: l.positionId }))), StockHistoryLockedError);
     const quote = { ...holding, currentValue: 999999, marketPrice: 500 };
-    await assertLockedStockImport(tx, portfolio, [quote], [holding]);
+    const sameOwner = locks.filter(l => l.entityId === lock.entityId && l.positionId !== lock.positionId)
+      .map(l => ({ ...l.baseline, ...l, id: l.positionId }));
+    await assertLockedStockImport(tx, portfolio, [quote, ...sameOwner], [holding, ...sameOwner]);
     assert.equal(quote.marketPrice, 500);
   }
   const seal = locks[0];
