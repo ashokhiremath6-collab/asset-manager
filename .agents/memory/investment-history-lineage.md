@@ -116,3 +116,9 @@ A sale rejected from one owner's confirmed history is not necessarily an invalid
 **Why:** A previously rejected sale was later explained by another owner's complete, quantity-reconciled purchase and sale history. Globally retiring that evidence would prevent the correct owner's history from closing.
 
 **How to apply:** Require exact reviewed broker receipts and explicit ownership evidence. Apply the approved ownership association before owner-specific exclusion, retain original attribution for audit, and leave the first owner's confirmed history unchanged.
+
+Confirmed financial history must be verified through the final consumer's filters, not only through an individual reconstruction calculation.
+
+**Why:** Correct approved cash-flow reconstructions still appeared unresolved because a downstream report discarded reviewed entries lacking asset-class scope. Passing isolated reconstruction checks did not establish consistency across views.
+
+**How to apply:** Include the report's actual classification and owner filters in the focused check. Derive missing scope only from the tenant-owned parent; do not guess classification or relax financial evidence guards.

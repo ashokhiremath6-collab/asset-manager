@@ -154,6 +154,17 @@ export function isReviewedClosedAstecIrbHolding(row: Row, tenantId: string) {
   return tenantId === astecIrbReview.tenantId && row.entityId === astecIrbReview.entityId
     && astecIrbReview.holdingIds.includes(row.positionId || row.id);
 }
+/** Match the existing exit-marker policy so all holding readers retain zero ownership. */
+export function reviewedClosedAstecIrbHolding<T extends Row>(row: T): T {
+  if (!isReviewedClosedAstecIrbHolding(row, astecIrbReview.tenantId)
+    || (row.tenantId && row.tenantId !== astecIrbReview.tenantId)
+    || (row.portfolioId && row.portfolioId !== astecIrbReview.portfolioId)
+    || (row.isin && row.isin !== astecIrbReview.isin)
+    || (row.currency && row.currency !== astecIrbReview.currency)) return row;
+  return { ...row, quantity: 0, currentValue: 0, purchaseValue: 0, avgCost: 0,
+    rawRowJson: { ...row.rawRowJson, __removedDirectStock: true },
+    reviewedExitReason: "User-approved Astec IRB: all 165,000 units sold; original snapshot and broker history retained." };
+}
 const source = (row: Row, review: typeof sgClosedScope) => owned(row, review) && row.contractNoteImportId === review.noteId
   && row.isin === review.isin;
 export function reviewedSgOpeningForRows(rows: Row[]) {

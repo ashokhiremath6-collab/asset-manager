@@ -814,7 +814,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getHoldingsBySnapshot(snapshotId: string, tx?: DbClient): Promise<EquityHolding[]> {
-    return (await (tx ?? db).select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId))).map(row => reviewedGmrHolding(reviewedVarunPurchaseCost(reviewedInvestecHolding(row))));
+    const { reviewedClosedAstecIrbHolding } = await import("./reviewed-closed-sg-history");
+    return (await (tx ?? db).select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId))).map(row => reviewedClosedAstecIrbHolding(reviewedGmrHolding(reviewedVarunPurchaseCost(reviewedInvestecHolding(row)))));
   }
 
   async getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]> {
@@ -1942,7 +1943,10 @@ export class DatabaseStorage implements IStorage {
     const { projectReviewedAstecGmrHistory } = await import("./reviewed-astec-gmr-history");
     const datedRows = projectReviewedSouthIndianBankHistory(projectReviewedSiemensHistory(projectReviewedPatelHistory(projectReviewedAstecGmrHistory(projectReviewedAshokEnteroHistory(projectReviewedAstecEnteroHistory(
       projectReviewedAstecBhartiHistory(projectReviewedAstecNiftySale(reviewedRows, tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId);
-    return projectReviewedIolHistory(projectReviewedZeeHistory(datedRows, tenantId), tenantId);
+    const completeRows = projectReviewedIolHistory(projectReviewedZeeHistory(datedRows, tenantId), tenantId);
+    const { attachReviewedHistoryPortfolioScope } = await import("./reviewed-history-portfolio-scope");
+    return attachReviewedHistoryPortfolioScope(completeRows,
+      await this.getPortfolios(undefined, tenantId, tx), tenantId);
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions).where(and(
