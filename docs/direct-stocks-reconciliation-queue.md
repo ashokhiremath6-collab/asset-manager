@@ -17,7 +17,7 @@ Report quantities below are diagnostic evidence, not confirmed current balances.
 | 5 | Patel Engineering | Ashok | User approved full exit; saved 55,225-share position cost ₹22,33,576 linked to 4 broker fills on 24 March 2026, net proceeds ₹13,26,723.93 | Protected closed-history rule added; activation requires publishing; purchase date remains unavailable |
 | 6 | Siemens | Ashok | User approved full exit; saved 1,010-share position cost ₹29,86,489.25 linked to 102 broker fills on 24 March 2026, recorded proceeds ₹30,46,920.64 | Protected closed-history rule added; activation requires publishing; purchase date remains unavailable |
 | 7 | Zee Entertainment | Ashok | User approved full exit; saved 7,400-share position cost ₹9,98,275.56 linked to 32 broker fills on 24 March 2026, recorded proceeds ₹5,15,984.13 | Protected closed-history rule added; activation requires publishing; purchase date remains unavailable |
-| 8 | Triveni Engineering | Astec / unassigned | Astec has 19,827 net recorded shares; an unassigned 19,827-share sale dated 4 March 2026 may correspond, but ownership is unconfirmed | Pending explicit owner and balance confirmation |
+| 8 | Triveni Engineering | Astec Crop Care | User confirmed the unassigned 19,827-share sale dated 4 March 2026 belongs to Astec; it matches Astec's 19,827 net recorded shares | Sale owner confirmed; pending current balance confirmation and full-exit approval; financial records unchanged |
 
 ## Separate ETF / identity review
 
