@@ -1,0 +1,51 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { reviewedFullStockHistories as histories, fullHistoryScope as scope, projectReviewedFullStockHistories as project,
+  reviewedFullHistoryMutationBlocked as blocked, reviewedPromoterCashFlows } from "./reviewed-full-stock-histories";
+test("Every distinct screenshot row is recorded and both complete unit histories reconcile", () => {
+  const rows: any[] = project<any>([], scope.tenantId);
+  assert.equal(rows.length, 59);
+  for (const h of histories) {
+    const related = rows.filter((r: any) => r.reviewedScreenshotHistory === h.key);
+    assert.equal(related.length, h.receipts.length);
+    assert.equal(related.reduce((sum: number, r: any) => sum + (r.action === "BUY" ? r.quantity : r.action === "SELL" ? -r.quantity : 0), 0), h.closingUnits);
+    related.forEach((r: any) => assert(blocked(r, "delete")));
+  }
+  assert.deepEqual(project(rows, scope.tenantId), rows);
+  assert.deepEqual(project([], "different-tenant"), []);
+});
+test("Saved settlement cash is retained and the unmatched July sale is never deleted or merged", () => {
+  const h = histories[1];
+  const existing = { ...scope, id: "existing-buy", currency: "INR", isin: h.isin, appliedHoldingId: h.holdingIds[0],
+    action: "BUY", tradeDate: "2022-11-02", quantity: 35, amount: Math.fround(45495.10) };
+  const unmatched = { ...existing, id: "unmatched-sale", appliedHoldingId: null, action: "SELL", quantity: 500,
+    tradeDate: "2025-07-15", amount: 2200000, contractNoteImportId: "7752638f-0243-4516-aaef-7ffe97343d8a" };
+  const result: any[] = project<any>([existing, unmatched], scope.tenantId);
+  assert.equal(result.length, 60);
+  assert.equal(result.find(r => r.id === existing.id)?.amount, existing.amount);
+  assert.equal(result.find(r => r.id === unmatched.id)?.amount, unmatched.amount);
+  assert.equal(result.find(r => r.id === unmatched.id)?.positionLinkBlocked, true);
+  assert(!result.find(r => r.id === unmatched.id)?.reviewedScreenshotHistory);
+  assert(!blocked({ ...existing, id: "new", tradeDate: "2026-10-11" }, "create"));
+});
+test("Promoter broker fills are reused, not duplicated, and promoter flows remain separate", () => {
+  const h = histories[0];
+  const fills = [
+    { ...scope, id: "fill-1", currency: "INR", isin: h.isin, entityId: scope.entityId,
+      action: "SELL", tradeDate: "2025-12-02", quantity: 2000, amount: 1600000, contractNoteImportId: "note", notes: "Original broker evidence" },
+    { ...scope, id: "fill-2", currency: "INR", isin: h.isin, entityId: scope.entityId,
+      action: "SELL", tradeDate: "2025-12-02", quantity: 3100, amount: 2488551.59, contractNoteImportId: "note" },
+  ];
+  const ledger: any[] = project<any>(fills, scope.tenantId);
+  const linked = ledger.filter(r => r.reviewedScreenshotHistory === h.key && r.tradeDate === "2025-12-02");
+  assert.equal(linked.length, 2);
+  assert.equal(linked.reduce((sum, r) => sum + r.quantity, 0), 5100);
+  assert.equal(linked[0].notes, fills[0].notes);
+  const flows = reviewedPromoterCashFlows(ledger, [], scope.tenantId);
+  assert(flows.every(row => row.assetClass === "PROMOTER" && row.assetId === h.holdingIds[0]));
+  assert.equal(flows.filter(r => r.type === "DIVIDEND" && r.date === "2022-07-19").length, 2);
+  const prior = flows.filter(r => r.type === "DIVIDEND" && r.date === "2022-07-19").slice(0, 1);
+  assert.equal(reviewedPromoterCashFlows(ledger, prior, scope.tenantId)
+    .filter(r => r.type === "DIVIDEND" && r.date === "2022-07-19").length, 2);
+  assert.deepEqual(reviewedPromoterCashFlows(ledger, prior, "other-tenant"), prior);
+});

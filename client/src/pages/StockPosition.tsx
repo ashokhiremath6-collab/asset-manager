@@ -22,6 +22,7 @@ import { isEditableStockHistoryRow, reconcileStockHistory } from "@shared/stock-
 import { normalizeInvestmentCurrency, resolveInvestmentCurrency } from "@shared/investment-currency";
 import type { DatedFxRate } from "@/lib/api";
 import { HoldingTransactionHistory } from "@/components/HoldingTransactionHistory";
+import { ReviewedStockHistories } from "@/components/ReviewedStockHistories";
 import { ValuationStatus } from "@/components/ValuationStatus";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -424,6 +425,7 @@ export default function StockPosition() {
     {lockedHistory && <p className="text-xs text-emerald-800" data-testid="stock-history-locked-date">
       Saved history protected{historyLock?.throughDate ? ` through ${formatAssetDate(historyLock.throughDate)}` : historyLock?.confirmedAt ? ` on ${formatAssetDate(historyLock.confirmedAt.slice(0, 10))}` : ""}. Quotes and market valuations remain live.
     </p>}
+    <ReviewedStockHistories holdingId={holdingId} />
     <section className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-6">
       {(() => {
         // Prefer the calculation bundled with the displayed valuation. A separate

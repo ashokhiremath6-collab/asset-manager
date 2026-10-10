@@ -3,6 +3,7 @@ import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 
 type PortfolioScope = {
+  id?: string;
   entityId?: string | null;
 };
 

@@ -1,6 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { assetValuationObservations, entities, equityLineHoldings, manualAssetCashFlows } from "@shared/schema";
 import { withTenantDbContext } from "./tenantContext";
+import { storage } from "./storage";
+import { reviewedPromoterCashFlows } from "./reviewed-full-stock-histories";
 import { overlayHoldingRows } from "./holding-corrections";
 import { buildEquityLineHistory, type EquityLineHistoryClass } from "./promoter-dated-history";
 import { aggregatePeriodRows } from "@shared/period-report";
@@ -43,7 +45,9 @@ async function loadEquityLineHistory(userId: string, tenantId: string, from: str
     const holdings = (await overlayHoldingRows(tx, tenantId, "equity_line", raw))
       .map(row => ({ ...row, entityId: ownerId(row.entityName),
         ownerAmbiguous: !!row.entityName && nameCounts.get(String(row.entityName).trim().toUpperCase()) !== 1 }));
-    const history = buildEquityLineHistory({ from, to, today, holdings, cashFlows, valuations, bridgeAsOf }, assetClass);
+    const effectiveCashFlows = assetClass === "PROMOTER"
+      ? reviewedPromoterCashFlows(await storage.getTradeTransactions(tenantId, tx), cashFlows, tenantId) : cashFlows;
+    const history = buildEquityLineHistory({ from, to, today, holdings, cashFlows: effectiveCashFlows, valuations, bridgeAsOf }, assetClass);
     return scope ? scopeIiflHistory(history, owners, scope) : history;
   });
 }

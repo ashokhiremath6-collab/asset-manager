@@ -83,6 +83,7 @@ import { activeStockTransactionPredicate, removeDirectStockHolding, stockRemoval
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { isReviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
 import { isReviewedJyotiExitedHolding } from "./reviewed-jyoti-history";
+import { reviewedFullStockHistories, fullHistoryScope, reviewedScreenshotHistoryForHolding } from "./reviewed-full-stock-histories";
 import { db, pool } from "./db";
 import { isManualLedgerSource, selectLatestActiveManualValuation, strictManualLedgerIsoDate, toManualLedgerCents } from "./manual-asset-ledger";
 import { addDebtFundPerformance } from "./debt-fund-performance";
@@ -11123,6 +11124,31 @@ export async function registerRoutes(
       }
       throw error;
     }
+  });
+
+  app.get("/api/reviewed-stock-histories", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    if (tenantId !== fullHistoryScope.tenantId) return res.json([]);
+    const holdingId = typeof req.query.holdingId === "string" ? req.query.holdingId : null;
+    const history = holdingId ? reviewedScreenshotHistoryForHolding(holdingId, tenantId) : null;
+    const requested = holdingId ? (history ? [history] : []) : reviewedFullStockHistories;
+    const ledger = await withTenantDbContext(getUserId(req), tenantId, tx => storage.getTradeTransactions(tenantId, tx));
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(requested.map(h => ({
+      key: h.key, name: h.name, isin: h.isin, portfolioType: h.portfolioType, entityId: fullHistoryScope.entityId,
+      closingUnits: h.closingUnits, source: "User-supplied full transaction screenshots",
+      transactions: h.receipts.map(([tradeDate, action, quantity, reportedAmount], ordinal) => {
+        const linked = ledger.filter(row => (row as any).reviewedScreenshotHistory === h.key
+          && (row as any).reviewedScreenshotOrdinal === ordinal);
+        return { id: `reviewed-screenshot:${h.key}:${ordinal}`, tradeDate, action, quantity,
+          amount: linked.length ? linked.reduce((sum, row) => sum + Number(row.amount), 0) : null, reportedAmount,
+          sourceTransactionIds: linked.map(row => row.id),
+          status: linked.length ? "Recorded" : "Needs review" };
+      }),
+      unmatchedBrokerSale: h.key === "agarwal-ashok"
+        ? "The separate 2,200-share sale on 15 July 2025 is retained for review and is not part of this 188-share screenshot history." : null,
+    })));
   });
 
   app.get("/api/trade-transactions", async (req: Request, res: Response) => {
