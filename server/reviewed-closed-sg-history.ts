@@ -105,6 +105,15 @@ export const sgClosedReviews = [sgClosedScope, {
   quantity: 55225, cost: 2233576, netProceeds: 1326723.931640625,
   fillCount: 4,
   holdingIds: ["ea24c1b0-bd3b-4385-a892-53d41782fd7a"],
+}, {
+  ...sgClosedScope,
+  entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
+  isin: "INE003A01024", securityName: "SIEMENS LIMITED",
+  noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
+  saleDate: "2026-03-24",
+  quantity: 1010, cost: 2986489.25, netProceeds: 3046920.6416015625,
+  fillCount: 102,
+  holdingIds: ["7ee06365-4365-46a5-a422-734d89afd3ee"],
 }];
 type Row = Record<string, any>;
 export const astecIrbReview = {

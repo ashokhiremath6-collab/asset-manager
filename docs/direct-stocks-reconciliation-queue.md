@@ -15,7 +15,7 @@ Report quantities below are diagnostic evidence, not confirmed current balances.
 | 3 | PCBL Chemical | Ashok | User approved full exit; saved 2,500-share position cost ₹10,21,530 linked to 98 broker fills on 24 March 2026, net proceeds ₹5,80,852.76 | Protected closed-history rule added; activation requires publishing; purchase date remains unavailable |
 | 4 | IOL Chemicals & Pharmaceuticals | Ashok | User approved full exit; saved 28,500-share position cost ₹19,42,111.75 linked to 166 broker fills on 24 March 2026, net proceeds ₹21,95,195.75 | Protected closed-history rule added; activation requires publishing; purchase date remains unavailable |
 | 5 | Patel Engineering | Ashok | User approved full exit; saved 55,225-share position cost ₹22,33,576 linked to 4 broker fills on 24 March 2026, net proceeds ₹13,26,723.93 | Protected closed-history rule added; activation requires publishing; purchase date remains unavailable |
-| 6 | Siemens | Ashok | 1,010 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
+| 6 | Siemens | Ashok | User approved full exit; saved 1,010-share position cost ₹29,86,489.25 linked to 102 broker fills on 24 March 2026, recorded proceeds ₹30,46,920.64 | Protected closed-history rule added; activation requires publishing; purchase date remains unavailable |
 | 7 | Zee Entertainment | Ashok | 7,400 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
 | 8 | Triveni Engineering | Astec / unassigned | Astec has 19,827 net recorded shares; an unassigned 19,827-share sale dated 4 March 2026 may correspond, but ownership is unconfirmed | Pending explicit owner and balance confirmation |
 
