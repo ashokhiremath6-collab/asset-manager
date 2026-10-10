@@ -98,3 +98,9 @@ Approval to reconnect stock history and review overlaps does not authorize repla
 **Why:** On 2026-10-05 the user approved a read-only continuity repair with saved balances and amounts unchanged. Broker evidence can overlap a manual trade while differing in charges; counting both is wrong, but silently changing the chosen cash flow is also outside that approval.
 
 **How to apply:** Bind reviewed evidence to unchanged source facts, scope and a unique approved lineage. Preserve both originals, count the reviewed manual event once, and disclose that derived historical cost may differ from the saved statement summary. Removed holdings may support a separately verified closed cycle, never a revived position.
+
+An approved broker-history repair may target an existing investment outside Direct Stocks. Preserve the approved destination category and protect the history in that actual portfolio rather than creating another current holding.
+
+**Why:** Broker equity classification can differ from the existing wealth-register classification. Assuming every equity fill belongs in Direct Stocks can disconnect the real position or double-count its value.
+
+**How to apply:** Require an explicit reviewed destination, preserve original ledger scope as audit evidence, and use the same destination in holding projections, ledger association, protection controls and mutation guards.

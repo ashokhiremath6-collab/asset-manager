@@ -77,7 +77,7 @@ export function projectReviewedIrbHolding<T extends Row>(row: T, tenantId: strin
     || (row.isin && row.isin !== irbScope.isin)) return row;
   const legacySummary = row.quantity === 1 && row.purchaseValue === 6195338;
   return {
-    ...row, positionId: irbScope.positionId, isin: irbScope.isin,
+    ...row, positionId: irbScope.positionId, isin: irbScope.isin, reviewedStockHistory: true,
     ...(legacySummary ? {
       quantity: 102300, avgCost: row.purchaseValue / 102300,
       marketPrice: Number(row.currentValue) / 102300, purchaseDate: "2026-05-25",
@@ -97,7 +97,7 @@ export function projectReviewedIrbTrades<T extends Row>(rows: T[], tenantId: str
       || Math.fround(row.amount) !== Math.fround(saved.amount)
       || row.reversalOfTransactionId || row.correctionOfTransactionId) return row;
     return {
-      ...row, portfolioId: irbScope.portfolioId, portfolioType: "ALTERNATIVES",
+      ...row, portfolioId: irbScope.portfolioId, portfolioType: "ALTERNATIVES", portfolioName: "IRB InvIT Fund",
       entityId: irbScope.entityId, entityName: "Cabernet Trading and Advisors LLP",
       appliedHoldingId: irbScope.positionId, positionLinkBlocked: false,
       positionLinkSourceMissing: false,

@@ -158,15 +158,16 @@ export default function StockPosition() {
   const portfolio = portfoliosQuery.data?.find(item => item.id === portfolioId);
   const isLrs = portfolio?.type === "FOREIGN_STOCKS";
   const isDirectEquity = portfolio?.type === "DIRECT_EQUITY";
+  const hasStockHistoryProtection = isDirectEquity || (holding as any)?.reviewedStockHistory === true;
   const historyLockQuery = useQuery({
     queryKey: ["stock-history-lock", portfolioId, snapshotId, holdingId],
     queryFn: () => api.getStockHistoryLock(portfolioId, snapshotId, holdingId),
-    enabled: !!portfolioId && !!snapshotId && !!holdingId && isDirectEquity,
+    enabled: !!portfolioId && !!snapshotId && !!holdingId && hasStockHistoryProtection,
     staleTime: 30_000,
   });
   const historyLock = historyLockQuery.data;
-  const lockedHistory = isDirectEquity && historyLock?.locked === true;
-  const historyControlsDisabled = isDirectEquity && (
+  const lockedHistory = hasStockHistoryProtection && historyLock?.locked === true;
+  const historyControlsDisabled = hasStockHistoryProtection && (
     historyLockQuery.isLoading || historyLockQuery.isFetching || historyLockQuery.isError || (lockedHistory && !reviewingLockedHistory)
   );
   const investmentCurrency = resolveInvestmentCurrency(holding, portfolio);
@@ -338,7 +339,7 @@ export default function StockPosition() {
     },
     onError: (error: Error) => {
       setLockedHistoryApprovalOpen(false);
-      if (isDirectEquity) {
+      if (hasStockHistoryProtection) {
         void client.invalidateQueries({ queryKey: ["stock-history-lock", portfolioId, snapshotId, holdingId] });
       }
       toast({ title: "History was not confirmed", description: error.message, variant: "destructive" });
@@ -368,7 +369,7 @@ export default function StockPosition() {
   const purchaseCostMismatch = isDirectEquity && !!investmentCurrency && singlePurchase != null
     && Number.isFinite(Number(holding.purchaseValue))
     && Math.abs(singlePurchase - Number(holding.purchaseValue)) > 0.02;
-  const canLockSavedHistory = isDirectEquity
+  const canLockSavedHistory = hasStockHistoryProtection
     && historyLock?.canLock === true
     && !historyLock.locked
     && activeHistoryTrades.length > 0;
@@ -439,12 +440,12 @@ export default function StockPosition() {
     {holding.livePricingUnavailableReason && <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive" data-testid="stock-live-pricing-unavailable">{holding.livePricingUnavailableReason}</div>}
     <section className="rounded-lg border border-border bg-card shadow-sm">
       {historyLinkWarning}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete {isLrs ? "investment" : "share"} history</h2><p className="text-xs text-muted-foreground">Enter new prices and cash amounts in {investmentCurrencyLabel}. Nothing is recorded until the transactions reconcile and you confirm.{isDirectEquity ? " A confirmed full history is automatically protected." : ""}</p></div><div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3"><div><h2 className="font-semibold">Reconstruct complete {isLrs ? "investment" : "share"} history</h2><p className="text-xs text-muted-foreground">Enter new prices and cash amounts in {investmentCurrencyLabel}. Nothing is recorded until the transactions reconcile and you confirm.{hasStockHistoryProtection ? " A confirmed full history is automatically protected." : ""}</p></div><div className="flex flex-wrap items-center gap-2">
         {canLockSavedHistory && <Button variant="outline" size="sm" disabled={lockSavedHistory.isPending || historyControlsDisabled} onClick={() => lockSavedHistory.mutate()} data-testid="stock-lock-saved-history"><LockKeyhole className="mr-1.5 size-3.5" />{lockSavedHistory.isPending ? "Protecting…" : "Lock saved history"}</Button>}
         {lockedHistory && <Button variant={reviewingLockedHistory ? "secondary" : "outline"} size="sm" disabled={confirmHistory.isPending || historyLockQuery.isFetching} onClick={() => { setReviewingLockedHistory(value => !value); setApplyPurchaseCost(false); }} data-testid="stock-review-locked-history">{reviewingLockedHistory ? "Stop review" : "Review locked history"}</Button>}
         <Button variant="outline" size="sm" disabled={!investmentCurrency || historyControlsDisabled} onClick={() => { setDrafts((rows) => [...rows, newDraft(investmentCurrency || "")]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button>
       </div></div>
-      {isDirectEquity && historyLockQuery.isError && <div className="border-b border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" role="status" data-testid="stock-history-lock-unavailable">History protection status is unavailable. Reconstruction is disabled until its lock status can be verified.</div>}
+      {hasStockHistoryProtection && historyLockQuery.isError && <div className="border-b border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" role="status" data-testid="stock-history-lock-unavailable">History protection status is unavailable. Reconstruction is disabled until its lock status can be verified.</div>}
       {lockedHistory && !reviewingLockedHistory && <div className="border-b border-emerald-700/20 bg-emerald-50/70 px-5 py-3 text-sm text-emerald-950" data-testid="stock-history-locked-notice"><p className="font-medium">Saved history is protected.</p><p className="mt-0.5 text-xs">Existing entries are unchanged, and quotes are not frozen. Select “Review locked history” to prepare a replacement; approval is required before the replacement is saved and protected atomically.</p></div>}
       {lockedHistory && reviewingLockedHistory && <div className="border-b border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" data-testid="stock-history-locked-review-notice"><p className="font-medium">Reviewing protected history</p><p className="mt-0.5 text-xs">Edits remain unsaved until you approve the replacement. The current protected history stays intact if you cancel.</p></div>}
       {!investmentCurrency && <div className="border-b border-destructive/30 bg-destructive/5 px-5 py-3 text-sm text-destructive" data-testid="stock-missing-currency">Investment currency is missing or invalid. Correct the holding or portfolio currency before entering or confirming history.</div>}

@@ -15,8 +15,8 @@ const transaction = () => ({
 test("approved locks exist without a new import or database write and are tenant-scoped", async () => {
   const tx = transaction();
   const locks = await loadStockHistoryLocks(tx, scope.tenantId);
-  assert.equal(locks.length, 3);
-  assert.deepEqual(locks.map(l => l.transactions.reduce((q, r) => q + r.quantity, 0)), [540, 37352, 2850]);
+  assert.equal(locks.length, 4);
+  assert.deepEqual(locks.map(l => l.transactions.reduce((q, r) => q + r.quantity, 0)), [540, 37352, 2850, 102300]);
   assert.deepEqual(await loadStockHistoryLocks(tx, "another-tenant"), []);
 });
 test("protected financial edits, reversals, stale openings and duplicate broker imports are blocked", async () => {

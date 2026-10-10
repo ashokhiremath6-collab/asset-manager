@@ -11080,7 +11080,7 @@ export async function registerRoutes(
             valueDate: source?.valueDate || null,
           }, tx));
         }
-        if (portfolio.type === "DIRECT_EQUITY") {
+        if (supportsProtectedHistory) {
           await saveStockHistoryLock(tx, tenantId, getUserId(req), protectedHolding,
             await storage.getTradeTransactions(tenantId, tx), existingHistoryLock, created);
         }

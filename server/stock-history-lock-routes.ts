@@ -8,6 +8,7 @@ import {
   lockableStockHistory, saveStockHistoryLock, StockHistoryLockedError,
 } from "./stock-history-locks";
 import type { IStorage } from "./storage";
+import { isReviewedIrbPortfolio } from "./reviewed-irb-history";
 
 export function registerStockHistoryLockRoutes(app: Express, storage: IStorage, userId: (req: Request) => string) {
   const path = "/api/portfolios/:portfolioId/snapshots/:snapshotId/holdings/:holdingId/history-lock";
@@ -21,7 +22,9 @@ export function registerStockHistoryLockRoutes(app: Express, storage: IStorage, 
           await acquireStockHistoryLock(tx, tenantId);
         }
         const portfolio = await storage.getPortfolioForTenant(String(req.params.portfolioId), tenantId, tx);
-        if (!portfolio || portfolio.type !== "DIRECT_EQUITY") throw new StockHistoryLockedError("Direct Stocks portfolio not found.");
+        if (!portfolio || (portfolio.type !== "DIRECT_EQUITY" && !isReviewedIrbPortfolio(portfolio, tenantId))) {
+          throw new StockHistoryLockedError("Protected investment portfolio not found.");
+        }
         const snapshot = await storage.getSnapshot(String(req.params.snapshotId));
         if (!snapshot || snapshot.portfolioId !== portfolio.id) throw new StockHistoryLockedError("Snapshot does not belong to this portfolio.");
         const source = (await storage.getHoldingsBySnapshot(snapshot.id, tx))

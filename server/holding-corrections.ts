@@ -36,6 +36,7 @@ import {
 } from "./mf-reconciliation";
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { assertLockedStockPositionChange, StockHistoryLockedError } from "./stock-history-locks";
+import { isReviewedIrbPortfolio, projectReviewedIrbHolding } from "./reviewed-irb-history";
 
 export type HoldingFamily =
   | "equity_holding"
@@ -865,9 +866,9 @@ export function registerHoldingCorrectionRoutes(app: Express) {
          if (family === "equity_holding") {
            const [parent] = await tx.select({ portfolio: portfolios }).from(snapshots)
              .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId)).where(eq(snapshots.id, source.snapshotId));
-           if (parent?.portfolio.type === "DIRECT_EQUITY") {
+           if (parent && (parent.portfolio.type === "DIRECT_EQUITY" || isReviewedIrbPortfolio(parent.portfolio, tenantId))) {
              await assertLockedStockPositionChange(tx, tenantId, {
-               ...before, portfolioId: parent.portfolio.id,
+               ...projectReviewedIrbHolding(before, tenantId), portfolioId: parent.portfolio.id,
                entityId: before.entityId || parent.portfolio.entityId || null,
                currency: before.currency || parent.portfolio.currency || "INR",
              }, changes);
