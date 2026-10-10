@@ -107,7 +107,7 @@
 - [Fund transaction workbook review](fund-transaction-workbook-review.md) — identifier-less sheets need explicit holding selection; bridge dated statement units before applying later redemptions.
 - [Fixed-income dated evidence](fixed-income-dated-evidence.md) — exact dated marks, not coupon/face-value assumptions; recorded income does not prove complete coupon coverage.
 - [Private-equity dated evidence](private-equity-dated-evidence.md) — exact fund marks and explicit flows; cumulative commitment, calls, distributions and reported ratios are not period history.
-- [Real-estate dated evidence](real-estate-dated-evidence.md) — exact property marks and explicit flows; purchase, rent, debt and status fields never manufacture dated history.
+- [Real-estate dated evidence](real-estate-dated-evidence.md) — current XIRR uses purchase to today's value by approval; historical reports remain dated-evidence-only.
 - [Promoter and IIFL separation](promoter-iifl-separation.md) — shared storage is incidental; never combine Promoter Investments with IIFL in calculations, reports, labels or exclusions.
 - [Debt redemption history](debt-redemption-history.md) — exited debt funds may recover saved opening evidence from correction audits only when units reconcile exactly to linked redemptions.
 - [April debt opening assumption](debt-april-opening-assumption.md) — user approved opening units from saved debt positions, including an explicitly disclosed later-dated tiny liquid ETF exception.

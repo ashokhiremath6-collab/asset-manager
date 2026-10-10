@@ -1,4 +1,5 @@
 import { calculateXIRR } from "../shared/xirr";
+import { assetDateToIso } from "../shared/asset-date";
 import { selectLatestActiveManualValuation } from "./manual-asset-ledger";
 import { buildRealEstateHistory } from "./real-estate-dated-history";
 
@@ -7,6 +8,43 @@ const active = (rows: any[]) => {
   const superseded = new Set(rows.map(row => row.supersedesId).filter(Boolean));
   return rows.filter(row => row.entryKind !== "REVERSAL" && !superseded.has(row.id));
 };
+
+/** User-approved current-register convention: purchase cost to current value as of today.
+ * This is a valuation-only return, not evidence of rent, financing or historical marks.
+ */
+export function attachCurrentRealEstateXirr(properties: any[], today: string) {
+  return properties.map(property => {
+    const purchaseDate = assetDateToIso(property.purchaseDate);
+    const reasons: string[] = [];
+    if (!purchaseDate || !assetDateToIso(today) || purchaseDate >= today)
+      reasons.push("A valid purchase date before today is required.");
+    if (property.purchasePrice == null || !Number.isFinite(Number(property.purchasePrice))
+      || Number(property.purchasePrice) <= 0)
+      reasons.push("A positive purchase value is required.");
+    if (property.currentValue == null || !Number.isFinite(Number(property.currentValue))
+      || Number(property.currentValue) < 0)
+      reasons.push("A valid current property value is required.");
+    const flows = reasons.length ? [] : [
+      { date: purchaseDate!, amount: -Number(property.purchasePrice) },
+      { date: today, amount: Number(property.currentValue) },
+    ];
+    const rate = reasons.length ? null : calculateXIRR(flows.map(flow => ({
+      date: new Date(`${flow.date}T00:00:00Z`), amount: flow.amount,
+    })));
+    if (!reasons.length && rate == null) reasons.push("These dated values do not produce a solvable XIRR.");
+    return { ...property, irrPct: rate == null ? null : rate * 100,
+      xirrCashFlows: rate == null ? [] : flows,
+      performance: {
+        presentation: "calculated-only", rateUnit: "percentage-points",
+        reportedXirr: null, calculatedXirr: rate == null ? null : rate * 100,
+        asOfDate: today, calculationStatus: rate == null ? "unavailable" : "ok",
+        unavailableReason: reasons.length ? reasons.join(" ") : null,
+        includedFlowCount: rate == null ? 0 : 2, afterValuationFlowCount: 0,
+        calculationBasis: "Saved purchase value on the purchase date and current property value as of today (IST), as instructed. Excludes rent, expenses, taxes and financing cash flows.",
+      },
+    };
+  });
+}
 
 /** Saved evidence only: no inferred purchase, rent, loan, sale or valuation dates. */
 export function attachRealEstateXirr(properties: any[], cashFlows: any[], valuations: any[],

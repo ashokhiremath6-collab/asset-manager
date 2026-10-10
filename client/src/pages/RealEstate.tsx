@@ -53,6 +53,7 @@ export default function RealEstate() {
   const { data: allProperties = [], isLoading } = useQuery<PropertyWithPerformance[]>({
     queryKey: ["/api/real-estate"],
     queryFn: () => fetch("/api/real-estate").then((r) => r.json()),
+    refetchInterval: 60_000,
   });
   const globalEntityFilter = useEntityFilter();
   const properties = allProperties.filter((p) => globalEntityFilter.matchesId((p as any).entityId));
@@ -107,7 +108,7 @@ export default function RealEstate() {
         reportedXirr: null,
         calculatedXirr: null,
         calculationStatus: "incomplete",
-        unavailableReason: "Purchase price and current property value are not a complete cash-flow history. Dated improvements, rent, expenses, debt flows, and sale proceeds are required for an independent XIRR.",
+        unavailableReason: "A valid purchase date, purchase value and current property value are required for XIRR.",
       },
       rowActions: [{ label: "Documents", onClick: () => setVaultProperty(p) }],
     };
@@ -121,7 +122,7 @@ export default function RealEstate() {
       .map(flow => ({ date: new Date(`${flow.date}T00:00:00Z`), amount: flow.amount })))) : null;
     return [groupId, { status: rate == null ? "unavailable" as const : "calculated" as const,
       value: rate == null ? null : rate * 100,
-      reason: rate == null ? "Every property needs usable saved cash flows and a common dated ending valuation." : null }];
+      reason: rate == null ? "Every property needs a valid purchase date, purchase value and current value." : null }];
   }));
 
   return (
@@ -284,7 +285,7 @@ export default function RealEstate() {
                             className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest cursor-help"
                             title="Annualized return (CAGR) for holdings ≥ 1 year; absolute return for holdings under 1 year."
                           >
-                            Recorded-history XIRR
+                            XIRR
                           </div>
                           <div
                             className={`text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5 ${irr == null ? "text-muted-foreground" : irr >= 0 ? "text-emerald-600" : "text-red-600"}`}
