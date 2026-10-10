@@ -100,6 +100,7 @@ import {
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { convertDbsHoldingToInr, dbsStatementImportLockIdentity } from "./dbs-statement-import";
 import { buildLrsPurchaseDateLookup, applyLrsDisplayPurchaseDates } from "./lrs-purchase-date-continuity";
+import { reviewedCrowdstrikePurchase } from "./reviewed-crowdstrike-purchase";
 import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
 import { reconcileDbsPreviewGroup, scopeDbsEntityEvidence } from "./dbs-lrs-preview-reconciliation";
 import { matchesWealthReconciliationReceipt, storeWealthReconciliationReceipt, validateWealthRegisterParseSession, type WealthRegisterParseSession } from "./wealth-register-session";
@@ -5019,10 +5020,13 @@ export async function registerRoutes(
           };
           const storedCurrency = String(h.currency || p.currency || "").trim().toUpperCase();
           const storedValuesAreNative = storedCurrency === investmentCurrency;
-          const nativeAvgCost = historyProjection?.nativeAvgCost
+          const reviewedPurchase = reviewedCrowdstrikePurchase(tenantId, effectiveHolding);
+          const nativeAvgCost = reviewedPurchase?.nativeAvgCost ?? historyProjection?.nativeAvgCost
             ?? finite(raw.nativeAvgCost)
             ?? (storedValuesAreNative ? finite(h.avgCost) : null);
-          const nativePurchaseValue = historyProjection?.nativePurchaseValue
+          const nativePurchaseValue = reviewedPurchase
+            ? reviewedPurchase.nativeAvgCost * Number(displayHolding.quantity)
+            : historyProjection?.nativePurchaseValue
             ?? finite(raw.nativePurchaseValue)
             ?? (storedValuesAreNative ? finite(h.purchaseValue) : null);
           const rateToInr = finite(liveValuation.fxRateToInr);
@@ -5080,12 +5084,12 @@ export async function registerRoutes(
             preferLinkedSettlementCash: isLrsCouponInstrument(investmentType),
           };
           const ledgerCashFlows = buildHoldingLedgerCashFlows(ledgerOptions);
-          const purchaseDate = deriveHoldingLedgerPurchaseDate(ledgerOptions) || h.purchaseDate
+          const purchaseDate = reviewedPurchase?.purchaseDate || deriveHoldingLedgerPurchaseDate(ledgerOptions) || h.purchaseDate
             || priorLrsPurchaseDate(effectiveHolding, valuation.asOfDate || latest.asOfDate) || null;
           const displayMetrics = livePrice && (displayHolding.quantity || 0) > 0
             ? computeLiveHoldingMetrics({
                 quantity: displayHolding.quantity,
-                livePrice,
+                livePrice: reviewedPurchase ? nativeMarketPrice! : livePrice,
                 purchaseValue: nativePurchaseValue,
                 purchaseDate: holdingLedgerRows.length === 0 ? purchaseDate : null,
                 terminalDate: (valuation.asOfDate
@@ -5152,14 +5156,14 @@ export async function registerRoutes(
             entityName: entityId ? (entityMap[entityId] || p.entityName || null) : (p.entityName || null),
             currency: h.currency || p.currency || "USD",
             quantity: displayHolding.quantity ?? null,
-            avgCost: h.avgCost ?? null,
+            avgCost: reviewedPurchase ? (storedValuesAreNative ? nativeAvgCost : avgCostInr) : h.avgCost ?? null,
             nativeAvgCost,
             avgCostInr,
             marketPrice: liveValuation.marketPrice ?? h.marketPrice ?? null,
             nativeMarketPrice,
             nativePurchaseValue,
             purchaseValueInr,
-            purchaseValue: displayHolding.purchaseValue ?? null,
+            purchaseValue: reviewedPurchase ? (storedValuesAreNative ? nativePurchaseValue : purchaseValueInr) : displayHolding.purchaseValue ?? null,
             purchaseDate,
             currentValue,
             nativeCurrentValue,
@@ -5169,7 +5173,7 @@ export async function registerRoutes(
             valuationSource: metadata?.isManualEntry ? "manual" : liveQuoteDate ? "cached" : "statement",
             priceDate: valuation.asOfDate,
             valuationStale: valuation.status === "stale",
-            gainValue: displayMetrics?.gainValue ??
+            gainValue: (reviewedPurchase ? (storedValuesAreNative ? nativeGainValue : gainValueInr) : displayMetrics?.gainValue) ??
               ((currentValue != null && displayHolding.purchaseValue != null)
                 ? currentValue - displayHolding.purchaseValue
                 : (displayHolding.gainValue ?? null)),
@@ -5180,7 +5184,7 @@ export async function registerRoutes(
                 ? ((nativeCurrentValue - nativePurchaseValue) / nativePurchaseValue) * 100
                 : (displayHolding.gainPct ?? null)),
             accountId: h.accountId || null,
-            irr: lrsXirr?.status === "calculated"
+            irr: reviewedPurchase ? displayMetrics?.irr ?? null : lrsXirr?.status === "calculated"
               ? lrsXirr.value
               : isEln || isLrsCouponInstrument(investmentType) ? null : ledgerMetrics?.irr ?? displayMetrics?.irr ?? statedIrr,
             calculatedXirr: lrsXirr,

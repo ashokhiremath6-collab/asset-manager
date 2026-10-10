@@ -20,3 +20,9 @@ Recover a missing LRS display date from retained evidence without creating a rep
 **Why:** The user requested recovery from earlier saved records because they may not remember the dates, while confirmed production financial history remains final. A purchase date is not proof of complete XIRR coverage.
 
 **How to apply:** Keep date continuity separate from cash-flow reconciliation; require the same owner, exact account and security identifier, preserve corrections, and leave conflicts unresolved rather than selecting a convenient date.
+
+A supplied purchase date and unit price authorize a purchase-basis correction, not reconstruction of a complete transaction history.
+
+**Why:** The user supplied those facts to resolve a missing LRS date, without supplying original purchase quantity or intervening transactions.
+
+**How to apply:** Scope the correction to the reviewed position; preserve units, dated trades and source evidence. Do not create synthetic purchase transactions from remaining units.
