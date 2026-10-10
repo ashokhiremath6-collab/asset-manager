@@ -91,6 +91,11 @@ export const astecIrbReview = {
 const owned = (row: Row, review: typeof sgClosedScope) => row.tenantId === review.tenantId
   && row.portfolioId === review.portfolioId && row.entityId === review.entityId
   && row.currency === review.currency;
+/** Current-holdings views only: retain these source rows in statement/audit APIs. */
+export function isReviewedClosedAstecIrbHolding(row: Row, tenantId: string) {
+  return tenantId === astecIrbReview.tenantId && row.entityId === astecIrbReview.entityId
+    && astecIrbReview.holdingIds.includes(row.positionId || row.id);
+}
 const source = (row: Row, review: typeof sgClosedScope) => owned(row, review) && row.contractNoteImportId === review.noteId
   && row.isin === review.isin;
 export function reviewedSgOpeningForRows(rows: Row[]) {

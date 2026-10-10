@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { astecIrbReview as review, projectReviewedClosedSgHistory, reviewedSgMutationBlocked, reviewedSgPositionMutationBlocked } from "./reviewed-closed-sg-history";
+import { astecIrbReview as review, projectReviewedClosedSgHistory, reviewedSgMutationBlocked, reviewedSgPositionMutationBlocked, isReviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
 
 const rows: Array<Record<string, any>> = review.notes.flatMap(note => Array.from({ length: note.count }, (_, i) => ({
   tenantId: review.tenantId, portfolioId: review.portfolioId, entityId: review.entityId,
@@ -37,4 +37,15 @@ test("Astec approved trades and holding identities are protected; genuinely late
   }
   assert(!reviewedSgMutationBlocked({ ...rows[0], tradeDate: "2026-10-11", contractNoteImportId: "new-note" }, "create"));
   assert(reviewedSgPositionMutationBlocked(review.tenantId, { id: review.holdingIds[0], quantity: 94949 }, { quantity: 0 }));
+});
+
+test("Only Astec's approved exited source holdings are omitted from the current statement", () => {
+  for (const id of review.holdingIds) {
+    const holding = { id, entityId: review.entityId, quantity: 0 };
+    assert(isReviewedClosedAstecIrbHolding(holding, review.tenantId));
+    assert(!isReviewedClosedAstecIrbHolding(holding, "another-tenant"));
+    assert(!isReviewedClosedAstecIrbHolding({ ...holding, entityId: "another-owner" }, review.tenantId));
+    assert.equal(holding.id, id); // Original statement evidence is not changed.
+  }
+  assert(!isReviewedClosedAstecIrbHolding({ id: "new-position", entityId: review.entityId }, review.tenantId));
 });

@@ -81,6 +81,7 @@ import passport from "passport";
 import { storage } from "./storage";
 import { activeStockTransactionPredicate, removeDirectStockHolding, stockRemovalRequest, StockRemovalError } from "./direct-stock-removal";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
+import { isReviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
 import { db, pool } from "./db";
 import { isManualLedgerSource, selectLatestActiveManualValuation, strictManualLedgerIsoDate, toManualLedgerCents } from "./manual-asset-ledger";
 import { addDebtFundPerformance } from "./debt-fund-performance";
@@ -5775,6 +5776,9 @@ export async function registerRoutes(
           const holdings = await storage.getHoldingsBySnapshot(latest.id);
           purchase = alternativePurchaseSummary(isReviewedIrbPortfolio(alt, tenantId)
             ? holdings.map(row => projectReviewedIrbHolding(row, tenantId)) : holdings, alt.purchaseDate, latest.totalValue);
+          // A reviewed full exit belongs in history, not the current holding statement.
+          // Do not filter snapshot APIs: those retain the original statement evidence.
+          if (holdings.length > 0 && holdings.every(row => isReviewedClosedAstecIrbHolding(row, tenantId))) return null;
           holdingsCount = holdings.length;
           asOfDate = latest.asOfDate || null;
           statedIrr = typeof latest.rSI === "number"
@@ -5844,7 +5848,7 @@ export async function registerRoutes(
           performance,
         };
       }));
-      res.json(results);
+      res.json(results.filter(row => row !== null));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
