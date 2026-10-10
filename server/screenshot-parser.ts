@@ -314,6 +314,7 @@ Extract the following fields. If this does NOT appear to be a PMS / portfolio st
 - isPmsDocument: true if this is a PMS account statement, performance report, equity register, or an investment portfolio valuation (including AIF / InvIT holdings such as Neo Wealth Portfolio Position Analysis). false for non-investment documents.
 - fundName: The PMS scheme / strategy name (e.g. "Girik Multicap Growth PMS"). null if not clear.
 - asOfDate: The valuation / "as on" date. Format "YYYY-MM-DD". null if not found.
+- For alternative-fund statements with a separate NAV summary (including Investec Emerging India Credit Opportunities Fund), currentValue must be the TOTAL NAV / Net Asset Value in the lower-left NAV box, NOT the closing capital balance in the right-hand transaction column and NOT NAV Per Unit. Use the explicitly printed NAV date for asOfDate when it differs from the statement heading; never silently relabel an older NAV as a newer valuation. Follow these labelled fields rather than assuming every document shares this layout.
 - statementKind: "holdings", "account_performance", "capital_statement", "mixed", or "unknown". A Holding Statement listing stocks, average cost, Total Cost and Current Market Value is "holdings", NOT a capital contribution statement.
 - initialInvestment: ONLY an explicitly labelled Initial Investment / Initial Capital / Initial Contribution / Initial Corpus. Copy its exact amount. Never use current securities cost, net contributions, cumulative additions, market value or opening market balance. A holdings-only statement must return null.
 - initialInvestmentLabel: exact printed label supporting initialInvestment, or null.
@@ -685,6 +686,7 @@ Extract ALL individual equity/stock/security positions as a JSON array of object
 - marketPrice: Current market price per share (number or null)
 - purchaseValue: Total invested amount / cost value for this holding (number or null)
 - currentValue: Current market value for this holding (number or null)
+- For alternative-fund statements with a separate NAV summary (including Investec), use the TOTAL NAV / Net Asset Value in the lower-left NAV box, never the right-hand closing capital balance or NAV Per Unit. Preserve the explicit NAV date as the holding's asOfDate, even when the statement heading has a later date; use labels, not a universal left/right assumption.
 - irrPct: IRR / XIRR / annualised return % for this holding if shown (number or null; e.g. 18.42 for 18.42%)
 - asOfDate: Valuation date for this row if shown ("YYYY-MM-DD"), else null
 

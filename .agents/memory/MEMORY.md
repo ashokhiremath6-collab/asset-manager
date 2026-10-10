@@ -1,3 +1,4 @@
+- [Alternative fund NAV boxes](alternative-fund-nav-boxes.md) — use labelled total NAV, not closing capital or per-unit NAV; preserve its explicit valuation date.
 - [Follow-up task discipline](followup-discipline.md) — only propose follow-ups that genuinely improve functioning; do not pad to fill slots.
 - [Encrypted PDF diagnosis](pdf-reading.md) — password protection can look like corrupt streams or missing pages; request an unlocked copy or first-page image.
 - [Workspace sharing / tenant model](workspace-sharing-model.md) — single shared tenant; new registrants get no membership (invite-only); analyst role = view+edit; share = add tenant_member.
