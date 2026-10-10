@@ -69,6 +69,15 @@ export const sgClosedReviews = [sgClosedScope, {
     "71d0d433-a40c-42a3-8dbf-ed694e57d7c5",
     "7ed32d17-f553-46b4-ae09-ea2ab930fbe2",
   ],
+}, {
+  ...sgClosedScope,
+  entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
+  isin: "INE683A01023", securityName: "THE SOUTH INDIAN BANK LTD.",
+  noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
+  saleDate: "2026-03-24",
+  quantity: 32500, cost: 991391.0625, netProceeds: 1124695.0482711792,
+  fillCount: 89,
+  holdingIds: ["6a235344-3469-43bc-bdc9-89191511fceb"],
 }];
 type Row = Record<string, any>;
 export const astecIrbReview = {

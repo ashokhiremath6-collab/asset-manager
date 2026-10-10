@@ -10,7 +10,7 @@ Report quantities below are diagnostic evidence, not confirmed current balances.
 
 | Order | Security | Report owner | Evidence requiring connection | Status |
 |---|---|---|---|---|
-| 1 | South Indian Bank | Ashok | 32,500 shares sold on 24 March 2026; reported proceeds ₹11,24,695.05; purchase history not connected | Awaiting confirmation; the balance question was cancelled, not approved |
+| 1 | South Indian Bank | Ashok | User confirmed zero remaining; saved 32,500-share position cost ₹9,91,391.06 linked to 89 broker fills, net proceeds ₹11,24,695.05 | Closed-history rule added; activation requires publishing; purchase date remains unavailable |
 | 2 | GMR Airports | Ashok | Net recorded quantity 54,000; transactions dated 15/18 July 2025 and 24 March 2026; no connected current position | Pending individual review |
 | 3 | PCBL Chemical | Ashok | 2,500 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
 | 4 | IOL Chemicals & Pharmaceuticals | Ashok | 28,500 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
