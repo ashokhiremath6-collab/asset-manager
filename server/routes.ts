@@ -82,6 +82,7 @@ import { storage } from "./storage";
 import { activeStockTransactionPredicate, removeDirectStockHolding, stockRemovalRequest, StockRemovalError } from "./direct-stock-removal";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { isReviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
+import { isReviewedJyotiExitedHolding } from "./reviewed-jyoti-history";
 import { db, pool } from "./db";
 import { isManualLedgerSource, selectLatestActiveManualValuation, strictManualLedgerIsoDate, toManualLedgerCents } from "./manual-asset-ledger";
 import { addDebtFundPerformance } from "./debt-fund-performance";
@@ -9245,7 +9246,8 @@ export async function registerRoutes(
             ? tx.select().from(directStockNoteImports).where(eq(directStockNoteImports.tenantId, tenantId))
             : Promise.resolve([]),
         ]);
-        const scopedHoldings = overlaid.map(h => ({
+        const scopedHoldings = overlaid.filter(h => !(allowLiveSnapshotValuation
+          && portfolio.type === "DIRECT_EQUITY" && isReviewedJyotiExitedHolding(h, tenantId))).map(h => ({
           ...h, id: String(h.id), portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null, currency: h.currency || portfolio.currency || "INR",
         }));
         const workingHoldings = portfolio.type === "DIRECT_EQUITY" ? markDirectStockIdentityConflicts(scopedHoldings) : scopedHoldings;

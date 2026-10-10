@@ -1,3 +1,4 @@
+import { jyotiReview, isReviewedJyotiExitedHolding } from "./reviewed-jyoti-history";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 
@@ -203,7 +204,10 @@ export function selectDashboardSnapshotForScope<
     for (const [owner, holdings] of holdingsByOwner) {
       if (seenOwners.has(owner)) continue;
       seenOwners.add(owner);
-      mergedHoldings.push(...holdings.filter(holding => !isRemovedStockHolding(holding as any)));
+      mergedHoldings.push(...holdings.filter(holding => !isRemovedStockHolding(holding as any)
+        && !(portfolio.id === jyotiReview.portfolioId && isReviewedJyotiExitedHolding({
+          ...holding, entityId: holding.entityId || portfolio.entityId,
+        }, jyotiReview.tenantId))));
       contributed = true;
     }
     if (contributed) {

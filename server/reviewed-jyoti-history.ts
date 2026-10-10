@@ -14,10 +14,14 @@ const source = (r: Row) => r.tenantId === jyotiReview.tenantId && r.portfolioId 
   && (r.id === jyotiReview.manualId || (r.isin === jyotiReview.isin && jyotiReview.notes.some(n => n.id === r.contractNoteImportId)));
 export function projectReviewedJyotiHistory<T extends Row>(rows: T[], tenantId: string): T[] {
   if (tenantId !== jyotiReview.tenantId) return rows;
-  const complete = jyotiReview.notes.every(n => {
+  const manual = rows.filter(r => source(r) && r.id === jyotiReview.manualId);
+  const complete = manual.length <= 1 && manual.every(r => r.action === "BUY"
+    && r.tradeDate === "2025-10-16" && r.quantity === 46000 && Math.fround(r.amount) === Math.fround(679420)
+    && !r.correctionOfTransactionId && !r.reversalOfTransactionId) && jyotiReview.notes.every(n => {
     const fills = rows.filter(r => source(r) && r.contractNoteImportId === n.id && r.isin === jyotiReview.isin);
     return fills.length === n.count && new Set(fills.map(r => r.id)).size === n.count
-      && fills.every(r => r.action === n.action && r.tradeDate === n.date && !r.correctionOfTransactionId && !r.reversalOfTransactionId)
+      && fills.every(r => r.action === n.action && r.tradeDate === n.date && !r.correctionOfTransactionId && !r.reversalOfTransactionId
+        && Number.isFinite(r.quantity) && r.quantity > 0 && Number.isFinite(r.amount) && r.amount > 0)
       && fills.reduce((s, r) => s + Number(r.quantity), 0) === 46000
       && Math.abs(fills.reduce((s, r) => s + Math.fround(Number(r.amount)), 0) - n.cash) < 0.02;
   });
