@@ -19502,6 +19502,7 @@ RULES:
       type: sifZ.unknown().optional(),
       financialYear: sifZ.unknown().optional(),
       description: sifZ.unknown().optional(),
+      units: sifZ.unknown().optional(),
     }).strict()).min(1, "entries must contain at least one entry").max(500, "entries must contain at most 500 entries"),
   }).strict();
 
@@ -19528,6 +19529,10 @@ RULES:
     });
     if (!normalizedPayment.ok) throw new Error(normalizedPayment.message);
 
+    const { normalizeAlternativeTransactionUnits } = await import("@shared/alternative-transaction-units");
+    const units = normalizeAlternativeTransactionUnits(input.units);
+    if (units !== undefined && portfolio.type !== "ALTERNATIVES")
+      throw new Error("Unit entry is available for Alternatives transactions only.");
     return {
       portfolioId: portfolio.id,
       date: normalizedDate,
@@ -19546,6 +19551,7 @@ RULES:
       currency: portfolio.currency || "INR",
       sourceType: "MANUAL",
       actorUserId,
+      ...(units !== undefined ? { evidenceMetadata: { units } } : {}),
     };
   }
 

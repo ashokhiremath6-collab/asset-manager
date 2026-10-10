@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { normalizeAlternativeTransactionUnits } from "@shared/alternative-transaction-units";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -14,13 +15,14 @@ import { AifDistributionPanel } from "@/components/AifDistributionPanel";
 
 type FlowType = "INVESTMENT" | "TAX_PAYMENT" | "WITHDRAWAL" | "DISTRIBUTION" | "INTEREST" | "DIVIDEND" | "PRINCIPAL_REPAYMENT";
 type AlternativeTarget = { id: string; name: string; entityId?: string | null; entityName?: string | null; currency: string };
-type Draft = { type: FlowType; date: string; amount: string; withholdingTax: string; description: string };
-type Staged = { type: FlowType; date: string; amount: number; grossAmount?: number; withholdingTax?: number; description?: string };
+type Draft = { type: FlowType; date: string; amount: string; units: string; withholdingTax: string; description: string };
+type Staged = { type: FlowType; date: string; amount: number; units?: number; grossAmount?: number; withholdingTax?: number; description?: string };
 type Recorded = Omit<Staged, "grossAmount" | "withholdingTax" | "description"> & {
   id?: string; currency?: string; description?: string | null;
   grossAmount?: number | null; withholdingTax?: number | null;
   taxJurisdiction?: string | null; financialYear?: string | null;
   sourceType?: string | null; evidenceReference?: string | null;
+  evidenceMetadata?: { units?: number } | null;
 };
 
 const types: { value: FlowType; label: string }[] = [
@@ -29,7 +31,7 @@ const types: { value: FlowType; label: string }[] = [
   { value: "INTEREST", label: "Interest" }, { value: "DIVIDEND", label: "Dividend" },
   { value: "PRINCIPAL_REPAYMENT", label: "Principal repayment" },
 ];
-const blank = (): Draft => ({ type: "INVESTMENT", date: "", amount: "", withholdingTax: "", description: "" });
+const blank = (): Draft => ({ type: "INVESTMENT", date: "", amount: "", units: "", withholdingTax: "", description: "" });
 const symbol = (currency: string) => ({ INR: "₹", USD: "$", EUR: "€", GBP: "£", SGD: "S$" }[currency.toUpperCase()] || `${currency} `);
 const label = (type: string) => types.find((item) => item.value === type)?.label || type.replace(/_/g, " ");
 
@@ -93,8 +95,12 @@ export function AlternativeCashFlowEntryPanel({
     if (!date) { toast({ title: "Enter a valid date", description: "Use DD-MM-YY.", variant: "destructive" }); return null; }
     if (!Number.isFinite(gross) || gross <= 0) { toast({ title: "Amount must be greater than zero", variant: "destructive" }); return null; }
     if (income && (!Number.isFinite(tax) || tax < 0 || tax >= gross)) { toast({ title: "Withholding tax must be less than gross income", variant: "destructive" }); return null; }
+    let units: number | undefined;
+    try { units = normalizeAlternativeTransactionUnits(draft.units); }
+    catch (error) { toast({ title: (error as Error).message, variant: "destructive" }); return null; }
     return {
       type: draft.type, date, amount: income ? gross - tax : gross,
+      ...(units !== undefined ? { units } : {}),
       ...(income ? { grossAmount: gross, withholdingTax: tax } : {}),
       ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
     };
@@ -125,15 +131,16 @@ export function AlternativeCashFlowEntryPanel({
       <Button type="button" size="sm" variant="ghost" disabled={save.isPending} onClick={() => setOpen(false)} data-testid="button-close-alternative-cash-flow-entry"><X className="mr-1 size-4" />Close</Button>
     </div>
     {!targets.length ? <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Add an alternative investment before recording its cash flows.</p> : <>
-      <fieldset disabled={save.isPending} className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 sm:grid-cols-2 lg:grid-cols-6">
+      <fieldset disabled={save.isPending} className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 sm:grid-cols-2 lg:grid-cols-7">
         <div className="space-y-1 lg:col-span-2"><Label>Investment</Label><Select disabled={save.isPending} value={targetId} onValueChange={(value) => { setTargetId(value); setStaged([]); setDraft(blank()); }}><SelectTrigger data-testid="select-alternative-cash-flow-target"><SelectValue placeholder="Select investment" /></SelectTrigger><SelectContent>{dropdownTargets.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}{item.entityName ? ` · ${item.entityName}` : ""}</SelectItem>)}</SelectContent></Select></div>
         <div className="space-y-1"><Label>Type</Label><Select value={draft.type} onValueChange={(type: FlowType) => setDraft((row) => ({ ...row, type, withholdingTax: "" }))}><SelectTrigger data-testid="select-alternative-cash-flow-type"><SelectValue /></SelectTrigger><SelectContent>{types.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></div>
         {draft.type !== "DISTRIBUTION" && <>
         <div className="space-y-1"><Label>Date</Label><Input value={assetDateInputValue(draft.date)} onChange={(event) => setDraft((row) => ({ ...row, date: event.target.value }))} placeholder="DD-MM-YY" inputMode="numeric" data-testid="input-alternative-cash-flow-date" /></div>
         <div className="space-y-1"><Label>{income ? "Gross" : "Amount"} ({symbol(target?.currency || "INR")})</Label><Input value={draft.amount} onChange={(event) => setDraft((row) => ({ ...row, amount: event.target.value }))} inputMode="decimal" data-testid="input-alternative-cash-flow-amount" /></div>
+        <div className="space-y-1"><Label htmlFor="alternative-cash-flow-units">Number of units</Label><Input id="alternative-cash-flow-units" value={draft.units} onChange={(event) => setDraft((row) => ({ ...row, units: event.target.value }))} placeholder="Optional" inputMode="decimal" data-testid="input-alternative-cash-flow-units" /></div>
         <div className="flex items-end"><Button type="button" className="w-full" onClick={add} data-testid="button-stage-alternative-cash-flow"><Plus className="mr-1 size-4" />Stage</Button></div>
         {income && <div className="space-y-1"><Label>Withholding tax ({symbol(target?.currency || "INR")})</Label><Input value={draft.withholdingTax} onChange={(event) => setDraft((row) => ({ ...row, withholdingTax: event.target.value }))} inputMode="decimal" data-testid="input-alternative-withholding-tax" /></div>}
-        <div className={`space-y-1 ${income ? "lg:col-span-5" : "lg:col-span-6"}`}><Label>Description</Label><Input value={draft.description} onChange={(event) => setDraft((row) => ({ ...row, description: event.target.value }))} placeholder="Optional statement note" data-testid="input-alternative-cash-flow-description" /></div>
+        <div className={`space-y-1 ${income ? "lg:col-span-6" : "lg:col-span-7"}`}><Label>Description</Label><Input value={draft.description} onChange={(event) => setDraft((row) => ({ ...row, description: event.target.value }))} placeholder="Optional statement note" data-testid="input-alternative-cash-flow-description" /></div>
         </>}
       </fieldset>
       {draft.type === "DISTRIBUTION" && target ? <AifDistributionPanel key={target.id} portfolioId={target.id} entityId={target.entityId} lockFundSelection /> : <>
@@ -143,7 +150,7 @@ export function AlternativeCashFlowEntryPanel({
       </div>
       {income && <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-md bg-muted/60 px-3 py-2 text-xs"><span data-testid="alternative-income-gross">Gross <b className="font-mono">{symbol(target?.currency || "INR")}{gross.toLocaleString("en-IN")}</b></span><span data-testid="alternative-income-tax">Tax <b className="font-mono">{symbol(target?.currency || "INR")}{tax.toLocaleString("en-IN")}</b></span><span data-testid="alternative-income-net">Net <b className="font-mono">{symbol(target?.currency || "INR")}{Math.max(0, gross - tax).toLocaleString("en-IN")}</b></span></div>}
       <div className="grid gap-4 lg:grid-cols-2">
-        <section><div className="mb-1 flex justify-between text-xs font-semibold"><span>Staged entries</span><span data-testid="alternative-staged-count">{staged.length}</span></div>{staged.length ? <div className="max-h-44 space-y-1 overflow-y-auto">{staged.map((entry, index) => <div className="flex items-center gap-2 rounded-md border px-2 py-2 text-xs" key={`${entry.date}-${index}`}><span className="min-w-0 flex-1 truncate"><b>{label(entry.type)}</b> · {formatAssetDate(entry.date)}{entry.description ? ` · ${entry.description}` : ""}</span><span className="font-mono">{symbol(target?.currency || "INR")}{entry.amount.toLocaleString("en-IN")}</span><Button type="button" variant="ghost" size="icon" className="size-7" disabled={save.isPending} aria-label={`Remove staged ${label(entry.type)}`} onClick={() => setStaged((rows) => rows.filter((_, rowIndex) => rowIndex !== index))}><X className="size-3.5" /></Button></div>)}</div> : <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">No entries staged.</p>}<Button type="button" className="mt-2 w-full" disabled={!staged.length || save.isPending} onClick={() => save.mutate({ portfolioId: targetId, entries: staged })} data-testid="button-save-alternative-cash-flow-batch">{save.isPending ? "Saving batch…" : `Save ${staged.length} ${staged.length === 1 ? "entry" : "entries"} together`}</Button></section>
+        <section><div className="mb-1 flex justify-between text-xs font-semibold"><span>Staged entries</span><span data-testid="alternative-staged-count">{staged.length}</span></div>{staged.length ? <div className="max-h-44 space-y-1 overflow-y-auto">{staged.map((entry, index) => <div className="flex items-center gap-2 rounded-md border px-2 py-2 text-xs" key={`${entry.date}-${index}`}><span className="min-w-0 flex-1 truncate"><b>{label(entry.type)}</b> · {formatAssetDate(entry.date)}{entry.units !== undefined ? ` · ${entry.units.toLocaleString("en-IN", { maximumFractionDigits: 8 })} units` : ""}{entry.description ? ` · ${entry.description}` : ""}</span><span className="font-mono">{symbol(target?.currency || "INR")}{entry.amount.toLocaleString("en-IN")}</span><Button type="button" variant="ghost" size="icon" className="size-7" disabled={save.isPending} aria-label={`Remove staged ${label(entry.type)}`} onClick={() => setStaged((rows) => rows.filter((_, rowIndex) => rowIndex !== index))}><X className="size-3.5" /></Button></div>)}</div> : <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">No entries staged.</p>}<Button type="button" className="mt-2 w-full" disabled={!staged.length || save.isPending} onClick={() => save.mutate({ portfolioId: targetId, entries: staged })} data-testid="button-save-alternative-cash-flow-batch">{save.isPending ? "Saving batch…" : `Save ${staged.length} ${staged.length === 1 ? "entry" : "entries"} together`}</Button></section>
         <section>
           <div className="mb-1 text-xs font-semibold">Recorded history</div>
           {historyLoading ? <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">Loading ledger…</p>
@@ -165,12 +172,14 @@ function RecordedEntryDetails({ entry, target }: { entry: Recorded; target?: Alt
     ? "Not recorded"
     : `${symbol(currency)}${Number(amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const income = entry.type === "INTEREST" || entry.type === "DIVIDEND";
+  const units = entry.units ?? entry.evidenceMetadata?.units;
   const fields = [
     ["Investment", target?.name || "Not available"],
     ["Owner", target?.entityName || "Unassigned"],
     ["Type", label(entry.type)],
     ["Date", formatAssetDate(entry.date)],
     ["Currency", currency],
+    ["Number of units", units == null ? "Not recorded" : units.toLocaleString("en-IN", { maximumFractionDigits: 8 })],
     [income ? "Net amount received" : "Amount", money(entry.amount)],
     ...(income || entry.grossAmount != null || entry.withholdingTax != null
       ? [["Gross income", money(entry.grossAmount)], ["Tax withheld", money(entry.withholdingTax)]]
@@ -183,6 +192,7 @@ function RecordedEntryDetails({ entry, target }: { entry: Recorded; target?: Alt
   return <details className="group rounded-md border" data-testid={`alternative-record-${entry.id}`}>
     <summary className="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 text-xs hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <span className="min-w-0 flex-1">{formatAssetDate(entry.date)} · {label(entry.type)}</span>
+      {units != null && <span className="font-mono">{units.toLocaleString("en-IN", { maximumFractionDigits: 8 })} units</span>}
       <span className="font-mono">{money(entry.amount)}</span>
       <span className="text-primary underline underline-offset-2"><span className="group-open:hidden">View details</span><span className="hidden group-open:inline">Hide details</span></span>
     </summary>
