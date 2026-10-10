@@ -3,6 +3,12 @@ name: Contract note import
 description: Durable integrity rules for universal contract-note imports and reversals
 ---
 
+The user's target for the stock reconciliation exercise is a verified ISIN link for every stock ever owned, including exited positions. The user expects all future stock purchases to have ISIN evidence in their contract notes.
+
+**Why:** Complete security identity coverage is intended to prevent repeated historical disconnections, not just repair currently held positions.
+
+**How to apply:** Treat this as a completion criterion, not as already achieved. Keep owner/account and unique transaction identity separate from security identity; never assume one ISIN identifies one family member's position or permits a duplicate transaction.
+
 The browser may select row IDs and confirm review, but it must never submit authoritative parsed values, identifiers, review flags, or source metadata. Keep those in a short-lived server session bound to tenant, user, and destination.
 
 **Why:** Client-supplied parser output lets callers forge confidence/identifiers and bypass conservative matching or deduplication.
