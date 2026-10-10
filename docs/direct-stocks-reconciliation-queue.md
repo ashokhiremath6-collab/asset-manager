@@ -23,8 +23,8 @@ Report quantities below are diagnostic evidence, not confirmed current balances.
 
 Do not combine these with Direct Stocks or assume a zero holding from this report:
 
-- Nifty BeES, Ashok: 26,320-unit sale dated 10 April 2026, ISIN INF204KB14I2, 10 broker fills with recorded proceeds ₹71,35,162.41. Awaiting purchase history and current unit balance; user will return with broker information. Financial records unchanged; skip until supplied.
-- Nifty BeES, Astec: user confirmed zero remaining. Corrected purchases total 7,420 units (3,580 on 6 March 2026 and 3,840 on 18 March 2026); corresponding sales are not yet saved against Astec. Await genuine sale history; never invent an exit transaction.
+- Nifty BeES sale currently assigned to Ashok: 26,320 units dated 10 April 2026, ISIN INF204KB14I2, 10 broker fills with recorded proceeds ₹71,35,162.41, import `29089f9b-4e05-42ad-8ba3-aefed158eff1`. Saved broker header identifies Astec Crop Care, while reviewed destination says Ashok. Ownership correction awaits explicit confirmation; do not treat this as an approved Ashok sale or silently reassign it.
+- Nifty BeES, Astec: user confirmed zero remaining. Corrected purchases total 7,420 units (3,580 on 6 March 2026 and 3,840 on 18 March 2026). The 26,320-unit April sale's broker header identifies Astec, but it is assigned to Ashok; awaiting approval to repair that owner. If approved, 18,900 earlier purchase units remain unaccounted for. Never invent an opening or exit transaction.
 - Nifty BeES, unassigned: net 11,300 units under ISIN INF204KB14I2.
 - Astec's 6 March 2026 ISIN swap: approved correction of exactly two Nifty BeES fills (3,580 units) and five Bharti Airtel fills (530 shares) implemented and protected. All 15 focused tests passed; app restarted cleanly. Original dates, quantities, money and raw broker text retained. Missing sale histories remain unresolved. Publishing remains necessary for live activation.
 
@@ -34,6 +34,7 @@ Do not combine these with Direct Stocks or assume a zero holding from this repor
 - Entero Healthcare, Astec: full history and ownership of the unassigned 11,000-share sale; user said zero remain.
 - Virtual Galaxy Infotech, Ashok: purchase / full history.
 - Dr Agarwal, Astec: purchase / full history for the 826-share sale.
+- Bharti Airtel, Astec: user confirmed zero remaining; corrected 530-share purchase dated 6 March 2026 is recorded, but no Astec-attributable sale evidence has been found. Await actual sale/full-history evidence.
 
 ## Already addressed — do not reopen from the old report
 
