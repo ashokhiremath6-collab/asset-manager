@@ -5,7 +5,8 @@ import { reviewedFullStockHistories as histories, fullHistoryScope as scope, pro
 test("Every distinct screenshot row is recorded and both complete unit histories reconcile", () => {
   const rows: any[] = project<any>([], scope.tenantId);
   assert.equal(rows.length, 59);
-  for (const h of histories) {
+  // These are the two screenshot baselines. Virtual Galaxy additionally requires its saved broker receipts.
+  for (const h of histories.filter(history => ["astec-promoter", "agarwal-ashok"].includes(history.key))) {
     const related = rows.filter((r: any) => r.reviewedScreenshotHistory === h.key);
     assert.equal(related.length, h.receipts.length);
     assert.equal(related.reduce((sum: number, r: any) => sum + (r.action === "BUY" ? r.quantity : r.action === "SELL" ? -r.quantity : 0), 0), h.closingUnits);

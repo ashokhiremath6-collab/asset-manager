@@ -5,6 +5,22 @@ export const fullHistoryScope = {
   entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
   portfolioId: "c74a73a1-7f38-4fcb-b8a5-8dcb4975dcfe",
 };
+export const virtualGalaxyHistory = {
+  key: "virtual-galaxy-ashok", name: "Virtual Galaxy Infotech Ltd.", isin: "INE0VRH01015",
+  portfolioType: "DIRECT_EQUITY", holdingIds: [] as string[], closingUnits: 0,
+  receipts: [
+    ["2025-06-18", "BUY", 19000, 3399100],
+    ["2025-06-19", "BUY", 18000, 3063240],
+    ["2025-06-20", "BUY", 40000, 6810400],
+    ["2025-06-24", "BUY", 56000, 9824080],
+    ["2025-09-04", "SELL", 73000, 12956770],
+    ["2025-09-05", "SELL", 60000, 10681200],
+  ] as Receipt[],
+  brokerReceipts: [
+    { id: "ff69f756-8f2a-4b5a-b51d-282cdbb5ac0b", date: "2025-09-04", count: 8, units: 73000, cash: 12956536.515625 },
+    { id: "e5cf550c-41d3-4e59-bee9-4fd62228d946", date: "2025-09-05", count: 11, units: 60000, cash: 10681005.390625 },
+  ],
+};
 export const reviewedFullStockHistories = [
   {
     key: "astec-promoter", name: "Astec Lifesciences Ltd.", isin: "INE563J01010",
@@ -53,6 +69,7 @@ export const reviewedFullStockHistories = [
       ["2026-09-02","DIVIDEND",0,752],
     ] as Receipt[],
   },
+  virtualGalaxyHistory,
 ];
 
 // The approved 188-share baseline must not be mutated by consumers or imports.
@@ -86,6 +103,30 @@ export function projectReviewedFullStockHistories<T extends Record<string, any>>
   const used = new Set<string>();
   const links = new Map<string, any>();
   for (const history of reviewedFullStockHistories) {
+    if (history.key === virtualGalaxyHistory.key) {
+      const scoped = rows.filter(row => row.tenantId === tenantId && row.entityId === fullHistoryScope.entityId
+        && row.portfolioId === fullHistoryScope.portfolioId && row.currency === "INR"
+        && row.isin === history.isin && row.tradeDate <= "2026-10-10");
+      const valid = virtualGalaxyHistory.brokerReceipts.every(note => {
+        const fills = scoped.filter(row => row.contractNoteImportId === note.id);
+        return fills.length === note.count && new Set(fills.map(row => row.id)).size === note.count
+          && fills.every(row => row.action === "SELL" && row.tradeDate === note.date
+            && row.quantity > 0 && Number.isFinite(row.amount) && row.amount > 0
+            && !row.correctionOfTransactionId && !row.reversalOfTransactionId)
+          && fills.reduce((sum, row) => sum + row.quantity, 0) === note.units
+          && Math.abs(fills.reduce((sum, row) => sum + Math.fround(row.amount), 0) - note.cash) < 0.02;
+      }) && scoped.every(row => virtualGalaxyHistory.brokerReceipts.some(note => note.id === row.contractNoteImportId)
+        || history.receipts.some(([date, action, quantity, amount], index) =>
+          row.id === `reviewed-screenshot:${history.key}:${index}` && row.tradeDate === date
+          && row.action === action && row.quantity === quantity && row.amount === amount))
+        && !rows.some(row => scoped.some(source =>
+          row.correctionOfTransactionId === source.id || row.reversalOfTransactionId === source.id));
+      if (!valid) {
+        scoped.forEach(row => links.set(row.id, { positionLinkBlocked: true, positionLinkHistorical: false,
+          positionLinkReason: "Reviewed Virtual Galaxy broker receipts differ; explicit review required." }));
+        continue;
+      }
+    }
     history.receipts.forEach(([date, action, quantity, amount], index) => {
       const candidates = rows.filter(row => !used.has(row.id)
         && row.tenantId === tenantId && row.entityId === fullHistoryScope.entityId
@@ -110,7 +151,9 @@ export function projectReviewedFullStockHistories<T extends Record<string, any>>
         isin: history.isin, appliedHoldingId: history.holdingIds[0], portfolioType: history.portfolioType,
         reviewedScreenshotHistory: history.key, reviewedScreenshotOrdinal: index,
         positionLinkBlocked: false, positionLinkSourceMissing: false,
-        notes: "User-supplied full transaction screenshot history. Original saved cash is preserved where available.",
+        notes: history.key === virtualGalaxyHistory.key
+          ? "User-confirmed full history: purchase cash derived from supplied shares × unit price; original broker sale settlements retained."
+          : "User-supplied full transaction screenshot history. Original saved cash is preserved where available.",
       };
       const corrected = matching.some(original => rows.some(row =>
         row.correctionOfTransactionId === original.id || row.reversalOfTransactionId === original.id));
@@ -126,7 +169,12 @@ export function projectReviewedFullStockHistories<T extends Record<string, any>>
         id: repeatedId, tenantId, entityId: fullHistoryScope.entityId, entityName: "Ashok Hiremath",
         portfolioId: fullHistoryScope.portfolioId, name: history.name, currency: "INR",
         action, tradeDate: date, quantity, amount, price: action === "DIVIDEND" ? 0 : amount / quantity,
-        entryMode: "HISTORY_ONLY", assetType: "equity", sourceReference: "USER_REVIEWED_SCREENSHOT",
+        entryMode: "HISTORY_ONLY", assetType: "equity",
+        sourceReference: history.key === virtualGalaxyHistory.key ? "USER_CONFIRMED_HISTORY" : "USER_REVIEWED_SCREENSHOT",
+        ...(history.key === virtualGalaxyHistory.key ? { evidenceJson: {
+          source: "USER_CONFIRMED_HISTORY", cashBasis: "REPORTED_UNIT_PRICE", quantity,
+          reportedPrice: amount / quantity, separateChargesSupplied: false,
+        } } : {}),
         correctionOfTransactionId: null, reversalOfTransactionId: null, createdAt: new Date("2026-10-10T00:00:00Z"),
         ...annotation,
       } as unknown as T);
