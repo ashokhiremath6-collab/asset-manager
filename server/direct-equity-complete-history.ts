@@ -116,7 +116,7 @@ export type CompleteHistorySecurity = {
   currency: string;
   historyBasis?: "SAVED_PURCHASE" | "TRANSACTIONS";
   historyEvidenceNote?: string;
-  openingPositionEvidence?: { quantity: number; cost: number; purchaseDate: null; sourceHoldingIds: string[] };
+  openingPositionEvidence?: { quantity: number; cost: number; purchaseDate: string | null; sourceHoldingIds: string[] };
   historyEstimated?: boolean;
   xirrPct: number | null;
   currentHoldingsXirrPct?: number | null;
@@ -619,8 +619,12 @@ export function buildDirectEquityCompleteHistory(input: {
     const events = [...manual, ...selected].sort((a, b) => a.tradeDate!.localeCompare(b.tradeDate!) || a.id.localeCompare(b.id));
     const reviewedOpening = reviewedSgOpeningForRows(events);
     let quantity = reviewedOpening?.quantity || 0, cost = reviewedOpening?.cost || 0, realized = 0, oversold = false;
-    if (reviewedOpening) bucket.warnings.push("Purchase date is missing from the saved opening position. Opening units and cost are position evidence, not a dated purchase cash flow.");
+    if (reviewedOpening && !reviewedOpening.purchaseDate) bucket.warnings.push("Purchase date is missing from the saved opening position. Opening units and cost are position evidence, not a dated purchase cash flow.");
     const flows: Array<{ date: string; amount: number; id: string }> = [];
+    if (reviewedOpening?.purchaseDate) flows.push({
+      date: reviewedOpening.purchaseDate, amount: -reviewedOpening.cost,
+      id: `reviewed-opening:${reviewedOpening.sourceHoldingIds[0]}`,
+    });
     const hasSplit = events.some(row => row.action === "SPLIT");
     const hasMerger = events.some(row => row.action.startsWith("MERGER_"));
     if (hasMerger) bucket.warnings.push("Merger shares are a non-cash transfer. Per-security XIRR and realized gains require the predecessor's complete cash-flow history and are unavailable here.");
@@ -695,7 +699,7 @@ export function buildDirectEquityCompleteHistory(input: {
     }
     const performanceUnavailable = hasMerger || oversold || quantityReconciliation.status !== "MATCHED" || !!incompleteCheckpoint || invalidValuation || afterValuation || status === "DISCREPANCY" || bucket.holdings.some(h => !!h.workingHistoryIssue)
       || bucket.rows.some(row => row.positionLinkBlocked && !row.positionLinkHistorical);
-    const xirr = performanceUnavailable || reviewedOpening ? null
+    const xirr = performanceUnavailable || (reviewedOpening && !reviewedOpening.purchaseDate) ? null
       : calculateXIRR(reportFlows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
     securities.push({
       ...(input.includeWorkingHistory ? { workingHistory: {
@@ -733,7 +737,9 @@ export function buildDirectEquityCompleteHistory(input: {
       ...stockCurrentCycle(events, reportFlows, currentQuantity, performanceUnavailable),
       ...(reviewedOpening ? {
         openingPositionEvidence: reviewedOpening,
-        historyEvidenceNote: `User-approved opening: ${reviewedOpening.quantity.toLocaleString("en-IN")} shares costing ${reviewedOpening.cost.toLocaleString("en-IN", { style: "currency", currency: "INR" })}, fully sold. XIRR unavailable: purchase date is missing; no purchase cash flow was invented.`,
+        historyEvidenceNote: `User-approved opening: ${reviewedOpening.quantity.toLocaleString("en-IN")} shares costing ${reviewedOpening.cost.toLocaleString("en-IN", { style: "currency", currency: "INR" })}, fully sold. ${reviewedOpening.purchaseDate
+          ? `XIRR uses the user-confirmed purchase date ${reviewedOpening.purchaseDate} and saved opening cost; original statement records are unchanged.`
+          : "XIRR unavailable: purchase date is missing; no purchase cash flow was invented."}`,
       } : {}),
       xirrPct: xirr == null ? null : xirr * 100, realizedGain: performanceUnavailable ? null : realized,
       unrealizedGain: performanceUnavailable ? null : purchaseValue != null ? terminalValue - purchaseValue : terminalValue - cost, terminalValue,

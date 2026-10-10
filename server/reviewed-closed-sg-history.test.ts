@@ -14,7 +14,7 @@ function fixture(scope = sgClosedScope): any[] {
   }));
 }
 for (const scope of sgClosedReviews) {
-test(`${scope.entityId}: saved units and cost close the actual sale without an invented purchase date or cash flow`, () => {
+test(`${scope.entityId}/${scope.isin}: opening evidence closes the sale; only a confirmed date supplies purchase cash flow`, () => {
   const raw = fixture(scope);
   const rows = projectReviewedClosedSgHistory(raw);
   assert.deepEqual(projectReviewedClosedSgHistory(rows), rows);
@@ -24,12 +24,25 @@ test(`${scope.entityId}: saved units and cost close the actual sale without an i
   assert.equal(report.currencies[0].securities.length, 1);
   assert.deepEqual(position.quantityReconciliation, { ledgerQuantity: 0, currentQuantity: 0, difference: 0, status: "MATCHED" });
   assert.equal(position.openingPositionEvidence?.cost, scope.cost);
-  assert.equal(position.xirrPct, null);
-  assert.match(position.reconciliation.warnings.join(" "), /Purchase date is missing/);
-  assert.equal(position.flows.length, 1);
-  assert.ok(Math.abs(position.flows[0].amount - scope.netProceeds) < 0.02);
-  assert.equal(position.flows[0].sourceTransactionIds.length, scope.fillCount);
-  assert.ok(position.flows.every(flow => flow.amount > 0));
+  assert.equal(position.openingPositionEvidence?.purchaseDate, scope.purchaseDate);
+  const sale = position.flows.find(flow => flow.date === scope.saleDate)!;
+  assert.ok(Math.abs(sale.amount - scope.netProceeds) < 0.02);
+  assert.equal(sale.sourceTransactionIds.length, scope.fillCount);
+  if (scope.purchaseDate) {
+    assert.equal(position.flows.length, 2);
+    const purchase = position.flows.find(flow => flow.date === scope.purchaseDate)!;
+    assert.equal(purchase.amount, -scope.cost);
+    assert.equal(purchase.sourceTransactionIds.length, 1);
+    const years = (Date.parse(scope.saleDate) - Date.parse(scope.purchaseDate)) / (365 * 86400000);
+    const expected = (Math.pow(scope.netProceeds / scope.cost, 1 / years) - 1) * 100;
+    assert.ok(position.xirrPct !== null && Math.abs(position.xirrPct - expected) < 0.01);
+    assert.ok(!position.reconciliation.warnings.some(message => /Purchase date is missing/.test(message)));
+  } else {
+    assert.equal(position.xirrPct, null);
+    assert.match(position.reconciliation.warnings.join(" "), /Purchase date is missing/);
+    assert.equal(position.flows.length, 1);
+    assert.ok(position.flows.every(flow => flow.amount > 0));
+  }
 });
 test("missing or changed broker evidence fails closed and other owners are untouched", () => {
   const rows = fixture(scope);

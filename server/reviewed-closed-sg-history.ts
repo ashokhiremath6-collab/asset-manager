@@ -4,6 +4,7 @@ export const sgClosedScope = {
   portfolioId: "c74a73a1-7f38-4fcb-b8a5-8dcb4975dcfe",
   entityId: "22b57e95-5a4a-448f-b3e8-115cc43f21ed",
   currency: "INR", isin: "INE385F01024",
+  purchaseDate: null as string | null,
   securityName: "SG MART LIMITED",
   noteId: "8af6b1a6-ba2b-41a3-911f-c0687858411e",
   saleDate: "2026-05-14", throughDate: "2026-10-10",
@@ -45,6 +46,7 @@ export const sgClosedReviews = [sgClosedScope, {
   ...sgClosedScope,
   entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
   isin: "INE870H01013", securityName: "NETWORK18 MEDIA & INVESTMENTS LIMITED",
+  purchaseDate: "2025-11-01",
   noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
   saleDate: "2026-03-24",
   quantity: 17500, cost: 995230.8125, netProceeds: 524350.429069519,
@@ -68,7 +70,7 @@ export function reviewedSgOpeningForRows(rows: Row[]) {
     || rows.reduce((sum, row) => sum + Number(row.quantity), 0) !== review.quantity
     || Math.abs(rows.reduce((sum, row) => sum + Math.fround(Number(row.amount)), 0) - review.netProceeds) > 0.02)
     return null;
-  return { quantity: review.quantity, cost: review.cost, purchaseDate: null,
+  return { quantity: review.quantity, cost: review.cost, purchaseDate: review.purchaseDate,
     sourceHoldingIds: review.holdingIds };
 }
 
@@ -84,7 +86,9 @@ export function projectReviewedClosedSgHistory<T extends Row>(rows: T[]): T[] {
     ...(!complete ? { positionLinkBlocked: true } : {}),
     positionHistoryKey: `reviewed-closed:${review.portfolioId}:${review.entityId}:${review.isin}`,
     positionLinkReason: complete
-      ? `Approved ${review.quantity.toLocaleString("en-IN")}-share opening position fully sold. Purchase date is unavailable; no purchase cash flow was created.`
+      ? `Approved ${review.quantity.toLocaleString("en-IN")}-share opening position fully sold. ${review.purchaseDate
+        ? `User-confirmed purchase date: ${review.purchaseDate}; saved opening cost supplies the dated cash flow.`
+        : "Purchase date is unavailable; no purchase cash flow was created."}`
       : "Protected broker evidence differs from the accepted sale; explicit review is required.",
     };
   });
