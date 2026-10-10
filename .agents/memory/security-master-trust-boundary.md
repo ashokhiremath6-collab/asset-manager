@@ -9,6 +9,12 @@ Global security identities and aliases may be created only from curated or syste
 
 **How to apply:** Resolve holdings by persisted security ID, then approved ISIN, exact unique provider ticker, or approved alias. Leave unknown or ambiguous rows unlinked and statement-priced. Keep backfills idempotent, advisory-locked, and off request paths.
 
+An ISIN's validity does not prove it was attached to the correct imported trade. If an imported security name conflicts with its ISIN, inspect the retained per-fill source before naming the position or asking for its balance.
+
+**Why:** An imported ETF purchase carried another listed company's valid ISIN. Looking up that ISIN alone incorrectly identified the transaction; a zero balance for the company could not establish an ETF exit.
+
+**How to apply:** Flag the identity conflict, preserve raw evidence, and obtain the correct security-specific balance and reviewed identity link. Never transfer a user's balance confirmation between conflicting securities.
+
 Official exchange/index constituent files are approved curated sources. On an exact ISIN match, their exchange-qualified ticker may correct an older lower-authority bare ticker.
 
 **Why:** ISIN is the durable security identity, while old seed maps may omit exchange suffixes or retain obsolete provider forms.
