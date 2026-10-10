@@ -10,9 +10,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { AifDistributionPanel } from "@/components/AifDistributionPanel";
 
 type FlowType = "INVESTMENT" | "TAX_PAYMENT" | "WITHDRAWAL" | "DISTRIBUTION" | "INTEREST" | "DIVIDEND" | "PRINCIPAL_REPAYMENT";
-type AlternativeTarget = { id: string; name: string; entityName?: string | null; currency: string };
+type AlternativeTarget = { id: string; name: string; entityId?: string | null; entityName?: string | null; currency: string };
 type Draft = { type: FlowType; date: string; amount: string; withholdingTax: string; description: string };
 type Staged = { type: FlowType; date: string; amount: number; grossAmount?: number; withholdingTax?: number; description?: string };
 type Recorded = Omit<Staged, "grossAmount" | "withholdingTax" | "description"> & {
@@ -127,12 +128,15 @@ export function AlternativeCashFlowEntryPanel({
       <fieldset disabled={save.isPending} className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 sm:grid-cols-2 lg:grid-cols-6">
         <div className="space-y-1 lg:col-span-2"><Label>Investment</Label><Select disabled={save.isPending} value={targetId} onValueChange={(value) => { setTargetId(value); setStaged([]); setDraft(blank()); }}><SelectTrigger data-testid="select-alternative-cash-flow-target"><SelectValue placeholder="Select investment" /></SelectTrigger><SelectContent>{dropdownTargets.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}{item.entityName ? ` · ${item.entityName}` : ""}</SelectItem>)}</SelectContent></Select></div>
         <div className="space-y-1"><Label>Type</Label><Select value={draft.type} onValueChange={(type: FlowType) => setDraft((row) => ({ ...row, type, withholdingTax: "" }))}><SelectTrigger data-testid="select-alternative-cash-flow-type"><SelectValue /></SelectTrigger><SelectContent>{types.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></div>
+        {draft.type !== "DISTRIBUTION" && <>
         <div className="space-y-1"><Label>Date</Label><Input value={assetDateInputValue(draft.date)} onChange={(event) => setDraft((row) => ({ ...row, date: event.target.value }))} placeholder="DD-MM-YY" inputMode="numeric" data-testid="input-alternative-cash-flow-date" /></div>
         <div className="space-y-1"><Label>{income ? "Gross" : "Amount"} ({symbol(target?.currency || "INR")})</Label><Input value={draft.amount} onChange={(event) => setDraft((row) => ({ ...row, amount: event.target.value }))} inputMode="decimal" data-testid="input-alternative-cash-flow-amount" /></div>
         <div className="flex items-end"><Button type="button" className="w-full" onClick={add} data-testid="button-stage-alternative-cash-flow"><Plus className="mr-1 size-4" />Stage</Button></div>
         {income && <div className="space-y-1"><Label>Withholding tax ({symbol(target?.currency || "INR")})</Label><Input value={draft.withholdingTax} onChange={(event) => setDraft((row) => ({ ...row, withholdingTax: event.target.value }))} inputMode="decimal" data-testid="input-alternative-withholding-tax" /></div>}
         <div className={`space-y-1 ${income ? "lg:col-span-5" : "lg:col-span-6"}`}><Label>Description</Label><Input value={draft.description} onChange={(event) => setDraft((row) => ({ ...row, description: event.target.value }))} placeholder="Optional statement note" data-testid="input-alternative-cash-flow-description" /></div>
+        </>}
       </fieldset>
+      {draft.type === "DISTRIBUTION" && target ? <AifDistributionPanel key={target.id} portfolioId={target.id} entityId={target.entityId} lockFundSelection /> : <>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" disabled={save.isPending || !targetId} onClick={saveSingle} data-testid="button-save-alternative-transaction">{save.isPending ? "Saving…" : "Save transaction"}</Button>
         <p className="text-xs text-muted-foreground">For multiple transactions, use Stage above, then save the batch below.</p>
@@ -150,6 +154,7 @@ export function AlternativeCashFlowEntryPanel({
             </div>}
         </section>
       </div>
+      </>}
     </>}
   </CardContent></Card>;
 }

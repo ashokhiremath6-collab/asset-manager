@@ -8,7 +8,7 @@ import "./index.css";
 const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 
 function AlternativeFixture() {
-  const [targets, setTargets] = useState<{ id: string; name: string; entityName: string; currency: string }[]>([]);
+  const [targets, setTargets] = useState<{ id: string; name: string; entityName: string | null; currency: string }[]>([]);
   const [requestedTargetId, setRequestedTargetId] = useState<string | null>(null);
   useEffect(() => {
     const timer = window.setTimeout(() => setTargets([

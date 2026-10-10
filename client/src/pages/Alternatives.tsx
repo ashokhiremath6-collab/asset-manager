@@ -97,7 +97,7 @@ export default function Alternatives() {
   // Upload statement dialog
   const [statementAlt, setStatementAlt] = useState<AltItem | null>(null);
   const [chooseValuationFund, setChooseValuationFund] = useState(false);
-  const [cashFlowTargetId, setCashFlowTargetId] = useState<string | null>(null);
+  const [cashFlowTargetId, setCashFlowTargetId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("transaction"));
 
   // Add dialog
   const [showCreate, setShowCreate] = useState(false);
@@ -422,7 +422,7 @@ export default function Alternatives() {
         </div>
       </div>
       <AlternativeCashFlowEntryPanel
-        targets={filtered.map(({ id, name, entityName, currency }) => ({ id, name, entityName, currency }))}
+        targets={filtered.map(({ id, name, entityId, entityName, currency }) => ({ id, name, entityId, entityName, currency }))}
         requestedTargetId={cashFlowTargetId}
         onRequestHandled={() => setCashFlowTargetId(null)}
       />

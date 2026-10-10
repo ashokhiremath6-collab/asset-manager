@@ -74,9 +74,10 @@ export default function PMSDetail() {
           </Button>
         </Link>
         <AssetEntryMenu>
-          <AddPmsCorpusDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
+          {isAlternative ? <Link href={`/alternatives?transaction=${encodeURIComponent(portfolioId)}`}><Button variant="outline">Enter transaction history</Button></Link>
+            : <AddPmsCorpusDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />}
           {isAlternative && <Button variant="outline" onClick={() => document.getElementById("aif-distribution-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-            Record AIF distribution or tax allocation
+            Tax allocations / audit records
           </Button>}
           {isAlternative ? <Button variant="outline" onClick={() => setShowAlternativeValuation(true)}>Upload statement / enter valuation</Button>
             : <AddPmsStatementDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />}
@@ -94,7 +95,7 @@ export default function PMSDetail() {
         </AssetEntryMenu>
       </div>
 
-      {isAlternative && <AifDistributionPanel key={portfolioId} portfolioId={portfolioId} entityId={portfolio.entityId || null} />}
+      {isAlternative && <AifDistributionPanel key={portfolioId} portfolioId={portfolioId} entityId={portfolio.entityId || null} allowNewDistributions={false} />}
 
       {showPerformance && (
         <PerformanceTaxSection portfolioId={portfolioId} fundName={portfolio.name} ownerName={portfolio.entityName} currency={portfolio.currency || "INR"} assetLabel={assetLabel} />
@@ -234,15 +235,7 @@ const FLOW_TYPES = [
 export function PerformanceTaxSection({ portfolioId, currency, fundName, ownerName, assetLabel = "PMS" }: { portfolioId: string; currency: string; fundName: string; ownerName?: string | null; assetLabel?: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [showAdd, setShowAdd] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [newFlow, setNewFlow] = useState({
-    date: new Date().toISOString().split("T")[0],
-    amount: "",
-    type: "INVESTMENT",
-    financialYear: "",
-    description: "",
-  });
 
   const { data: cashFlows = [], isLoading: flowsLoading } = useQuery({
     queryKey: ["pms-cash-flows", portfolioId],
@@ -253,20 +246,6 @@ export function PerformanceTaxSection({ portfolioId, currency, fundName, ownerNa
     queryKey: ["pms-real-irr", portfolioId],
     queryFn: () => api.getPmsRealIRR(portfolioId),
     enabled: !!portfolioId,
-  });
-
-  const createMutation = useMutation({
-    mutationFn: (data: any) => api.createPmsCashFlow(portfolioId, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", portfolioId] });
-      queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
-      queryClient.invalidateQueries({ queryKey: ["pms-list"] });
-      setShowAdd(false);
-      setNewFlow({ date: new Date().toISOString().split("T")[0], amount: "", type: "INVESTMENT", financialYear: "", description: "" });
-      if (assetLabel === "Alternatives") queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
-      toast({ title: "Cash flow recorded" });
-    },
-    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
   const deleteMutation = useMutation({
@@ -339,94 +318,8 @@ export function PerformanceTaxSection({ portfolioId, currency, fundName, ownerNa
             <Calculator className="size-4 text-primary" />
             {assetLabel} Cash Flow Ledger & XIRR
           </CardTitle>
-          {assetLabel === "PMS" ? <CompactPmsCashFlowDialog portfolioId={portfolioId} fundName={fundName} ownerName={ownerName} currency={currency} /> : <Dialog open={showAdd} onOpenChange={setShowAdd}>
-            <DialogTrigger asChild>
-              <Button size="sm" variant="outline" className="gap-1" data-testid="button-add-cash-flow">
-                <Plus className="size-3.5" /> Add new event
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Record {assetLabel} cash flow</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 mt-4">
-                <div>
-                  <Label>Type</Label>
-                  <Select value={newFlow.type} onValueChange={(v) => setNewFlow({ ...newFlow, type: v })}>
-                    <SelectTrigger data-testid="select-flow-type">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FLOW_TYPES.map(t => (
-                        <SelectItem key={t.value} value={t.value}>{t.label.replace(/PMS/g, assetLabel)}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="mt-1.5 text-xs text-muted-foreground">
-                    {typeConfig(newFlow.type).help.replace(/PMS/g, assetLabel)}
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <Label>Date</Label>
-                    <Input
-                      type="text"
-                      placeholder="DD-MM-YY"
-                      value={assetDateInputValue(newFlow.date)}
-                      onChange={(e) => setNewFlow({ ...newFlow, date: e.target.value })}
-                      data-testid="input-flow-date"
-                    />
-                  </div>
-                  <div>
-                    <Label>Amount ({sym})</Label>
-                    <Input
-                      type="number"
-                      placeholder="e.g. 1000000"
-                      value={newFlow.amount}
-                      onChange={(e) => setNewFlow({ ...newFlow, amount: e.target.value })}
-                      data-testid="input-flow-amount"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <Label>Financial Year</Label>
-                  <Select value={newFlow.financialYear} onValueChange={(v) => setNewFlow({ ...newFlow, financialYear: v })}>
-                    <SelectTrigger data-testid="select-flow-fy">
-                      <SelectValue placeholder="Select FY (optional)" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FY_OPTIONS.map(fy => (
-                        <SelectItem key={fy} value={fy}>{fy}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <Label>Description (optional)</Label>
-                  <Input
-                    placeholder="e.g. Initial investment, LTCG tax paid"
-                    value={newFlow.description}
-                    onChange={(e) => setNewFlow({ ...newFlow, description: e.target.value })}
-                    data-testid="input-flow-description"
-                  />
-                </div>
-                <Button
-                  className="w-full"
-                  disabled={!assetDateToIso(newFlow.date) || !newFlow.amount || Number(newFlow.amount) <= 0 || createMutation.isPending}
-                  onClick={() => createMutation.mutate({
-                    date: assetDateToIso(newFlow.date)!,
-                    amount: Number(newFlow.amount),
-                    type: newFlow.type,
-                    financialYear: newFlow.financialYear || null,
-                    description: newFlow.description || null,
-                  })}
-                  data-testid="button-save-cash-flow"
-                >
-                  {createMutation.isPending ? "Saving..." : "Save Entry"}
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>}
+          {assetLabel === "PMS" ? <CompactPmsCashFlowDialog portfolioId={portfolioId} fundName={fundName} ownerName={ownerName} currency={currency} />
+            : <Link href={`/alternatives?transaction=${encodeURIComponent(portfolioId)}`}><Button size="sm" variant="outline" data-testid="button-add-cash-flow">Enter transaction history</Button></Link>}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
