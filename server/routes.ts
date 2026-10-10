@@ -1958,7 +1958,18 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
   app.get(`${prefix}`, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
-    res.json(await overlayHoldingRead(req, tenantId, "equity_line", rows));
+    const priced = await overlayHoldingRead(req, tenantId, "equity_line", rows);
+    if (bucket === "PROMOTER") {
+      const { fullHistoryScope, reviewedFullStockHistories } = await import("./reviewed-full-stock-histories");
+      if (tenantId === fullHistoryScope.tenantId
+        && priced.some(row => reviewedFullStockHistories[0].holdingIds.includes(row.id))) {
+        const { attachReviewedPromoterXirr } = await import("./reviewed-promoter-xirr");
+        const ledger = await withTenantDbContext((req.user as any).id, tenantId,
+          tx => storage.getTradeTransactions(tenantId, tx));
+        return res.json(attachReviewedPromoterXirr(priced, ledger, tenantId));
+      }
+    }
+    res.json(priced);
   });
 
   if (bucket === "PROMOTER" || bucket === "IIFL") {

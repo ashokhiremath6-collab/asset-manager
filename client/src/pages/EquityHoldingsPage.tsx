@@ -483,7 +483,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                       calculationStatus: "not-applicable",
                       unavailableReason: "Ordinary bank cash is a balance, not an investment with investor cash flows, so XIRR is not applicable.",
                     }
-                  : {
+                  : (h as any).performance ?? {
                       rateUnit: "percentage-points",
                       reportedXirr: h.irrPct ?? null,
                       calculatedXirr: null,
