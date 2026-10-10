@@ -1,4 +1,5 @@
 import { jyotiReview, isReviewedJyotiExitedHolding } from "./reviewed-jyoti-history";
+import { astecEnteroReview, isReviewedAstecEnteroExitedHolding } from "./reviewed-astec-entero-history";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 
@@ -208,7 +209,10 @@ export function selectDashboardSnapshotForScope<
       mergedHoldings.push(...holdings.filter(holding => !isRemovedStockHolding(holding as any)
         && !(portfolio.id === jyotiReview.portfolioId && isReviewedJyotiExitedHolding({
           ...holding, entityId: holding.entityId || portfolio.entityId,
-        }, jyotiReview.tenantId))));
+        }, jyotiReview.tenantId))
+        && !(portfolio.id === astecEnteroReview.holdingPortfolioId && isReviewedAstecEnteroExitedHolding({
+          ...holding, entityId: holding.entityId || portfolio.entityId,
+        }, astecEnteroReview.tenantId))));
       contributed = true;
     }
     if (contributed) {

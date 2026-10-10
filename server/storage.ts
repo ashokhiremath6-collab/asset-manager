@@ -10,6 +10,7 @@ import { reviewedGmrHolding, projectReviewedGmrHistory } from "./reviewed-gmr-hi
 import { projectReviewedAstecIsins } from "./reviewed-astec-isin-swap";
 import { projectReviewedAstecNiftySale } from "./reviewed-astec-nifty-sale";
 import { projectReviewedAstecBhartiHistory } from "./reviewed-astec-bharti-history";
+import { projectReviewedAstecEnteroHistory } from "./reviewed-astec-entero-history";
 import {
   users, type User, type InsertUser,
   passwordResetTokens, type PasswordResetToken,
@@ -1934,7 +1935,8 @@ export class DatabaseStorage implements IStorage {
     const { projectReviewedFullStockHistories } = await import("./reviewed-full-stock-histories");
     const { projectReviewedTriveniHistory } = await import("./reviewed-triveni-history");
     const reviewedRows = projectReviewedAstecIsins(projectReviewedGmrHistory(projectReviewedTriveniHistory(projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(projectManualEvidenceLinks(rows, notes), tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId);
-    return projectReviewedAstecBhartiHistory(projectReviewedAstecNiftySale(reviewedRows, tenantId), tenantId);
+    return projectReviewedAstecEnteroHistory(
+      projectReviewedAstecBhartiHistory(projectReviewedAstecNiftySale(reviewedRows, tenantId), tenantId), tenantId);
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions).where(and(
