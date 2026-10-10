@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildLrsPurchaseDateLookup } from "./lrs-purchase-date-continuity";
+import { buildLrsPurchaseDateLookup, applyLrsDisplayPurchaseDates } from "./lrs-purchase-date-continuity";
 
 const old = { id: "old", entityId: "owner", accountId: "account", rawRowJson: { ISIN: "US0079031078" } };
 const current = { ...old, id: "september", purchaseDate: null };
@@ -32,4 +32,18 @@ test("conflicting dates and future evidence are not guessed", () => {
   ], new Map());
   assert.equal(lookup(current), null);
   assert.equal(lookup(current, "2019-12-31"), null);
+});
+
+test("rendered dates carry to newer exact-identity statement rows without changing financial fields", () => {
+  const rows = [
+    { ...old, id: "august", purchaseDate: "2025-10-06", asOfDate: "2026-08-31", irr: 57.53 },
+    { ...current, asOfDate: "2026-09-30", irr: 32.02 },
+    { ...current, id: "other-account", accountId: "other", asOfDate: "2026-09-30", irr: 83.04 },
+  ];
+  const before = structuredClone(rows);
+  const result = applyLrsDisplayPurchaseDates(rows);
+  assert.equal(result[1].purchaseDate, "2025-10-06");
+  assert.equal(result[1].irr, 32.02);
+  assert.equal(result[2].purchaseDate, null);
+  assert.deepEqual(rows, before);
 });

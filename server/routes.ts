@@ -99,7 +99,7 @@ import {
 } from "./wealth-register-pdf-parser";
 import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { convertDbsHoldingToInr, dbsStatementImportLockIdentity } from "./dbs-statement-import";
-import { buildLrsPurchaseDateLookup } from "./lrs-purchase-date-continuity";
+import { buildLrsPurchaseDateLookup, applyLrsDisplayPurchaseDates } from "./lrs-purchase-date-continuity";
 import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
 import { reconcileDbsPreviewGroup, scopeDbsEntityEvidence } from "./dbs-lrs-preview-reconciliation";
 import { matchesWealthReconciliationReceipt, storeWealthReconciliationReceipt, validateWealthRegisterParseSession, type WealthRegisterParseSession } from "./wealth-register-session";
@@ -5205,7 +5205,7 @@ export async function registerRoutes(
           });
         }
       }
-      return rows;
+      return applyLrsDisplayPurchaseDates(rows);
     } catch (err: any) {
       throw err;
     }

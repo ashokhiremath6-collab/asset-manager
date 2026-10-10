@@ -49,3 +49,17 @@ export function buildLrsPurchaseDateLookup(
     return saved[0] || eligible(entry.buys)[0] || null;
   };
 }
+
+/** Final display pass: dated older statement rows can supply a blank newer row.
+ * No names are matched, and no transaction, value or return is changed.
+ */
+export function applyLrsDisplayPurchaseDates<T extends Position & {
+  asOfDate?: string | null; valuation?: { asOfDate?: string | null };
+}>(rows: T[]): T[] {
+  const lookup = buildLrsPurchaseDateLookup(rows, new Map());
+  return rows.map(row => {
+    if (row.purchaseDate) return row;
+    const date = lookup(row, row.valuation?.asOfDate || row.asOfDate);
+    return date ? { ...row, purchaseDate: date } : row;
+  });
+}
