@@ -1917,7 +1917,8 @@ export class DatabaseStorage implements IStorage {
     const { contractNoteImports } = await import("@shared/schema");
     const notes = await (tx ?? db).select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
     const { projectManualEvidenceLinks } = await import("./contract-note-evidence-links");
-    return projectManualEvidenceLinks(rows, notes);
+    const { projectReviewedIrbTrades } = await import("./reviewed-irb-history");
+    return projectReviewedIrbTrades(projectManualEvidenceLinks(rows, notes), tenantId);
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions).where(and(

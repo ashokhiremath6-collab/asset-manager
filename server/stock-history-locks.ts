@@ -5,6 +5,7 @@ import { assetDateToIso } from "@shared/asset-date";
 import { isImmaterialUnitDifference, isImmaterialInrDifference } from "@shared/financial-materiality";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { reviewedStockHistoryProtection, reviewedStockProtectionScope } from "./reviewed-stock-history-protection";
+import { irbScope, isReviewedIrbPortfolio } from "./reviewed-irb-history";
 
 // Lock receipts reuse the existing append-only, tenant-isolated correction
 // journal. They are metadata, not holdings corrections or financial events.
@@ -67,10 +68,11 @@ export async function loadStockHistoryLocks(tx: any, tenantId: string): Promise<
   if (tenantId === reviewedStockProtectionScope.tenantId) {
     for (const reviewed of reviewedStockHistoryProtection) {
       if (latest.has(reviewed.positionId)) continue;
+      const portfolioId = "portfolioId" in reviewed ? reviewed.portfolioId : reviewedStockProtectionScope.portfolioId;
       const payload = {
         ...reviewedStockProtectionScope, ...reviewed, version: 1, holdingId: reviewed.positionId,
         transactions: reviewed.transactions.map(row => ({
-          ...row, tenantId, portfolioId: reviewedStockProtectionScope.portfolioId,
+          ...row, tenantId, portfolioId,
           entityId: reviewed.entityId, currency: "INR", appliedHoldingId: reviewed.positionId,
         })),
       };
@@ -220,6 +222,11 @@ export function projectLockedStockLedger<T extends Row>(current: Row[], trades: 
 
 export async function assertStockLedgerMutation(tx: any, data: Row, kind: "create" | "update" | "delete") {
   if (!data.tenantId) return;
+  if (kind === "create" && data.tenantId === irbScope.tenantId
+    && data.entityId === irbScope.entityId && data.isin === irbScope.isin
+    && data.portfolioId !== irbScope.portfolioId) {
+    throw new StockHistoryLockedError("Cabernet IRB belongs to its protected Alternatives holding. Select that existing holding; a second stock position was not created.");
+  }
   await acquireStockHistoryLock(tx, data.tenantId);
   const locks = await loadStockHistoryLocks(tx, data.tenantId);
   for (const lock of locks) {
@@ -270,7 +277,8 @@ export async function permitLockedStockTrade(tx: any, tenantId: string, holding:
 export async function assertStoredStockHoldingWrite(tx: any, source: Row, changes?: Row) {
   const [parent] = await tx.select({ portfolio: portfolios }).from(snapshots)
     .innerJoin(portfolios, eq(portfolios.id, snapshots.portfolioId)).where(eq(snapshots.id, source.snapshotId));
-  if (parent?.portfolio.type !== "DIRECT_EQUITY" || !parent.portfolio.tenantId) return;
+  if (!parent?.portfolio.tenantId || (parent.portfolio.type !== "DIRECT_EQUITY"
+    && !isReviewedIrbPortfolio(parent.portfolio, parent.portfolio.tenantId))) return;
   const tenantId = parent.portfolio.tenantId;
   await acquireStockHistoryLock(tx, tenantId);
   const lock = (await loadStockHistoryLocks(tx, tenantId)).find(l =>
@@ -287,7 +295,8 @@ export async function assertStoredStockHoldingWrite(tx: any, source: Row, change
 }
 
 export async function assertStockContainerRemoval(tx: any, portfolio: Row, snapshotId?: string) {
-  if (portfolio.type !== "DIRECT_EQUITY" || !portfolio.tenantId) return;
+  if (!portfolio.tenantId || (portfolio.type !== "DIRECT_EQUITY"
+    && !isReviewedIrbPortfolio(portfolio, portfolio.tenantId))) return;
   await acquireStockHistoryLock(tx, portfolio.tenantId);
   const locks = (await loadStockHistoryLocks(tx, portfolio.tenantId)).filter(l =>
     l.portfolioId === portfolio.id && (!snapshotId || l.baseline.snapshotId === snapshotId
@@ -296,7 +305,12 @@ export async function assertStockContainerRemoval(tx: any, portfolio: Row, snaps
 }
 
 export async function assertLockedStockImport(tx: any, portfolio: Row, incoming: Row[], previous: Row[]) {
-  if (portfolio.type !== "DIRECT_EQUITY" || !portfolio.tenantId) return;
+  if (portfolio.tenantId === irbScope.tenantId && portfolio.id !== irbScope.portfolioId
+    && incoming.some(h => h.isin === irbScope.isin && (h.entityId || portfolio.entityId) === irbScope.entityId)) {
+    throw new StockHistoryLockedError("Cabernet IRB already belongs to its protected Alternatives holding. This import cannot create a duplicate position.");
+  }
+  if (!portfolio.tenantId || (portfolio.type !== "DIRECT_EQUITY"
+    && !isReviewedIrbPortfolio(portfolio, portfolio.tenantId))) return;
   await acquireStockHistoryLock(tx, portfolio.tenantId);
   const locks = (await loadStockHistoryLocks(tx, portfolio.tenantId)).filter(l => l.portfolioId === portfolio.id);
   const owners = new Set(incoming.length ? incoming.map(h => h.entityId || portfolio.entityId || null)

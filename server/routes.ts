@@ -264,6 +264,7 @@ import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
+import { isReviewedIrbPortfolio } from "./reviewed-irb-history";
 import { registerStockHistoryLockRoutes } from "./stock-history-lock-routes";
 import {
   acquireStockHistoryLock, loadStockHistoryLocks, lockForHolding,
@@ -9202,7 +9203,9 @@ export async function registerRoutes(
       async tx => {
         const [overlaid, ledger, assignments, noteVersions] = await Promise.all([
           overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings),
-          ["DIRECT_EQUITY", "FOREIGN_STOCKS", "MUTUAL_FUND"].includes(portfolio.type)
+          isReviewedIrbPortfolio(portfolio, tenantId)
+            ? storage.getTradeTransactions(tenantId, tx).then(rows => rows.filter(row => row.portfolioId === portfolio.id))
+            : ["DIRECT_EQUITY", "FOREIGN_STOCKS", "MUTUAL_FUND"].includes(portfolio.type)
             ? tx.select().from(tradeTransactions).where(and(
                 eq(tradeTransactions.tenantId, tenantId),
                 portfolio.type === "MUTUAL_FUND" ? undefined : eq(tradeTransactions.portfolioId, portfolio.id),
@@ -9235,7 +9238,7 @@ export async function registerRoutes(
         const workingHoldings = portfolio.type === "DIRECT_EQUITY" ? markDirectStockIdentityConflicts(scopedHoldings) : scopedHoldings;
         const selectedLedger = portfolio.type === "DIRECT_EQUITY"
           ? selectWorkingDirectStockVersions({ ledgerRows: ledger, contractNoteImports: noteVersions }) : ledger;
-        return { holdings: workingHoldings, ledgerTransactions: portfolio.type === "DIRECT_EQUITY"
+        return { holdings: workingHoldings, ledgerTransactions: portfolio.type === "DIRECT_EQUITY" || isReviewedIrbPortfolio(portfolio, tenantId)
           ? await resolveStockLedgerSnapshotLinks(tx, tenantId, workingHoldings, selectedLedger)
           : portfolio.type === "MUTUAL_FUND"
             ? await resolveInvestmentPositionLinks(tx, tenantId, workingHoldings, selectedLedger) : ledger,
@@ -9785,7 +9788,7 @@ export async function registerRoutes(
             ? selectWorkingDirectStockVersions({ ledgerRows: rows, contractNoteImports: imports }) : rows;
         }),
       ]);
-      if (portfolio.type === "DIRECT_EQUITY") {
+      if (portfolio.type === "DIRECT_EQUITY" || isReviewedIrbPortfolio(portfolio, tenantId)) {
         const effectiveSnapshot = await withTenantDbContext(getUserId(req), tenantId, tx =>
           overlayHoldingRows(tx, tenantId, "equity_holding", snapshotHoldings));
         const guarded = markDirectStockIdentityConflicts(effectiveSnapshot.map(h => ({
@@ -10917,7 +10920,8 @@ export async function registerRoutes(
         await acquireStockHistoryLock(tx, tenantId);
         const portfolio = await storage.getPortfolioForTenant(portfolioId, tenantId, tx);
         if (!portfolio) throw new LedgerCorrectionError(404, "Portfolio not found");
-        if (portfolio.type !== "DIRECT_EQUITY" && portfolio.type !== "FOREIGN_STOCKS") {
+        const supportsProtectedHistory = portfolio.type === "DIRECT_EQUITY" || isReviewedIrbPortfolio(portfolio, tenantId);
+        if (!supportsProtectedHistory && portfolio.type !== "FOREIGN_STOCKS") {
           throw new LedgerCorrectionError(400, "Position history is only available for Direct Equity and LRS portfolios");
         }
         const snapshot = await storage.getSnapshot(snapshotId);
@@ -10938,7 +10942,7 @@ export async function registerRoutes(
         }
         const protectedHolding = { ...holding, portfolioId: portfolio.id,
           entityId: holding.entityId || portfolio.entityId || null, currency: resolvedCurrency };
-        const existingHistoryLock = portfolio.type === "DIRECT_EQUITY"
+        const existingHistoryLock = supportsProtectedHistory
           ? lockForHolding(await loadStockHistoryLocks(tx, tenantId), protectedHolding) : undefined;
         if (existingHistoryLock) {
           approveLockedHistoryChange(tx, existingHistoryLock, req.body?.expectedLockVersion, req.body?.confirmLockedHistoryChange);
@@ -10946,7 +10950,7 @@ export async function registerRoutes(
 
         const normalizeIdentity = (value: unknown) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
         const matchesPosition = (trade: any) => {
-          if (portfolio.type === "DIRECT_EQUITY") return matchesInvestmentHistoryReviewRow(trade, {
+          if (supportsProtectedHistory) return matchesInvestmentHistoryReviewRow(trade, {
             ...holding, entityId: holding.entityId || portfolio.entityId || null, currency: resolvedCurrency,
           }, portfolio.id, true);
           if (trade.positionLinkBlocked) return false;
@@ -10958,7 +10962,7 @@ export async function registerRoutes(
           return normalizeIdentity(holding.companyName) === normalizeIdentity(trade.name);
         };
         const all = await storage.getTradeTransactions(tenantId, tx);
-        const historyRows = portfolio.type === "DIRECT_EQUITY"
+        const historyRows = supportsProtectedHistory
           ? await resolveStockLedgerSnapshotLinks(tx, tenantId,
               (await overlayHoldingRows(tx, tenantId, "equity_holding", holdings)).map(h => ({
                 ...h, portfolioId: portfolio.id, entityId: h.entityId || portfolio.entityId || null,
@@ -11107,7 +11111,7 @@ export async function registerRoutes(
           loadEffectiveLrsPositionTrades(tx, tenantId, positionHoldingId));
         return res.json(data || []);
       }
-      if (["DIRECT_EQUITY", "MUTUAL_FUND"].includes(portfolio.type)) {
+      if (["DIRECT_EQUITY", "MUTUAL_FUND"].includes(portfolio.type) || isReviewedIrbPortfolio(portfolio, tenantId)) {
         const rows = await storage.getHoldingsBySnapshot(snapshot.id);
         const data = await withTenantDbContext(getUserId(req), tenantId, async tx => {
           const [effective, ledger, noteVersions] = await Promise.all([
@@ -11121,7 +11125,7 @@ export async function registerRoutes(
             entityId: h.entityId || portfolio.entityId || null, currency: h.currency || portfolio.currency || "INR" }));
           const scopedLedger = portfolio.type === "MUTUAL_FUND"
             ? ledger : ledger.filter(t => t.portfolioId === portfolio.id);
-          const projected = portfolio.type === "DIRECT_EQUITY"
+          const projected = portfolio.type === "DIRECT_EQUITY" || isReviewedIrbPortfolio(portfolio, tenantId)
             ? await resolveStockLedgerSnapshotLinks(tx, tenantId, current, scopedLedger)
             : await resolveInvestmentPositionLinks(tx, tenantId, current, scopedLedger);
           const activeVersions = selectCurrentLedgerVersions(projected);

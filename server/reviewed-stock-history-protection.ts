@@ -1,6 +1,7 @@
 // Explicitly approved baselines. These are protection metadata, not new
 // financial transactions. A later audited lock receipt supersedes them.
 import { reviewedShivalikHistoryProtection } from "./reviewed-shivalik-history-protection";
+import { reviewedIrbHistoryProtection } from "./reviewed-irb-history";
 
 export const reviewedStockHistoryProtection = [
   {
@@ -50,6 +51,7 @@ export const reviewedStockHistoryProtection = [
     ],
   },
   reviewedShivalikHistoryProtection,
+  reviewedIrbHistoryProtection,
 ];
 export const reviewedStockProtectionScope = {
   tenantId: "e873be72-912d-4be9-adb8-79667d3b0c55",

@@ -538,7 +538,8 @@ export async function overlayHoldingRows<T extends Record<string, any>>(
   });
   if (family === "equity_holding") {
     const { projectPmsLedgerCapital } = await import("./pms-ledger-capital");
-    return projectPmsLedgerCapital(tx, tenantId, effective);
+    const { projectReviewedIrbHolding } = await import("./reviewed-irb-history");
+    return projectPmsLedgerCapital(tx, tenantId, effective.map(row => projectReviewedIrbHolding(row, tenantId)));
   }
   return effective;
 }
