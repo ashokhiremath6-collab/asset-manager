@@ -16,6 +16,7 @@ import { reviewedAstecIsinMutationBlocked } from "./reviewed-astec-isin-swap";
 import { reviewedAstecNiftySaleMutationBlocked } from "./reviewed-astec-nifty-sale";
 import { reviewedAstecBhartiMutationBlocked } from "./reviewed-astec-bharti-history";
 import { reviewedAstecEnteroMutationBlocked } from "./reviewed-astec-entero-history";
+import { reviewedAshokEnteroMutationBlocked } from "./reviewed-ashok-entero-history";
 import { reviewedJyotiMutationBlocked } from "./reviewed-jyoti-history";
 import { reviewedFullHistoryMutationBlocked } from "./reviewed-full-stock-histories";
 import { reviewedVarunCostLock } from "./reviewed-varun-purchase-cost";
@@ -242,7 +243,7 @@ export async function assertStockLedgerMutation(tx: any, data: Row, kind: "creat
   if (!data.tenantId) return;
   if (reviewedCholaMutationBlocked(data, kind) || reviewedSgMutationBlocked(data, kind)
     || reviewedAstecPromoterMutationBlocked(data, kind) || reviewedCholaOwnerMutationBlocked(data, kind) || reviewedTriveniMutationBlocked(data, kind) || reviewedGmrMutationBlocked(data, kind) || reviewedAstecIsinMutationBlocked(data) || reviewedAstecNiftySaleMutationBlocked(data)
-    || reviewedJyotiMutationBlocked(data, kind) || reviewedFullHistoryMutationBlocked(data, kind) || reviewedAstecBhartiMutationBlocked(data, kind) || reviewedAstecEnteroMutationBlocked(data, kind)) {
+    || reviewedJyotiMutationBlocked(data, kind) || reviewedFullHistoryMutationBlocked(data, kind) || reviewedAstecBhartiMutationBlocked(data, kind) || reviewedAstecEnteroMutationBlocked(data, kind) || reviewedAshokEnteroMutationBlocked(data, kind)) {
     throw new StockHistoryLockedError("This accepted closed stock history is protected. Changes require a separately approved audited repair; new trades must be incremental.");
   }
   if (kind === "create" && data.tenantId === irbScope.tenantId
@@ -279,7 +280,7 @@ export async function assertStockLedgerMutation(tx: any, data: Row, kind: "creat
       .where(and(eq(tradeTransactions.id, correctionTarget), eq(tradeTransactions.tenantId, data.tenantId)));
     if (original && (reviewedCholaMutationBlocked(original, "update") || reviewedSgMutationBlocked(original, "update")
       || reviewedAstecPromoterMutationBlocked(original, "update") || reviewedCholaOwnerMutationBlocked(original, "update") || reviewedTriveniMutationBlocked(original, "update") || reviewedGmrMutationBlocked(original, "update") || reviewedAstecIsinMutationBlocked(original) || reviewedAstecNiftySaleMutationBlocked(original)
-      || reviewedJyotiMutationBlocked(original, "update") || reviewedFullHistoryMutationBlocked(original, "update") || reviewedAstecBhartiMutationBlocked(original, "update") || reviewedAstecEnteroMutationBlocked(original, "update"))) {
+      || reviewedJyotiMutationBlocked(original, "update") || reviewedFullHistoryMutationBlocked(original, "update") || reviewedAstecBhartiMutationBlocked(original, "update") || reviewedAstecEnteroMutationBlocked(original, "update") || reviewedAshokEnteroMutationBlocked(original, "update"))) {
       throw new StockHistoryLockedError("The referenced broker fill belongs to protected closed history. A separately approved audited repair is required.");
     }
   }
