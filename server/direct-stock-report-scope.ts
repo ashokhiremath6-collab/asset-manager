@@ -1,4 +1,5 @@
 import type { DirectEquityLedgerRow } from "./direct-equity-complete-history";
+import { astecIrbReview, projectReviewedClosedSgHistory } from "./reviewed-closed-sg-history";
 
 type AppliedNote = {
   id: string; tenantId: string; portfolioId?: string | null; entityName?: string | null;
@@ -18,10 +19,10 @@ export function selectDirectStockReportRows<T extends DirectEquityLedgerRow & { 
 ): T[] {
   const notesById = new Map(notes.map(n => [n.id, n]));
   const books = new Map(portfolios.map(p => [p.id, p]));
-  return rows.filter(row => {
+  const belongsOutsideDirectStocks = (row: T) => {
     const ownNote = row.contractNoteImportId ? notesById.get(row.contractNoteImportId) : undefined;
     if (!ownNote || !row.isin || row.action !== "SELL" || ownNote.tenantId !== row.tenantId ||
-      ownNote.portfolioId !== row.portfolioId || ownNote.tradeDate !== row.tradeDate) return true;
+      ownNote.portfolioId !== row.portfolioId || ownNote.tradeDate !== row.tradeDate) return false;
     // A reviewed classification of this exact owner/book/ISIN also applies to
     // later unapplied evidence. This neither applies that sale nor changes cash
     // or holdings in the other asset class. A new applied review takes precedence.
@@ -31,9 +32,9 @@ export function selectDirectStockReportRows<T extends DirectEquityLedgerRow & { 
         clean(n.entityName) === clean(ownNote.entityName) &&
         n.holdingApplicationJson?.changes?.some((c: any) => c.key === `isin:${clean(row.isin)}`))
       .sort((a, b) => b.tradeDate.localeCompare(a.tradeDate));
-    if (!candidateNotes.length) return true;
+    if (!candidateNotes.length) return false;
     candidateNotes = candidateNotes.filter(n => n.tradeDate === candidateNotes[0].tradeDate);
-    return !candidateNotes.every(note => {
+    return candidateNotes.every(note => {
     if (!note || note.holdingApplicationStatus !== "APPLIED" || !note.holdingsAppliedAt
       || row.tenantId !== note.tenantId || row.portfolioId !== note.portfolioId
       || !row.isin || row.action !== "SELL") return false;
@@ -62,5 +63,18 @@ export function selectDirectStockReportRows<T extends DirectEquityLedgerRow & { 
     }
     return false;
     });
-  });
+  };
+  // The approved IRB cycle belongs to the reviewed Alternatives source.
+  // Filtering only its sales leaves each purchase fill stranded in this report.
+  // Require all four exact receipts before extending that classification to buys.
+  const approvedIrbIds = new Set(projectReviewedClosedSgHistory(rows).filter(row =>
+    row.tenantId === astecIrbReview.tenantId && row.portfolioId === astecIrbReview.portfolioId
+    && row.entityId === astecIrbReview.entityId && row.currency === astecIrbReview.currency
+    && row.isin === astecIrbReview.isin && row.positionLinkHistorical && !row.positionLinkBlocked
+    && astecIrbReview.notes.some(note => note.id === row.contractNoteImportId)
+  ).map(row => row.id));
+  const excludeApprovedIrbCycle = rows.some(row =>
+    approvedIrbIds.has(row.id) && belongsOutsideDirectStocks(row));
+  return rows.filter(row => !belongsOutsideDirectStocks(row)
+    && !(excludeApprovedIrbCycle && approvedIrbIds.has(row.id)));
 }

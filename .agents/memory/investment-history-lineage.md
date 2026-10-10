@@ -122,3 +122,9 @@ Confirmed financial history must be verified through the final consumer's filter
 **Why:** Correct approved cash-flow reconstructions still appeared unresolved because a downstream report discarded reviewed entries lacking asset-class scope. Passing isolated reconstruction checks did not establish consistency across views.
 
 **How to apply:** Include the report's actual classification and owner filters in the focused check. Derive missing scope only from the tenant-owned parent; do not guess classification or relax financial evidence guards.
+
+Asset-class report exclusions must not strand the purchase side of an approved complete cycle after excluding its sales.
+
+**Why:** A reviewed Alternatives destination removed the IRB sales from Direct Stocks while leaving individual purchase fills as unresolved stock positions.
+
+**How to apply:** Respect the explicit reviewed owning asset class consistently across the complete verified cycle. Keep original transaction evidence unchanged; never generalize an exclusion to unverified cycles or other owners.
