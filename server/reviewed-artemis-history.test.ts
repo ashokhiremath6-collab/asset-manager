@@ -46,5 +46,5 @@ test("association is scoped and never links conflicting financial evidence", () 
     assert.deepEqual(projectReviewedArtemisTrades([row], scope.tenantId), [row]);
   }
   const storage = readFileSync(new URL("./storage.ts", import.meta.url), "utf8");
-  assert.match(storage, /return projectReviewedArtemisTrades\(projectReviewedIrbTrades\(projectManualEvidenceLinks/);
+  assert.match(storage, /return projectReviewedArtemisTrades\(projectReviewedCholaTrades\(projectReviewedIrbTrades\(projectManualEvidenceLinks/);
 });

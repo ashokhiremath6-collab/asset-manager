@@ -6,6 +6,7 @@ import { isImmaterialUnitDifference, isImmaterialInrDifference } from "@shared/f
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { reviewedStockHistoryProtection, reviewedStockProtectionScope } from "./reviewed-stock-history-protection";
 import { irbScope, isReviewedIrbPortfolio } from "./reviewed-irb-history";
+import { reviewedCholaMutationBlocked } from "./reviewed-closed-chola-history";
 
 // Lock receipts reuse the existing append-only, tenant-isolated correction
 // journal. They are metadata, not holdings corrections or financial events.
@@ -222,6 +223,17 @@ export function projectLockedStockLedger<T extends Row>(current: Row[], trades: 
 
 export async function assertStockLedgerMutation(tx: any, data: Row, kind: "create" | "update" | "delete") {
   if (!data.tenantId) return;
+  if (reviewedCholaMutationBlocked(data, kind)) {
+    throw new StockHistoryLockedError("This closed Cholamandalam history is protected. Changes require a separately approved audited repair; new trades must be incremental.");
+  }
+  const correctionTarget = kind === "create" && (data.correctionOfTransactionId || data.reversalOfTransactionId);
+  if (correctionTarget) {
+    const [original] = await tx.select().from(tradeTransactions)
+      .where(and(eq(tradeTransactions.id, correctionTarget), eq(tradeTransactions.tenantId, data.tenantId)));
+    if (original && reviewedCholaMutationBlocked(original, "update")) {
+      throw new StockHistoryLockedError("The referenced broker fill belongs to protected closed history. A separately approved audited repair is required.");
+    }
+  }
   if (kind === "create" && data.tenantId === irbScope.tenantId
     && data.entityId === irbScope.entityId && data.isin === irbScope.isin
     && data.portfolioId !== irbScope.portfolioId) {

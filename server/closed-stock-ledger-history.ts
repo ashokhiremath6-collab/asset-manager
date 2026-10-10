@@ -1,5 +1,6 @@
 import { assetDateToIso } from "@shared/asset-date";
 import type { DirectEquityLedgerRow } from "./direct-equity-complete-history";
+import { projectReviewedClosedCholaHistory } from "./reviewed-closed-chola-history";
 
 /**
  * A missing snapshot is not a missing cash-flow ledger. A complete manual cycle
@@ -36,10 +37,10 @@ export function projectClosedStockLedgerHistory(rows: DirectEquityLedgerRow[]): 
     if (new Set(group.map(row => row.isin?.trim().toUpperCase()).filter(Boolean)).size > 1) continue;
     closed.add(id);
   }
-  return rows.map(row => closed.has(key(row)) ? {
+  return projectReviewedClosedCholaHistory(rows.map(row => closed.has(key(row)) ? {
     ...row,
     positionLinkHistorical: true,
     positionHistoryKey: `closed-ledger:${key(row)}`,
     positionLinkReason: "Closed manual history retained separately from current holdings.",
-  } : row);
+  } : row));
 }
