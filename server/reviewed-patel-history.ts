@@ -39,6 +39,13 @@ export const zeeReview = {
   purchaseIdPrefix: "reviewed-zee-purchase",
   additionalSales: [] as Receipt[],
 };
+export const iolReview = {
+  ...sgClosedReviews.find(review => review.isin === "INE485C01029")!,
+  purchases: [{ date: "2025-04-21", quantity: 28500, price: 68.14, amount: 1941990 }],
+  reportedSalePrice: 77.02,
+  purchaseIdPrefix: "reviewed-iol-purchase",
+  additionalSales: [] as Receipt[],
+};
 function receipts(review: typeof patelReview) {
   return [
     ...review.purchases.map(row => ({ ...row, action: "BUY" })),
@@ -70,6 +77,9 @@ export function projectReviewedSouthIndianBankHistory<T extends Row>(rows: T[], 
 }
 export function projectReviewedZeeHistory<T extends Row>(rows: T[], tenantId: string): T[] {
   return projectReviewedPurchases(rows, tenantId, zeeReview);
+}
+export function projectReviewedIolHistory<T extends Row>(rows: T[], tenantId: string): T[] {
+  return projectReviewedPurchases(rows, tenantId, iolReview);
 }
 function projectReviewedPurchases<T extends Row>(rows: T[], tenantId: string, patelReview: typeof siemensReview): T[] {
   const { receiptId, owned, saleSource, buySource } = matchers(patelReview);
@@ -125,7 +135,7 @@ function projectReviewedPurchases<T extends Row>(rows: T[], tenantId: string, pa
 }
 
 export function reviewedPatelMutationBlocked(row: Row, kind: string) {
-  return [patelReview, siemensReview, southIndianBankReview, zeeReview].some(review => {
+  return [patelReview, siemensReview, southIndianBankReview, zeeReview, iolReview].some(review => {
     if (row.tenantId !== review.tenantId) return false;
     const { receiptId, owned, saleSource } = matchers(review);
     if (receipts(review).some(p => [row.id, row.correctionOfTransactionId, row.reversalOfTransactionId]
