@@ -114,6 +114,15 @@ export const sgClosedReviews = [sgClosedScope, {
   quantity: 1010, cost: 2986489.25, netProceeds: 3046920.6416015625,
   fillCount: 102,
   holdingIds: ["7ee06365-4365-46a5-a422-734d89afd3ee"],
+}, {
+  ...sgClosedScope,
+  entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
+  isin: "INE256A01028", securityName: "ZEE ENTERTAINMENT ENTERPRISES LIMITED",
+  noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
+  saleDate: "2026-03-24",
+  quantity: 7400, cost: 998275.5625, netProceeds: 515984.1267089844,
+  fillCount: 32,
+  holdingIds: ["ca2b4261-edd2-45ef-8ba0-7dacd476c7d2"],
 }];
 type Row = Record<string, any>;
 export const astecIrbReview = {
