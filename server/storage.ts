@@ -1928,7 +1928,8 @@ export class DatabaseStorage implements IStorage {
     const { projectReviewedCholaOwnerTrades } = await import("./reviewed-chola-owner-links");
     const { projectReviewedJyotiHistory } = await import("./reviewed-jyoti-history");
     const { projectReviewedFullStockHistories } = await import("./reviewed-full-stock-histories");
-    return projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(projectManualEvidenceLinks(rows, notes), tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId);
+    const { projectReviewedTriveniHistory } = await import("./reviewed-triveni-history");
+    return projectReviewedTriveniHistory(projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(projectManualEvidenceLinks(rows, notes), tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId), tenantId);
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions).where(and(
