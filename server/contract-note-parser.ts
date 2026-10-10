@@ -77,7 +77,7 @@ export interface ContractNoteParseResult {
 // ---------------------------------------------------------------------------
 // Parser version — bump when logic changes materially
 // ---------------------------------------------------------------------------
-const PARSER_VERSION = "3.5.1";
+const PARSER_VERSION = "3.5.2";
 
 // ---------------------------------------------------------------------------
 // LLM prompt — handles arbitrary broker layouts, preserves verbatim originals

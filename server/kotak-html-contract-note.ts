@@ -32,6 +32,7 @@ type MainSecurity = {
 };
 
 type AnnexFill = {
+  exchange?: string;
   orderId: string;
   orderTime: string;
   tradeId: string;
@@ -46,6 +47,7 @@ type AnnexFill = {
 };
 
 type AnnexTotal = {
+  exchange?: string;
   side: "BUY" | "SELL";
   symbol: string;
   name: string;
@@ -371,7 +373,7 @@ function inspectTradeSections(tables: HtmlTable[]): { mainTable: number; annexTa
         has(/^nettotalbeforeleviesrs$/) && has(/^isin$/);
       const isAnnexHeader =
         has(/^orderno$/) && has(/^ordertime$/) && has(/^tradeno$/) && has(/^tradetime$/) &&
-        has(/^symbol$/) && has(/^scripname$/) && has(/^tradeqty$/) && has(/^rate$/) &&
+        has(/^symbol$/) && (has(/^scripname$/) || has(/^exchangecode$/)) && has(/^tradeqty$/) && has(/^rate$/) &&
         has(/^amount$/) && has(/^contractedqty$/) && has(/^contractedamount$/);
       if (isMainHeader) mainTables.push(tableIndex);
       if (isAnnexHeader) annexTables.push(tableIndex);
@@ -392,7 +394,7 @@ function hasUnsupportedTradeTable(tables: HtmlTable[], mainTable: number, annexT
       const header = row.map(normalizeLabel);
       const has = (pattern: RegExp) => header.some(label => pattern.test(label));
       return has(/^orderno$/) && has(/^ordertime$/) && has(/^tradeno$/) &&
-        has(/^tradetime$/) && has(/^symbol$/) && has(/^scripname$/) &&
+        has(/^tradetime$/) && has(/^symbol$/) && (has(/^scripname$/) || has(/^exchangecode$/)) &&
         has(/^tradeqty$/) && has(/^rate$/) && has(/^amount$/) &&
         has(/^contractedqty$/) && has(/^contractedamount$/);
     })
@@ -555,7 +557,9 @@ function extractAnnex(tables: HtmlTable[]): {
         contractedQuantity: find(/^contractedqty$/),
         contractedAmount: find(/^contractedamount$/),
       };
-      if (Object.values(indexes).some(index => index < 0)) continue;
+      const exchangeIndex = find(/^exchangecode$/);
+      if (Object.entries(indexes).some(([key, index]) => key !== "name" && index < 0) ||
+          (indexes.name < 0 && exchangeIndex < 0)) continue;
       const fills: AnnexFill[] = [];
       const totals: AnnexTotal[] = [];
       for (const row of table.rows.slice(headerIndex + 1)) {
@@ -563,22 +567,24 @@ function extractAnnex(tables: HtmlTable[]): {
         const tradeIdText = (row[indexes.tradeId] || "").trim();
         if (/^total$/i.test(tradeIdText)) {
           const sideCell = (row[indexes.tradeTime] || "").trim();
-          const side = /^\(?\s*B\s*\)?$/i.test(sideCell) ? "BUY" :
+          const side = /^\(?\s*[BP]\s*\)?$/i.test(sideCell) ? "BUY" :
             /^\(?\s*S\s*\)?$/i.test(sideCell) ? "SELL" : null;
           if (!side) throw new Error("Missing or ambiguous side in Kotak HTML annex total.");
           const symbol = (row[indexes.symbol] || "").trim();
-          const name = (row[indexes.name] || "").trim();
+          const name = indexes.name < 0 ? "" : (row[indexes.name] || "").trim();
+          const exchange = exchangeIndex < 0 ? undefined : (row[exchangeIndex] || "").trim().toUpperCase();
+          if (exchange && !/^(?:BSE|NSE)$/.test(exchange)) throw new Error("Invalid exchange in Kotak HTML annex.");
           const quantity = parseNumber(row[indexes.quantity] || "", "annex total quantity", false);
           const rate = parseNumber(row[indexes.rate] || "", "annex total rate", false);
           const amount = parseNumber(row[indexes.amount] || "", "annex total amount", false);
           const contractedQuantity = parseNumber(row[indexes.contractedQuantity] || "", "contracted quantity", false);
           const contractedAmount = parseNumber(row[indexes.contractedAmount] || "", "contracted amount", false);
-          if (!name || !symbol || !Number.isInteger(quantity) || quantity <= 0 ||
+          if ((indexes.name >= 0 && !name) || !symbol || !Number.isInteger(quantity) || quantity <= 0 ||
               Math.abs(quantity - contractedQuantity) > 0.000001) {
             throw new Error("Invalid or conflicting Kotak HTML annex total row.");
           }
           totals.push({
-            side, symbol, name, quantity, rate, amount, contractedQuantity, contractedAmount, raw: rawRow(row),
+            exchange, side, symbol, name, quantity, rate, amount, contractedQuantity, contractedAmount, raw: rawRow(row),
           });
           continue;
         }
@@ -588,23 +594,25 @@ function extractAnnex(tables: HtmlTable[]): {
         ].map(index => (row[index] || "").trim());
         const candidateCount = candidateFields.filter(Boolean).length;
         if (!candidateCount) continue;
-        if (candidateCount < 7) {
+        if (candidateCount < (indexes.name < 0 ? 6 : 7)) {
           throw new Error("Incomplete physical fill row in Kotak HTML annex.");
         }
         const [orderId, orderTime, tradeId, tradeTime, symbol, name] = candidateFields;
+        const exchange = exchangeIndex < 0 ? undefined : (row[exchangeIndex] || "").trim().toUpperCase();
+        if (exchangeIndex >= 0 && !/^(?:BSE|NSE)$/.test(exchange || "")) throw new Error("Invalid exchange in Kotak HTML annex.");
         const quantity = parseNumber(row[indexes.quantity] || "", "annex fill quantity", false);
         const price = parseNumber(row[indexes.rate] || "", "annex fill rate", false);
         const grossAmount = parseNumber(row[indexes.amount] || "", "annex fill gross amount", false);
         const timeDate = tradeTime.match(/^(\d{2}\/\d{2}\/\d{4})(.*)$/);
         const actualTradeTime = timeDate ? timeDate[2].trim() : tradeTime;
         if (!/^\d+$/.test(orderId) || !/^\d+$/.test(tradeId) ||
-            !validTime(orderTime) || !validTime(actualTradeTime) || !symbol || !name ||
+            !validTime(orderTime) || !validTime(actualTradeTime) || !symbol || (indexes.name >= 0 && !name) ||
             !Number.isInteger(quantity) || quantity <= 0 || price <= 0 || grossAmount <= 0 ||
             Math.abs(quantity * price - grossAmount) > quantity * 0.00005 + 0.011) {
           throw new Error("Invalid physical fill evidence in Kotak HTML annex.");
         }
         fills.push({
-          orderId, orderTime, tradeId, tradeTime: actualTradeTime,
+          exchange, orderId, orderTime, tradeId, tradeTime: actualTradeTime,
           tradeDate: timeDate ? timeDate[1] : null,
           symbol, name,
           quantity, price, grossAmount, raw: rawRow(row),
@@ -691,6 +699,18 @@ function verifyHtmlDocument(
     throw new Error("Kotak HTML contract note is missing its main security summary, physical annex fills, or annex totals.");
   }
   const { noteNumber, tradeDate } = parsePrintedHeader(tables, allText);
+  // Older annexes identify fills by exchange/symbol without repeating the name.
+  // Bind only a single, fully reconciled security; never guess between summaries.
+  if (annex.totals.some(total => !total.name)) {
+    if (main.rows.length !== 1 || annex.totals.length !== 1 ||
+        annex.fills.some(fill => fill.exchange !== main.rows[0].exchange ||
+          normalizedSymbol(fill.symbol) !== normalizedSymbol(annex.totals[0].symbol)) ||
+        (annex.totals[0].exchange && annex.totals[0].exchange !== main.rows[0].exchange)) {
+      throw new Error("Ambiguous security association in Kotak HTML annex without scrip names.");
+    }
+    annex.totals[0].name = main.rows[0].name;
+    for (const fill of annex.fills) fill.name = main.rows[0].name;
+  }
   if (new Set(main.rows.map(row => row.exchange)).size !== 1) {
     throw new Error("Mixed or ambiguous exchange rows are not supported in this Kotak HTML contract note.");
   }
@@ -736,7 +756,7 @@ function verifyHtmlDocument(
         Math.abs(gross - total.amount) > tolerance ||
         Math.abs(gross - total.quantity * total.rate) > tolerance ||
         Math.abs(total.contractedAmount - gross) > 0.02 ||
-        Math.abs(signedNet - security.signedNetAmount) > 0.02) {
+        Math.abs(signedNet - security.signedNetAmount) > tolerance) {
       throw new Error("Kotak HTML physical annex quantities or gross/net totals conflict with the main summary.");
     }
     const signedQuantity = security.action === "BUY" ? quantity : -quantity;
@@ -759,15 +779,25 @@ function verifyHtmlDocument(
         deterministicExtractor: "KOTAK_HTML_MAIN_SUMMARY_V1",
       },
     });
-    for (const fill of matchingFills) {
+    let allocatedNetCents = 0;
+    const summaryNetCents = Math.round(Math.abs(security.signedNetAmount) * 100);
+    for (const [fillIndex, fill] of matchingFills.entries()) {
       const netRate = fill.price + (security.action === "BUY" ? 1 : -1) * security.brokerageRate;
+      const calculatedNetAmount = Math.abs(fill.quantity * netRate);
+      // Printed per-unit rates are rounded. Preserve the verified printed
+      // settlement total, recording the residual allocation in the evidence.
+      const netCents = fillIndex === matchingFills.length - 1
+        ? summaryNetCents - allocatedNetCents
+        : Math.round(calculatedNetAmount * 100);
+      allocatedNetCents += netCents;
+      if (netCents <= 0) throw new Error("Invalid reconciled native amount in Kotak HTML annex.");
       parsedTrades.push({
         name: fill.name,
         originalName: fill.name,
         action: security.action,
         quantity: fill.quantity,
         price: fill.price,
-        netAmount: Math.abs(fill.quantity * netRate),
+        netAmount: netCents / 100,
         charges: fill.quantity * security.brokerageRate,
         exchange: security.exchange,
         orderId: fill.orderId,
@@ -783,7 +813,9 @@ function verifyHtmlDocument(
           grossAmount: fill.grossAmount,
           brokeragePerUnit: security.brokerageRate,
           netRate,
-          signedNetAmount: (security.action === "BUY" ? 1 : -1) * fill.quantity * netRate,
+          signedNetAmount: (security.action === "BUY" ? 1 : -1) * netCents / 100,
+          calculatedNetAmount,
+          summaryRoundingAdjustment: netCents / 100 - calculatedNetAmount,
           mainSummaryRawSourceText: security.raw,
           annexTotalRawSourceText: total.raw,
           deterministicExtractor: "KOTAK_HTML_ANNEX_FILL_V1",

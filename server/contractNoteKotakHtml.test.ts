@@ -52,7 +52,7 @@ test("missing sections retain safe coverage diagnostics and a reader/file refere
     parseContractNoteFile(Buffer.from(html), "private-filename.htm", "text/html"),
     error => {
       assert.ok(error instanceof Error);
-      assert.match(error.message, /Reader 3\.5\.1; file reference [a-f0-9]{16}/);
+      assert.match(error.message, /Reader 3\.5\.2; file reference [a-f0-9]{16}/);
       assert.doesNotMatch(error.message, /private-filename|TEST CLIENT|EXAMPLE.*COMPANY/);
       return true;
     },
@@ -88,14 +88,14 @@ test("the production-minified complete parser verifies legacy HTML and preserves
     '<table><tr><td>Office<td><style="text-align: justify" align=top>Example office</table><table><tr><td>BSE EQUITY',
   );
   const parsed = await compiledParse(Buffer.from(html), "legacy.htm", "text/html");
-  assert.equal(parsed.parserVersion, "3.5.1");
+  assert.equal(parsed.parserVersion, "3.5.2");
   assert.equal(parsed.sourceMetadata.extractionVerification, "VERIFIED");
   assert.equal(parsed.summaryReconciliationComplete, true);
   assert.equal(parsed.trades.length, 2);
   assert.deepEqual(parsed.trades.map(row => [row.tradeId, row.quantity]), [["7001", 2], ["7002", 1]]);
   await assert.rejects(
     compiledParse(Buffer.from(syntheticKotakHtml({ removeSecondFill: true })), "incomplete.htm", "text/html"),
-    /Reader 3\.5\.1; file reference [a-f0-9]{16}/,
+    /Reader 3\.5\.2; file reference [a-f0-9]{16}/,
   );
 });
 
@@ -197,6 +197,46 @@ ${fillRows.join("\n")}
 function bufferOf(source: string, encoding: "utf8" | "latin1" = "utf8"): Buffer {
   return Buffer.from(source, encoding);
 }
+
+function namelessAnnexHtml(): string {
+  let html = syntheticKotakHtml().replace(
+    "SELL<td>3<td>53.0333<td>0.0796<td>52.9537<td>(158.86)",
+    "BUY<td>477<td>3299.9769<td>4.9499<td>3304.9268<td>1576450.08",
+  );
+  const start = html.lastIndexOf("<table>", html.indexOf("<th>ORDER NO"));
+  assert.ok(start >= 0);
+  const end = html.indexOf("</table>", start) + "</table>".length;
+  const quantities = [1, 1, 178, 25, 155, 67, 50];
+  const fills = quantities.map((quantity, index) => {
+    const price = index === 0 ? 3290 : index === 1 ? 3299 : 3300;
+    return `<tr><td>BSE<td>${10 + index}<td>09:22:29<td>${7001 + index}<td>15/09/202610:36:51<td>500001 X<td>${quantity}<td>${price}<td>${quantity * price}<td><td><td>`;
+  }).join("");
+  const annex = `<table><tr><th>EXCHANGE CODE<th>ORDER NO<th>ORDER TIME<th>TRADE NO<th>TRADE TIME<th>SYMBOL<th>TRADE QTY<th>RATE<th>AMOUNT<th>PARTICIPANT CODE<th>CONTRACTED QTY<th>CONTRACTED AMOUNT
+${fills}<tr><td><td><td><td>Total<td>(P)<td>500001 X<td>477<td>3299.9769<td>1574089.00<td><td>477<td>1574089.00</table>`;
+  return html.slice(0, start) + annex + html.slice(end);
+}
+
+test("legacy exchange/symbol-only annex and purchase P retain every fill and printed settlement", async () => {
+  const parsed = await parseContractNoteFile(bufferOf(namelessAnnexHtml()), "legacy.htm", "text/html");
+  assert.equal(parsed.summaryReconciliationComplete, true);
+  assert.equal(parsed.trades.length, 7);
+  assert.equal(parsed.trades.reduce((sum, row) => sum + row.quantity, 0), 477);
+  assert.equal(parsed.trades.reduce((sum, row) => sum + Math.round(row.netAmount * 100), 0), 157645008);
+  assert.ok(parsed.trades.every(row => row.action === "BUY" && row.exchange === "BSE" && row.isin === "INE123A01016"));
+  assert.deepEqual(parsed.trades.map(row => row.quantity), [1, 1, 178, 25, 155, 67, 50]);
+});
+
+test("nameless annex rejects conflicting symbols, exchanges and missing fills", () => {
+  const html = namelessAnnexHtml();
+  for (const broken of [
+    html.replace("7001<td>15/09/202610:36:51<td>500001 X", "7001<td>15/09/202610:36:51<td>500002 X"),
+    html.replace("<td>BSE<td>10", "<td>NSE<td>10"),
+    html.replace(/<tr><td>BSE<td>10[\s\S]*?(?=<tr>)/, ""),
+    html.replace("1576450.08", "1576460.08"),
+  ]) {
+    assert.equal(parseKotakHtmlContractNote(bufferOf(broken)).parsed, null);
+  }
+});
 
 test("legacy Kotak HTML verifies physical fills against main and annex totals", async () => {
   const result = await parseContractNoteFile(
