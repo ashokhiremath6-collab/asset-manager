@@ -7,7 +7,7 @@ import { eq, desc, and, or, ilike, sql, isNull, inArray, getTableColumns } from 
 import { reviewedInvestecSnapshot, reviewedInvestecHolding } from "./reviewed-investec-nav";
 import { reviewedVarunPurchaseCost } from "./reviewed-varun-purchase-cost";
 import { reviewedGmrHolding, projectReviewedGmrHistory } from "./reviewed-gmr-history";
-import { projectReviewedPatelHistory, projectReviewedSiemensHistory, projectReviewedSouthIndianBankHistory } from "./reviewed-patel-history";
+import { projectReviewedPatelHistory, projectReviewedSiemensHistory, projectReviewedSouthIndianBankHistory, projectReviewedZeeHistory } from "./reviewed-patel-history";
 import { projectReviewedAstecIsins } from "./reviewed-astec-isin-swap";
 import { projectReviewedAstecNiftySale } from "./reviewed-astec-nifty-sale";
 import { projectReviewedAstecBhartiHistory } from "./reviewed-astec-bharti-history";
@@ -1940,8 +1940,9 @@ export class DatabaseStorage implements IStorage {
     const ownerReviewedRows = projectReviewedAstecAgarwalHistory(projectManualEvidenceLinks(rows, notes), tenantId);
     const reviewedRows = projectReviewedAstecIsins(projectReviewedGmrHistory(projectReviewedTriveniHistory(projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(ownerReviewedRows, tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId);
     const { projectReviewedAstecGmrHistory } = await import("./reviewed-astec-gmr-history");
-    return projectReviewedSouthIndianBankHistory(projectReviewedSiemensHistory(projectReviewedPatelHistory(projectReviewedAstecGmrHistory(projectReviewedAshokEnteroHistory(projectReviewedAstecEnteroHistory(
+    const datedRows = projectReviewedSouthIndianBankHistory(projectReviewedSiemensHistory(projectReviewedPatelHistory(projectReviewedAstecGmrHistory(projectReviewedAshokEnteroHistory(projectReviewedAstecEnteroHistory(
       projectReviewedAstecBhartiHistory(projectReviewedAstecNiftySale(reviewedRows, tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId);
+    return projectReviewedZeeHistory(datedRows, tenantId);
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions).where(and(
