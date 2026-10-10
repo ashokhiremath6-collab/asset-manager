@@ -17,11 +17,23 @@ Equity Decision Desk is a professional equity portfolio management application d
 - Own the stopping point. Before editing, identify the exact requested outcome and the minimum check that will confirm it. When the change and check are complete, report the result and stop automatically; the user should not need to monitor progress or ask you to stop.
 - Make the smallest change that answers the request. Do not expand it into related investigations, refactors, or new features without a concrete blocker or an explicit request.
 - Do not delegate narrow fixes to subagents. Use them only when substantial, independent work genuinely benefits from parallel work.
-- Check the affected behavior once with a focused test and the necessary build/type check. Do not repeat passing checks or run the full suite for a small fix unless the change warrants it.
+- Check the affected behavior once with a focused test. Run a build/type check only when the change warrants it; unchanged record structure does not require a whole-project type check. Do not repeat passing checks or run the full suite for a small fix.
 - If two genuinely different attempts fail, stop and report the exact blocker instead of continuing to iterate. State clearly what is done, what is unverified, and whether anything has been published.
 - When asked to stop, stop immediately: do not run one more check, restart, or background task. Give a concise status instead.
 
 ## Direct Stocks reconciliation and contract-note continuity
+### Required procedure for each remaining reconciliation
+1. Start a timer immediately. State the one item, intended change, expected files and minimum check in one sentence.
+2. Identify the evidence once: use one combined lookup for the holding and transactions. If essential evidence is missing, report the exact blocker and stop; do not conduct a prolonged search.
+3. Get one approval where needed. Present quantity, cost, sale proceeds and proposed closing balance together.
+4. Apply the existing method to that item's approved record only. Do not introduce new calculation rules, refactor, investigate adjacent issues or change another position without separate approval.
+5. Verify proportionately: run the focused check for that record. Do not run the full test suite or a whole-project type check for unchanged record structure. Restart once if needed to activate the change; do not take repeated login-page screenshots as evidence of financial-history correctness.
+6. Stop at 60 seconds after approval. If unfinished, report exactly what was saved, what passed and what remains pending. Do not silently extend the time or claim completion. If the agreed check passes sooner, report and stop immediately.
+7. Finish with a short status: result, verification, publication status and measured elapsed time. Then stop: no next-item investigation, follow-up proposals or publishing unless explicitly requested.
+
+If the existing method cannot handle an item, report that immediately rather than turning a record correction into a coding exercise. When explicitly told to change the record and stop, make only the authorized change and stop; disclose any checks or activation left pending.
+
+### History protection
 - Every subsequent approved reconciliation must have enforced history protection, not merely a matching calculation or label.
 - Future share actions are to be recorded through contract notes. Apply each genuinely new transaction incrementally to the existing confirmed position and ledger.
 - New contract notes must never replace, rebuild, redate, reprice, delete or reactivate previously confirmed or superseded history. Genuine new trades may change current units, cost and cash flows only by their own transaction effects; live valuations remain independent.
