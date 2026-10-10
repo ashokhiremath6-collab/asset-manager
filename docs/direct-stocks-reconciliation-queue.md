@@ -21,6 +21,8 @@ Report quantities below are diagnostic evidence, not confirmed current balances.
 
 ## Separate ETF / identity review
 
+**Parked at the user's request on 10 October 2026:** Astec's Nifty BeES and Bharti Airtel exit histories, including ownership of the 26,320-unit April sale. Skip these until the user supplies broker reports, expected Monday, 12 October 2026. The cancelled ownership question is not approval. Do not reassign the sale or create missing trades. The already-approved seven-fill ISIN correction remains in place.
+
 Do not combine these with Direct Stocks or assume a zero holding from this report:
 
 - Nifty BeES sale currently assigned to Ashok: 26,320 units dated 10 April 2026, ISIN INF204KB14I2, 10 broker fills with recorded proceeds ₹71,35,162.41, import `29089f9b-4e05-42ad-8ba3-aefed158eff1`. Saved broker header identifies Astec Crop Care, while reviewed destination says Ashok. Ownership correction awaits explicit confirmation; do not treat this as an approved Ashok sale or silently reassign it.
