@@ -21,7 +21,7 @@ Report quantities below are diagnostic evidence, not confirmed current balances.
 
 ## Separate ETF / identity review
 
-**Partially parked at the user's request on 10 October 2026:** Astec's missing earlier Nifty BeES purchases and Bharti Airtel exit history await broker reports, expected Monday, 12 October 2026. The user subsequently explicitly confirmed that the 26,320-unit April Nifty BeES sale belongs to Astec, approving that owner correction only. Do not create missing trades. The seven-fill ISIN correction remains in place.
+**Partially parked at the user's request on 10 October 2026:** Astec's missing earlier Nifty BeES purchases await broker reports, expected Monday, 12 October 2026. The user subsequently confirmed the 26,320-unit April Nifty BeES sale belongs to Astec, approving that owner correction only, and supplied Astec's full 530-share Bharti Airtel sale on 29 July 2026. Do not invent missing Nifty purchases. The seven-fill ISIN correction remains in place.
 
 Do not combine these with Direct Stocks or assume a zero holding from this report:
 
@@ -36,7 +36,7 @@ Do not combine these with Direct Stocks or assume a zero holding from this repor
 - Entero Healthcare, Astec: full history and ownership of the unassigned 11,000-share sale; user said zero remain.
 - Virtual Galaxy Infotech, Ashok: purchase / full history.
 - Dr Agarwal, Astec: parked at the user's request pending full broker transaction history. User found 850 shares purchased on 3 July 2024; saved broker sale is 826 shares on 17 July 2025, net proceeds ₹36,71,011.25, ISIN INE934C01018. Purchase cost and current balance remain unconfirmed; do not assume 24 shares are still held. No financial entry created. Skip until the user provides the broker history.
-- Bharti Airtel, Astec: user confirmed zero remaining; corrected 530-share purchase dated 6 March 2026 is recorded, but no Astec-attributable sale evidence has been found. Await actual sale/full-history evidence.
+- Bharti Airtel, Astec: user confirmed 530 bought 6 March 2026 at ₹1,879.55 per share and all sold 29 July 2026 at ₹1,934.90. Five saved broker purchase fills are reused without altering cash or duplicating the purchase. The missing user-confirmed sale is recorded through the existing protected history-projection method, with ₹10,25,497 explicitly derived from 530 × reported sale price (separate broker net settlement/charges not supplied). Zero remaining; no current Astec holding found. All 19 focused tests passed, including report-level zero-balance reconciliation and duplicate protection; app restarted cleanly. Publishing required.
 
 ## Already addressed — do not reopen from the old report
 
