@@ -2,6 +2,7 @@
 // financial transactions. A later audited lock receipt supersedes them.
 import { reviewedShivalikHistoryProtection } from "./reviewed-shivalik-history-protection";
 import { reviewedIrbHistoryProtection } from "./reviewed-irb-history";
+import { reviewedArtemisHistoryProtection } from "./reviewed-artemis-history";
 
 export const reviewedStockHistoryProtection = [
   {
@@ -52,6 +53,7 @@ export const reviewedStockHistoryProtection = [
   },
   reviewedShivalikHistoryProtection,
   reviewedIrbHistoryProtection,
+  reviewedArtemisHistoryProtection,
 ];
 export const reviewedStockProtectionScope = {
   tenantId: "e873be72-912d-4be9-adb8-79667d3b0c55",
