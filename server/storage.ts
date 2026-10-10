@@ -6,6 +6,7 @@ export type DbClient = typeof db | Parameters<Parameters<typeof db.transaction>[
 import { eq, desc, and, or, ilike, sql, isNull, inArray, getTableColumns } from "drizzle-orm";
 import { reviewedInvestecSnapshot, reviewedInvestecHolding } from "./reviewed-investec-nav";
 import { reviewedVarunPurchaseCost } from "./reviewed-varun-purchase-cost";
+import { reviewedGmrHolding, projectReviewedGmrHistory } from "./reviewed-gmr-history";
 import {
   users, type User, type InsertUser,
   passwordResetTokens, type PasswordResetToken,
@@ -803,11 +804,11 @@ export class DatabaseStorage implements IStorage {
   async getHolding(id: string): Promise<EquityHolding | undefined> {
     const [holding] = await db.select().from(equityHoldings).where(and(eq(equityHoldings.id, id),
       sql`coalesce(${equityHoldings.rawRowJson}->>'__removedDirectStock', 'false') <> 'true'`));
-    return holding ? reviewedVarunPurchaseCost(reviewedInvestecHolding(holding)) : holding;
+    return holding ? reviewedGmrHolding(reviewedVarunPurchaseCost(reviewedInvestecHolding(holding))) : holding;
   }
 
   async getHoldingsBySnapshot(snapshotId: string, tx?: DbClient): Promise<EquityHolding[]> {
-    return (await (tx ?? db).select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId))).map(row => reviewedVarunPurchaseCost(reviewedInvestecHolding(row)));
+    return (await (tx ?? db).select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId))).map(row => reviewedGmrHolding(reviewedVarunPurchaseCost(reviewedInvestecHolding(row))));
   }
 
   async getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]> {
@@ -1929,7 +1930,7 @@ export class DatabaseStorage implements IStorage {
     const { projectReviewedJyotiHistory } = await import("./reviewed-jyoti-history");
     const { projectReviewedFullStockHistories } = await import("./reviewed-full-stock-histories");
     const { projectReviewedTriveniHistory } = await import("./reviewed-triveni-history");
-    return projectReviewedTriveniHistory(projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(projectManualEvidenceLinks(rows, notes), tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId), tenantId);
+    return projectReviewedGmrHistory(projectReviewedTriveniHistory(projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(projectManualEvidenceLinks(rows, notes), tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId);
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions).where(and(

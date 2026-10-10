@@ -1,4 +1,5 @@
 import { reviewedVarunPurchaseCost } from "./reviewed-varun-purchase-cost";
+import { reviewedGmrHolding } from "./reviewed-gmr-history";
 import type { Express, Request, Response } from "express";
 import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
@@ -136,7 +137,7 @@ export function applyHoldingCorrectionOverlay(
   // Derive after replaying delta-only corrections. This keeps quantity/price
   // corrections responsive to future source refreshes without persisting a
   // stale copied total in the correction delta.
-  if (family !== "private_investment") return family === "equity_holding" ? reviewedVarunPurchaseCost(overlaid) : overlaid;
+  if (family !== "private_investment") return family === "equity_holding" ? reviewedGmrHolding(reviewedVarunPurchaseCost(overlaid)) : overlaid;
   const priced = normalizePrivateInvestmentPricing(overlaid);
   // A stated/imported IRR remains evidence until a correction changes an input
   // used by the return calculation. Then all effective metrics move together.
