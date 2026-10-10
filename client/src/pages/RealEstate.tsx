@@ -238,7 +238,7 @@ export default function RealEstate() {
           {viewMode === "chevron" ? (
             <Card>
               <CardContent className="p-0">
-                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} groupXirr={groupXirr} hideColumns={["quantity", "avgCost", "marketPrice"]} editEndpoint={(id) => `/api/real-estate/${id}`} editMethod="POST" correctionFamily="real_estate" editNotice="This holding is corrected through an audited overlay. The source record remains intact and purchase basis, valuation, and return totals may change." editFields={[{ key: "name", apiKey: "propertyName", label: "Property Name" }, { key: "purchaseValue", apiKey: "purchasePrice", label: "Purchase Price" }, { key: "currentValue", apiKey: "currentValue" }]} />
+                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} groupXirr={groupXirr} hideColumns={["quantity", "avgCost", "marketPrice"]} editEndpoint={(id) => `/api/real-estate/${id}`} editMethod="POST" correctionFamily="real_estate" editNotice="This holding is corrected through an audited overlay. The source record remains intact and purchase basis, valuation, and return totals may change." editFields={[{ key: "name", apiKey: "propertyName", label: "Property Name" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }, { key: "purchaseValue", apiKey: "purchasePrice", label: "Purchase Price" }, { key: "currentValue", apiKey: "currentValue" }]} />
               </CardContent>
             </Card>
           ) : (

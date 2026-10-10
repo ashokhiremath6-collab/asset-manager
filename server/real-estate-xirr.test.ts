@@ -20,6 +20,7 @@ test("approved register-only XIRR uses purchase cost and today's current value w
   assert(Math.abs(attachCurrentRealEstateXirr([{ ...source, currentValue: 1000 }], "2025-01-01")[0].irrPct!) < 0.000001);
   assert(attachCurrentRealEstateXirr([{ ...source, currentValue: 1440 }], "2025-01-01")[0].irrPct! > result.irrPct!);
   assert(attachCurrentRealEstateXirr([source], "2026-01-01")[0].irrPct! < result.irrPct!);
+  assert(attachCurrentRealEstateXirr([{ ...source, purchaseDate: "2024-01-01" }], "2025-01-01")[0].irrPct! > result.irrPct!);
   assert.deepEqual(source, original);
 });
 
