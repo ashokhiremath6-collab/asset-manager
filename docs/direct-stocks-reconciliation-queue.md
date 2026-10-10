@@ -11,7 +11,7 @@ Report quantities below are diagnostic evidence, not confirmed current balances.
 | Order | Security | Report owner | Evidence requiring connection | Status |
 |---|---|---|---|---|
 | 1 | South Indian Bank | Ashok | User confirmed zero remaining; saved 32,500-share position cost ₹9,91,391.06 linked to 89 broker fills, net proceeds ₹11,24,695.05 | Closed-history rule added; activation requires publishing; purchase date remains unavailable |
-| 2 | GMR Airports | Ashok | Net recorded quantity 54,000; transactions dated 15/18 July 2025 and 24 March 2026; no connected current position | Pending individual review |
+| 2 | GMR Airports | Ashok | User confirmed zero shares currently held; 54,000-share purchase on 15 July 2025 awaits broker verification. Separately recorded 52,600 bought on 18 July 2025 and sold on 24 March 2026 | Deferred pending broker evidence; financial records unchanged; not yet reconciled |
 | 3 | PCBL Chemical | Ashok | 2,500 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
 | 4 | IOL Chemicals & Pharmaceuticals | Ashok | 28,500 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
 | 5 | Patel Engineering | Ashok | 55,225 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
@@ -30,6 +30,7 @@ Do not combine these with Direct Stocks or assume a zero holding from this repor
 
 ## Awaiting broker information — skip until supplied
 
+- GMR Airports, Ashok: user confirmed zero remaining; verify the 54,000-share purchase recorded on 15 July 2025 and obtain any corresponding exit history. Do not delete this purchase or invent a sale.
 - Entero Healthcare, Ashok: purchase cost / full history; user gave purchase date 1 July 2025 and zero remaining.
 - Entero Healthcare, Astec: full history and ownership of the unassigned 11,000-share sale; user said zero remain.
 - Virtual Galaxy Infotech, Ashok: purchase / full history.
