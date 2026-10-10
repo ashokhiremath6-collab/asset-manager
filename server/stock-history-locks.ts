@@ -268,7 +268,7 @@ export async function assertStockLedgerMutation(tx: any, data: Row, kind: "creat
 /** Gate statement/core edits, not live quote changes or audited new trades. */
 export async function assertLockedStockPositionChange(tx: any, tenantId: string, holding: Row, changes: Row) {
   if (reviewedSgPositionMutationBlocked(tenantId, holding, changes)) {
-    throw new StockHistoryLockedError("This SG Mart opening evidence belongs to protected closed history. A separately approved audited repair is required.");
+    throw new StockHistoryLockedError("This approved opening evidence belongs to protected closed history. A separately approved audited repair is required.");
   }
   await acquireStockHistoryLock(tx, tenantId);
   const lock = lockForHolding(await loadStockHistoryLocks(tx, tenantId), holding);

@@ -4,6 +4,7 @@ export const sgClosedScope = {
   portfolioId: "c74a73a1-7f38-4fcb-b8a5-8dcb4975dcfe",
   entityId: "22b57e95-5a4a-448f-b3e8-115cc43f21ed",
   currency: "INR", isin: "INE385F01024",
+  securityName: "SG MART LIMITED",
   noteId: "8af6b1a6-ba2b-41a3-911f-c0687858411e",
   saleDate: "2026-05-14", throughDate: "2026-10-10",
   quantity: 10500, cost: 4466826.5, netProceeds: 6254260.836303711,
@@ -26,6 +27,19 @@ export const sgClosedReviews = [sgClosedScope, {
     "bfec36a2-5e08-42a7-a2f9-425324608292",
     "43eccff0-61bd-4380-ad7e-f7c043621791",
     "edf485ee-a641-4aef-b32d-3ed5bc69b825",
+  ],
+}, {
+  ...sgClosedScope,
+  entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
+  isin: "INE095N01031", securityName: "NBCC (INDIA) LIMITED",
+  noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
+  saleDate: "2026-03-24",
+  quantity: 20000, cost: 2004002, netProceeds: 1633746.063774109,
+  fillCount: 64,
+  holdingIds: [
+    "8260a843-ddb6-459e-b80a-3de1dbc029e4",
+    "38e8dcaf-3603-4534-a4eb-352221fc237c",
+    "b0a1b188-6a98-4da8-808e-ea2fc6f29cd3",
   ],
 }];
 type Row = Record<string, any>;
@@ -58,7 +72,7 @@ export function projectReviewedClosedSgHistory<T extends Row>(rows: T[]): T[] {
     positionHistoryKey: `reviewed-closed:${review.portfolioId}:${review.entityId}:${review.isin}`,
     positionLinkReason: complete
       ? `Approved ${review.quantity.toLocaleString("en-IN")}-share opening position fully sold. Purchase date is unavailable; no purchase cash flow was created.`
-      : "Protected SG Mart broker evidence differs from the accepted sale; explicit review is required.",
+      : "Protected broker evidence differs from the accepted sale; explicit review is required.",
     };
   });
 }

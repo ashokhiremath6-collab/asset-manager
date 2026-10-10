@@ -6,7 +6,7 @@ import { assertStockLedgerMutation, assertLockedStockPositionChange, StockHistor
 function fixture(scope = sgClosedScope): any[] {
   return Array.from({ length: scope.fillCount }, (_, index) => ({
     ...scope, id: `${scope.noteId}-fill-${index}`, contractNoteImportId: scope.noteId,
-    name: "SG MART LIMITED", action: "SELL", tradeDate: scope.saleDate,
+    name: scope.securityName, action: "SELL", tradeDate: scope.saleDate,
     quantity: index === scope.fillCount - 1 ? scope.quantity - scope.fillCount + 1 : 1,
     amount: index === 0 ? 1 + scope.netProceeds - Math.floor(scope.netProceeds)
       : index === scope.fillCount - 1 ? Math.floor(scope.netProceeds) - scope.fillCount + 1 : 1,
@@ -54,10 +54,10 @@ test("source edits, deletion, reversals, replays and opening changes are protect
     { id: scope.holdingIds[0], quantity: scope.quantity }, { quantity: 1 }), StockHistoryLockedError);
 });
 }
-test("same-ISIN reviews remain separate by owner and cannot share their sale or opening cost", () => {
+test("approved reviews remain separate by owner and security and cannot share their sale or opening cost", () => {
   const rows = projectReviewedClosedSgHistory(sgClosedReviews.flatMap(scope => fixture(scope)));
   const report = buildDirectEquityCompleteHistory({ holdings: [], ledgerRows: rows, terminalDate: "2026-10-10" });
-  assert.equal(report.currencies[0].securities.length, 2);
+  assert.equal(report.currencies[0].securities.length, sgClosedReviews.length);
   for (const scope of sgClosedReviews) {
     const position = report.currencies[0].securities.find(row => row.entityId === scope.entityId)!;
     assert.equal(position.openingPositionEvidence?.cost, scope.cost);
