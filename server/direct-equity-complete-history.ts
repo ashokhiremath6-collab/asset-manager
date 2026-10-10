@@ -738,7 +738,9 @@ export function buildDirectEquityCompleteHistory(input: {
       ...(reviewedOpening ? {
         openingPositionEvidence: reviewedOpening,
         historyEvidenceNote: `User-approved opening: ${reviewedOpening.quantity.toLocaleString("en-IN")} shares costing ${reviewedOpening.cost.toLocaleString("en-IN", { style: "currency", currency: "INR" })}, fully sold. ${reviewedOpening.purchaseDate
-          ? `XIRR uses the user-confirmed purchase date ${reviewedOpening.purchaseDate} and saved opening cost; original statement records are unchanged.`
+          ? `XIRR uses the user-confirmed purchase date ${reviewedOpening.purchaseDate} and ${reviewedOpening.purchaseCashBasis === "REPORTED_UNIT_PRICE"
+            ? "shares × reported purchase price; separate purchase charges were not supplied"
+            : "saved opening cost"}; original statement records are unchanged.`
           : "XIRR unavailable: purchase date is missing; no purchase cash flow was invented."}`,
       } : {}),
       xirrPct: xirr == null ? null : xirr * 100, realizedGain: performanceUnavailable ? null : realized,

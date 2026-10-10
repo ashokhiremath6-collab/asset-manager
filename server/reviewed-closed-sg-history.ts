@@ -82,9 +82,13 @@ export const sgClosedReviews = [sgClosedScope, {
   ...sgClosedScope,
   entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
   isin: "INE602A01031", securityName: "PCBL CHEMICAL LIMITED",
+  purchaseDate: "2025-06-12",
+  reportedPurchasePrice: 408.61, reportedSalePrice: 232.34,
+  purchaseCashBasis: "REPORTED_UNIT_PRICE",
+  previousStatementCost: 1021530,
   noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
   saleDate: "2026-03-24",
-  quantity: 2500, cost: 1021530, netProceeds: 580852.7613372803,
+  quantity: 2500, cost: 1021525, netProceeds: 580852.7613372803,
   fillCount: 98,
   holdingIds: ["09d11e13-95a4-4cf6-afdf-6015b5fc46cf"],
 }, {
@@ -160,6 +164,12 @@ export function reviewedSgOpeningForRows(rows: Row[]) {
     || Math.abs(rows.reduce((sum, row) => sum + Math.fround(Number(row.amount)), 0) - review.netProceeds) > 0.02)
     return null;
   return { quantity: review.quantity, cost: review.cost, purchaseDate: review.purchaseDate,
+    ...("purchaseCashBasis" in review ? {
+      purchaseCashBasis: review.purchaseCashBasis,
+      reportedPurchasePrice: review.reportedPurchasePrice,
+      reportedSalePrice: review.reportedSalePrice,
+      previousStatementCost: review.previousStatementCost,
+    } : {}),
     sourceHoldingIds: review.holdingIds };
 }
 
@@ -196,7 +206,9 @@ export function projectReviewedClosedSgHistory<T extends Row>(rows: T[]): T[] {
     positionHistoryKey: `reviewed-closed:${review.portfolioId}:${review.entityId}:${review.isin}`,
     positionLinkReason: complete
       ? `Approved ${review.quantity.toLocaleString("en-IN")}-share opening position fully sold. ${review.purchaseDate
-        ? `User-confirmed purchase date: ${review.purchaseDate}; saved opening cost supplies the dated cash flow.`
+        ? `User-confirmed purchase date: ${review.purchaseDate}; ${"purchaseCashBasis" in review
+          ? "shares × reported purchase price supplies cash; separate charges were not supplied."
+          : "saved opening cost supplies the dated cash flow."}`
         : "Purchase date is unavailable; no purchase cash flow was created."}`
       : "Protected broker evidence differs from the accepted sale; explicit review is required.",
     };

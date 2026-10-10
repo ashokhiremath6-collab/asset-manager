@@ -87,3 +87,18 @@ test("incomplete evidence for one security cannot block another security on the 
   assert.ok(rows.filter(row => row.isin === nbcc.isin).every(row => row.positionLinkHistorical && !row.positionLinkBlocked));
   assert.ok(rows.filter(row => row.isin === network.isin).every(row => row.positionLinkBlocked && !row.positionLinkHistorical));
 });
+test("PCBL uses the approved June purchase and preserves all 98 genuine sale fills without rounding cash to the reported sale price", () => {
+  const scope = sgClosedReviews.find(review => review.isin === "INE602A01031")!;
+  const rows = projectReviewedClosedSgHistory(fixture(scope));
+  const position = buildDirectEquityCompleteHistory({
+    holdings: [], ledgerRows: rows, terminalDate: scope.throughDate,
+  }).currencies[0].securities[0];
+  assert.equal(rows.length, 98);
+  assert.equal(position.flows.find(flow => flow.date === "2025-06-12")!.amount, -(2500 * 408.61));
+  assert.ok(Math.abs(position.flows.find(flow => flow.date === "2026-03-24")!.amount - 580852.7613372803) < 0.02);
+  assert.equal(position.openingPositionEvidence?.purchaseCashBasis, "REPORTED_UNIT_PRICE");
+  assert.match(position.historyEvidenceNote!, /reported purchase price/);
+  assert.equal(position.quantityReconciliation.status, "MATCHED");
+  assert.equal(position.quantityReconciliation.currentQuantity, 0);
+  assert.equal(typeof position.xirrPct, "number");
+});
