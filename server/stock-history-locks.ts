@@ -8,6 +8,7 @@ import { reviewedStockHistoryProtection, reviewedStockProtectionScope } from "./
 import { irbScope, isReviewedIrbPortfolio } from "./reviewed-irb-history";
 import { reviewedCholaMutationBlocked } from "./reviewed-closed-chola-history";
 import { reviewedSgMutationBlocked, reviewedSgPositionMutationBlocked } from "./reviewed-closed-sg-history";
+import { reviewedAstecPromoterMutationBlocked } from "./reviewed-astec-promoter-links";
 
 // Lock receipts reuse the existing append-only, tenant-isolated correction
 // journal. They are metadata, not holdings corrections or financial events.
@@ -224,7 +225,8 @@ export function projectLockedStockLedger<T extends Row>(current: Row[], trades: 
 
 export async function assertStockLedgerMutation(tx: any, data: Row, kind: "create" | "update" | "delete") {
   if (!data.tenantId) return;
-  if (reviewedCholaMutationBlocked(data, kind) || reviewedSgMutationBlocked(data, kind)) {
+  if (reviewedCholaMutationBlocked(data, kind) || reviewedSgMutationBlocked(data, kind)
+    || reviewedAstecPromoterMutationBlocked(data, kind)) {
     throw new StockHistoryLockedError("This accepted closed stock history is protected. Changes require a separately approved audited repair; new trades must be incremental.");
   }
   if (kind === "create" && data.tenantId === irbScope.tenantId
@@ -259,7 +261,8 @@ export async function assertStockLedgerMutation(tx: any, data: Row, kind: "creat
   if (correctionTarget) {
     const [original] = await tx.select().from(tradeTransactions)
       .where(and(eq(tradeTransactions.id, correctionTarget), eq(tradeTransactions.tenantId, data.tenantId)));
-    if (original && (reviewedCholaMutationBlocked(original, "update") || reviewedSgMutationBlocked(original, "update"))) {
+    if (original && (reviewedCholaMutationBlocked(original, "update") || reviewedSgMutationBlocked(original, "update")
+      || reviewedAstecPromoterMutationBlocked(original, "update"))) {
       throw new StockHistoryLockedError("The referenced broker fill belongs to protected closed history. A separately approved audited repair is required.");
     }
   }
