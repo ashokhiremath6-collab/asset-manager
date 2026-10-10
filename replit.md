@@ -38,6 +38,9 @@ If the existing method cannot handle an item, report that immediately rather tha
 - Review only the selected item's records. Skip broker-dependent items until evidence arrives, and never treat a cancelled question as approval.
 
 ### History protection
+- The user-approved position reconciliations are the final working baseline. Do not reopen, recalculate from conflicting old imports, or replace their approved ownership, dates, quantities, costs, cash settlements or closing balances without explicit approval for that specific position.
+- Keep their existing enforced ledger and import-overwrite protections in place. Retain original evidence and correction history; genuinely new transactions are incremental additions, not replacements of the accepted baseline.
+- Live market prices and dated fund NAV updates are not frozen by history protection. Unresolved Nifty BeES histories are outside the approved baseline and remain parked until the requested broker evidence is supplied.
 - Every subsequent approved reconciliation must have enforced history protection, not merely a matching calculation or label.
 - Future share actions are to be recorded through contract notes. Apply each genuinely new transaction incrementally to the existing confirmed position and ledger.
 - New contract notes must never replace, rebuild, redate, reprice, delete or reactivate previously confirmed or superseded history. Genuine new trades may change current units, cost and cash flows only by their own transaction effects; live valuations remain independent.
