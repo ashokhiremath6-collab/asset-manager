@@ -41,6 +41,19 @@ export const sgClosedReviews = [sgClosedScope, {
     "38e8dcaf-3603-4534-a4eb-352221fc237c",
     "b0a1b188-6a98-4da8-808e-ea2fc6f29cd3",
   ],
+}, {
+  ...sgClosedScope,
+  entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
+  isin: "INE870H01013", securityName: "NETWORK18 MEDIA & INVESTMENTS LIMITED",
+  noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
+  saleDate: "2026-03-24",
+  quantity: 17500, cost: 995230.8125, netProceeds: 524350.429069519,
+  fillCount: 40,
+  holdingIds: [
+    "6e4e2d2d-acd4-41a9-ae4e-2d4511cb4774",
+    "67435855-e266-4f4f-b5bb-f860524b7b46",
+    "99b19d1f-5afd-47aa-a244-ba8f01e0d815",
+  ],
 }];
 type Row = Record<string, any>;
 const owned = (row: Row, review: typeof sgClosedScope) => row.tenantId === review.tenantId
@@ -61,11 +74,11 @@ export function reviewedSgOpeningForRows(rows: Row[]) {
 
 export function projectReviewedClosedSgHistory<T extends Row>(rows: T[]): T[] {
   const reviews = new Map(sgClosedReviews.map(review =>
-    [review.noteId, reviewedSgOpeningForRows(rows.filter(row => source(row, review)))]));
+    [review, reviewedSgOpeningForRows(rows.filter(row => source(row, review)))]));
   return rows.map(row => {
     const review = sgClosedReviews.find(review => source(row, review));
     if (!review) return row;
-    const complete = reviews.get(review.noteId);
+    const complete = reviews.get(review);
     return {
     ...row, positionLinkHistorical: !!complete,
     ...(!complete ? { positionLinkBlocked: true } : {}),

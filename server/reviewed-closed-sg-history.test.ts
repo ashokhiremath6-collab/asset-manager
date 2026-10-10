@@ -59,10 +59,18 @@ test("approved reviews remain separate by owner and security and cannot share th
   const report = buildDirectEquityCompleteHistory({ holdings: [], ledgerRows: rows, terminalDate: "2026-10-10" });
   assert.equal(report.currencies[0].securities.length, sgClosedReviews.length);
   for (const scope of sgClosedReviews) {
-    const position = report.currencies[0].securities.find(row => row.entityId === scope.entityId)!;
+    const position = report.currencies[0].securities.find(row => row.entityId === scope.entityId
+      && row.openingPositionEvidence?.sourceHoldingIds[0] === scope.holdingIds[0])!;
     assert.equal(position.openingPositionEvidence?.cost, scope.cost);
     assert.equal(position.quantityReconciliation.status, "MATCHED");
     assert.equal(position.quantityReconciliation.currentQuantity, 0);
     assert.match(position.historyEvidenceNote!, new RegExp(scope.quantity.toLocaleString("en-IN")));
   }
+});
+test("incomplete evidence for one security cannot block another security on the same contract note", () => {
+  const nbcc = sgClosedReviews.find(review => review.isin === "INE095N01031")!;
+  const network = sgClosedReviews.find(review => review.isin === "INE870H01013")!;
+  const rows = projectReviewedClosedSgHistory([...fixture(nbcc), ...fixture(network).slice(1)]);
+  assert.ok(rows.filter(row => row.isin === nbcc.isin).every(row => row.positionLinkHistorical && !row.positionLinkBlocked));
+  assert.ok(rows.filter(row => row.isin === network.isin).every(row => row.positionLinkBlocked && !row.positionLinkHistorical));
 });

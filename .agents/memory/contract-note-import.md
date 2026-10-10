@@ -9,6 +9,12 @@ The user's target for the stock reconciliation exercise is a verified ISIN link 
 
 **How to apply:** Treat this as a completion criterion, not as already achieved. Keep owner/account and unique transaction identity separate from security identity; never assume one ISIN identifies one family member's position or permits a duplicate transaction.
 
+Review evidence must be isolated by position, not just by contract-note ID.
+
+**Why:** One broker note can contain sales for multiple securities. A missing or conflicting row for one security must not invalidate another security's already-approved reconciliation on that note.
+
+**How to apply:** Include exact owner and security identity when grouping or caching reviewed evidence, and test mixed-security notes with one incomplete position.
+
 The browser may select row IDs and confirm review, but it must never submit authoritative parsed values, identifiers, review flags, or source metadata. Keep those in a short-lived server session bound to tenant, user, and destination.
 
 **Why:** Client-supplied parser output lets callers forge confidence/identifiers and bypass conservative matching or deduplication.
