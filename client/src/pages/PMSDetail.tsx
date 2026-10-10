@@ -25,6 +25,7 @@ import { AssetPerformanceComparisonCard } from "@/components/AssetPerformanceCom
 import { PmsHistoryEntry } from "@/components/PmsHistoryEntry";
 import { CompactPmsCashFlowDialog } from "@/components/CompactPmsCashFlowDialog";
 import { PmsDiscrepancyResolution } from "@/components/PmsDiscrepancyResolution";
+import { AifDistributionPanel } from "@/components/AifDistributionPanel";
 
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
@@ -74,6 +75,9 @@ export default function PMSDetail() {
         </Link>
         <AssetEntryMenu>
           <AddPmsCorpusDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
+          {isAlternative && <Button variant="outline" onClick={() => document.getElementById("aif-distribution-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+            Record AIF distribution or tax allocation
+          </Button>}
           {isAlternative ? <Button variant="outline" onClick={() => setShowAlternativeValuation(true)}>Upload statement / enter valuation</Button>
             : <AddPmsStatementDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />}
           <Button
@@ -89,6 +93,8 @@ export default function PMSDetail() {
           </Button>
         </AssetEntryMenu>
       </div>
+
+      {isAlternative && <AifDistributionPanel key={portfolioId} portfolioId={portfolioId} entityId={portfolio.entityId || null} />}
 
       {showPerformance && (
         <PerformanceTaxSection portfolioId={portfolioId} fundName={portfolio.name} ownerName={portfolio.entityName} currency={portfolio.currency || "INR"} assetLabel={assetLabel} />

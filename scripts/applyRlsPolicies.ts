@@ -14,6 +14,7 @@ import { BANK_CASH_TENANT_PREDICATE } from "../shared/bank-cash-policies";
  */
 
 import { Pool } from "pg";
+import { readFile } from "node:fs/promises";
 
 if (!process.env.DATABASE_URL) {
   console.error("[rls] DATABASE_URL is not set");
@@ -1160,6 +1161,7 @@ async function apply() {
     `);
     console.log("[rls] cross-store investment identity guards applied");
 
+    await client.query(await readFile("scripts/migrations/aif-distributions.sql", "utf8"));
     await client.query("COMMIT");
     console.log("[rls] All RLS policies applied successfully.");
   } catch (e: any) {

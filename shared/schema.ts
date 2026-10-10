@@ -16,6 +16,7 @@ import {
   check,
   customType,
   date,
+  pgPolicy,
 } from "drizzle-orm/pg-core";
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -2759,3 +2760,43 @@ export const aprilOpeningBaselines = pgTable("april_opening_baselines", {
   index("idx_april_opening_baselines_tenant_date").on(t.tenantId, t.effectiveDate, t.createdAt),
   uniqueIndex("uq_april_opening_baselines_tenant_hash").on(t.tenantId, t.fileHash),
 ]);
+
+const aifTenantPredicate = sql`tenant_id = NULLIF(current_setting('app.active_tenant_id', true), '')`;
+function aifPolicies(name: string) {
+  return [
+    pgPolicy(`${name}_select`, { for: "select", to: "public", using: aifTenantPredicate }),
+    pgPolicy(`${name}_insert`, { for: "insert", to: "public", withCheck: sql`${aifTenantPredicate} AND actor_user_id = NULLIF(current_setting('app.current_user_id', true), '')` }),
+    pgPolicy(`${name}_update`, { for: "update", to: "public", using: sql`false`, withCheck: sql`false` }),
+    pgPolicy(`${name}_delete`, { for: "delete", to: "public", using: sql`false` }),
+  ];
+}
+export const aifAttachments = pgTable("aif_attachments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id),
+  fileName: text("file_name").notNull(), mimeType: text("mime_type").notNull(),
+  fileData: bytea("file_data").notNull(), createdAt: timestamp("created_at").defaultNow().notNull(),
+}, () => aifPolicies("aif_attachments")).enableRLS();
+export const aifRecords = pgTable("aif_records", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id),
+  kind: text("kind").notNull(), entryKind: text("entry_kind").notNull().default("ORIGINAL"),
+  supersedesId: varchar("supersedes_id"), identity: text("identity").notNull(),
+  data: jsonb("data").$type<Record<string, any>>().notNull(), reason: text("reason"),
+  cashFlowId: varchar("cash_flow_id").references(() => pmsCashFlows.id),
+  attachmentId: varchar("attachment_id").references(() => aifAttachments.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, t => [
+  index("aif_records_scope").on(t.tenantId, t.entityId, t.portfolioId),
+  uniqueIndex("aif_records_parent").on(t.supersedesId),
+  uniqueIndex("aif_records_original").on(t.tenantId, t.entityId, t.portfolioId, t.kind, t.identity).where(sql`${t.entryKind} = 'ORIGINAL'`),
+  check("aif_records_kind", sql`${t.kind} IN ('SETUP','DISTRIBUTION','TAX')`),
+  check("aif_records_entry_kind", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
+  check("aif_records_parent_required", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
+  ...aifPolicies("aif_records"),
+]).enableRLS();

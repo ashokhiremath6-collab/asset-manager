@@ -112,6 +112,7 @@ import { parseAiAnalysisRequest, loadTranscript } from "./ai-analysis-request";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { parseBankStatement, type BankStatementExtracted } from "./bank-statement-parser";
 import { registerBankHistoryRoutes } from "./bank-history-routes";
+import { registerAifDistributionRoutes } from "./aif-distribution-routes";
 import { registerFundRedemptionRoutes } from "./fund-redemption-routes";
 import { parseRedemptions } from "./fund-redemption-import";
 import {
@@ -2711,6 +2712,7 @@ async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, cl
 
 function registerBankCashRoutes(app: Express) {
   registerBankHistoryRoutes(app);
+  registerAifDistributionRoutes(app);
   registerFundRedemptionRoutes(app);
   app.get("/api/bank-cash", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;

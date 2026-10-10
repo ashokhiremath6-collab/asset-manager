@@ -1355,6 +1355,7 @@ export class DatabaseStorage implements IStorage {
     if (!tx || !data.actorUserId) throw new Error("Cash-flow corrections require an authenticated tenant transaction");
     const [existing] = await tx.select().from(pmsCashFlows).where(eq(pmsCashFlows.id, id)).for("update");
     if (!existing) return undefined;
+    if (existing.evidenceMetadata?.aifRecordId) throw Object.assign(new Error("Use the AIF distribution workflow to correct its linked receipt and components atomically."), { status: 409 });
     const [successor] = await tx.select({ id: pmsCashFlows.id }).from(pmsCashFlows)
       .where(eq(pmsCashFlows.supersedesId, id)).limit(1);
     if (successor || existing.entryKind === "REVERSAL") {
