@@ -53,6 +53,14 @@ test("protected source edits, deletion, reversals and historical replays fail; l
   await assert.rejects(assertStockLedgerMutation({}, { ...rows[20], id: "replayed" }, "create"), StockHistoryLockedError);
   const tx = { execute: async () => {}, select: () => ({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) }) };
   await assertStockLedgerMutation(tx, { ...rows[0], id: "new-buy", tradeDate: "2026-10-11", quantity: 10 }, "create");
+  const broker = rows.find(row => row.contractNoteImportId)!;
+  const sourceTx = { execute: async () => {}, select: () => ({ from: () => ({
+    where: () => Object.assign(Promise.resolve([broker]), { orderBy: async () => [] }),
+  }) }) };
+  await assert.rejects(assertStockLedgerMutation(sourceTx, {
+    ...broker, id: "disguised-reversal", contractNoteImportId: null,
+    entityId: "another-owner", tradeDate: "2026-10-11", reversalOfTransactionId: broker.id,
+  }, "create"), StockHistoryLockedError);
   assert.deepEqual(projectReviewedCholaTrades(rows, "another-tenant"), rows);
   const damaged = selectCurrentLedgerVersions(projectReviewedCholaTrades(rows.slice(1), scope.tenantId));
   assert.ok(projectReviewedClosedCholaHistory(damaged).some(row => row.positionLinkBlocked && !row.positionLinkHistorical));
