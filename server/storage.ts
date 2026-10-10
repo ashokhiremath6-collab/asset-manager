@@ -1938,8 +1938,9 @@ export class DatabaseStorage implements IStorage {
     const { projectReviewedAstecAgarwalHistory } = await import("./reviewed-astec-agarwal-history");
     const ownerReviewedRows = projectReviewedAstecAgarwalHistory(projectManualEvidenceLinks(rows, notes), tenantId);
     const reviewedRows = projectReviewedAstecIsins(projectReviewedGmrHistory(projectReviewedTriveniHistory(projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(ownerReviewedRows, tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId);
-    return projectReviewedAshokEnteroHistory(projectReviewedAstecEnteroHistory(
-      projectReviewedAstecBhartiHistory(projectReviewedAstecNiftySale(reviewedRows, tenantId), tenantId), tenantId), tenantId);
+    const { projectReviewedAstecGmrHistory } = await import("./reviewed-astec-gmr-history");
+    return projectReviewedAstecGmrHistory(projectReviewedAshokEnteroHistory(projectReviewedAstecEnteroHistory(
+      projectReviewedAstecBhartiHistory(projectReviewedAstecNiftySale(reviewedRows, tenantId), tenantId), tenantId), tenantId), tenantId);
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions).where(and(
