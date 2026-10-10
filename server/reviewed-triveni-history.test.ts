@@ -7,8 +7,10 @@ const rows: any[] = scope.notes.flatMap((note, index) => Array.from({ length: no
   contractNoteImportId: note.id, action: note.action, tradeDate: note.date, entryMode: "HISTORY_ONLY",
   name: "Triveni Engineering", appliedHoldingId: null,
   quantity: i === 0 ? note.units - note.count + 1 : 1,
-  amount: i === 0 ? Math.fround(note.cash - (note.count - 1) * Math.fround(note.cash / note.count))
-    : Math.fround(note.cash / note.count),
+  // Preserve the exact float32 receipt sum: evenly rounded artificial fills
+  // otherwise differ from the approved cash by more than the receipt tolerance.
+  amount: i === 0 ? Math.fround(note.cash - (note.count - 1))
+    : i === 1 ? Math.fround(note.cash - Math.fround(note.cash - (note.count - 1)) - (note.count - 2)) : 1,
 })));
 test("approved Astec history closes at zero with original cash and dated XIRR", () => {
   const original = JSON.stringify(rows);
