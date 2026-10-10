@@ -8,6 +8,7 @@ import { reviewedInvestecSnapshot, reviewedInvestecHolding } from "./reviewed-in
 import { reviewedVarunPurchaseCost } from "./reviewed-varun-purchase-cost";
 import { reviewedGmrHolding, projectReviewedGmrHistory } from "./reviewed-gmr-history";
 import { projectReviewedAstecIsins } from "./reviewed-astec-isin-swap";
+import { projectReviewedAstecNiftySale } from "./reviewed-astec-nifty-sale";
 import {
   users, type User, type InsertUser,
   passwordResetTokens, type PasswordResetToken,
@@ -1931,7 +1932,8 @@ export class DatabaseStorage implements IStorage {
     const { projectReviewedJyotiHistory } = await import("./reviewed-jyoti-history");
     const { projectReviewedFullStockHistories } = await import("./reviewed-full-stock-histories");
     const { projectReviewedTriveniHistory } = await import("./reviewed-triveni-history");
-    return projectReviewedAstecIsins(projectReviewedGmrHistory(projectReviewedTriveniHistory(projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(projectManualEvidenceLinks(rows, notes), tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId);
+    const reviewedRows = projectReviewedAstecIsins(projectReviewedGmrHistory(projectReviewedTriveniHistory(projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(projectManualEvidenceLinks(rows, notes), tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId);
+    return projectReviewedAstecNiftySale(reviewedRows, tenantId);
   }
   async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
     return (tx ?? db).select().from(tradeTransactions).where(and(
