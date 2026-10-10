@@ -3,6 +3,12 @@ name: Minor financial discrepancies
 description: Warn and continue for demonstrably immaterial discrepancies without rewriting evidence
 ---
 
+Quantity-mismatch regression fixtures must establish a monetary gap at or above the shared materiality threshold when asserting that XIRR is blocked.
+
+**Why:** A synthetic fund fixture had a substantial-looking unit gap but a cash impact below ₹2,000. The existing engine correctly allowed it; making the adapter stricter would have violated the approved policy.
+
+**How to apply:** Size the mismatch using the fixture's terminal unit value. Test immaterial gaps separately rather than treating every unequal unit count as a blocking error.
+
 Financial balance differences strictly below ₹2,000 must not block app operation or XIRR, and should not surface as routine warnings. Preserve the recorded cash flows, balances and audit evidence.
 
 **Why:** On 2026-10-08 the user explicitly instructed ignoring differences below ₹2,000, including for XIRR, because negligible flags and rounding discrepancies cluttered and blocked the app.

@@ -1959,6 +1959,10 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
     const priced = await overlayHoldingRead(req, tenantId, "equity_line", rows);
+    if (bucket === "STF") {
+      const { loadStfHoldingPerformance } = await import("./stf-dated-history-store");
+      return res.json(await loadStfHoldingPerformance((req.user as any).id, tenantId, priced));
+    }
     if (bucket === "PROMOTER") {
       const { fullHistoryScope, reviewedFullStockHistories } = await import("./reviewed-full-stock-histories");
       if (tenantId === fullHistoryScope.tenantId

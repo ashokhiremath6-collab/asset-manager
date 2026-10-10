@@ -3,6 +3,23 @@ import { equityLineHoldings, entities, tradeTransactions, holdingCorrections, ma
 import { withTenantDbContext } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import { buildDatedStfHistory } from "./stf-dated-history";
+import { attachStfHoldingPerformance } from "./stf-holding-performance";
+
+export async function loadStfHoldingPerformance(userId: string, tenantId: string, holdings: any[]) {
+  return withTenantDbContext(userId, tenantId, async tx => {
+    const [owners, transactions, valuations, cashFlows] = await Promise.all([
+      tx.select({ id: entities.id, name: entities.name }).from(entities).where(eq(entities.tenantId, tenantId)),
+      tx.select().from(tradeTransactions).where(and(eq(tradeTransactions.tenantId, tenantId),
+        or(eq(tradeTransactions.portfolioType, "SHORT_TERM_FUNDS"), eq(tradeTransactions.assetType, "short_term_fund")))),
+      tx.select().from(assetValuationObservations).where(and(eq(assetValuationObservations.tenantId, tenantId),
+        eq(assetValuationObservations.assetClass, "SHORT_TERM_FUNDS"), eq(assetValuationObservations.sourceType, "MANUAL"))),
+      tx.select().from(manualAssetCashFlows).where(and(eq(manualAssetCashFlows.tenantId, tenantId),
+        eq(manualAssetCashFlows.assetClass, "SHORT_TERM_FUNDS"))),
+    ]);
+    return attachStfHoldingPerformance(holdings, transactions, owners, valuations, cashFlows,
+      new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }));
+  });
+}
 
 export async function loadDatedStfHistory(userId: string, tenantId: string, from: string, to: string, today: string) {
   const data = await withTenantDbContext(userId, tenantId, async tx => {

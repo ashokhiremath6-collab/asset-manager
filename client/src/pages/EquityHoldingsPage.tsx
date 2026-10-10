@@ -29,6 +29,7 @@ import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@
 import type { EquityLineHolding } from "@shared/schema";
 import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 import { calculateBlendedMfXirr } from "@shared/mf-xirr";
+import { calculateXIRR } from "@shared/xirr";
 
 function fmtINR(val: number | null | undefined) {
   if (val == null) return "—";
@@ -161,6 +162,19 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
     : payloadValuationCoverage;
   const isBankCash = config.bucket === "CASH";
   const isIifl = config.bucket === "IIFL";
+  const stfGroupXirr = config.bucket === "STF" ? Object.fromEntries(
+    [...new Set(holdings.map(h => config.sectionLabel || h.entityName || "Unassigned"))].map(groupId => {
+      const members = holdings.filter(h => (config.sectionLabel || h.entityName || "Unassigned") === groupId);
+      const complete = members.every(h => (h as any).performance?.calculationStatus === "ok")
+        && new Set(members.map(h => (h as any).performance?.asOfDate)).size === 1;
+      const rate = complete ? calculateXIRR(members.flatMap(h =>
+        ((h as any).performance?.aggregateFlows || []).map((flow: { date: string; amount: number }) =>
+          ({ date: new Date(`${flow.date}T00:00:00Z`), amount: flow.amount })))) : null;
+      return [groupId, { status: rate == null ? "unavailable" as const : "calculated" as const,
+        value: rate == null ? null : rate * 100,
+        reason: rate == null ? "Each fund needs usable history and a common dated ending value." : null }];
+    }),
+  ) : undefined;
   const iiflBlendedXirr = calculateBlendedMfXirr(
     holdings.map((holding) => ({ irr: holding.irrPct, currentValue: holding.currentValue })),
   );
@@ -455,6 +469,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           <CardContent className="p-0">
             <ChevronHoldingsTable
               testIdPrefix="eh"
+              groupXirr={stfGroupXirr}
               deleteEndpoint={config.bucket === "STF" ? id => `${config.apiBase}/${id}` : undefined}
               deleteConfirmText="Remove this Short Term Funds holding from current holdings and totals? Its transaction records and an audit copy of the holding are retained. This is not a sale and creates no proceeds."
               editEndpoint={(id) => `${config.apiBase}/${id}`}
