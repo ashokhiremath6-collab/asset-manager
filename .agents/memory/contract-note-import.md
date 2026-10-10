@@ -175,4 +175,4 @@ Successful parsing in the workspace, even with production compilation settings, 
 
 **Why:** The provided HTML copies parsed correctly locally while the user confirmed continued failures after publishing.
 
-**How to apply:** State exactly what was verified. Correlate live failures with a reader version, source fingerprint and section-coverage flags, without logging document contents. Do not claim the live import is fixed from local parser tests alone.
+**How to apply:** State exactly what was verified. Correlate live failures with a reader version, source fingerprint and section-coverage flags, without logging document contents. Compare the failing source fingerprint and exchange with available fixtures: passing a BSE sample does not establish support for a different NSE note. Obtain the actual failing HTML instead of repeating checks against a different source. Do not claim the live import is fixed from local parser tests alone.
