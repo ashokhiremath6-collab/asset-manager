@@ -12,6 +12,7 @@ import { reviewedAstecPromoterMutationBlocked } from "./reviewed-astec-promoter-
 import { reviewedCholaOwnerMutationBlocked } from "./reviewed-chola-owner-links";
 import { reviewedTriveniMutationBlocked } from "./reviewed-triveni-history";
 import { reviewedGmrMutationBlocked, reviewedGmrPositionBlocked } from "./reviewed-gmr-history";
+import { reviewedAstecIsinMutationBlocked } from "./reviewed-astec-isin-swap";
 import { reviewedJyotiMutationBlocked } from "./reviewed-jyoti-history";
 import { reviewedFullHistoryMutationBlocked } from "./reviewed-full-stock-histories";
 import { reviewedVarunCostLock } from "./reviewed-varun-purchase-cost";
@@ -237,7 +238,7 @@ export function projectLockedStockLedger<T extends Row>(current: Row[], trades: 
 export async function assertStockLedgerMutation(tx: any, data: Row, kind: "create" | "update" | "delete") {
   if (!data.tenantId) return;
   if (reviewedCholaMutationBlocked(data, kind) || reviewedSgMutationBlocked(data, kind)
-    || reviewedAstecPromoterMutationBlocked(data, kind) || reviewedCholaOwnerMutationBlocked(data, kind) || reviewedTriveniMutationBlocked(data, kind) || reviewedGmrMutationBlocked(data, kind)
+    || reviewedAstecPromoterMutationBlocked(data, kind) || reviewedCholaOwnerMutationBlocked(data, kind) || reviewedTriveniMutationBlocked(data, kind) || reviewedGmrMutationBlocked(data, kind) || reviewedAstecIsinMutationBlocked(data)
     || reviewedJyotiMutationBlocked(data, kind) || reviewedFullHistoryMutationBlocked(data, kind)) {
     throw new StockHistoryLockedError("This accepted closed stock history is protected. Changes require a separately approved audited repair; new trades must be incremental.");
   }
@@ -274,7 +275,7 @@ export async function assertStockLedgerMutation(tx: any, data: Row, kind: "creat
     const [original] = await tx.select().from(tradeTransactions)
       .where(and(eq(tradeTransactions.id, correctionTarget), eq(tradeTransactions.tenantId, data.tenantId)));
     if (original && (reviewedCholaMutationBlocked(original, "update") || reviewedSgMutationBlocked(original, "update")
-      || reviewedAstecPromoterMutationBlocked(original, "update") || reviewedCholaOwnerMutationBlocked(original, "update") || reviewedTriveniMutationBlocked(original, "update") || reviewedGmrMutationBlocked(original, "update")
+      || reviewedAstecPromoterMutationBlocked(original, "update") || reviewedCholaOwnerMutationBlocked(original, "update") || reviewedTriveniMutationBlocked(original, "update") || reviewedGmrMutationBlocked(original, "update") || reviewedAstecIsinMutationBlocked(original)
       || reviewedJyotiMutationBlocked(original, "update") || reviewedFullHistoryMutationBlocked(original, "update"))) {
       throw new StockHistoryLockedError("The referenced broker fill belongs to protected closed history. A separately approved audited repair is required.");
     }
