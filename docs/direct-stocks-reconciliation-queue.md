@@ -13,7 +13,7 @@ Report quantities below are diagnostic evidence, not confirmed current balances.
 | 1 | South Indian Bank | Ashok | User confirmed zero remaining; saved 32,500-share position cost ₹9,91,391.06 linked to 89 broker fills, net proceeds ₹11,24,695.05 | Closed-history rule added; activation requires publishing; purchase date remains unavailable |
 | 2 | GMR Airports | Ashok | User confirmed zero shares currently held; 54,000-share purchase on 15 July 2025 awaits broker verification. Separately recorded 52,600 bought on 18 July 2025 and sold on 24 March 2026 | Deferred pending broker evidence; financial records unchanged; not yet reconciled |
 | 3 | PCBL Chemical | Ashok | User approved full exit; saved 2,500-share position cost ₹10,21,530 linked to 98 broker fills on 24 March 2026, net proceeds ₹5,80,852.76 | Protected closed-history rule added; activation requires publishing; purchase date remains unavailable |
-| 4 | IOL Chemicals & Pharmaceuticals | Ashok | 28,500 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
+| 4 | IOL Chemicals & Pharmaceuticals | Ashok | User approved full exit; saved 28,500-share position cost ₹19,42,111.75 linked to 166 broker fills on 24 March 2026, net proceeds ₹21,95,195.75 | Protected closed-history rule added; activation requires publishing; purchase date remains unavailable |
 | 5 | Patel Engineering | Ashok | 55,225 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
 | 6 | Siemens | Ashok | 1,010 shares sold on 24 March 2026; purchase history not connected | Pending individual review |
 | 7 | Zee Entertainment | Ashok | 7,400 shares sold on 24 March 2026; purchase history not connected | Pending individual review |

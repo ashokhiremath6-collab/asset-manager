@@ -87,6 +87,15 @@ export const sgClosedReviews = [sgClosedScope, {
   quantity: 2500, cost: 1021530, netProceeds: 580852.7613372803,
   fillCount: 98,
   holdingIds: ["09d11e13-95a4-4cf6-afdf-6015b5fc46cf"],
+}, {
+  ...sgClosedScope,
+  entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
+  isin: "INE485C01029", securityName: "IOL CHEMICALS & PHARMACEUTICALS LTD.",
+  noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
+  saleDate: "2026-03-24",
+  quantity: 28500, cost: 1942111.75, netProceeds: 2195195.7486572266,
+  fillCount: 166,
+  holdingIds: ["79b58ef8-2259-466d-8286-e5aaaa87663d"],
 }];
 type Row = Record<string, any>;
 export const astecIrbReview = {
