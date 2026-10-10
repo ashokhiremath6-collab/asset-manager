@@ -96,6 +96,15 @@ export const sgClosedReviews = [sgClosedScope, {
   quantity: 28500, cost: 1942111.75, netProceeds: 2195195.7486572266,
   fillCount: 166,
   holdingIds: ["79b58ef8-2259-466d-8286-e5aaaa87663d"],
+}, {
+  ...sgClosedScope,
+  entityId: "385d6231-c13c-476c-85b1-5e5035137e62",
+  isin: "INE244B01030", securityName: "PATEL ENGINEERING LTD.",
+  noteId: "70fc81c7-d3cc-4222-8c97-46dec28cc64e",
+  saleDate: "2026-03-24",
+  quantity: 55225, cost: 2233576, netProceeds: 1326723.931640625,
+  fillCount: 4,
+  holdingIds: ["ea24c1b0-bd3b-4385-a892-53d41782fd7a"],
 }];
 type Row = Record<string, any>;
 export const astecIrbReview = {
