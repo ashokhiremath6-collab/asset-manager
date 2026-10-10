@@ -127,3 +127,4 @@
 - [LRS statement continuity](lrs-statement-continuity-policy.md) — every new statement must extend confirmed history; repeated observations must not reset positions or duplicate transactions.
 - [Historical FX reliability](historical-fx-reliability.md) — one failed annual FX fetch can exclude many reconciled positions; preserve verified dated rates across restarts.
 - [Direct Stocks reviewed baseline](direct-stocks-reviewed-baseline.md) — individually approved existing history is the complete working baseline by user assumption, not independent verification.
+- [Full screenshot histories](full-screenshot-histories.md) — recording a supplied full history means every visible transaction, not only linking recent broker sales.
