@@ -110,3 +110,9 @@ An approved broker-history repair may target an existing investment outside Dire
 **Why:** Broker equity classification can differ from the existing wealth-register classification. Assuming every equity fill belongs in Direct Stocks can disconnect the real position or double-count its value.
 
 **How to apply:** Require an explicit reviewed destination, preserve original ledger scope as audit evidence, and use the same destination in holding projections, ledger association, protection controls and mutation guards.
+
+A sale rejected from one owner's confirmed history is not necessarily an invalid economic transaction. A subsequently supplied full history can establish that it belongs to another owner.
+
+**Why:** A previously rejected sale was later explained by another owner's complete, quantity-reconciled purchase and sale history. Globally retiring that evidence would prevent the correct owner's history from closing.
+
+**How to apply:** Require exact reviewed broker receipts and explicit ownership evidence. Apply the approved ownership association before owner-specific exclusion, retain original attribution for audit, and leave the first owner's confirmed history unchanged.

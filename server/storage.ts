@@ -1935,7 +1935,9 @@ export class DatabaseStorage implements IStorage {
     const { projectReviewedJyotiHistory } = await import("./reviewed-jyoti-history");
     const { projectReviewedFullStockHistories } = await import("./reviewed-full-stock-histories");
     const { projectReviewedTriveniHistory } = await import("./reviewed-triveni-history");
-    const reviewedRows = projectReviewedAstecIsins(projectReviewedGmrHistory(projectReviewedTriveniHistory(projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(projectManualEvidenceLinks(rows, notes), tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId);
+    const { projectReviewedAstecAgarwalHistory } = await import("./reviewed-astec-agarwal-history");
+    const ownerReviewedRows = projectReviewedAstecAgarwalHistory(projectManualEvidenceLinks(rows, notes), tenantId);
+    const reviewedRows = projectReviewedAstecIsins(projectReviewedGmrHistory(projectReviewedTriveniHistory(projectReviewedFullStockHistories(projectReviewedJyotiHistory(projectReviewedCholaOwnerTrades(projectReviewedAstecPromoterTrades(projectReviewedClosedSgHistory(projectReviewedArtemisTrades(projectReviewedCholaTrades(projectReviewedIrbTrades(ownerReviewedRows, tenantId), tenantId), tenantId)), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId), tenantId);
     return projectReviewedAshokEnteroHistory(projectReviewedAstecEnteroHistory(
       projectReviewedAstecBhartiHistory(projectReviewedAstecNiftySale(reviewedRows, tenantId), tenantId), tenantId), tenantId);
   }
