@@ -35,7 +35,7 @@ Do not combine these with Direct Stocks or assume a zero holding from this repor
 - Entero Healthcare, Ashok: purchase cost / full history; user gave purchase date 1 July 2025 and zero remaining.
 - Entero Healthcare, Astec: full history and ownership of the unassigned 11,000-share sale; user said zero remain.
 - Virtual Galaxy Infotech, Ashok: purchase / full history.
-- Dr Agarwal, Astec: purchase / full history for the 826-share sale.
+- Dr Agarwal, Astec: user found 850 shares purchased on 3 July 2024. Saved broker sale is 826 shares on 17 July 2025, net proceeds ₹36,71,011.25, ISIN INE934C01018. Purchase cost and current balance still needed; 24 shares would remain absent other actions. Purchase information noted only; no financial entry created yet.
 - Bharti Airtel, Astec: user confirmed zero remaining; corrected 530-share purchase dated 6 March 2026 is recorded, but no Astec-attributable sale evidence has been found. Await actual sale/full-history evidence.
 
 ## Already addressed — do not reopen from the old report
