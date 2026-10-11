@@ -8,3 +8,9 @@ Every property document and seller acquisition must carry its tenant directly. A
 **Why:** Independent tenant columns plus ordinary foreign keys can otherwise create cross-property or cross-tenant links that RLS hides rather than prevents. Composite foreign keys can also be awkward to add through schema push on existing tables, so a narrow consistency trigger is an acceptable equivalent.
 
 **How to apply:** Keep vault tables under forced RLS, run policy provisioning before production serves traffic, validate file signatures and matching extensions, and never expose an unconfirmed bulk property deletion that cascades legal records.
+
+Cloud document links are references only. Adding a link does not grant cloud-provider access; removing it must not delete the cloud file.
+
+**Why:** The approved feature is linking large external documents, not connecting a cloud account or importing its files. Provider sharing permissions remain independent of workspace membership.
+
+**How to apply:** Authorize access through the property vault before opening a link, preserve the provider's own access controls, and do not add automatic downloads, permission changes or remote deletion without explicit approval.

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowLeft, ArrowRight, Check, Download, FileText, FolderOpen, Pencil, Plus, Trash2, Upload, UserRound } from "lucide-react";
-import type { RealEstateDocument, RealEstateProperty, RealEstateSeller } from "@shared/schema";
+import { Archive, ArrowLeft, ArrowRight, Check, Download, ExternalLink, FileText, FolderOpen, Pencil, Plus, Trash2, Upload, UserRound } from "lucide-react";
+import type { RealEstateProperty, RealEstateSeller } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -11,6 +11,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { formatAssetDate } from "@shared/asset-date";
+import { type PropertyVaultDocument } from "@shared/property-cloud-link";
+import { PropertyCloudDocumentForm } from "./PropertyCloudDocumentForm";
+import { DeleteActionMenu } from "./ActionsMenu";
 
 const categories = [
   ["PURCHASE_DEED", "Purchase Deed"],
@@ -19,7 +22,7 @@ const categories = [
   ["OTHER", "Others"],
 ] as const;
 
-type VaultDocument = Omit<RealEstateDocument, "fileData">;
+type VaultDocument = PropertyVaultDocument;
 type VaultData = { sellers: RealEstateSeller[]; documents: VaultDocument[] };
 
 async function apiError(response: Response, fallback: string) {
@@ -221,6 +224,8 @@ function DocumentPanel({
   const [file, setFile] = useState<File | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [step, setStep] = useState(1);
+  const [showCloudForm, setShowCloudForm] = useState(false);
+  const [cloudDocument, setCloudDocument] = useState<VaultDocument | null>(null);
   const resetForm = () => {
     setForm(emptyForm);
     setFile(null);
@@ -253,7 +258,9 @@ function DocumentPanel({
   });
 
   const deleteDocument = async (document: VaultDocument) => {
-    if (!confirm(`Delete “${document.title || document.fileName}” from this property vault?`)) return;
+    if (!confirm(document.externalUrl
+      ? `Remove the link to “${document.title || document.fileName}” from this property vault? The cloud file will not be deleted.`
+      : `Delete “${document.title || document.fileName}” from this property vault?`)) return;
     try {
       await apiError(await fetch(`/api/real-estate/${propertyId}/documents/${document.id}`, { method: "DELETE" }), "Could not delete document");
       toast({ title: "Document deleted" });
@@ -267,7 +274,19 @@ function DocumentPanel({
 
   return (
     <div className="space-y-4">
-      <Card>
+      {!showCloudForm && <div className="flex justify-end">
+        <Button size="sm" variant="outline" onClick={() => { resetForm(); setCloudDocument(null); setShowCloudForm(true); }} data-testid="button-add-cloud-link">
+          <ExternalLink className="h-3.5 w-3.5 mr-1.5" />Add cloud link
+        </Button>
+      </div>}
+      {showCloudForm ? <PropertyCloudDocumentForm
+        key={cloudDocument?.id || "new-cloud-link"}
+        propertyId={propertyId}
+        sellers={sellers}
+        document={cloudDocument}
+        onCancel={() => { setShowCloudForm(false); setCloudDocument(null); }}
+        onSaved={() => { setShowCloudForm(false); setCloudDocument(null); onChanged(); }}
+      /> : <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center justify-between gap-2">
             <span className="flex items-center gap-2"><Upload className="h-4 w-4" /> {editingId ? "Edit document" : "Add a document"}</span>
@@ -428,10 +447,10 @@ function DocumentPanel({
             </>
           )}
         </CardContent>
-      </Card>
+      </Card>}
 
       {documents.length === 0 ? (
-        <Card><CardContent className="py-10 text-center"><Archive className="h-9 w-9 mx-auto text-muted-foreground/40 mb-2" /><p className="text-sm text-muted-foreground">No property documents uploaded yet.</p></CardContent></Card>
+        <Card><CardContent className="py-10 text-center"><Archive className="h-9 w-9 mx-auto text-muted-foreground/40 mb-2" /><p className="text-sm text-muted-foreground">No property documents added yet.</p></CardContent></Card>
       ) : categories.map(([category, label]) => {
         const categoryDocuments = documents.filter((document) => document.category === category);
         if (!categoryDocuments.length) return null;
@@ -446,13 +465,24 @@ function DocumentPanel({
                     <div className="text-xs text-muted-foreground truncate">
                       {sellerMap.get(document.sellerId || "")?.sellerName || "Whole property"}
                       {document.documentDate ? ` · ${formatAssetDate(document.documentDate)}` : ""}
-                      {` · ${(document.fileSize / 1024).toFixed(0)} KB`}
+                      {document.externalUrl ? ` · Cloud link · ${new URL(document.externalUrl).hostname}` : ` · ${(document.fileSize / 1024).toFixed(0)} KB`}
                     </div>
                   </div>
                   <div className="flex shrink-0">
-                    <Button asChild variant="ghost" size="icon" className="h-8 w-8"><a href={`/api/real-estate/${propertyId}/documents/${document.id}`} target="_blank" rel="noreferrer" title="View"><FileText className="h-3.5 w-3.5" /></a></Button>
-                    <Button asChild variant="ghost" size="icon" className="h-8 w-8"><a href={`/api/real-estate/${propertyId}/documents/${document.id}?download=true`} title="Download"><Download className="h-3.5 w-3.5" /></a></Button>
+                    {document.externalUrl
+                      ? <Button asChild variant="outline" size="sm" className="h-8"><a href={`/api/real-estate/${propertyId}/documents/${document.id}`} target="_blank" rel="noopener noreferrer" title="Open in cloud"><ExternalLink className="h-3.5 w-3.5 mr-1" />Open document</a></Button>
+                      : <>
+                        <Button asChild variant="ghost" size="icon" className="h-8 w-8"><a href={`/api/real-estate/${propertyId}/documents/${document.id}`} target="_blank" rel="noreferrer" title="View"><FileText className="h-3.5 w-3.5" /></a></Button>
+                        <Button asChild variant="ghost" size="icon" className="h-8 w-8"><a href={`/api/real-estate/${propertyId}/documents/${document.id}?download=true`} title="Download"><Download className="h-3.5 w-3.5" /></a></Button>
+                      </>}
                     <Button variant="ghost" size="icon" className="h-8 w-8" title="Edit" onClick={() => {
+                      if (document.externalUrl) {
+                        resetForm();
+                        setCloudDocument(document);
+                        setShowCloudForm(true);
+                        return;
+                      }
+                      setShowCloudForm(false);
                       setEditingId(document.id);
                       setStep(1);
                       setFile(null);
@@ -464,7 +494,7 @@ function DocumentPanel({
                         notes: document.notes || "",
                       });
                     }}><Pencil className="h-3.5 w-3.5" /></Button>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" title="Delete" onClick={() => deleteDocument(document)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                    <DeleteActionMenu itemLabel={document.externalUrl ? "cloud link" : "document"} onDelete={() => deleteDocument(document)} />
                   </div>
                 </div>
               ))}

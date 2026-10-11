@@ -203,7 +203,8 @@ import {
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { isStrictIsoDate, projectLrsCurrentSnapshot } from "./lrs-entry-domain";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
-import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES } from "./real-estate-vault";
+import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES, propertyCloudLinkContent, propertyDocumentMetadata } from "./real-estate-vault";
+import { PROPERTY_CLOUD_LINK_MIME } from "@shared/property-cloud-link";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
 import {
   addDaysIso,
@@ -21664,7 +21665,7 @@ Respond with ONLY valid JSON:
       ]);
       return {
         sellers,
-        documents: documents.map(({ fileData: _fileData, ...document }) => document),
+        documents: documents.map(propertyDocumentMetadata),
       };
     });
     res.json(result);
@@ -21724,25 +21725,35 @@ Respond with ONLY valid JSON:
     const context = await getTenantProperty(req, res); if (!context) return;
     if (!await checkTenantRole(req, res, context.tenantId, "analyst")) return;
     const file = req.file;
-    if (!file?.buffer.length) return res.status(400).json({ message: "A document file is required" });
     const parsed = parseRealEstateDocumentMetadata(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid document details", errors: parsed.error.flatten() });
     const dateError = purchaseDateValidationError(parsed.data.documentDate);
     if (dateError) return res.status(400).json({ message: dateError.replace("Purchase date", "Document date") });
-    const mimeType = detectedRealEstateDocumentMime(file.buffer, file.originalname || "");
-    if (!mimeType) return res.status(400).json({ message: "Only valid PDF, JPEG, PNG, or WebP documents are accepted" });
-    const fileName = path.basename(file.originalname || "property-document").replace(/[\r\n"]/g, "_").slice(0, 255);
+    let content;
+    if (req.body.externalUrl !== undefined) {
+      if (file) return res.status(400).json({ message: "Choose a cloud link or a file, not both" });
+      try {
+        content = propertyCloudLinkContent(req.body.externalUrl, parsed.data.title);
+      } catch (error: any) {
+        return res.status(400).json({ message: error.message });
+      }
+    } else {
+      if (!file?.buffer.length) return res.status(400).json({ message: "A document file is required" });
+      const mimeType = detectedRealEstateDocumentMime(file.buffer, file.originalname || "");
+      if (!mimeType) return res.status(400).json({ message: "Only valid PDF, JPEG, PNG, or WebP documents are accepted" });
+      const fileName = path.basename(file.originalname || "property-document").replace(/[\r\n"]/g, "_").slice(0, 255);
+      content = { fileName, mimeType, fileSize: file.buffer.length, fileData: file.buffer };
+    }
     const document = await withBankCashTenantDbContext(getUserId(req), context.tenantId, async (tx) => {
       if (parsed.data.sellerId && !await storage.getRealEstateSeller(parsed.data.sellerId, context.property.id, context.tenantId, tx)) {
-        throw new Error("Seller is not linked to this property");
+        throw Object.assign(new Error("Seller is not linked to this property"), { status: 400 });
       }
       return storage.createRealEstateDocument({
         ...parsed.data, propertyId: context.property.id, tenantId: context.tenantId,
-        fileName, mimeType, fileSize: file.buffer.length, fileData: file.buffer,
+        ...content,
       }, tx);
     });
-    const { fileData: _fileData, ...metadata } = document;
-    res.status(201).json(metadata);
+    res.status(201).json(propertyDocumentMetadata(document));
   });
 
   app.put("/api/real-estate/:id/documents/:documentId", receiveRealEstateDocument, async (req: Request, res: Response) => {
@@ -21754,6 +21765,14 @@ Respond with ONLY valid JSON:
     if (dateError) return res.status(400).json({ message: dateError.replace("Purchase date", "Document date") });
     const file = req.file;
     const fileFields: Record<string, any> = {};
+    if (req.body.externalUrl !== undefined) {
+      if (file) return res.status(400).json({ message: "Choose a cloud link or a file, not both" });
+      try {
+        Object.assign(fileFields, propertyCloudLinkContent(req.body.externalUrl, parsed.data.title));
+      } catch (error: any) {
+        return res.status(400).json({ message: error.message });
+      }
+    }
     if (file) {
       const mimeType = detectedRealEstateDocumentMime(file.buffer, file.originalname || "");
       if (!mimeType) return res.status(400).json({ message: "Only valid PDF, JPEG, PNG, or WebP documents are accepted" });
@@ -21763,14 +21782,21 @@ Respond with ONLY valid JSON:
       fileFields.fileData = file.buffer;
     }
     const document = await withBankCashTenantDbContext(getUserId(req), context.tenantId, async (tx) => {
+      const existing = await storage.getRealEstateDocument(param(req, "documentId"), context.property.id, context.tenantId, tx);
+      if (!existing) return undefined;
+      if (
+        (existing.mimeType === PROPERTY_CLOUD_LINK_MIME && file) ||
+        (existing.mimeType !== PROPERTY_CLOUD_LINK_MIME && req.body.externalUrl !== undefined)
+      ) {
+        throw Object.assign(new Error("Add a separate document instead of replacing an upload with a cloud link or vice versa"), { status: 400 });
+      }
       if (parsed.data.sellerId && !await storage.getRealEstateSeller(parsed.data.sellerId, context.property.id, context.tenantId, tx)) {
-        throw new Error("Seller is not linked to this property");
+        throw Object.assign(new Error("Seller is not linked to this property"), { status: 400 });
       }
       return storage.updateRealEstateDocument(param(req, "documentId"), context.property.id, context.tenantId, { ...parsed.data, ...fileFields }, tx);
     });
     if (!document) return res.status(404).json({ message: "Document not found" });
-    const { fileData: _fileData, ...metadata } = document;
-    res.json(metadata);
+    res.json(propertyDocumentMetadata(document));
   });
 
   const sendRealEstateDocument = async (req: Request, res: Response) => {
@@ -21779,6 +21805,11 @@ Respond with ONLY valid JSON:
       storage.getRealEstateDocument(param(req, "documentId"), context.property.id, context.tenantId, tx),
     );
     if (!document) return res.status(404).json({ message: "Document not found" });
+    if (document.mimeType === PROPERTY_CLOUD_LINK_MIME) {
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      return res.redirect(302, propertyDocumentMetadata(document).externalUrl!);
+    }
     const disposition = req.query.download === "true" ? "attachment" : "inline";
     res.setHeader("Content-Type", document.mimeType);
     res.setHeader("Content-Length", String(document.fileSize));
