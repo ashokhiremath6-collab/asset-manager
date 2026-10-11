@@ -7,7 +7,9 @@ const normalize = (value: unknown) => String(value || "").trim().toUpperCase();
 const outgoing = new Set(["INVESTMENT", "CONTRIBUTION", "TAX_PAYMENT"]);
 const incoming = new Set(["WITHDRAWAL", "CAPITAL_DISTRIBUTION", "PRINCIPAL_REPAYMENT", "DISTRIBUTION", "INTEREST", "DIVIDEND"]);
 
-/** Reuse the fund calculation policy, with explicit STF position links and dated saved marks. */
+/** Current STF values are assumed current today by explicit user approval.
+ * Historical marks and transactions remain unchanged; ledger safeguards still apply.
+ */
 export function attachStfHoldingPerformance(holdings: any[], transactions: any[],
   owners: { id: string; name: string }[], valuations: any[], cashFlows: any[], today: string) {
   return holdings.map(row => {
@@ -18,7 +20,7 @@ export function attachStfHoldingPerformance(holdings: any[], transactions: any[]
     const selected = selectLatestActiveManualValuation(marks);
     const savedDate = assetDateToIso(row.valuation?.asOfDate || row.asOfDate
       || row.rawRowJson?.asOfDate || row.rawRowJson?.statementDate);
-    const date = savedDate || selected.latest?.valuationDate || null;
+    const date = today;
     const portfolioId = `stf:${row.id}`;
     const related = transactions.filter(trade => trade.appliedHoldingId === row.id);
     // Portfolio IDs in legacy STF trades are null. Normalize only the explicitly linked
@@ -32,8 +34,6 @@ export function attachStfHoldingPerformance(holdings: any[], transactions: any[]
       sourceName: row.source || "Short Term Funds register",
     });
     const reasons: string[] = [];
-    if (!date) reasons.push("The saved valuation is undated. Record its actual valuation date to calculate XIRR.");
-    if (date && date > today) reasons.push("The valuation is future-dated.");
     if ((row.entityName && !entityId) || (entityId && !owners.some(owner => owner.id === entityId)))
       reasons.push("The holding owner has no unique workspace match.");
     if (!savedDate && (selected.malformed || (selected.latest
@@ -100,6 +100,7 @@ export function attachStfHoldingPerformance(holdings: any[], transactions: any[]
       performance.calculationStatus = "incomplete";
       performance.unavailableReason = reasons.join(" ");
     }
+    performance.calculationBasis += ` User-approved current-value assumption: the displayed value is treated as current as of ${today}; saved source valuation dates are unchanged.`;
     return { ...row, irrPct: performance.calculatedXirr, performance };
   });
 }

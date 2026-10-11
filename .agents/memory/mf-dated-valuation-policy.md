@@ -15,6 +15,12 @@ For a fully exited fund, the zero terminal valuation must follow its complete re
 
 **How to apply:** Past fund boundaries need an exact scheme identity and an eligible dated NAV. Today's reconciliation may use the current register's dated NAV or statement mark, with its actual observation date visible.
 
+For the current Short Term Funds page only, treat displayed values as current as of today's IST date, even when their saved statement dates are older or missing.
+
+**Why:** On 2026-10-11 the user explicitly instructed: "Presume that values displayed are current values."
+
+**How to apply:** Use today's date for the current STF XIRR ending value and disclose the approved assumption. Preserve original marks and transaction dates. Keep ownership, currency and unit-reconciliation safeguards; do not extend this assumption to historical reports or other fund registers.
+
 On 2026-09-21 the user approved reconciling fund history from current saved entries temporarily, rather than requiring re-entry through another workflow.
 
 **Why:** The existing holding/XIRR screen accepts saved purchase date and cost, while the new dated report initially rejected those same positions for lacking separate unit-ledger rows. The user wants one consistent data-entry workflow.
