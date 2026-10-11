@@ -7,7 +7,7 @@ import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/Dashboard";
 import Portfolio from "@/pages/Portfolio";
 import StockPosition from "@/pages/StockPosition";
-import Alternatives from "@/pages/Alternatives";
+import Alternatives, { Art } from "@/pages/Alternatives";
 import PMS from "@/pages/PMS";
 import PMSDetail from "@/pages/PMSDetail";
 import ForeignStocks from "@/pages/ForeignStocks";
@@ -85,6 +85,7 @@ function Router() {
         <Route path="/portfolio/stock/:portfolioId/:snapshotId/:holdingId" component={StockPosition} />
         <Route path="/portfolio">{() => <Portfolio />}</Route>
         <Route path="/alternatives" component={Alternatives} />
+        <Route path="/art" component={Art} />
         <Route path="/alternatives/:id" component={PMSDetail} />
         <Route path="/pms" component={PMS} />
         <Route path="/pms/:id" component={PMSDetail} />

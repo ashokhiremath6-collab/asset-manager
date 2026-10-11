@@ -50,6 +50,7 @@ import {
   Home,
   Gauge,
   Layers,
+  Palette,
 } from "lucide-react";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -65,6 +66,7 @@ interface SidebarLayoutProps {
 
 const PORTFOLIO_TYPES = [
   { type: "ALTERNATIVES", label: "Alternatives", icon: Layers, href: "/alternatives" },
+  { type: "ART", label: "Art", icon: Palette, href: "/art" },
   { type: "BANK_CASH", label: "Bank Cash", icon: Banknote, href: "/bank-cash" },
   { type: "DEBT_FUND", label: "Debt Funds", icon: Banknote, href: "/debt-funds" },
   { type: "DIRECT_EQUITY", label: "Direct Stocks", icon: TrendingUp, href: "/portfolio" },

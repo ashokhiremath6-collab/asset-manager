@@ -29,6 +29,7 @@ import { AlternativeCashFlowEntryPanel } from "@/components/AlternativeCashFlowE
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { combineAlternativePerformance, type AlternativePerformanceInput } from "@shared/alternative-performance";
 import type { AssetPerformanceComparison } from "@/components/AssetPerformanceComparison";
+import { selectAlternativeSection } from "@shared/art-section";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface AltItem {
@@ -71,7 +72,12 @@ function fmtValue(val: number, currency = "INR") {
 }
 
 // ─── Main page ────────────────────────────────────────────────────────────────
-export default function Alternatives() {
+export function Art() {
+  return <Alternatives section="art" />;
+}
+
+export default function Alternatives({ section = "alternatives" }: { section?: "alternatives" | "art" }) {
+  const isArt = section === "art";
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -102,7 +108,7 @@ export default function Alternatives() {
   // Add dialog
   const [showCreate, setShowCreate] = useState(false);
   const [newAlt, setNewAlt] = useState({
-    name: "", category: "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
+    name: "", category: isArt ? "Art" : "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
   });
 
   // Import from Wealth Register — one ALTERNATIVES portfolio per line
@@ -182,6 +188,7 @@ export default function Alternatives() {
       }));
     },
     staleTime: 60000,
+    select: rows => selectAlternativeSection(rows, section),
   });
 
   const { data: entities } = useQuery({
@@ -242,13 +249,13 @@ export default function Alternatives() {
 
   // Mutations
   const createMutation = useMutation({
-    mutationFn: (data: any) => api.createPortfolio({ ...data, type: "ALTERNATIVES" }),
+    mutationFn: (data: any) => api.createPortfolio({ ...data, ...(isArt ? { category: "Art" } : {}), type: "ALTERNATIVES" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       setShowCreate(false);
-      setNewAlt({ name: "", category: "", manager: "", description: "", market: "India", currency: "INR", entityId: "" });
-      toast({ title: "Alternative investment created" });
+      setNewAlt({ name: "", category: isArt ? "Art" : "", manager: "", description: "", market: "India", currency: "INR", entityId: "" });
+      toast({ title: isArt ? "Artwork created" : "Alternative investment created" });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -300,32 +307,32 @@ export default function Alternatives() {
       {/* Header */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight" data-testid="text-alternatives-title">
-            Alternatives
+          <h1 className="text-3xl font-bold tracking-tight" data-testid={isArt ? "text-art-title" : "text-alternatives-title"}>
+            {isArt ? "Art" : "Alternatives"}
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
-            AIFs, venture funds, structured products and other alternative investments
+            {isArt ? "Track artworks, ownership, purchase history and recorded valuations" : "AIFs, venture funds, structured products and other alternative investments"}
           </p>
         </div>
         <div className="flex items-center gap-2">
-        <WithholdingTaxStatement />
+        {!isArt && <WithholdingTaxStatement />}
         <AssetEntryMenu>
         <Button variant="outline" disabled={!filtered.length} onClick={() => setChooseValuationFund(true)} data-testid="button-alternative-valuation">
           <Upload className="size-4 mr-2" /> Upload statement / enter valuation
         </Button>
         <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleWrFile} data-testid="input-import-alternatives-excel" />
-        <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-alternatives">
+        {!isArt && <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-alternatives">
           {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import from Wealth Register</>}
-        </Button>
+        </Button>}
         <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-alternative">
-              <Plus className="size-4 mr-2" /> Add Alternative
+              <Plus className="size-4 mr-2" /> {isArt ? "Add artwork" : "Add Alternative"}
             </Button>
           </DialogTrigger>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Add Alternative Investment</DialogTitle>
+              <DialogTitle>{isArt ? "Add artwork" : "Add Alternative Investment"}</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 mt-4">
               <div>
@@ -352,22 +359,22 @@ export default function Alternatives() {
               </div>
               <div>
                 <Label>Category</Label>
-                <Select value={newAlt.category} onValueChange={v => setNewAlt({ ...newAlt, category: v })}>
+                <Select value={newAlt.category} disabled={isArt} onValueChange={v => setNewAlt({ ...newAlt, category: v })}>
                   <SelectTrigger data-testid="select-alternative-category">
                     <SelectValue placeholder="Select category..." />
                   </SelectTrigger>
                   <SelectContent>
-                    {ALT_CATEGORIES.map(c => (
+                    {(isArt ? ["Art"] : ALT_CATEGORIES).map(c => (
                       <SelectItem key={c} value={c}>{c}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
               <div>
-                <Label>Manager / Provider</Label>
+                <Label>{isArt ? "Artist" : "Manager / Provider"}</Label>
                 <Input
                   data-testid="input-alternative-manager"
-                  placeholder="e.g., Avendus, Edelweiss Alternatives"
+                  placeholder={isArt ? "Artist name (optional)" : "e.g., Avendus, Edelweiss Alternatives"}
                   value={newAlt.manager}
                   onChange={e => setNewAlt({ ...newAlt, manager: e.target.value })}
                 />
@@ -413,7 +420,7 @@ export default function Alternatives() {
                 disabled={!newAlt.name.trim() || !newAlt.entityId || createMutation.isPending}
                 onClick={() => createMutation.mutate(newAlt)}
               >
-                {createMutation.isPending ? "Creating..." : "Create Alternative Investment"}
+                {createMutation.isPending ? "Creating..." : isArt ? "Create artwork" : "Create Alternative Investment"}
               </Button>
             </div>
           </DialogContent>
