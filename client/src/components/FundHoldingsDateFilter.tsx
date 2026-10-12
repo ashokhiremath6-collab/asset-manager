@@ -1,0 +1,124 @@
+import { useQuery } from "@tanstack/react-query";
+import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+
+const FIRST_DATE = "2026-04-01";
+const finite = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+const money = (value: number, currency: string) =>
+  new Intl.NumberFormat("en-IN", { style: "currency", currency }).format(value);
+
+export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode, portfolios }: {
+  date: string;
+  onChange: (date: string) => void;
+  matchesOwner: (holding: { entityId?: string; entityName?: string }) => boolean;
+  viewMode: "list" | "cards";
+  portfolios: any[];
+}) {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const valid = !!date && assetDateToIso(date) === date && date >= FIRST_DATE && date <= today;
+  const query = useQuery<any>({
+    queryKey: ["mf-consolidated", "holdings-date", date],
+    enabled: valid,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ historyFrom: FIRST_DATE, historyTo: date });
+      const response = await fetch(`/api/portfolios/mf-consolidated?${params}`, {
+        credentials: "include", signal,
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.message || "Dated fund holdings could not be loaded.");
+      if (body.datedHistory?.to !== date || !Array.isArray(body.datedHistory?.investments))
+        throw new Error("The fund history response does not match the selected holdings date.");
+      return body.datedHistory;
+    },
+  });
+  // Never substitute the live holdings response for a historical response.
+  const investments = (query.data?.to === date ? query.data.investments : [])
+    .filter((row: any) => matchesOwner(row) && row.closingUnits !== 0);
+  const rows: ChevronRow[] = investments.map((row: any) => {
+    const quantity = finite(row.closingUnits);
+    const value = finite(row.endValue);
+    const rate = finite(row.irrPct);
+    return {
+      id: row.key, name: row.name, entityId: row.entityId, folio: row.folio,
+      groupId: row.entityId || "unassigned", groupLabel: row.entityName || "Unassigned",
+      subLabel: row.entityName || "Unassigned", currency: row.currency,
+      quantity, currentValue: value,
+      marketPrice: quantity != null && quantity > 0 && value != null ? value / quantity : null,
+      priceDate: row.endValuationDate, valuationSource: "nav", irr: rate,
+      performance: {
+        rateUnit: "percentage-points", calculatedXirr: rate, reportedXirr: null,
+        calculationStatus: rate == null ? "incomplete" : "ok", asOfDate: date,
+        calculationBasis: `Period XIRR from ${formatAssetDate(FIRST_DATE)} to ${formatAssetDate(date)}. ${row.basisNote || "Saved dated transactions and historical NAVs."}`,
+        unavailableReason: rate == null ? (row.reasons || []).join(" ") || "Insufficient dated evidence." : null,
+      },
+    };
+  });
+  const summaries = [...new Set<string>(investments.map((row: any) => row.currency))].map(currency => {
+    const members = investments.filter((row: any) => row.currency === currency);
+    return { currency, value: members.every((row: any) => finite(row.endValue) != null)
+      ? members.reduce((sum: number, row: any) => sum + row.endValue, 0) : null };
+  });
+  const accounts = [...new Set<string>(investments.map((row: any) =>
+    `${row.accountId || ""}:${row.entityId || ""}:${row.currency}`))];
+  return <section className="space-y-4" data-testid="mf-holdings-date-filter">
+    <div className="flex flex-wrap items-end gap-2">
+      <div>
+        <Label htmlFor="mf-holdings-date">Holdings date</Label>
+        <Input id="mf-holdings-date" type="date" className="w-44"
+          aria-label="Equity mutual funds holdings date" data-testid="input-mf-holdings-date"
+          min={FIRST_DATE} max={today} value={date || today}
+          onChange={event => onChange(event.target.value)} />
+      </div>
+      <Button variant="outline" onClick={() => onChange("")}
+        data-testid="button-mf-current-holdings">Current holdings</Button>
+    </div>
+    {date && (
+      !valid ? <p role="alert">Choose a valid holdings date from {formatAssetDate(FIRST_DATE)} through {formatAssetDate(today)}.</p>
+      : query.isError ? <Card><CardContent className="flex items-center justify-between gap-3 p-5">
+        <p role="alert">{(query.error as Error).message}</p>
+        <Button variant="outline" onClick={() => void query.refetch()}>Retry dated funds</Button>
+      </CardContent></Card>
+      : query.isPending || query.data?.to !== date ? <Skeleton className="h-64" data-testid="mf-dated-loading" />
+      : <div className="space-y-4" data-testid="mf-dated-holdings">
+        <div className="rounded-md border p-3 text-sm space-y-1">
+          <p>Holdings as of {formatAssetDate(date)} · {rows.length} funds</p>
+          {summaries.map(summary => <p key={summary.currency} data-testid={`mf-dated-total-${summary.currency}`}>
+            Historical value ({summary.currency}): {summary.value == null ? "Unavailable — incomplete coverage" : money(summary.value, summary.currency)}
+          </p>)}
+          <p className="text-xs text-muted-foreground">Historical NAVs and saved transactions only. XIRR covers 1 April 2026 to the selected date, not lifetime returns. Missing evidence stays unavailable.</p>
+        </div>
+        {!rows.length ? <p className="p-5 text-center text-muted-foreground">No fund holdings match this date and owner filter.</p>
+          : viewMode === "list" ? <ChevronHoldingsTable rows={rows}
+            testIdPrefix="mf-dated" xirrLabel="Period XIRR"
+            groupXirr={{}} requireCompleteFinancialTotals rowSort="name" />
+          : <div className="grid gap-4 md:grid-cols-2">{accounts.map(account => {
+            const members = investments.filter((row: any) =>
+              `${row.accountId || ""}:${row.entityId || ""}:${row.currency}` === account);
+            const first = members[0];
+            const value = members.every((row: any) => finite(row.endValue) != null)
+              ? members.reduce((sum: number, row: any) => sum + row.endValue, 0) : null;
+            return <Card key={account}><CardContent className="p-5 space-y-2">
+              <p className="font-semibold">{portfolios.find(p => p.id === first.accountId)?.name || first.name}</p>
+              <p>{first.entityName || "Unassigned"} · {members.length} funds</p>
+              <p>{value == null ? "Historical value unavailable" : money(value, first.currency)}</p>
+              <p className="text-xs text-muted-foreground">As of {formatAssetDate(date)}</p>
+            </CardContent></Card>;
+          })}</div>}
+        <details className="text-xs text-muted-foreground">
+          <summary>Historical calculation notes</summary>
+          <ul className="mt-2 space-y-2">{investments.filter((row: any) =>
+            row.basisNote || row.reasons?.length).map((row: any) =>
+            <li key={row.key}>{row.name} · {row.entityName || "Unassigned"}: {[row.basisNote, ...(row.reasons || [])].filter(Boolean).join(" ")}</li>)}</ul>
+        </details>
+      </div>
+    )}
+  </section>;
+}

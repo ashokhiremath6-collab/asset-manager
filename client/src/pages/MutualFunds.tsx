@@ -14,6 +14,7 @@ import { FundRedemptionImport } from "@/components/FundRedemptionImport";
 import { FundHistoryImport } from "@/components/FundHistoryImport";
 import { FundHistoryReplacement } from "@/components/FundHistoryReplacement";
 import { FundHistoryLink } from "@/components/FundHistoryLink";
+import { FundHoldingsDateFilter } from "@/components/FundHoldingsDateFilter";
 import { ApprovedFundRestoration } from "@/components/ApprovedFundRestoration";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -314,6 +315,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
   // ── List view state (mirrors the LRS page) ─────────────────────────
   const [localScope, setLocalScope] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"list" | "cards">("list");
+  const [holdingsDate, setHoldingsDate] = useState("");
   const [casImportOpen, setCasImportOpen] = useState(false);
 
   const { data: fg } = useQuery<{ groups: any[]; members: any[] }>({
@@ -901,6 +903,13 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         </div>
       )}
 
+      {!equityEtfs && <FundHoldingsDateFilter date={holdingsDate} onChange={setHoldingsDate}
+        viewMode={viewMode} portfolios={mfPortfolios}
+        matchesOwner={holding =>
+          (globalEntityFilter.matchesId(holding.entityId) || globalEntityFilter.matchesName(holding.entityName)) &&
+          (localFilter.matchesId(holding.entityId) || localFilter.matchesName(holding.entityName))} />}
+
+      {(!holdingsDate || equityEtfs) && <>
       {!holdingsLoading && (filteredHoldings.length > 0 || performancePositions.length > 0) && (() => {
         const total = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.currentValue) || 0), 0);
         const invested = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.purchaseValue) || 0), 0);
@@ -1086,6 +1095,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         </>
       )}
 
+      </>}
       <ConfirmDialog
         open={!!confirmDeleteId}
         onOpenChange={(open) => { if (!open) setConfirmDeleteId(null); }}
