@@ -33,7 +33,7 @@ const tomorrowInIndia = () =>
 
 async function prepareDirectStocksPage(
   page: Page,
-  options: { holdFirstDatedResponse?: boolean; failFirstDatedResponse?: boolean } = {},
+  options: { holdFirstDatedResponse?: boolean; failFirstDatedResponse?: boolean; emptyDatedResponse?: boolean } = {},
 ) {
   await page.addInitScript(() => localStorage.setItem("masterEntityFilter", "entity:astec"));
   await page.route("**/api/**", route => route.fulfill(json([])));
@@ -262,8 +262,8 @@ async function prepareDirectStocksPage(
       to: date,
       quantityBasis: "current-position-backtrack",
       complete: true,
-      totals,
-      investments,
+      totals: options.emptyDatedResponse ? [] : totals,
+      investments: options.emptyDatedResponse ? [] : investments,
       warnings: [],
     }));
     if (options.holdFirstDatedResponse && requestNumber === 1) signalHeldResponseFinished();
@@ -283,6 +283,23 @@ async function prepareDirectStocksPage(
 function latestDatedRequest(requests: string[]) {
   return new URL(requests[requests.length - 1]);
 }
+
+test("Direct Stocks never flashes the legacy snapshot table while dated holdings load or are empty", async ({ page }) => {
+  const fixture = await prepareDirectStocksPage(page, {
+    holdFirstDatedResponse: true, emptyDatedResponse: true,
+  });
+  await expect(page.getByText("Current Juniper Stock", { exact: true })).toBeVisible();
+  await page.getByTestId("input-direct-stocks-holdings-date").fill("2026-04-01");
+  await fixture.heldRequestStarted;
+  await expect(page.getByTestId("direct-stocks-loading")).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Cost Basis", exact: false })).toHaveCount(0);
+  fixture.releaseHeldResponse();
+  await fixture.heldResponseFinished;
+  await expect(page.getByTestId("direct-stocks-loading")).toHaveCount(0);
+  await expect(page.getByText("Current Juniper Stock", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Cost Basis", exact: false })).toHaveCount(0);
+  expect(fixture.writes).toEqual([]);
+});
 
 test("Direct Stocks date filter uses historical positions in the normal holdings table without current values", async ({ page }) => {
   const { datedRequests, writes, requests } = await prepareDirectStocksPage(page);

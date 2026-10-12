@@ -1175,7 +1175,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 </p>
               </CardContent></Card>
             ) : historicalStocksView && loadingDatedStocks ? (
-              <Skeleton className="h-[400px] w-full rounded-lg" />
+              <Skeleton data-testid="direct-stocks-loading" className="h-[400px] w-full rounded-lg" />
             ) : historicalStocksView && datedStocksError ? (
               <Card><CardContent className="flex items-center justify-between gap-3 p-5">
                 <p role="alert" className="text-sm text-destructive">
@@ -1190,6 +1190,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <p role="alert" className="text-sm">Stock holdings could not be loaded. Your saved data has not been changed.</p>
                 <Button variant="outline" onClick={() => void retryConsolidatedHoldings()}>Retry loading stocks</Button>
               </CardContent></Card>
+            ) : isDirectEquity && !isSubPortfolio
+              && (historicalStocksView ? !historicalStocksReady : !portfolioId || !consolidatedHoldings) ? (
+              <Skeleton data-testid="direct-stocks-loading" className="h-[400px] w-full rounded-lg" />
             ) : displayedHoldings.length > 0 && viewMode === "list" ? (
               <Card>
                 <CardContent className="p-0">
@@ -1311,7 +1314,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   </Card>
                 ))}
               </div>
-            ) : filteredHoldings.length > 0 ? (
+            ) : filteredHoldings.length > 0 && !(isDirectEquity && !isSubPortfolio) ? (
               <Card>
                 <CardContent className="p-0">
                   <div className="overflow-auto max-h-[calc(100vh-280px)] [&_th]:px-3 [&_th]:py-2 [&_td]:px-3 [&_td]:py-1.5">
