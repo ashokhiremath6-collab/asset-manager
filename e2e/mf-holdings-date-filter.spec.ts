@@ -116,3 +116,28 @@ test("fund date loading, late responses, invalid dates and retry never show curr
   await expect(page.getByText("Historical Equity Fund 2026-09-02", { exact: true })).toBeVisible();
   expect(fixture.writes).toEqual([]);
 });
+
+test("an unmatched switch does not hide supported historical units, purchase basis or NAV value", async ({ page }) => {
+  const fixture = await prepare(page);
+  await page.route("**/api/portfolios/mf-consolidated?*", route => route.fulfill({ json: {
+    datedHistory: { from: "2026-04-01", to: "2026-07-10", investments: [{
+      key: "balanced", name: "HDFC Balanced Advantage Fund", accountId: "p",
+      entityId: "a", entityName: "Owner A", folio: "42021379", currency: "INR",
+      closingUnits: 64360.13, endValue: 35600000, endValuationDate: "2026-07-10",
+      purchaseDate: "2026-04-20", purchaseValue: 35746889.39,
+      avgCost: 555.42, gainValue: -146889.39, gainPct: -0.41,
+      irrPct: null, status: "unavailable", historyBasis: "ledger",
+      reasons: ["A switch is missing its matching, value-conserving leg."],
+    }] },
+  } }));
+  await page.getByTestId("input-mf-holdings-date").fill("2026-07-10");
+  const panel = page.getByTestId("mf-dated-holdings");
+  await expect(panel).toContainText("HDFC Balanced Advantage Fund");
+  await expect(panel).toContainText("64,360");
+  await expect(panel).toContainText("20-04-26");
+  await expect(panel).toContainText("3.57 Cr");
+  await expect(panel).toContainText("3.56 Cr");
+  await expect(panel).toContainText("-0.41%");
+  await expect(panel).not.toContainText("12.50%");
+  expect(fixture.writes).toEqual([]);
+});

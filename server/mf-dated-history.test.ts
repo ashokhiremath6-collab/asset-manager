@@ -4,6 +4,7 @@ import { buildDatedMfHistory } from "./mf-dated-history";
 import { RetryableMfNavError } from "./historical-gains-valuation";
 import { approvedFundRows, restoredFundPosition } from "./test-fixtures/approved-fund-restoration";
 import { projectApprovedFundRestorationLinks } from "./approved-fund-restoration";
+import { balancedRepair } from "./approved-balanced-advantage-repair";
 const holding = { id: "h", portfolioId: "book", companyName: "Equity Fund", isin: "INFTEST",
   currency: "INR", entityId: "owner", entityName: "Owner", quantity: 80, currentValue: 1600,
   valuation: { asOfDate: "2026-09-18" } };
@@ -210,10 +211,48 @@ test("switches are shown separately, while reinvestment distribution and buy can
   assert.equal(row.invested - row.withdrawn, 0); assert.equal(row.gain, row.endValue! - row.startValue!);
 });
 test("unpaired switches remain unresolved, never recorded as fresh contributions or gains", async () => {
-  const r = await run({ holding: { ...holding, quantity: 90 },
+  const r = await run({ holding: { ...holding, quantity: 90 }, to: "2026-09-10",
     transactions: [trades[0], trade("out", "SWITCH_OUT", "2026-09-03", 10, 120)] });
   assert.equal(r.investments[0].status, "unavailable");
   assert.match(r.investments[0].reasons.join(" "), /switch/);
+  assert.equal(r.investments[0].closingUnits, 90);
+  assert.equal(r.investments[0].endValue, 1080);
+  assert.equal(r.investments[0].purchaseValue, 900);
+  assert.equal(r.investments[0].gain, null);
+  assert.equal(r.investments[0].irrPct, null);
+  assert.equal(r.totals[0].complete, false);
+});
+
+test("approved Balanced Advantage cost and units survive unmatched switch links after the reviewed movements", async () => {
+  const h = { ...holding, id: balancedRepair.holdingId, portfolioId: balancedRepair.portfolioId,
+    entityId: balancedRepair.entityId, quantity: balancedRepair.quantity,
+    purchaseValue: balancedRepair.purchaseValue,
+    rawRowJson: { approvedBalancedAdvantageRepair: { repairId: balancedRepair.id } } };
+  const transactions = [
+    trade("first", "SWITCH_IN", "2026-04-20", 40000, 22000000),
+    trade("second", "SWITCH_IN", "2026-06-16", 25000, 14500000),
+    trade("redemption", "SELL", "2026-06-16", 639.87, 250000),
+  ].map(t => ({ ...t, appliedHoldingId: h.id, portfolioId: h.portfolioId, entityId: h.entityId }));
+  const args = { holding: h, transactions, from: "2026-04-01", to: "2026-07-10" };
+  const row = (await run(args)).investments[0];
+  assert.ok(Math.abs(row.closingUnits! - balancedRepair.quantity) < 0.0001);
+  assert.equal(row.purchaseValue, balancedRepair.purchaseValue);
+  assert.ok(row.endValue! > 0);
+  assert.ok(Number.isFinite(row.avgCost) && Number.isFinite(row.gainValue));
+  assert.equal(row.purchaseDate, "2026-04-20");
+  assert.equal(row.irrPct, null);
+  assert.equal(row.status, "unavailable");
+  assert.match(row.costBasisNote!, /original saved purchase basis/);
+  // Neither dates before completion, other holdings nor subsequently changed
+  // cost may borrow the reviewed final position's remaining purchase basis.
+  for (const patch of [{ to: "2026-05-01" },
+    { holding: { ...h, id: "other" } },
+    { holding: { ...h, purchaseValue: h.purchaseValue + 1000 } },
+    { holding: { ...h, rawRowJson: {} } },
+    { holding: { ...h, quantity: h.quantity + 100 } }]) {
+    const candidate = (await run({ ...args, ...patch })).investments[0];
+    assert.notEqual(candidate.purchaseValue, balancedRepair.purchaseValue);
+  }
 });
 test("future or stale NAVs are never substituted; a missing price is not zero", async () => {
   for (const priceDate of ["2026-09-02", "2026-08-20"]) {

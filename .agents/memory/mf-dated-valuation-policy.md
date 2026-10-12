@@ -65,6 +65,12 @@ An exact AMFI scheme identity established by the strict current-NAV matcher must
 
 Historical holding tables must retain supported purchase dates and dated remaining cost separately from period gain and XIRR. A missing NAV does not erase valid purchase evidence.
 
+Unmatched counter-fund switch links must not erase independently reconciled destination units or verified dated NAV values. Keep the switch warning and performance unavailable.
+
+**Why:** A saved full-history repair left the date-filtered fund row entirely blank because a performance linkage warning also suppressed its supported position evidence.
+
+**How to apply:** Separate unit-history blockers from counter-fund performance blockers. Retained original cost can support an unchanged, explicitly reviewed final position after all recorded movements; do not generalize this into guessed historical lot costs.
+
 **Why:** The date-filter projection omitted purchase metadata entirely, leaving cost and gain columns blank even for supported saved-entry positions. Period investment totals are not remaining purchase cost.
 
 **How to apply:** Saved-entry assumptions or complete dated acquisitions can establish cost. After redemptions, a single acquisition or equal unit costs establish remaining cost without a new lot-allocation policy; mixed-cost lots require reviewed allocation evidence. Preserve an explicit unavailable reason instead of substituting today's cost or selecting an unapproved FIFO/average-cost method.

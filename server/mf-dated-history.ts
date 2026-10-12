@@ -7,6 +7,7 @@ import { selectCurrentLedgerVersions, selectHoldingLedgerRows } from "./holding-
 import { historicalHoldingValue, RetryableMfNavError, type HistoricalHoldingValue } from "./historical-gains-valuation";
 import { holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 import { approvedFundUnitDifferenceAllowance } from "./approved-fund-restoration";
+import { balancedRepair } from "./approved-balanced-advantage-repair";
 
 type Trade = Parameters<typeof selectCurrentLedgerVersions>[0][number] & {
   action?: string | null; tradeDate?: string | null; valueDate?: string | null;
@@ -94,6 +95,7 @@ export async function buildDatedMfHistory(input: {
         reasons.push("A transaction has an unresolved position link.");
       if (owned.some(t => t.currency !== p.currency))
         reasons.push("Transactions and the position use different currencies; dated currency normalization is required.");
+      const switchReasons: string[] = [];
       for (const t of owned.filter(t => t.action === "SWITCH_IN" || t.action === "SWITCH_OUT")) {
         const pair = t.switchPairId ? active.filter(other => other.switchPairId === t.switchPairId) : [];
         if (t.switchLinkState !== "LINKED" || pair.length !== 2 ||
@@ -101,7 +103,7 @@ export async function buildDatedMfHistory(input: {
           pair.some(other => other.entityId !== t.entityId || other.currency !== t.currency || other.tradeDate !== t.tradeDate) ||
           !pair.every(other => other.amount != null && Number.isFinite(other.amount) && other.amount > 0) ||
           Math.abs(Number(pair[0]?.amount) - Number(pair[1]?.amount)) > 0.01)
-          reasons.push("A switch is missing its matching, value-conserving leg. Review the linked switch before measuring movement.");
+          switchReasons.push("A switch is missing its matching, value-conserving leg. Review the linked switch before measuring movement.");
       }
       const supported = ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SWITCH_IN", "SWITCH_OUT", "DIVIDEND", "INTEREST", "FEE"];
       if (owned.some(t => !supported.includes(t.action || "")))
@@ -170,7 +172,21 @@ export async function buildDatedMfHistory(input: {
           else costBasisNote = "Historical remaining cost is unavailable: redemptions span different purchase costs and no reviewed lot-cost allocation is saved.";
         }
       } else costBasisNote = "Historical cost is unavailable until the dated unit history is reconciled; today's saved cost has not been substituted.";
-      const avgCost = purchaseValue != null && closingUnits != null && closingUnits > 0
+       // This audited repair restored a retained original cost, not an inferred
+       // FIFO/average allocation. It supports dates after all reviewed movements
+       // only while the restored position and cost remain unchanged.
+       if (valid && closingUnits != null &&
+           h.id === balancedRepair.holdingId && h.portfolioId === balancedRepair.portfolioId &&
+           h.entityId === balancedRepair.entityId &&
+           h.rawRowJson?.approvedBalancedAdvantageRepair?.repairId === balancedRepair.id &&
+           Math.abs(Number(h.quantity) - balancedRepair.quantity) < 0.02 &&
+           Math.abs(Number(h.purchaseValue) - balancedRepair.purchaseValue) < 0.01 &&
+           Math.abs(closingUnits - balancedRepair.quantity) < 0.02 &&
+           events.every(e => e.date && e.date <= input.to)) {
+         purchaseValue = balancedRepair.purchaseValue;
+         costBasisNote = "Remaining cost is the original saved purchase basis restored by the approved full-history repair. All recorded movements precede the selected date; no lot allocation has been inferred.";
+       }
+       const avgCost = purchaseValue != null && closingUnits != null && closingUnits > 0
         ? purchaseValue / closingUnits : null;
       const retryDates = new Set<string>();
       async function boundary(units: number | null, date: string) {
@@ -218,7 +234,10 @@ export async function buildDatedMfHistory(input: {
       const switchIn = sum(["SWITCH_IN"]), switchOut = sum(["SWITCH_OUT"]);
       const distributions = sum(["DIVIDEND", "INTEREST"]), fees = sum(["FEE"]);
       const invested = purchases + switchIn + fees, withdrawn = redemptions + switchOut + distributions;
-      const status = reasons.length ? "unavailable" as const : "ok" as const;
+       // Missing counter-fund links block performance, not otherwise reconciled
+       // destination units, supported cost or an independently verified NAV.
+       reasons.push(...switchReasons);
+       const status = reasons.length ? "unavailable" as const : "ok" as const;
       const flows = period.map(e => ({ date: e.date!, amount: e.amount * (incoming.includes(e.action) || e.action === "FEE" ? -1 : 1) }));
       const gain = status === "ok" ? end!.marketValue - start!.marketValue - invested + withdrawn : null;
       const rate = status === "ok" && input.from !== input.to ? calculateXIRR([
