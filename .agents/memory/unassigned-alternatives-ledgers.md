@@ -8,3 +8,9 @@ PMS and Alternatives cash-flow rows may have a null entity when their parent por
 **Why:** A production-retained shared reconciliation trigger treated every null entity as invalid, so legitimate unassigned Fixed Income history could not migrate into Alternatives even though both source and destination were unassigned. Managed publish schema diffs did not replace that database function.
 
 **How to apply:** Prefer a PMS-specific database trigger that validates portfolio, tenant, and entity together with `IS NOT DISTINCT FROM`. Application behavior must also tolerate a retained old trigger: for provenance-linked unassigned transfers, keep the Fixed Income ledger authoritative and expose it as destination cash flows to every Alternatives reader. Never bypass the guard, drop history, or assign a fabricated owner merely to make an insert succeed.
+
+The read-time transfer fallback does not fix new cash-flow saves. Verify the actual production trigger attachment before claiming a save-error repair is live; correct local trigger declarations and republishing are not proof that the production attachment changed.
+
+**Why:** A later production inspection confirmed that new unassigned Alternatives investment batches still used the retained shared trigger, even though the workspace declared a null-safe PMS-specific guard.
+
+**How to apply:** Diagnose with read-only production trigger and parent-ownership checks. Obtain approval for the targeted production database-rule repair; do not work around it by changing financial records, fabricating an owner, or weakening tenant validation.
