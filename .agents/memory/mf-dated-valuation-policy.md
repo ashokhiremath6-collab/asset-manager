@@ -62,3 +62,9 @@ An exact AMFI scheme identity established by the strict current-NAV matcher must
 **Why:** Name-resolved ETF rows could display a verified current NAV but fail every earlier-date request because historical lookup discarded that verified scheme code and attempted identity again from missing raw identifiers.
 
 **How to apply:** Preserve the matched AMFI scheme code on the effective holding used by both the section and dashboard bridge. Do not replace strict plan, payout, alias, and ambiguity checks with fuzzy historical matching.
+
+Historical holding tables must retain supported purchase dates and dated remaining cost separately from period gain and XIRR. A missing NAV does not erase valid purchase evidence.
+
+**Why:** The date-filter projection omitted purchase metadata entirely, leaving cost and gain columns blank even for supported saved-entry positions. Period investment totals are not remaining purchase cost.
+
+**How to apply:** Saved-entry assumptions or complete dated acquisitions can establish cost. After redemptions, a single acquisition or equal unit costs establish remaining cost without a new lot-allocation policy; mixed-cost lots require reviewed allocation evidence. Preserve an explicit unavailable reason instead of substituting today's cost or selecting an unapproved FIFO/average-cost method.

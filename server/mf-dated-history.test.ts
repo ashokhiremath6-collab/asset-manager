@@ -83,6 +83,68 @@ test("dated MF units and market movement reconcile, and today retains the curren
   assert.equal(row.redemptions, 300); assert.equal(row.marketMovement, 700);
   assert.equal(row.gain, 700); assert.equal(r.totals[0].complete, true);
 });
+test("dated purchase columns follow the selected date rather than today's cost or later sale", async () => {
+  const source = { ...holding, purchaseDate: "2026-08-01", purchaseValue: 999999, avgCost: 999 };
+  const beforeSale = (await run({ holding: source, to: "2026-09-01" })).investments[0];
+  assert.equal(beforeSale.purchaseDate, "2026-08-01");
+  assert.equal(beforeSale.purchaseValue, 1000);
+  assert.equal(beforeSale.avgCost, 10);
+  assert.equal(beforeSale.gainValue, 200);
+  assert.equal(beforeSale.gainPct, 20);
+  const afterSale = (await run({ holding: source, to: "2026-09-06" })).investments[0];
+  assert.equal(afterSale.purchaseValue, 800);
+  assert.equal(afterSale.avgCost, 10);
+  assert.equal(afterSale.gainValue, 160);
+  assert.equal(source.purchaseValue, 999999, "the original source is never rewritten");
+});
+test("saved-entry purchase metadata and cost survive date changes without using future purchases", async () => {
+  const source = { ...holding, purchaseDate: "2026-08-01", purchaseValue: 800 };
+  const row = (await run({ holding: source, transactions: [], to: "2026-09-01" })).investments[0];
+  assert.equal(row.historyBasis, "saved_entries");
+  assert.equal(row.purchaseDate, "2026-08-01");
+  assert.equal(row.purchaseValue, 800);
+  assert.equal(row.avgCost, 10);
+  assert.equal(row.gainValue, 160);
+  const beforePurchase = (await run({ holding: source, transactions: [],
+    from: "2026-07-01", to: "2026-07-31" })).investments[0];
+  assert.equal(beforePurchase.purchaseDate, null);
+  assert.equal(beforePurchase.closingUnits, 0);
+  assert.equal(beforePurchase.purchaseValue, 0);
+});
+test("missing NAV does not erase supported purchase evidence, but gains stay unavailable", async () => {
+  const row = (await run({ to: "2026-09-01", value: async () => null })).investments[0];
+  assert.equal(row.purchaseDate, "2026-08-01");
+  assert.equal(row.purchaseValue, 1000);
+  assert.equal(row.avgCost, 10);
+  assert.equal(row.gainValue, null);
+  assert.equal(row.gainPct, null);
+});
+test("mixed purchase costs with redemptions do not invent a remaining lot allocation", async () => {
+  const txns = [
+    trade("first", "BUY", "2026-08-01", 50, 500),
+    trade("second", "BUY", "2026-08-02", 50, 1000),
+    trades[1],
+  ];
+  const beforeSale = (await run({ transactions: txns, to: "2026-09-01" })).investments[0];
+  assert.equal(beforeSale.purchaseValue, 1500);
+  assert.equal(beforeSale.avgCost, 15);
+  const afterSale = (await run({ transactions: txns, to: "2026-09-06" })).investments[0];
+  assert.equal(afterSale.purchaseDate, "2026-08-01");
+  assert.equal(afterSale.purchaseValue, null);
+  assert.equal(afterSale.avgCost, null);
+  assert.equal(afterSale.gainValue, null);
+  assert.match(afterSale.costBasisNote!, /lot-cost allocation/);
+});
+test("unreconciled history retains the saved date without borrowing the current cost", async () => {
+  const row = (await run({
+    holding: { ...holding, purchaseDate: "2026-08-01", purchaseValue: 800 },
+    transactions: [trades[1]],
+  })).investments[0];
+  assert.equal(row.purchaseDate, "2026-08-01");
+  assert.equal(row.purchaseValue, null);
+  assert.equal(row.avgCost, null);
+  assert.match(row.costBasisNote!, /reconciled/);
+});
 test("fully redeemed funds appear before exit and have zero units afterward", async () => {
   const r = await run({ holding: { ...holding, quantity: 0, currentValue: 0 },
     position: { closed: true }, transactions: [trades[0], trade("exit", "SELL", "2026-09-05", 100, 1500)] });

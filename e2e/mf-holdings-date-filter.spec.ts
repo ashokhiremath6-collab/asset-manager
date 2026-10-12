@@ -39,12 +39,13 @@ async function prepare(page: Page) {
     const row = { key: "past", name: `Historical Equity Fund ${date}`, accountId: "p",
       entityId: "a", entityName: "Owner A", folio: "123", currency: "INR",
       closingUnits: 100, endValue: 1500, endValuationDate: date, irrPct: 12.5,
+      purchaseDate: "2025-01-01", purchaseValue: 1000, avgCost: 10, gainValue: 500, gainPct: 50,
       historyBasis: "saved_entries", basisNote: "Based on saved purchase entries", reasons: [] };
     await route.fulfill({ json: { ...live, datedHistory: {
       from: params.get("historyFrom"), to: date, investments: [
         row,
         { ...row, key: "missing", name: "Fund with missing NAV", endValue: null,
-          irrPct: null, reasons: ["Verified NAV unavailable"] },
+          gainValue: null, gainPct: null, irrPct: null, reasons: ["Verified NAV unavailable"] },
         { ...row, key: "foreign", name: "Owner B Foreign Fund", entityId: "b",
           entityName: "Owner B", currency: "USD", endValue: 50 },
         { ...row, key: "exited", name: "Already Exited Fund", closingUnits: 0, endValue: 0 },
@@ -71,6 +72,8 @@ test("fund holdings date switches to scoped dated units and NAVs, retains gaps, 
   await expect(page.getByTestId("card-mf-summary")).toHaveCount(0);
   await expect(panel).toContainText("12.50%");
   await expect(panel).toContainText("100");
+  await expect(panel).toContainText("01-01-25");
+  await expect(panel).toContainText("50.00%");
   await expect(page.getByTestId("mf-dated-total-INR")).toContainText("Unavailable");
   await expect(page.getByTestId("mf-dated-total-USD")).toContainText("50.00");
   await expect(panel.getByText("Already Exited Fund", { exact: true })).toHaveCount(0);

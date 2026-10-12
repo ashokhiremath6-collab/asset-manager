@@ -51,6 +51,9 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
       groupId: row.entityId || "unassigned", groupLabel: row.entityName || "Unassigned",
       subLabel: row.entityName || "Unassigned", currency: row.currency,
       quantity, currentValue: value,
+      purchaseDate: row.purchaseDate ?? null,
+      purchaseValue: finite(row.purchaseValue), avgCost: finite(row.avgCost),
+      gainValue: finite(row.gainValue), gainPct: finite(row.gainPct),
       marketPrice: quantity != null && quantity > 0 && value != null ? value / quantity : null,
       priceDate: row.endValuationDate, valuationSource: "nav", irr: rate,
       performance: {
@@ -93,7 +96,7 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
           {summaries.map(summary => <p key={summary.currency} data-testid={`mf-dated-total-${summary.currency}`}>
             Historical value ({summary.currency}): {summary.value == null ? "Unavailable — incomplete coverage" : money(summary.value, summary.currency)}
           </p>)}
-          <p className="text-xs text-muted-foreground">Historical NAVs and saved transactions only. XIRR covers 1 April 2026 to the selected date, not lifetime returns. Missing evidence stays unavailable.</p>
+          <p className="text-xs text-muted-foreground">Historical NAVs and saved purchase evidence only. Purchase value is the supported remaining cost at the selected date; unrealised gain compares that cost with the dated value. XIRR covers 1 April 2026 to the selected date, not lifetime returns. Missing evidence stays unavailable.</p>
         </div>
         {!rows.length ? <p className="p-5 text-center text-muted-foreground">No fund holdings match this date and owner filter.</p>
           : viewMode === "list" ? <ChevronHoldingsTable rows={rows}
@@ -115,8 +118,8 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
         <details className="text-xs text-muted-foreground">
           <summary>Historical calculation notes</summary>
           <ul className="mt-2 space-y-2">{investments.filter((row: any) =>
-            row.basisNote || row.reasons?.length).map((row: any) =>
-            <li key={row.key}>{row.name} · {row.entityName || "Unassigned"}: {[row.basisNote, ...(row.reasons || [])].filter(Boolean).join(" ")}</li>)}</ul>
+            row.basisNote || row.costBasisNote || row.reasons?.length).map((row: any) =>
+            <li key={row.key}>{row.name} · {row.entityName || "Unassigned"}: {[row.basisNote, row.costBasisNote, ...(row.reasons || [])].filter(Boolean).join(" ")}</li>)}</ul>
         </details>
       </div>
     )}

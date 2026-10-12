@@ -22,6 +22,12 @@ export type DatedMfRow = PeriodInvestmentRow & {
   distributions: number; fees: number; marketMovement: number | null;
   historyBasis: "ledger" | "saved_entries";
   basisNote: string | null;
+  purchaseDate: string | null;
+  purchaseValue: number | null;
+  avgCost: number | null;
+  gainValue: number | null;
+  gainPct: number | null;
+  costBasisNote: string | null;
   retryable?: boolean;
 };
 
@@ -139,6 +145,28 @@ export async function buildDatedMfHistory(input: {
       };
       const valid = reasons.length === 0;
       const openingUnits = valid ? at(input.from) : null, closingUnits = valid ? at(input.to) : null;
+      const acquisitions = events.filter(e => e.date && e.date <= input.to && incoming.includes(e.action));
+      // Dates are retained source metadata, not proof that a partial ledger is complete.
+      const sourcePurchaseDate = purchaseDate && purchaseDate <= input.to ? purchaseDate : null;
+      const datedPurchaseDate = acquisitions.length
+        ? acquisitions.map(e => e.date!).sort()[0] : sourcePurchaseDate;
+      let purchaseValue: number | null = null;
+      let costBasisNote: string | null = null;
+      if (valid && closingUnits != null) {
+        const disposals = events.filter(e => e.date && e.date <= input.to && outgoing.includes(e.action));
+        if (closingUnits === 0) purchaseValue = 0;
+        else if (!disposals.length) purchaseValue = acquisitions.reduce((total, e) => total + e.amount, 0);
+        else {
+          // A single acquisition (or identical unit costs) establishes remaining
+          // cost without inventing a FIFO/average-cost policy for mixed lots.
+          const unitCosts = acquisitions.filter(e => e.units > 0).map(e => e.amount / e.units);
+          if (unitCosts.length && unitCosts.every(cost => Math.abs(cost - unitCosts[0]) < 1e-8))
+            purchaseValue = closingUnits * unitCosts[0];
+          else costBasisNote = "Historical remaining cost is unavailable: redemptions span different purchase costs and no reviewed lot-cost allocation is saved.";
+        }
+      } else costBasisNote = "Historical cost is unavailable until the dated unit history is reconciled; today's saved cost has not been substituted.";
+      const avgCost = purchaseValue != null && closingUnits != null && closingUnits > 0
+        ? purchaseValue / closingUnits : null;
       const retryDates = new Set<string>();
       async function boundary(units: number | null, date: string) {
         if (units == null) return null;
@@ -193,6 +221,9 @@ export async function buildDatedMfHistory(input: {
         ...flows.map(f => ({ ...f, date: new Date(f.date) })),
         { date: new Date(input.to), amount: end!.marketValue },
       ]) : null;
+      const gainValue = purchaseValue != null && end ? end.marketValue - purchaseValue : null;
+      const gainPct = gainValue != null && purchaseValue != null && purchaseValue > 0
+        ? gainValue / purchaseValue * 100 : null;
       investments.push({ key: p.id, retryable: retryDates.size > 0, currentHoldingId: p.closed ? null : p.id, name: p.companyName,
         assetClass, currency: p.currency, entityId: p.entityId || null, entityName: p.entityName,
         accountId: p.portfolioId, accountName: null, folio: h.accountId || null, status, reasons: [...new Set(reasons)],
@@ -202,6 +233,7 @@ export async function buildDatedMfHistory(input: {
         startValuationDate: start?.priceDate ?? null, endValuationDate: end?.priceDate ?? null,
         purchases, redemptions, switchIn, switchOut, distributions, fees, invested, withdrawn, gain,
         historyBasis: savedEntries || retainedSavedOpening ? "saved_entries" : "ledger", basisNote,
+        purchaseDate: datedPurchaseDate, purchaseValue, avgCost, gainValue, gainPct, costBasisNote,
         marketMovement: status === "ok" ? end!.marketValue - start!.marketValue - purchases - switchIn + redemptions + switchOut : null,
         irrPct: rate == null ? null : rate * 100, flows });
     }
