@@ -15,6 +15,12 @@ Financial balance differences strictly below ₹2,000 must not block app operati
 
 **How to apply:** Value a unit gap using the authoritative terminal valuation or mark and apply the same strict threshold to calculation and display. Exactly ₹2,000 remains material. Do not silently change quantities, costs, dates or cash flows, and do not invent a balancing transaction. Unknown pricing, foreign-currency values without verified INR conversion, missing identities, missing acquisition history, invalid amounts/dates and incomplete statement coverage cannot be presumed immaterial. Numerical materiality is not permission to waive write-time approval or review fingerprints.
 
+The user explicitly extended this materiality policy to PMS statement cost-plus-gain reconciliation during imports. Demonstrably sub-₹2,000 INR total differences must not prevent parsing or saving; retain each original reported amount.
+
+**Why:** On 2026-10-12 a 29-paise reconciliation gap blocked a Girik statement, and the user repeated that small real-world reconciliation differences must not become blockers.
+
+**How to apply:** Apply the same monetary boundary in both preview and save validation, comparing at paise precision. Preserve incomplete-report, invalid-value, ownership and initial-capital safeguards.
+
 Material discrepancy notices should include an actionable correction path, not just a warning.
 
 **Why:** The user explicitly requested a clear route to rectify discrepancies after approving warning-based output.

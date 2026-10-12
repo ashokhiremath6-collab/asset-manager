@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { normalizeExtractedCapitalFlows } from "./pms-capital-flows";
+import { IMMATERIAL_DIFFERENCE_INR } from "../shared/financial-materiality";
 export class PmsStatementValidationError extends Error { status = 422; }
 export class PmsStatementDuplicateError extends Error {
   status = 409;
@@ -69,14 +70,17 @@ export function classifyPmsStatement(raw: any): PmsCapitalEvidence {
 export function validatePmsValuation(evidence: PmsCapitalEvidence, currentValue: number | null) {
   if (currentValue == null || !Number.isFinite(currentValue) || currentValue < 0) return "A valid complete portfolio market value is required.";
   if (evidence.statementKind === "holdings") {
-    if (evidence.holdingsCost == null || evidence.unrealizedGain == null) {
+    if (evidence.holdingsCost == null || evidence.unrealizedGain == null
+      || !Number.isFinite(evidence.holdingsCost) || !Number.isFinite(evidence.unrealizedGain)) {
       return "The holdings report's complete Total Strategy Value cost and unrealised gain are missing. Upload the complete report; partial pages cannot establish the account valuation.";
     }
     const expected = evidence.holdingsCost + evidence.unrealizedGain;
-    // Do not let a large account value widen tolerance enough to hide OCR
-    // digit errors. These are monetary totals, not rounded return estimates.
-    if (Math.abs(expected - currentValue) > 0.05) {
-      return "Holdings cost + unrealised gain does not equal market value. Check the column headings and complete Total Strategy Value row before saving.";
+    // PMS statement amounts are INR. The user explicitly approved applying
+    // the existing materiality rule to this import guard, not rewriting totals.
+    // Compare at paise precision so floating-point noise cannot change the boundary.
+    const differencePaise = Math.round(Math.abs(expected - currentValue) * 100);
+    if (!Number.isFinite(expected) || differencePaise >= IMMATERIAL_DIFFERENCE_INR * 100) {
+      return "Holdings cost + unrealised gain does not equal market value: the difference is ₹2,000 or more. Check the column headings and complete Total Strategy Value row before saving.";
     }
   }
   return null;

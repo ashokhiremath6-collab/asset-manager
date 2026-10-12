@@ -43,7 +43,35 @@ test("conflicting confirmed initial capital blocks imports; repeats and backdate
 test("negative holdings gain reconciles without forcing market value above cost", () => {
   const evidence = classifyPmsStatement({ statementKind: "holdings", holdingsCost: 1000, unrealizedGain: -400 });
   assert.equal(validatePmsValuation(evidence, 600), null);
-  assert.match(validatePmsValuation(evidence, 603.70)!, /does not equal/);
+  assert.equal(validatePmsValuation(evidence, 603.70), null);
+  assert.match(validatePmsValuation(evidence, 2600)!, /does not equal/);
+});
+test("Girik's 29-paise difference does not block or rewrite statement evidence", () => {
+  const evidence = classifyPmsStatement({
+    statementKind: "holdings", holdingsCost: 43062634.78, unrealizedGain: 8732875,
+  });
+  const original = structuredClone(evidence);
+  assert.equal(validatePmsValuation(evidence, 51795510.07), null);
+  assert.deepEqual(evidence, original);
+});
+test("PMS reconciliation applies the INR materiality boundary in both directions", () => {
+  const evidence = classifyPmsStatement({
+    statementKind: "holdings", holdingsCost: 100000, unrealizedGain: 20000,
+  });
+  for (const sign of [-1, 1]) {
+    assert.equal(validatePmsValuation(evidence, 120000 + sign * 1999.99), null);
+    assert.match(validatePmsValuation(evidence, 120000 + sign * 2000)!, /₹2,000 or more/);
+    assert.match(validatePmsValuation(evidence, 120000 + sign * 3000)!, /₹2,000 or more/);
+  }
+});
+test("materiality never waives missing or invalid valuation evidence", () => {
+  const evidence = classifyPmsStatement({
+    statementKind: "holdings", holdingsCost: 100000, unrealizedGain: 20000,
+  });
+  for (const value of [null, NaN, Infinity, -1])
+    assert.match(validatePmsValuation(evidence, value)!, /valid complete/);
+  for (const value of [null, NaN, Infinity])
+    assert.match(validatePmsValuation({ ...evidence, holdingsCost: value }, 120000)!, /missing/);
 });
 test("review evidence is bound to file, tenant, and actor and cannot be changed by the browser", () => {
   const evidence = classifyPmsStatement({ statementKind: "holdings", holdingsCost: 1000, unrealizedGain: -400 });
