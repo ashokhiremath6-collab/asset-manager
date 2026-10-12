@@ -14,3 +14,9 @@ The read-time transfer fallback does not fix new cash-flow saves. Verify the act
 **Why:** A later production inspection confirmed that new unassigned Alternatives investment batches still used the retained shared trigger, even though the workspace declared a null-safe PMS-specific guard.
 
 **How to apply:** Diagnose with read-only production trigger and parent-ownership checks. Obtain approval for the targeted production database-rule repair; do not work around it by changing financial records, fabricating an owner, or weakening tenant validation.
+
+For an approved manual ownership data correction, prefer one guarded, atomic SQL statement if the production SQL runner fails to execute a selected multi-statement batch.
+
+**Why:** Repeated batch Run attempts showed no results or ownership change, while the per-statement triangle successfully executed a read-only connection test. The cause of the batch UI behavior was not established.
+
+**How to apply:** Keep all ownership checks and concurrency locks inside the single statement; verify the actual production records afterward. A zero-row write result alone does not prove success.
