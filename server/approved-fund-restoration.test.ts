@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { approvedFund as f, approvedFundHistoryMatches, approvedFundHistorySummary,
-  projectApprovedFundRestorationLinks } from "./approved-fund-restoration";
+  projectApprovedFundRestorationLinks, approvedFundUnitDifferenceAllowance } from "./approved-fund-restoration";
 import { approvedFundRows, restoredFundPosition } from "./test-fixtures/approved-fund-restoration";
 import { projectInvestmentPositionLinks } from "./investment-position-links";
 
@@ -46,4 +46,17 @@ test("duplicate targets and unapproved records are not automatically associated"
   assert.deepEqual(projectApprovedFundRestorationLinks([target], [...rows, unrelated]).at(-1), unrelated);
   assert.equal(projectApprovedFundRestorationLinks([], rows), rows);
   assert.equal(f.quantity, 40400);
+});
+test("approved unit allowance applies only to the unchanged restored position and full history", () => {
+  const rows = approvedFundRows(), h = restoredFundPosition(), saved = structuredClone(rows);
+  assert.ok(Math.abs(approvedFundUnitDifferenceAllowance(h, rows)! - 0.97137451172) < 1e-7);
+  const projected = projectApprovedFundRestorationLinks([h], rows);
+  assert.ok(approvedFundUnitDifferenceAllowance(h, projected)! > 0.971);
+  assert.equal(approvedFundUnitDifferenceAllowance({ ...h, quantity: 40399 }, rows), null);
+  assert.equal(approvedFundUnitDifferenceAllowance({ ...h, accountId: "other" }, rows), null);
+  assert.equal(approvedFundUnitDifferenceAllowance({ ...h, rawRowJson: {} }, rows), null);
+  assert.equal(approvedFundUnitDifferenceAllowance(h, rows.slice(1)), null);
+  assert.equal(approvedFundUnitDifferenceAllowance(h, rows.map((r, i) => i ? r : { ...r, quantity: 10001 })), null);
+  assert.equal(approvedFundUnitDifferenceAllowance(h, rows.map(r => ({ ...r, tenantId: "other" }))), null);
+  assert.deepEqual(rows, saved);
 });

@@ -6,6 +6,7 @@ import { calculateXIRR } from "@shared/xirr";
 import { selectCurrentLedgerVersions, selectHoldingLedgerRows } from "./holding-xirr-cashflows";
 import { historicalHoldingValue, RetryableMfNavError, type HistoricalHoldingValue } from "./historical-gains-valuation";
 import { holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
+import { approvedFundUnitDifferenceAllowance } from "./approved-fund-restoration";
 
 type Trade = Parameters<typeof selectCurrentLedgerVersions>[0][number] & {
   action?: string | null; tradeDate?: string | null; valueDate?: string | null;
@@ -74,11 +75,15 @@ export async function buildDatedMfHistory(input: {
         typeof h.purchaseValue === "number" && Number.isFinite(h.purchaseValue) && h.purchaseValue > 0 &&
         typeof h.quantity === "number" && Number.isFinite(h.quantity) && h.quantity > 0;
       const retainedSavedOpening = owned.some(t => String(t.id || "").startsWith("retained-debt-opening:"));
-      const basisNote = savedEntries
+      const approvedUnitDifference = approvedFundUnitDifferenceAllowance(h, input.transactions);
+      const sourceBasisNote = savedEntries
         ? "Based on current entries: treats the saved current units as acquired on the saved purchase date for the saved purchase value, with no intervening unit movements. This is an assumption, not a verified transaction ledger."
         : retainedSavedOpening
           ? "Based on the retained pre-redemption debt register: restores the saved purchase date, units and purchase value preserved in the correction audit history, then applies the linked redemption."
         : null;
+      const basisNote = [sourceBasisNote, approvedUnitDifference != null
+        ? "The user-approved 0.971-unit terminal difference is non-blocking for this Digital India position only. The saved 40,400-unit holding and all recorded transactions remain unchanged; historical units follow the recorded history."
+        : null].filter(Boolean).join(" ") || null;
        const reasons: string[] = [...(h.datedHistoryReasons || [])];
       if (!owned.length && !savedEntries) reasons.push(relatedHistory
         ? "Existing transaction history needs a valid position link or review; saved entries have not replaced it."
@@ -135,7 +140,7 @@ export async function buildDatedMfHistory(input: {
         const terminalRoundoffTolerance = h.roundoff?.terminalDate === date ? 0.1 : normalTolerance;
         if (balance < -terminalRoundoffTolerance) reasons.push("Redemptions exceed acquired units; opening evidence is missing.");
       }
-      const terminalUnitsTolerance = h.roundoff ? 0.1 : normalTolerance;
+      const terminalUnitsTolerance = h.roundoff ? 0.1 : Math.max(normalTolerance, approvedUnitDifference ?? 0);
       if (!Number.isFinite(Number(h.quantity)) || Math.abs(balance - Number(h.quantity)) > terminalUnitsTolerance)
         reasons.push("Recorded unit movements do not reconcile to the current position.");
       const at = (date: string) => {

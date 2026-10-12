@@ -96,7 +96,13 @@ The reviewed Digital India Regular IDCW fund is still held, and the user confirm
 
 **Why:** The user expressly confirmed continuing ownership after the read-only review found no matching register position, then approved the specific restoration while preserving and disclosing the history differences.
 
-**How to apply:** Restore only this approved position and its history continuity. Preserve the confirmed current figures separately from retained transaction evidence; never invent a redemption, fee or purchase, dismiss the unit discrepancy as rounding, or label its XIRR verified merely because its reference is repaired.
+**How to apply:** Restore only this approved position and its history continuity. Preserve the confirmed current figures separately from retained transaction evidence; never invent a redemption, fee or purchase, describe the discrepancy as rounding, or label its XIRR verified merely because its reference is repaired.
+
+On 2026-10-12 the user explicitly approved ignoring Digital India's approximately 0.971-unit terminal difference as a calculation blocker, without changing the confirmed holding or transactions.
+
+**Why:** The user instructed: “0.971 unit difference is to be ignored.” This supersedes the earlier blocker for that individually reviewed fund only, not reconciliation checks generally.
+
+**How to apply:** Permit the unchanged approved Digital India history and restoration receipt to pass the terminal-unit comparison; retain recorded historical units and disclose the exception. Changed source evidence, other funds, missing cash flows and switch-link gaps remain subject to their existing checks.
 
 The user clarified that the reviewed HDFC Overnight position retains a small balance after the original April purchase and subsequent switches; the removed entry must not be interpreted as a fully exited investment. They subsequently confirmed the workbook's owner/folio identity and approved the exact source-fund history replacement plus residual restoration.
 

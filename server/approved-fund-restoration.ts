@@ -56,6 +56,20 @@ export function isApprovedFundRestoration(h: any): boolean {
     receipt?.confirmedOn === approvedFund.confirmedOn;
 }
 
+/** User-approved exception for this unchanged Digital India history only. */
+export function approvedFundUnitDifferenceAllowance(h: any, trades: any[]): number | null {
+  if (!isApprovedFundRestoration(h) || h.quantity !== approvedFund.quantity || !h.portfolioId) return null;
+  const reviewed = trades.filter(t => t.appliedHoldingId === approvedFund.holdingId);
+  if (reviewed.some(t => t.tenantId !== approvedFund.tenantId ||
+    t.entityId !== approvedFund.entityId || t.currency !== "INR" ||
+    ![approvedFund.sourcePortfolioId, h.portfolioId].includes(t.portfolioId))) return null;
+  // The existing read-time restoration changes only the portfolio association.
+  const source = reviewed.map(t => ({ ...t, portfolioId: approvedFund.sourcePortfolioId }));
+  if (!approvedFundHistoryMatches(source)) return null;
+  const difference = approvedFundHistorySummary(source).unitDifference;
+  return Math.abs(difference) + 1e-8;
+}
+
 /** Reconnect only this approved source. Stored book, dates, amounts and audit IDs stay intact. */
 export function projectApprovedFundRestorationLinks<T extends {
   id?: string; tenantId?: string | null; portfolioId?: string | null;

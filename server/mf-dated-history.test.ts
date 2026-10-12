@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildDatedMfHistory } from "./mf-dated-history";
 import { RetryableMfNavError } from "./historical-gains-valuation";
+import { approvedFundRows, restoredFundPosition } from "./test-fixtures/approved-fund-restoration";
+import { projectApprovedFundRestorationLinks } from "./approved-fund-restoration";
 const holding = { id: "h", portfolioId: "book", companyName: "Equity Fund", isin: "INFTEST",
   currency: "INR", entityId: "owner", entityName: "Owner", quantity: 80, currentValue: 1600,
   valuation: { asOfDate: "2026-09-18" } };
@@ -144,6 +146,22 @@ test("unreconciled history retains the saved date without borrowing the current 
   assert.equal(row.purchaseValue, null);
   assert.equal(row.avgCost, null);
   assert.match(row.costBasisNote!, /reconciled/);
+});
+test("Digital India's individually approved unit difference no longer blocks dated history", async () => {
+  const h = { ...restoredFundPosition(), valuation: { asOfDate: "2026-09-18" } };
+  const txns = projectApprovedFundRestorationLinks([h], approvedFundRows());
+  const before = structuredClone({ h, txns });
+  const row = (await run({ holding: h, transactions: txns, from: "2026-04-01", to: "2026-07-10" })).investments[0];
+  assert.equal(row.status, "ok");
+  assert.ok(row.closingUnits! > 37792 && row.closingUnits! < 37793);
+  assert.ok(row.endValue! > 0);
+  assert.notEqual(row.irrPct, null);
+  assert.match(row.basisNote!, /user-approved 0.971-unit/);
+  assert.deepEqual({ h, txns }, before);
+  const notApproved = (await run({ holding: { ...h, rawRowJson: {} }, transactions: txns,
+    from: "2026-04-01", to: "2026-07-10" })).investments[0];
+  assert.equal(notApproved.closingUnits, null);
+  assert.match(notApproved.reasons.join(" "), /do not reconcile/);
 });
 test("fully redeemed funds appear before exit and have zero units afterward", async () => {
   const r = await run({ holding: { ...holding, quantity: 0, currentValue: 0 },
