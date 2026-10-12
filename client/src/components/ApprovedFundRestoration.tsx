@@ -5,6 +5,7 @@ const endpoints = {
   "digital-india": "/api/portfolio-integrity/digital-india-restoration",
   "hdfc-overnight": "/api/portfolio-integrity/hdfc-overnight-repair",
   "hdfc-flexi-october": "/api/portfolio-integrity/hdfc-flexi-october-purchase",
+  "hdfc-balanced-advantage": "/api/portfolio-integrity/hdfc-balanced-advantage-repair",
 };
 type RepairStatus = {
   applicable: boolean; applied?: boolean; appliedAt?: string | null; canApply?: boolean; message?: string;
@@ -23,6 +24,7 @@ export function ApprovedFundRestoration({ kind = "digital-india" }: {
   const endpoint = endpoints[kind];
   const overnight = kind === "hdfc-overnight";
   const hdfcFlexiOctober = kind === "hdfc-flexi-october";
+  const balanced = kind === "hdfc-balanced-advantage";
   const client = useQueryClient();
   const status = useQuery({ queryKey: [`approved-${kind}-restoration`],
     queryFn: () => statusRequest(endpoint), retry: false, staleTime: 0 });
@@ -49,16 +51,28 @@ export function ApprovedFundRestoration({ kind = "digital-india" }: {
       status.data?.applied && Number.isFinite(appliedAt) &&
       Date.now() >= appliedAt + 7 * 24 * 60 * 60 * 1000) return null;
   return <section className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2"
-    aria-label={overnight ? "Approved HDFC Overnight fund repair" : hdfcFlexiOctober
+    aria-label={balanced ? "Approved HDFC Balanced Advantage fund repair" : overnight ? "Approved HDFC Overnight fund repair" : hdfcFlexiOctober
       ? "Approved HDFC Flexi Cap October SIP repair" : "Approved Digital India fund repair"}
     data-testid="approved-fund-restoration">
-    <h2 className="font-semibold text-sm">{overnight
+    <h2 className="font-semibold text-sm">{balanced
+      ? "HDFC Balanced Advantage — approved history correction" : overnight
       ? "HDFC Overnight fund — approved statement repair" : hdfcFlexiOctober
         ? "HDFC Flexi Cap — approved October SIP" : "Digital India fund — approved restoration"}</h2>
     {status.isError || status.data?.message ?
       <p role="alert" className="text-sm">{status.data?.message || status.error?.message}</p> :
       <>
-        {hdfcFlexiOctober ? <>
+        {balanced ? <>
+          <p className="text-sm">
+            {status.data?.applied ? "Applied: " : "Ready to apply: "}
+            Folio 42021379: restore 64,360.13 units and the original saved purchase basis of ₹3,57,46,889.39.
+            Reverse only the four rejected July–September redemptions and correct 15 purchase entries to switch-ins.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            All original evidence and June redemptions are retained. No other fund or bank balance changes.
+            Source-fund switch links and combined-fund XIRR remain unverified.
+            {status.data?.applied && " This confirms the saved repair; subsequent activity may change the balance."}
+          </p>
+        </> : hdfcFlexiOctober ? <>
           <p className="text-sm">
             {status.data?.applied ? "Applied: " : "Ready to apply: "}
             Folio 42892646. Purchase dated 7 October 2026: 1.016 units at NAV ₹1,967.695;

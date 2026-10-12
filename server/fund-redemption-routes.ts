@@ -13,11 +13,13 @@ import { storage } from "./storage";
 import { registerApprovedFundRestorationRoutes } from "./approved-fund-restoration-routes";
 import { registerApprovedOvernightRepairRoutes } from "./approved-overnight-repair-routes";
 import { registerApprovedFlexiOctoberPurchaseRoutes } from "./approved-flexi-october-purchase-routes";
+import { registerBalancedRepairRoutes } from "./approved-balanced-advantage-repair-routes";
 
 export function registerFundRedemptionRoutes(app: Express) {
   registerApprovedFundRestorationRoutes(app);
   registerApprovedOvernightRepairRoutes(app);
   registerApprovedFlexiOctoberPurchaseRoutes(app);
+  registerBalancedRepairRoutes(app);
   app.get("/api/fund-history/link/preview", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res);
     if (!tenantId || !await checkTenantRole(req, res, tenantId, "analyst")) return;
