@@ -23,6 +23,7 @@ import { reviewedPatelMutationBlocked } from "./reviewed-patel-history";
 import { reviewedJyotiMutationBlocked } from "./reviewed-jyoti-history";
 import { reviewedFullHistoryMutationBlocked } from "./reviewed-full-stock-histories";
 import { reviewedVarunCostLock } from "./reviewed-varun-purchase-cost";
+import { isReviewedDemergerLeg } from "./reviewed-demerger-cost-basis";
 
 // Lock receipts reuse the existing append-only, tenant-isolated correction
 // journal. They are metadata, not holdings corrections or financial events.
@@ -221,7 +222,8 @@ export function projectLockedStockLedger<T extends Row>(current: Row[], trades: 
           || (row.contractNoteImportId && lock.baseline.reviewedEvidenceIsin
             && clean(row.isin) === clean(lock.baseline.reviewedEvidenceIsin)))
         && assetDateToIso(row.tradeDate)!
-        < lock.throughDate && !retired.has(row.id)) {
+        < lock.throughDate && !retired.has(row.id)
+        && !isReviewedDemergerLeg(row, trades, current)) {
         return { ...row, reconciliationLockExcluded: true,
           positionLinkReason: "New evidence predates protected history and requires explicit review." };
       }

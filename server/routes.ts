@@ -272,6 +272,7 @@ import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { projectDemergerDisplayDates } from "./stock-demerger-history-links";
+import { demergerStockAssignments } from "./demerger-stock-category";
 import { isReviewedIrbPortfolio, projectReviewedIrbHolding, calculateReviewedIrbComparison,
   reviewedIrbHoldingPerformance } from "./reviewed-irb-history";
 import { registerStockHistoryLockRoutes } from "./stock-history-lock-routes";
@@ -9448,10 +9449,10 @@ export async function registerRoutes(
             terminalDate: valuationDate,
           })
         : null;
-      const categoryAllocations = findStockAssignments(
-        { ...h, ticker: h.ticker || sym || null },
-        categoryAssignments,
-      );
+      const categoryAllocations = portfolio.type === "DIRECT_EQUITY"
+        ? demergerStockAssignments(tenantId, { ...h, ticker: h.ticker || sym || null },
+            displayHoldings, ledgerTransactions, categoryAssignments)
+        : findStockAssignments({ ...h, ticker: h.ticker || sym || null }, categoryAssignments);
       const resolvedCategoryAllocations = categoryAllocations.map((assignment) => ({
         id: assignment.categoryId,
         name: assignment.categoryName,

@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reviewedFifoDemerger as approval, reviewedDemergerCostBasis } from "./reviewed-demerger-cost-basis";
+import { reviewedFifoDemerger as approval, reviewedDemergerCostBasis, isReviewedDemergerLeg } from "./reviewed-demerger-cost-basis";
 import { replayDemergerHistory, datedDemergerProjection } from "./stock-demerger-history";
 import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
 import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history";
+import { projectLockedStockLedger } from "./stock-history-locks";
+import { projectDemergerDisplayDates } from "./stock-demerger-history-links";
+import { demergerStockAssignments } from "./demerger-stock-category";
 
 const scope = { tenantId: approval.tenantId, entityId: approval.entityId,
   portfolioId: approval.portfolioId, currency: "INR" };
 function fixture(gap = 0) {
   const parent = { ...scope, id: approval.sourceHoldingId, companyName: "Original Company",
+    securityId: "original-security",
     quantity: 24900, purchaseValue: 8641935.24, purchaseDate: "2024-06-12", currentValue: 4031310 };
   const child = { ...scope, id: approval.receivingHoldingId, companyName: "Receiving Company",
+    isin: "INE2WKE01011", ticker: "TRIVENIPT",
     quantity: 8300, purchaseValue: 1337204.76, purchaseDate: "2024-06-12", currentValue: 5393340 };
   const merger = { actionType: "DEMERGER", oldQuantity: 24900, originalCost: 9979140,
-    sourceHoldingId: approval.sourceHoldingId,
+    sourceHoldingId: approval.sourceHoldingId, newIsin: "INE2WKE01011",
     costAllocationPercent: 13.4, receivedQuantity: 8300, eligibilityDate: "2026-07-22",
     mergerDate: "2026-07-28", fractionalCash: 0, cashDate: null };
   const purchases = [
@@ -37,7 +42,7 @@ function fixture(gap = 0) {
     appliedHoldingId: parent.id, name: parent.companyName, quantity: 24900, tradeDate: merger.eligibilityDate,
     evidenceJson: { merger, carriedCost: child.purchaseValue, fractionalCost: 0 } };
   const out = { ...base, id: approval.sourceTransactionId, action: "MERGER_OUT" };
-  const retained = { ...base, id: "retained", action: "MERGER_IN",
+  const retained = { ...base, id: approval.retainedTransactionId, action: "MERGER_IN",
     evidenceJson: { ...base.evidenceJson, carriedCost: parent.purchaseValue, demergerLeg: "RETAINED" } };
   const receiving = { ...base, id: approval.receivingTransactionId, action: "MERGER_IN", appliedHoldingId: child.id,
     name: child.companyName, quantity: child.quantity, tradeDate: merger.mergerDate };
@@ -48,6 +53,71 @@ function report(f = fixture()) {
     ledgerRows: prepareDirectStockWorkingHistory(f.holdings, f.trades),
     terminalDate: "2026-09-15", includeWorkingHistory: true });
 }
+
+test("protected source cash history keeps the exact approved demerger, both XIRRs and allotment date", () => {
+  const f = fixture();
+  const original = structuredClone(f);
+  const lock = { ...scope, version: 2, positionId: approval.sourceHoldingId,
+    holdingId: approval.sourceHoldingId, throughDate: "2026-10-13", baseline: {},
+    transactions: f.rows, retiredTransactionIds: [], confirmedAt: "2026-10-13", fingerprint: "test" };
+  const unapproved = { ...f.rows[0], id: "unapproved-backdated-buy" };
+  const locked = projectLockedStockLedger(f.holdings, [...f.trades, unapproved], [lock]);
+  assert.equal(locked.find(r => r.id === unapproved.id)?.reconciliationLockExcluded, true);
+  for (const id of [approval.sourceTransactionId, approval.retainedTransactionId, approval.receivingTransactionId])
+    assert.notEqual(locked.find(r => r.id === id)?.reconciliationLockExcluded, true);
+  const result = buildDirectEquityCompleteHistory({ holdings: f.holdings,
+    ledgerRows: prepareDirectStockWorkingHistory(f.holdings, locked),
+    terminalDate: "2026-09-15", includeWorkingHistory: true });
+  assert.equal(result.currencies[0].securities.length, 2);
+  for (const s of result.currencies[0].securities) {
+    assert.equal(s.demergerFlowsVerified, true, JSON.stringify(s.reconciliation));
+    assert.notEqual(s.xirrPct, null);
+    assert.notEqual(s.currentHoldingsXirrPct, null);
+  }
+  assert.equal(projectDemergerDisplayDates(scope.tenantId, f.holdings, locked)[1]
+    .demergerAllotmentDate, "2026-07-28");
+  assert.deepEqual(f, original);
+});
+
+test("the lock exemption cannot approve another event, owner, book, currency, modified or incomplete legs", () => {
+  const f = fixture();
+  assert.equal(isReviewedDemergerLeg(f.out, f.trades, f.holdings), true);
+  for (const changed of [
+    { id: "another" }, { linkedEventId: "another" }, { entityId: "another" },
+    { tenantId: "another" }, { portfolioId: "another" }, { currency: "USD" },
+    { amount: 1 }, { action: "BUY" }, { quantity: 24901 },
+    { correctionOfTransactionId: "other" }, { reversalOfTransactionId: "other" },
+  ]) {
+    const row = { ...f.out, ...changed };
+    assert.equal(isReviewedDemergerLeg(row, f.trades.map(t => t.id === f.out.id ? row : t), f.holdings), false);
+  }
+  assert.equal(isReviewedDemergerLeg(f.out, f.trades.slice(0, -1), f.holdings), false);
+  assert.equal(isReviewedDemergerLeg(f.out, f.trades, f.holdings.slice(0, 1)), false);
+  assert.equal(isReviewedDemergerLeg(f.out, [...f.trades, { ...f.receiving, id: "duplicate" }], f.holdings), false);
+});
+
+test("receiving Triveni shares default to the owner's full Stocks India 2 allocation without changing saved assignments", () => {
+  const f = fixture();
+  const assignments = [{ securityId: "original-security", normalizedIsin: null, normalizedTicker: null,
+    categoryId: "stocks-two", categoryName: "Stocks India 2", ownerKey: `id:${scope.entityId}`, allocatedQuantity: 24900 }];
+  const original = structuredClone(assignments);
+  const [parent, child] = f.holdings;
+  assert.deepEqual(demergerStockAssignments(scope.tenantId, parent, f.holdings, f.trades, assignments), assignments);
+  const derived = demergerStockAssignments(scope.tenantId, child, f.holdings, f.trades, assignments);
+  assert.equal(derived[0]?.categoryName, "Stocks India 2");
+  assert.equal(derived[0]?.allocatedQuantity, 8300);
+  const explicit = { ...assignments[0], securityId: null, normalizedIsin: child.isin!,
+    categoryId: "explicit-choice", categoryName: "Another group", allocatedQuantity: 8300 };
+  assert.deepEqual(demergerStockAssignments(scope.tenantId, child, f.holdings, f.trades,
+    [...assignments, explicit]), [explicit]);
+  for (const changes of [{ ownerKey: "id:another" }, { allocatedQuantity: 100 },
+    { categoryName: "Another group" }, { ownerKey: null }]) {
+    assert.deepEqual(demergerStockAssignments(scope.tenantId, child, f.holdings, f.trades,
+      assignments.map(a => ({ ...a, ...changes }))), []);
+  }
+  assert.deepEqual(demergerStockAssignments("another-tenant", child, f.holdings, f.trades, assignments), []);
+  assert.deepEqual(assignments, original);
+});
 
 test("reviewed FIFO approval is bound to the exact tenant, owner, book, event, currency and both immutable action legs", () => {
   const f = fixture();

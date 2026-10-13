@@ -3,6 +3,11 @@ name: Merger share accounting
 description: Non-cash exchanges, carried cost, fractional cash, and conservative return calculations.
 ---
 
+A history protection receipt must not silently exclude an already-approved non-cash demerger that predates its coverage date.
+
+**Why:** Purchase/sale baseline protection and corporate-action approval are separate evidence. Treating an approved action as an unapproved backdated purchase loses both receiving-company returns and allotment provenance.
+
+**How to apply:** Preserve only the intact, exactly reviewed action with its scoped source and receiving positions. Keep retired transactions, unapproved replacements and unrelated backdated purchases excluded; never create a purchase to restore XIRR.
 Merger share receipts and surrenders are non-cash movements, never synthetic BUY/SELL transactions. Convert only the same owner's exact original position, or explicitly enter an absent predecessor. Preserve original cost and purchase dates; allocate fractional-share cost separately from actual cash received.
 
 **Why:** Treating merger receipts as new purchases invents contributions and resets investment history. Normal transaction reversals can restore shares to the wrong position or undo just half of an exchange.
