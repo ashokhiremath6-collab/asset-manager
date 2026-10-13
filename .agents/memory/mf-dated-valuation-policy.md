@@ -63,6 +63,12 @@ An exact AMFI scheme identity established by the strict current-NAV matcher must
 
 **How to apply:** Preserve the matched AMFI scheme code on the effective holding used by both the section and dashboard bridge. Do not replace strict plan, payout, alias, and ambiguity checks with fuzzy historical matching.
 
+For read-only return audits, an unavailable current AMFI feed is not proof that a holding lacks a scheme identity. Reuse an exact ISIN-to-scheme mapping from the trusted persisted AMFI snapshot, then independently fetch the dated NAVs.
+
+**Why:** A current-feed lookup returned no mappings for every fund in an audit, although the production snapshot retained all exact identities and the historical NAV service successfully supplied the required dates.
+
+**How to apply:** Keep identity evidence separate from current-feed availability. Do not use fuzzy names, assume zero values, or run a cache-refresh writer merely to perform a read-only audit.
+
 Historical holding tables must retain supported purchase dates and dated remaining cost separately from period gain and XIRR. A missing NAV does not erase valid purchase evidence.
 
 Unmatched counter-fund switch links must not erase independently reconciled destination units or verified dated NAV values. Keep the switch warning and performance unavailable.
