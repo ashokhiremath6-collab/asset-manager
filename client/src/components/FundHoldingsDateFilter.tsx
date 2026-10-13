@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 
-const FIRST_DATE = "2026-04-01";
+const DEFAULT_START_DATE = "2026-04-01";
 const finite = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 const money = (value: number, currency: string) =>
@@ -20,27 +21,31 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
   viewMode: "list" | "cards";
   portfolios: any[];
 }) {
+  const [startDate, setStartDate] = useState(DEFAULT_START_DATE);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  const valid = !!date && assetDateToIso(date) === date && date >= FIRST_DATE && date <= today;
+  const valid = !!date && !!startDate && assetDateToIso(startDate) === startDate &&
+    assetDateToIso(date) === date && startDate < date && date <= today;
   const query = useQuery<any>({
-    queryKey: ["mf-consolidated", "holdings-date", date],
+    queryKey: ["mf-consolidated", "holdings-date", startDate, date],
     enabled: valid,
     staleTime: 60_000,
     retry: false,
     queryFn: async ({ signal }) => {
-      const params = new URLSearchParams({ historyFrom: FIRST_DATE, historyTo: date });
+      const params = new URLSearchParams({ historyFrom: startDate, historyTo: date });
       const response = await fetch(`/api/portfolios/mf-consolidated?${params}`, {
         credentials: "include", signal,
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.message || "Dated fund holdings could not be loaded.");
-      if (body.datedHistory?.to !== date || !Array.isArray(body.datedHistory?.investments))
-        throw new Error("The fund history response does not match the selected holdings date.");
+      if (body.datedHistory?.from !== startDate || body.datedHistory?.to !== date ||
+          !Array.isArray(body.datedHistory?.investments))
+        throw new Error("The fund history response does not match the selected period.");
       return body.datedHistory;
     },
   });
   // Never substitute the live holdings response for a historical response.
-  const investments = (query.data?.to === date ? query.data.investments : [])
+  const matchesPeriod = valid && query.data?.from === startDate && query.data?.to === date;
+  const investments = (matchesPeriod ? query.data.investments : [])
     .filter((row: any) => matchesOwner(row) && row.closingUnits !== 0);
   const rows: ChevronRow[] = investments.map((row: any) => {
     const quantity = finite(row.closingUnits);
@@ -59,7 +64,7 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
       performance: {
         rateUnit: "percentage-points", calculatedXirr: rate, reportedXirr: null,
         calculationStatus: rate == null ? "incomplete" : "ok", asOfDate: date,
-        calculationBasis: `Period XIRR from ${formatAssetDate(FIRST_DATE)} to ${formatAssetDate(date)}. ${row.basisNote || "Saved dated transactions and historical NAVs."}`,
+        calculationBasis: `Period XIRR from ${formatAssetDate(startDate)} to ${formatAssetDate(date)}. ${row.basisNote || "Saved dated transactions and historical NAVs."}`,
         unavailableReason: rate == null ? (row.reasons || []).join(" ") || "Insufficient dated evidence." : null,
       },
     };
@@ -74,29 +79,40 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
   return <section className="space-y-4" data-testid="mf-holdings-date-filter">
     <div className="flex flex-wrap items-end gap-2">
       <div>
-        <Label htmlFor="mf-holdings-date">Holdings date</Label>
+        <Label htmlFor="mf-xirr-start-date">Start date</Label>
+        <Input id="mf-xirr-start-date" type="date" className="w-44"
+          aria-label="Equity mutual funds XIRR start date" data-testid="input-mf-xirr-start-date"
+          max={date || today} value={startDate}
+          onChange={event => {
+            setStartDate(event.target.value);
+            if (!date) onChange(today);
+          }} />
+      </div>
+      <div>
+        <Label htmlFor="mf-holdings-date">End date / holdings date</Label>
         <Input id="mf-holdings-date" type="date" className="w-44"
           aria-label="Equity mutual funds holdings date" data-testid="input-mf-holdings-date"
-          min={FIRST_DATE} max={today} value={date || today}
+          min={startDate || undefined} max={today} value={date || today}
           onChange={event => onChange(event.target.value)} />
       </div>
       <Button variant="outline" onClick={() => onChange("")}
         data-testid="button-mf-current-holdings">Current holdings</Button>
     </div>
     {date && (
-      !valid ? <p role="alert">Choose a valid holdings date from {formatAssetDate(FIRST_DATE)} through {formatAssetDate(today)}.</p>
+      !valid ? <p role="alert">Choose valid start and end dates. The end date must be after the start date and no later than {formatAssetDate(today)}.</p>
       : query.isError ? <Card><CardContent className="flex items-center justify-between gap-3 p-5">
         <p role="alert">{(query.error as Error).message}</p>
         <Button variant="outline" onClick={() => void query.refetch()}>Retry dated funds</Button>
       </CardContent></Card>
-      : query.isPending || query.data?.to !== date ? <Skeleton className="h-64" data-testid="mf-dated-loading" />
+      : query.isPending || !matchesPeriod ? <Skeleton className="h-64" data-testid="mf-dated-loading" />
       : <div className="space-y-4" data-testid="mf-dated-holdings">
         <div className="rounded-md border p-3 text-sm space-y-1">
           <p>Holdings as of {formatAssetDate(date)} · {rows.length} funds</p>
+          <p data-testid="mf-xirr-period">Period XIRR: {formatAssetDate(startDate)} to {formatAssetDate(date)} (annualised)</p>
           {summaries.map(summary => <p key={summary.currency} data-testid={`mf-dated-total-${summary.currency}`}>
             Historical value ({summary.currency}): {summary.value == null ? "Unavailable — incomplete coverage" : money(summary.value, summary.currency)}
           </p>)}
-          <p className="text-xs text-muted-foreground">Historical NAVs and saved purchase evidence only. Purchase value is the supported remaining cost at the selected date; unrealised gain compares that cost with the dated value. XIRR covers 1 April 2026 to the selected date, not lifetime returns. Missing evidence stays unavailable.</p>
+          <p className="text-xs text-muted-foreground">Historical NAVs and saved purchase evidence only. XIRR uses the opening value at the selected start date, cash flows after that date through the end date, and the closing value at the end date. Purchase value is the supported remaining cost at the end date; unrealised gain compares that cost with the dated value. These are period XIRRs, not lifetime returns. Missing evidence stays unavailable.</p>
         </div>
         {!rows.length ? <p className="p-5 text-center text-muted-foreground">No fund holdings match this date and owner filter.</p>
           : viewMode === "list" ? <ChevronHoldingsTable rows={rows}

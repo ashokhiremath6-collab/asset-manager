@@ -19,6 +19,7 @@ async function prepare(page: Page) {
     purchaseDate: "2025-01-01",
   }], performancePositions: [], totalValue: 2200, entityBreakdown: {}, portfolioCount: 1 };
   const requests: string[] = [];
+  const ranges: string[] = [];
   const writes: string[] = [];
   let failNext = false;
   let release: (() => void) | undefined;
@@ -31,6 +32,7 @@ async function prepare(page: Page) {
     const date = params.get("historyTo");
     if (!date) return route.fulfill({ json: live });
     requests.push(date);
+    ranges.push(`${params.get("historyFrom")}/${date}`);
     if (failNext) {
       failNext = false;
       return route.fulfill({ status: 503, json: { message: "Temporary NAV lookup failure" } });
@@ -38,7 +40,8 @@ async function prepare(page: Page) {
     if (date === "2026-08-01") await new Promise<void>(resolve => { release = resolve; });
     const row = { key: "past", name: `Historical Equity Fund ${date}`, accountId: "p",
       entityId: "a", entityName: "Owner A", folio: "123", currency: "INR",
-      closingUnits: 100, endValue: 1500, endValuationDate: date, irrPct: 12.5,
+      closingUnits: 100, endValue: 1500, endValuationDate: date,
+      irrPct: params.get("historyFrom") === "2026-07-01" ? 20 : 12.5,
       purchaseDate: "2025-01-01", purchaseValue: 1000, avgCost: 10, gainValue: 500, gainPct: 50,
       historyBasis: "saved_entries", basisNote: "Based on saved purchase entries", reasons: [] };
     await route.fulfill({ json: { ...live, datedHistory: {
@@ -55,7 +58,7 @@ async function prepare(page: Page) {
   await page.goto("/asset-entry-menu-test.html");
   await page.getByTestId("fixture-asset").selectOption("funds");
   await expect(page.getByText("Live Equity Fund", { exact: true })).toBeVisible();
-  return { requests, writes, fail: () => { failNext = true; }, release: () => release?.() };
+  return { requests, ranges, writes, fail: () => { failNext = true; }, release: () => release?.() };
 }
 
 test("fund holdings date switches to scoped dated units and NAVs, retains gaps, and resets without writes", async ({ page }) => {
@@ -106,7 +109,7 @@ test("fund date loading, late responses, invalid dates and retry never show curr
   fixture.release();
   await expect(page.getByText("Historical Equity Fund 2026-08-01", { exact: true })).toHaveCount(0);
   await date.fill("2027-01-01");
-  await expect(page.getByRole("alert")).toContainText("Choose a valid holdings date");
+  await expect(page.getByRole("alert")).toContainText("Choose valid start and end dates");
   expect(fixture.requests).not.toContain("2027-01-01");
   fixture.fail();
   await date.fill("2026-09-02");
@@ -114,6 +117,34 @@ test("fund date loading, late responses, invalid dates and retry never show curr
   await expect(page.getByText("Live Equity Fund", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Retry dated funds" }).click();
   await expect(page.getByText("Historical Equity Fund 2026-09-02", { exact: true })).toBeVisible();
+  expect(fixture.writes).toEqual([]);
+});
+
+test("both selected dates own the period request and XIRR, including dates before April and invalid ranges", async ({ page }) => {
+  const fixture = await prepare(page);
+  const start = page.getByTestId("input-mf-xirr-start-date");
+  const end = page.getByTestId("input-mf-holdings-date");
+  await expect(start).toHaveValue("2026-04-01");
+  await end.fill("2026-09-01");
+  await expect(page.getByTestId("mf-xirr-period")).toContainText("01-04-26 to 01-09-26");
+  await expect(page.getByTestId("mf-dated-holdings")).toContainText("12.50%");
+  await start.fill("2026-07-01");
+  await expect(page.getByTestId("mf-xirr-period")).toContainText("01-07-26 to 01-09-26");
+  await expect(page.getByTestId("mf-dated-holdings")).toContainText("20.00%");
+  await expect(page.getByTestId("mf-dated-holdings")).not.toContainText("12.50%");
+  expect(fixture.ranges).toEqual(["2026-04-01/2026-09-01", "2026-07-01/2026-09-01"]);
+  await start.fill("2026-09-02");
+  await expect(page.getByRole("alert")).toContainText("end date must be after the start date");
+  await expect(page.getByTestId("mf-dated-holdings")).toHaveCount(0);
+  expect(fixture.ranges).toHaveLength(2);
+  await start.fill("");
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(fixture.ranges).toHaveLength(2);
+  await page.getByTestId("button-mf-current-holdings").click();
+  await expect(page.getByText("Live Equity Fund", { exact: true })).toBeVisible();
+  await start.fill("2025-04-01");
+  await expect(page.getByTestId("mf-xirr-period")).toContainText("01-04-25 to 12-10-26");
+  expect(fixture.ranges.at(-1)).toBe("2025-04-01/2026-10-12");
   expect(fixture.writes).toEqual([]);
 });
 

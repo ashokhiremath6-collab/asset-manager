@@ -77,6 +77,38 @@ function run(changes: Record<string, any> = {}) {
     value: async (_h, units, date) => ({ marketValue: units * 12, priceDate: date, source: "historical_mf_nav" }),
     ...changes });
 }
+test("custom period uses its own opening NAV, excludes start-day cash flows, and changes XIRR with the start date", async () => {
+  const transactions = [
+    trade("early-buy", "BUY", "2025-01-01", 80, 800),
+    trade("start-day-buy", "BUY", "2026-01-01", 20, 200),
+    trade("late-sell", "SELL", "2026-08-01", 20, 300),
+  ];
+  const before = structuredClone(transactions);
+  const value = async (_h: any, units: number, date: string) => ({
+    marketValue: units * (date === "2026-01-01" ? 10 : date === "2026-04-01" ? 11 : 12.1),
+    priceDate: date, source: "historical_mf_nav" as const,
+  });
+  for (const [from, opening, days] of [
+    ["2026-01-01", 1000, 181], ["2026-04-01", 1100, 91],
+  ] as const) {
+    const result = await run({ from, to: "2026-07-01", transactions, value });
+    const row = result.investments[0];
+    assert.equal(row.status, "ok");
+    assert.equal(result.from, from);
+    assert.equal(row.openingUnits, 100);
+    assert.equal(row.closingUnits, 100);
+    assert.equal(row.startValue, opening);
+    assert.equal(row.endValue, 1210);
+    assert.deepEqual(row.flows, [], "start-day purchase is in opening units; later sale is outside the period");
+    assert.ok(Math.abs(row.irrPct! - ((1210 / opening) ** (365 / days) - 1) * 100) < 0.0001);
+  }
+  assert.deepEqual(transactions, before, "selecting a period never mutates the ledger");
+  const missing = await run({ from: "2026-01-01", to: "2026-07-01", transactions,
+    value: async (h: any, units: number, date: string) =>
+      date === "2026-01-01" ? null : value(h, units, date) });
+  assert.equal(missing.investments[0].irrPct, null);
+  assert.match(missing.investments[0].reasons.join(" "), /NAV unavailable.*2026-01-01/);
+});
 test("dated MF units and market movement reconcile, and today retains the current dated mark", async () => {
   const r = await run(); const row = r.investments[0];
   assert.equal(row.status, "ok");
