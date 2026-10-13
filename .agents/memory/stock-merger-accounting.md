@@ -40,3 +40,9 @@ Demerger date presentation must distinguish the receiving company's allotment da
 **Why:** The user explicitly approved a display-only correction because showing only the predecessor's investment date makes newly allotted shares appear to have existed before the demerger.
 
 **How to apply:** Use the saved active, exactly scoped demerger receipt as allotment evidence, not listing or valuation dates. Apply this distinction to both current and dated holding views, including positions whose XIRR remains unavailable.
+
+Acquisition-cost reconciliation must compare the same cost-basis method. Net purchases minus sale proceeds is net cash invested, not the acquisition cost of the remaining shares. A FIFO source position must not be rejected merely because a reconstruction uses average cost.
+
+**Why:** Corrected purchase entries can reconcile closely to a saved FIFO position while an average-cost reconstruction still reports a material-looking gap. That method difference does not establish missing or incorrect transactions.
+
+**How to apply:** Establish the source's cost-basis convention before declaring a financial-history discrepancy. Preserve actual dated purchase and sale settlements for XIRR and retain saved approved balances; any method correction must stay within the explicitly approved scope.
