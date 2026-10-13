@@ -18,3 +18,9 @@ Existing CHECK constraints may remain unchanged after a successful Drizzle schem
 **Why:** Widening a ledger asset-class allowlist in the schema declaration did not widen the existing database constraint; the push reported success anyway.
 
 **How to apply:** Inspect the development constraint with `pg_get_constraintdef`, apply the matching additive change to the development database, and verify a real insert. Publish carries the development schema diff to production; do not add production startup/build migration code.
+
+Advanced protections must be checked in production separately from table/column synchronization; a successful publish does not prove that custom triggers or FORCE ROW LEVEL SECURITY are installed.
+
+**Why:** On 2026-10-13, production had AIF tables with enabled but not forced RLS and lacked all three required guard triggers, while development had every protection. Uploading an attachment succeeded, but the accounting save correctly failed closed with 503.
+
+**How to apply:** Compare catalog flags and enabled trigger definitions directly, keep write-readiness checks enforced, and obtain explicit approval for any security-configuration repair. Production access is read-only for the agent; use the documented, user-operated SQL runner for approved advanced protections rather than adding startup DDL or assuming another publish will restore them.
