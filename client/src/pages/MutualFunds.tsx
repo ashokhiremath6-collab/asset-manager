@@ -673,6 +673,7 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         <ApprovedFundRestoration />
         <ApprovedFundRestoration kind="hdfc-flexi-october" />
         <ApprovedFundRestoration kind="hdfc-balanced-advantage" />
+        <ApprovedFundRestoration kind="hdfc-switch-links" />
       </>}
       <FundRedemptionImport file={redemptionFile} onClose={() => setRedemptionFile(null)} />
       <FundHistoryImport file={historyFile} onClose={() => setHistoryFile(null)} />

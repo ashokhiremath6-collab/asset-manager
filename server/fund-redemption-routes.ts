@@ -12,12 +12,14 @@ import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { storage } from "./storage";
 import { registerApprovedFundRestorationRoutes } from "./approved-fund-restoration-routes";
 import { registerApprovedOvernightRepairRoutes } from "./approved-overnight-repair-routes";
+import { registerApprovedHdfcSwitchLinks } from "./approved-hdfc-switch-link-routes";
 import { registerApprovedFlexiOctoberPurchaseRoutes } from "./approved-flexi-october-purchase-routes";
 import { registerBalancedRepairRoutes } from "./approved-balanced-advantage-repair-routes";
 
 export function registerFundRedemptionRoutes(app: Express) {
   registerApprovedFundRestorationRoutes(app);
   registerApprovedOvernightRepairRoutes(app);
+  registerApprovedHdfcSwitchLinks(app);
   registerApprovedFlexiOctoberPurchaseRoutes(app);
   registerBalancedRepairRoutes(app);
   app.get("/api/fund-history/link/preview", async (req, res) => {

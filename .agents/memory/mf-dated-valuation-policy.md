@@ -80,3 +80,9 @@ Unmatched counter-fund switch links must not erase independently reconciled dest
 **Why:** The date-filter projection omitted purchase metadata entirely, leaving cost and gain columns blank even for supported saved-entry positions. Period investment totals are not remaining purchase cost.
 
 **How to apply:** Saved-entry assumptions or complete dated acquisitions can establish cost. After redemptions, a single acquisition or equal unit costs establish remaining cost without a new lot-allocation policy; mixed-cost lots require reviewed allocation evidence. Preserve an explicit unavailable reason instead of substituting today's cost or selecting an unapproved FIFO/average-cost method.
+
+Individually reviewed Overnight-to-Balanced-Advantage switch links may retain different posting dates and minor gross-versus-net allocation differences.
+
+**Why:** The user explicitly approved linking the reviewed instalments without rewriting their dates, units, NAVs or cash amounts. Equal-date/equal-amount requirements would prevent these real statement pairs from being linked.
+
+**How to apply:** Limit the exception to the exact reviewed instalments and scoped owner identities, with durable audited links and an all-or-nothing save. Each fund's XIRR uses its own recorded cash amount and date. Preserve the difference as evidence; do not invent a fee, bank movement or broadly relaxed matching rule.

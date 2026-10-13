@@ -8,6 +8,7 @@ import { historicalHoldingValue, RetryableMfNavError, type HistoricalHoldingValu
 import { holdingCashFlowIdentityKey, tradeCashFlowIdentityKey } from "./holding-xirr-cashflows";
 import { approvedFundUnitDifferenceAllowance } from "./approved-fund-restoration";
 import { balancedRepair } from "./approved-balanced-advantage-repair";
+import { isReviewedHdfcSwitchPair } from "./approved-hdfc-switch-links";
 
 type Trade = Parameters<typeof selectCurrentLedgerVersions>[0][number] & {
   action?: string | null; tradeDate?: string | null; valueDate?: string | null;
@@ -98,6 +99,7 @@ export async function buildDatedMfHistory(input: {
       const switchReasons: string[] = [];
       for (const t of owned.filter(t => t.action === "SWITCH_IN" || t.action === "SWITCH_OUT")) {
         const pair = t.switchPairId ? active.filter(other => other.switchPairId === t.switchPairId) : [];
+        if (isReviewedHdfcSwitchPair(pair)) continue;
         if (t.switchLinkState !== "LINKED" || pair.length !== 2 ||
           !pair.some(other => other.action === "SWITCH_IN") || !pair.some(other => other.action === "SWITCH_OUT") ||
           pair.some(other => other.entityId !== t.entityId || other.currency !== t.currency || other.tradeDate !== t.tradeDate) ||

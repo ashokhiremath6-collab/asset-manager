@@ -6,6 +6,7 @@ const endpoints = {
   "hdfc-overnight": "/api/portfolio-integrity/hdfc-overnight-repair",
   "hdfc-flexi-october": "/api/portfolio-integrity/hdfc-flexi-october-purchase",
   "hdfc-balanced-advantage": "/api/portfolio-integrity/hdfc-balanced-advantage-repair",
+  "hdfc-switch-links": "/api/portfolio-integrity/hdfc-switch-links",
 };
 type RepairStatus = {
   applicable: boolean; applied?: boolean; appliedAt?: string | null; canApply?: boolean; message?: string;
@@ -25,6 +26,7 @@ export function ApprovedFundRestoration({ kind = "digital-india" }: {
   const overnight = kind === "hdfc-overnight";
   const hdfcFlexiOctober = kind === "hdfc-flexi-october";
   const balanced = kind === "hdfc-balanced-advantage";
+  const switchLinks = kind === "hdfc-switch-links";
   const client = useQueryClient();
   const status = useQuery({ queryKey: [`approved-${kind}-restoration`],
     queryFn: () => statusRequest(endpoint), retry: false, staleTime: 0 });
@@ -51,17 +53,28 @@ export function ApprovedFundRestoration({ kind = "digital-india" }: {
       status.data?.applied && Number.isFinite(appliedAt) &&
       Date.now() >= appliedAt + 7 * 24 * 60 * 60 * 1000) return null;
   return <section className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-2"
-    aria-label={balanced ? "Approved HDFC Balanced Advantage fund repair" : overnight ? "Approved HDFC Overnight fund repair" : hdfcFlexiOctober
+    aria-label={switchLinks ? "Approved HDFC fund switch links" : balanced ? "Approved HDFC Balanced Advantage fund repair" : overnight ? "Approved HDFC Overnight fund repair" : hdfcFlexiOctober
       ? "Approved HDFC Flexi Cap October SIP repair" : "Approved Digital India fund repair"}
     data-testid="approved-fund-restoration">
-    <h2 className="font-semibold text-sm">{balanced
+    <h2 className="font-semibold text-sm">{switchLinks ? "HDFC Overnight → Balanced Advantage — approved switch links" : balanced
       ? "HDFC Balanced Advantage — approved history correction" : overnight
       ? "HDFC Overnight fund — approved statement repair" : hdfcFlexiOctober
         ? "HDFC Flexi Cap — approved October SIP" : "Digital India fund — approved restoration"}</h2>
     {status.isError || status.data?.message ?
       <p role="alert" className="text-sm">{status.data?.message || status.error?.message}</p> :
       <>
-        {balanced ? <>
+        {switchLinks ? <>
+          <p className="text-sm">
+            {status.data?.applied ? "Applied: " : "Ready to apply: "}
+            Link all 40 reviewed instalments for Chitra, folio 42021379.
+            Original dates, units, NAVs and amounts are preserved.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            The one-day posting difference and approximately ₹45 net-allocation difference per instalment
+            do not block these reviewed links. No holding or bank balance changes; no trades are re-entered.
+            Period XIRR retains each fund's actual recorded dates and cash amounts.
+          </p>
+        </> : balanced ? <>
           <p className="text-sm">
             {status.data?.applied ? "Applied: " : "Ready to apply: "}
             Folio 42021379: restore 64,360.13 units and the original saved purchase basis of ₹3,57,46,889.39.
@@ -69,7 +82,7 @@ export function ApprovedFundRestoration({ kind = "digital-india" }: {
           </p>
           <p className="text-sm text-muted-foreground">
             All original evidence and June redemptions are retained. No other fund or bank balance changes.
-            Source-fund switch links and combined-fund XIRR remain unverified.
+            This earlier correction alone did not link source-fund switches or verify combined-fund XIRR.
             {status.data?.applied && " This confirms the saved repair; subsequent activity may change the balance."}
           </p>
         </> : hdfcFlexiOctober ? <>
@@ -108,7 +121,7 @@ export function ApprovedFundRestoration({ kind = "digital-india" }: {
         {!status.data?.applied && status.data?.canApply &&
           <Button onClick={() => apply.mutate()} disabled={apply.isPending}
             data-testid="apply-approved-fund-repair">
-            {apply.isPending ? "Applying…" : "Apply approved repair"}
+            {apply.isPending ? "Applying…" : switchLinks ? "Link 40 approved switches" : "Apply approved repair"}
           </Button>}
       </>}
     {apply.isError && <p role="alert" className="text-sm">{apply.error.message}</p>}
