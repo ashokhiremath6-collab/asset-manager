@@ -1,5 +1,33 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test("demerged shares display the allotment date separately without editing their original investment date", async ({ page }) => {
+  const state = await setup(page);
+  await page.route("**/api/portfolios", route => route.fulfill({ json: [
+    { id: "direct", type: "DIRECT_EQUITY", name: "Direct Equity" },
+  ] }));
+  await page.route("**/api/portfolios/direct/snapshots", route => route.fulfill({ json: [
+    { id: "snapshot", asOfDate: "2026-09-15", totalValue: 2000, sourceName: "Test statement",
+      entityNames: ["Fixture Owner"] },
+  ] }));
+  await page.route("**/api/snapshots/snapshot/holdings", route => route.fulfill({ json: [
+    { id: "parent", snapshotId: "snapshot", companyName: "Original Company", entityId: "astec",
+      entityName: "Fixture Owner", quantity: 3, currentValue: 1000, purchaseValue: 700,
+      purchaseDate: "2024-06-13", currency: "INR" },
+    { id: "child", snapshotId: "snapshot", companyName: "Receiving Company", entityId: "astec",
+      entityName: "Fixture Owner", quantity: 1, currentValue: 1000, purchaseValue: 300,
+      purchaseDate: "2024-06-13", demergerAllotmentDate: "2026-07-28", currency: "INR" },
+  ] }));
+  await page.reload();
+  const allotment = page.getByTestId("text-de-demerger-allotment-date-child");
+  await expect(allotment).toHaveText("28-07-26");
+  await expect(allotment.locator("..")).toContainText("Demerger allotment");
+  await expect(allotment.locator("..")).toContainText("Original investment: 13-06-24");
+  await expect(page.getByTestId("button-de-purchase-date-child")).toHaveCount(0);
+  await expect(page.getByTestId("text-de-demerger-allotment-date-parent")).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Purchase / allotment date" })).toBeVisible();
+  expect(state.writes).toBe(0);
+});
+
 test("partial portfolio XIRR is labelled with coverage counts and never writes financial records", async ({ page }) => {
   const state = await setup(page);
   await page.route("**/api/portfolios", route => route.fulfill({ json: [

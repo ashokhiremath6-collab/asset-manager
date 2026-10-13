@@ -271,6 +271,7 @@ import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { calculateStockHoldingPerformance, stockHoldingValuation } from "./stock-holding-performance";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
+import { projectDemergerDisplayDates } from "./stock-demerger-history-links";
 import { isReviewedIrbPortfolio, projectReviewedIrbHolding, calculateReviewedIrbComparison,
   reviewedIrbHoldingPerformance } from "./reviewed-irb-history";
 import { registerStockHistoryLockRoutes } from "./stock-history-lock-routes";
@@ -9349,7 +9350,9 @@ export async function registerRoutes(
     }
     const irbPayments = isReviewedIrbPortfolio(portfolio, tenantId)
       ? await withTenantDbContext(getUserId(req), tenantId, tx => storage.getPmsCashFlows(portfolio.id, tx)) : [];
-    const enriched = holdings.map((h: any) => {
+    const displayHoldings = portfolio.type === "DIRECT_EQUITY"
+      ? projectDemergerDisplayDates(tenantId, holdings as any[], ledgerTransactions) : holdings;
+    const enriched = displayHoldings.map((h: any) => {
       if (isRemovedStockHolding(h)) return { ...h, entityName: entityMap[h.entityId] || null };
       const match = companyMap[h.companyName.toLowerCase()] ||
         companyMap[h.companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim()];

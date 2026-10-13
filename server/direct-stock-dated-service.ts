@@ -8,6 +8,7 @@ import { selectEffectiveDirectEquityLedgerRows, buildDirectEquityCompleteHistory
 import { markDirectStockIdentityConflicts, prepareDirectStockWorkingHistory } from "./direct-stock-working-history";
 import { selectDirectStockReportRows } from "./direct-stock-report-scope";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
+import { projectDemergerDisplayDates } from "./stock-demerger-history-links";
 import { historicalHoldingValue, type HistoricalHoldingValue } from "./historical-gains-valuation";
 import { buildDatedStockHistory } from "./direct-stock-dated-history";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
@@ -112,6 +113,7 @@ export type DatedStockDisplayHolding = {
   portfolioName: string | null;
   accountId: string | null;
   purchaseDate: string | null;
+  demergerAllotmentDate?: string;
 };
 
 /** Nonfinancial identity metadata only; no period or current financial data is added. */
@@ -136,6 +138,7 @@ export function datedStockDisplayHolding(security: CompleteHistorySecurity, curr
     portfolioName: holding?.portfolioName || sourceRow?.portfolioName || portfolio?.name || null,
     accountId: holding?.accountId || null,
     purchaseDate: holding?.purchaseDate || null,
+    ...(holding?.demergerAllotmentDate ? { demergerAllotmentDate: holding.demergerAllotmentDate } : {}),
   };
 }
 
@@ -180,7 +183,8 @@ export async function loadDatedStockContext(tx: any, tenantId: string,
       matchesEntity(t.entityId, t.entityName)), contractNoteImports: notes,
   }), notes, portfolios);
   const linked = await resolveStockLedgerSnapshotLinks(tx, tenantId, current, selectedRows);
-  return { current, prepared: prepareDirectStockWorkingHistory(current, linked), entityNames, portfolios, quoteResolver };
+  return { current: projectDemergerDisplayDates(tenantId, current, linked),
+    prepared: prepareDirectStockWorkingHistory(current, linked), entityNames, portfolios, quoteResolver };
 }
 
 export async function datedStocksFromContext(context: Awaited<ReturnType<typeof loadDatedStockContext>>,
@@ -214,8 +218,12 @@ export async function datedStocksFromContext(context: Awaited<ReturnType<typeof 
   result.investments = result.investments.map(row => {
     const security = report.currencies.flatMap(c => c.securities).find(s =>
       `${s.entityId || "unassigned"}|${s.currency}|${s.securityKey}` === row.key);
-    return security ? { ...row, displayHolding: datedStockDisplayHolding(
-      security, context.current, context.prepared, context.portfolios) } : row;
+    if (!security) return row;
+    const displayHolding = datedStockDisplayHolding(
+      security, context.current, context.prepared, context.portfolios);
+    if (displayHolding.demergerAllotmentDate && displayHolding.demergerAllotmentDate > to)
+      delete displayHolding.demergerAllotmentDate;
+    return { ...row, displayHolding };
   });
   if (currentValues && to === today) result.warnings.unshift(
     "Today's boundary uses the current holdings page's dated valuation marks, including dated statement values where no eligible market quote exists. Their actual observation dates are preserved; they are not relabelled as today's closing prices.");

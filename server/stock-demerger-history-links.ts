@@ -12,6 +12,36 @@ type Checkpoint = {
 };
 const currency = (value?: string | null) => (value || "INR").toUpperCase();
 
+/**
+ * Read-only display metadata. Allotment is not an acquisition cash flow and
+ * must never replace the holding's original investment date.
+ */
+export function projectDemergerDisplayDates<T extends InvestmentPosition>(
+  tenantId: string, holdings: T[], trades: LinkedTrade[],
+): Array<T & { demergerAllotmentDate?: string }> {
+  const active = selectCurrentLedgerVersions(trades as Leg[]);
+  return holdings.map(h => {
+    const receipts = active.filter(row => row.tenantId === tenantId &&
+      row.action === "MERGER_IN" && row.linkedEventId && !row.positionLinkBlocked &&
+      row.evidenceJson?.merger?.actionType === "DEMERGER" &&
+      row.evidenceJson?.demergerLeg !== "RETAINED" &&
+      row.appliedHoldingId === h.id && row.portfolioId === h.portfolioId &&
+      row.entityId === h.entityId && currency(row.currency) === currency(h.currency));
+    if (receipts.length !== 1) return h;
+    const receipt = receipts[0];
+    const date = assetDateToIso(receipt.evidenceJson.merger.mergerDate);
+    if (!date || assetDateToIso(receipt.tradeDate) !== date) return h;
+    const scopedLegs = active.filter(row => row.tenantId === tenantId &&
+      row.linkedEventId === receipt.linkedEventId && !row.positionLinkBlocked &&
+      row.portfolioId === h.portfolioId && row.entityId === h.entityId &&
+      currency(row.currency) === currency(h.currency));
+    if (!scopedLegs.some(row => row.action === "MERGER_OUT" && row.appliedHoldingId !== h.id) ||
+      !scopedLegs.some(row => row.action === "MERGER_IN" && row.evidenceJson?.demergerLeg === "RETAINED" &&
+        row.appliedHoldingId !== h.id)) return h;
+    return { ...h, demergerAllotmentDate: date };
+  });
+}
+
 function retainedLegs(tenantId: string, current: InvestmentPosition[], trades: LinkedTrade[]) {
   return selectCurrentLedgerVersions(trades as Leg[]).filter(row =>
     row.tenantId === tenantId && row.action === "MERGER_OUT" &&

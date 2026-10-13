@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { projectDemergerLinkCheckpoints } from "./stock-demerger-history-links";
+import { projectDemergerLinkCheckpoints, projectDemergerDisplayDates } from "./stock-demerger-history-links";
 import { projectStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history";
 import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
@@ -29,6 +29,37 @@ const trades = [
     name: child.companyName, tradeDate: merger.mergerDate },
 ];
 const corrections = [{ tenantId: scope.tenantId, holdingId: parent.id, beforeValues: before, afterValues: parent }];
+
+test("allotment date display preserves original dates, financial fields and XIRR even when cost coverage is unavailable", () => {
+  const holdings = [parent, child];
+  const display = projectDemergerDisplayDates(scope.tenantId, holdings, trades);
+  assert.equal(display[0], parent);
+  assert.equal(display[1].demergerAllotmentDate, merger.mergerDate);
+  assert.equal(display[1].purchaseDate, before.purchaseDate);
+  assert.deepEqual({ ...display[1], demergerAllotmentDate: undefined },
+    { ...child, demergerAllotmentDate: undefined });
+  const args = { ledgerRows: prepareDirectStockWorkingHistory(holdings, trades), terminalDate: "2026-08-08" };
+  assert.deepEqual(buildDirectEquityCompleteHistory({ ...args, holdings: display }),
+    buildDirectEquityCompleteHistory({ ...args, holdings }));
+  assert.equal(child.purchaseDate, "2025-01-15");
+});
+
+test("allotment metadata cannot come from another owner, book, tenant, invalid date, conflicting event or reversed receipt", () => {
+  for (const changes of [
+    { tenantId: "other" }, { entityId: "other" }, { portfolioId: "other" }, { currency: "USD" },
+    { positionLinkBlocked: true }, { tradeDate: "2026-08-02" },
+    { evidenceJson: { merger: { ...merger, mergerDate: "invalid" } } },
+    { evidenceJson: { merger: { ...merger, actionType: "CONVERSION" } } },
+  ]) {
+    const rows = trades.map(row => row.id === "received" ? { ...row, ...changes } : row);
+    assert.equal(projectDemergerDisplayDates(scope.tenantId, [child], rows)[0].demergerAllotmentDate, undefined);
+  }
+  const conflicting = [...trades, { ...trades[4], id: "conflict", linkedEventId: "another-event" }];
+  assert.equal(projectDemergerDisplayDates(scope.tenantId, [child], conflicting)[0].demergerAllotmentDate, undefined);
+  const reversed = [...trades, { ...trades[4], id: "undo", entryKind: "REVERSAL",
+    supersedesId: "received", reversalOfId: "received" }];
+  assert.equal(projectDemergerDisplayDates(scope.tenantId, [child], reversed)[0].demergerAllotmentDate, undefined);
+});
 
 test("saved pre-demerger checkpoint restores legacy history links and both XIRRs without changing financial records", () => {
   const originals = structuredClone({ parent, child, trades, corrections });

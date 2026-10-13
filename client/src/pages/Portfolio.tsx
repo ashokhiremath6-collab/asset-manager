@@ -1211,6 +1211,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <ChevronHoldingsTable
                     testIdPrefix="de"
                     xirrLabel={isDirectEquity ? "Overall XIRR" : undefined}
+                    purchaseDateLabel={isDirectEquity ? "Purchase / allotment date" : undefined}
                     showCurrentHoldingsXirr={isDirectEquity}
                     requireCompleteFinancialTotals={historicalStocksView}
                     groupXirr={historicalStocksView ? directStockDatedGroupXirr(historicalFilteredHoldings)
@@ -1262,6 +1263,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                        currentValueNote: historicalStocksView ? h.currentValueNote : undefined,
                        nameCaption: historicalStocksView ? h.nameCaption : undefined,
                       purchaseDate: h.purchaseDate ?? null,
+                      demergerAllotmentDate: h.demergerAllotmentDate ?? null,
                       purchaseValue: h.purchaseValue ?? null,
                       currentValue: h.currentValue ?? null,
                       folio: h.accountId ?? null,

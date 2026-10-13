@@ -34,3 +34,9 @@ Cost allocation must not itself disconnect the original company's saved historic
 **Why:** Identifier-less older statement copies can stop matching after a legitimate cost split, incorrectly making retained, reconciled purchase history appear missing.
 
 **How to apply:** Use only the uniquely reviewed, active, owner/book/tenant-scoped corporate action and its saved pre-action audit evidence. Do not relax name matching, revive rejected links, rewrite transactions, or invent purchase payments. Apply the existing INR materiality policy to read-time cost comparisons; a material cost discrepancy still requires review.
+
+Demerger date presentation must distinguish the receiving company's allotment date from the original investment date. Show allotment for the new shares, separately label the carried original date, and leave the saved financial dates and XIRR history unchanged.
+
+**Why:** The user explicitly approved a display-only correction because showing only the predecessor's investment date makes newly allotted shares appear to have existed before the demerger.
+
+**How to apply:** Use the saved active, exactly scoped demerger receipt as allotment evidence, not listing or valuation dates. Apply this distinction to both current and dated holding views, including positions whose XIRR remains unavailable.

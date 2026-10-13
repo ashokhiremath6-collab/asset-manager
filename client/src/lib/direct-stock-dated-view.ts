@@ -75,6 +75,7 @@ export function mapDirectStockDatedRows(
       groupId: listing === "industry" ? `industry:${sector}` : "all-holdings",
       groupLabel: listing === "industry" ? sector : "All Holdings",
       purchaseDate: performance?.purchaseDate ?? null,
+      demergerAllotmentDate: metadata.demergerAllotmentDate ?? null,
       quantity,
       avgCost: finite(performance?.avgCost),
       marketPrice: price,

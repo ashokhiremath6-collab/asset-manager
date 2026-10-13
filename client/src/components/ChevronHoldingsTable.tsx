@@ -65,6 +65,8 @@ export interface ChevronRow {
   currentHoldingsXirrReason?: string | null;
   /** Purchase date shown right after IRR. */
   purchaseDate?: string | null;
+  /** Saved non-cash allotment date, display-only; never replaces purchaseDate. */
+  demergerAllotmentDate?: string | null;
   statementDate?: string | null;
   quantity?: number | null;
   avgCost?: number | null;
@@ -222,7 +224,11 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
     unavailableReason: "This asset does not yet have complete authoritative dated cash-flow history. The stored return is kept separate and no XIRR is inferred from purchase value.",
   };
   const fields: Array<[string, React.ReactNode]> = [
-    [isFund ? "Earliest purchase date (import)" : purchaseDateLabel, formatAssetDate(row.purchaseDate)],
+    [row.demergerAllotmentDate ? "Original investment date" : isFund ? "Earliest purchase date (import)" : purchaseDateLabel,
+      formatAssetDate(row.purchaseDate)],
+    ...(row.demergerAllotmentDate
+      ? [["Demerger allotment date", formatAssetDate(row.demergerAllotmentDate)]] as Array<[string, React.ReactNode]>
+      : []),
     ...(isFund && row.sourcePurchaseValue != null && row.sourcePurchaseValue > (row.purchaseValue ?? 0)
       ? [["Imported total purchase cost", fmtMoneyFull(row.sourcePurchaseValue, cur)]] as Array<[string, React.ReactNode]>
       : []),
@@ -1162,7 +1168,17 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground whitespace-nowrap"
                       onClick={editablePurchaseDate ? (e) => e.stopPropagation() : undefined}
                     >
-                      {editablePurchaseDate && editingId === h.id ? (
+                      {h.demergerAllotmentDate ? (
+                        <div title="The new shares were allotted on this date. The original investment date is retained for XIRR; no new purchase was recorded.">
+                          <div data-testid={`text-${testIdPrefix}-demerger-allotment-date-${h.id}`}>
+                            {formatAssetDate(h.demergerAllotmentDate)}
+                          </div>
+                          <div className="text-[10px] font-sans text-muted-foreground">Demerger allotment</div>
+                          <div className="mt-1 text-[10px] font-sans text-muted-foreground">
+                            Original investment: <span className="font-mono">{formatAssetDate(h.purchaseDate)}</span>
+                          </div>
+                        </div>
+                      ) : editablePurchaseDate && editingId === h.id ? (
                         <div>
                           <input
                             type="text"

@@ -121,12 +121,13 @@ test("mapper uses only dated performance, and group returns combine cash flows r
   const rows = mapDirectStockDatedRows([{
     key: "a", entityId: "a", currency: "INR", closingQuantity: 15, quantityStatus: "verified",
     endValue: 300, endValuationDate: input.to, performance: p,
-    displayHolding: { companyName: "Test", purchaseDate: "2099-01-01" },
+    displayHolding: { companyName: "Test", purchaseDate: "2099-01-01", demergerAllotmentDate: "2026-07-28" },
   }], ["a"], false, "alphabetical");
   assert.equal(rows[0].purchaseValue, 150);
   assert.equal(rows[0].gainValue, 150);
   assert.equal(rows[0].irr, p.xirrPct);
   assert.equal(rows[0].purchaseDate, "2024-01-01");
+  assert.equal(rows[0].demergerAllotmentDate, "2026-07-28");
   const second = { ...rows[0], id: "b", historicalPerformance: datedStockPerformance({
     ...input, events: [event("second", "BUY", "2026-01-01", 15, 200)],
   }) };
