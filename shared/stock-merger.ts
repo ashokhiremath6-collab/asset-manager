@@ -9,6 +9,9 @@ export const stockMergerInput = z.object({
   actionType: z.enum(["MERGER", "DEMERGER"]).default("MERGER"),
   costAllocationPercent: z.number().finite().min(0).max(100).nullable().default(null),
   originalMarketPrice: z.number().finite().nonnegative().nullable().default(null),
+  eligibilityDate: day.nullable().default(null),
+  eligibilityVersion: z.string().nullable().default(null),
+  targetEligibilityVersion: z.string().nullable().default(null),
   mode: z.enum(["EXISTING", "RECEIVED"]),
   sourceHoldingId: z.string().nullable(),
   expectedVersion: z.number().int().nonnegative(),
@@ -36,6 +39,8 @@ export const stockMergerInput = z.object({
   if (v.mode === "EXISTING" && !v.sourceHoldingId) error("Select the original holding.");
   if (v.mode === "RECEIVED" && v.sourceHoldingId) error("Received-only entry cannot replace an existing holding.");
   if (v.actionType === "DEMERGER") {
+    if (v.eligibilityDate && (v.eligibilityDate < v.originalPurchaseDate || v.eligibilityDate > v.mergerDate))
+      error("Record date must follow the original purchase and cannot follow allotment.");
     if (v.mode !== "EXISTING") error("A demerger requires the original holding so its shares and remaining cost can be retained.");
     if (v.costAllocationPercent == null) error("Enter the company's published acquisition-cost percentage allocated to the new company.");
     if (v.originalMarketPrice == null) error("Enter the original company's share price at the valuation date.");

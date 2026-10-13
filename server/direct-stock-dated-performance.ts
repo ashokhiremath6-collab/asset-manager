@@ -1,6 +1,7 @@
 import { calculateXIRR } from "@shared/xirr";
 import { stockCurrentCycle } from "./stock-current-cycle";
 import type { CompleteHistorySecurity } from "./direct-equity-complete-history";
+import { datedDemergerProjection, closeStockNumber, type DemergerReturnEvidence } from "./stock-demerger-history";
 
 type Event = NonNullable<CompleteHistorySecurity["workingHistory"]>["events"][number];
 const buys = ["BUY", "SUBSCRIPTION"];
@@ -12,7 +13,39 @@ const tolerance = (q: number) => Math.max(1e-6, Math.abs(q) * 1e-5);
 export function datedStockPerformance(input: {
   events: Event[]; to: string; quantity: number | null; value: number | null;
   priceDate: string | null; issues: string[];
+  demerger?: DemergerReturnEvidence;
 }) {
+  if (input.demerger && input.to >= input.demerger.actionDate && input.issues.length === 0) {
+    try {
+      const e = input.demerger, p = datedDemergerProjection(e, input.to);
+      if (input.quantity == null || !closeStockNumber(p.quantity, input.quantity))
+        throw new Error("Allocated dated history does not reconcile to the selected-date shares.");
+      if (input.value == null || !input.priceDate || input.priceDate < e.actionDate ||
+        input.priceDate > input.to || p.ownRows.some(r => r.tradeDate! > input.priceDate!) ||
+        (e.side === "RECEIVING" && e.cashDate && e.fractionalCash > 0 && e.cashDate <= input.to && e.cashDate > input.priceDate))
+        throw new Error("A verified post-action ending price, dated after included cash flows, is required.");
+      const flows = [...p.flows, ...(input.quantity > 0
+        ? [{ date: input.priceDate, amount: input.value, sourceTransactionIds: ["dated-terminal"] }] : [])];
+      const rate = calculateXIRR(flows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
+      const cycle = stockCurrentCycle(p.cycleEvents, flows, input.quantity, false);
+      if (e.side === "RECEIVING" && cycle.currentCycleStartDate && cycle.currentCycleStartDate <= e.actionDate) {
+        cycle.currentCycleFlows = flows.filter(f => f.date >= cycle.currentCycleStartDate! ||
+          f.sourceTransactionIds.some(id => id.startsWith(`attributed:${e.eventId}:`)));
+        const current = calculateXIRR(cycle.currentCycleFlows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
+        cycle.currentHoldingsXirrPct = current == null ? null : current * 100;
+        cycle.currentHoldingsXirrReason = current == null ? "Attributed cash flows do not yield a valid current-cycle XIRR." : null;
+      }
+      const unrealized = input.value - p.cost;
+      return { purchaseValue: p.cost, avgCost: input.quantity > 0 ? p.cost / input.quantity : null,
+        realizedGain: p.realized, unrealizedGain: unrealized, gainPct: p.cost > 0 ? unrealized / p.cost * 100 : null,
+        totalGain: p.realized + unrealized + p.income - p.fees, income: p.income, fees: p.fees,
+        purchaseDate: p.purchaseDate, xirrPct: rate == null ? null : rate * 100, ...cycle, costReasons: [],
+        returnReasons: rate == null ? ["Attributed dated cash flows do not yield a valid Overall XIRR."] : [],
+        xirrFlows: rate == null ? null : flows };
+    } catch (error) {
+      input = { ...input, issues: [...input.issues, (error as Error).message] };
+    }
+  }
   const events = input.events.filter(e => e.date <= input.to).sort((a, b) => a.date.localeCompare(b.date));
   const reasons = [...input.issues];
   let quantity = 0, cost = 0, realized = 0, income = 0, fees = 0;

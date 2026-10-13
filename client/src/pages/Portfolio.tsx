@@ -1105,6 +1105,17 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             </div>
 
             <div className="space-y-4" data-testid={historicalStocksView ? "direct-stock-dated-holdings" : undefined}>
+            {isDirectEquity && !historicalStocksView && directHistory?.currencies?.some((c: any) =>
+              c.securities?.some((s: any) => s.historyEvidenceNote?.startsWith("Allocation-attributed XIRR:"))) && (
+              <details className="rounded-md border px-3 py-2 text-sm" data-testid="demerger-xirr-evidence">
+                <summary className="cursor-pointer">Demerger XIRR — published cost-allocation attribution</summary>
+                <p className="mt-2">Each company's XIRR allocates the remaining original dated acquisition payments using the published cost split.
+                  Earlier receipts stay with the original company. The combined XIRR uses actual cash flows and counts each payment only once.</p>
+                <ul className="mt-2">{directHistory.currencies.flatMap((c: any) => c.securities || [])
+                  .filter((s: any) => s.historyEvidenceNote?.startsWith("Allocation-attributed XIRR:"))
+                  .map((s: any) => <li key={`${s.entityId}:${s.currency}:${s.securityKey}`}>{s.name} · {s.entityName}</li>)}</ul>
+              </details>
+            )}
             {historicalStocksView && validHistoricalStocksDate && !loadingDatedStocks && !datedStocksError
               && datedStocksResponse?.to === holdingsDate && (
               <>
@@ -1139,6 +1150,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                         const p = h.historicalPerformance;
                         return <li key={h.id}>
                           <strong>{h.companyName} · {h.entityName || "Unassigned"}</strong>
+                          {h.historyEvidenceNote?.startsWith("Allocation-attributed XIRR:") && <p>{h.historyEvidenceNote}</p>}
                           <p data-private>Remaining cost: {p?.purchaseValue == null ? "Unavailable" : formatCurrencyPlain(p.purchaseValue, h.currency as CurrencyCode)} ·
                             Realized gain: {p?.realizedGain == null ? "Unavailable" : formatCurrencyPlain(p.realizedGain, h.currency as CurrencyCode)} ·
                             Total gain including income less fees: {p?.totalGain == null ? "Unavailable" : formatCurrencyPlain(p.totalGain, h.currency as CurrencyCode)}</p>
@@ -1236,6 +1248,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       ),
                       currentHoldingsXirr: historicalStocksView ? h.currentHoldingsXirr : positionXirr(h)?.currentHoldingsXirrPct ?? null,
                       currentHoldingsXirrReason: historicalStocksView ? h.currentHoldingsXirrReason : positionXirr(h)?.currentHoldingsXirrReason
+                        || positionXirr(h)?.historyEvidenceNote
                         || positionXirr(h)?.reconciliation.warnings[0]
                         || (positionXirr(h)?.currentCycleStartDate ? `Current investment cycle began ${positionXirr(h)!.currentCycleStartDate}. Includes partial sales and dividends.` : "Current-cycle history is loading or unavailable."),
                       quantity: h.companyName?.toLowerCase() === "cash" ? null : h.quantity ?? null,
@@ -1440,7 +1453,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                     })()}
                                   </TableCell>
                                   {isDirectEquity && <TableCell className="text-right font-mono text-xs"
-                                    title={positionXirr(h)?.currentHoldingsXirrReason || "Purchases, partial sales and dividends since the last full exit."}>
+                                    title={positionXirr(h)?.currentHoldingsXirrReason || positionXirr(h)?.historyEvidenceNote || "Purchases, partial sales and dividends since the last full exit."}>
                                     {positionXirr(h)?.currentHoldingsXirrPct == null ? "—" : `${positionXirr(h)!.currentHoldingsXirrPct!.toFixed(2)}%`}
                                   </TableCell>}
                                   <TableCell className="text-right font-mono text-xs">

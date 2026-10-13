@@ -21,4 +21,10 @@ A demerger retains the original company's shares and adds a second company's sha
 
 **Why:** The user explicitly needs original and newly allotted shares to coexist. Treating this as a full merger removes a legitimate holding; assigning the entire original cost to both companies double-counts investment.
 
-**How to apply:** Require the actual allotment and cost-allocation evidence before saving. If subsequent trades changed the original position, reconcile eligibility and acquisition cost at the action date rather than applying a historical split to today's changed basis. Preserve conservative XIRR treatment until predecessor flow continuity is supported.
+**How to apply:** Require actual allotment and published allocation evidence. Reconstruct eligibility at the official record-date close, which may precede allotment, and replay later trades without rewriting them. If dated acquisition payments cannot establish that reconstruction, fail explicitly rather than splitting today's changed basis.
+
+Demerger per-company XIRR is allocation-attributed, not a separate cash purchase: allocate the remaining evidenced acquisition payments at their original dates using the published percentage. Earlier receipts remain with the original company. Combined XIRR must retain actual cash flows exactly once.
+
+**Why:** The user explicitly requested historical demergers and return continuity in the main chat. Whole-purchase allocation would wrongly move already-realized history; deriving a purchase from transferred cost would invent cash. The existing stock ledger uses average-cost accounting, so dated lot attribution must follow that convention.
+
+**How to apply:** Require reconciled owner/book/currency-scoped lineage, complete linked legs and dated valuations. Invalidate reviews when either holding's ledger changes. Retain unavailable returns for incomplete or estimated lineage, ambiguous execution order and unsupported chains; never claim an attributed company return is an independently paid investment.

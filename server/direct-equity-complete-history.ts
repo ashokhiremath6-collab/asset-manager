@@ -3,6 +3,7 @@ import { stockCurrentCycle } from "./stock-current-cycle";
 import { brokerFillSourceKey } from "./broker-fill-source-key";
 import { isImmaterialUnitDifference } from "@shared/financial-materiality";
 import { reviewedSgOpeningForRows } from "./reviewed-closed-sg-history";
+import { attributeDemergerReturns, type DemergerReturnEvidence } from "./stock-demerger-history";
 
 /**
  * The report deliberately operates on small, schema-shaped objects.  Keeping it
@@ -98,8 +99,12 @@ export type CompleteHistoryReconciliation = {
 };
 
 export type CompleteHistorySecurity = {
+  corporateActionHoldingIds?: string[];
+  demergerFlowsVerified?: boolean;
+  positionCost?: number | null;
   /** Optional read-only input for dated position reconstruction, never new trades. */
   workingHistory?: {
+    demerger?: DemergerReturnEvidence;
     portfolioId: string | null; isin: string | null; ticker: string | null;
     /** Effective current holdings only; null is not evidence of a zero/exit. */
     currentPositionQuantity?: number | null;
@@ -702,6 +707,8 @@ export function buildDirectEquityCompleteHistory(input: {
     const xirr = performanceUnavailable || (reviewedOpening && !reviewedOpening.purchaseDate) ? null
       : calculateXIRR(reportFlows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));
     securities.push({
+      corporateActionHoldingIds: [...new Set([...bucket.holdings.map(h => h.id), ...bucket.rows.map(r => r.appliedHoldingId).filter((id): id is string => !!id)])],
+      positionCost: purchaseValue,
       ...(input.includeWorkingHistory ? { workingHistory: {
         portfolioId: bucket.holdings[0]?.portfolioId || bucket.rows[0]?.portfolioId || null,
         isin: bucket.holdings[0]?.isin || bucket.rows.find(r => r.isin)?.isin || null,
@@ -750,6 +757,7 @@ export function buildDirectEquityCompleteHistory(input: {
       reconciliation: { manualRows: manual.length, contractRows: contract.length, matchedContractRows: matched, excludedRows: excluded.get("global") || 0, status, warnings: bucket.warnings },
     });
   }
+  attributeDemergerReturns(securities, input.ledgerRows.filter(r => !r.reversalOfTransactionId && !superseded.has(r.id)));
   const currencyNames = Array.from(new Set(securities.map(s => s.currency))).sort();
   return { currencies: currencyNames.map(currency => {
     const rows = securities.filter(s => s.currency === currency);
@@ -762,7 +770,7 @@ export function buildDirectEquityCompleteHistory(input: {
 export function summarizeDirectEquityHistory(rows: CompleteHistorySecurity[], entityId: string | null, entityName: string): CompleteHistoryEntity {
   // Coverage changes only the combined return, never a position's history or
   // financial totals. Exclude the whole unavailable group, including its mark.
-  const included = rows.filter(r => r.xirrPct != null && Number.isFinite(r.xirrPct));
+  const included = rows.filter(r => (r.xirrPct != null && Number.isFinite(r.xirrPct)) || r.demergerFlowsVerified);
   const events = included.flatMap(r => r.flows.flatMap(f => f.sourceTransactionIds.map(id => ({ date: f.date, amount: f.amount / f.sourceTransactionIds.length, id }))));
   const flows = aggregateFlows(events);
   const rate = calculateXIRR(flows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));

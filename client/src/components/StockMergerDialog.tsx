@@ -13,7 +13,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/hooks/use-toast";
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-const empty = () => ({ actionType: "MERGER", costAllocationPercent: "", originalMarketPrice: "",
+const empty = () => ({ actionType: "MERGER", costAllocationPercent: "", originalMarketPrice: "", eligibilityDate: "",
   mode: "EXISTING", sourceHoldingId: "", expectedVersion: "0", entityId: "",
   oldName: "", oldQuantity: "", originalCost: "", originalPurchaseDate: "",
   newName: "", newTicker: "", newIsin: "", exchange: "NSE", ratioOld: "1", ratioNew: "1",
@@ -36,6 +36,7 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
   const [form, setForm] = useState(empty);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [review, setReview] = useState<StockMergerInput | null>(null);
+  const [eligibility, setEligibility] = useState<any>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [undoId, setUndoId] = useState<string | null>(null);
@@ -66,14 +67,33 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
     } catch (e: any) { setError(e.message || "Could not save. Your draft has been kept."); }
     finally { setBusy(false); }
   };
-  const prepare = () => {
+  const prepare = async () => {
     const numbers = ["expectedVersion", "oldQuantity", "originalCost", "ratioOld", "ratioNew", "receivedQuantity", "marketPrice", "fractionalCash"];
     const raw: any = { ...form, requestId, sourceHoldingId: form.sourceHoldingId || null,
       entityId: form.entityId || book.portfolioOwnerId || null, cashDate: form.cashDate || null,
       costAllocationPercent: form.actionType === "DEMERGER" && form.costAllocationPercent.trim() !== "" ? Number(form.costAllocationPercent) : null,
-      originalMarketPrice: form.actionType === "DEMERGER" && form.originalMarketPrice.trim() !== "" ? Number(form.originalMarketPrice) : null };
+      originalMarketPrice: form.actionType === "DEMERGER" && form.originalMarketPrice.trim() !== "" ? Number(form.originalMarketPrice) : null,
+      eligibilityDate: form.actionType === "DEMERGER" ? form.eligibilityDate || form.mergerDate : null };
     for (const key of numbers) raw[key] = form[key].trim() === "" ? NaN : Number(form[key]);
     raw.newIsin = raw.newIsin.toUpperCase(); raw.newTicker = raw.newTicker.toUpperCase();
+    if (raw.actionType === "DEMERGER") {
+      if (raw.costAllocationPercent == null) { setError("Enter the company's published acquisition-cost percentage allocated to the new company."); return; }
+      if (!raw.sourceHoldingId) { setError("Select the original holding."); return; }
+      setBusy(true);
+      try {
+        const preview: any = await api.previewStockDemerger(portfolioId, raw.sourceHoldingId, raw.eligibilityDate, {
+          allocationPercent: String(raw.costAllocationPercent), receivedQuantity: form.receivedQuantity,
+          ratioOld: form.ratioOld, ratioNew: form.ratioNew, newTicker: raw.newTicker, newIsin: raw.newIsin,
+          allotmentDate: raw.mergerDate,
+        });
+        raw.oldQuantity = preview.eligibleQuantity; raw.originalCost = preview.eligibleCost;
+        raw.originalPurchaseDate = preview.purchaseDate; raw.eligibilityVersion = preview.eligibilityVersion;
+        raw.targetEligibilityVersion = preview.targetEligibilityVersion;
+        if (raw.valuationDate < preview.latestTradeDate) throw new Error(`Choose a valuation date on or after ${preview.latestTradeDate}, the latest recorded trade.`);
+        setEligibility(preview);
+      } catch (error) { setError(error instanceof Error ? error.message : "Could not reconstruct record-date eligibility."); return; }
+      finally { setBusy(false); }
+    }
     const result = stockMergerInput.safeParse(raw);
     if (!result.success) { setError(result.error.issues.map(i => `${i.path.join(" ")}: ${i.message}`).join(" ")); return; }
     setError(""); setReview(result.data);
@@ -94,7 +114,13 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
     {(error || loadError) && <p role="alert" className="text-sm text-destructive">{error || String(loadError)}</p>}
     {isLoading ? <p>Loading holdings…</p> : !book ? <p>Merger entry could not be loaded.</p> : review ? <div className="space-y-4">
       <h3 className="font-semibold">Review before saving</h3>
-      <p>{review.oldName}: {review.oldQuantity} shares {demerger ? "retained; plus" : "→"} {review.newName}: {review.receivedQuantity} shares</p>
+      <p>{review.oldName}: {review.oldQuantity} shares {demerger ? "eligible on the record date; plus" : "→"} {review.newName}: {review.receivedQuantity} shares allotted</p>
+      {demerger && eligibility && <div className="rounded border p-3 text-sm space-y-1">
+        <p>Current original shares retained: {eligibility.currentQuantity}. Original basis after replaying later trades: {review.currency} {Number(eligibility.sourceCurrentCost).toLocaleString("en-IN", { maximumFractionDigits: 2 })}.</p>
+        <p>Receiving company after entry: {eligibility.receivingCurrentQuantity} shares; current basis {review.currency} {Number(eligibility.receivingCurrentCost).toLocaleString("en-IN", { maximumFractionDigits: 2 })}.</p>
+        <p>{eligibility.verifiedHistory ? "Actual acquisition history reconciles; later trades are preserved."
+          : "Saved position evidence only. Complete dated acquisition payments are missing, so allocation-attributed XIRR remains unavailable."}</p>
+      </div>}
       <p>Owner: {owners.find(o => o.id === review.entityId)?.name || "Unassigned"} · {actionLabel} date: {review.mergerDate}</p>
       {demerger && <p>Cost retained in original company: {review.currency} {(review.originalCost * (100 - review.costAllocationPercent!) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}.
         Published allocation to new company: {review.costAllocationPercent}%.</p>}
@@ -107,7 +133,9 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
         {" "}Received shares will be added to the same owner's matching holding, or a new holding created.
         Do not save if these shares are already included in a current statement.
       </p>
-      <p className="text-sm text-muted-foreground">Per-security XIRR is shown as unavailable for merger/demerger-linked positions rather than treating carried cost as a cash payment.</p>
+      <p className="text-sm text-muted-foreground">{demerger
+        ? "Allocation-attributed XIRR uses evidenced original payments and the published split. Combined XIRR preserves actual cash flows. Incomplete lineage or valuation stays unavailable; no cash purchase is invented."
+        : "Per-security XIRR is shown as unavailable for merger-linked positions rather than treating carried cost as a cash payment."}</p>
       <div className="flex justify-end gap-2">
         <Button variant="outline" disabled={busy} onClick={() => setReview(null)}>Back</Button>
         <Button disabled={busy} onClick={() => run(() => api.saveStockMerger(portfolioId, review), `${actionLabel} recorded`)} data-testid="button-confirm-merger">{busy ? "Saving…" : `Confirm ${actionLabel.toLowerCase()}`}</Button>
@@ -148,8 +176,8 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
       </div>}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {field("oldName", "Original company", "text", existing)}
-        {field("oldQuantity", demerger ? "Original shares retained" : "Old shares surrendered", "number", existing)}
-        {field("originalCost", "Original total acquisition cost", "number", existing)}
+        {field("oldQuantity", demerger ? "Current original shares (eligibility reconstructed at review)" : "Old shares surrendered", "number", existing)}
+        {field("originalCost", demerger ? "Current original acquisition basis (reconstructed at review)" : "Original total acquisition cost", "number", existing)}
         {field("originalPurchaseDate", "Original purchase date", "date", existing && !!assetDateToIso(book.holdings.find((h: any) => h.id === form.sourceHoldingId)?.purchaseDate))}
         {field("newName", "Receiving company")}
         {field("newTicker", "Receiving ticker")}
@@ -162,6 +190,7 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
         {demerger && field("costAllocationPercent", "Published cost allocation to new company (%)", "number")}
         {demerger && field("originalMarketPrice", "Original share price at valuation date", "number")}
         {field("mergerDate", demerger ? "Demerger / allotment date" : "Merger / allotment date", "date")}
+        {demerger && field("eligibilityDate", "Record / eligibility date (blank = allotment date)", "date")}
         {field("marketPrice", "Receiving share price at valuation date", "number")}
         {field("valuationDate", "Valuation date", "date")}
         {field("currency", "Currency (e.g. INR)", "text", existing)}
@@ -169,7 +198,7 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
         {field("cashDate", "Fractional cash receipt date", "date")}
         {field("notes", "Reference / notes")}
       </div>
-      {demerger && <p className="text-xs text-muted-foreground">Use the company's published tax-cost allocation, not the share ratio or today's market-value ratio. Record one entry for each owner's original holding. Later buys or sales require reconciliation to the demerger date first.</p>}
+      {demerger && <p className="text-xs text-muted-foreground">Use the company's published tax-cost allocation, not the share ratio or today's market-value ratio. Record one entry for each owner. Review reconstructs eligible shares and cost at the record-date close, then replays later trades without changing them. Enter the official record date if it differs from allotment.</p>}
       <p className="text-xs text-muted-foreground">This entry adds the allotted shares. Do not enter it again if they are already included in your holdings. To edit a saved corporate action, undo it below and enter the corrected details.</p>
       <div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={prepare} disabled={busy}>Review {actionLabel.toLowerCase()}</Button></div>
       {!!book.events.length && <div className="border-t pt-3 space-y-2"><h3 className="font-medium">Recorded mergers / demergers</h3>

@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-for (const mode of ["EXISTING", "RECEIVED", "DEMERGER"]) {
+for (const mode of ["EXISTING", "RECEIVED", "DEMERGER", "HISTORICAL_DEMERGER"]) {
   test(`merger entry ${mode} reviews non-cash cost, preserves a failed draft and supports undo`, async ({ page }) => {
     const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
+    const historical = mode === "HISTORICAL_DEMERGER";
     const holding = { id: "old", snapshotId: "snapshot", companyName: "Old Company", ticker: "OLDCO",
-      entityId: "owner", quantity: 100, currentValue: 1000, purchaseValue: 1000, purchaseDate: "2025-06-01", currency: "INR", version: 0 };
+      entityId: "owner", quantity: historical ? 200 : 100, currentValue: 1000,
+      purchaseValue: historical ? 2000 : 1000, purchaseDate: "2025-06-01", currency: "INR", version: 0 };
     let events: any[] = [];
     let attempts = 0;
     const bodies: any[] = [];
@@ -29,10 +31,16 @@ for (const mode of ["EXISTING", "RECEIVED", "DEMERGER"]) {
       events = events.map(e => ({ ...e, status: "UNDONE" }));
       return route.fulfill(json({ ok: true }));
     });
+    await page.route("**/api/portfolios/direct/stock-mergers/demerger-preview?*", route =>
+      route.fulfill(json({ eligibleQuantity: 100, eligibleCost: 1000, purchaseDate: "2025-06-01",
+        currentQuantity: historical ? 200 : 100, sourceCurrentCost: historical ? 1700 : 700,
+        receivingCurrentQuantity: 200, receivingCurrentCost: 300,
+        eligibilityVersion: "fixture-review", targetEligibilityVersion: "NONE",
+        verifiedHistory: true, latestTradeDate: "2026-08-01" })));
     await page.goto("/direct-stocks-scope-test.html");
     await page.locator("summary").filter({ hasText: "Add / update" }).click();
     await page.getByTestId("button-merger-shares").click();
-    const demerger = mode === "DEMERGER";
+    const demerger = mode === "DEMERGER" || historical;
     if (demerger) {
       await page.getByRole("combobox", { name: "Corporate action" }).click();
       await page.getByRole("option", { name: "Demerger — retain original shares" }).click();
@@ -41,7 +49,7 @@ for (const mode of ["EXISTING", "RECEIVED", "DEMERGER"]) {
     if (mode === "EXISTING" || demerger) {
       await page.getByRole("combobox", { name: "Original holding", exact: true }).click();
       await page.getByRole("option", { name: /Old Company/ }).click();
-      await expect(page.getByLabel(demerger ? "Original shares retained" : "Old shares surrendered", { exact: true })).toBeDisabled();
+      await expect(page.getByLabel(demerger ? "Current original shares (eligibility reconstructed at review)" : "Old shares surrendered", { exact: true })).toBeDisabled();
     } else {
       await page.getByRole("combobox", { name: "Merger entry type" }).click();
       await page.getByRole("option", { name: "Old holding is not in the app" }).click();
@@ -71,9 +79,11 @@ for (const mode of ["EXISTING", "RECEIVED", "DEMERGER"]) {
     await expect(page.getByText(demerger ? /Cost carried forward: INR 300/ : /Cost carried forward: INR 1,000/)).toBeVisible();
     if (demerger) {
       await expect(page.getByText(/Cost retained in original company: INR 700/)).toBeVisible();
-      await expect(page.getByText(/100 shares retained; plus/)).toBeVisible();
+      await expect(page.getByText(/100 shares eligible on the record date; plus/)).toBeVisible();
+      await expect(page.getByText(historical ? /Current original shares retained: 200/ : /Current original shares retained: 100/)).toBeVisible();
+      if (historical) await expect(page.getByText(/Original basis after replaying later trades: INR 1,700/)).toBeVisible();
     }
-    await expect(page.getByText(/Per-security XIRR is shown as unavailable/)).toBeVisible();
+    await expect(page.getByText(demerger ? /Allocation-attributed XIRR uses evidenced original payments/ : /Per-security XIRR is shown as unavailable/)).toBeVisible();
     await page.getByTestId("button-confirm-merger").click();
     await expect(page.getByRole("alert")).toContainText("Temporary save failure");
     await page.getByTestId("button-confirm-merger").click();
@@ -86,6 +96,9 @@ for (const mode of ["EXISTING", "RECEIVED", "DEMERGER"]) {
     if (demerger) {
       expect(bodies[0].costAllocationPercent).toBe(30);
       expect(bodies[0].originalMarketPrice).toBe(8);
+      expect(bodies[0].eligibilityVersion).toBe("fixture-review");
+      expect(bodies[0].oldQuantity).toBe(100);
+      expect(bodies[0].originalCost).toBe(1000);
     }
     await page.getByRole("button", { name: "Merger actions", exact: true }).click();
     await page.getByRole("menuitem", { name: demerger ? "Undo demerger" : "Undo merger", exact: true }).click();

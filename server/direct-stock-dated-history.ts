@@ -118,7 +118,10 @@ export async function buildDatedStockHistory(input: {
       const corporateActionGap = laterEvents.some(e => e.action === "SPLIT" || e.action.startsWith("MERGER_"));
       if (corporateActionGap) reasons.push("Corporate-action quantities are recorded; dated valuation requires verified unadjusted prices and transfer treatment.");
       async function boundary(quantity: number | null, date: string) {
-        if (quantity === null || corporateActionGap) return null;
+        // Verified demerger lineage permits a post-action close for lifetime
+        // attribution; it does not prove a pre-action price or period transfer.
+        if (quantity === null || (corporateActionGap &&
+          (!history?.demerger || date < history.demerger.actionDate))) return null;
         if (quantity === 0) return { marketValue: 0, priceDate: date };
         try {
           const v = await input.value(security, quantity, date);
@@ -148,6 +151,7 @@ export async function buildDatedStockHistory(input: {
         { date: new Date(`${input.to}T00:00:00Z`), amount: end!.marketValue },
       ]) : null;
       const performance = datedStockPerformance({
+        demerger: history?.demerger,
         events, to: input.to, quantity: closingQuantity, value: end?.marketValue ?? null,
         priceDate: end?.priceDate ?? null,
         issues: [...(history?.issues || []), ...(history?.performanceIssues || []),

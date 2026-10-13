@@ -287,7 +287,7 @@ import { activeFundLinkSources, suppressLinkedFundSources } from "./fund-history
 import { explicitInvestmentLinkIssue, matchesInvestmentHistoryReviewRow } from "./investment-history-association";
 import { selectEffectiveDirectEquityLedgerRows as selectWorkingDirectStockVersions } from "./direct-equity-complete-history";
 import { retireMissingStockHistory } from "./stock-history-retirement";
-import { saveStockMerger, undoStockMerger, stockMergerBook, StockMergerError } from "./stock-mergers";
+import { saveStockMerger, undoStockMerger, stockMergerBook, previewStockDemerger, StockMergerError } from "./stock-mergers";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import {
   applyEffectiveLrsHistoryToTerminal,
@@ -10173,6 +10173,23 @@ export async function registerRoutes(
     });
   });
 
+  app.get("/api/portfolios/:id/stock-mergers/demerger-preview", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const data = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        previewStockDemerger(tx, tenantId, param(req, "id"), String(req.query.sourceHoldingId || ""), String(req.query.date || ""),
+          req.query.allocationPercent == null ? undefined : {
+            allocationPercent: Number(req.query.allocationPercent), receivedQuantity: Number(req.query.receivedQuantity),
+            ratioOld: Number(req.query.ratioOld), ratioNew: Number(req.query.ratioNew),
+            newTicker: String(req.query.newTicker || ""), newIsin: String(req.query.newIsin || ""),
+            allotmentDate: String(req.query.allotmentDate || ""),
+          }));
+      res.json(data);
+    } catch (error) {
+      if (error instanceof StockMergerError) { res.status(error.status).json({ message: error.message }); return; }
+      throw error;
+    }
+  });
   app.get("/api/portfolios/:id/stock-mergers", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
@@ -10183,7 +10200,7 @@ export async function registerRoutes(
           sql`${holdingCorrections.afterValues}->>'portfolioId' = ${param(req, "id")}`,
         )).orderBy(holdingCorrections.version);
         const latest = new Map(events.map(event => [event.holdingId, event]));
-        return { holdings: book.current.filter(h => h.quantity > 0), portfolioOwnerId: book.portfolio.entityId,
+        return { holdings: book.current.filter(h => h.quantity >= 0), portfolioOwnerId: book.portfolio.entityId,
           events: [...latest.values()].map(event => ({
             id: event.holdingId, status: event.afterValues.status,
             input: events.find(e => e.holdingId === event.holdingId && e.version === 1)?.beforeValues.input,

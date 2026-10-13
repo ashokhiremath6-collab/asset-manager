@@ -1,5 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
+import { createHash } from "node:crypto";
 import { entities, equityHoldings, holdingCorrections, portfolios, snapshots, tradeTransactions, type EquityHolding } from "@shared/schema";
 import { stockMergerInput, mergerAmounts, type StockMergerInput } from "@shared/stock-merger";
 import { assetDateToIso } from "@shared/asset-date";
@@ -7,6 +8,8 @@ import { applyHoldingCorrectionOverlay } from "./holding-corrections";
 import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
+import { closeStockNumber, replayDemergerHistory } from "./stock-demerger-history";
 import type { DbClient } from "./storage";
 
 export class StockMergerError extends Error {
@@ -14,6 +17,77 @@ export class StockMergerError extends Error {
 }
 const fail = (message: string): never => { throw new StockMergerError(message); };
 const normalized = (value: unknown) => String(value || "").trim().toUpperCase();
+
+async function demergerEvidence(tx: DbClient, tenantId: string, portfolioId: string, source: any, date: string,
+  requireEligibility = true, currentHoldings: any[] = [source]) {
+  const ledger = await tx.select().from(tradeTransactions).where(and(
+    eq(tradeTransactions.tenantId, tenantId), eq(tradeTransactions.portfolioId, portfolioId)));
+  const scopedHoldings = markDirectStockIdentityConflicts(currentHoldings.map(h => ({ ...h, portfolioId })));
+  if (scopedHoldings.find(h => h.id === source.id)?.workingHistoryIssue)
+    fail("Conflicting current security identities must be resolved before reconstructing the demerger.");
+  const rows = prepareDirectStockWorkingHistory(scopedHoldings, ledger)
+    .filter(r => r.appliedHoldingId === source.id && !r.id.startsWith("saved-purchase:") &&
+      (r.entityId || null) === (source.entityId || null) && normalized(r.currency || "INR") === normalized(source.currency || "INR"))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const cost = Number(source.purchaseValue ?? source.quantity * Number(source.avgCost || 0));
+  const version = createHash("sha256").update(JSON.stringify([source.id, source.version, source.quantity, cost,
+    source.entityId, source.currency, date, rows])).digest("hex");
+  if (!rows.length) {
+    const purchaseDate = assetDateToIso(source.purchaseDate);
+    if (!purchaseDate || (requireEligibility && (purchaseDate > date || source.quantity <= 0)) || source.rawRowJson?.mergerEventId)
+      fail("Complete acquisition history is required to establish shares eligible on the record date.");
+    return { rows, version, verifiedHistory: false, eligible: { quantity: source.quantity, cost },
+      current: { quantity: source.quantity, cost }, purchaseDate, latestTradeDate: date };
+  }
+  let replay;
+  try { replay = replayDemergerHistory(rows, date); } catch (error) { fail((error as Error).message); }
+  if (!closeStockNumber(replay!.current.quantity, source.quantity) || !closeStockNumber(replay!.current.cost, cost))
+    fail("Actual dated trades do not reconcile to the current shares and acquisition cost. Review the missing or corrected history first.");
+  if (requireEligibility && (!(replay!.eligible.quantity > 0) || !replay!.purchaseDate))
+    fail("No evidenced original shares were eligible on this record date.");
+  return { ...replay!, rows, version, verifiedHistory: true };
+}
+
+export async function previewStockDemerger(tx: DbClient, tenantId: string, portfolioId: string, sourceId: string, date: string,
+  details?: { allocationPercent: number; receivedQuantity: number; ratioOld: number; ratioNew: number; newTicker: string; newIsin: string; allotmentDate: string }) {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date ||
+    date > new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })) fail("Enter a valid, non-future record date.");
+  const book = await stockMergerBook(tx, tenantId, portfolioId);
+  const source = book.current.find(h => h.id === sourceId);
+  if (!source) fail("The original holding is no longer current.");
+  const evidence = await demergerEvidence(tx, tenantId, portfolioId, source, date, true, book.current);
+  let projection: Record<string, unknown> = {};
+  if (details) {
+    const d = details;
+    if (![d.allocationPercent, d.receivedQuantity, d.ratioOld, d.ratioNew].every(Number.isFinite) ||
+      d.allocationPercent < 0 || d.allocationPercent > 100 || d.receivedQuantity <= 0 || d.ratioOld <= 0 || d.ratioNew <= 0 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(d.allotmentDate) || d.allotmentDate < date)
+      fail("Enter a valid published allocation, ratio, allotment and dates before reviewing.");
+    const amounts = mergerAmounts({ actionType: "DEMERGER", oldQuantity: evidence.eligible.quantity,
+      originalCost: evidence.eligible.cost, costAllocationPercent: d.allocationPercent,
+      ratioOld: d.ratioOld, ratioNew: d.ratioNew, receivedQuantity: d.receivedQuantity });
+    const targets = book.current.filter(h => h.id !== source!.id && h.entityId === source!.entityId &&
+      ((d.newIsin && normalized(h.isin) === normalized(d.newIsin)) || (d.newTicker && normalized(h.ticker) === normalized(d.newTicker))));
+    if (targets.length > 1) fail("Multiple receiving holdings match; resolve duplicates before reviewing.");
+    const target = targets[0];
+    const targetHistory = target ? await demergerEvidence(tx, tenantId, portfolioId, target, d.allotmentDate, false, book.current) : null;
+    const targetCost = targetHistory?.verifiedHistory
+      ? replayDemergerHistory(targetHistory.rows, d.allotmentDate, 0,
+        { date: d.allotmentDate, quantity: d.receivedQuantity, cost: amounts.carriedCost }).current.cost
+      : Number(targetHistory?.current.cost || 0) + amounts.carriedCost;
+    projection = { sourceCurrentCost: evidence.verifiedHistory
+      ? replayDemergerHistory(evidence.rows, date, d.allocationPercent).current.cost
+      : evidence.eligible.cost * (100 - d.allocationPercent) / 100,
+      receivingCurrentQuantity: Number(target?.quantity || 0) + d.receivedQuantity,
+      receivingCurrentCost: targetCost, targetEligibilityVersion: targetHistory?.version || "NONE",
+      latestTradeDate: [evidence.latestTradeDate, targetHistory?.latestTradeDate || d.allotmentDate].sort().at(-1) };
+  }
+  return { eligibleQuantity: evidence.eligible.quantity, eligibleCost: evidence.eligible.cost,
+    purchaseDate: evidence.purchaseDate, currentQuantity: source!.quantity,
+    currentCost: evidence.current.cost, latestTradeDate: evidence.latestTradeDate,
+    eligibilityVersion: evidence.version, verifiedHistory: evidence.verifiedHistory, ...projection };
+}
 
 export async function stockMergerBook(tx: DbClient, tenantId: string, portfolioId: string) {
   const [portfolio] = await tx.select().from(portfolios).where(and(eq(portfolios.id, portfolioId), eq(portfolios.tenantId, tenantId)));
@@ -88,12 +162,12 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
   if (input.mode === "EXISTING" && !source) fail("The original holding is no longer current. Refresh the list.");
   if (source) {
     const sourceCost = source.purchaseValue ?? source.quantity * Number(source.avgCost || 0);
-    if (source.version !== input.expectedVersion || source.quantity !== input.oldQuantity ||
-        source.companyName !== input.oldName || sourceCost !== input.originalCost || source.entityId !== input.entityId ||
+    if (source.version !== input.expectedVersion || (!demerger && source.quantity !== input.oldQuantity) ||
+        source.companyName !== input.oldName || (!demerger && sourceCost !== input.originalCost) || source.entityId !== input.entityId ||
         normalized(source.currency || book.portfolio.currency || "INR") !== input.currency) fail("The original holding changed. Refresh and review the quantity, cost and owner.");
     const purchaseDate = assetDateToIso(source.purchaseDate);
-    if (purchaseDate && purchaseDate !== input.originalPurchaseDate) fail("Use the original holding's saved purchase date, or correct that date before recording the merger.");
-    if (source.quantity <= 0) fail("The original holding has no shares to exchange.");
+    if (!demerger && purchaseDate && purchaseDate !== input.originalPurchaseDate) fail("Use the original holding's saved purchase date, or correct that date before recording the merger.");
+    if (!demerger && source.quantity <= 0) fail("The original holding has no shares to exchange.");
     if ((input.newIsin && normalized(source.isin) === input.newIsin) ||
         (input.newTicker && normalized(source.ticker) === normalized(input.newTicker))) fail("The receiving security must differ from the original security. Use a split/bonus entry for the same security.");
   } else if (book.current.some(h => h.entityId === input.entityId && h.quantity > 0 && normalized(h.companyName) === normalized(input.oldName))) {
@@ -103,6 +177,8 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
     ((input.newIsin && normalized(h.isin) === input.newIsin) || (input.newTicker && normalized(h.ticker) === normalized(input.newTicker))));
   if (targets.length > 1) fail("Multiple receiving holdings match. Resolve the duplicate positions before recording the merger.");
   const target = targets[0];
+  if (demerger && !target && input.targetEligibilityVersion && input.targetEligibilityVersion !== "NONE")
+    fail("The receiving holding changed. Review the demerger again.");
   if (target && ((input.newIsin && target.isin && normalized(target.isin) !== input.newIsin) ||
       normalized(target.currency || book.portfolio.currency || "INR") !== input.currency)) fail("Receiving holding identity or currency conflicts with this entry.");
   let snapshotId = target?.snapshotId || source?.snapshotId || book.current.find(h => h.entityId === input.entityId)?.snapshotId || book.latest?.id;
@@ -110,10 +186,32 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
     const [created] = await tx.insert(snapshots).values({ portfolioId, asOfDate: input.valuationDate, totalValue: 0 }).returning();
     snapshotId = created.id;
   }
+  const eligible = demerger && source ? await demergerEvidence(tx, tenantId, portfolioId, source,
+    input.eligibilityDate || input.mergerDate, true, book.current) : null;
+  if (eligible && (!closeStockNumber(eligible.eligible.quantity, input.oldQuantity) ||
+    !closeStockNumber(eligible.eligible.cost, input.originalCost) || eligible.purchaseDate !== input.originalPurchaseDate ||
+    (input.eligibilityVersion && eligible.version !== input.eligibilityVersion)))
+    fail("Record-date eligibility or history changed. Review the reconstructed demerger again.");
+  if (eligible && eligible.latestTradeDate > input.valuationDate)
+    fail("Choose a valuation date on or after the latest recorded trade; current quantities cannot use an earlier price.");
+  if (eligible?.rows.some(r => r.tradeDate! > (input.eligibilityDate || input.mergerDate)) && !input.eligibilityVersion)
+    fail("Review the server-reconstructed historical eligibility before saving this backdated demerger.");
+  let sourceReplay;
+  if (eligible?.verifiedHistory) sourceReplay = replayDemergerHistory(eligible.rows,
+    input.eligibilityDate || input.mergerDate, input.costAllocationPercent!);
   const amounts = mergerAmounts(input);
   const retainedCost = demerger ? input.originalCost * (100 - input.costAllocationPercent!) / 100 : 0;
   const targetQuantity = Number(target?.quantity || 0) + input.receivedQuantity;
-  const targetCost = Number(target?.purchaseValue ?? (target ? target.quantity * Number(target.avgCost || 0) : 0)) + amounts.carriedCost;
+  let targetCost = Number(target?.purchaseValue ?? (target ? target.quantity * Number(target.avgCost || 0) : 0)) + amounts.carriedCost;
+  if (demerger && target) {
+    const targetHistory = await demergerEvidence(tx, tenantId, portfolioId, target, input.mergerDate, false, book.current)
+      .catch(error => { throw new StockMergerError(`Receiving-company history: ${(error as Error).message}`); });
+    if (targetHistory.latestTradeDate > input.valuationDate) fail("Receiving-company trades follow the chosen valuation date.");
+    if (input.targetEligibilityVersion && input.targetEligibilityVersion !== targetHistory.version)
+      fail("Receiving-company history changed. Review the demerger again.");
+    if (targetHistory.verifiedHistory) targetCost = replayDemergerHistory(targetHistory.rows, input.mergerDate, 0,
+      { date: input.mergerDate, quantity: input.receivedQuantity, cost: amounts.carriedCost }).current.cost;
+  }
   const targetValue = demerger ? targetQuantity * input.marketPrice
     : Number(target?.currentValue || 0) + input.receivedQuantity * input.marketPrice;
   const values = {
@@ -132,18 +230,14 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
   const existingLinked = affectedIds.length ? await tx.select().from(tradeTransactions).where(and(
     eq(tradeTransactions.tenantId, tenantId), inArray(tradeTransactions.appliedHoldingId, affectedIds),
   )) : [];
-  if (demerger && source && selectCurrentLedgerVersions(existingLinked).some(t =>
-    t.appliedHoldingId === source.id && t.tradeDate > input.mergerDate &&
-    ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "MERGER_IN", "MERGER_OUT"].includes(t.action))) {
-    fail("Later trades changed the original holding. Reconcile the shares and acquisition cost eligible on the demerger date before applying this entry; current holdings cannot be split retroactively.");
-  }
   if (source && sourceRaw) {
-    const retainedValue = input.oldQuantity * Number(input.originalMarketPrice);
+    const currentSourceCost = sourceReplay?.current.cost ?? retainedCost;
+    const retainedValue = source.quantity * Number(input.originalMarketPrice);
     await writeHolding(tx, tenantId, actor, sourceRaw, source, demerger ? {
-      quantity: source.quantity, purchaseValue: retainedCost, avgCost: retainedCost / source.quantity,
+      quantity: source.quantity, purchaseValue: currentSourceCost, avgCost: source.quantity > 0 ? currentSourceCost / source.quantity : 0,
       currentValue: retainedValue, marketPrice: input.originalMarketPrice!,
-      gainValue: retainedValue - retainedCost,
-      gainPct: retainedCost ? (retainedValue - retainedCost) / retainedCost * 100 : null, irr: null,
+      gainValue: retainedValue - currentSourceCost,
+      gainPct: currentSourceCost ? (retainedValue - currentSourceCost) / currentSourceCost * 100 : null, irr: null,
       rawRowJson: { ...(source.rawRowJson as object || {}), mergerEventId: input.requestId,
         mergerValuationDate: input.valuationDate },
     } : {
@@ -169,11 +263,13 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
   };
   const legs = await tx.insert(tradeTransactions).values([
     ...(source ? [{ ...base, action: "MERGER_OUT", quantity: input.oldQuantity,
+      tradeDate: demerger ? input.eligibilityDate || input.mergerDate : input.mergerDate,
       name: source.companyName, ticker: source.ticker, isin: source.isin, exchange: source.exchange, series: source.series,
       appliedHoldingId: source.id, appliedSnapshotId: source.snapshotId }] : []),
     // Rebase the retained position's cost using existing non-cash ledger actions.
     // Its equal out/in quantities cancel; neither leg is a sale or a contribution.
     ...(demerger && source ? [{ ...base, action: "MERGER_IN", quantity: input.oldQuantity,
+      tradeDate: input.eligibilityDate || input.mergerDate,
       name: source.companyName, ticker: source.ticker, isin: source.isin, exchange: source.exchange, series: source.series,
       appliedHoldingId: source.id, appliedSnapshotId: source.snapshotId,
       evidenceJson: { ...base.evidenceJson, carriedCost: retainedCost, demergerLeg: "RETAINED" },
