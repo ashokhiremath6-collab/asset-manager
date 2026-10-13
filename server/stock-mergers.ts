@@ -9,6 +9,7 @@ import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { prepareDirectStockWorkingHistory, markDirectStockIdentityConflicts } from "./direct-stock-working-history";
+import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { closeStockNumber, replayDemergerHistory } from "./stock-demerger-history";
 import type { DbClient } from "./storage";
 
@@ -25,7 +26,8 @@ async function demergerEvidence(tx: DbClient, tenantId: string, portfolioId: str
   const scopedHoldings = markDirectStockIdentityConflicts(currentHoldings.map(h => ({ ...h, portfolioId })));
   if (scopedHoldings.find(h => h.id === source.id)?.workingHistoryIssue)
     fail("Conflicting current security identities must be resolved before reconstructing the demerger.");
-  const rows = prepareDirectStockWorkingHistory(scopedHoldings, ledger)
+  const linkedLedger = await resolveStockLedgerSnapshotLinks(tx, tenantId, scopedHoldings, ledger);
+  const rows = prepareDirectStockWorkingHistory(scopedHoldings, linkedLedger)
     .filter(r => r.appliedHoldingId === source.id && !r.id.startsWith("saved-purchase:") &&
       (r.entityId || null) === (source.entityId || null) && normalized(r.currency || "INR") === normalized(source.currency || "INR"))
     .sort((a, b) => a.id.localeCompare(b.id));

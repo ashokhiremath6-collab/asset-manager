@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { projectDemergerLinkCheckpoints } from "./stock-demerger-history-links";
+import { projectStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
+import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history";
+import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
+
+const scope = { tenantId: "tenant", portfolioId: "book", entityId: "owner", currency: "INR" };
+const before = { ...scope, id: "current", companyName: "Original Company", quantity: 200,
+  purchaseValue: 10000, purchaseDate: "2025-01-15", rawRowJson: {} };
+const source = { ...before, id: "older-statement" };
+const parent = { ...before, purchaseValue: 7000, currentValue: 16000, rawRowJson: { mergerEventId: "event" } };
+const child = { ...scope, id: "child", companyName: "New Company", quantity: 200,
+  purchaseValue: 3000, currentValue: 6000, purchaseDate: before.purchaseDate };
+const merger = { actionType: "DEMERGER", oldQuantity: 200, originalCost: 10000, costAllocationPercent: 30,
+  receivedQuantity: 200, mergerDate: "2026-08-01", eligibilityDate: "2026-07-31", fractionalCash: 0, cashDate: null };
+const leg = { ...scope, linkedEventId: "event", amount: 0, entryMode: "APPLIED", quantity: 200,
+  name: parent.companyName, appliedHoldingId: parent.id, tradeDate: "2026-07-31",
+  evidenceJson: { merger, carriedCost: 3000, fractionalCost: 0 } };
+const trades = [
+  { ...scope, id: "purchase", action: "BUY", name: before.companyName, appliedHoldingId: source.id,
+    tradeDate: before.purchaseDate, quantity: 200, amount: 10000, entryMode: "HISTORY_ONLY" },
+  { ...scope, id: "dividend", action: "DIVIDEND", name: before.companyName, appliedHoldingId: source.id,
+    tradeDate: "2026-02-01", quantity: 0, amount: 100, entryMode: "HISTORY_ONLY" },
+  { ...leg, id: "out", action: "MERGER_OUT" },
+  { ...leg, id: "retained", action: "MERGER_IN",
+    evidenceJson: { ...leg.evidenceJson, carriedCost: 7000, demergerLeg: "RETAINED" } },
+  { ...leg, id: "received", action: "MERGER_IN", appliedHoldingId: child.id,
+    name: child.companyName, tradeDate: merger.mergerDate },
+];
+const corrections = [{ tenantId: scope.tenantId, holdingId: parent.id, beforeValues: before, afterValues: parent }];
+
+test("saved pre-demerger checkpoint restores legacy history links and both XIRRs without changing financial records", () => {
+  const originals = structuredClone({ parent, child, trades, corrections });
+  const ordinary = projectStockLedgerSnapshotLinks([parent, child], [source], trades);
+  assert.equal(ordinary.find(r => r.id === "purchase")!.positionLinkBlocked, true);
+  const checkpoints = projectDemergerLinkCheckpoints(scope.tenantId, [parent, child], trades, corrections);
+  const linked = projectStockLedgerSnapshotLinks(checkpoints, [source], trades);
+  assert.equal(linked.find(r => r.id === "purchase")!.appliedHoldingId, parent.id);
+  const report = buildDirectEquityCompleteHistory({
+    holdings: [parent, child], ledgerRows: prepareDirectStockWorkingHistory([parent, child], linked),
+    terminalDate: "2026-08-08", includeWorkingHistory: true,
+  });
+  const result = report.currencies[0];
+  assert.equal(result.securities.length, 2);
+  for (const security of result.securities) {
+    assert.equal(security.demergerFlowsVerified, true, JSON.stringify(security.reconciliation));
+    assert.notEqual(security.xirrPct, null);
+    assert.notEqual(security.currentHoldingsXirrPct, null);
+  }
+  const flows = result.securities.flatMap(s => s.flows);
+  assert.equal(flows.filter(f => f.date === before.purchaseDate).reduce((n, f) => n + f.amount, 0), -10000);
+  assert.equal(flows.filter(f => f.date === "2026-02-01").reduce((n, f) => n + f.amount, 0), 100);
+  assert.equal(flows.some(f => f.date === merger.mergerDate), false);
+  assert.notEqual(result.consolidated.xirrPct, null);
+  assert.deepEqual({ parent, child, trades, corrections }, originals);
+});
+
+test("missing, conflicting, foreign or changed-identity checkpoints cannot rescue a history association", () => {
+  for (const rows of [
+    [],
+    [...corrections, ...corrections],
+    [{ ...corrections[0], tenantId: "other-tenant" }],
+    [{ ...corrections[0], beforeValues: { ...before, entityId: "other-owner" } }],
+    [{ ...corrections[0], beforeValues: { ...before, companyName: "Different Company" } }],
+    [{ ...corrections[0], beforeValues: { ...before, purchaseDate: "2024-01-01" } }],
+    [{ ...corrections[0], beforeValues: { ...before, purchaseValue: NaN } }],
+  ]) {
+    assert.deepEqual(projectDemergerLinkCheckpoints(scope.tenantId, [parent, child], trades, rows), [parent, child]);
+  }
+  assert.deepEqual(projectDemergerLinkCheckpoints("other-tenant", [parent, child], trades, corrections), [parent, child]);
+});
+
+test("ambiguous legacy copies and earlier rejected links stay blocked after a checkpoint is available", () => {
+  const checkpoints = projectDemergerLinkCheckpoints(scope.tenantId, [parent, child], trades, corrections);
+  const competing = { ...before, id: "different-position" };
+  const ambiguous = projectStockLedgerSnapshotLinks([...checkpoints, competing], [source], trades);
+  assert.equal(ambiguous.find(r => r.id === "purchase")!.positionLinkBlocked, true);
+  const rejected = trades.map(r => r.id === "purchase" ? { ...r, positionLinkBlocked: true } : r);
+  assert.equal(projectStockLedgerSnapshotLinks(checkpoints, [source], rejected)
+    .find(r => r.id === "purchase")!.positionLinkBlocked, true);
+});
+
+test("read-time XIRR ignores immaterial INR cost gaps, but preserves actual cash and rejects material or foreign gaps", () => {
+  for (const [gap, currency, available] of [
+    [70, "INR", true], [1999, "INR", true], [2000, "INR", false],
+    [103053.72, "INR", false], [70, "USD", false],
+  ] as const) {
+    const holdings = [parent, child].map(h => ({ ...h, currency }));
+    const ledger = trades.map(row => ({ ...row, currency,
+      amount: row.id === "purchase" ? 10000 + gap : row.amount }));
+    const beforeCopy = { ...source, currency };
+    const audit = corrections.map(c => ({ ...c,
+      beforeValues: { ...before, currency }, afterValues: { ...parent, currency } }));
+    const checkpoints = projectDemergerLinkCheckpoints(scope.tenantId, holdings, ledger, audit);
+    const linked = projectStockLedgerSnapshotLinks(checkpoints, [beforeCopy], ledger);
+    const report = buildDirectEquityCompleteHistory({
+      holdings, ledgerRows: prepareDirectStockWorkingHistory(holdings, linked), terminalDate: "2026-08-08",
+    });
+    const result = report.currencies[0];
+    assert.equal(result.securities.every(s => s.demergerFlowsVerified && s.xirrPct !== null), available,
+      JSON.stringify({ gap, currency, reasons: result.securities.map(s => s.reconciliation.warnings) }));
+    assert.equal(result.securities.flatMap(s => s.flows).filter(f => f.date === before.purchaseDate)
+      .reduce((sum, f) => sum + f.amount, 0), -(10000 + gap));
+    assert.equal(parent.purchaseValue, 7000);
+    assert.equal(child.purchaseValue, 3000);
+  }
+});

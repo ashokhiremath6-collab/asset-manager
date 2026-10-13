@@ -1,5 +1,6 @@
 import { calculateXIRR } from "@shared/xirr";
 import { stockCurrentCycle } from "./stock-current-cycle";
+import { isImmaterialInrDifference } from "@shared/financial-materiality";
 import type { DirectEquityLedgerRow, CompleteHistorySecurity, CompleteHistoryFlow } from "./direct-equity-complete-history";
 
 type Lot = { id: string; date: string; quantity: number; cost: number };
@@ -130,6 +131,8 @@ export function attributeDemergerReturns(securities: CompleteHistorySecurity[], 
     const origins = find(out.appliedHoldingId), destinations = find(received.appliedHoldingId);
     if (origins.length !== 1 || destinations.length !== 1) continue;
     const source = origins[0], target = destinations[0];
+    const costMatches = (actual: number, recorded: number) => closeStockNumber(actual, recorded) ||
+      isImmaterialInrDifference(actual - recorded, out.currency || "INR");
     try {
       if (participation.get(out.appliedHoldingId!) !== 1 || participation.get(received.appliedHoldingId!) !== 1)
         reject("Multiple corporate actions require a verified complete lineage.");
@@ -167,7 +170,7 @@ export function attributeDemergerReturns(securities: CompleteHistorySecurity[], 
       if (originRows.some(r => r.id.startsWith("saved-purchase:") || r.evidenceJson?.kind?.includes("ESTIMATED")))
         reject("Estimated purchase history cannot establish verified allocation-attributed XIRR.");
       const replay = replayDemergerHistory(originRows, input.eligibilityDate || input.mergerDate, input.costAllocationPercent);
-      if (!closeStockNumber(replay.eligible.quantity, input.oldQuantity) || !closeStockNumber(replay.eligible.cost, input.originalCost))
+      if (!closeStockNumber(replay.eligible.quantity, input.oldQuantity) || !costMatches(replay.eligible.cost, input.originalCost))
         reject("Acquisition history does not reconcile to the reviewed eligible position.");
       const allocation = replay.allocatedLots.filter(l => l.cost > 0);
       const allocatedCost = input.originalCost * input.costAllocationPercent / 100;
@@ -179,8 +182,8 @@ export function attributeDemergerReturns(securities: CompleteHistorySecurity[], 
       if (!closeStockNumber(replay.current.quantity, source.quantityReconciliation.currentQuantity) ||
         !closeStockNumber(childReplay.current.quantity, target.quantityReconciliation.currentQuantity))
         reject("Later trades do not reconcile to the current holdings.");
-      if ((source.positionCost != null && !closeStockNumber(replay.current.cost, source.positionCost)) ||
-        (target.positionCost != null && !closeStockNumber(childReplay.current.cost, target.positionCost)))
+      if ((source.positionCost != null && !costMatches(replay.current.cost, source.positionCost)) ||
+        (target.positionCost != null && !costMatches(childReplay.current.cost, target.positionCost)))
         reject("Current acquisition basis does not reconcile to allocated and replayed history.");
       const flowMap = (flows: CompleteHistoryFlow[]) => new Map(flows.map(f => [f.date, { ...f, sourceTransactionIds: [...f.sourceTransactionIds] }]));
       const originFlows = flowMap(source.flows), childFlows = flowMap(target.flows);

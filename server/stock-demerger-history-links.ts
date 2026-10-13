@@ -1,0 +1,62 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { holdingCorrections } from "@shared/schema";
+import { assetDateToIso } from "@shared/asset-date";
+import type { InvestmentPosition, LinkedTrade } from "./investment-position-links";
+import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
+
+type Leg = LinkedTrade & {
+  id: string; tenantId?: string; action?: string; linkedEventId?: string | null; evidenceJson?: any;
+};
+type Checkpoint = {
+  tenantId: string; holdingId: string; beforeValues: any; afterValues: any;
+};
+const currency = (value?: string | null) => (value || "INR").toUpperCase();
+
+function retainedLegs(tenantId: string, current: InvestmentPosition[], trades: LinkedTrade[]) {
+  return selectCurrentLedgerVersions(trades as Leg[]).filter(row =>
+    row.tenantId === tenantId && row.action === "MERGER_OUT" &&
+    row.evidenceJson?.merger?.actionType === "DEMERGER" && row.linkedEventId &&
+    current.some(h => h.id === row.appliedHoldingId && h.portfolioId === row.portfolioId &&
+      h.entityId === row.entityId && currency(h.currency) === currency(row.currency) &&
+      (h.rawRowJson as any)?.mergerEventId === row.linkedEventId));
+}
+
+/**
+ * Link-only checkpoints, never replacement valuations or purchase cash flows.
+ * A legacy exact-copy match must compare the position BEFORE its cost split.
+ * The report still receives the real, post-demerger holdings.
+ */
+export function projectDemergerLinkCheckpoints(
+  tenantId: string, current: InvestmentPosition[], trades: LinkedTrade[], corrections: Checkpoint[],
+): InvestmentPosition[] {
+  const legs = retainedLegs(tenantId, current, trades);
+  return current.map(h => {
+    const actions = legs.filter(row => row.appliedHoldingId === h.id);
+    if (actions.length !== 1) return h;
+    const eventId = actions[0].linkedEventId;
+    const checkpoints = corrections.filter(c => c.tenantId === tenantId && c.holdingId === h.id &&
+      c.afterValues?.rawRowJson?.mergerEventId === eventId &&
+      c.beforeValues?.rawRowJson?.mergerEventId !== eventId);
+    if (checkpoints.length !== 1) return h;
+    const before = checkpoints[0].beforeValues;
+    if (before?.id !== h.id || before.entityId !== h.entityId ||
+      currency(before.currency) !== currency(h.currency) ||
+      before.companyName !== h.companyName ||
+      assetDateToIso(before.purchaseDate) !== assetDateToIso((h as any).purchaseDate) ||
+      !(Number.isFinite(before.quantity) && before.quantity > 0) ||
+      !(Number.isFinite(before.purchaseValue) && before.purchaseValue > 0)) return h;
+    return { ...h, quantity: before.quantity, purchaseValue: before.purchaseValue } as InvestmentPosition;
+  });
+}
+
+export async function loadDemergerLinkCheckpoints(
+  tx: any, tenantId: string, current: InvestmentPosition[], trades: LinkedTrade[],
+) {
+  const ids = [...new Set(retainedLegs(tenantId, current, trades).map(row => row.appliedHoldingId!))];
+  if (!ids.length) return current;
+  const corrections = await tx.select().from(holdingCorrections).where(and(
+    eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "equity_holding"),
+    inArray(holdingCorrections.holdingId, ids),
+  ));
+  return projectDemergerLinkCheckpoints(tenantId, current, trades, corrections);
+}

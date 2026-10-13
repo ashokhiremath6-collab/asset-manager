@@ -28,3 +28,9 @@ Demerger per-company XIRR is allocation-attributed, not a separate cash purchase
 **Why:** The user explicitly requested historical demergers and return continuity in the main chat. Whole-purchase allocation would wrongly move already-realized history; deriving a purchase from transferred cost would invent cash. The existing stock ledger uses average-cost accounting, so dated lot attribution must follow that convention.
 
 **How to apply:** Require reconciled owner/book/currency-scoped lineage, complete linked legs and dated valuations. Invalidate reviews when either holding's ledger changes. Retain unavailable returns for incomplete or estimated lineage, ambiguous execution order and unsupported chains; never claim an attributed company return is an independently paid investment.
+
+Cost allocation must not itself disconnect the original company's saved historical transactions. An audited pre-action position may establish legacy continuity, but current quantities and allocated costs remain authoritative for the current position.
+
+**Why:** Identifier-less older statement copies can stop matching after a legitimate cost split, incorrectly making retained, reconciled purchase history appear missing.
+
+**How to apply:** Use only the uniquely reviewed, active, owner/book/tenant-scoped corporate action and its saved pre-action audit evidence. Do not relax name matching, revive rejected links, rewrite transactions, or invent purchase payments. Apply the existing INR materiality policy to read-time cost comparisons; a material cost discrepancy still requires review.

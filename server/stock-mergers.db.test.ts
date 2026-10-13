@@ -10,6 +10,7 @@ import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import { datedStockPerformance } from "./direct-stock-dated-performance";
 import { buildDatedStockHistory } from "./direct-stock-dated-history";
+import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 
 after(() => pool.end());
 const input = (changes: Partial<StockMergerInput> = {}): StockMergerInput => ({
@@ -42,6 +43,47 @@ async function fixture(work: (tx: any, context: any) => Promise<void>) {
     throw rollback;
   }), error => error === rollback);
 }
+test("demerger follows an identifier-less older statement before and after cost allocation, without rewriting purchases", async () => {
+  await fixture(async (tx, c) => {
+    await tx.update(equityHoldings).set({ ticker: null }).where(eq(equityHoldings.id, c.source.id));
+    const [older] = await tx.insert(snapshots).values({
+      portfolioId: c.portfolio.id, asOfDate: "2026-04-30",
+    }).returning();
+    const [historical] = await tx.insert(equityHoldings).values({
+      snapshotId: older.id, entityId: c.owner.id, companyName: c.source.companyName,
+      quantity: 200, purchaseValue: 10000, purchaseDate: "2025-01-15", currency: "INR",
+    }).returning();
+    const [purchase] = await tx.insert(tradeTransactions).values({
+      tenantId: c.tenant.id, portfolioId: c.portfolio.id, entityId: c.owner.id,
+      appliedHoldingId: historical.id, action: "BUY", name: historical.companyName,
+      quantity: 200, amount: 10000, tradeDate: "2025-01-15", currency: "INR",
+      entryMode: "HISTORY_ONLY", portfolioType: "DIRECT_EQUITY", assetType: "equity",
+    }).returning();
+    const preview = await previewStockDemerger(tx, c.tenant.id, c.portfolio.id, c.source.id, "2026-07-31");
+    assert.equal(preview.verifiedHistory, true);
+    const saved = await saveStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, input({
+      actionType: "DEMERGER", mode: "EXISTING", sourceHoldingId: c.source.id, entityId: c.owner.id,
+      oldQuantity: 200, originalCost: 10000, eligibilityDate: "2026-07-31",
+      eligibilityVersion: preview.eligibilityVersion, newName: "Demerged Company", newTicker: "DEMNEW",
+      ratioOld: 1, ratioNew: 1, receivedQuantity: 200, costAllocationPercent: 30,
+      originalMarketPrice: 80, marketPrice: 30, notes: "Official cost allocation",
+    }));
+    const book = await stockMergerBook(tx, c.tenant.id, c.portfolio.id);
+    const holdings = book.current.filter(h => [c.source.id, saved.receivedHoldingId].includes(h.id))
+      .map(h => ({ ...h, portfolioId: c.portfolio.id }));
+    const ledger = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, c.tenant.id));
+    const linked = await resolveStockLedgerSnapshotLinks(tx, c.tenant.id, holdings, ledger);
+    assert.equal(linked.find(r => r.id === purchase.id)!.appliedHoldingId, c.source.id);
+    const report = buildDirectEquityCompleteHistory({
+      holdings, ledgerRows: prepareDirectStockWorkingHistory(holdings, linked), terminalDate: "2026-08-02",
+    });
+    assert.equal(report.currencies[0].securities.length, 2);
+    assert.ok(report.currencies[0].securities.every(s => s.demergerFlowsVerified && s.xirrPct !== null),
+      JSON.stringify(report.currencies[0].securities.map(s => s.reconciliation)));
+    assert.equal(holdings.find(h => h.id === c.source.id)!.purchaseValue, 7000);
+    assert.deepEqual((await tx.select().from(tradeTransactions).where(eq(tradeTransactions.id, purchase.id)))[0], purchase);
+  });
+});
 test("converts the exact owner, combines receiving shares, retains cost, retries safely and undoes atomically", async () => {
   await fixture(async (tx, c) => {
     const body = input({ mode: "EXISTING", sourceHoldingId: c.source.id, entityId: c.owner.id });
