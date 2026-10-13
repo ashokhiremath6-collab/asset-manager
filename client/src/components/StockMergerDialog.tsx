@@ -34,6 +34,7 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [form, setForm] = useState(empty);
+  const [sourceSearch, setSourceSearch] = useState("");
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [review, setReview] = useState<StockMergerInput | null>(null);
   const [eligibility, setEligibility] = useState<any>(null);
@@ -161,12 +162,23 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
       </div>}
       {existing ? <div className="space-y-2">
         <Label>Original holding</Label>
-        <Select value={form.sourceHoldingId} onValueChange={chooseSource}>
-          <SelectTrigger aria-label="Original holding"><SelectValue placeholder={demerger ? "Choose the original company" : "Choose shares to exchange"} /></SelectTrigger>
-          <SelectContent>{book.holdings.map((h: any) => <SelectItem key={h.id} value={h.id}>
+        <Input aria-label="Search original holdings" placeholder="Search company, ticker or owner…"
+          value={sourceSearch} onChange={event => setSourceSearch(event.target.value)} />
+        <select aria-label="Original holding" value={form.sourceHoldingId}
+          className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+          onChange={event => { chooseSource(event.target.value); setSourceSearch(""); }}>
+          <option value="" disabled>{demerger ? "Choose the original company" : "Choose shares to exchange"}</option>
+          {book.holdings.filter((h: any) => h.id === form.sourceHoldingId ||
+            [h.companyName, h.ticker, owners.find(o => o.id === h.entityId)?.name || "Unassigned"]
+              .join(" ").toLowerCase().includes(sourceSearch.trim().toLowerCase()))
+            .map((h: any) => <option key={h.id} value={h.id}>
             {h.companyName} · {owners.find(o => o.id === h.entityId)?.name || "Unassigned"} · {h.quantity} shares
-          </SelectItem>)}</SelectContent>
-        </Select>
+          </option>)}
+        </select>
+        {sourceSearch.trim() && !book.holdings.some((h: any) =>
+          [h.companyName, h.ticker, owners.find(o => o.id === h.entityId)?.name || "Unassigned"]
+            .join(" ").toLowerCase().includes(sourceSearch.trim().toLowerCase())) &&
+          <p role="status" className="text-sm text-muted-foreground">No matching holding in this portfolio.</p>}
       </div> : <div className="space-y-2">
         <Label>Owner</Label>
         <Select value={form.entityId || book.portfolioOwnerId || "unassigned"} onValueChange={value => change("entityId", value === "unassigned" ? "" : value)} disabled={!!book.portfolioOwnerId}>

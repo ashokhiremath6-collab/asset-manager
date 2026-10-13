@@ -47,8 +47,7 @@ for (const mode of ["EXISTING", "RECEIVED", "DEMERGER", "HISTORICAL_DEMERGER"]) 
       await expect(page.getByRole("combobox", { name: "Merger entry type" })).toHaveCount(0);
     }
     if (mode === "EXISTING" || demerger) {
-      await page.getByRole("combobox", { name: "Original holding", exact: true }).click();
-      await page.getByRole("option", { name: /Old Company/ }).click();
+      await page.getByRole("combobox", { name: "Original holding", exact: true }).selectOption("old");
       await expect(page.getByLabel(demerger ? "Current original shares (eligibility reconstructed at review)" : "Old shares surrendered", { exact: true })).toBeDisabled();
     } else {
       await page.getByRole("combobox", { name: "Merger entry type" }).click();
@@ -106,3 +105,42 @@ for (const mode of ["EXISTING", "RECEIVED", "DEMERGER", "HISTORICAL_DEMERGER"]) 
     await expect(page.getByText(/Receiving Company.*Undone/)).toBeVisible();
   });
 }
+
+test("demerger original-company search reaches Triveni after a long holding list", async ({ page }) => {
+  const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
+  const holdings = Array.from({ length: 100 }, (_, i) => ({
+    id: `holding-${i}`, companyName: `Company ${i}`, entityId: "owner", quantity: 100,
+    purchaseValue: 1000, purchaseDate: "2025-06-01", currency: "INR", version: 0,
+  }));
+  holdings.push({ ...holdings[0], id: "triveni", companyName: "Triveni Engineering", quantity: 750 });
+  await page.route("**/api/**", route => route.fulfill(json([])));
+  await page.route("**/api/trade-transactions/direct-equity-complete-history*", route => route.fulfill(json({ currencies: [] })));
+  await page.route("**/api/entities", route => route.fulfill(json([{ id: "owner", name: "Owner A" }])));
+  await page.route("**/api/family-groups", route => route.fulfill(json({ groups: [], members: [] })));
+  await page.route("**/api/portfolios", route => route.fulfill(json([{ id: "direct", name: "Direct Stocks", type: "DIRECT_EQUITY" }])));
+  await page.route("**/api/portfolios/direct/snapshots", route => route.fulfill(json([{ id: "snapshot", asOfDate: "2026-07-31", totalValue: 1000 }])));
+  await page.route("**/api/snapshots/snapshot/holdings", route => route.fulfill(json(holdings)));
+  await page.route("**/api/portfolios/direct/stock-mergers", route =>
+    route.fulfill(json({ holdings, events: [], portfolioOwnerId: null })));
+  await page.goto("/direct-stocks-scope-test.html");
+  await page.locator("summary").filter({ hasText: "Add / update" }).click();
+  await page.getByTestId("button-merger-shares").click();
+  await page.getByRole("combobox", { name: "Corporate action" }).click();
+  await page.getByRole("option", { name: "Demerger — retain original shares" }).click();
+  const picker = page.getByRole("combobox", { name: "Original holding", exact: true });
+  await expect(picker.locator("option")).toHaveCount(102);
+  const search = page.getByRole("textbox", { name: "Search original holdings" });
+  await search.fill("TRIVENI");
+  await expect(picker.locator("option")).toHaveCount(2);
+  await picker.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Tab");
+  await expect(picker).toHaveValue("triveni");
+  await expect(page.getByLabel("Original company", { exact: true })).toHaveValue("Triveni Engineering");
+  await expect(page.getByLabel("Current original shares (eligibility reconstructed at review)", { exact: true })).toHaveValue("750");
+  await search.fill("not a holding");
+  await expect(page.getByRole("status")).toContainText("No matching holding");
+  await expect(picker).toHaveValue("triveni");
+  await search.fill("owner a");
+  await expect(picker.locator("option")).toHaveCount(102);
+});
