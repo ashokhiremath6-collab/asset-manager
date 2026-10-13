@@ -6,6 +6,7 @@ import { assetDateToIso } from "@shared/asset-date";
 import { applyHoldingCorrectionOverlay } from "./holding-corrections";
 import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
+import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 import type { DbClient } from "./storage";
 
 export class StockMergerError extends Error {
@@ -53,13 +54,15 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
   const parsed = stockMergerInput.safeParse(body);
   if (!parsed.success) throw new StockMergerError(parsed.error.issues.map(i => i.message).join(" "), 400);
   const input = parsed.data;
+  const demerger = input.actionType === "DEMERGER";
+  const actionLabel = demerger ? "Demerger" : "Merger";
   await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
   const previous = await tx.select().from(holdingCorrections).where(and(
     eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "stock_merger"),
     eq(holdingCorrections.holdingId, input.requestId),
   )).orderBy(holdingCorrections.version);
   if (previous.length) {
-    if (!isDeepStrictEqual(previous[0].beforeValues.input, input) || previous[0].afterValues.portfolioId !== portfolioId) fail("This submission ID was already used. Reopen the form.");
+    if (!isDeepStrictEqual(stockMergerInput.parse(previous[0].beforeValues.input), input) || previous[0].afterValues.portfolioId !== portfolioId) fail("This submission ID was already used. Reopen the form.");
     if (previous.length > 1) fail("This merger was undone. Reopen the form for a new entry.");
     return previous[0].afterValues;
   }
@@ -108,9 +111,11 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
     snapshotId = created.id;
   }
   const amounts = mergerAmounts(input);
+  const retainedCost = demerger ? input.originalCost * (100 - input.costAllocationPercent!) / 100 : 0;
   const targetQuantity = Number(target?.quantity || 0) + input.receivedQuantity;
   const targetCost = Number(target?.purchaseValue ?? (target ? target.quantity * Number(target.avgCost || 0) : 0)) + amounts.carriedCost;
-  const targetValue = Number(target?.currentValue || 0) + input.receivedQuantity * input.marketPrice;
+  const targetValue = demerger ? targetQuantity * input.marketPrice
+    : Number(target?.currentValue || 0) + input.receivedQuantity * input.marketPrice;
   const values = {
     quantity: targetQuantity, purchaseValue: targetCost, avgCost: targetCost / targetQuantity,
     currentValue: targetValue, marketPrice: targetValue / targetQuantity,
@@ -124,18 +129,32 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
   const sourceRaw = source ? book.rawRows.find(h => h.id === source.id)! : null;
   const targetRaw = target ? book.rawRows.find(h => h.id === target.id)! : null;
   const affectedIds = [source?.id, target?.id].filter((id): id is string => !!id);
-  const existingLinked = affectedIds.length ? await tx.select({ id: tradeTransactions.id }).from(tradeTransactions).where(and(
+  const existingLinked = affectedIds.length ? await tx.select().from(tradeTransactions).where(and(
     eq(tradeTransactions.tenantId, tenantId), inArray(tradeTransactions.appliedHoldingId, affectedIds),
   )) : [];
+  if (demerger && source && selectCurrentLedgerVersions(existingLinked).some(t =>
+    t.appliedHoldingId === source.id && t.tradeDate > input.mergerDate &&
+    ["BUY", "SELL", "SUBSCRIPTION", "REDEMPTION", "SPLIT", "MERGER_IN", "MERGER_OUT"].includes(t.action))) {
+    fail("Later trades changed the original holding. Reconcile the shares and acquisition cost eligible on the demerger date before applying this entry; current holdings cannot be split retroactively.");
+  }
   if (source && sourceRaw) {
-    await writeHolding(tx, tenantId, actor, sourceRaw, source, {
+    const retainedValue = input.oldQuantity * Number(input.originalMarketPrice);
+    await writeHolding(tx, tenantId, actor, sourceRaw, source, demerger ? {
+      quantity: source.quantity, purchaseValue: retainedCost, avgCost: retainedCost / source.quantity,
+      currentValue: retainedValue, marketPrice: input.originalMarketPrice!,
+      gainValue: retainedValue - retainedCost,
+      gainPct: retainedCost ? (retainedValue - retainedCost) / retainedCost * 100 : null, irr: null,
+      rawRowJson: { ...(source.rawRowJson as object || {}), mergerEventId: input.requestId,
+        mergerValuationDate: input.valuationDate },
+    } : {
       quantity: 0, purchaseValue: 0, currentValue: 0, avgCost: 0, marketPrice: 0, gainValue: 0, gainPct: 0, irr: null,
       rawRowJson: { ...(source.rawRowJson as object || {}), __removedDirectStock: true, mergerEventId: input.requestId },
-    }, "Merger: shares exchanged, not sold.");
+    }, demerger ? "Demerger: original shares retained; published acquisition-cost allocation applied."
+      : "Merger: shares exchanged, not sold.");
   }
   let received: EquityHolding;
   if (target && targetRaw) {
-    await writeHolding(tx, tenantId, actor, targetRaw, target, values, "Merger: non-cash shares added; original acquisition cost carried forward.");
+    await writeHolding(tx, tenantId, actor, targetRaw, target, values, `${actionLabel}: non-cash shares added; original acquisition cost carried forward.`);
     [received] = await tx.select().from(equityHoldings).where(eq(equityHoldings.id, target.id));
   } else {
     [received] = await tx.insert(equityHoldings).values({ snapshotId, entityId: input.entityId,
@@ -152,6 +171,13 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
     ...(source ? [{ ...base, action: "MERGER_OUT", quantity: input.oldQuantity,
       name: source.companyName, ticker: source.ticker, isin: source.isin, exchange: source.exchange, series: source.series,
       appliedHoldingId: source.id, appliedSnapshotId: source.snapshotId }] : []),
+    // Rebase the retained position's cost using existing non-cash ledger actions.
+    // Its equal out/in quantities cancel; neither leg is a sale or a contribution.
+    ...(demerger && source ? [{ ...base, action: "MERGER_IN", quantity: input.oldQuantity,
+      name: source.companyName, ticker: source.ticker, isin: source.isin, exchange: source.exchange, series: source.series,
+      appliedHoldingId: source.id, appliedSnapshotId: source.snapshotId,
+      evidenceJson: { ...base.evidenceJson, carriedCost: retainedCost, demergerLeg: "RETAINED" },
+      notes: `${input.notes} — Original shares retained unchanged; remaining acquisition cost allocated.` }] : []),
     { ...base, action: "MERGER_IN", quantity: input.receivedQuantity, name: received.companyName,
       ticker: received.ticker, isin: received.isin, exchange: received.exchange, series: received.series,
       appliedHoldingId: received.id, appliedSnapshotId: received.snapshotId },
@@ -160,15 +186,16 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
       amount: input.fractionalCash, realizedGain: input.fractionalCash - amounts.fractionalCost,
       tradeDate: input.cashDate!, appliedHoldingId: received.id, appliedSnapshotId: received.snapshotId }] : []),
   ]).returning();
-  const result = { portfolioId, eventId: input.requestId, status: "APPLIED", receivedHoldingId: received.id,
+  const result = { portfolioId, eventId: input.requestId, actionType: input.actionType, status: "APPLIED", receivedHoldingId: received.id,
     sourceHoldingId: source?.id || null, receivedQuantity: input.receivedQuantity, carriedCost: amounts.carriedCost,
+    retainedCost,
     transactionIds: legs.map(l => l.id), targetVersion: target ? target.version + 1 : 0,
     existingLinkedTransactionIds: existingLinked.map(t => t.id),
     sourceVersion: source ? source.version + 1 : null, received };
   await tx.insert(holdingCorrections).values({ tenantId, actorUserId: actor, holdingFamily: "stock_merger",
     holdingId: input.requestId, version: 1, correctionMode: "MERGER",
     beforeValues: { input, sourceRaw, sourceEffective: source, targetRaw, targetEffective: target || null },
-    afterValues: result, reason: "User recorded a non-cash merger; audit evidence and acquisition cost retained." });
+    afterValues: result, reason: `User recorded a non-cash ${actionLabel.toLowerCase()}; audit evidence and acquisition cost retained.` });
   await refreshTotals(tx, [snapshotId, ...(source ? [source.snapshotId] : [])]);
   return result;
 }

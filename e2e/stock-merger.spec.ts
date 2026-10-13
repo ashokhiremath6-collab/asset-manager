@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-for (const mode of ["EXISTING", "RECEIVED"]) {
+for (const mode of ["EXISTING", "RECEIVED", "DEMERGER"]) {
   test(`merger entry ${mode} reviews non-cash cost, preserves a failed draft and supports undo`, async ({ page }) => {
     const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
     const holding = { id: "old", snapshotId: "snapshot", companyName: "Old Company", ticker: "OLDCO",
@@ -32,10 +32,16 @@ for (const mode of ["EXISTING", "RECEIVED"]) {
     await page.goto("/direct-stocks-scope-test.html");
     await page.locator("summary").filter({ hasText: "Add / update" }).click();
     await page.getByTestId("button-merger-shares").click();
-    if (mode === "EXISTING") {
+    const demerger = mode === "DEMERGER";
+    if (demerger) {
+      await page.getByRole("combobox", { name: "Corporate action" }).click();
+      await page.getByRole("option", { name: "Demerger — retain original shares" }).click();
+      await expect(page.getByRole("combobox", { name: "Merger entry type" })).toHaveCount(0);
+    }
+    if (mode === "EXISTING" || demerger) {
       await page.getByRole("combobox", { name: "Original holding", exact: true }).click();
       await page.getByRole("option", { name: /Old Company/ }).click();
-      await expect(page.getByLabel("Old shares surrendered", { exact: true })).toBeDisabled();
+      await expect(page.getByLabel(demerger ? "Original shares retained" : "Old shares surrendered", { exact: true })).toBeDisabled();
     } else {
       await page.getByRole("combobox", { name: "Merger entry type" }).click();
       await page.getByRole("option", { name: "Old holding is not in the app" }).click();
@@ -50,23 +56,40 @@ for (const mode of ["EXISTING", "RECEIVED"]) {
     await page.getByLabel("Receiving ticker", { exact: true }).fill("RECEIVE");
     await page.getByLabel("Ratio: receive new shares", { exact: true }).fill("2");
     await page.getByLabel("Actual new shares allotted", { exact: true }).fill("200");
-    await page.getByLabel("Merger / allotment date", { exact: true }).fill("2026-08-01");
+    await page.getByLabel(demerger ? "Demerger / allotment date" : "Merger / allotment date", { exact: true }).fill("2026-08-01");
     await page.getByLabel("Valuation date", { exact: true }).fill("2026-08-02");
     await page.getByLabel("Receiving share price at valuation date", { exact: true }).fill("20");
-    await page.getByRole("button", { name: "Review merger", exact: true }).click();
-    await expect(page.getByText(/Cost carried forward: INR 1,000/)).toBeVisible();
+    if (demerger) {
+      await page.getByRole("button", { name: "Review demerger", exact: true }).click();
+      await expect(page.getByRole("alert")).toContainText("published acquisition-cost percentage");
+      expect(bodies).toHaveLength(0);
+      await page.getByLabel("Published cost allocation to new company (%)", { exact: true }).fill("30");
+      await page.getByLabel("Original share price at valuation date", { exact: true }).fill("8");
+      await page.getByLabel("Reference / notes", { exact: true }).fill("Published company allocation notice");
+    }
+    await page.getByRole("button", { name: demerger ? "Review demerger" : "Review merger", exact: true }).click();
+    await expect(page.getByText(demerger ? /Cost carried forward: INR 300/ : /Cost carried forward: INR 1,000/)).toBeVisible();
+    if (demerger) {
+      await expect(page.getByText(/Cost retained in original company: INR 700/)).toBeVisible();
+      await expect(page.getByText(/100 shares retained; plus/)).toBeVisible();
+    }
     await expect(page.getByText(/Per-security XIRR is shown as unavailable/)).toBeVisible();
     await page.getByTestId("button-confirm-merger").click();
     await expect(page.getByRole("alert")).toContainText("Temporary save failure");
     await page.getByTestId("button-confirm-merger").click();
-    await expect(page.getByText("Recorded mergers", { exact: true })).toBeVisible();
+    await expect(page.getByText("Recorded mergers / demergers", { exact: true })).toBeVisible();
     expect(bodies).toHaveLength(2);
     expect(bodies[1]).toEqual(bodies[0]);
-    expect(bodies[0].mode).toBe(mode);
-    expect(bodies[0].sourceHoldingId).toBe(mode === "EXISTING" ? "old" : null);
+    expect(bodies[0].mode).toBe(demerger ? "EXISTING" : mode);
+    expect(bodies[0].sourceHoldingId).toBe(mode === "EXISTING" || demerger ? "old" : null);
+    expect(bodies[0].actionType).toBe(demerger ? "DEMERGER" : "MERGER");
+    if (demerger) {
+      expect(bodies[0].costAllocationPercent).toBe(30);
+      expect(bodies[0].originalMarketPrice).toBe(8);
+    }
     await page.getByRole("button", { name: "Merger actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Undo merger", exact: true }).click();
-    await page.getByRole("button", { name: "Undo merger", exact: true }).click();
+    await page.getByRole("menuitem", { name: demerger ? "Undo demerger" : "Undo merger", exact: true }).click();
+    await page.getByRole("button", { name: demerger ? "Undo demerger" : "Undo merger", exact: true }).click();
     await expect(page.getByText(/Receiving Company.*Undone/)).toBeVisible();
   });
 }

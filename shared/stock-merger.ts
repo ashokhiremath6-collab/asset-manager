@@ -6,6 +6,9 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
 }, "Enter a valid date.");
 export const stockMergerInput = z.object({
   requestId: z.string().uuid(),
+  actionType: z.enum(["MERGER", "DEMERGER"]).default("MERGER"),
+  costAllocationPercent: z.number().finite().min(0).max(100).nullable().default(null),
+  originalMarketPrice: z.number().finite().nonnegative().nullable().default(null),
   mode: z.enum(["EXISTING", "RECEIVED"]),
   sourceHoldingId: z.string().nullable(),
   expectedVersion: z.number().int().nonnegative(),
@@ -32,6 +35,14 @@ export const stockMergerInput = z.object({
   const error = (message: string) => ctx.addIssue({ code: "custom", message });
   if (v.mode === "EXISTING" && !v.sourceHoldingId) error("Select the original holding.");
   if (v.mode === "RECEIVED" && v.sourceHoldingId) error("Received-only entry cannot replace an existing holding.");
+  if (v.actionType === "DEMERGER") {
+    if (v.mode !== "EXISTING") error("A demerger requires the original holding so its shares and remaining cost can be retained.");
+    if (v.costAllocationPercent == null) error("Enter the company's published acquisition-cost percentage allocated to the new company.");
+    if (v.originalMarketPrice == null) error("Enter the original company's share price at the valuation date.");
+    if (!v.notes) error("Enter the company allocation notice or broker reference; do not guess the cost split.");
+  } else if (v.costAllocationPercent != null || v.originalMarketPrice != null) {
+    error("Cost splitting and retained-company valuation apply only to a demerger.");
+  }
   if (!v.newTicker && !v.newIsin) error("Enter the receiving company's ticker or ISIN.");
   if (v.originalPurchaseDate > v.mergerDate || v.mergerDate > v.valuationDate) error("Dates must follow purchase → merger → valuation.");
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -45,8 +56,11 @@ export const stockMergerInput = z.object({
 });
 export type StockMergerInput = z.infer<typeof stockMergerInput>;
 
-export function mergerAmounts(v: Pick<StockMergerInput, "oldQuantity" | "ratioNew" | "ratioOld" | "receivedQuantity" | "originalCost">) {
+export function mergerAmounts(v: Pick<StockMergerInput, "oldQuantity" | "ratioNew" | "ratioOld" | "receivedQuantity" | "originalCost">
+  & Partial<Pick<StockMergerInput, "actionType" | "costAllocationPercent">>) {
   const entitlement = v.oldQuantity * v.ratioNew / v.ratioOld;
-  const carriedCost = v.originalCost * (v.receivedQuantity / entitlement);
-  return { entitlement, carriedCost, fractionalCost: v.originalCost - carriedCost, avgCost: carriedCost / v.receivedQuantity };
+  const allocatedCost = v.actionType === "DEMERGER"
+    ? v.originalCost * Number(v.costAllocationPercent) / 100 : v.originalCost;
+  const carriedCost = allocatedCost * (v.receivedQuantity / entitlement);
+  return { entitlement, carriedCost, fractionalCost: allocatedCost - carriedCost, avgCost: carriedCost / v.receivedQuantity };
 }

@@ -13,7 +13,8 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/hooks/use-toast";
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-const empty = () => ({ mode: "EXISTING", sourceHoldingId: "", expectedVersion: "0", entityId: "",
+const empty = () => ({ actionType: "MERGER", costAllocationPercent: "", originalMarketPrice: "",
+  mode: "EXISTING", sourceHoldingId: "", expectedVersion: "0", entityId: "",
   oldName: "", oldQuantity: "", originalCost: "", originalPurchaseDate: "",
   newName: "", newTicker: "", newIsin: "", exchange: "NSE", ratioOld: "1", ratioNew: "1",
   receivedQuantity: "", mergerDate: today(), valuationDate: today(), marketPrice: "",
@@ -22,7 +23,7 @@ const empty = () => ({ mode: "EXISTING", sourceHoldingId: "", expectedVersion: "
 export function StockMergerDialog({ portfolioId }: { portfolioId: string }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button variant="outline" onClick={() => setOpen(true)} data-testid="button-merger-shares">Merger shares</Button>
+    <Button variant="outline" onClick={() => setOpen(true)} data-testid="button-merger-shares">Merger / demerger shares</Button>
     <Dialog open={open} onOpenChange={setOpen}>
       {open && <MergerForm portfolioId={portfolioId} onClose={() => setOpen(false)} />}
     </Dialog>
@@ -68,7 +69,9 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
   const prepare = () => {
     const numbers = ["expectedVersion", "oldQuantity", "originalCost", "ratioOld", "ratioNew", "receivedQuantity", "marketPrice", "fractionalCash"];
     const raw: any = { ...form, requestId, sourceHoldingId: form.sourceHoldingId || null,
-      entityId: form.entityId || book.portfolioOwnerId || null, cashDate: form.cashDate || null };
+      entityId: form.entityId || book.portfolioOwnerId || null, cashDate: form.cashDate || null,
+      costAllocationPercent: form.actionType === "DEMERGER" && form.costAllocationPercent.trim() !== "" ? Number(form.costAllocationPercent) : null,
+      originalMarketPrice: form.actionType === "DEMERGER" && form.originalMarketPrice.trim() !== "" ? Number(form.originalMarketPrice) : null };
     for (const key of numbers) raw[key] = form[key].trim() === "" ? NaN : Number(form[key]);
     raw.newIsin = raw.newIsin.toUpperCase(); raw.newTicker = raw.newTicker.toUpperCase();
     const result = stockMergerInput.safeParse(raw);
@@ -81,40 +84,57 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
       disabled={disabled || busy} onChange={e => change(key, e.target.value)} />
   </div>;
   const existing = form.mode === "EXISTING";
+  const demerger = form.actionType === "DEMERGER";
+  const actionLabel = demerger ? "Demerger" : "Merger";
   const amounts = review ? mergerAmounts(review) : null;
   return <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" onInteractOutside={e => { if (busy) e.preventDefault(); }} onEscapeKeyDown={e => { if (busy) e.preventDefault(); }}>
-    <DialogHeader><DialogTitle>Shares received through a merger</DialogTitle>
-      <DialogDescription>Non-cash share exchange. Original cost is carried forward; this is not a fresh cash purchase.</DialogDescription></DialogHeader>
+    <DialogHeader><DialogTitle>Shares received through a {actionLabel.toLowerCase()}</DialogTitle>
+      <DialogDescription>{demerger ? "Keep the original shares and add the new company's shares. Split existing cost using the published allocation; no cash purchase is recorded."
+        : "Non-cash share exchange. Original cost is carried forward; this is not a fresh cash purchase."}</DialogDescription></DialogHeader>
     {(error || loadError) && <p role="alert" className="text-sm text-destructive">{error || String(loadError)}</p>}
     {isLoading ? <p>Loading holdings…</p> : !book ? <p>Merger entry could not be loaded.</p> : review ? <div className="space-y-4">
       <h3 className="font-semibold">Review before saving</h3>
-      <p>{review.oldName}: {review.oldQuantity} shares → {review.newName}: {review.receivedQuantity} shares</p>
-      <p>Owner: {owners.find(o => o.id === review.entityId)?.name || "Unassigned"} · Merger date: {review.mergerDate}</p>
+      <p>{review.oldName}: {review.oldQuantity} shares {demerger ? "retained; plus" : "→"} {review.newName}: {review.receivedQuantity} shares</p>
+      <p>Owner: {owners.find(o => o.id === review.entityId)?.name || "Unassigned"} · {actionLabel} date: {review.mergerDate}</p>
+      {demerger && <p>Cost retained in original company: {review.currency} {(review.originalCost * (100 - review.costAllocationPercent!) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}.
+        Published allocation to new company: {review.costAllocationPercent}%.</p>}
       <p>Cost carried forward: {review.currency} {amounts!.carriedCost.toLocaleString("en-IN", { maximumFractionDigits: 2 })}.
         Original purchase: {review.originalPurchaseDate}.</p>
       <p>Fractional-share cash: {review.currency} {review.fractionalCash} {review.cashDate ? `on ${review.cashDate}` : ""}.</p>
       <p className="text-sm text-muted-foreground">
-        {review.mode === "EXISTING" ? "The old position will be exchanged in full." : "No old holding will be removed."}
+        {demerger ? "The original share quantity and purchase date will be retained."
+          : review.mode === "EXISTING" ? "The old position will be exchanged in full." : "No old holding will be removed."}
         {" "}Received shares will be added to the same owner's matching holding, or a new holding created.
         Do not save if these shares are already included in a current statement.
       </p>
-      <p className="text-sm text-muted-foreground">Per-security XIRR is shown as unavailable for merger-linked positions rather than treating carried cost as a cash payment.</p>
+      <p className="text-sm text-muted-foreground">Per-security XIRR is shown as unavailable for merger/demerger-linked positions rather than treating carried cost as a cash payment.</p>
       <div className="flex justify-end gap-2">
         <Button variant="outline" disabled={busy} onClick={() => setReview(null)}>Back</Button>
-        <Button disabled={busy} onClick={() => run(() => api.saveStockMerger(portfolioId, review), "Merger recorded")} data-testid="button-confirm-merger">{busy ? "Saving…" : "Confirm merger"}</Button>
+        <Button disabled={busy} onClick={() => run(() => api.saveStockMerger(portfolioId, review), `${actionLabel} recorded`)} data-testid="button-confirm-merger">{busy ? "Saving…" : `Confirm ${actionLabel.toLowerCase()}`}</Button>
       </div>
     </div> : <>
+      <div className="space-y-2">
+        <Label>Corporate action</Label>
+        <Select value={form.actionType} onValueChange={actionType => setForm(f => ({ ...f, actionType, mode: "EXISTING",
+          sourceHoldingId: "", expectedVersion: "0", oldName: "", oldQuantity: "", originalCost: "", originalPurchaseDate: "",
+          costAllocationPercent: "", originalMarketPrice: "" }))}>
+          <SelectTrigger aria-label="Corporate action"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="MERGER">Merger — replace original shares</SelectItem>
+            <SelectItem value="DEMERGER">Demerger — retain original shares</SelectItem></SelectContent>
+        </Select>
+      </div>
+      {!demerger &&
       <div className="space-y-2">
         <Label>Entry type</Label>
         <Select value={form.mode} onValueChange={mode => setForm(f => ({ ...f, mode, sourceHoldingId: "", expectedVersion: "0", oldName: "", oldQuantity: "", originalCost: "", originalPurchaseDate: "" }))}>
           <SelectTrigger aria-label="Merger entry type"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="EXISTING">Convert an existing holding</SelectItem><SelectItem value="RECEIVED">Old holding is not in the app</SelectItem></SelectContent>
         </Select>
-      </div>
+      </div>}
       {existing ? <div className="space-y-2">
         <Label>Original holding</Label>
         <Select value={form.sourceHoldingId} onValueChange={chooseSource}>
-          <SelectTrigger aria-label="Original holding"><SelectValue placeholder="Choose shares to exchange" /></SelectTrigger>
+          <SelectTrigger aria-label="Original holding"><SelectValue placeholder={demerger ? "Choose the original company" : "Choose shares to exchange"} /></SelectTrigger>
           <SelectContent>{book.holdings.map((h: any) => <SelectItem key={h.id} value={h.id}>
             {h.companyName} · {owners.find(o => o.id === h.entityId)?.name || "Unassigned"} · {h.quantity} shares
           </SelectItem>)}</SelectContent>
@@ -128,7 +148,7 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
       </div>}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {field("oldName", "Original company", "text", existing)}
-        {field("oldQuantity", "Old shares surrendered", "number", existing)}
+        {field("oldQuantity", demerger ? "Original shares retained" : "Old shares surrendered", "number", existing)}
         {field("originalCost", "Original total acquisition cost", "number", existing)}
         {field("originalPurchaseDate", "Original purchase date", "date", existing && !!assetDateToIso(book.holdings.find((h: any) => h.id === form.sourceHoldingId)?.purchaseDate))}
         {field("newName", "Receiving company")}
@@ -139,7 +159,9 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
         {field("ratioOld", "Ratio: for every old shares", "number")}
         {field("ratioNew", "Ratio: receive new shares", "number")}
         {field("receivedQuantity", "Actual new shares allotted", "number")}
-        {field("mergerDate", "Merger / allotment date", "date")}
+        {demerger && field("costAllocationPercent", "Published cost allocation to new company (%)", "number")}
+        {demerger && field("originalMarketPrice", "Original share price at valuation date", "number")}
+        {field("mergerDate", demerger ? "Demerger / allotment date" : "Merger / allotment date", "date")}
         {field("marketPrice", "Receiving share price at valuation date", "number")}
         {field("valuationDate", "Valuation date", "date")}
         {field("currency", "Currency (e.g. INR)", "text", existing)}
@@ -147,17 +169,19 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
         {field("cashDate", "Fractional cash receipt date", "date")}
         {field("notes", "Reference / notes")}
       </div>
-      <p className="text-xs text-muted-foreground">This entry adds the allotted shares. Do not enter it again if they are already included in your holdings. To edit a saved merger, undo it below and enter the corrected details.</p>
-      <div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={prepare} disabled={busy}>Review merger</Button></div>
-      {!!book.events.length && <div className="border-t pt-3 space-y-2"><h3 className="font-medium">Recorded mergers</h3>
+      {demerger && <p className="text-xs text-muted-foreground">Use the company's published tax-cost allocation, not the share ratio or today's market-value ratio. Record one entry for each owner's original holding. Later buys or sales require reconciliation to the demerger date first.</p>}
+      <p className="text-xs text-muted-foreground">This entry adds the allotted shares. Do not enter it again if they are already included in your holdings. To edit a saved corporate action, undo it below and enter the corrected details.</p>
+      <div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={prepare} disabled={busy}>Review {actionLabel.toLowerCase()}</Button></div>
+      {!!book.events.length && <div className="border-t pt-3 space-y-2"><h3 className="font-medium">Recorded mergers / demergers</h3>
         {book.events.map((event: any) => <div className="flex items-center justify-between gap-2 text-sm" key={event.id}>
-          <span>{event.input?.oldName} → {event.input?.newName} · {event.input?.mergerDate} · {event.status === "UNDONE" ? "Undone" : "Recorded"}</span>
-          {event.status === "APPLIED" && <ActionsMenu triggerLabel="Merger actions" items={[{ label: "Undo merger", destructive: true, disabled: busy, onSelect: () => setUndoId(event.id) }]} />}
+          <span>{event.input?.actionType === "DEMERGER" ? "Demerger: " : ""}{event.input?.oldName} → {event.input?.newName} · {event.input?.mergerDate} · {event.status === "UNDONE" ? "Undone" : "Recorded"}</span>
+          {event.status === "APPLIED" && <ActionsMenu triggerLabel="Merger actions" items={[{ label: event.input?.actionType === "DEMERGER" ? "Undo demerger" : "Undo merger", destructive: true, disabled: busy, onSelect: () => setUndoId(event.id) }]} />}
         </div>)}
       </div>}
     </>}
-    <ConfirmDialog open={!!undoId} onOpenChange={open => { if (!open) setUndoId(null); }} title="Undo the complete merger?"
-      description="Restore the original share positions and reverse all merger legs together. Later changes can block undo. Original audit evidence is retained."
-      confirmLabel="Undo merger" onConfirm={() => { const id = undoId; if (id) void run(() => api.undoStockMerger(portfolioId, id), "Merger undone"); }} />
+    <ConfirmDialog open={!!undoId} onOpenChange={open => { if (!open) setUndoId(null); }} title="Undo the complete merger / demerger?"
+      description="Restore both share positions and their costs, and reverse all non-cash legs together. Later changes can block undo. Original audit evidence is retained."
+      confirmLabel={book?.events.find((e: any) => e.id === undoId)?.input?.actionType === "DEMERGER" ? "Undo demerger" : "Undo merger"}
+      onConfirm={() => { const id = undoId; if (id) void run(() => api.undoStockMerger(portfolioId, id), "Corporate action undone"); }} />
   </DialogContent>;
 }

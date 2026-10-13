@@ -12,6 +12,7 @@ import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 after(() => pool.end());
 const input = (changes: Partial<StockMergerInput> = {}): StockMergerInput => ({
   requestId: crypto.randomUUID(), mode: "RECEIVED", sourceHoldingId: null, expectedVersion: 0, entityId: null,
+  actionType: "MERGER", costAllocationPercent: null, originalMarketPrice: null,
   oldName: "Old Company", oldQuantity: 200, originalCost: 10000, originalPurchaseDate: "2025-01-15",
   newName: "New Company", newTicker: "NEWCO", newIsin: "", exchange: "NSE",
   ratioOld: 2, ratioNew: 3, receivedQuantity: 300, mergerDate: "2026-08-01", valuationDate: "2026-08-02",
@@ -105,4 +106,103 @@ test("ratios, dates and fractional payments reject impossible or unconfirmed val
     { newTicker: "", newIsin: "" }, { originalCost: -1 },
   ]) assert.equal(stockMergerInput.safeParse(input(change)).success, false, JSON.stringify(change));
   assert.deepEqual(mergerAmounts(input()), { entitlement: 300, carriedCost: 10000, fractionalCost: 0, avgCost: 10000 / 300 });
+});
+
+test("demerger retains original shares and dates, conserves acquisition cost, records no cash purchase and undoes both holdings", async () => {
+  await fixture(async (tx, c) => {
+    const body = input({ actionType: "DEMERGER", mode: "EXISTING", sourceHoldingId: c.source.id,
+      entityId: c.owner.id, ratioOld: 1, ratioNew: 1, receivedQuantity: 200,
+      costAllocationPercent: 30, originalMarketPrice: 40, notes: "Company cost-allocation notice" });
+    const result = await saveStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, body);
+    assert.equal((await saveStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, body)).eventId, result.eventId);
+    const book = await stockMergerBook(tx, c.tenant.id, c.portfolio.id);
+    const source = book.current.find(h => h.id === c.source.id)!;
+    const target = book.current.find(h => h.id === c.target.id)!;
+    assert.equal(source.quantity, 200);
+    assert.equal(source.purchaseDate, c.source.purchaseDate);
+    assert.equal(source.purchaseValue, 7000);
+    assert.equal(source.currentValue, 8000);
+    assert.equal(source.entityId, c.owner.id);
+    assert.equal(target.quantity, 300);
+    assert.equal(target.purchaseValue, 9000);
+    assert.equal(target.purchaseDate, c.target.purchaseDate);
+    assert.equal(target.currentValue, 15000);
+    assert.equal(source.purchaseValue! + target.purchaseValue! - c.target.purchaseValue, c.source.purchaseValue);
+    assert.deepEqual((await tx.select().from(equityHoldings).where(eq(equityHoldings.id, c.untouched.id)))[0], c.untouched);
+    const legs = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, c.tenant.id));
+    assert.equal(legs.length, 3);
+    assert.ok(legs.every((l: any) => l.amount === 0 && ["MERGER_IN", "MERGER_OUT"].includes(l.action)));
+    assert.equal(legs.filter((l: any) => l.appliedHoldingId === c.source.id)
+      .reduce((n: number, l: any) => n + (l.action === "MERGER_IN" ? l.quantity : -l.quantity), 0), 0);
+    assert.equal(legs.find((l: any) => l.appliedHoldingId === c.source.id && l.action === "MERGER_IN")?.evidenceJson?.carriedCost, 7000);
+    assert.equal(prepareDirectStockWorkingHistory([source, target], legs).some(l => l.id.startsWith("saved-purchase:")), false);
+    await assert.rejects(saveStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id,
+      { ...body, requestId: crypto.randomUUID() }), /already recorded/);
+    await undoStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, result.eventId);
+    const restored = await stockMergerBook(tx, c.tenant.id, c.portfolio.id);
+    const restoredSource = restored.current.find(h => h.id === c.source.id)!;
+    assert.equal(restoredSource.quantity, c.source.quantity);
+    assert.equal(restoredSource.purchaseValue, c.source.purchaseValue);
+    assert.equal(restoredSource.currentValue, c.source.currentValue);
+    assert.equal(restored.current.find(h => h.id === c.target.id)?.quantity, c.target.quantity);
+    assert.equal(restored.current.find(h => h.id === c.target.id)?.purchaseValue, c.target.purchaseValue);
+    assert.equal((await tx.select().from(snapshots).where(eq(snapshots.id, c.snapshot.id)))[0].totalValue, 19500);
+    assert.equal(selectCurrentLedgerVersions(await tx.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, c.tenant.id))).length, 0);
+  });
+});
+
+test("demerger creates a separate company, allocates only its fractional-share cost and blocks undo after later trading", async () => {
+  await fixture(async (tx, c) => {
+    const body = input({ actionType: "DEMERGER", mode: "EXISTING", sourceHoldingId: c.source.id,
+      entityId: c.owner.id, newName: "New Demerged Company", newTicker: "DEMERGED",
+      ratioOld: 3, ratioNew: 1, receivedQuantity: 66, costAllocationPercent: 30,
+      originalMarketPrice: 40, fractionalCash: 50, cashDate: "2026-08-03",
+      notes: "Published allocation and actual fractional settlement" });
+    const result = await saveStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, body);
+    const book = await stockMergerBook(tx, c.tenant.id, c.portfolio.id);
+    assert.equal(book.current.find(h => h.id === c.source.id)?.quantity, 200);
+    assert.equal(book.current.find(h => h.id === c.source.id)?.purchaseValue, 7000);
+    const target = book.current.find(h => h.id === result.receivedHoldingId)!;
+    assert.equal(target.quantity, 66);
+    assert.ok(Math.abs(target.purchaseValue! - 2970) < 1e-6);
+    assert.equal(target.purchaseDate, c.source.purchaseDate);
+    const legs = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, c.tenant.id));
+    const cash = legs.find((l: any) => l.action === "MERGER_CASH")!;
+    assert.equal(cash.amount, 50);
+    assert.ok(Math.abs(cash.realizedGain! - 20) < 1e-6);
+    await tx.insert(tradeTransactions).values({ tenantId: c.tenant.id, portfolioId: c.portfolio.id,
+      entityId: c.owner.id, appliedHoldingId: c.source.id, name: c.source.companyName,
+      action: "SELL", quantity: 1, amount: 40, tradeDate: "2026-08-04" });
+    await assert.rejects(undoStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, result.eventId), /Later transactions/);
+  });
+});
+
+test("demerger requires an existing position, explicit published cost split, reference and both valuations", () => {
+  const body = input({ actionType: "DEMERGER", mode: "EXISTING", sourceHoldingId: crypto.randomUUID(),
+    costAllocationPercent: 30, originalMarketPrice: 40, notes: "Published cost allocation" });
+  assert.equal(stockMergerInput.safeParse(body).success, true);
+  for (const changes of [
+    { mode: "RECEIVED", sourceHoldingId: null }, { costAllocationPercent: null },
+    { costAllocationPercent: -1 }, { costAllocationPercent: 101 }, { originalMarketPrice: null },
+    { originalMarketPrice: -1 }, { notes: "" },
+  ]) assert.equal(stockMergerInput.safeParse({ ...body, ...changes }).success, false);
+  assert.equal(stockMergerInput.safeParse({ ...body, costAllocationPercent: 0 }).success, true);
+  assert.equal(stockMergerInput.safeParse({ ...body, costAllocationPercent: 100 }).success, true);
+  const { actionType, costAllocationPercent, originalMarketPrice, ...legacy } = input();
+  assert.equal(stockMergerInput.parse(legacy).actionType, "MERGER");
+});
+
+test("demerger cannot reallocate a current basis already changed by later trades", async () => {
+  await fixture(async (tx, c) => {
+    await tx.insert(tradeTransactions).values({ tenantId: c.tenant.id, portfolioId: c.portfolio.id,
+      entityId: c.owner.id, appliedHoldingId: c.source.id, name: c.source.companyName,
+      action: "BUY", quantity: 1, amount: 40, tradeDate: "2026-08-04" });
+    const body = input({ actionType: "DEMERGER", mode: "EXISTING", sourceHoldingId: c.source.id,
+      entityId: c.owner.id, costAllocationPercent: 30, originalMarketPrice: 40,
+      notes: "Published cost allocation" });
+    await assert.rejects(saveStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, body), /Later trades changed/);
+    assert.deepEqual((await tx.select().from(equityHoldings).where(eq(equityHoldings.id, c.source.id)))[0], c.source);
+    assert.deepEqual((await tx.select().from(equityHoldings).where(eq(equityHoldings.id, c.target.id)))[0], c.target);
+    assert.equal((await tx.select().from(holdingCorrections).where(eq(holdingCorrections.tenantId, c.tenant.id))).length, 0);
+  });
 });

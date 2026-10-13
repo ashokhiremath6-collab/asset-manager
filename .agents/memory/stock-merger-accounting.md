@@ -16,3 +16,9 @@ Do not derive a saved-purchase cash flow from a merger holding's carried cost. P
 **Why:** Acquisition cost and its earliest date do not establish the complete dated cash flows of a merged investment; plausible annualized figures would be misleading.
 
 **How to apply:** Preserve these boundaries in entry, undo, import matching, performance projections and statement re-imports. A history adapter must not silently reinterpret non-cash legs or discard fractional cash.
+
+A demerger retains the original company's shares and adds a second company's shares. Split the existing acquisition cost using the company's published cost allocation, never the entitlement ratio or current market-value ratio. Keep ownership and original acquisition dates, and undo both sides together.
+
+**Why:** The user explicitly needs original and newly allotted shares to coexist. Treating this as a full merger removes a legitimate holding; assigning the entire original cost to both companies double-counts investment.
+
+**How to apply:** Require the actual allotment and cost-allocation evidence before saving. If subsequent trades changed the original position, reconcile eligibility and acquisition cost at the action date rather than applying a historical split to today's changed basis. Preserve conservative XIRR treatment until predecessor flow continuity is supported.
