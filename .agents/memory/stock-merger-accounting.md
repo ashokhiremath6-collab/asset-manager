@@ -25,7 +25,7 @@ A demerger retains the original company's shares and adds a second company's sha
 
 Demerger per-company XIRR is allocation-attributed, not a separate cash purchase: allocate the remaining evidenced acquisition payments at their original dates using the published percentage. Earlier receipts remain with the original company. Combined XIRR must retain actual cash flows exactly once.
 
-**Why:** The user explicitly requested historical demergers and return continuity in the main chat. Whole-purchase allocation would wrongly move already-realized history; deriving a purchase from transferred cost would invent cash. The existing stock ledger uses average-cost accounting, so dated lot attribution must follow that convention.
+**Why:** The user explicitly requested historical demergers and return continuity in the main chat. Whole-purchase allocation would wrongly move already-realized history; deriving a purchase from transferred cost would invent cash. Average-cost accounting remains the default, but a separately approved FIFO correction must use surviving FIFO lots for both cost checks and dated attribution.
 
 **How to apply:** Require reconciled owner/book/currency-scoped lineage, complete linked legs and dated valuations. Invalidate reviews when either holding's ledger changes. Retain unavailable returns for incomplete or estimated lineage, ambiguous execution order and unsupported chains; never claim an attributed company return is an independently paid investment.
 
@@ -46,3 +46,9 @@ Acquisition-cost reconciliation must compare the same cost-basis method. Net pur
 **Why:** Corrected purchase entries can reconcile closely to a saved FIFO position while an average-cost reconstruction still reports a material-looking gap. That method difference does not establish missing or incorrect transactions.
 
 **How to apply:** Establish the source's cost-basis convention before declaring a financial-history discrepancy. Preserve actual dated purchase and sale settlements for XIRR and retain saved approved balances; any method correction must stay within the explicitly approved scope.
+
+The user approved FIFO calculation-only reconciliation for one existing demerger pair, not a global accounting-method change. Carry the approved method into dated return evidence as well as current returns.
+
+**Why:** Fixing only the current cost check would leave historical attribution inconsistent. Broadly switching other holdings could change already accepted calculations without permission.
+
+**How to apply:** Bind any reviewed method override to the exact tenant, owner, book, event and immutable action legs. Identity-safe snapshot replacement may remap applied holding IDs without changing that approval; a different action needs fresh review. Keep average-cost behavior for unapproved events and retain all existing coverage, quantity, currency and material-discrepancy guards.

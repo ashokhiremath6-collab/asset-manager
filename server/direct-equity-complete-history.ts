@@ -12,6 +12,7 @@ import { attributeDemergerReturns, type DemergerReturnEvidence } from "./stock-d
  */
 export type DirectEquityLedgerRow = {
   id: string;
+  tenantId?: string | null;
   entityId?: string | null;
   entityName?: string | null;
   portfolioId?: string | null;

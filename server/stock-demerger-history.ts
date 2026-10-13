@@ -2,6 +2,7 @@ import { calculateXIRR } from "@shared/xirr";
 import { stockCurrentCycle } from "./stock-current-cycle";
 import { isImmaterialInrDifference } from "@shared/financial-materiality";
 import type { DirectEquityLedgerRow, CompleteHistorySecurity, CompleteHistoryFlow } from "./direct-equity-complete-history";
+import { reviewedDemergerCostBasis, type DemergerCostBasis } from "./reviewed-demerger-cost-basis";
 
 type Lot = { id: string; date: string; quantity: number; cost: number };
 export type DemergerReturnEvidence = {
@@ -9,6 +10,7 @@ export type DemergerReturnEvidence = {
   allocationPercent: number; receivedQuantity: number; carriedCost: number;
   fractionalCash: number; fractionalCost: number; cashDate: string | null;
   sourceRows: DirectEquityLedgerRow[]; receivingRows: DirectEquityLedgerRow[];
+  costBasis?: DemergerCostBasis;
 };
 const movements = ["BUY", "SUBSCRIPTION", "SELL", "REDEMPTION"];
 export const closeStockNumber = (a: number, b: number) =>
@@ -16,9 +18,10 @@ export const closeStockNumber = (a: number, b: number) =>
 const cash = (r: DirectEquityLedgerRow) => Math.abs(Number(r.signedCashAmount ?? r.amount));
 const reject = (reason: string): never => { throw new Error(reason); };
 
-/** Average-cost replay matches the stock ledger. Lots retain dated payment lineage. */
+/** Average cost remains the default; reviewed FIFO uses surviving dated lots. */
 export function replayDemergerHistory(rows: DirectEquityLedgerRow[], date: string,
-  allocationPercent = 0, receipt?: { date: string; quantity: number; cost: number }) {
+  allocationPercent = 0, receipt?: { date: string; quantity: number; cost: number },
+  costBasis: DemergerCostBasis = "AVERAGE") {
   const ordered = rows.filter(r => !r.reversalOfTransactionId && !r.positionLinkBlocked &&
     r.reconciliationStatus !== "MATCHED_EXISTING").sort((a, b) =>
     String(a.tradeDate).localeCompare(String(b.tradeDate)) || a.id.localeCompare(b.id));
@@ -44,6 +47,19 @@ export function replayDemergerHistory(rows: DirectEquityLedgerRow[], date: strin
   }
   if ([...days.values()].some(s => s.size > 1))
     reject("Same-day purchases and sales need verified execution order before reconstructing acquisition cost.");
+  if (costBasis === "FIFO") {
+    const purchasePrices = new Map<string, number>();
+    for (const row of ordered.filter(r => ["BUY", "SUBSCRIPTION"].includes(r.action))) {
+      const price = cash(row) / Number(row.quantity);
+      const previous = purchasePrices.get(row.tradeDate!);
+      if (previous != null && Math.abs(previous - price) > 1e-8)
+        reject("Same-day purchase lots need verified execution order for FIFO cost.");
+      purchasePrices.set(row.tradeDate!, price);
+      if (receipt && row.tradeDate === receipt.date &&
+        Math.abs(price - receipt.cost / receipt.quantity) > 1e-8)
+        reject("Same-day allotment and purchase lots need verified execution order for FIFO cost.");
+    }
+  }
   const receiptRow: DirectEquityLedgerRow | null = receipt ? {
     id: "demerger-receipt", action: "DEMERGER_RECEIPT", tradeDate: receipt.date,
     quantity: receipt.quantity, amount: receipt.cost,
@@ -70,9 +86,22 @@ export function replayDemergerHistory(rows: DirectEquityLedgerRow[], date: strin
     else {
       const before = total();
       if (q > before.quantity + 1e-6 || before.quantity <= 0) reject("Sales exceed evidenced purchases; complete acquisition history is required.");
-      const fraction = Math.min(1, q / before.quantity);
-      realized += amount - before.cost * fraction;
-      lots.forEach(l => { l.quantity *= 1 - fraction; l.cost *= 1 - fraction; });
+      if (costBasis === "FIFO") {
+        let remaining = q, basis = 0;
+        for (const lot of lots) {
+          if (remaining <= 0 || lot.quantity <= 0) continue;
+          const used = Math.min(remaining, lot.quantity);
+          const soldCost = lot.cost * used / lot.quantity;
+          basis += soldCost; remaining -= used;
+          lot.quantity -= used; lot.cost -= soldCost;
+        }
+        if (remaining > 1e-6) reject("FIFO sales exceed evidenced purchase lots.");
+        realized += amount - basis;
+      } else {
+        const fraction = Math.min(1, q / before.quantity);
+        realized += amount - before.cost * fraction;
+        lots.forEach(l => { l.quantity *= 1 - fraction; l.cost *= 1 - fraction; });
+      }
     }
   }
   if (!eligible) apply();
@@ -86,9 +115,9 @@ export function datedDemergerProjection(e: DemergerReturnEvidence, to: string) {
   if (to < e.actionDate) reject("Demerger return attribution is unavailable before the allotment date.");
   const sourceRows = e.sourceRows.filter(r => r.tradeDate! <= to);
   const receivingRows = e.receivingRows.filter(r => r.tradeDate! <= to);
-  const original = replayDemergerHistory(sourceRows, e.eligibilityDate, e.allocationPercent);
+  const original = replayDemergerHistory(sourceRows, e.eligibilityDate, e.allocationPercent, undefined, e.costBasis);
   const child = replayDemergerHistory(receivingRows, e.actionDate, 0,
-    { date: e.actionDate, quantity: e.receivedQuantity, cost: e.carriedCost });
+    { date: e.actionDate, quantity: e.receivedQuantity, cost: e.carriedCost }, e.costBasis);
   const ownRows = e.side === "SOURCE" ? sourceRows : receivingRows;
   const flows: CompleteHistoryFlow[] = ownRows.map(r => ({
     date: r.tradeDate!, amount: cash(r) * (["BUY", "SUBSCRIPTION", "FEE"].includes(r.action) ? -1 : 1),
@@ -169,7 +198,9 @@ export function attributeDemergerReturns(securities: CompleteHistorySecurity[], 
       const originRows = select(out.appliedHoldingId!, sourceIds), targetRows = select(received.appliedHoldingId!, targetIds);
       if (originRows.some(r => r.id.startsWith("saved-purchase:") || r.evidenceJson?.kind?.includes("ESTIMATED")))
         reject("Estimated purchase history cannot establish verified allocation-attributed XIRR.");
-      const replay = replayDemergerHistory(originRows, input.eligibilityDate || input.mergerDate, input.costAllocationPercent);
+      const costBasis = reviewedDemergerCostBasis(out, received);
+      const replay = replayDemergerHistory(originRows, input.eligibilityDate || input.mergerDate,
+        input.costAllocationPercent, undefined, costBasis);
       if (!closeStockNumber(replay.eligible.quantity, input.oldQuantity) || !costMatches(replay.eligible.cost, input.originalCost))
         reject("Acquisition history does not reconcile to the reviewed eligible position.");
       const allocation = replay.allocatedLots.filter(l => l.cost > 0);
@@ -178,7 +209,8 @@ export function attributeDemergerReturns(securities: CompleteHistorySecurity[], 
         !closeStockNumber(Number(retained.evidenceJson.carriedCost), input.originalCost - allocatedCost))
         reject("The original and receiving cost allocations do not conserve acquisition cost.");
       const childReplay = replayDemergerHistory(targetRows, input.eligibilityDate || input.mergerDate, 0,
-        { date: input.mergerDate, quantity: input.receivedQuantity, cost: Number(received.evidenceJson.carriedCost) });
+        { date: input.mergerDate, quantity: input.receivedQuantity, cost: Number(received.evidenceJson.carriedCost) },
+        costBasis);
       if (!closeStockNumber(replay.current.quantity, source.quantityReconciliation.currentQuantity) ||
         !closeStockNumber(childReplay.current.quantity, target.quantityReconciliation.currentQuantity))
         reject("Later trades do not reconcile to the current holdings.");
@@ -202,6 +234,7 @@ export function attributeDemergerReturns(securities: CompleteHistorySecurity[], 
             id: r.id, action: r.action, quantity: r.quantity, amount: r.signedCashAmount ?? r.amount, tradeDate: r.tradeDate,
           }));
           s.workingHistory.demerger = { side: s === source ? "SOURCE" : "RECEIVING", eventId,
+            costBasis,
             actionDate: input.mergerDate, eligibilityDate: input.eligibilityDate || input.mergerDate,
             allocationPercent: input.costAllocationPercent, receivedQuantity: input.receivedQuantity,
             carriedCost: Number(received.evidenceJson.carriedCost), fractionalCash: input.fractionalCash,
