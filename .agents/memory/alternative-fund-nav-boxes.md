@@ -14,3 +14,9 @@ An incorrect printed NAV date can be overridden only for the specific statement 
 **Why:** The user confirmed that the June label on the supplied Investec September statement was incorrect.
 
 **How to apply:** Use the confirmed September valuation date for that reviewed evidence only; continue checking explicit date conflicts on new documents.
+
+Investec SOAs distinguish **Return of Capital** (principal repaid) from **Return On Capital** (income). Total gross distribution includes both and can include accrued income not yet paid. It is not the opening capital-returned balance. Individual income-distribution rows labelled net pre-TDS are not automatically gross interest.
+
+**Why:** Similar headings can cause income and even unpaid accruals to be treated as repaid investment capital. The distribution notice and bank evidence may be necessary to establish a payment's actual income, expenses, withholding and cash.
+
+**How to apply:** Use dated principal rows for capital returned and unit cancellations. Keep the baseline before payments being newly recorded, align all baseline balances to that date, and verify income-payment breakdowns against the distribution notice rather than cumulative SOA totals.
