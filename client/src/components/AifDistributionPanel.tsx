@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { activeAifRecords, aifDistributionSchema, aifSetupSchema, aifSummary, aifTaxSchema, componentKinds, reconciliation, type AifDistribution, type AifRecord, type AifSetup, type AifTax } from "@shared/aif-distributions";
 import { apiRequest } from "@/lib/queryClient";
+import { bankAccountOptionLabel, type BankAccountOption } from "@shared/bank-account-option";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -11,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { AlertTriangle, Download, FileText, Plus, RotateCcw, Save } from "lucide-react";
 
 type Option = { id: string; name: string; currency?: string; entityId?: string | null; entityName?: string | null };
-type Options = { writeReady: boolean; entities: Option[]; portfolios: Option[]; bankAccounts: (Option & { currency?: string })[] };
+type Options = { writeReady: boolean; entities: Option[]; portfolios: Option[]; bankAccounts: BankAccountOption[] };
 type Flow = { id: string; date?: string; amount?: number; type?: string; description?: string; currency?: string };
 type Payload = { records: AifRecord[]; summary?: any; nav?: { date: string; value: number } | null; cashFlows: Flow[] };
 type Mode = "SETUP" | "DISTRIBUTION" | "TAX";
@@ -248,7 +249,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
               <Field label="Documented deductions"><Input type="number" min="0" step="0.01" value={draft.deductions} onChange={e => setD("deductions", Number(e.target.value))} /></Field>
               <Field label="Deduction evidence / description"><Input value={draft.deductionsDescription} onChange={e => setD("deductionsDescription", e.target.value)} /></Field>
               <Field label="Net bank receipt"><Input type="number" min="0" step="0.01" value={draft.netReceipt} onChange={e => setD("netReceipt", Number(e.target.value))} /></Field>
-              <Field label="Bank account (same owner and currency)"><select className={controlClass} value={draft.bankAccountId} onChange={e => setD("bankAccountId", e.target.value)}><option value="">Select bank</option>{allowedBanks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
+              <Field label="Bank account (same owner and currency)"><select className={controlClass} value={draft.bankAccountId} onChange={e => setD("bankAccountId", e.target.value)}><option value="">Select bank</option>{allowedBanks.map(b => <option key={b.id} value={b.id}>{bankAccountOptionLabel(b)}</option>)}</select></Field>
             </FormGrid>
             <details className="rounded-md border p-3" data-testid="aif-advanced-distribution-options">
               <summary className="cursor-pointer text-sm font-medium">Advanced options (optional)</summary>

@@ -5,6 +5,7 @@ import { and, eq, sql, desc } from "drizzle-orm";
 import { aifRecords, aifAttachments, portfolios, entities, bankCashAccounts, bankCashBalances, pmsCashFlows } from "@shared/schema";
 import { aifDistributionSchema, aifSetupSchema, aifTaxSchema, activeAifRecords, aifSummary, cents, reconciliation, type AifRecord, type AifDistribution } from "@shared/aif-distributions";
 import { storage } from "./storage";
+import { maskBankAccountNumber } from "@shared/bank-account-option";
 import { resolveActiveTenantId, checkTenantRole, withTenantDbContext, type TenantDbTx } from "./tenantContext";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
@@ -155,12 +156,21 @@ export async function saveAifRecord(tx: TenantDbTx, tenant: string, actor: strin
 export function registerAifDistributionRoutes(app: Express) {
   app.get("/api/aif/options", async (req, res) => {
     const tenant = await resolveActiveTenantId(req, res); if (!tenant) return;
-    try { res.json(await withTenantDbContext((req.user as any).id, tenant, async tx => ({
-      writeReady: await aifWriteReady(tx),
-      entities: await tx.select().from(entities).where(eq(entities.tenantId, tenant)),
-      portfolios: await tx.select().from(portfolios).where(and(eq(portfolios.tenantId, tenant), eq(portfolios.type, "ALTERNATIVES"))),
-      bankAccounts: await bankRole(tx, () => tx.select({ id: bankCashAccounts.id, entityId: bankCashAccounts.entityId, name: bankCashAccounts.bankName, bankName: bankCashAccounts.bankName, currency: bankCashAccounts.currency }).from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenant))),
-    }))); } catch (e) { handleError(res, e); }
+    try { res.json(await withTenantDbContext((req.user as any).id, tenant, async tx => {
+      const tenantEntities = await tx.select().from(entities).where(eq(entities.tenantId, tenant));
+      const ownerNames = new Map(tenantEntities.map(entity => [entity.id, entity.name]));
+      const banks = await bankRole(tx, () => tx.select({ id: bankCashAccounts.id, entityId: bankCashAccounts.entityId, name: bankCashAccounts.bankName, bankName: bankCashAccounts.bankName, currency: bankCashAccounts.currency, accountNumber: bankCashAccounts.accountNumber }).from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenant)));
+      return {
+        writeReady: await aifWriteReady(tx),
+        entities: tenantEntities,
+        portfolios: await tx.select().from(portfolios).where(and(eq(portfolios.tenantId, tenant), eq(portfolios.type, "ALTERNATIVES"))),
+        bankAccounts: banks.map(({ accountNumber, ...bank }) => ({
+          ...bank,
+          accountNumberMasked: maskBankAccountNumber(accountNumber),
+          entityName: ownerNames.get(bank.entityId) || null,
+        })),
+      };
+    })); } catch (e) { handleError(res, e); }
   });
   app.get("/api/aif/:portfolioId", async (req, res) => {
     const tenant = await resolveActiveTenantId(req, res); if (!tenant) return;
