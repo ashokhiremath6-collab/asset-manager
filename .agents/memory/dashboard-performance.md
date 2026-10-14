@@ -14,3 +14,9 @@ Related LRS views should share an unfiltered authoritative read and apply their 
 **Why:** On a populated family workspace, independently rebuilding LRS holdings and the headline each took roughly six to seven seconds. An empty development workspace hides that cost. Process-local invalidation alone cannot cover edits served by another autoscale instance.
 
 **How to apply:** Resolve membership first, isolate cached data by tenant and user, and retain the existing snapshot-selection and financial evidence policies. A write must prevent pre-write in-flight reads from repopulating the cache. Give consumers independent row copies, and never cache a failed read as an empty portfolio.
+
+Public market-cache display reads must not make every wealth page wait behind the same slow persisted-cache reload. Financial import/review reads retain their awaited-read contract.
+
+**Why:** Production timings showed a roughly 20-second dashboard request spending 16 seconds in market overlays while the shared NAV cache database reads repeatedly timed out. Increasing cache freshness polling alone can worsen availability when every page joins the slow reload.
+
+**How to apply:** Use the dated last-good NAV snapshot for display while reloading in the background, share one in-flight reload, and bound the cold display wait. Preserve real NAV dates, stale-value warnings and statement fallback; never manufacture current values. Do not extend this display-only behavior to signed reviews or financial writes.

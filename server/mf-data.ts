@@ -1949,6 +1949,7 @@ let amfiNavFetchPromise: Promise<Map<string, AmfiNavEntry>> | null = null;
 let amfiNavReadPromise: Promise<Map<string, AmfiNavEntry>> | null = null;
 let amfiNavLastReadAt = 0;
 const AMFI_PERSISTED_RECHECK_MS = 30_000;
+const AMFI_PAGE_READ_BUDGET_MS = 1_500;
 let amfiMasterCache: { data: Map<string, AmfiScheme>; ts: number } | null = null;
 let amfiMasterFetchPromise: Promise<Map<string, AmfiScheme>> | null = null;
 
@@ -2019,6 +2020,8 @@ export function enrichAmfiNavSchemeMetadata(
 export async function fetchAmfiCurrentNavs(
   options: {
     forceRefresh?: boolean;
+    /** Display reads may use the dated last-good snapshot while persistence reloads. */
+    allowCached?: boolean;
     assertCurrent?: () => void;
     persist?: (data: Record<string, AmfiNavEntry>) => Promise<void>;
   } = {},
@@ -2027,7 +2030,7 @@ export async function fetchAmfiCurrentNavs(
     // Wake a bounded background worker after autoscale resumes. Never wait for
     // external providers on the page's persisted-cache read path.
     amfiNavPersistence?.requestRefresh?.();
-    if (amfiNavReadPromise) return amfiNavReadPromise;
+    if (amfiNavReadPromise) return readAmfiSnapshotForPage(amfiNavReadPromise, options.allowCached);
     if (!amfiNavPersistence || Date.now() - amfiNavLastReadAt < AMFI_PERSISTED_RECHECK_MS) {
       return amfiNavCache?.data || new Map();
     }
@@ -2045,9 +2048,8 @@ export async function fetchAmfiCurrentNavs(
       }
       // Keep the last good snapshot on a failed/empty read, with its real dates.
       return amfiNavCache?.data || new Map<string, AmfiNavEntry>();
-    })();
-    try { return await amfiNavReadPromise; }
-    finally { amfiNavReadPromise = null; }
+    })().finally(() => { amfiNavReadPromise = null; });
+    return readAmfiSnapshotForPage(amfiNavReadPromise, options.allowCached);
   }
   if (amfiNavFetchPromise) return amfiNavFetchPromise;
 
@@ -2110,6 +2112,26 @@ export async function fetchAmfiCurrentNavs(
   })();
 
   return amfiNavFetchPromise;
+}
+
+/** Do not hold every wealth page behind a slow shared database cache read. */
+async function readAmfiSnapshotForPage(
+  pending: Promise<Map<string, AmfiNavEntry>>, allowCached?: boolean,
+): Promise<Map<string, AmfiNavEntry>> {
+  // Imports/reviews keep their existing awaited-read contract.
+  if (!allowCached) return pending;
+  if (amfiNavCache?.data.size) return amfiNavCache.data;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<Map<string, AmfiNavEntry>>(resolve => {
+        timer = setTimeout(() => resolve(amfiNavCache?.data || new Map()), AMFI_PAGE_READ_BUDGET_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /**

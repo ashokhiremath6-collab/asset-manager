@@ -57,7 +57,7 @@
 - [Insurance protection and investment](insurance-protection-register.md) — protection is excluded; only investment-linked fund/surrender value enters net worth; documents stay atomic and private.
 - [Real estate legal vault](real-estate-legal-vault.md) — seller-linked legal files require direct tenant IDs, forced RLS, and database-enforced parent/seller consistency.
 - [Atomic transaction batches](atomic-transaction-batches.md) — multi-asset saves are all-or-nothing; fund switches are value-conserving linked legs with server-derived destination units.
-- [Dashboard and LRS performance](dashboard-performance.md) — batch source reads and corrections; share authoritative LRS reads with durable revision and tenant guards.
+- [Wealth-page performance](dashboard-performance.md) — batch source reads; avoid blocking display on NAV reloads; retain authoritative LRS revision and tenant guards.
 - [Private investment unit pricing](private-investment-unit-pricing.md) — complete unit pairs own totals; zero is meaningful; manual provenance prevents import overwrites.
 - [Dashboard projections](dashboard-projections.md) — bridge/feed stay read-time projections; exact boundaries and native-currency separation outrank forced reconciliation.
 - [Rollback schema safety](rollback-schema-safety.md) — rolling back app behavior must retain newer production schema declarations and RLS; never approve destructive publish diffs.

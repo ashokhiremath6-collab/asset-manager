@@ -17,6 +17,33 @@ test("NAV publication continues after same-day quote completion, with bounded re
     "Allow publications after midnight IST");
 });
 
+test("cold display reads have a bounded wait and share one load, without fabricating NAVs", async () => {
+  const originalNow = Date.now;
+  Date.now = () => Date.parse("2026-09-14T17:00:00Z");
+  let reads = 0;
+  let release!: (data: any) => void;
+  const pending = new Promise<any>(resolve => { release = resolve; });
+  setAmfiNavPersistence({
+    load: () => { reads++; return pending; },
+    save: async () => {},
+  });
+  try {
+    const started = performance.now();
+    const snapshots = await Promise.all(Array.from({ length: 10 }, () =>
+      fetchAmfiCurrentNavs({ allowCached: true })));
+    assert.ok(performance.now() - started < 2500, "A stalled cache load must not block pages for 15 seconds");
+    assert.equal(reads, 1);
+    assert.ok(snapshots.every(snapshot => snapshot.size === 0), "Without a real snapshot, use statement fallback, not guessed NAVs");
+    const strict = fetchAmfiCurrentNavs();
+    release({ "100033": { nav: 947.88, date: "11-Sep-2026", schemeName: "Fund Regular Growth" } });
+    assert.equal((await strict).get("100033")?.date, "11-Sep-2026");
+    assert.equal((await fetchAmfiCurrentNavs({ allowCached: true })).get("100033")?.nav, 947.88);
+  } finally {
+    release(null);
+    Date.now = originalNow;
+  }
+});
+
 test("partial publication is replaced by a later feed; warm readers reload saved NAVs without provider requests", async () => {
   const originalFetch = globalThis.fetch;
   const originalNow = Date.now;
@@ -67,6 +94,54 @@ test("partial publication is replaced by a later feed; warm readers reload saved
     await assert.rejects(fetchAmfiCurrentNavs({ forceRefresh: true }), /no usable NAVs/);
     assert.equal((await fetchAmfiCurrentNavs()).get("100033")?.nav, 930);
   } finally {
+    Date.now = originalNow;
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("warm display reads do not wait for a stalled reload; strict readers await it and dates stay authoritative", async () => {
+  const originalNow = Date.now;
+  const originalFetch = globalThis.fetch;
+  let clock = Date.parse("2026-10-14T01:00:00Z");
+  Date.now = () => clock;
+  let reads = 0;
+  let providerCalls = 0;
+  let release!: (data: any) => void;
+  const pending = new Promise<any>(resolve => { release = resolve; });
+  setAmfiNavPersistence({
+    load: () => { reads++; return pending; },
+    save: async () => {},
+  });
+  globalThis.fetch = (async () => { providerCalls++; throw new Error("Page reads must not contact providers"); }) as typeof fetch;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const snapshots = await Promise.race([
+      Promise.all(Array.from({ length: 40 }, () => fetchAmfiCurrentNavs({ allowCached: true }))),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Warm pages blocked on cache reload")), 250); }),
+    ]);
+    assert.equal(reads, 1);
+    for (const snapshot of snapshots) {
+      assert.equal(snapshot.get("100033")?.nav, 930);
+      assert.equal(snapshot.get("100033")?.date, "16-Sep-2026", "Never label the saved NAV as today's value");
+    }
+    let strictResolved = false;
+    const strict = fetchAmfiCurrentNavs().then(data => { strictResolved = true; return data; });
+    await Promise.resolve();
+    assert.equal(strictResolved, false);
+    release({ "100033": { nav: 940, date: "13-Oct-2026", schemeName: "Fund Regular Growth" } });
+    assert.equal((await strict).get("100033")?.nav, 940);
+    assert.equal((await fetchAmfiCurrentNavs({ allowCached: true })).get("100033")?.date, "13-Oct-2026");
+
+    clock += 30_001;
+    setAmfiNavPersistence({ load: async () => { throw new Error("Test stalled-cache recovery"); }, save: async () => {} });
+    const retained = await fetchAmfiCurrentNavs({ allowCached: true });
+    await fetchAmfiCurrentNavs();
+    assert.equal(retained.get("100033")?.nav, 940);
+    assert.equal(retained.get("100033")?.date, "13-Oct-2026");
+    assert.equal(providerCalls, 0);
+  } finally {
+    if (timer) clearTimeout(timer);
+    release(null);
     Date.now = originalNow;
     globalThis.fetch = originalFetch;
   }

@@ -190,6 +190,7 @@ export interface IStorage {
   getMutualFundData(companyId: string): Promise<MutualFundData | undefined>;
   getMutualFundDataBySchemeCodes(codes: string[]): Promise<Pick<MutualFundData, "schemeCode" | "return1y" | "return3y">[]>;
   getAllMutualFundData(): Promise<MutualFundData[]>;
+  getMutualFundSchemeNames(): Promise<{ name: string; schemeCode: string | null }[]>;
   upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData>;
   getResearchedEquityIds(userId?: UserIdFilter, tenantId?: string): Promise<string[]>;
   addResearchedEquity(companyId: string, userId?: string, tenantId?: string): Promise<void>;
@@ -1095,6 +1096,11 @@ export class DatabaseStorage implements IStorage {
   }
   async getAllMutualFundData(): Promise<MutualFundData[]> {
     return db.select().from(mutualFundData);
+  }
+  async getMutualFundSchemeNames(): Promise<{ name: string; schemeCode: string | null }[]> {
+    return db.select({ name: companies.name, schemeCode: mutualFundData.schemeCode })
+      .from(mutualFundData).innerJoin(companies, eq(mutualFundData.companyId, companies.id))
+      .orderBy(companies.name);
   }
   async upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData> {
     const existing = await this.getMutualFundData(data.companyId);

@@ -283,7 +283,7 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
   try {
     // This reads only the in-memory/persisted end-of-day snapshot. The
     // scheduled market-data job is the only caller that opts into AMFI I/O.
-    amfiNavMap = await fetchAmfiCurrentNavs();
+    amfiNavMap = await fetchAmfiCurrentNavs({ allowCached: true });
     amfiNavMap.forEach((entry: any, code: string) => {
       if (entry.isinGrowth && entry.isinGrowth !== "-") isinIndex.set(entry.isinGrowth.toUpperCase(), { nav: entry.nav, date: entry.date, schemeCode: code });
       if (entry.isinDiv && entry.isinDiv !== "-") isinIndex.set(entry.isinDiv.toUpperCase(), { nav: entry.nav, date: entry.date, schemeCode: code });
@@ -320,18 +320,11 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
   // Fallback match: company name → stored scheme code (populated by MF Research).
   let schemeCodeByName: Map<string, string> | null = null;
   try {
-    const [allCompanies, allMfData] = await Promise.all([
-      storage.getCompanies(),
-      storage.getAllMutualFundData(),
-    ]);
-    const codeByCompanyId = new Map<string, string>();
-    for (const d of allMfData) {
-      if (d.schemeCode && /^\d+$/.test(d.schemeCode)) codeByCompanyId.set(d.companyId, d.schemeCode);
-    }
+    const schemeNames = await storage.getMutualFundSchemeNames();
     schemeCodeByName = new Map();
-    for (const c of allCompanies) {
-      const code = codeByCompanyId.get(c.id);
-      if (code) schemeCodeByName.set(c.name.toLowerCase().trim(), code);
+    for (const row of schemeNames) {
+      if (row.schemeCode && /^\d+$/.test(row.schemeCode))
+        schemeCodeByName.set(row.name.toLowerCase().trim(), row.schemeCode);
     }
   } catch {
     schemeCodeByName = null;
