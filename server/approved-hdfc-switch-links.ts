@@ -62,6 +62,7 @@ type Row = {
   switchPairId?: string | null; switchLinkState?: string | null;
   rawIdentifiers?: any; evidenceJson?: any; sourceReference?: string | null;
   entryMode?: string | null; positionLinkBlocked?: boolean;
+  positionLinkSourceMissing?: boolean; positionLinkReason?: string;
   sourceFileHash?: string | null; linkedEventId?: string | null; legKind?: string | null;
   reconciliationLockExcluded?: boolean;
 };
@@ -98,7 +99,16 @@ export function isReviewedHdfcSwitchPair(pair: Row[]): boolean {
   const outgoing = pair.find(r => r.action === "SWITCH_OUT");
   if (!incoming || !outgoing) return false;
   const i = hdfcSwitchDestinations.findIndex(([id]) => incoming.correctionOfTransactionId === id);
-  if (i < 0 || !matches(incoming, i, true) || !matches(outgoing, i, false)) return false;
+  // This reviewed source is a historical position, not a new current-holding
+  // association. The ordinary resolver cannot load its old holding record.
+  // Only that precise generated missing-source diagnostic may be ignored:
+  // both immutable audited legs must still pass every reviewed identity,
+  // date, amount and correction check. Explicit rejections remain blocked.
+  const historicalOutgoing = outgoing.positionLinkBlocked &&
+    outgoing.positionLinkSourceMissing &&
+    outgoing.positionLinkReason === "The original holding record is unavailable; this history must reconcile as a separate closed position."
+    ? { ...outgoing, positionLinkBlocked: false } : outgoing;
+  if (i < 0 || !matches(incoming, i, true) || !matches(historicalOutgoing, i, false)) return false;
   return [incoming, outgoing].every(r => r.switchLinkState === "LINKED" &&
     r.switchPairId === hdfcSwitchDestinations[i][0] &&
     r.sourceReference === hdfcSwitchLinkRepair.id &&

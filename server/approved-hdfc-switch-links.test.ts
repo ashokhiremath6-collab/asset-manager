@@ -90,8 +90,8 @@ test("Balanced Advantage period XIRR uses actual net allocations on actual desti
     purchaseDate: "2026-04-20", accountId: source.accountId };
   const position = { ...holding, entityName: "Owner", closed: false, ledgerIds: ins.map(r => r.id),
     flows: null, reason: null, valuationDate: "2026-10-13" };
-  const run = (transactions: any[]) => buildDatedMfHistory({
-    from: "2026-04-01", to: "2026-06-13", today: "2026-10-13",
+  const run = (transactions: any[], from = "2026-04-01", to = "2026-06-13") => buildDatedMfHistory({
+    from, to, today: "2026-10-13",
     holdings: [holding], positions: [position], transactions,
     value: async (_h, units, date) => ({ marketValue: units * 560, priceDate: date, source: "historical_mf_nav" }),
   });
@@ -103,6 +103,27 @@ test("Balanced Advantage period XIRR uses actual net allocations on actual desti
   assert.equal(row.flows[0].amount, -899955.25);
   assert.equal(row.closingUnits, ins.filter(r => r.tradeDate <= "2026-06-13")
     .reduce((sum, r) => sum + r.quantity, 0));
+  const historicalReplacements = replacements.map(r => r.action === "SWITCH_OUT"
+    ? { ...r, positionLinkBlocked: true, positionLinkSourceMissing: true,
+      positionLinkReason: "The original holding record is unavailable; this history must reconcile as a separate closed position." }
+    : r);
+  const preserved = structuredClone(historicalReplacements);
+  const historical = (await run([...originals, ...historicalReplacements])).investments[0];
+  assert.equal(historical.status, "ok");
+  assert.equal(historical.irrPct, row.irrPct);
+  assert.deepEqual(historicalReplacements, preserved, "validation must not rewrite projected or saved legs");
+  const selectedPeriod = (await run([...originals, ...historicalReplacements],
+    "2025-04-01", "2026-10-13")).investments[0];
+  assert.equal(selectedPeriod.status, "ok");
+  assert.equal(selectedPeriod.openingUnits, 0);
+  assert.equal(selectedPeriod.closingUnits, quantity);
+  assert.ok(Number.isFinite(selectedPeriod.irrPct) && Math.abs(selectedPeriod.irrPct!) < 100);
+  const rejected = historicalReplacements.map(r => r.action === "SWITCH_OUT"
+    ? { ...r, positionLinkReason: "Explicitly rejected history link" } : r);
+  assert.equal((await run([...originals, ...rejected])).investments[0].status, "unavailable");
+  const changed = historicalReplacements.map(r => r.action === "SWITCH_OUT"
+    ? { ...r, amount: 900001 } : r);
+  assert.equal((await run([...originals, ...changed])).investments[0].status, "unavailable");
   const missing = (await run([...originals.filter(r => r.id !== "out-0"), ...replacements.filter(r => r.correctionOfTransactionId !== "out-0")])).investments[0];
   assert.equal(missing.status, "unavailable");
   assert.equal(missing.irrPct, null);

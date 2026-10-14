@@ -41,7 +41,11 @@ export function calculateXIRR(cashFlows: XirrCashFlow[], guess: number = 0.1, ma
   const hasNegative = cashFlows.some(cf => cf.amount < 0);
   if (!hasPositive || !hasNegative) return null;
 
-  const sorted = [...cashFlows].sort((a, b) => a.date.getTime() - b.date.getTime());
+  // A zero opening balance is a reporting boundary, not a cash flow. Using
+  // its earlier date as the NPV origin can underflow every real flow to zero
+  // at large rates and make the bracket scan accept a spurious root.
+  const sorted = cashFlows.filter(cf => cf.amount !== 0)
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
   if (sorted[0].date.getTime() === sorted[sorted.length - 1].date.getTime()) return null;
 
   let rate = guess;

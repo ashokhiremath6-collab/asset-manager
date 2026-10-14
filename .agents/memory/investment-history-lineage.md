@@ -128,3 +128,9 @@ Asset-class report exclusions must not strand the purchase side of an approved c
 **Why:** A reviewed Alternatives destination removed the IRB sales from Direct Stocks while leaving individual purchase fills as unresolved stock positions.
 
 **How to apply:** Respect the explicit reviewed owning asset class consistently across the complete verified cycle. Keep original transaction evidence unchanged; never generalize an exclusion to unverified cycles or other owners.
+
+Switch integrity and current-position eligibility are separate checks. A reviewed switch counter-leg need not be a current holding in the destination asset register.
+
+**Why:** An asset-specific holding resolver cannot establish that a historical counter-position is absent from every register. Its missing-source diagnostic can otherwise invalidate two intact, explicitly reviewed switch legs.
+
+**How to apply:** Accept only exact audited pairs with unchanged owner, currency, identifiers, dates, units, amounts and correction evidence. Distinguish generated missing-source diagnostics from explicit identity rejections; preserve other blockers and never rewrite records to restore the calculation.

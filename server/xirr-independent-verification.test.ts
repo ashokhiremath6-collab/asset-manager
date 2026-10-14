@@ -18,6 +18,24 @@ function reference(flows: Flow[], low = -0.95, high = 10) {
   return (low + high) / 2;
 }
 const appRate = (flows: Flow[]) => calculateXIRR(flows.map(f => ({ date: new Date(f.date), amount: f.amount })));
+test("a zero opening before inception cannot create an underflow XIRR root", () => {
+  for (const closing of [9500, 10500]) {
+    const realFlows = [
+      { date: new Date("2026-09-17"), amount: -10000 },
+      { date: new Date("2026-10-14"), amount: closing },
+    ];
+    const reportedFlows = [{ date: new Date("2025-04-01"), amount: 0 }, ...realFlows];
+    const expected = (closing / 10000) ** (365 / 27) - 1;
+    // Force the bracket scan as well as exercising normal Newton iteration.
+    for (const iterations of [0, 200]) {
+      const rate = calculateXIRR(reportedFlows, 0.1, iterations);
+      assert.ok(rate !== null && Number.isFinite(rate));
+      assert.ok(Math.abs(rate - expected) < 1e-8);
+      assert.ok(Math.abs(rate - calculateXIRR(realFlows, 0.1, iterations)!) < 1e-10);
+    }
+  }
+  assert.equal(appRate([{ date: "2025-04-01", amount: 0 }, { date: "2026-10-14", amount: 0 }]), null);
+});
 test("published spreadsheet example and one-year analytic result", () => {
   const sample = [
     { date: "2008-01-01", amount: -10000 }, { date: "2008-03-01", amount: 2750 },
