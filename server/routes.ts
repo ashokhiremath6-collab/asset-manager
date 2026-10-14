@@ -12917,6 +12917,49 @@ export async function registerRoutes(
       res.status(err.status === 400 ? 400 : 500).json({ message: err.message || "Failed to build period performance report" });
     }
   };
+  app.get("/api/pms/period-performance", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const startDate = String(req.query.startDate || "");
+      const endDate = String(req.query.endDate || "");
+      if (!isValidIso(startDate) || !isValidIso(endDate) || startDate >= endDate || endDate > today) {
+        res.status(400).json({ message: "Select valid start and end dates, with start before end and no future end date." }); return;
+      }
+      const selectedIds = typeof req.query.entityIds === "string"
+        ? new Set(req.query.entityIds.split(",").filter(Boolean)) : null;
+      const includeUnassigned = req.query.includeUnassigned === "1";
+      const data = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const [allPortfolios, snapshots, entities] = await Promise.all([
+          storage.getPortfolios(undefined, tenantId, tx),
+          storage.getSnapshotsByTenantId(tenantId, tx),
+          storage.getEntities(undefined, tenantId, tx),
+        ]);
+        if (selectedIds && [...selectedIds].some(id => !entities.some(entity => entity.id === id))) {
+          throw Object.assign(new Error("One or more selected entities are not in this workspace"), { status: 400 });
+        }
+        const portfolios = allPortfolios.filter(p => p.type === "PMS" &&
+          (!selectedIds || (p.entityId ? selectedIds.has(p.entityId) : includeUnassigned)));
+        const ids = new Set(portfolios.map(p => p.id));
+        const pmsCashFlows = (await Promise.all(portfolios.map(async p =>
+          activeCashFlows(await storage.getPmsCashFlows(p.id, tx)).map(flow => ({
+            portfolioId: p.id, date: flow.date, amount: flow.amount, type: flow.type,
+          }))))).flat();
+        return { portfolios, snapshots: snapshots.filter(s => !!s.portfolioId && ids.has(s.portfolioId)),
+          entities, pmsCashFlows };
+      });
+      const report = await buildPeriodPerformanceReport({
+        startDate, endDate, ...data,
+        getHoldings: async () => [],
+        tradeTransactions: [],
+        matchesEntity: () => true,
+      });
+      res.json(report);
+    } catch (err: any) {
+      res.status(err.status || 500).json({ message: err.status === 400 ? err.message : "Could not load PMS period performance. Please retry." });
+    }
+  });
+
   app.get("/api/period-performance", (req, res) => periodPerformanceHandler(req, res));
   app.get("/api/dashboard/bridge", (req, res) => periodPerformanceHandler(req, res));
 

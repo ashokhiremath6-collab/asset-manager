@@ -1,0 +1,81 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildPeriodPerformanceReport } from "./period-performance";
+import { selectPmsPeriodRows, summarizePmsPeriodRows } from "../client/src/lib/pms-period-view";
+
+const portfolio = (id: string, entityId = "owner-a", currency = "INR") => ({
+  id, name: `Fund ${id}`, type: "PMS", entityId, currency,
+});
+const snap = (id: string, portfolioId: string, asOfDate: string, totalValue: number) => ({
+  id, portfolioId, asOfDate, totalValue, createdAt: new Date("2026-10-01"),
+});
+const report = (extra: Partial<Parameters<typeof buildPeriodPerformanceReport>[0]> = {}) =>
+  buildPeriodPerformanceReport({
+    startDate: "2026-04-01", endDate: "2026-09-30",
+    portfolios: [portfolio("a")],
+    snapshots: [snap("open", "a", "2026-03-31", 100), snap("close", "a", "2026-09-30", 110)],
+    pmsCashFlows: [], tradeTransactions: [], getHoldings: async () => [],
+    matchesEntity: () => true, entities: [{ id: "owner-a", name: "Owner A" }],
+    ...extra,
+  });
+
+test("PMS selected window uses actual opening and closing statements, not lifetime returns", async () => {
+  const result = await report();
+  const [row] = result.investments;
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValuationDate, "2026-03-31");
+  assert.equal(row.endValuationDate, "2026-09-30");
+  assert.equal(row.startValue, 100);
+  assert.equal(row.endValue, 110);
+  assert.ok(row.irrPct! > 20 && row.irrPct! < 22);
+  const [combined] = summarizePmsPeriodRows([row], result.openingDate, result.endDate);
+  assert.ok(Math.abs(combined.irrPct! - row.irrPct!) < 1e-8);
+});
+
+test("PMS combined return uses real cash flows and keeps currencies separate", async () => {
+  const result = await report({
+    portfolios: [portfolio("a"), portfolio("b"), portfolio("c", "owner-b", "USD")],
+    snapshots: [
+      snap("ao", "a", "2026-03-31", 100), snap("ac", "a", "2026-09-30", 170),
+      snap("bo", "b", "2026-03-31", 900), snap("bc", "b", "2026-09-30", 900),
+      snap("co", "c", "2026-03-31", 100), snap("cc", "c", "2026-09-30", 110),
+    ],
+    pmsCashFlows: [{ portfolioId: "a", date: "2026-06-01", type: "INVESTMENT", amount: 50 },
+      { portfolioId: "a", date: "2026-08-01", type: "DISTRIBUTION", amount: 5 }],
+  });
+  const rows = selectPmsPeriodRows(result.investments, "all", "");
+  const totals = summarizePmsPeriodRows(rows, result.openingDate, result.endDate);
+  assert.equal(totals.length, 2);
+  const inr = totals.find(total => total.currency === "INR")!;
+  assert.equal(inr.invested, 50);
+  assert.equal(inr.withdrawn, 5);
+  assert.notEqual(inr.irrPct, (rows[0].irrPct! + rows[1].irrPct!) / 2);
+  const filtered = selectPmsPeriodRows(rows, "Owner A", "Fund a");
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].accountId, "a");
+});
+
+test("Missing opening evidence and flows after last closing statement suppress whole-scope XIRR", async () => {
+  const missing = await report({ snapshots: [snap("close", "a", "2026-09-30", 110)] });
+  assert.equal(missing.investments[0].status, "unavailable");
+  assert.equal(summarizePmsPeriodRows(missing.investments, missing.openingDate, missing.endDate)[0].irrPct, null);
+  const gap = await report({
+    snapshots: [snap("open", "a", "2026-03-31", 100), snap("close", "a", "2026-08-31", 110)],
+    pmsCashFlows: [{ portfolioId: "a", date: "2026-09-05", amount: 20, type: "INVESTMENT" }],
+  });
+  assert.equal(gap.investments[0].status, "unavailable");
+  assert.match(gap.investments[0].reasons.join(" "), /after its 2026-08-31 statement/);
+  const valid = (await report()).investments[0];
+  const [partial] = summarizePmsPeriodRows([valid, gap.investments[0]], gap.openingDate, gap.endDate);
+  assert.equal(partial.complete, false);
+  assert.equal(partial.irrPct, null);
+});
+
+test("PMS re-import history combines statements across the same owner and fund", async () => {
+  const result = await report({
+    portfolios: [{ ...portfolio("a"), name: "Same fund" }, { ...portfolio("b"), name: "Same fund" }],
+    snapshots: [snap("open", "a", "2026-03-31", 100), snap("close", "b", "2026-09-30", 110)],
+  });
+  assert.equal(result.investments.length, 1);
+  assert.equal(result.investments[0].status, "ok");
+});

@@ -1,5 +1,6 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import PmsCapitalReview from "@/components/PmsCapitalReview";
+import PmsPeriodReturns from "@/components/PmsPeriodReturns";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -564,6 +565,8 @@ export default function PMS() {
           </div>
         </div>
       )}
+
+      <PmsPeriodReturns entityName={entityFilter} search={fundSearch} />
 
       {/* Table */}
       {isLoading ? (

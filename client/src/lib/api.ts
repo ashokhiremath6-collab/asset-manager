@@ -364,6 +364,13 @@ export const api = {
     if (params?.includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/trade-transactions/gains-summary?${query.toString()}`);
   },
+  getPmsPeriodPerformance: (startDate: string, endDate: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
+    const query = new URLSearchParams({ startDate, endDate });
+    // An explicit empty scope must not expand to every entity.
+    if (entityIds) query.set("entityIds", entityIds.join(","));
+    if (includeUnassigned) query.set("includeUnassigned", "1");
+    return fetchAPI(`/pms/period-performance?${query.toString()}`);
+  },
   getPeriodPerformance: (startDate: string, endDate: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
     const query = new URLSearchParams({ startDate, endDate });
     if (entityIds && entityIds.length) {
