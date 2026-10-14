@@ -19,6 +19,15 @@ export function assertPmsStatementDateAvailable(
 }
 
 export type PmsCapitalEvidence = {
+  mastertrustSummary?: {
+    activationDate: string | null;
+    openingValue: number;
+    periodCapitalInflow: number;
+    periodCapitalOutflow: number;
+    reportedPeriodTwrr: number;
+    reportedSinceInceptionTwrr: number;
+    pagesReviewed: number[];
+  };
   rohaSummary?: import("./roha-first-page").RohaSummary;
   statementKind: "holdings" | "account_performance" | "capital_statement" | "mixed" | "unknown";
   initialInvestment: number | null;

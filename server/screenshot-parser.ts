@@ -4,6 +4,8 @@ import { writeFileSync, readFileSync, unlinkSync, readdirSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import { extractRohaFirstPage, scopeRohaSummary } from "./roha-first-page";
+import { extractMastertrustSnapshot, readPmsPdfLayout } from "./mastertrust-snapshot";
+import { runPmsReadWithDeadline } from "./pms-reading-deadline";
 
 /**
  * Renders the first `maxPages` pages of a PDF buffer to PNG images using the
@@ -381,7 +383,17 @@ export async function parsePmsStatement(
   originalName?: string,
   expectedFundName?: string,
 ): Promise<PmsStatementParseResult> {
-  const deadlineSignal = AbortSignal.timeout(90_000);
+  return runPmsReadWithDeadline(signal =>
+    parsePmsStatementWithinDeadline(buffer, mimeType, originalName, expectedFundName, signal));
+}
+
+async function parsePmsStatementWithinDeadline(
+  buffer: Buffer,
+  mimeType: string,
+  originalName: string | undefined,
+  expectedFundName: string | undefined,
+  deadlineSignal: AbortSignal,
+): Promise<PmsStatementParseResult> {
   const requestOptions = (signal?: AbortSignal) => ({
     signal: signal ? AbortSignal.any([deadlineSignal, signal]) : deadlineSignal,
     maxRetries: 0,
@@ -474,8 +486,24 @@ export async function parsePmsStatement(
         text = "";
       }
 
+      // Known selectable Mastertrust summaries need no AI passes. Read all
+      // physical pages in their actual column layout; unsupported layouts fail
+      // explicitly rather than retrying or inventing dated cash movements.
+      if (/Master Portfolio Services Ltd\./i.test(text) && /Portfolio Snapshot/.test(text)) {
+        parsed = extractMastertrustSnapshot(await readPmsPdfLayout(buffer, deadlineSignal), pdfPageCount);
+        historyReview = {
+          flows: [], droppedRows: 0, pageCount: pdfPageCount,
+          pagesReviewed: parsed.mastertrustSummary.pagesReviewed,
+          status: "no_rows_extracted",
+          issues: [
+            "This summary reports period capital totals, not dated investor transactions. Existing cash-flow history is preserved; this snapshot alone cannot establish calculated XIRR.",
+            `The reported client return is TWRR (${parsed.mastertrustSummary.reportedSinceInceptionTwrr}%), not XIRR. The investment-approach XIRR table is blank.`,
+          ],
+        };
+      }
+
       // ── Step 2: text-based pass (if text layer exists) ──────────────────
-      let textParsed: any = parsed?.rohaSummary ? parsed : null;
+      let textParsed: any = parsed?.rohaSummary || parsed?.mastertrustSummary ? parsed : null;
       if (text.trim() && !textParsed) {
         const resp = await openai.chat.completions.create({
           model: "gpt-5",
@@ -499,7 +527,8 @@ export async function parsePmsStatement(
         p?.r1m == null && p?.r3m == null && p?.r1y == null &&
         p?.r3y == null && p?.r5y == null && p?.rSI == null;
 
-      const needsVision = !textParsed?.rohaSummary && (!text.trim() || allReturnsMissing(textParsed));
+      const needsVision = !textParsed?.rohaSummary && !textParsed?.mastertrustSummary &&
+        (!text.trim() || allReturnsMissing(textParsed));
 
       if (needsVision) {
         try {
@@ -555,7 +584,7 @@ export async function parsePmsStatement(
       } else {
         parsed = textParsed;
       }
-      if (parsed?.isPmsDocument && !parsed.rohaSummary) {
+      if (parsed?.isPmsDocument && !parsed.rohaSummary && !parsed.mastertrustSummary) {
         try {
           historyReview = await readHistory(await completeImages());
         } catch (error: any) {
@@ -573,7 +602,7 @@ export async function parsePmsStatement(
     if (deadlineSignal.aborted || err?.name === "AbortError" || err?.name === "TimeoutError") {
       return empty(["Statement reading timed out. Nothing was saved. Please retry the same file once; if it times out again, use a smaller account-level statement of at most 30 pages."]);
     }
-    return empty([`AI processing failed: ${err.message}`]);
+    return empty([`Statement processing failed: ${err.message}`]);
   }
 
   const { classifyPmsStatement, validatePmsValuation } = await import("./pms-statement-semantics");
@@ -582,6 +611,7 @@ export async function parsePmsStatement(
   }
   const capitalEvidence = classifyPmsStatement(parsed || {});
   if (parsed?.rohaSummary) capitalEvidence.rohaSummary = parsed.rohaSummary;
+  if (parsed?.mastertrustSummary) capitalEvidence.mastertrustSummary = parsed.mastertrustSummary;
   if (verifiedWallfortTotal) capitalEvidence.warnings.push(
     "Wallfort's complete Grand Total omits the gain cell. Unrealised gain was calculated from reconciled section totals and the printed Grand Total cost and market value; it is not contributed capital.",
   );

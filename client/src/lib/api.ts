@@ -13,7 +13,7 @@ async function parsePmsStatementRequest(url: string, formData: FormData) {
       const err = await res.json().catch(() => ({ message: "Upload failed" }));
       throw new Error(err.message);
     }
-    return res.json();
+    return await res.json();
   } catch (error: any) {
     if (error?.name === "AbortError") {
       throw new Error("Statement reading timed out. Nothing was saved. Retry the same file once.");
