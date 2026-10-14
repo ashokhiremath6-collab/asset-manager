@@ -26,3 +26,9 @@ Connection retention must exceed routine polling intervals, and populated-route 
 **Why:** A short idle lifetime discarded public-cache connections between polls, while per-portfolio/per-statement fund reads could enqueue dozens of queries per navigation. Cache-only unit tests did not expose the latter.
 
 **How to apply:** Retain bounded pools across scheduled polls without increasing pool limits; let idle CLI sockets exit. Distinguish acquisition wait from execution in sanitized diagnostics. Test synthetic family-sized portfolios with saved history and corrections, cross-tenant isolation, and stalled cache reloads. Batch source reads while retaining each row's statement date before newest-per-owner selection.
+
+Prune obsolete Direct Stocks snapshot requests before changing financial enrichment. Keep enrichment on the existing selected-snapshot path rather than creating a second valuation/XIRR implementation.
+
+**Why:** A faster reader can silently lose approved cost projections, demerger dates, category ownership or removal boundaries if it substitutes raw holdings for the established display path.
+
+**How to apply:** Select owner-complete snapshots from effective ownership metadata, retaining removal markers as owner-consuming evidence. Keep both full-reference and selected-scope slices for ambiguity checks. Batched history reads must preserve the original storage projections and statement ordering.

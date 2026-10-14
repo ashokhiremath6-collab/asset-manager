@@ -474,6 +474,7 @@ export const api = {
   getSnapshots: () => fetchAPI("/snapshots"),
   getSnapshot: (id: string) => fetchAPI(`/snapshots/${id}`),
   getSnapshotHoldings: (id: string) => fetchAPI(`/snapshots/${id}/holdings`),
+  getDirectStockSnapshotIndex: () => fetchAPI("/direct-stocks/snapshot-index"),
   deleteSnapshot: (id: string) =>
     fetchAPI(`/snapshots/${id}`, { method: "DELETE" }),
 

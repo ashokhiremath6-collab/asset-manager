@@ -255,7 +255,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       entityIds: directHistoryScope.entityIds,
       includeUnassigned: directHistoryScope.includeUnassigned,
     }),
-    enabled: isDirectEquity && !isSubPortfolio && !historicalStocksView,
+    // Resolve the initial family/owner scope before starting the expensive
+    // report, rather than requesting all owners and immediately requesting it again.
+    enabled: isDirectEquity && !isSubPortfolio && !historicalStocksView && !!entitiesList && !!familyGroupData,
     // This calculated report must not inherit the app's infinite cache lifetime.
     // A corrected server calculation or history from another tab must replace
     // an older unavailable result when the user returns to this view.
@@ -306,54 +308,49 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       familyGroups.map((g: any) => g.id).join(","),
     ],
     queryFn: async () => {
-      const directPortfolios = (allPortfolios || []).filter((p: any) => p.type === "DIRECT_EQUITY");
-      const portfolioSnapshots = await Promise.all(directPortfolios.map(async (directPortfolio: any) => ({
-        portfolio: directPortfolio,
-        snapshots: sortSnapshotsByStatementDate(
-          directPortfolio.id === portfolioId && snapshots
-            ? snapshots as any[]
-            : await api.getPortfolioSnapshots(directPortfolio.id),
-        ),
-      })));
-      const snapshotEntries = portfolioSnapshots.flatMap(({ portfolio, snapshots: entries }) =>
-        entries.map((snapshot: any) => ({ portfolio, snapshot })));
+      const snapshotIndex = await api.getDirectStockSnapshotIndex();
+      const matchesScope = (holding: any) => {
+        const inLocalScope = !localScopeActive ||
+          localEntityFilter.matchesId(holding.entityId) ||
+          localEntityFilter.matchesName(holding.entityName);
+        // An explicit page scope overrides the sidebar's family branch.
+        const inGlobalScope = localScopeActive ||
+          globalEntityFilter.matchesId(holding.entityId) ||
+          globalEntityFilter.matchesName(holding.entityName);
+        return inLocalScope && inGlobalScope;
+      };
+      // Keep both reference and scoped owner slices for category-ambiguity
+      // checks. Metadata includes removal markers so older rows stay retired.
+      const neededSnapshotIds = new Set([
+        ...selectNewestDirectEquityHoldings(snapshotIndex, () => true),
+        ...selectNewestDirectEquityHoldings(snapshotIndex, matchesScope),
+      ].map(h => h.snapshotId));
+      const snapshotEntries = snapshotIndex.filter((entry: any) => neededSnapshotIds.has(entry.snapshotId));
       const candidates: any[] = [];
       // Limit concurrent requests so a large history loads promptly without
       // overwhelming the database or starting one network request per row.
       for (let index = 0; index < snapshotEntries.length; index += 4) {
         const batch = await Promise.all(snapshotEntries.slice(index, index + 4)
-          .map(async ({ portfolio, snapshot }) => {
+          .map(async (entry: any) => {
           // Join the refreshed holdings request rather than copying a stale
           // cache after a correction or deletion invalidates it.
           const snapshotHoldings = await queryClient.fetchQuery({
-            queryKey: ["holdings", snapshot.id],
-            queryFn: () => api.getSnapshotHoldings(snapshot.id),
+            queryKey: ["holdings", entry.snapshotId],
+            queryFn: () => api.getSnapshotHoldings(entry.snapshotId),
             staleTime: 60_000,
           });
           return {
-            snapshotId: snapshot.id,
-            snapshotDate: snapshot.asOfDate,
-            snapshotCreatedAt: snapshot.createdAt,
-            portfolioId: portfolio.id,
-            portfolioName: portfolio.name,
+            snapshotId: entry.snapshotId,
+            snapshotDate: entry.snapshotDate,
+            snapshotCreatedAt: entry.snapshotCreatedAt,
+            portfolioId: entry.portfolioId,
+            portfolioName: entry.portfolioName,
             holdings: snapshotHoldings || [],
           };
         }));
         candidates.push(...batch);
       }
 
-      const matchesScope = (holding: any) => {
-        const inLocalScope = !localScopeActive ||
-          localEntityFilter.matchesId(holding.entityId) ||
-          localEntityFilter.matchesName(holding.entityName);
-        // The page-level selector is authoritative whenever a branch, entity,
-        // or consolidated group is explicitly selected. Intersecting Varun
-        // with the sidebar's Hiremath Family branch produces an empty view.
-        const inGlobalScope = localScopeActive ||
-          globalEntityFilter.matchesId(holding.entityId) ||
-          globalEntityFilter.matchesName(holding.entityName);
-        return inLocalScope && inGlobalScope;
-      };
       const allCurrentHoldings = selectNewestDirectEquityHoldings(candidates, () => true);
       const scopedCurrentHoldings = selectNewestDirectEquityHoldings(candidates, matchesScope);
       return suppressAmbiguousLegacyStockCategoryAllocations(

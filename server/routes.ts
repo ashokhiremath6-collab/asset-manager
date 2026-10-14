@@ -11318,6 +11318,43 @@ export async function registerRoutes(
     }
   });
 
+  // Lightweight selection index. Full valuation, category and XIRR enrichment
+  // stays in the existing holdings endpoint, but only needed snapshots load.
+  app.get("/api/direct-stocks/snapshot-index", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const { loadDirectStockSnapshotBatch } = await import("./direct-stock-snapshot-batch");
+      const candidates = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const [books, owners] = await Promise.all([
+          storage.getPortfolios(undefined, tenantId, tx),
+          storage.getEntities(undefined, tenantId, tx),
+        ]);
+        const directBooks = books.filter(p => p.type === "DIRECT_EQUITY");
+        const entries = await loadDirectStockSnapshotBatch(tx, tenantId, directBooks.map(p => p.id));
+        const effective = await overlayHoldingRows(tx, tenantId, "equity_holding",
+          [...entries.values()].flatMap(list => list.flatMap(entry => entry.holdings)));
+        const effectiveById = new Map(effective.map(h => [h.id, h]));
+        const ownerNames = new Map(owners.map(e => [e.id, e.name]));
+        return directBooks.flatMap(book => (entries.get(book.id) || []).map(entry => ({
+          snapshotId: entry.latest.id, snapshotDate: entry.latest.asOfDate,
+          snapshotCreatedAt: entry.latest.createdAt, portfolioId: book.id, portfolioName: book.name,
+          holdings: entry.holdings.map(h => effectiveById.get(h.id) || h)
+            .filter(h => !(entry.latest.evidenceKind !== "HISTORY_ONLY" &&
+              (isReviewedJyotiExitedHolding(h, tenantId) || isReviewedAstecEnteroExitedHolding(h, tenantId))))
+            .map(h => {
+              const entityId = h.entityId || book.entityId || null;
+              // Include owner markers in selection, even when their final
+              // display row is removed. Otherwise older positions can revive.
+              return { id: h.id, entityId, entityName: entityId ? ownerNames.get(entityId) || null : null };
+            }),
+        })));
+      });
+      res.json(candidates);
+    } catch {
+      res.status(500).json({ message: "Could not load stock snapshot selection" });
+    }
+  });
+
   app.get("/api/trade-transactions/direct-equity-complete-history", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -11335,21 +11372,18 @@ export async function registerRoutes(
           tx.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId)),
         ]);
         const directPortfolios = tenantPortfolios.filter((portfolio: any) => portfolio.type === "DIRECT_EQUITY");
+        const { loadDirectStockSnapshotBatch } = await import("./direct-stock-snapshot-batch");
+        const batchEntries = await loadDirectStockSnapshotBatch(tx, tenantId, directPortfolios.map(p => p.id));
+        const effectiveRows = await overlayHoldingRows(tx, tenantId, "equity_holding",
+          [...batchEntries.values()].flatMap(entries => entries.flatMap(entry => entry.holdings)));
+        const effectiveById = new Map(effectiveRows.map(row => [row.id, row]));
         const portfolioEvidence = await Promise.all(directPortfolios.map(async (portfolio: any) => {
-          const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id, tx);
-          const entries = await Promise.all(portfolioSnapshots.map(async (snapshot: any) => ({
-            latest: snapshot,
-            holdings: await storage.getHoldingsBySnapshot(snapshot.id, tx),
-          })));
+          const entries = (batchEntries.get(portfolio.id) || []).map(entry => ({
+            latest: entry.latest,
+            holdings: entry.holdings.map(row => effectiveById.get(row.id) || row),
+          }));
           // The position page reads effective corrections, not raw imported
-          // identities/quantities. Apply the same overlay before selection.
-          const effectiveRows = await overlayHoldingRows(
-            tx, tenantId, "equity_holding", entries.flatMap(entry => entry.holdings),
-          );
-          const effectiveById = new Map(effectiveRows.map(row => [row.id, row]));
-          for (const entry of entries) {
-            entry.holdings = entry.holdings.map(row => effectiveById.get(row.id) || row);
-          }
+          // identities/quantities. The single bulk overlay precedes selection.
           const selected = selectDashboardSnapshotForScope(portfolio, entries, null, false);
           const sourceDates = new Map(entries.flatMap(entry =>
             entry.holdings.map(holding => [holding.id, entry.latest.asOfDate] as const)));
