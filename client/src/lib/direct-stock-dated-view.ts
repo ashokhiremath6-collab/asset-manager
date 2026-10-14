@@ -94,6 +94,9 @@ export function mapDirectStockDatedRows(
       currentHoldingsXirrReason: performance?.currentHoldingsXirrReason,
       historicalPerformance: period ? {
         ...performance,
+        periodReturnGroupId: investment.periodReturnGroupId,
+        periodReturnGroupSide: investment.periodReturnGroupSide,
+        periodReturnReason: investment.historyEvidenceNote,
         xirrFlows: investment.status === "ok" ? [
           { date: period.from, amount: -(investment.startValue || 0) },
           ...(investment.flows || []),
@@ -110,6 +113,7 @@ export function mapDirectStockDatedRows(
       folio: metadata.accountId ?? null,
       entityName,
       extraFields: {
+        "Period return evidence": period ? investment.historyEvidenceNote : undefined,
         Ticker: metadata.ticker,
         Portfolio: metadata.portfolioName,
         Account: metadata.accountId,
@@ -174,6 +178,16 @@ export function directStockDatedGroupXirr(rows: ReturnType<typeof mapDirectStock
   return Object.fromEntries([...groups].map(([key, entries]) => {
     const mixedCurrency = new Set(entries.map(e => e.currency)).size > 1;
     const combine = (cycle: boolean) => {
+      if (period) {
+        const pairs = new Map<string, Set<string>>();
+        for (const e of entries) if (e.historicalPerformance?.periodReturnGroupId) {
+          const id = e.historicalPerformance.periodReturnGroupId;
+          const sides = pairs.get(id) || new Set<string>();
+          sides.add(e.historicalPerformance.periodReturnGroupSide);
+          pairs.set(id, sides);
+        }
+        if ([...pairs.values()].some(sides => !sides.has("SOURCE") || !sides.has("RECEIVING"))) return null;
+      }
       if (mixedCurrency || entries.some(e => !e.historicalPerformance?.xirrFlows ||
         (cycle && e.historicalPerformance?.currentHoldingsXirrReason))) return null;
       const flows = entries.flatMap(e => cycle

@@ -606,6 +606,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     ? historicalStocksView ? historicalFilteredHoldings : consolidatedFilteredHoldings
     : filteredHoldings;
   const historicalSummaries = summarizeDirectStockDatedRows(historicalFilteredHoldings);
+  const periodPortfolioReturns = stockPeriodMode ? historicalSummaries.map(summary => {
+    const rows = historicalFilteredHoldings.filter(row => row.currency === summary.currency)
+      .map(row => ({ ...row, groupId: "period-portfolio" }));
+    return { currency: summary.currency,
+      value: directStockDatedGroupXirr(rows, true)["period-portfolio"]?.value ?? null };
+  }) : [];
   const historicalCoverageCount = historicalFilteredHoldings.filter((holding: any) =>
     holding.incompleteHistoricalCoverage || holding.quantity == null || holding.currentValue == null).length;
   const historicalIndustryCurrencies = Array.from(new Set(
@@ -1140,6 +1146,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   {stockPeriodMode && <p className="mb-2 font-medium">
                     Period XIRR: {stockPeriodStart} to {stockEndDate} (annualised)
                   </p>}
+                  {periodPortfolioReturns.map(result => <p key={result.currency}
+                    data-testid={`direct-stock-period-combined-${result.currency}`} className="mb-2 font-medium">
+                    Combined period XIRR ({result.currency}): {result.value == null
+                      ? "Unavailable — review dated coverage or incomplete demerger pairs in the selected scope."
+                      : `${result.value.toFixed(2)}%`}
+                  </p>)}
                   <div className="flex flex-wrap gap-x-6 gap-y-1">
                     {historicalSummaries.map(summary => (
                       <p key={summary.currency}>
@@ -1182,6 +1194,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             Closing value: {p?.periodEndValue == null ? "Unavailable" : formatCurrencyPlain(p.periodEndValue, h.currency as CurrencyCode)} ·
                             Recorded period cash flows: {p?.periodFlows?.length || 0}
                           </p>}
+                          {stockPeriodMode && p?.periodReturnReason && <p>{p.periodReturnReason}</p>}
                           {p?.returnReasons?.length > 0 && <p>{stockPeriodMode ? "Period XIRR" : "Overall XIRR"}: {p.returnReasons.join(" ")}</p>}
                           {!stockPeriodMode && p?.currentHoldingsXirrReason && <p>Current Holdings XIRR: {p.currentHoldingsXirrReason}</p>}
                           {!p && <p>Dated performance evidence is unavailable.</p>}

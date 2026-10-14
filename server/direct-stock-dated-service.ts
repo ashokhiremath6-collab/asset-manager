@@ -19,6 +19,7 @@ import {
 import { resolveApprovedQuoteSymbol } from "./live-quote-symbol";
 import type { CompleteHistorySecurity } from "./direct-equity-complete-history";
 import type { GainsPortfolio } from "./historical-gains-valuation";
+import { isEquityEtfHolding } from "@shared/equity-etf";
 
 /** Use the same approved identities as current quotes, without changing ledger identity. */
 export function datedStockPriceHolding(security: CompleteHistorySecurity, book: GainsPortfolio,
@@ -177,11 +178,11 @@ export async function loadDatedStockContext(tx: any, tenantId: string,
   const identityIssues = new Map(normalizedCurrent.map(h => [h.id, (h as any).__datedStockIdentityIssue]));
   const current = markDirectStockIdentityConflicts(normalizedCurrent).map(h => ({
     ...h, workingHistoryIssue: [h.workingHistoryIssue, identityIssues.get(h.id)].filter(Boolean).join(" ") || undefined,
-  })).filter(h => matchesEntity(h.entityId, entityNames[h.entityId || ""]));
+  })).filter(h => !isEquityEtfHolding(h) && matchesEntity(h.entityId, entityNames[h.entityId || ""]));
   const selectedRows = selectDirectStockReportRows(selectEffectiveDirectEquityLedgerRows({
     ledgerRows: selectCurrentLedgerVersions(transactions).filter(t => t.portfolioType === "DIRECT_EQUITY" && t.assetType === "equity" &&
       matchesEntity(t.entityId, t.entityName)), contractNoteImports: notes,
-  }), notes, portfolios);
+  }), notes, portfolios).filter(row => !isEquityEtfHolding(row));
   const linked = await resolveStockLedgerSnapshotLinks(tx, tenantId, current, selectedRows);
   return { current: projectDemergerDisplayDates(tenantId, current, linked),
     prepared: prepareDirectStockWorkingHistory(current, linked), entityNames, portfolios, quoteResolver };

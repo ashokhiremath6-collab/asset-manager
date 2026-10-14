@@ -122,7 +122,7 @@ export type CompleteHistorySecurity = {
   currency: string;
   historyBasis?: "SAVED_PURCHASE" | "TRANSACTIONS";
   historyEvidenceNote?: string;
-  openingPositionEvidence?: { quantity: number; cost: number; purchaseDate: string | null; sourceHoldingIds: string[] };
+  openingPositionEvidence?: { quantity: number; cost: number; purchaseDate: string | null; sourceHoldingIds: string[]; asOfDate?: string | null };
   historyEstimated?: boolean;
   xirrPct: number | null;
   currentHoldingsXirrPct?: number | null;

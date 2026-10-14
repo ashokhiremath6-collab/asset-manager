@@ -6,6 +6,8 @@ import { isValidIso } from "./gains-statement";
 import { datedStockPerformance } from "./direct-stock-dated-performance";
 
 export type DatedStockRow = PeriodInvestmentRow & {
+  periodReturnGroupId?: string;
+  periodReturnGroupSide?: "SOURCE" | "RECEIVING";
   performance: ReturnType<typeof datedStockPerformance>;
   currentHoldingId: string | null;
   historyEvidenceNote?: string;
@@ -42,6 +44,15 @@ export async function buildDatedStockHistory(input: {
     while (cursor < input.securities.length) {
       const security = input.securities[cursor++];
       const history = security.workingHistory;
+      const demerger = history?.demerger;
+      const pair = demerger ? input.securities.filter(other =>
+        other.workingHistory?.demerger?.eventId === demerger.eventId &&
+        other.entityId === security.entityId && other.currency === security.currency &&
+        other.workingHistory?.portfolioId === history?.portfolioId) : [];
+      const verifiedPair = pair.length === 2 &&
+        new Set(pair.map(other => other.workingHistory!.demerger!.side)).size === 2;
+      const crossingDemerger = verifiedPair && !!demerger &&
+        input.from < demerger.actionDate && input.to >= demerger.actionDate;
       // Saved aggregate purchase summaries are not actual dated share movements.
       const events = (history?.events || []).filter(e =>
         e.date <= input.today && !e.id.startsWith("saved-purchase:"));
@@ -52,6 +63,15 @@ export async function buildDatedStockHistory(input: {
       if (anchor === undefined && history && security.quantityReconciliation.currentQuantity > 0) {
         anchor = security.quantityReconciliation.currentQuantity;
       }
+      // The exact reviewed opening and its reconciled ledger prove an exit.
+      // A missing purchase date is not needed to reconstruct later positions.
+      if (anchor == null && security.openingPositionEvidence &&
+        !!(security.openingPositionEvidence.purchaseDate || security.openingPositionEvidence.asOfDate) &&
+        (security.openingPositionEvidence.purchaseDate || security.openingPositionEvidence.asOfDate)! <= input.from &&
+        security.quantityReconciliation.status === "MATCHED" &&
+        security.quantityReconciliation.currentQuantity === 0 &&
+        security.quantityReconciliation.ledgerQuantity === 0 &&
+        events.some(e => ["SELL", "REDEMPTION"].includes(e.action))) anchor = 0;
       const hasCurrentAnchor = anchor != null && Number.isFinite(anchor) && anchor >= 0;
       const quantityActions = new Set(["BUY", "SUBSCRIPTION", "SELL", "REDEMPTION", "MERGER_IN", "MERGER_OUT", "SPLIT"]);
       const laterQuantityEvents = events.filter(e =>
@@ -112,10 +132,11 @@ export async function buildDatedStockHistory(input: {
       const period = events.filter(e => e.date > input.from && e.date <= input.to);
       const sum = (actions: string[]) => period.filter(e => actions.includes(e.action)).reduce((n, e) => n + e.amount, 0);
       const purchases = sum(["BUY", "SUBSCRIPTION"]), sales = sum(["SELL", "REDEMPTION"]);
-      const income = sum(["DIVIDEND", "INTEREST"]), fees = sum(["FEE"]);
+      const income = sum(["DIVIDEND", "INTEREST", ...(verifiedPair ? ["MERGER_CASH"] : [])]), fees = sum(["FEE"]);
       // Provider close series can be split-adjusted. Do not multiply historical
       // pre-action units by an adjusted price and call that an actual valuation.
-      const corporateActionGap = laterEvents.some(e => e.action === "SPLIT" || e.action.startsWith("MERGER_"));
+      const corporateActionGap = laterEvents.some(e => e.action === "SPLIT" ||
+        (e.action.startsWith("MERGER_") && !verifiedPair));
       if (corporateActionGap) reasons.push("Corporate-action quantities are recorded; dated valuation requires verified unadjusted prices and transfer treatment.");
       async function boundary(quantity: number | null, date: string) {
         // Verified demerger lineage permits a post-action close for lifetime
@@ -142,7 +163,8 @@ export async function buildDatedStockHistory(input: {
         (end && Date.parse(input.to) - Date.parse(end.priceDate) > 7 * 86400000));
       const invested = purchases + fees, withdrawn = sales + income;
       const status = reasons.length ? "unavailable" as const : "ok" as const;
-      const flows = period.filter(e => ["BUY", "SUBSCRIPTION", "SELL", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE"].includes(e.action))
+      const flows = period.filter(e => ["BUY", "SUBSCRIPTION", "SELL", "REDEMPTION", "DIVIDEND", "INTEREST", "FEE",
+        ...(verifiedPair ? ["MERGER_CASH"] : [])].includes(e.action))
         .map(e => ({ date: e.date, amount: e.amount * (["BUY", "SUBSCRIPTION", "FEE"].includes(e.action) ? -1 : 1) }));
       const gain = status === "ok" ? end!.marketValue - start!.marketValue - invested + withdrawn : null;
       const xirr = status === "ok" && input.from !== input.to ? calculateXIRR([
@@ -170,7 +192,13 @@ export async function buildDatedStockHistory(input: {
         openingQuantity, closingQuantity, quantityStatus: quantityValid ? "verified" : "unavailable",
         startValue: start?.marketValue ?? null, endValue: end?.marketValue ?? null,
         startValuationDate: start?.priceDate ?? null, endValuationDate: end?.priceDate ?? null,
-        invested, withdrawn, purchases, sales, income, fees, gain, irrPct: xirr == null ? null : xirr * 100, flows,
+        invested, withdrawn, purchases, sales, income, fees, gain,
+        irrPct: crossingDemerger || xirr == null ? null : xirr * 100, flows,
+        ...(crossingDemerger ? {
+          periodReturnGroupId: `${security.entityId}|${security.currency}|${history!.portfolioId}|${demerger!.eventId}`,
+          periodReturnGroupSide: demerger!.side,
+          historyEvidenceNote: "Period XIRR across this approved demerger is calculated for both companies together. Individual company returns require a separately supported transfer valuation; no cash purchase is invented.",
+        } : {}),
         marketMovement: status === "ok" ? end!.marketValue - start!.marketValue - purchases + sales : null,
         netWorthMovement: status === "ok" ? end!.marketValue - start!.marketValue : null,
         events: period,

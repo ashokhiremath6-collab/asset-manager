@@ -42,3 +42,15 @@ Direct Equity period XIRR is a separate user-selected start/end window, not a re
 **Why:** The user requested the mutual-fund-style date selection specifically for Direct Equity. Reusing lifetime returns under a period heading or dropping positions exited during the window would misstate the requested performance.
 
 **How to apply:** Include retained fully exited positions and their actual receipts; allow earlier requested dates when evidence supports them. Preserve unavailable coverage and currency separation, and do not invent a purchase or mutate history to calculate a window.
+
+A reviewed full exit can establish zero from its retained opening position and exact reconciled sale ledger without an inception purchase date. It cannot establish a position before its earliest dated opening evidence.
+
+**Why:** Requiring an original purchase transaction disconnects already-approved sale-only exits, but backtracking them indefinitely invents ownership before the saved statement.
+
+**How to apply:** Retain the opening statement date as position evidence, not a cash flow, and keep earlier requested windows unavailable.
+
+An intact approved demerger pair can contribute to a combined period XIRR across allotment using genuine boundary values and cash flows. Individual company period returns remain unavailable without supported transfer valuation.
+
+**Why:** The combined investment continues through a non-cash action; separate source/new-company returns otherwise turn transferred value into artificial loss or profit.
+
+**How to apply:** Require both owner/book/currency-scoped sides in the displayed aggregate, include real fractional cash once, preserve stale-price and split guards, and never substitute carried acquisition cost for a transfer valuation.
