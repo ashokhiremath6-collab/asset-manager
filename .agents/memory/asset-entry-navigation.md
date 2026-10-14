@@ -3,6 +3,12 @@ name: Asset entry navigation
 description: Per-asset Add / update menus, preserving existing entry forms and accounting safeguards
 ---
 
+For Alternatives, keep a single visible new-entry launcher: Alternatives → Add / update → Enter transaction history. Do not add Payment buttons or new-entry shortcuts on fund detail pages.
+
+**Why:** The user explicitly confirmed that multiple launchers are confusing even when they open the same underlying form.
+
+**How to apply:** Keep setup, distributions and annual tax allocations within that entry workflow. Fund detail pages retain viewing, audit history and explicit corrections/reversals, not competing new-entry forms.
+
 Use one consistent Add / update menu on each asset page, not a central Data entry hub. Keep contextual holding and transaction Edit actions directly accessible.
 
 Alternatives must have one manual transaction-entry workflow. Keep specialized distribution accounting within that workflow, rather than offering independent simple and detailed ways to record the same receipt.

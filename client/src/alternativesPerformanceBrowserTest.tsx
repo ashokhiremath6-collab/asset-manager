@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { EntityFilterProvider } from "@/contexts/EntityFilterContext";
 import { Toaster } from "@/components/ui/toaster";
 import Alternatives from "@/pages/Alternatives";
+import { AssetEntryProvider } from "@/components/AssetEntryMenu";
 import "@/index.css";
 
 const client = new QueryClient({ defaultOptions: { queries: {
@@ -11,6 +12,6 @@ const client = new QueryClient({ defaultOptions: { queries: {
 } } });
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}><TooltipProvider><EntityFilterProvider>
-    <Alternatives /><Toaster />
+    <AssetEntryProvider><Alternatives /></AssetEntryProvider><Toaster />
   </EntityFilterProvider></TooltipProvider></QueryClientProvider>,
 );

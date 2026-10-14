@@ -74,8 +74,7 @@ export default function PMSDetail() {
           </Button>
         </Link>
         <AssetEntryMenu>
-          {isAlternative ? <Link href={`/alternatives?transaction=${encodeURIComponent(portfolioId)}`}><Button variant="outline">Enter transaction history</Button></Link>
-            : <AddPmsCorpusDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />}
+          {!isAlternative && <AddPmsCorpusDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />}
           {isAlternative && <Button variant="outline" onClick={() => document.getElementById("aif-distribution-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
             Tax allocations / audit records
           </Button>}
@@ -95,7 +94,8 @@ export default function PMSDetail() {
         </AssetEntryMenu>
       </div>
 
-      {isAlternative && <AifDistributionPanel key={portfolioId} portfolioId={portfolioId} entityId={portfolio.entityId || null} allowNewDistributions={false} />}
+      {isAlternative && <p className="text-sm text-muted-foreground">For new entries, use Alternatives → Add / update → Enter transaction history. Existing records can be reviewed and corrected below.</p>}
+      {isAlternative && <AifDistributionPanel key={portfolioId} portfolioId={portfolioId} entityId={portfolio.entityId || null} allowNewDistributions={false} allowNewRecords={false} />}
 
       {showPerformance && (
         <PerformanceTaxSection portfolioId={portfolioId} fundName={portfolio.name} ownerName={portfolio.entityName} currency={portfolio.currency || "INR"} assetLabel={assetLabel} />
@@ -318,8 +318,7 @@ export function PerformanceTaxSection({ portfolioId, currency, fundName, ownerNa
             <Calculator className="size-4 text-primary" />
             {assetLabel} Cash Flow Ledger & XIRR
           </CardTitle>
-          {assetLabel === "PMS" ? <CompactPmsCashFlowDialog portfolioId={portfolioId} fundName={fundName} ownerName={ownerName} currency={currency} />
-            : <Link href={`/alternatives?transaction=${encodeURIComponent(portfolioId)}`}><Button size="sm" variant="outline" data-testid="button-add-cash-flow">Enter transaction history</Button></Link>}
+          {assetLabel === "PMS" && <CompactPmsCashFlowDialog portfolioId={portfolioId} fundName={fundName} ownerName={ownerName} currency={currency} />}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">

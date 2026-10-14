@@ -634,7 +634,6 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
                 detailActions: [
                   { label: "Reconstruct history", onClick: () => { window.location.href = `/alternatives/${alt.id}`; } },
                   { label: "Upload statement / enter valuation", onClick: () => setStatementAlt(alt) },
-                  { label: "Enter transaction history", onClick: () => setCashFlowTargetId(alt.id) },
                   { label: "Open fund page", onClick: () => { window.location.href = `/alternatives/${alt.id}`; } },
                 ],
               }))}
@@ -742,16 +741,6 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
                            <span className="text-[11px] text-muted-foreground">Constituent source required</span>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="h-7 gap-1 px-2 text-xs"
-                            onClick={() => setCashFlowTargetId(alt.id)}
-                            data-testid={`button-record-income-alternative-${alt.id}`}
-                          >
-                            <Plus className="size-3" /> Payment
-                          </Button>
                           <button
                             onClick={e => { e.stopPropagation(); setStatementAlt(alt); }}
                             className="p-1.5 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors"

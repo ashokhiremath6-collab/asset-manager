@@ -32,7 +32,7 @@ const money = (v: unknown, currency = "INR") => Number(v || 0).toLocaleString(un
 const dateLabel = (v: unknown) => typeof v === "string" ? v.slice(0, 10) : "—";
 const errorText = (e: unknown) => e instanceof Error ? e.message : "The request could not be completed.";
 
-export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributions = true, lockFundSelection = false }: { portfolioId: string; entityId?: string | null; allowNewDistributions?: boolean; lockFundSelection?: boolean }) {
+export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributions = true, allowNewRecords = true, lockFundSelection = false }: { portfolioId: string; entityId?: string | null; allowNewDistributions?: boolean; allowNewRecords?: boolean; lockFundSelection?: boolean }) {
   const qc = useQueryClient();
   const [mode, setMode] = useState<Mode>(allowNewDistributions ? "DISTRIBUTION" : "TAX");
   const [owner, setOwner] = useState(entityId || "");
@@ -91,6 +91,10 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
   });
 
   const saveRecord = (kind: "SETUP" | "DISTRIBUTION" | "TAX", data: unknown) => {
+    if (!allowNewRecords && !correcting) {
+      setError("Use Alternatives → Add / update → Enter transaction history for new entries.");
+      return;
+    }
     if (kind === "DISTRIBUTION" && !allowNewDistributions && !correcting) {
       setError("Use Alternatives → Transaction history to record a new distribution.");
       return;
@@ -212,17 +216,18 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
             </section>
           </div>
           {!!summary.unclassified?.length && <div className="rounded-md border border-amber-400/50 bg-amber-50/70 p-3 text-sm text-amber-950"><p className="font-semibold">{summary.unclassified.length} item{summary.unclassified.length === 1 ? "" : "s"} need classification</p><p className="mt-1 text-xs">Provisional or unclear receipts stay in this queue until a reviewed correction is recorded.</p></div>}
+          {(allowNewRecords || correcting) && <>
           <div className="grid gap-3 rounded-md border bg-card p-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1"><Label htmlFor="aif-fund">Fund</Label><select id="aif-fund" disabled={lockFundSelection} className={controlClass} value={fund} onChange={e => { setFund(e.target.value); const p = options?.portfolios.find(x => x.id === e.target.value); if (!entityId) setOwner(p?.entityId || ""); }}><option value="">Choose fund</option>{availablePortfolios.map(p => <option key={p.id} value={p.id}>{p.name}{p.entityName ? ` · ${p.entityName}` : ""}</option>)}</select></div>
             <div className="space-y-1"><Label htmlFor="aif-owner">Holding owner</Label><select id="aif-owner" className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={effectiveEntity} disabled={entityLocked} onChange={e => setOwner(e.target.value)}><option value="">Choose reviewed owner</option>{(options?.entities || []).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select>{entityLocked && <p className="text-xs text-muted-foreground">This holding is entity-bound.</p>}</div>
             <div className="space-y-1"><Label>Opening policy</Label><p className="pt-2 text-xs text-muted-foreground">Category, accounting policy and opening balances are saved as audited setup.</p></div>
-            <div className="flex items-end"><Button type="button" className="w-full" variant="outline" onClick={() => { setMode("SETUP"); setCorrecting(null); }}>Record / update setup</Button></div>
+            {allowNewRecords && <div className="flex items-end"><Button type="button" className="w-full" variant="outline" onClick={() => { setMode("SETUP"); setCorrecting(null); }}>Record / update setup</Button></div>}
           </div>
           {!entityLocked && selectedFundEntity && effectiveEntity && effectiveEntity !== selectedFundEntity && <p className="text-xs text-amber-800">The selected owner differs from the holding owner. Confirm this is the reviewed owner before recording.</p>}
-          <div className="flex flex-wrap gap-2 border-b pb-3" role="tablist" aria-label="AIF workflows">
+          {allowNewRecords && <div className="flex flex-wrap gap-2 border-b pb-3" role="tablist" aria-label="AIF workflows">
             {((allowNewDistributions ? ["DISTRIBUTION", "TAX", "SETUP"] : ["TAX", "SETUP"]) as Mode[]).map(m => <Button key={m} type="button" role="tab" aria-selected={mode === m} variant={mode === m ? "default" : "outline"} size="sm" onClick={() => { setMode(m); setCorrecting(null); setError(""); }}>{m === "DISTRIBUTION" ? "Record distribution" : m === "TAX" ? "Annual tax allocation" : "Setup / accounting policy"}</Button>)}
             {allowNewDistributions && mode === "DISTRIBUTION" && <div className="ml-auto flex flex-wrap gap-1">{(["A", "B", "C"] as const).map(x => <Button key={x} variant="ghost" size="sm" type="button" onClick={() => loadExample(x)}>Load example {x} — draft only</Button>)}</div>}
-          </div>
+          </div>}
           {correcting && <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm"><div className="flex items-center justify-between gap-2"><span>Correcting {correcting.kind.toLowerCase()} record {correcting.id}. Saving appends a correction; original stays in audit history.</span><Button type="button" variant="ghost" size="sm" onClick={() => { setCorrecting(null); setReason(""); }}>Cancel correction</Button></div><Field label="Reason for correction"><Input value={reason} onChange={e => setReason(e.target.value)} placeholder="Explain what has changed and why" /></Field></div>}
           {mode === "SETUP" && <div className="space-y-4">
             <FormGrid>
@@ -317,6 +322,7 @@ export function AifDistributionPanel({ portfolioId, entityId, allowNewDistributi
             <Attachment onFile={upload} busy={attachmentBusy} id={taxDraft.attachmentId} onDownload={download} />
             <SaveRow pending={save.isPending} onSave={() => saveRecord("TAX", taxDraft)} label={correcting ? "Append correction" : "Save annual tax allocation"} />
           </div>}
+          </>}
           {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
         </>}
       </CardContent>
