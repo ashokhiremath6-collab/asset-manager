@@ -30,6 +30,7 @@ import { DbsStatementVault } from "@/components/DbsStatementVault";
 import { LrsEntryDialog } from "@/components/LrsEntryDialog";
 import { LrsRecordHistoryDialog } from "@/components/LrsRecordHistoryDialog";
 import { LrsStatementHistory } from "@/components/LrsStatementHistory";
+import { LrsPeriodReturns } from "@/components/LrsPeriodReturns";
 import { LrsDiagnosticsPanel, type LrsDiagnostics, type LrsHeadlineDiagnostics } from "@/components/LrsDiagnosticsPanel";
 import { ActionsMenu } from "@/components/ActionsMenu";
 import { lrsApi, LRS_INVESTMENT_TYPES, LRS_TYPE_GROUPS } from "@/lib/lrs-api";
@@ -1302,6 +1303,13 @@ export default function ForeignStocks() {
           )}
         </CardContent>
       </Card>
+      <LrsPeriodReturns
+        entityIds={globalEntityFilter.entityIds === null && localFilter.entityIds === null ? null : aggregateEntityIds}
+        includeUnassigned={(globalEntityFilter.entityIds === null || globalEntityFilter.includeUnassigned) &&
+          (localFilter.entityIds === null || localFilter.includeUnassigned)}
+        advisorId={advisorFilter}
+        investmentType={typeFilter}
+      />
       <LrsStatementHistory
         entityIds={globalEntityFilter.entityIds === null && localFilter.entityIds === null ? null : aggregateEntityIds}
         includeUnassigned={(globalEntityFilter.entityIds === null || globalEntityFilter.includeUnassigned) &&

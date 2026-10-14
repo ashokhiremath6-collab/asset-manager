@@ -14,3 +14,9 @@ description: A late-imported DBS statement must use its reporting date's FX, not
 **Why:** Treating an already-INR stored mark as USD produces a large double conversion. Conversely, using a DBS mark converted on upload day as a historical INR mark uses the wrong day's FX.
 
 **How to apply:** At every new bridge or report projection, identify the source amount first. Keep source-INR marks in INR, recover DBS's original native amount before dated conversion, and never convert a currency-labelled total unless its underlying amounts share the same currency and date.
+
+**Rule:** A selected LRS period return requires supported start/end valuation observations and reconciled effective history. Do not silently extend the dashboard's carried-position convention to investment returns.
+
+**Why:** Carrying an old bond or fund value to a new date invents a terminal price; repeating statement rows can also detach or duplicate already-confirmed history.
+
+**How to apply:** Preserve exact statement continuity, validate quantities at both boundaries, convert each cash flow at its own dated FX, and disclose missing boundary evidence. Only verified inception or full exit can establish a zero boundary. A combined investment-only return that excludes liquidity cash must be labelled as such, never as whole-account performance; a true account return additionally needs external-flow reconciliation.

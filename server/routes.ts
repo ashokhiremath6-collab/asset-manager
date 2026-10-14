@@ -305,6 +305,7 @@ import { loadLrsImportContinuity, selectLrsImportPredecessor } from "./lrs-impor
 import { loadLrsDuplicateFilter, planLrsImportTransactions, LrsImportDuplicateConflict } from "./lrs-import-duplicates";
 import { registerLrsAggregateXirrRoute } from "./lrs-aggregate-xirr";
 import { registerLrsCategoryXirrRoute } from "./lrs-category-xirr";
+import { registerLrsPeriodPerformanceRoute } from "./lrs-period-performance";
 import { LrsReadCache } from "./lrs-read-cache";
 import { calculateXIRR, normalizeDateToIso } from "./xirr";
 import { calculateBracketedXIRR } from "@shared/xirr";
@@ -3598,6 +3599,10 @@ export async function registerRoutes(
     withTenant: withTenantDbContext,
     getDatedFxRate,
     loadCurrentHoldings: (tenantId, userId) => loadAuthoritativeLrsHoldings(tenantId, userId),
+  });
+  registerLrsPeriodPerformanceRoute(app, {
+    resolveTenantId: resolveActiveTenantId, userId: getUserId,
+    withTenant: withTenantDbContext, getDatedFxRate,
   });
 
   const MANUAL_LEDGER_ASSET_CLASSES = new Set([
