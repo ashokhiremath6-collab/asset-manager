@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { aggregatePeriodRows } from "@shared/period-report";
+import { equityLinePeriodSummary } from "@/lib/equity-line-period-view";
 import type { buildPromoterHistory } from "../../../server/promoter-dated-history";
 export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOTER",
   entityIds = null, includeUnassigned = false }: {
@@ -15,10 +16,11 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
   const scopeKey = entityIds?.join(",") ?? null;
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const [bridge, setBridge] = useState(false), [from, setFrom] = useState(today), [to, setTo] = useState(today);
+  const [period, setPeriod] = useState(false);
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const { privacyMode } = usePrivacy();
   const query = useQuery<ReturnType<typeof buildPromoterHistory>>({
-    queryKey: [endpoint, range, scopeKey, includeUnassigned], enabled: !!range, retry: false, staleTime: 0,
+    queryKey: [endpoint, range, scopeKey, includeUnassigned, period], enabled: !!range, retry: false, staleTime: 0,
     queryFn: async () => {
       const params = new URLSearchParams(range!);
       if (isIifl && entityIds !== null) {
@@ -29,47 +31,73 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
       { credentials: "include" }); const result = await response.json();
       if (!response.ok) throw new Error(result.message || `Could not load ${label} history.`); return result; },
   });
-  const draft = { from: bridge ? from : to, to }, fresh = JSON.stringify(draft) === JSON.stringify(range);
-  const valid = !!to && to <= today && (!bridge || (!!from && from <= to));
-  const rows = (query.data?.investments || []).filter(row => isIifl || matches(row.entityName));
+  const draft = { from: bridge || period ? from : to, to }, fresh = JSON.stringify(draft) === JSON.stringify(range);
+  const valid = !!to && to <= today && (!(bridge || period) || (!!from && (period ? from < to : from <= to)));
+  const rows = (query.data?.investments || []).filter(row => row.assetClass === assetClass &&
+    (isIifl || matches(row.entityName)));
+  const periodTotals = equityLinePeriodSummary(rows, assetClass, range?.from || to, range?.to || to);
   const totals = isIifl && query.data ? query.data.totals :
     [aggregatePeriodRows(rows, assetClass, "INR", range?.from || to, range?.to || to)];
   const money = (value: number | null) => value == null || !Number.isFinite(value)
     ? "Unavailable / not recorded" : privacyMode ? "••••" :
       `INR ${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
   return <details className="min-w-0 max-w-full rounded-lg border bg-card p-4" data-testid={isIifl ? "iifl-history" : "promoter-history"}>
-    <summary className="cursor-pointer font-semibold">Historical positions &amp; {label} bridge</summary>
+    <summary className="cursor-pointer font-semibold">{label} period XIRR, historical positions &amp; bridge</summary>
     <div className="mt-4 space-y-4">
       <p className="text-sm">Scope: {scopeLabel}. Dates are end-of-day; movements are after From through To.</p>
       <p className="text-sm text-muted-foreground">Uses exact dated holding totals and recorded cash flows.
         Units, prices, purchase value, current value, reported XIRR and edit dates are not period evidence.</p>
-      <div className="flex flex-wrap gap-2"><Button variant={bridge ? "outline" : "default"}
-        onClick={() => setBridge(false)}>Position on a date</Button><Button variant={bridge ? "default" : "outline"}
-        onClick={() => setBridge(true)}>Movement bridge</Button></div>
+      <div className="flex flex-wrap gap-2"><Button variant={!bridge && !period ? "default" : "outline"}
+        onClick={() => { setBridge(false); setPeriod(false); setRange(null); }}>Position on a date</Button>
+        <Button variant={bridge ? "default" : "outline"}
+        onClick={() => { setBridge(true); setPeriod(false); setRange(null); }}>Movement bridge</Button>
+        <Button variant={period ? "default" : "outline"} data-testid={`${assetClass.toLowerCase()}-period-mode`}
+        onClick={() => { setPeriod(true); setBridge(false); setRange(null);
+          if (from === to) setFrom("2026-04-01"); }}>Period XIRR</Button></div>
+      {period && <p className="text-xs text-muted-foreground">
+        Annualised money-weighted return from the selected start-day close to the end-day close.
+        Includes recorded contributions, sales, capital returned, net income and separate tax payments after the start through the end.
+        Combined XIRR uses pooled cash flows, not an average of individual returns. Missing dated evidence remains unavailable.
+        Existing since-inception returns are unchanged.
+      </p>}
       <div className="flex flex-wrap items-end gap-3">
-        {bridge && <label className="w-full text-sm sm:w-auto">From date<Input type="date"
+        {(bridge || period) && <label className="w-full text-sm sm:w-auto">{period ? "Start date" : "From date"}<Input type="date"
           aria-label={`${label} from date`} max={to} value={from} onChange={event => setFrom(event.target.value)} /></label>}
-        <label className="w-full text-sm sm:w-auto">{bridge ? "To date" : "Position date"}<Input type="date"
+        <label className="w-full text-sm sm:w-auto">{period ? "End date" : bridge ? "To date" : "Position date"}<Input type="date"
           aria-label={`${label} to date`} max={today} value={to} onChange={event => setTo(event.target.value)} /></label>
         <Button disabled={!valid || query.isFetching} onClick={() => fresh ? void query.refetch() : setRange(draft)}>
-          {query.isFetching ? "Loading…" : `Show ${label} history`}</Button>
+          {query.isFetching ? "Loading…" : period ? "Calculate period XIRR" : `Show ${label} history`}</Button>
       </div>
       {!valid && <p role="alert">Choose valid dates in order, on or before today.</p>}
       {range && !fresh && <p role="status">Dates changed. Show history again to calculate them.</p>}
       {fresh && query.isError && <p role="alert">{query.error.message}</p>}
       {fresh && query.data && !query.isFetching && <>
-        <p className="font-medium">{bridge ? `${range!.from} → ${range!.to}` : `Position at close on ${range!.to}`}</p>
+        <p className="font-medium">{period ? `Period XIRR: ${range!.from} → ${range!.to} (annualised)` :
+          bridge ? `${range!.from} → ${range!.to}` : `Position at close on ${range!.to}`}</p>
+        {period && periodTotals.map(total => <section key={total.currency} className="rounded border p-3 text-sm"
+          data-testid={`${assetClass.toLowerCase()}-period-combined`}>
+          <strong>Combined {label} period XIRR ({total.currency}): {total.irrPct == null ? "Unavailable" :
+            `${total.irrPct.toFixed(2)}%`}</strong>
+          <p>{total.investmentCount} supported · {total.excludedCount} unavailable in this scope.</p>
+          {!total.complete && <p className="text-amber-700">Incomplete dated evidence; no whole-portfolio return is shown.</p>}
+        </section>)}
+        {period && !rows.length && <p>No {label} dated positions match this scope.</p>}
         {totals.map(total => <section key={total.currency} className="rounded border p-3 text-sm">
           <strong>{total.complete ? "Recorded-evidence total" : `Known subtotal — ${total.excludedCount} unresolved`} · INR</strong>
-          {total.investmentCount ? <><p>{bridge && <>Opening {money(total.startValue)} · </>}
-            Closing {money(total.endValue)}</p>{bridge && <p>Gain after recorded movements: {money(total.gain)}</p>}</>
+          {total.investmentCount ? <><p>{(bridge || period) && <>Opening {money(total.startValue)} · </>}
+            Closing {money(total.endValue)}</p>{(bridge || period) && <p>Gain after recorded movements: {money(total.gain)}</p>}</>
             : <p>Valuation unavailable, not a zero portfolio value.</p>}</section>)}
         <div className="grid min-w-0 gap-3 lg:grid-cols-2">{rows.map(row =>
           <article key={row.key} className="min-w-0 rounded border p-3 text-sm" data-testid={isIifl ? "iifl-history-row" : "promoter-history-row"}>
             <h3 className="break-words font-semibold">{row.name}</h3><p>{row.entityName || "Unassigned"} · INR</p>
+            {period && <p className="mt-2 font-semibold" data-testid={`${assetClass.toLowerCase()}-period-individual`}>
+              Period XIRR: {row.status !== "ok" || row.irrPct == null ? "Unavailable" : `${row.irrPct.toFixed(2)}%`}
+            </p>}
+            {period && <p className="text-xs text-muted-foreground">Opening valuation: {row.startValuationDate || "Unavailable"} ·
+              Closing valuation: {row.endValuationDate || "Unavailable"}</p>}
             {row.status !== "ok" && <p className="font-medium text-amber-700">Unresolved — excluded from subtotal; dated figures are unverified</p>}
             {row.reasons.map(reason => <p key={reason} className="mt-1 break-words text-amber-700">{reason}</p>)}
-            <dl className="mt-3 grid grid-cols-2 gap-3 [&_dd]:break-words">{(bridge ? [
+            <dl className="mt-3 grid grid-cols-2 gap-3 [&_dd]:break-words">{(bridge || period ? [
               ["Opening value", row.startValue], ["Closing value", row.endValue],
               ["Contributions", row.contributions], ["Sales / capital returned", row.salesAndCapitalReturned],
               ["Net income", row.netIncome], ["Tax withheld", row.withholdingTax],
