@@ -1,4 +1,12 @@
 ---
+
+## Corporate-action marks and current quotes
+
+Saved demerger initialisation marks must not freeze live pricing. Preserve explicit valuation corrections anywhere in the correction chain.
+
+**Why:** Cost-allocation corrections also carry initial market values. Treating every carried field as a manual valuation prevents retained original shares from receiving current quotes.
+
+**How to apply:** Distinguish trusted corporate-action initialisation from reviewed manual pricing at read time; retain all audit fields and never remove prior valuation protection merely because a later demerger was recorded.
 name: Merger share accounting
 description: Non-cash exchanges, carried cost, fractional cash, and conservative return calculations.
 ---

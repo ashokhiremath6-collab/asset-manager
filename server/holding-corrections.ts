@@ -491,6 +491,25 @@ async function correctionsFor(tx: any, tenantId: string, family: HoldingFamily, 
     .orderBy(holdingCorrections.version);
 }
 
+// Corporate-action marks initialise the retained position; they are not a
+// request to freeze future quotes. Other reviewed valuation edits stay protected,
+// including edits made before or after the corporate action.
+export function quoteProtectedCorrectionFields(
+  corrections: Array<{ afterValues: unknown; reason?: string | null }>,
+): string[] {
+  return Array.from(new Set(corrections.flatMap(correction => {
+    const after = correction.afterValues;
+    if (!after || typeof after !== "object") return [];
+    const fields = Object.keys(after);
+    const corporateAction = correction.reason ===
+      "Demerger: original shares retained; published acquisition-cost allocation applied."
+      && !!(after as any).rawRowJson?.mergerEventId;
+    return corporateAction
+      ? fields.filter(field => field !== "currentValue" && field !== "marketPrice")
+      : fields;
+  })));
+}
+
 export async function overlayHoldingRows<T extends Record<string, any>>(
   tx: any,
   tenantId: string,
@@ -531,6 +550,7 @@ export async function overlayHoldingRows<T extends Record<string, any>>(
         version: latest.version,
         mode: latest.correctionMode,
         correctedAt: latest.createdAt,
+        quoteProtectedFields: quoteProtectedCorrectionFields(corrections),
         correctedFields: Array.from(new Set(corrections.flatMap((correction: { afterValues: unknown }) =>
           correction.afterValues && typeof correction.afterValues === "object"
             ? Object.keys(correction.afterValues as Record<string, unknown>)
@@ -658,6 +678,7 @@ export async function overlayHoldingRowSets(
         version: latest.version,
         mode: latest.correctionMode,
         correctedAt: latest.createdAt,
+        quoteProtectedFields: quoteProtectedCorrectionFields(corrections),
         correctedFields: Array.from(new Set(corrections.flatMap((correction: { afterValues: unknown }) =>
           correction.afterValues && typeof correction.afterValues === "object"
             ? Object.keys(correction.afterValues as Record<string, unknown>)

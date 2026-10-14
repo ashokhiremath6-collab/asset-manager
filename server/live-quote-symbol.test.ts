@@ -32,6 +32,30 @@ test("normalizes common imported company-name variations", () => {
   assert.equal(normalizeQuoteCompanyName("Lemon Tree Hotels Limited"), "lemon tree hotels");
 });
 
+test("Triveni issuers resolve independently through exact curated identities", () => {
+  assert.equal(resolveApprovedQuoteSymbol({
+    companyName: "Triveni Engineering & Industries Ltd.", quantity: 10,
+  }, { status: "listed", providerTicker: "TRIVENI", market: "India" }, "India"), "TRIVENI.NS");
+  assert.equal(resolveApprovedQuoteSymbol({
+    companyName: "Triveni Power Transmission Ltd", ticker: "TRIVENIPT",
+    isin: "INE2WKE01011", quantity: 10,
+  }, null, "India"), "TRIVENIPT.NS");
+  assert.equal(resolveVerifiedQuoteSymbol({ isin: "INE256C01024" }), "TRIVENI.NS");
+  assert.equal(resolveApprovedQuoteSymbol({ isin: "INE2WKE01011" },
+    { status: "private" }, "India"), undefined);
+});
+
+test("corporate cost overlays allow quotes but explicit valuation edits remain protected", () => {
+  const holding = { quantity: 10, correction: {
+    correctedFields: ["purchaseValue", "currentValue", "marketPrice"],
+    quoteProtectedFields: ["purchaseValue"],
+  } };
+  assert.equal(isLiveQuoteEligibleHolding(holding, "DIRECT_EQUITY"), true);
+  assert.equal(isLiveQuoteEligibleHolding({ ...holding, correction: {
+    ...holding.correction, quoteProtectedFields: ["purchaseValue", "marketPrice"],
+  } }, "DIRECT_EQUITY"), false);
+});
+
 test("HEG's verified symbol change uses HEGAM without rewriting the holding", () => {
   const holding = { companyName: "HEG Ltd.", isin: "INE545A01024", ticker: "HEG.NS" };
   assert.equal(resolveVerifiedQuoteSymbol(holding), "HEGAM.NS");

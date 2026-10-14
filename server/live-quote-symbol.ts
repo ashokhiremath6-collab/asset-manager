@@ -15,6 +15,10 @@ export type ListedSecurityReference = {
 // row contains it; names remain useful for older Wealth Register rows that do not.
 export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   ...NIFTY_100_REFERENCES,
+  { ticker: "TRIVENI.NS", isin: "INE256C01024", names: ["Triveni Engineering & Industries Ltd.", "Triveni Engineering and Industries"] },
+  // BSE listing notice 20261008-31 confirms this is the demerged issuer,
+  // not Triveni Turbine (a different listed company).
+  { ticker: "TRIVENIPT.NS", isin: "INE2WKE01011", names: ["Triveni Power Transmission Ltd", "Triveni Power Transmission"] },
   { ticker: "HDFCLIFE.NS", isin: "INE795G01014", names: ["HDFC Life Insurance Ltd", "HDFC Life Insurance"] },
   { ticker: "BANCOINDIA.NS", isin: "INE213C01025", names: ["Banco India", "Banco Products India"] },
   { ticker: "BANSALWIRE.NS", isin: "INE0B9K01025", names: ["Bansal Wires", "Bansal Wire Industries"] },
@@ -265,7 +269,8 @@ export function isLiveQuoteEligibleHolding(holding: any, portfolioType?: string 
   // A reviewed valuation correction is authoritative display evidence. Do not
   // immediately replace its corrected price/value with a network quote in a
   // different wealth view.
-  const correctedFields = holding?.correction?.correctedFields;
+  const correctedFields = holding?.correction?.quoteProtectedFields
+    ?? holding?.correction?.correctedFields;
   if (Array.isArray(correctedFields) &&
       (correctedFields.includes("currentValue") || correctedFields.includes("marketPrice"))) return false;
   if (isDbsNonEquityStatementHolding(holding)) return false;

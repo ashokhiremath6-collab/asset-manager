@@ -138,6 +138,7 @@ import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
 import { convertQuotePrice, isLiveQuoteEligibleHolding, resolveApprovedQuoteSymbol } from "./live-quote-symbol";
+import { fetchTriveniMarketQuote } from "./triveni-market-quote";
 import {
   loadSecurityQuoteResolver,
   resolveSecurityFromDatabase,
@@ -829,7 +830,7 @@ const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
 const LIVE_QUOTE_LEASE_CACHE_KEY = `${LIVE_QUOTE_DB_CACHE_KEY}:lease`;
 // Revision 16 includes raw Yahoo GBp/GBX handling. Older persisted London
 // GBP bytes are unit-ambiguous and must not be used for valuation.
-const LIVE_QUOTE_RESOLVER_VERSION = 19;
+const LIVE_QUOTE_RESOLVER_VERSION = 20;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -1228,6 +1229,22 @@ export async function fetchClosingQuotes(
     }
   }
   const screenerPromise = runScreenerRefinement();
+  // Keep the two verified Triveni listings independent of the quote API's
+  // shared handshake. Persist dated observations under the same refresh fence.
+  const triveniPromise = Promise.all(unique
+    .filter(symbol => symbol === "TRIVENI.NS" || symbol === "TRIVENIPT.NS")
+    .map(async symbol => {
+      if (options.refreshDeadline && Date.now() >= options.refreshDeadline) return;
+      try {
+        const candidate = await fetchTriveniMarketQuote(symbol);
+        if (candidate && shouldReplaceQuote(prices[symbol], candidate, symbol)) {
+          prices[symbol] = candidate;
+          await reportProgress({ [symbol]: candidate });
+        }
+      } catch {
+        console.warn(`[eod-market-data] Dated chart quote unavailable for ${symbol}`);
+      }
+    }));
   // Overseas securities use completed daily candles, not regularMarketPrice.
   // Bound concurrency and reuse already-verified closes during other retries.
   const foreignSymbols = unique.filter(requiresCompletedClose);
@@ -1322,7 +1339,7 @@ export async function fetchClosingQuotes(
 
   // Wait for the concurrent fallback before returning so all callbacks and
   // durable progress writes share one completion boundary.
-  await Promise.all([screenerPromise, foreignClosePromise]);
+  await Promise.all([screenerPromise, foreignClosePromise, triveniPromise]);
   try {
     const remainingProgressMs = options.refreshDeadline
       ? Math.max(250, options.refreshDeadline - Date.now())
