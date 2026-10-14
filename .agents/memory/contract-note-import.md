@@ -182,3 +182,9 @@ Successful parsing in the workspace, even with production compilation settings, 
 **Why:** The provided HTML copies parsed correctly locally while the user confirmed continued failures after publishing.
 
 **How to apply:** State exactly what was verified. Correlate live failures with a reader version, source fingerprint and section-coverage flags, without logging document contents. Compare the failing source fingerprint and exchange with available fixtures: passing a BSE sample does not establish support for a different NSE note. Obtain the actual failing HTML instead of repeating checks against a different source. Do not claim the live import is fixed from local parser tests alone.
+
+Exchange-traded liquid-fund contract notes belong to Short Term Funds, not automatically to Direct Stocks just because the broker calls the section “Equity”. Retain zero-unit STF positions as historical evidence after reviewed exits.
+
+**Why:** Broker cash-market terminology includes fund units. Routing these notes to stocks would put their flows in the wrong return calculation; deleting exited fund rows would lose the dated position baseline.
+
+**How to apply:** Require verified fund identity and an exact owner, use the final bill rather than pre-levy fill proceeds, and disclose any proportional allocation of remaining bill charges. Save history before separate current-holding approval; block unsupported layouts and backdated reapplication instead of guessing.

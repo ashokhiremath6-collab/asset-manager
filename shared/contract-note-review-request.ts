@@ -9,7 +9,7 @@ const rowIds = z.array(rowId).max(MAX_CONTRACT_NOTE_REVIEW_ROWS, CONTRACT_NOTE_R
 const reviewFields = {
   parseSessionId: z.string().uuid(),
   tradeDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  bucket: z.enum(["PROMOTER", "IIFL"]).optional(),
+  bucket: z.enum(["PROMOTER", "IIFL", "STF"]).optional(),
   portfolioId: z.string().trim().min(1).max(100).optional(),
   entityName: z.string().trim().max(200).nullish(),
 };

@@ -39,6 +39,69 @@ const trade = (action: "BUY" | "SELL", quantity: number, amount: number) => ({
   action, quantity, price: amount / quantity, netAmount: amount,
 });
 
+test("STF notes save history, apply once to the exact owner and retain full-exit evidence", async () => {
+  await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
+    const [fund] = await tx.insert(equityLineHoldings).values({
+      tenantId, userId, bucket: "STF", name: "Synthetic Liquid ETF", entityName: `${TAG} Owner`,
+      isin: "INF174KA1LV5", ticker: "SYNTHETICLIQ", exchange: "NSE", series: "EQ",
+      quantity: 100, avgCost: 10, purchaseValue: 1000, marketPrice: 12, currentValue: 1200,
+      rawRowJson: { asOfDate: "2026-08-01" },
+    }).returning();
+    await tx.insert(equityLineHoldings).values({
+      tenantId: otherTenantId, userId, bucket: "STF", name: "Synthetic Liquid ETF",
+      entityName: `${TAG} Owner`, isin: fund.isin, quantity: 999, purchaseValue: 9990,
+    });
+    const save = (action: "BUY" | "SELL", quantity: number, amount: number, date = "2026-10-12") =>
+      applyContractNoteImport(tx as any, { tenantId, userId, bucket: "STF",
+        entityName: `${TAG} Owner`, noteNumber: note(), tradeDate: date, entryMode: "HISTORY_ONLY",
+        trades: [{ ...trade(action, quantity, amount), name: fund.name, isin: fund.isin,
+          symbol: fund.ticker, exchange: "NSE", series: "EQ" }] });
+    const imported = await save("SELL", 100, 1199.99);
+    const [untouched] = await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, fund.id));
+    assert.equal(untouched.quantity, 100, "history import must not change units");
+    const checked = await previewReviewedContractNoteHoldingApplication(tx as any, {
+      tenantId, userId, noteId: imported.noteImportId,
+    });
+    assert.equal(checked.status, "ready", JSON.stringify(checked.issues));
+    await applyReviewedContractNoteHoldingApplication(tx as any, {
+      tenantId, userId, noteId: imported.noteImportId, reviewToken: checked.reviewToken!,
+    });
+    const [remaining] = await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, fund.id));
+    assert.equal(remaining.quantity, 0); assert.equal(remaining.purchaseValue, 0);
+    const [flow] = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.contractNoteImportId, imported.noteImportId));
+    assert.equal(flow.portfolioType, "SHORT_TERM_FUNDS");
+    assert.equal(flow.assetType, "short_term_fund");
+    assert.equal(flow.appliedHoldingId, fund.id);
+    assert.equal(flow.signedCashAmount, flow.amount);
+    const [audit] = await tx.select().from(holdingCorrections).where(eq(holdingCorrections.holdingId, fund.id));
+    assert.equal((audit.beforeValues as any).quantity, 100);
+    await assert.rejects(() => applyReviewedContractNoteHoldingApplication(tx as any, {
+      tenantId, userId, noteId: imported.noteImportId, reviewToken: checked.reviewToken!,
+    }), /already.*applied|already used/);
+    const backdated = await save("BUY", 1, 10, "2026-08-01");
+    const blocked = await previewReviewedContractNoteHoldingApplication(tx as any, { tenantId, userId, noteId: backdated.noteImportId });
+    assert.equal(blocked.status, "blocked");
+    assert.ok(blocked.issues.some(i => /statement or applied activity/.test(i)));
+    const purchase = await save("BUY", 20, 201.25, "2026-10-13");
+    const purchasePreview = await previewReviewedContractNoteHoldingApplication(tx as any, { tenantId, userId, noteId: purchase.noteImportId });
+    assert.equal(purchasePreview.status, "ready", JSON.stringify(purchasePreview.issues));
+    await applyReviewedContractNoteHoldingApplication(tx as any, {
+      tenantId, userId, noteId: purchase.noteImportId, reviewToken: purchasePreview.reviewToken!,
+    });
+    const [reopened] = await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, fund.id));
+    assert.equal(reopened.quantity, 20); assert.equal(reopened.purchaseValue, 201.25);
+    const partial = await save("SELL", 5, 55, "2026-10-14");
+    const partialPreview = await previewReviewedContractNoteHoldingApplication(tx as any, { tenantId, userId, noteId: partial.noteImportId });
+    assert.equal(partialPreview.status, "ready", JSON.stringify(partialPreview.issues));
+    await applyReviewedContractNoteHoldingApplication(tx as any, {
+      tenantId, userId, noteId: partial.noteImportId, reviewToken: partialPreview.reviewToken!,
+    });
+    const [left] = await tx.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, fund.id));
+    assert.equal(left.quantity, 15); assert.equal(left.purchaseValue, 150.9375);
+    throw new Error("rollback STF fixture");
+  }), /rollback STF fixture/);
+});
+
 before(async () => {
   const [user] = await db.insert(users).values({ username: TAG, password: "x" }).returning();
   userId = user.id;

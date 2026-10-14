@@ -133,7 +133,7 @@ type RecentContractNote = {
   holdingApplicationStatus?: string;
 };
 
-export type ContractNoteBucket = "PROMOTER" | "IIFL";
+export type ContractNoteBucket = "PROMOTER" | "IIFL" | "STF";
 
 /** Where the note's trades land: an equity-line bucket or a snapshot-based direct-equity portfolio. */
 export type ContractNoteTarget =
@@ -337,7 +337,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       const isHtml = /\.html?$/i.test(file.name) || /html/i.test(file.type);
       const p = await uploadContractNotePreview<ContractNoteParse>(fd, isHtml ? 45_000 : 120_000);
       if (p.trades.length === 0) {
-        toast({ title: "No trades found", description: "Couldn't detect any direct-equity trades in that file.", variant: "destructive" });
+        toast({ title: "No trades found", description: "Couldn't detect any supported trades in that file.", variant: "destructive" });
       }
       setParsed(p);
       const acceptedDocumentType = p.documentType === "CONTRACT_NOTE" ||
@@ -604,7 +604,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Family member (optional)</Label>
+              <Label>{"bucket" in target && target.bucket === "STF" ? "Family member (required)" : "Family member (optional)"}</Label>
               <Select
                 value={entityName || "__none__"}
                 onValueChange={(v) => {
@@ -787,7 +787,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           </div>
           <Button
             onClick={handleImport}
-            disabled={importing || reconciliationLoading || !!reconciliationError || !reconciliationPreview || chosen.length === 0 || unresolvedHoldingLinkRows.length > 0}
+            disabled={importing || reconciliationLoading || !!reconciliationError || !reconciliationPreview || chosen.length === 0 || unresolvedHoldingLinkRows.length > 0 || ("bucket" in target && target.bucket === "STF" && !entityName)}
             className="w-full"
             data-testid="button-confirm-contract-note"
           >

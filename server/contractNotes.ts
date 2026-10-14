@@ -1,5 +1,6 @@
 import { activeStockTransactionPredicate } from "./direct-stock-removal";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
+import { assetDateToIso } from "@shared/asset-date";
 // Contract-note import + undo core, shared by the /api/contract-notes routes
 // and the integration tests. Both operations run inside a caller-provided
 // tenant transaction (withTenantDbContext) and serialize on a per-tenant+bucket
@@ -147,10 +148,13 @@ async function recordHistoryOnlyContractNoteTrades(tx: any, args: {
     series: trade.series || null,
     brokerTradeId: trade.tradeId || trade.brokerTradeId || null,
     brokerOrderId: trade.orderId || trade.brokerOrderId || null,
-    assetType: "equity",
+    assetType: args.portfolioType === "SHORT_TERM_FUNDS" ? "short_term_fund" : "equity",
     quantity: trade.quantity,
     price: trade.price,
     amount: trade.netAmount,
+    ...(args.portfolioType === "SHORT_TERM_FUNDS" ? {
+      signedCashAmount: (trade.action === "SELL" ? 1 : -1) * trade.netAmount,
+    } : {}),
     charges: trade.charges ?? null,
     avgCostAtSale: null,
     realizedGain: null,
@@ -610,6 +614,10 @@ export async function applyContractNoteImport(tx: any, args: {
   const sourceMeta = args.sourceMeta ?? {};
   const entryMode = args.entryMode ?? "APPLIED";
   const fingerprintDate = sourceMeta.identityDate || tradeDate;
+  if (bucket === "STF" && (entryMode !== "HISTORY_ONLY" || !entityName ||
+    trades.some(t => !/^INF[A-Z0-9]{9}$/.test(t.isin || "") || !["NSE", "BSE"].includes(t.exchange || "")))) {
+    throw httpError("Short Term Funds requires reviewed history-only fund trades and one exact owner.", 422);
+  }
 
   await acquireBucketLock(tx, tenantId, bucket);
 
@@ -673,7 +681,7 @@ export async function applyContractNoteImport(tx: any, args: {
       trades: newTrades,
       portfolioId: null,
       portfolioName: bucketLabels[bucket] || bucket,
-      portfolioType: "DIRECT_EQUITY",
+      portfolioType: bucket === "STF" ? "SHORT_TERM_FUNDS" : "DIRECT_EQUITY",
       entityId: selectedEntity?.id || null,
       entityName: selectedEntity?.name || null,
       currency: "INR",
@@ -1420,7 +1428,7 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     portfolio = found;
     if (args.lock) await acquireContractNotePortfolioLock(tx, args.tenantId, portfolio.id);
   } else {
-    if (!["PROMOTER", "IIFL"].includes(note.bucket)) {
+    if (!["PROMOTER", "IIFL", "STF"].includes(note.bucket)) {
       throw httpError("This note does not target a supported direct-stock book.", 409);
     }
     if (args.lock) await acquireBucketLock(tx, args.tenantId, note.bucket);
@@ -1438,6 +1446,7 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     : undefined);
   if (portfolio?.entityId && !ownerEntity) throw httpError("The portfolio owner is no longer available in this workspace.", 409);
   const owner = { id: ownerEntity?.id || null, name: ownerEntity?.name || null };
+  if (note.bucket === "STF" && !owner.id) throw httpError("Select one exact owner before applying a Short Term Funds note.", 409);
 
   const ledger = (await storage.getTradeTransactions(args.tenantId, tx))
     .filter(row => row.contractNoteImportId === note.id)
@@ -1498,7 +1507,7 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     correctionVersions = effective.correctionVersions;
   }
 
-  const additionalSources = await additionalApplicationSources(tx, {
+  const additionalSources = note.bucket === "STF" ? [] : await additionalApplicationSources(tx, {
     tenantId: args.tenantId, ownerId: owner.id, ownerName: owner.name, lock: args.lock,
   });
   // Apply corrections before suggesting links, arithmetic or signing review.
@@ -1608,6 +1617,15 @@ async function buildHoldingApplicationPlan(tx: any, args: {
       applicationIssue(`"${first.name}" has a different currency from the current holding.`, issues);
     }
     const sourceHoldingId = state?.id || null;
+    if (note.bucket === "STF" && state) {
+      const statementText = state.asOfDate || state.rawRowJson?.asOfDate || state.rawRowJson?.statementDate;
+      const statementDate = assetDateToIso(statementText);
+      const appliedDate = state.rawRowJson?.lastContractNoteTradeDate;
+      if (statementText && !statementDate) applicationIssue(`"${first.name}" has an invalid statement date. Review the holding before applying this note.`, issues);
+      if ((statementDate && statementDate >= note.tradeDate) || (appliedDate && appliedDate > note.tradeDate)) {
+        applicationIssue(`"${first.name}" already has a statement or applied activity on or after this note. Save the note as history only; do not apply it to current units again.`, issues);
+      }
+    }
     const beforeQuantity = Number(state?.quantity || 0);
     const beforeCost = state ? numberOrNull(state.purchaseValue ?? (Number(state.avgCost || 0) * beforeQuantity)) : null;
     for (const row of rows) {
@@ -1659,6 +1677,10 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     const actions = new Set(rows.map((row) => row.action));
     const afterQuantity = Number(state?.quantity || 0);
     const afterCost = state && afterQuantity > 0 ? numberOrNull(state.purchaseValue) : 0;
+    if (note.bucket === "STF" && state) {
+      state.irrPct = null;
+      state.rawRowJson = { ...state.rawRowJson, lastContractNoteTradeDate: note.tradeDate };
+    }
     if (state && (selectedSource?.family === "equity_holding" || (!selectedSource && isPortfolio))) {
       state.gainValue = state.currentValue == null || afterCost == null ? null : Number(state.currentValue) - afterCost;
       state.gainPct = afterCost && state.gainValue != null ? (state.gainValue / afterCost) * 100 : null;
@@ -1780,6 +1802,37 @@ export async function applyReviewedContractNoteHoldingApplication(tx: any, args:
     )).for("update") : [];
     const corrections = await effectiveApplicationRows(tx, args.tenantId, "equity_line", raw);
     for (const group of lineGroups) {
+      if (plan.bucket === "STF") {
+        let holdingId = group.sourceHoldingId;
+        if (holdingId && group.after) {
+          const before = corrections.rows.find(row => row.id === holdingId);
+          const next = { quantity: group.after.quantity, purchaseValue: group.after.purchaseValue,
+            avgCost: group.after.avgCost, currentValue: group.after.currentValue,
+            isin: group.after.isin, ticker: group.after.ticker, exchange: group.after.exchange, series: group.after.series,
+            irrPct: null, rawRowJson: group.after.rawRowJson };
+          // Keep zero-unit positions and before-images: they are historical evidence.
+          await tx.insert(holdingCorrections).values({
+            tenantId: args.tenantId, holdingFamily: "equity_line", holdingId,
+            correctionMode: "DIRECT", version: (corrections.correctionVersions.get(holdingId) || 0) + 1,
+            beforeValues: before, afterValues: next,
+            reason: `Reviewed Short Term Funds contract note ${plan.note.noteNumber}`,
+            actorUserId: args.userId,
+          });
+          await tx.update(equityLineHoldings).set({ ...next, updatedAt: new Date() }).where(and(
+            eq(equityLineHoldings.id, holdingId), eq(equityLineHoldings.tenantId, args.tenantId),
+          ));
+        } else if (group.after && group.change.afterQuantity > 0) {
+          const { id: _id, ...values } = group.after;
+          const [created] = await tx.insert(equityLineHoldings).values({ ...values, userId: args.userId }).returning();
+          holdingId = created.id;
+        }
+        if (holdingId) await tx.update(tradeTransactions).set({ appliedHoldingId: holdingId }).where(and(
+          eq(tradeTransactions.tenantId, args.tenantId),
+          eq(tradeTransactions.contractNoteImportId, plan.note.id),
+          eq(tradeTransactions.isin, group.change.isin!),
+        ));
+        continue;
+      }
       if (group.sourceHoldingId && group.change.afterQuantity <= 0) {
         await tx.delete(equityLineHoldings).where(and(eq(equityLineHoldings.id, group.sourceHoldingId),
           eq(equityLineHoldings.tenantId, args.tenantId)));

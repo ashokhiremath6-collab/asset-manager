@@ -1559,7 +1559,8 @@ export async function parseContractNote(pdfBuffer: Buffer): Promise<ContractNote
 export async function parseContractNoteFile(
   buffer: Buffer,
   filename: string,
-  mimetype: string
+  mimetype: string,
+  options?: { shortTermFunds?: boolean },
 ): Promise<ContractNoteParseResult> {
   const fileHash = sha256Hex(buffer);
   const lowerFilename = (filename || "").toLowerCase();
@@ -1749,6 +1750,10 @@ export async function parseContractNoteFile(
     rawTextDigest,
     sourceMetadata,
   );
+  if (options?.shortTermFunds) {
+    const { prepareShortTermContractNote } = await import("./stf-contract-note");
+    prepareShortTermContractNote(result, extractedPdfText);
+  }
   result.trades = result.trades.map((trade, sourceRowOrdinal) => ({
     ...trade,
     sourceRowOrdinal,

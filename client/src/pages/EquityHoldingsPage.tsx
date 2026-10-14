@@ -235,7 +235,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               />
             </DialogContent>
           </Dialog>
-          {(config.bucket === "PROMOTER" || config.bucket === "IIFL") && (
+          {(config.bucket === "PROMOTER" || config.bucket === "IIFL" || config.bucket === "STF") && (
           <Dialog open={showContractNote} onOpenChange={setShowContractNote}>
             <DialogTrigger asChild>
               <Button variant="outline" data-testid="button-open-contract-note">
@@ -243,15 +243,17 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                 Contract Note
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-w-3xl">
+            <DialogContent className="max-w-3xl max-h-[85dvh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>Import Contract Note</DialogTitle>
                 <DialogDescription>
-                  Upload a broker contract note PDF. Review the extracted trades — on confirm, they are added to the trade ledger and these holdings are updated automatically.
+                  {config.bucket === "STF"
+                    ? "Upload a Kotak PDF contract note for exchange-traded liquid or short-term funds. Review trades, final cash amounts and owner before saving history, then separately review any current holding changes. AMC statements use the fund-statement workflow."
+                    : "Upload a broker contract note and review its trades and owner before saving history. Current holdings change only after a separate reviewed application."}
                 </DialogDescription>
               </DialogHeader>
               <ContractNotePanel
-                target={{ bucket: config.bucket as "PROMOTER" | "IIFL" }}
+                target={{ bucket: config.bucket as "PROMOTER" | "IIFL" | "STF" }}
                 invalidateKeys={[config.queryKey]}
                 onDone={() => {
                   setShowContractNote(false);

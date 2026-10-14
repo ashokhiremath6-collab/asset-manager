@@ -13066,7 +13066,7 @@ export async function registerRoutes(
       }
       const entryMode = "HISTORY_ONLY" as const;
 
-      const requestedBucket = req.body?.bucket === "PROMOTER" || req.body?.bucket === "IIFL"
+      const requestedBucket = req.body?.bucket === "PROMOTER" || req.body?.bucket === "IIFL" || req.body?.bucket === "STF"
         ? req.body.bucket
         : null;
       const requestedPortfolioId = typeof req.body?.portfolioId === "string"
@@ -13089,7 +13089,8 @@ export async function registerRoutes(
         : requestedBucket!;
 
       const { parseContractNoteFile } = await import("./contract-note-parser");
-      const result = await parseContractNoteFile(file.buffer, file.originalname, file.mimetype);
+      const result = await parseContractNoteFile(file.buffer, file.originalname, file.mimetype,
+        requestedBucket === "STF" ? { shortTermFunds: true } : undefined);
 
       // Duplicate status is target/book-aware: the same source file may
       // legitimately belong to a different direct-equity book.
@@ -13182,7 +13183,7 @@ export async function registerRoutes(
       if (entityName && !selectedEntity) {
         return res.status(400).json({ message: "Select one exact family member from this workspace." });
       }
-      let portfolioName = bucket === "PROMOTER" ? "Promoter Stocks" : "IIFL Stocks";
+      let portfolioName = bucket === "STF" ? "Short Term Funds" : bucket === "PROMOTER" ? "Promoter Stocks" : "IIFL Stocks";
       let reconciliationCurrency = "INR";
       if (portfolioId) {
         const portfolio = await storage.getPortfolioForTenant(portfolioId, tenantId);
@@ -13290,6 +13291,10 @@ export async function registerRoutes(
             reason,
           })),
         });
+      }
+      if (bucket === "STF" && (!entityName || authoritativeTrades.some(trade =>
+        !/^INF[A-Z0-9]{9}$/.test(trade.isin || "") || !["NSE", "BSE"].includes(trade.exchange || "")))) {
+        return res.status(422).json({ message: "Select the exact owner. Short Term Funds accepts only exchange-traded fund units with a verified fund ISIN and NSE/BSE trade evidence." });
       }
       const reviewedSet = new Set(reviewedRowIds);
       const documentNeedsReview =
