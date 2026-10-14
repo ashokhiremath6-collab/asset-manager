@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { navCachePool } from "./db";
 import { fetchAmfiCurrentNavs, type AmfiNavEntry } from "./mf-data";
+import { createMeasuredPoolQuery } from "./measured-pool-query";
 
 const LEASE_KEY = "amfi_nav_refresh:lease";
 const CACHE_KEY = "amfi_nav_all_cache";
-const query = (text: string, values: unknown[]) => navCachePool.query(text, values);
+const query = createMeasuredPoolQuery(navCachePool, event =>
+  console.warn("[amfi-db] " + JSON.stringify(event)));
 
 /** Separate from stock discovery, its worker lease, and the tenant query pool. */
 export function createNavRefreshWorker(deps: {
@@ -71,7 +73,7 @@ export function createNavRefreshWorker(deps: {
 export const requestAmfiNavRefresh = createNavRefreshWorker({ query, fetch: fetchAmfiCurrentNavs });
 
 export async function loadAmfiNavSnapshot(): Promise<Record<string, AmfiNavEntry> | null> {
-  const result = await query("SELECT value_json FROM app_settings WHERE key = $1", [CACHE_KEY]);
+  const result = await query("SELECT value_json FROM app_settings WHERE key = $1", [CACHE_KEY], "nav-snapshot-read");
   const value = result.rows[0]?.value_json;
   return typeof value === "string" ? JSON.parse(value) : value || null;
 }

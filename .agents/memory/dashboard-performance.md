@@ -20,3 +20,9 @@ Public market-cache display reads must not make every wealth page wait behind th
 **Why:** Production timings showed a roughly 20-second dashboard request spending 16 seconds in market overlays while the shared NAV cache database reads repeatedly timed out. Increasing cache freshness polling alone can worsen availability when every page joins the slow reload.
 
 **How to apply:** Use the dated last-good NAV snapshot for display while reloading in the background, share one in-flight reload, and bound the cold display wait. Preserve real NAV dates, stale-value warnings and statement fallback; never manufacture current values. Do not extend this display-only behavior to signed reviews or financial writes.
+
+Connection retention must exceed routine polling intervals, and populated-route tests must measure source-query fan-out rather than trusting an empty development database.
+
+**Why:** A short idle lifetime discarded public-cache connections between polls, while per-portfolio/per-statement fund reads could enqueue dozens of queries per navigation. Cache-only unit tests did not expose the latter.
+
+**How to apply:** Retain bounded pools across scheduled polls without increasing pool limits; let idle CLI sockets exit. Distinguish acquisition wait from execution in sanitized diagnostics. Test synthetic family-sized portfolios with saved history and corrections, cross-tenant isolation, and stalled cache reloads. Batch source reads while retaining each row's statement date before newest-per-owner selection.

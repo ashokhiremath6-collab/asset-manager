@@ -3212,7 +3212,7 @@ async function buildMfFundInputs(userId?: string | string[], tenantId?: string):
   return { fundInputs, skippedCount, skippedNames, deduplicatedNames, skippedFunds };
 }
 
-async function validateAndFixSchemeCodeMappings() {
+export async function validateAndFixSchemeCodeMappings() {
   try {
     const allCompanies = await storage.getCompanies();
     const mfCompanies = allCompanies.filter((c: any) =>
@@ -3528,9 +3528,9 @@ export async function registerRoutes(
   seedFamilyGroups().catch((err) => {
     console.error("[seed] Family groups seeding error:", err.message);
   });
-  validateAndFixSchemeCodeMappings().catch((err) => {
-    console.error("[scheme-fix] Startup validation error:", err.message);
-  });
+  // Global scheme-code repair is an explicit maintenance operation. Do not
+  // launch an unbounded provider/database audit (or mutate the catalogue)
+  // on every autoscale boot. Normal valuation retains its strict ISIN/plan checks.
 
   function requireAuth(req: ExpressRequest, res: Response, next: NextFunction) {
     if (req.isAuthenticated()) return next();
@@ -6056,9 +6056,21 @@ export async function registerRoutes(
       const liveNavOverlay = await buildMfLiveNavOverlay();
       const suppressedMfSources = await withTenantDbContext(getUserId(req), tenantId, tx =>
         activeFundLinkSources(tx, tenantId));
-      const mfCurrentBooks = await Promise.all(mfPortfolios.map(async p => ({
-        portfolio: p, current: await loadCurrentPortfolioHoldingsAcrossOwners(p),
-      })));
+      // One tenant-guarded snapshot/holding read, not one query per portfolio
+      // plus one per historical statement. Preserve each source row's date
+      // before the unchanged newest-per-owner selection merges statements.
+      const mfSnapshotEntries = await loadDashboardSnapshotEntries(
+        mfPortfolios.map(p => p.id), tenantId, getUserId(req));
+      const mfCurrentBooks = mfPortfolios.map(p => ({
+        portfolio: p,
+        current: selectDashboardSnapshotForScope(p,
+          (mfSnapshotEntries.get(p.id) || []).map(entry => ({
+            ...entry,
+            holdings: entry.holdings.map(h => ({
+              ...h, __snapshotAsOfDate: entry.latest.asOfDate || null,
+            })),
+          })), null, false),
+      }));
       for (const entry of mfCurrentBooks) {
         if (!entry.current) continue;
         const [filtered] = suppressLinkedFundSources(

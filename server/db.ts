@@ -11,6 +11,11 @@ export const pool = new Pool({
   // Bound connection establishment AND waiting for a free pooled client.
   // SQL/import duration is unchanged.
   connectionTimeoutMillis: 10_000,
+  // Keep connections across 15-second workspace polls without keeping CLI
+  // test processes alive after their work finishes.
+  idleTimeoutMillis: 60_000,
+  keepAlive: true,
+  allowExitOnIdle: true,
 });
 
 // Prevent unhandled 'error' events (e.g. connection terminated by DB server
@@ -28,7 +33,11 @@ export const navCachePool = new Pool({
   connectionString: process.env.DATABASE_URL,
   max: 2,
   connectionTimeoutMillis: 10_000,
-  idleTimeoutMillis: 10_000,
+  // The worker polls every 60 seconds; a 10-second idle lifetime discarded
+  // every connection between polls and forced repeated cold handshakes.
+  idleTimeoutMillis: 120_000,
+  keepAlive: true,
+  allowExitOnIdle: true,
   query_timeout: 15_000,
 });
 navCachePool.on("error", () => console.warn("[amfi] NAV cache connection recycled"));
