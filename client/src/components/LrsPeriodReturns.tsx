@@ -8,8 +8,9 @@ import type { PeriodAggregateRow, PeriodInvestmentRow } from "@shared/period-rep
 type Report = { from: string; to: string; investments: PeriodInvestmentRow[];
   total: PeriodAggregateRow; dates: string[]; excludedCash: number };
 
-export function LrsPeriodReturns({ entityIds, includeUnassigned, advisorId, investmentType }: {
+export function LrsPeriodReturns({ entityIds, includeUnassigned, advisorId, investmentType, embedded = false }: {
   entityIds: string[] | null; includeUnassigned: boolean; advisorId?: string; investmentType?: string;
+  embedded?: boolean;
 }) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const [from, setFrom] = useState("2026-04-01"), [to, setTo] = useState(today);
@@ -36,8 +37,9 @@ export function LrsPeriodReturns({ entityIds, includeUnassigned, advisorId, inve
     query.data?.from === from && query.data.to === to ? query.data : null;
   const money = (value: number | null) => value == null ? "Unavailable" : privacyMode ? "••••" :
     `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-  return <details className="rounded-lg border bg-card p-4" data-testid="lrs-period-returns">
-    <summary className="cursor-pointer font-semibold">LRS period XIRR (INR)</summary>
+  const Panel = embedded ? "section" : "details";
+  return <Panel className={embedded ? "" : "rounded-lg border bg-card p-4"} data-testid="lrs-period-returns">
+    {!embedded && <summary className="cursor-pointer font-semibold">LRS period XIRR (INR)</summary>}
     <div className="mt-4 space-y-4 text-sm">
       <p>Select the start-day and end-day closing valuations. Uses exact saved dated values and reconciled history.
         Each boundary and cash flow is converted at its own dated exchange rate—not today’s rate.
@@ -84,5 +86,5 @@ export function LrsPeriodReturns({ entityIds, includeUnassigned, advisorId, inve
         </article>)}</div>
       </>}
     </div>
-  </details>;
+  </Panel>;
 }

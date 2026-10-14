@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { HistoryModeControls } from "@/components/HistoryModeControls";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,15 +33,15 @@ export function FixedIncomeHistoryPanel({ matches, scopeLabel }: {
   const money = (value: number | null, currency: string) => value == null || !Number.isFinite(value) ? "Unavailable / not recorded" :
     privacyMode ? "••••" : `${currency} ${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
   return <details className="min-w-0 max-w-full rounded-lg border bg-card p-4" data-testid="fixed-income-history">
-    <summary className="cursor-pointer font-semibold">Historical positions &amp; Fixed Income bridge</summary>
+    <summary className="cursor-pointer font-semibold">Fixed Income period XIRR, historical positions &amp; bridge</summary>
     <div className="mt-4 space-y-4">
       <p className="text-sm">Scope: {scopeLabel}. Search and sort do not restrict this report. Dates are end-of-day; movements are after From through To.</p>
       <p className="text-sm text-muted-foreground">Uses exact dated valuations and recorded cash flows. Coupon schedule completeness is not verified.
         Face value, purchase price, coupon rates and maturity dates are not substituted for historical valuations.
         No purchases, accrued interest, maturity proceeds or bank entries are created. Record missing dated valuations using Fixed-income cash-flow entry below.</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant={bridge ? "outline" : "default"} onClick={() => setBridge(false)}>Position on a date</Button>
-        <Button variant={bridge ? "default" : "outline"} onClick={() => setBridge(true)}>Movement bridge</Button>
+        <HistoryModeControls mode={bridge ? "bridge" : "position"}
+          onPosition={() => setBridge(false)} onBridge={() => setBridge(true)} />
       </div>
       <div className="flex flex-wrap items-end gap-3">
         {bridge && <label className="w-full sm:w-auto text-sm">From date<Input type="date" aria-label="Fixed income from date" max={to} value={from} onChange={e => setFrom(e.target.value)} /></label>}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { HistoryModeControls } from "@/components/HistoryModeControls";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,13 +48,12 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
       <p className="text-sm">Scope: {scopeLabel}. Dates are end-of-day; movements are after From through To.</p>
       <p className="text-sm text-muted-foreground">Uses exact dated holding totals and recorded cash flows.
         Units, prices, purchase value, current value, reported XIRR and edit dates are not period evidence.</p>
-      <div className="flex flex-wrap gap-2"><Button variant={!bridge && !period ? "default" : "outline"}
-        onClick={() => { setBridge(false); setPeriod(false); setRange(null); }}>Position on a date</Button>
-        <Button variant={bridge ? "default" : "outline"}
-        onClick={() => { setBridge(true); setPeriod(false); setRange(null); }}>Movement bridge</Button>
-        <Button variant={period ? "default" : "outline"} data-testid={`${assetClass.toLowerCase()}-period-mode`}
-        onClick={() => { setPeriod(true); setBridge(false); setRange(null);
-          if (from === to) setFrom("2026-04-01"); }}>Period XIRR</Button></div>
+      <HistoryModeControls mode={period ? "period" : bridge ? "bridge" : "position"}
+        periodTestId={`${assetClass.toLowerCase()}-period-mode`}
+        onPosition={() => { setBridge(false); setPeriod(false); setRange(null); }}
+        onBridge={() => { setBridge(true); setPeriod(false); setRange(null); }}
+        onPeriod={() => { setPeriod(true); setBridge(false); setRange(null);
+          if (from === to) setFrom("2026-04-01"); }} />
       {period && <p className="text-xs text-muted-foreground">
         Annualised money-weighted return from the selected start-day close to the end-day close.
         Includes recorded contributions, sales, capital returned, net income and separate tax payments after the start through the end.

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { HistoryModeControls } from "@/components/HistoryModeControls";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6,15 +7,17 @@ import { usePrivacy } from "@/contexts/PrivacyContext";
 import { aggregatePeriodRows } from "@shared/period-report";
 import type { DatedMfRow } from "../../../server/mf-dated-history";
 
-export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false, debtFunds = false, shortTermFunds = false }: {
+export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false, debtFunds = false, shortTermFunds = false, periodContent }: {
   matches: (row: { entityId?: string | null; entityName?: string | null }) => boolean;
   scopeLabel: string;
   equityEtfs?: boolean;
   debtFunds?: boolean;
   shortTermFunds?: boolean;
+  periodContent?: ReactNode;
 }) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const [bridge, setBridge] = useState(false);
+  const [period, setPeriod] = useState(false);
   const [from, setFrom] = useState(today), [to, setTo] = useState(today);
   const [range, setRange] = useState<{ from: string; to: string; bridge: boolean } | null>(null);
   const { privacyMode } = usePrivacy();
@@ -54,7 +57,7 @@ export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false, d
     if (JSON.stringify(next) === JSON.stringify(range)) void query.refetch(); else setRange(next);
   };
   return <details className="min-w-0 max-w-full rounded-lg border bg-card p-4" data-testid="dated-mf-history">
-    <summary className="cursor-pointer font-semibold">Historical positions &amp; {shortTermFunds ? "Short-Term Funds" : debtFunds ? "Debt Funds" : equityEtfs ? "Equity ETFs" : "Equity Mutual Funds"} bridge</summary>
+    <summary className="cursor-pointer font-semibold">{shortTermFunds ? "Short-Term Funds" : debtFunds ? "Debt Funds" : equityEtfs ? "Equity ETFs" : "Equity Mutual Funds"} period XIRR, historical positions &amp; bridge</summary>
     <div className="mt-4 space-y-4">
       <p className="text-sm">Scope: {scopeLabel}. {shortTermFunds
         ? "Uses only the Short-Term Funds register and its related transactions, separate from Debt Funds, equity funds and ETFs. Recorded exits remain in history. Removing an entry is not a sale. Historical values require exact-scheme NAVs; an update timestamp is not a valuation date."
@@ -65,12 +68,16 @@ export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false, d
         : "Includes recorded redeemed funds; excludes the separate Equity ETFs section."} Search and sort do not restrict this report.</p>
       <p className="text-sm text-muted-foreground">Read-only reconciliation based on current entries. Recorded transactions take priority. Where there is no related ledger history, saved units, purchase date and purchase value are used with the assumption shown below. Dates are end-of-day; movements are after From through To.</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant={!bridge ? "default" : "outline"} onClick={() => setBridge(false)}>Position on a date</Button>
-        <Button variant={bridge ? "default" : "outline"} onClick={() => { setFrom(to); setTo(today); setBridge(true); }}>Movement bridge</Button>
+        <HistoryModeControls mode={period ? "period" : bridge ? "bridge" : "position"}
+          onPosition={() => { setPeriod(false); setBridge(false); }}
+          onBridge={() => { setPeriod(false); setFrom(to); setTo(today); setBridge(true); }}
+          onPeriod={periodContent ? () => setPeriod(true) : undefined} />
         <Button variant="outline" disabled={query.isFetching} onClick={() => {
-          setBridge(false); setFrom(today); setTo(today); load({ from: today, to: today, bridge: false });
+          setPeriod(false); setBridge(false); setFrom(today); setTo(today); load({ from: today, to: today, bridge: false });
         }}>Compare with current holdings</Button>
       </div>
+      {periodContent && <div hidden={!period}>{periodContent}</div>}
+      <div hidden={period} className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
         {bridge && <label className="min-w-0 w-full sm:w-auto text-sm">From date<Input className="min-w-0 w-full" type="date" aria-label="Fund history from date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>}
         <label className="min-w-0 w-full sm:w-auto text-sm">{bridge ? "To date" : "Position date"}<Input className="min-w-0 w-full" type="date" aria-label="Fund history to date" value={to} max={today} onChange={e => setTo(e.target.value)} /></label>
@@ -153,6 +160,7 @@ export function DatedMfHistoryPanel({ matches, scopeLabel, equityEtfs = false, d
         {!display.length && <p>No recorded positions in this scope on the selected date.</p>}
       </>}
       <p className="text-xs text-muted-foreground">Historical NAVs must be on or within seven days before the requested date and match the scheme identity. Switches are transfers, not gains; both recorded legs offset when both funds are in scope. Reinvestments require distribution and purchase entries. The saved-entry assumption never overrides related transaction history or creates ledger records. Unrecorded exits cannot be inferred. This is not a certified broker statement, and no bank entries are created.</p>
+      </div>
     </div>
   </details>;
 }

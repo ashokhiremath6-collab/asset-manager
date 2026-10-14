@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { HistoryModeControls } from "@/components/HistoryModeControls";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,7 +44,7 @@ export function PrivateEquityHistoryPanel({ matches, scopeLabel }: {
       : privacyMode ? "••••" : `${currency} ${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
   return <details className="min-w-0 max-w-full rounded-lg border bg-card p-4" data-testid="private-equity-history">
-    <summary className="cursor-pointer font-semibold">Historical positions &amp; Private Equity bridge</summary>
+    <summary className="cursor-pointer font-semibold">Private Equity period XIRR, historical positions &amp; bridge</summary>
     <div className="mt-4 space-y-4">
       <p className="text-sm">Scope: {scopeLabel}. Search, status and view filters do not restrict this report.
         Dates are end-of-day; movements are after From through To.</p>
@@ -51,8 +52,8 @@ export function PrivateEquityHistoryPanel({ matches, scopeLabel }: {
         Commitment, called capital, cumulative distributions, TVPI and reported XIRR are not period evidence.
         Distribution completeness is not verified, and no bank entries are created. Record missing dated marks using Private-equity cash-flow entry below.</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant={bridge ? "outline" : "default"} onClick={() => setBridge(false)}>Position on a date</Button>
-        <Button variant={bridge ? "default" : "outline"} onClick={() => setBridge(true)}>Movement bridge</Button>
+        <HistoryModeControls mode={bridge ? "bridge" : "position"}
+          onPosition={() => setBridge(false)} onBridge={() => setBridge(true)} />
       </div>
       <div className="flex flex-wrap items-end gap-3">
         {bridge && <label className="w-full text-sm sm:w-auto">From date

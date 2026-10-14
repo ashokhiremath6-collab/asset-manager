@@ -47,11 +47,13 @@ export function LrsStatementHistory({
   includeUnassigned,
   entities,
   onImportHistorical,
+  embedded = false,
 }: {
   entityIds: string[] | null;
   includeUnassigned: boolean;
   entities: Array<{ id: string; name: string }>;
   onImportHistorical: () => void;
+  embedded?: boolean;
 }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -101,6 +103,7 @@ export function LrsStatementHistory({
   const bridge = bridgeQuery.data?.bridge;
   const entityName = new Map(entities.map(entity => [entity.id, entity.name]));
 
+  const Panel = embedded ? "section" : "details";
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
@@ -112,8 +115,8 @@ export function LrsStatementHistory({
           Upload historic DBS statement
         </Button>
       </div>
-    <details className="rounded-lg border bg-card p-4" data-testid="lrs-statement-history">
-      <summary className="cursor-pointer font-semibold">DBS quarterly statement history &amp; value bridge</summary>
+    <Panel className={embedded ? "" : "rounded-lg border bg-card p-4"} data-testid="lrs-statement-history">
+      {!embedded && <summary className="cursor-pointer font-semibold">DBS quarterly statement history &amp; value bridge</summary>}
       <div className="mt-4 space-y-4 text-sm">
         <p className="text-muted-foreground">
           Compare two imported DBS statement dates. Values are rebuilt from each quarter’s native holding values
@@ -245,7 +248,7 @@ export function LrsStatementHistory({
           </div>
         )}
       </div>
-    </details>
+    </Panel>
     </div>
   );
 }

@@ -864,6 +864,11 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
       )}
 
       <DatedMfHistoryPanel equityEtfs={equityEtfs}
+        periodContent={!equityEtfs ? <FundHoldingsDateFilter date={holdingsDate} onChange={setHoldingsDate}
+          viewMode={viewMode} portfolios={mfPortfolios}
+          matchesOwner={holding =>
+            (globalEntityFilter.matchesId(holding.entityId) || globalEntityFilter.matchesName(holding.entityName)) &&
+            (localFilter.matchesId(holding.entityId) || localFilter.matchesName(holding.entityName))} /> : undefined}
         scopeLabel={[globalEntityFilter.label, localFilter.label].filter(Boolean).join(" · ") || "All owners"}
         matches={row => (globalEntityFilter.matchesId(row.entityId) || globalEntityFilter.matchesName(row.entityName)) &&
           (localFilter.matchesId(row.entityId) || localFilter.matchesName(row.entityName))} />
@@ -905,11 +910,6 @@ export default function MutualFunds({ equityEtfs = false }: { equityEtfs?: boole
         </div>
       )}
 
-      {!equityEtfs && <FundHoldingsDateFilter date={holdingsDate} onChange={setHoldingsDate}
-        viewMode={viewMode} portfolios={mfPortfolios}
-        matchesOwner={holding =>
-          (globalEntityFilter.matchesId(holding.entityId) || globalEntityFilter.matchesName(holding.entityName)) &&
-          (localFilter.matchesId(holding.entityId) || localFilter.matchesName(holding.entityName))} />}
 
       {(!holdingsDate || equityEtfs) && <>
       {!holdingsLoading && (filteredHoldings.length > 0 || performancePositions.length > 0) && (() => {

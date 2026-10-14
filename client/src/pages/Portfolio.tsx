@@ -767,6 +767,28 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       </div>
 
       {isDirectEquity && !isSubPortfolio && <DatedStockHistoryPanel
+        periodActive={stockPeriodMode}
+        onPeriod={() => setStockPeriodMode(true)}
+        onHistoryMode={() => setStockPeriodMode(false)}
+        periodContent={<div className="space-y-3">
+          <p className="text-sm text-muted-foreground">Period XIRR uses the existing dated positions and recorded cash flows.
+            Results are displayed in the holdings table below.</p>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-sm">Start date
+              <Input type="date" aria-label="Direct stocks start date" data-testid="input-direct-stocks-start-date"
+                min={stockMinimumDate} max={stockEndDate} value={stockPeriodStart}
+                onChange={event => setStockPeriodStart(event.target.value)} />
+            </label>
+            <label className="text-sm">End date / holdings date
+              <Input type="date" aria-label="Direct stocks period end date"
+                min={stockMinimumDate} max={todayIso} value={holdingsDate || todayIso}
+                onChange={event => setHoldingsDate(event.target.value === todayIso ? "" : event.target.value)} />
+            </label>
+            <Button variant="outline" onClick={() => { setHoldingsDate(""); setStockPeriodMode(false); }}>
+              Current holdings
+            </Button>
+          </div>
+        </div>}
         entityIds={directHistoryScope.entityIds} includeUnassigned={directHistoryScope.includeUnassigned}
         scopeLabel={directHistoryScope.label} currentHoldings={consolidatedHoldings || []}
         visibleHoldings={displayedHoldings} currentLoading={loadingConsolidatedHoldings}
@@ -848,27 +870,17 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </SelectContent>
             </Select>
           </div>
-          <Button variant={stockPeriodMode ? "default" : "outline"} size="sm"
-            data-testid="button-direct-stocks-period" onClick={() => setStockPeriodMode(!stockPeriodMode)}>
-            Period XIRR
-          </Button>
-          {stockPeriodMode && <label className="text-xs font-medium text-muted-foreground">
-            Start date
-            <Input type="date" className="mt-1 w-40" aria-label="Direct stocks start date"
-              data-testid="input-direct-stocks-start-date" min={stockMinimumDate} max={stockEndDate}
-              value={stockPeriodStart} onChange={event => setStockPeriodStart(event.target.value)} />
-          </label>}
-          <label className="text-xs font-medium text-muted-foreground">
+          <label hidden={stockPeriodMode} className="text-xs font-medium text-muted-foreground">
             {stockPeriodMode ? "End date / holdings date" : "Holdings date"}
             <Input type="date" className="mt-1 w-40" aria-label="Direct stocks holdings date"
               data-testid="input-direct-stocks-holdings-date" min={stockMinimumDate} max={todayIso}
               value={holdingsDate || todayIso}
               onChange={event => setHoldingsDate(event.target.value === todayIso ? "" : event.target.value)} />
           </label>
-          <Button variant="outline" size="sm" disabled={!holdingsDate && !stockPeriodMode}
+          {!stockPeriodMode && <Button variant="outline" size="sm" disabled={!holdingsDate && !stockPeriodMode}
             data-testid="button-direct-stocks-current" onClick={() => { setHoldingsDate(""); setStockPeriodMode(false); }}>
             Current holdings
-          </Button>
+          </Button>}
           <Select
             value={historicalStocksView ? "all" : stockCategoryFilter}
             disabled={historicalStocksView}

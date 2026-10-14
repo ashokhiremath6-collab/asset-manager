@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { HistoryWorkspace } from "@/components/HistoryModeControls";
 import { useQuery } from "@tanstack/react-query";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { api } from "@/lib/api";
@@ -37,7 +38,8 @@ export default function PmsPeriodReturns({ entityName, search }: { entityName: s
     query.data?.startDate === start && query.data.endDate === end ? query.data : null;
   const rows = selectPmsPeriodRows(report?.investments || [], entityName, search);
   const totals = report ? summarizePmsPeriodRows(rows, report.openingDate, report.endDate) : [];
-  return <section className="rounded-lg border bg-card p-4 space-y-4" data-testid="pms-period-returns">
+  return <HistoryWorkspace label="PMS" scope={scope.label} period={
+    <section className="space-y-4" data-testid="pms-period-returns">
     <div>
       <h2 className="font-semibold">PMS period XIRR</h2>
       <p className="text-xs text-muted-foreground mt-1">
@@ -88,5 +90,5 @@ export default function PmsPeriodReturns({ entityName, search }: { entityName: s
     </>}
     {requested && !report && !query.isFetching && !query.isError &&
       <p className="text-xs text-muted-foreground">Select Calculate to load the selected period. No previous-period result is displayed.</p>}
-  </section>;
+  </section>} />;
 }

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { HistoryModeControls } from "@/components/HistoryModeControls";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,12 +12,13 @@ const isValidIso = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && assetDa
 
 export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabel, currentHoldings = [],
   visibleHoldings = [], tableScopeLabel = "All stocks", currentLoading = false, onShowAllStocks,
-  positionDate }: {
+  positionDate, periodContent, periodActive = false, onPeriod, onHistoryMode }: {
   entityIds?: string[] | null; includeUnassigned?: boolean;
   scopeLabel?: string; currentHoldings?: any[]; visibleHoldings?: any[]; tableScopeLabel?: string;
   currentLoading?: boolean; onShowAllStocks?: () => void;
   /** Controlled, automatically loaded main-page holdings view. */
   positionDate?: string;
+  periodContent?: ReactNode; periodActive?: boolean; onPeriod?: () => void; onHistoryMode?: () => void;
 }) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const controlledPosition = positionDate !== undefined;
@@ -79,7 +81,7 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
     data-testid={controlledPosition ? "direct-stock-dated-holdings" : "dated-stock-history"}>
     {controlledPosition
       ? <h3 className="font-semibold">Direct Stocks · historical holdings</h3>
-      : <summary className="cursor-pointer font-semibold">Historical positions &amp; Direct Stocks bridge</summary>}
+      : <summary className="cursor-pointer font-semibold">Direct Stocks period XIRR, historical positions &amp; bridge</summary>}
     <div className="mt-4 space-y-4">
       <p className="text-sm text-muted-foreground">Reconstruct recorded holdings at a past day’s close, or compare two closing positions. Read-only: current holdings, trades and bank balances are never changed.</p>
       {controlledPosition && <p className="text-sm text-muted-foreground">
@@ -106,10 +108,14 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
         <p className="text-xs text-muted-foreground">Current values use the holdings page’s dated prices. A same-date check compares quantities, values and price dates; it does not assume every mark is today’s close.</p>
       </section>}
       {!controlledPosition && <><div className="flex flex-wrap gap-2">
-        <Button variant={mode === "position" ? "default" : "outline"} onClick={() => switchMode("position")}>Position on a date</Button>
-        <Button variant={mode === "bridge" ? "default" : "outline"} onClick={() => switchMode("bridge")}>Movement bridge</Button>
+        <HistoryModeControls mode={periodActive ? "period" : mode}
+          periodTestId="button-direct-stocks-period"
+          onPosition={() => { onHistoryMode?.(); switchMode("position"); }}
+          onBridge={() => { onHistoryMode?.(); switchMode("bridge"); }}
+          onPeriod={onPeriod} />
       </div>
-      <div className="flex flex-wrap items-end gap-3">
+      {periodActive && periodContent}
+      <div className={`${periodActive ? "hidden" : "flex"} flex-wrap items-end gap-3`}>
         {mode === "bridge" && <label className="text-sm">From date<Input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} aria-label="Stock history from date" /></label>}
         <label className="text-sm">{mode === "position" ? "Position date" : "To date"}<Input type="date" value={to} max={today} onChange={e => setTo(e.target.value)} aria-label="Stock history to date" /></label>
         <Button disabled={!valid || query.isFetching} onClick={() => {
@@ -117,6 +123,7 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
           if (JSON.stringify(next) === JSON.stringify(range)) void query.refetch(); else setRange(next);
         }}>{query.isFetching ? "Reconstructing…" : "Show history"}</Button>
       </div></>}
+      <div hidden={periodActive && !controlledPosition} className="space-y-4">
       {!valid && <p role="alert" className="text-sm text-destructive">{controlledPosition
         ? `Choose a valid holdings date from 1 April 2026 through ${today}.`
         : !to || (mode === "bridge" && !from)
@@ -193,6 +200,7 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
         <p className="text-xs text-muted-foreground">For total net worth, use Dashboard → Net-worth reconciliation with the same dates. Stock purchases and sales are internal transfers when funded by your recorded bank accounts; the stock report does not create cash entries.</p>
         <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Coverage and calculation notes</summary>{query.data.warnings.map((s: string) => <p key={s}>{s}</p>)}</details>
       </div>}
+      </div>
     </div>
   </Panel>;
 }
