@@ -4,10 +4,10 @@ import type { ChevronRow } from "@/components/ChevronHoldingsTable";
 
 export const DIRECT_STOCKS_FIRST_DATE = "2026-04-01";
 
-export function isValidDirectStockDatedViewDate(date: string, today: string): boolean {
+export function isValidDirectStockDatedViewDate(date: string, today: string, minimum = DIRECT_STOCKS_FIRST_DATE): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(date)
     && assetDateToIso(date) === date
-    && date >= DIRECT_STOCKS_FIRST_DATE
+    && date >= minimum
     && date <= today;
 }
 
@@ -21,6 +21,7 @@ export function mapDirectStockDatedRows(
   entityIds: string[] | null,
   includeUnassigned: boolean,
   listing: "alphabetical" | "industry",
+  period?: { from: string; to: string },
 ): Array<ChevronRow & {
   companyName: string;
   sector: string;
@@ -32,7 +33,7 @@ export function mapDirectStockDatedRows(
   historicalPerformance: any;
 }> {
   return (investments || []).flatMap((investment: any, index: number) => {
-    if (investment.closingQuantity === 0 && investment.quantityStatus === "verified") return [];
+    if (!period && investment.closingQuantity === 0 && investment.quantityStatus === "verified") return [];
 
     const metadata = investment.displayHolding || {};
     const entityId = investment.entityId || metadata.entityId || null;
@@ -88,10 +89,22 @@ export function mapDirectStockDatedRows(
       currentValue: value,
       gainValue: finite(performance?.unrealizedGain),
       gainPct: finite(performance?.gainPct),
-      irr: finite(performance?.xirrPct),
+      irr: finite(period ? investment.irrPct : performance?.xirrPct),
       currentHoldingsXirr: finite(performance?.currentHoldingsXirrPct),
       currentHoldingsXirrReason: performance?.currentHoldingsXirrReason,
-      historicalPerformance: performance,
+      historicalPerformance: period ? {
+        ...performance,
+        xirrFlows: investment.status === "ok" ? [
+          { date: period.from, amount: -(investment.startValue || 0) },
+          ...(investment.flows || []),
+          { date: period.to, amount: investment.endValue || 0 },
+        ] : null,
+        currentHoldingsXirrReason: "Period view uses the selected start and end dates.",
+        returnReasons: investment.reasons || [],
+        periodStartValue: investment.startValue,
+        periodEndValue: investment.endValue,
+        periodFlows: investment.flows || [],
+      } : performance,
       currency,
       isin: metadata.isin ?? null,
       folio: metadata.accountId ?? null,
@@ -152,7 +165,7 @@ export function summarizeDirectStockDatedRows(rows: ChevronRow[]) {
 }
 
 /** Cash-flow aggregates for displayed positions, never weighted holding returns. */
-export function directStockDatedGroupXirr(rows: ReturnType<typeof mapDirectStockDatedRows>) {
+export function directStockDatedGroupXirr(rows: ReturnType<typeof mapDirectStockDatedRows>, period = false) {
   const groups = new Map<string, typeof rows>();
   for (const row of rows) {
     const key = row.groupId.startsWith("industry:") ? row.sector : row.groupId;
@@ -176,7 +189,8 @@ export function directStockDatedGroupXirr(rows: ReturnType<typeof mapDirectStock
     return [key, {
       status: value == null ? "unavailable" as const : "calculated" as const,
       value, reason: value == null ? reason : null,
-      description: "Combined lifetime cash flows of the displayed positions, including their prior cycles. Not an average.",
+      description: period ? "Combined opening values, recorded period cash flows and closing values. Not an average."
+        : "Combined lifetime cash flows of the displayed positions, including their prior cycles. Not an average.",
       currentHoldingsXirr: current,
       currentHoldingsXirrReason: current == null ? reason : null,
     }];

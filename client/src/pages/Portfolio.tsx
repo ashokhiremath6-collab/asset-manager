@@ -118,6 +118,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [categoryHolding, setCategoryHolding] = useState<any | null>(null);
   const [stockCategoryFilter, setStockCategoryFilter] = useState("all");
   const [holdingsDate, setHoldingsDate] = useState("");
+  const [stockPeriodStart, setStockPeriodStart] = useState(DIRECT_STOCKS_FIRST_DATE);
+  const [stockPeriodMode, setStockPeriodMode] = useState(false);
 
   const { data: allPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -143,7 +145,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const isMutualFundPortfolio = portfolioMeta?.type === "MUTUAL_FUND" || portfolioMeta?.type === "EQUITY_MF";
   const isDirectEquity = !portfolioMeta?.type || portfolioMeta.type === "DIRECT_EQUITY";
   const isSubPortfolio = !!portfolioMeta?.type && portfolioMeta.type !== "DIRECT_EQUITY";
-  const historicalStocksView = isDirectEquity && !isSubPortfolio && !!holdingsDate;
+  const historicalStocksView = isDirectEquity && !isSubPortfolio && (!!holdingsDate || stockPeriodMode);
   useEffect(() => {
     if (historicalStocksView) {
       setCategoryHolding(null);
@@ -172,6 +174,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     }
   }, [stockCategories, stockCategoryFilter]);
   const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const stockEndDate = holdingsDate || todayIso;
   const [todayYear, todayMonth] = todayIso.split("-").map(Number);
   const latestFinancialYearEnd = `${todayMonth > 3 ? todayYear : todayYear - 1}-03-31`;
   const suggestedHistoricalDate = snapshotDateToIso(
@@ -210,7 +213,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   );
   const localScopeActive = isDirectEquity && effectiveLocalScope !== "all";
   const directHistoryScope = localScopeActive ? localEntityFilter : globalEntityFilter;
-  const validHistoricalStocksDate = isValidDirectStockDatedViewDate(holdingsDate, todayIso);
+  const stockMinimumDate = stockPeriodMode ? "1900-01-01" : DIRECT_STOCKS_FIRST_DATE;
+  const validHistoricalStocksDate = isValidDirectStockDatedViewDate(stockEndDate, todayIso, stockMinimumDate)
+    && (!stockPeriodMode || (isValidDirectStockDatedViewDate(stockPeriodStart, todayIso, stockMinimumDate) && stockPeriodStart < stockEndDate));
   const {
     data: datedStocksResponse,
     isFetching: loadingDatedStocks,
@@ -221,6 +226,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     queryKey: [
       "direct-stock-dated-history",
       holdingsDate,
+      stockPeriodMode,
+      stockPeriodStart,
       directHistoryScope.entityIds,
       directHistoryScope.includeUnassigned,
     ],
@@ -228,7 +235,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     retry: false,
     staleTime: 0,
     queryFn: async () => {
-      const params = new URLSearchParams({ from: holdingsDate, to: holdingsDate });
+      const params = new URLSearchParams({ from: stockPeriodMode ? stockPeriodStart : stockEndDate, to: stockEndDate });
       if (directHistoryScope.entityIds != null) {
         params.set("entityIds", directHistoryScope.entityIds.join(","));
       }
@@ -576,19 +583,22 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     && validHistoricalStocksDate
     && !loadingDatedStocks
     && !datedStocksError
-    && datedStocksResponse?.to === holdingsDate
+    && datedStocksResponse?.to === stockEndDate
+    && datedStocksResponse?.from === (stockPeriodMode ? stockPeriodStart : stockEndDate)
     ? mapDirectStockDatedRows(
       datedStocksResponse.investments || [],
       directHistoryScope.entityIds,
       directHistoryScope.includeUnassigned,
       holdingsListing,
+      stockPeriodMode ? { from: stockPeriodStart, to: stockEndDate } : undefined,
     )
     : [];
   const historicalStocksReady = historicalStocksView
     && validHistoricalStocksDate
     && !loadingDatedStocks
     && !datedStocksError
-    && datedStocksResponse?.to === holdingsDate;
+    && datedStocksResponse?.to === stockEndDate
+    && datedStocksResponse?.from === (stockPeriodMode ? stockPeriodStart : stockEndDate);
   const historicalFilteredHoldings = filterAndSliceHoldings(historicalSourceHoldings, false, true);
   const filteredHoldings = filterAndSliceHoldings(holdings || [], true);
   const consolidatedFilteredHoldings = filterAndSliceHoldings(consolidatedHoldings || [], false);
@@ -832,15 +842,25 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </SelectContent>
             </Select>
           </div>
+          <Button variant={stockPeriodMode ? "default" : "outline"} size="sm"
+            data-testid="button-direct-stocks-period" onClick={() => setStockPeriodMode(!stockPeriodMode)}>
+            Period XIRR
+          </Button>
+          {stockPeriodMode && <label className="text-xs font-medium text-muted-foreground">
+            Start date
+            <Input type="date" className="mt-1 w-40" aria-label="Direct stocks start date"
+              data-testid="input-direct-stocks-start-date" min={stockMinimumDate} max={stockEndDate}
+              value={stockPeriodStart} onChange={event => setStockPeriodStart(event.target.value)} />
+          </label>}
           <label className="text-xs font-medium text-muted-foreground">
-            Holdings date
+            {stockPeriodMode ? "End date / holdings date" : "Holdings date"}
             <Input type="date" className="mt-1 w-40" aria-label="Direct stocks holdings date"
-              data-testid="input-direct-stocks-holdings-date" min={DIRECT_STOCKS_FIRST_DATE} max={todayIso}
+              data-testid="input-direct-stocks-holdings-date" min={stockMinimumDate} max={todayIso}
               value={holdingsDate || todayIso}
               onChange={event => setHoldingsDate(event.target.value === todayIso ? "" : event.target.value)} />
           </label>
-          <Button variant="outline" size="sm" disabled={!holdingsDate}
-            data-testid="button-direct-stocks-current" onClick={() => setHoldingsDate("")}>
+          <Button variant="outline" size="sm" disabled={!holdingsDate && !stockPeriodMode}
+            data-testid="button-direct-stocks-current" onClick={() => { setHoldingsDate(""); setStockPeriodMode(false); }}>
             Current holdings
           </Button>
           <Select
@@ -1114,9 +1134,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </details>
             )}
             {historicalStocksView && validHistoricalStocksDate && !loadingDatedStocks && !datedStocksError
-              && datedStocksResponse?.to === holdingsDate && (
+              && historicalStocksReady && (
               <>
                 <section className="rounded-md border px-3 py-2 text-sm" data-testid="direct-stock-dated-summary">
+                  {stockPeriodMode && <p className="mb-2 font-medium">
+                    Period XIRR: {stockPeriodStart} to {stockEndDate} (annualised)
+                  </p>}
                   <div className="flex flex-wrap gap-x-6 gap-y-1">
                     {historicalSummaries.map(summary => (
                       <p key={summary.currency}>
@@ -1137,8 +1160,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   )}
                   <p className="mt-1 text-xs text-muted-foreground">
                     Cost is the remaining-share average cost from reconciled dated trades; gains are unrealized.
-                    Overall XIRR includes prior exits and re-entries; Current Holdings XIRR covers the open investment cycle.
-                    Returns end at the displayed price date. Missing evidence leaves metrics unavailable; blank fields do not mean zero.
+                    {stockPeriodMode
+                      ? "Period XIRR uses the opening value at the start date, recorded cash flows after that date through the end date, and the closing value at the end date. Exited positions are included. Earlier available prices retain their actual observation dates."
+                      : "Overall XIRR includes prior exits and re-entries; Current Holdings XIRR covers the open investment cycle. Returns end at the displayed price date."}
+                    {" "}Missing evidence leaves metrics unavailable; blank fields do not mean zero.
                   </p>
                   <details className="mt-2 text-xs" data-testid="direct-stock-dated-performance-evidence">
                     <summary className="cursor-pointer">Dated cost, gains and XIRR evidence</summary>
@@ -1152,8 +1177,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             Realized gain: {p?.realizedGain == null ? "Unavailable" : formatCurrencyPlain(p.realizedGain, h.currency as CurrencyCode)} ·
                             Total gain including income less fees: {p?.totalGain == null ? "Unavailable" : formatCurrencyPlain(p.totalGain, h.currency as CurrencyCode)}</p>
                           {p?.costReasons?.length > 0 && <p>Cost / gains: {p.costReasons.join(" ")}</p>}
-                          {p?.returnReasons?.length > 0 && <p>Overall XIRR: {p.returnReasons.join(" ")}</p>}
-                          {p?.currentHoldingsXirrReason && <p>Current Holdings XIRR: {p.currentHoldingsXirrReason}</p>}
+                          {stockPeriodMode && <p data-private>
+                            Opening value: {p?.periodStartValue == null ? "Unavailable" : formatCurrencyPlain(p.periodStartValue, h.currency as CurrencyCode)} ·
+                            Closing value: {p?.periodEndValue == null ? "Unavailable" : formatCurrencyPlain(p.periodEndValue, h.currency as CurrencyCode)} ·
+                            Recorded period cash flows: {p?.periodFlows?.length || 0}
+                          </p>}
+                          {p?.returnReasons?.length > 0 && <p>{stockPeriodMode ? "Period XIRR" : "Overall XIRR"}: {p.returnReasons.join(" ")}</p>}
+                          {!stockPeriodMode && p?.currentHoldingsXirrReason && <p>Current Holdings XIRR: {p.currentHoldingsXirrReason}</p>}
                           {!p && <p>Dated performance evidence is unavailable.</p>}
                         </li>;
                       })}
@@ -1180,7 +1210,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             {historicalStocksView && !validHistoricalStocksDate ? (
               <Card><CardContent className="p-5">
                 <p role="alert" className="text-sm text-destructive">
-                  Choose a valid holdings date from 1 April 2026 through {todayIso}.
+                  {stockPeriodMode
+                    ? `Choose valid dates with the start before the end and neither date after ${todayIso}.`
+                    : `Choose a valid holdings date from 1 April 2026 through ${todayIso}.`}
                 </p>
               </CardContent></Card>
             ) : historicalStocksView && loadingDatedStocks ? (
@@ -1207,11 +1239,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <CardContent className="p-0">
                   <ChevronHoldingsTable
                     testIdPrefix="de"
-                    xirrLabel={isDirectEquity ? "Overall XIRR" : undefined}
+                    xirrLabel={stockPeriodMode ? "Period XIRR" : isDirectEquity ? "Overall XIRR" : undefined}
                     purchaseDateLabel={isDirectEquity ? "Purchase / allotment date" : undefined}
-                    showCurrentHoldingsXirr={isDirectEquity}
+                    showCurrentHoldingsXirr={isDirectEquity && !stockPeriodMode}
                     requireCompleteFinancialTotals={historicalStocksView}
-                    groupXirr={historicalStocksView ? directStockDatedGroupXirr(historicalFilteredHoldings)
+                    groupXirr={historicalStocksView ? directStockDatedGroupXirr(historicalFilteredHoldings, stockPeriodMode)
                       : isDirectEquity ? xirrColumns.groups : undefined}
                     deleteEndpoint={isDirectEquity && !historicalStocksView ? (id) => `/api/holdings/${id}` : undefined}
                     editEndpoint={!historicalStocksView ? (id) => `/api/holdings/${id}` : undefined}
@@ -1357,7 +1389,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             <>
                               <TableHead className="text-right w-[80px]">Gain ({currencySymbol(portfolioCurrency)})</TableHead>
                               <TableHead className="text-right w-[60px]">Gain%</TableHead>
-                              <TableHead className="text-right w-[75px]">{isDirectEquity ? "Overall XIRR" : "XIRR"}</TableHead>
+                              <TableHead className="text-right w-[75px]">{stockPeriodMode ? "Period XIRR" : isDirectEquity ? "Overall XIRR" : "XIRR"}</TableHead>
                               {isDirectEquity && <TableHead className="text-right w-[90px]">Current Holdings XIRR</TableHead>}
                               <TableHead className="text-right w-[50px]">Alloc</TableHead>
                             </>

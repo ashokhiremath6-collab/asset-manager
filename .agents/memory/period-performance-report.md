@@ -36,3 +36,9 @@ For Direct Stocks dated views and their bridge contribution, use the latest avai
 **Why:** The user explicitly prefers an automatic nearest-earlier valuation over managing routine stale-price exceptions. A later price would introduce information unavailable at the requested date.
 
 **How to apply:** Expand the historical lookup automatically when the recent window is empty, retain actual quote dates, include estimates in scoped totals, and anchor estimated period returns to the requested dates. Keep this opt-in policy separate from stricter consumers and retain currency, identity, quantity and corporate-action safeguards.
+
+Direct Equity period XIRR is a separate user-selected start/end window, not a replacement for lifetime or current-cycle returns. It uses the start-day closing position and movements after that close through the end-day close.
+
+**Why:** The user requested the mutual-fund-style date selection specifically for Direct Equity. Reusing lifetime returns under a period heading or dropping positions exited during the window would misstate the requested performance.
+
+**How to apply:** Include retained fully exited positions and their actual receipts; allow earlier requested dates when evidence supports them. Preserve unavailable coverage and currency separation, and do not invent a purchase or mutate history to calculate a window.
