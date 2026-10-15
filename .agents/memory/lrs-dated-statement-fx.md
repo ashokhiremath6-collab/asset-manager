@@ -20,3 +20,9 @@ description: A late-imported DBS statement must use its reporting date's FX, not
 **Why:** Carrying an old bond or fund value to a new date invents a terminal price; repeating statement rows can also detach or duplicate already-confirmed history.
 
 **How to apply:** Preserve exact statement continuity, validate quantities at both boundaries, convert each cash flow at its own dated FX, and disclose missing boundary evidence. Only verified inception or full exit can establish a zero boundary. A combined investment-only return that excludes liquidity cash must be labelled as such, never as whole-account performance; a true account return additionally needs external-flow reconciliation.
+
+**Rule:** The LRS statement Movement bridge accepts arbitrary calendar dates and matches each to the nearest imported statement in the selected owner scope; an equal-distance tie uses the earlier statement.
+
+**Why:** The user requested unrestricted date selection rather than a dropdown limited to imported dates, with nearest monthly statement evidence.
+
+**How to apply:** Show requested dates, actual statement dates and day gaps, explicitly disclose that a selected statement may precede or follow the requested date, and use actual statement dates for marks, FX and activity. Reject a comparison when both boundaries map to the same statement. This approval is for the statement value bridge, not permission to silently approximate period XIRR boundaries.

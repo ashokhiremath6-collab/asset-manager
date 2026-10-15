@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 
 type HistoryResponse = {
   dates: string[];
+  requestedFrom?: string;
+  requestedTo?: string;
   activityCount?: number;
   activity?: Array<{
     date: string; action: string; name: string; currency: string;
@@ -87,15 +89,13 @@ export function LrsStatementHistory({
   const bridgeQuery = useQuery({
     queryKey: ["lrs-statement-history-bridge", scope, requested?.from, requested?.to],
     queryFn: () => load(requested!),
-    enabled: !!requested &&
-      !!datesQuery.data?.dates.includes(requested.from) &&
-      !!datesQuery.data?.dates.includes(requested.to),
+    enabled: !!requested,
     retry: false,
     staleTime: 60_000,
   });
   const dates = datesQuery.data?.dates || [];
-  const selectedFrom = dates.includes(from) ? from : dates[0] || "";
-  const selectedTo = dates.includes(to) ? to : dates.at(-1) || "";
+  const selectedFrom = from || dates[0] || "";
+  const selectedTo = to || dates.at(-1) || "";
   const threeYearTarget = selectedTo
     ? `${Number(selectedTo.slice(0, 4)) - 3}${selectedTo.slice(4)}`
     : "";
@@ -108,7 +108,7 @@ export function LrsStatementHistory({
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
         <div>
-          <p className="text-sm font-semibold">Have earlier DBS quarterly statements?</p>
+          <p className="text-sm font-semibold">Have earlier DBS statements?</p>
           <p className="text-xs text-muted-foreground">Add them by statement date for the historical value bridge.</p>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={onImportHistorical} data-testid="button-import-historic-lrs">
@@ -116,11 +116,12 @@ export function LrsStatementHistory({
         </Button>
       </div>
     <Panel className={embedded ? "" : "rounded-lg border bg-card p-4"} data-testid="lrs-statement-history">
-      {!embedded && <summary className="cursor-pointer font-semibold">DBS quarterly statement history &amp; value bridge</summary>}
+      {!embedded && <summary className="cursor-pointer font-semibold">DBS statement history &amp; value bridge</summary>}
       <div className="mt-4 space-y-4 text-sm">
         <p className="text-muted-foreground">
-          Compare two imported DBS statement dates. Values are rebuilt from each quarter’s native holding values
-          and its dated INR exchange rates, not today’s prices or today’s FX rate. This is statement evidence,
+          Choose any start and end dates. Each is matched to the nearest imported DBS statement (earlier statement
+          on a tie). The actual statement dates are shown below; values and INR exchange rates use those dates,
+          not the requested dates or today’s prices. This is statement evidence,
           not a replacement for the live LRS total.
         </p>
         <p className="text-xs text-muted-foreground">Review the statement date, owner, holdings and reconciliation before importing. Older dates are retained as history and do not replace newer valuations.</p>
@@ -129,47 +130,55 @@ export function LrsStatementHistory({
         {!datesQuery.isLoading && dates.length < 2 && (
           <p className="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">
             {dates.length === 1
-              ? `Only ${formatAssetDate(dates[0])} is available. Import another quarterly DBS statement to compare values.`
-              : "No dated DBS statements have been imported for this scope. Import the older quarters to build the lookback."}
+              ? `Only ${formatAssetDate(dates[0])} is available. Import another DBS statement to compare values.`
+              : "No dated DBS statements have been imported for this scope. Import statements to build the lookback."}
           </p>
         )}
-        {dates.length >= 2 && (
+        {!datesQuery.isLoading && (
           <>
             <div className="flex flex-wrap items-end gap-3">
-              <label className="space-y-1">From statement
-                <select className="block rounded border bg-background p-2" aria-label="From DBS statement" value={selectedFrom}
-                  onChange={event => { setFrom(event.target.value); setRequested(null); }}>
-                  {dates.map(date => <option key={date} value={date}>{formatAssetDate(date)}</option>)}
-                </select>
+              <label className="space-y-1">Start date
+                <input type="date" className="block rounded border bg-background p-2" aria-label="LRS bridge start date" value={selectedFrom}
+                  onChange={event => { setFrom(event.target.value); setRequested(null); }} />
               </label>
-              <label className="space-y-1">To statement
-                <select className="block rounded border bg-background p-2" aria-label="To DBS statement" value={selectedTo}
-                  onChange={event => { setTo(event.target.value); setRequested(null); }}>
-                  {dates.map(date => <option key={date} value={date}>{formatAssetDate(date)}</option>)}
-                </select>
+              <label className="space-y-1">End date
+                <input type="date" className="block rounded border bg-background p-2" aria-label="LRS bridge end date" value={selectedTo}
+                  onChange={event => { setTo(event.target.value); setRequested(null); }} />
               </label>
               <Button variant="outline" disabled={!hasThreeYearEvidence} onClick={() => {
                 const last = dates.at(-1)!;
                 const target = `${Number(last.slice(0, 4)) - 3}${last.slice(4)}`;
-                setFrom([...dates].filter(date => date <= target).at(-1)!);
+                setFrom(target);
                 setTo(last);
                 setRequested(null);
               }}>Three-year lookback</Button>
-              <Button disabled={selectedFrom >= selectedTo || bridgeQuery.isFetching}
+              <Button disabled={!selectedFrom || !selectedTo || dates.length < 2 || selectedFrom >= selectedTo || bridgeQuery.isFetching}
                 onClick={() => setRequested({ from: selectedFrom, to: selectedTo })}>
                 {bridgeQuery.isFetching ? "Comparing…" : "Compare statements"}
               </Button>
             </div>
-            {selectedFrom >= selectedTo && <p role="alert" className="text-amber-900">Choose an earlier From statement.</p>}
-            {!hasThreeYearEvidence && (
+            {selectedFrom && selectedTo && selectedFrom >= selectedTo && <p role="alert" className="text-amber-900">Choose a start date before the end date.</p>}
+            {dates.length > 0 && !hasThreeYearEvidence && (
               <p className="text-amber-900">A three-year comparison needs a DBS statement from {formatAssetDate(threeYearTarget)} or earlier. The oldest imported statement here is {formatAssetDate(dates[0])}.</p>
             )}
           </>
         )}
         {bridgeQuery.isError && <p role="alert" className="text-destructive">{(bridgeQuery.error as Error).message}</p>}
-        {bridge && requested && dates.includes(requested.from) && dates.includes(requested.to) && (
+        {bridge && requested && (
           <div className="space-y-3" data-testid="lrs-statement-bridge-result">
             <h3 className="font-semibold">{formatAssetDate(bridge.from)} → {formatAssetDate(bridge.to)}</h3>
+            <p className="text-xs text-muted-foreground">
+              Selected dates: {formatAssetDate(requested.from)} → {formatAssetDate(requested.to)}.
+              {" "}Statements used: {formatAssetDate(bridge.from)} → {formatAssetDate(bridge.to)}.
+            </p>
+            {(bridge.from !== requested.from || bridge.to !== requested.to) && (
+              <p role="status" className="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">
+                Nearest available statement evidence is used, not a valuation on your selected dates.
+                {" "}Start gap: {Math.abs(Date.parse(bridge.from) - Date.parse(requested.from)) / 86_400_000} days.
+                {" "}End gap: {Math.abs(Date.parse(bridge.to) - Date.parse(requested.to)) / 86_400_000} days.
+                A statement may fall before or after your selected date. Import closer statements for a more precise comparison.
+              </p>
+            )}
             {bridge.complete ? (
               <div className="grid gap-2 rounded border p-3 sm:grid-cols-3" data-testid="lrs-statement-bridge-total">
                 <p>Opening statement<br /><strong>{money(bridge.startValueInr)}</strong></p>

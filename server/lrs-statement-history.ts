@@ -17,6 +17,22 @@ type Holding = {
 };
 type Fx = { status: string; rateToInr: number | null; date: string | null };
 
+/** Nearest saved observation, with the earlier statement winning an equal-distance tie. */
+export function nearestLrsStatementDate(dates: readonly string[], requested: string): string | null {
+  const target = Date.parse(`${requested}T00:00:00Z`);
+  if (!Number.isFinite(target)) return null;
+  let nearest: string | null = null;
+  let distance = Infinity;
+  for (const date of dates) {
+    const gap = Math.abs(Date.parse(`${date}T00:00:00Z`) - target);
+    if (gap < distance || (gap === distance && (nearest === null || date < nearest))) {
+      nearest = date;
+      distance = gap;
+    }
+  }
+  return nearest;
+}
+
 export function lrsStatementDates(snapshots: readonly Snapshot[]): string[] {
   return [...new Set(snapshots
     .filter(s => s.sourceName?.startsWith("DBS Investment Statement:"))

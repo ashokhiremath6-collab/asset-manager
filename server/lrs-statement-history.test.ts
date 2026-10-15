@@ -1,6 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildLrsStatementBridge, lrsStatementDates } from "./lrs-statement-history";
+import { buildLrsStatementBridge, lrsStatementDates, nearestLrsStatementDate } from "./lrs-statement-history";
+
+test("arbitrary dates resolve to nearest evidence, with earlier ties and disclosed endpoints", () => {
+  const dates = ["2022-04-30", "2025-04-30", "2025-05-31", "2025-06-30"];
+  assert.equal(nearestLrsStatementDate(dates, "2025-05-01"), "2025-04-30");
+  assert.equal(nearestLrsStatementDate(dates, "2025-05-29"), "2025-05-31");
+  assert.equal(nearestLrsStatementDate([...dates].reverse(), "2025-06-15"), "2025-05-31");
+  assert.equal(nearestLrsStatementDate(dates, "2020-01-01"), "2022-04-30");
+  assert.equal(nearestLrsStatementDate(dates, "2026-10-15"), "2025-06-30");
+  assert.equal(nearestLrsStatementDate([], "2025-05-01"), null);
+  assert.equal(nearestLrsStatementDate(dates, "invalid"), null);
+});
 
 const portfolios = [
   { id: "p1", name: "LRS – DBS Equity", entityId: "owner" },

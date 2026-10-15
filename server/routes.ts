@@ -5332,7 +5332,7 @@ export async function registerRoutes(
   app.get("/api/lrs/statement-history", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
-      const { buildLrsStatementBridge, lrsStatementDates } = await import("./lrs-statement-history");
+      const { buildLrsStatementBridge, lrsStatementDates, nearestLrsStatementDate } = await import("./lrs-statement-history");
       const data = await withTenantDbContext(getUserId(req), tenantId, async tx => {
         const [portfolios, snapshots, entities] = await Promise.all([
           storage.getPortfolios(undefined, tenantId, tx),
@@ -5356,11 +5356,19 @@ export async function registerRoutes(
         snapshot.portfolioId && portfolioIds.has(snapshot.portfolioId) &&
         snapshot.sourceName?.startsWith("DBS Investment Statement:"));
       const dates = lrsStatementDates(snapshots);
-      const from = typeof req.query.from === "string" ? req.query.from : "";
-      const to = typeof req.query.to === "string" ? req.query.to : "";
-      if (!from && !to) { res.json({ dates, bridge: null }); return; }
-      if (!isValidIso(from) || !isValidIso(to) || from >= to || !dates.includes(from) || !dates.includes(to)) {
-        res.status(400).json({ message: "Choose two different imported DBS statement dates in order" }); return;
+      const requestedFrom = typeof req.query.from === "string" ? req.query.from : "";
+      const requestedTo = typeof req.query.to === "string" ? req.query.to : "";
+      if (!requestedFrom && !requestedTo) { res.json({ dates, bridge: null }); return; }
+      if (!isValidIso(requestedFrom) || !isValidIso(requestedTo) || requestedFrom >= requestedTo) {
+        res.status(400).json({ message: "Choose valid start and end dates, with the start before the end" }); return;
+      }
+      const from = nearestLrsStatementDate(dates, requestedFrom);
+      const to = nearestLrsStatementDate(dates, requestedTo);
+      if (!from || !to) {
+        res.status(400).json({ message: "No imported DBS statements are available for this scope" }); return;
+      }
+      if (from >= to) {
+        res.status(400).json({ message: `Both selected dates resolve to the same statement (${from}). Choose a wider interval or upload another statement.` }); return;
       }
       const bridge = await buildLrsStatementBridge({
         portfolios,
@@ -5396,7 +5404,7 @@ export async function registerRoutes(
         settlementClarification: row.evidenceJson?.settlementClarification || null,
         classification: row.statementClassification,
       })).sort((a, b) => a.date.localeCompare(b.date));
-      res.json({ dates, bridge, activityCount: activity.length, activity: activity.slice(0, 200) });
+      res.json({ dates, bridge, requestedFrom, requestedTo, activityCount: activity.length, activity: activity.slice(0, 200) });
     } catch (err: any) {
       console.error("[lrs-statement-history] Error:", err);
       res.status(500).json({ message: "Could not load dated LRS statement history" });
