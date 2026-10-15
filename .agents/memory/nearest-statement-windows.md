@@ -26,3 +26,9 @@ For the April-to-date overall portfolio calculation, the user authorised treatin
 **Why:** The user explained that small differences in statement dates ordinarily reflect monthly reporting, rather than different economic valuation boundaries, and explicitly authorised this normalisation.
 
 **How to apply:** Disclose source and assumed reporting dates, preserve saved records, and keep actual cash-flow dates unchanged. Treat the 31 March close as the opening for the 1 April period. Older carried marks are now permitted in the explicitly estimated Dashboard scenario, with long-gap warnings; absent values and external-flow completeness are not established by this assumption.
+
+Period-return date selection should have an explicit Calculate XIRR action and a visible combined return, not only individual holding percentages.
+
+**Why:** The user specifically requested the missing button and combined figure in Equity Mutual Funds after selecting two dates.
+
+**How to apply:** Date edits invalidate the displayed result until calculation is requested. Aggregate scoped dated cash flows, including exited investments; separate currencies and disclose partial coverage. Do not use only current holdings or a weighted average of percentages.

@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 
 const DEFAULT_START_DATE = "2026-04-01";
 const finite = (value: unknown): number | null =>
@@ -22,12 +23,13 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
   portfolios: any[];
 }) {
   const [startDate, setStartDate] = useState(DEFAULT_START_DATE);
+  const [requested, setRequested] = useState<{ from: string; to: string } | null>(null);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const valid = !!date && !!startDate && assetDateToIso(startDate) === startDate &&
     assetDateToIso(date) === date && startDate < date && date <= today;
   const query = useQuery<any>({
     queryKey: ["mf-consolidated", "holdings-date", startDate, date],
-    enabled: valid,
+    enabled: valid && requested?.from === startDate && requested.to === date,
     staleTime: 60_000,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -44,9 +46,30 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
     },
   });
   // Never substitute the live holdings response for a historical response.
-  const matchesPeriod = valid && query.data?.from === startDate && query.data?.to === date;
-  const investments = (matchesPeriod ? query.data.investments : [])
-    .filter((row: any) => matchesOwner(row) && row.closingUnits !== 0);
+  const submitted = valid && requested?.from === startDate && requested.to === date;
+  const matchesPeriod = submitted && query.data?.from === startDate && query.data?.to === date;
+  const scopeInvestments: PeriodInvestmentRow[] = (matchesPeriod ? query.data.investments : [])
+    .filter((row: any) => matchesOwner(row));
+  // Exited funds still belong in the period return, including their sale receipts.
+  const investments = scopeInvestments.filter((row: any) => row.closingUnits !== 0);
+  const combined = [...new Set(scopeInvestments.map(row => row.currency))].map(currency =>
+    aggregatePeriodRows(scopeInvestments.filter(row => row.currency === currency),
+      "MUTUAL_FUND", currency, startDate, date));
+  const groupXirr = Object.fromEntries([...new Set(investments.map(row => row.entityId || "unassigned"))].map(id => {
+    const members = scopeInvestments.filter(row => (row.entityId || "unassigned") === id);
+    const currencies = [...new Set(members.map(row => row.currency))];
+    const total = currencies.length === 1
+      ? aggregatePeriodRows(members, "MUTUAL_FUND", currencies[0], startDate, date) : null;
+    return [id, {
+      status: total?.irrPct != null ? "calculated" as const : "unavailable" as const,
+      value: total?.irrPct ?? null,
+      reason: currencies.length > 1 ? "See the separate currency totals above." : "Insufficient dated cash flows.",
+      label: total?.complete ? "Combined period XIRR" : "Partial estimated period XIRR",
+      description: "Calculated from pooled dated cash flows, including exited funds—not an average of percentages.",
+      partial: total ? !total.complete : true,
+      positionCount: total?.investmentCount, totalPositionCount: members.length,
+    }];
+  }));
   const rows: ChevronRow[] = investments.map((row: any) => {
     const quantity = finite(row.closingUnits);
     const value = finite(row.endValue);
@@ -84,6 +107,7 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
           aria-label="Equity mutual funds XIRR start date" data-testid="input-mf-xirr-start-date"
           max={date || today} value={startDate}
           onChange={event => {
+            setRequested(null);
             setStartDate(event.target.value);
             if (!date) onChange(today);
           }} />
@@ -93,13 +117,19 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
         <Input id="mf-holdings-date" type="date" className="w-44"
           aria-label="Equity mutual funds holdings date" data-testid="input-mf-holdings-date"
           min={startDate || undefined} max={today} value={date || today}
-          onChange={event => onChange(event.target.value)} />
+          onChange={event => { setRequested(null); onChange(event.target.value); }} />
       </div>
-      <Button variant="outline" onClick={() => onChange("")}
+      <Button disabled={!valid || query.isFetching} data-testid="button-mf-calculate-xirr"
+        onClick={() => {
+          if (submitted) void query.refetch();
+          else setRequested({ from: startDate, to: date });
+        }}>{query.isFetching ? "Calculating…" : "Calculate XIRR"}</Button>
+      <Button variant="outline" onClick={() => { setRequested(null); onChange(""); }}
         data-testid="button-mf-current-holdings">Current holdings</Button>
     </div>
     {date && (
       !valid ? <p role="alert">Choose valid start and end dates. The end date must be after the start date and no later than {formatAssetDate(today)}.</p>
+      : !submitted ? <p className="text-sm text-muted-foreground">Click Calculate XIRR to calculate the selected period.</p>
       : query.isError ? <Card><CardContent className="flex items-center justify-between gap-3 p-5">
         <p role="alert">{(query.error as Error).message}</p>
         <Button variant="outline" onClick={() => void query.refetch()}>Retry dated funds</Button>
@@ -109,6 +139,11 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
         <div className="rounded-md border p-3 text-sm space-y-1">
           <p>Holdings as of {formatAssetDate(date)} · {rows.length} funds</p>
           <p data-testid="mf-xirr-period">Period XIRR: {formatAssetDate(startDate)} to {formatAssetDate(date)} (annualised)</p>
+          {combined.map(total => <div key={total.currency} data-testid={`mf-combined-xirr-${total.currency}`}>
+            <p className="font-semibold">{total.complete ? "Combined period XIRR" : "Partial estimated combined period XIRR"} ({total.currency}): {total.irrPct == null ? "Unavailable" : `${total.irrPct.toFixed(2)}%`}</p>
+            <p className="text-xs text-muted-foreground">{total.investmentCount} supported · {total.excludedCount} excluded. Includes exited funds and their recorded receipts. Calculated from pooled cash flows, not an average of fund XIRRs.
+              {!total.complete && " This partial estimate is not the return of the entire selected scope."}</p>
+          </div>)}
           {summaries.map(summary => <p key={summary.currency} data-testid={`mf-dated-total-${summary.currency}`}>
             Historical value ({summary.currency}): {summary.value == null ? "Unavailable — incomplete coverage" : money(summary.value, summary.currency)}
           </p>)}
@@ -117,7 +152,7 @@ export function FundHoldingsDateFilter({ date, onChange, matchesOwner, viewMode,
         {!rows.length ? <p className="p-5 text-center text-muted-foreground">No fund holdings match this date and owner filter.</p>
           : viewMode === "list" ? <ChevronHoldingsTable rows={rows}
             testIdPrefix="mf-dated" xirrLabel="Period XIRR"
-            groupXirr={{}} requireCompleteFinancialTotals rowSort="name" />
+            groupXirr={groupXirr} requireCompleteFinancialTotals rowSort="name" />
           : <div className="grid gap-4 md:grid-cols-2">{accounts.map(account => {
             const members = investments.filter((row: any) =>
               `${row.accountId || ""}:${row.entityId || ""}:${row.currency}` === account);
