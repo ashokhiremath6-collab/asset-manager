@@ -14,3 +14,9 @@ description: Approved calendar-date selection for statement-based history and pe
 **Why:** A single combined period label would otherwise hide different measurable intervals across funds.
 
 **How to apply:** Individual supported returns can remain visible with their own actual dates. Suppress the combined rate for differing actual windows or incomplete scope; retain currency separation. Generic historical reports and dashboard bridges keep their existing policies unless explicitly opted into nearest-statement windows. Direct Stocks and Mutual Funds retain their dated market-price/NAV approach.
+
+For the April-to-date overall portfolio calculation, the user authorised treating early-next-month statements (for example 1 or 6 April) as the preceding month's closing position when that is their reporting basis.
+
+**Why:** The user explained that small differences in statement dates ordinarily reflect monthly reporting, rather than different economic valuation boundaries, and explicitly authorised this normalisation.
+
+**How to apply:** Disclose source and assumed reporting dates, preserve saved records, and keep actual cash-flow dates unchanged. Treat the 31 March close as the opening for the 1 April period. This assumption does not establish absent valuations, permit stale balances to be carried indefinitely, or certify external-flow coverage.
