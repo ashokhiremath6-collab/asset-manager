@@ -118,10 +118,10 @@ export function aggregatePeriodRows(
   };
 }
 
-/** Strict reports require a common window; opted-in estimates disclose pooled actual windows. */
+/** Estimates disclose pooled actual windows; strict consumers can explicitly opt out. */
 export function aggregateStatementPeriodRows(
   rows: PeriodInvestmentRow[], assetClass: string, currency: string, from: string, to: string,
-  allowApproximation = false,
+  allowApproximation = true,
 ): PeriodAggregateRow {
   const total = aggregatePeriodRows(rows, assetClass, currency, from, to);
   const windows = new Set(rows.filter(row => row.status === "ok")

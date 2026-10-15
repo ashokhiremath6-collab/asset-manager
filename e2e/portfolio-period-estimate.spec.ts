@@ -38,12 +38,12 @@ test("calculation is explicit, dates are validated, and six expense receipts are
   expect(new URL(requests[1]).searchParams.get("entityIds")).toBe("fixture-owner");
 });
 
-test("incomplete coverage never displays a supplied rate as overall XIRR and errors can retry", async ({ page }) => {
+test("partial coverage displays an explicitly partial estimate and errors can retry", async ({ page }) => {
   let calls = 0;
   await page.route("**/api/dashboard/portfolio-estimate?*", route => {
     calls++;
     if (calls === 1) return route.fulfill({ status: 500, json: { message: "Temporary read failure" } });
-    return route.fulfill({ json: { ...result, complete: false, closingValue: null,
+    return route.fulfill({ json: { ...result, complete: false, includedCount: 1, excludedCount: 1,
       issues: ["Fixture bank: missing supported closing value."] } });
   });
   await page.goto("/portfolio-period-estimate-test.html");
@@ -53,8 +53,9 @@ test("incomplete coverage never displays a supplied rate as overall XIRR and err
   await expect(page.getByText("Temporary read failure")).toBeVisible();
   expect(calls).toBe(1);
   await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.getByText("Incomplete dated valuation coverage")).toBeVisible();
-  await expect(page.getByText("23.12%")).toHaveCount(0);
+  await expect(page.getByText("Partial estimated annualised XIRR", { exact: true })).toBeVisible();
+  await expect(page.getByText("23.12%")).toBeVisible();
+  await expect(page.getByText(/Not the whole portfolio/)).toBeVisible();
   await page.getByText("Review gaps, asset classes & valuation source dates", { exact: true }).click();
   await expect(page.getByText("Fixture bank: missing supported closing value.")).toBeVisible();
 });

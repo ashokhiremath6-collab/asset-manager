@@ -90,8 +90,8 @@ export function PrivateEquityHistoryPanel({ matches, scopeLabel }: {
             <p>{(bridge || period) && <>Opening {money(total.startValue, total.currency)} · </>}
               Closing {money(total.endValue, total.currency)}</p>
             {(bridge || period) && <p>Gain after recorded distributions and tax payments: {money(total.gain, total.currency)}</p>}
-            {period && <p>Combined statement-based period XIRR: {total.irrPct == null ? "Unavailable" : `${total.irrPct.toFixed(2)}%`}</p>}
-            {period && total.complete && total.irrPct == null && <p className="text-amber-700">Actual statement windows differ or no valid XIRR exists.</p>}
+            {period && <p>{!total.complete ? "Partial estimated combined" : "Estimated combined"} statement-based period XIRR: {total.irrPct == null ? "Unavailable" : `${total.irrPct.toFixed(2)}%`}</p>}
+            {period && total.irrPct == null && <p className="text-amber-700">No usable combination of dated values and cash flows produces a valid XIRR.</p>}
           </> : <p>Valuation unavailable, not a zero portfolio value.</p>}
         </section>)}
         <div className="grid min-w-0 gap-3 lg:grid-cols-2">

@@ -67,9 +67,9 @@ export function AlternativesHistoryPanel({ matches, scopeLabel }: {
           <strong>{total.currency} · {total.investmentCount} supported · {total.excludedCount} unavailable</strong>
           <p>Opening {money(total.startValue, total.currency)} · Closing {money(total.endValue, total.currency)}
             {!total.complete && " · Known subtotal only, not a complete portfolio value"}</p>
-          {mode === "period" && <p>Combined statement-based period XIRR: {total.irrPct == null ? "Unavailable" : `${total.irrPct.toFixed(2)}%`}</p>}
+          {mode === "period" && <p>{!total.complete ? "Partial estimated combined" : "Estimated combined"} statement-based period XIRR: {total.irrPct == null ? "Unavailable" : `${total.irrPct.toFixed(2)}%`}</p>}
           {mode === "period" && total.irrPct == null && <p className="text-amber-700">
-            Complete evidence and a common actual statement window are required; a valid XIRR may not exist.
+            No usable combination of dated values and cash flows produces a valid XIRR.
           </p>}
         </section>)}
         {!rows.length && <p>No Alternatives statements match this owner scope.</p>}

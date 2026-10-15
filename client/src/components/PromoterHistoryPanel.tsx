@@ -81,8 +81,8 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
           <strong>Combined {label} period XIRR ({total.currency}): {total.irrPct == null ? "Unavailable" :
             `${total.irrPct.toFixed(2)}%`}</strong>
           <p>{total.investmentCount} supported · {total.excludedCount} unavailable in this scope.</p>
-          {!total.complete && <p className="text-amber-700">Incomplete dated evidence; no whole-portfolio return is shown.</p>}
-          {total.complete && total.irrPct == null && <p className="text-amber-700">No combined rate: actual statement windows differ or no valid XIRR exists.</p>}
+          <p className="text-xs text-muted-foreground">{!total.complete ? "Partial estimate: unavailable investments are excluded." : "Estimated return using actual statement dates."} Different statement windows do not block aggregation.</p>
+          {total.irrPct == null && <p className="text-amber-700">No usable combination of dated values and cash flows produces a valid XIRR.</p>}
         </section>)}
         {period && !rows.length && <p>No {label} dated positions match this scope.</p>}
         {totals.map(total => <section key={total.currency} className="rounded border p-3 text-sm">

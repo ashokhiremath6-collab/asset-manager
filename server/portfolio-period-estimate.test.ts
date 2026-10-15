@@ -49,14 +49,17 @@ test("XIRR ignores all internal flows and includes expenses exactly once", async
 
 test("missing values, unsupported dates and excluded classes cannot produce a whole-portfolio rate", async () => {
   for (const patch of [{ endValue: null }, { endValuationDate: null },
-    { endValuationDate: "2025-09-30" }, { status: "unavailable" as const }]) {
+    { endValuationDate: "invalid" }, { status: "unavailable" as const }]) {
     const result = await buildPortfolioPeriodEstimate(report([row(patch)]), window, noFx);
     assert.equal(result.complete, false);
     assert.equal(result.irrPct, null);
   }
   const excluded = report([row()]);
   excluded.excludedAssetClasses.push({ assetClass: "ART", reason: "No dated mark" });
-  assert.equal((await buildPortfolioPeriodEstimate(excluded, window, noFx)).irrPct, null);
+  const partial = await buildPortfolioPeriodEstimate(excluded, window, noFx);
+  assert.notEqual(partial.irrPct, null);
+  assert.equal(partial.complete, false);
+  assert.match(partial.issues.join(" "), /Partial portfolio estimate/);
   assert.equal((await buildPortfolioPeriodEstimate(report([]), window, noFx)).irrPct, null);
 });
 
@@ -104,6 +107,39 @@ test("endpoint is tenant-scoped, read-only and does not use current dashboard to
   const panel = readFileSync(new URL("../client/src/components/PortfolioPeriodEstimate.tsx", import.meta.url), "utf8");
   assert.match(panel, /enabled: isOpen && submittedRange !== null/);
   assert.match(panel, /normalizedIds \?\? null/);
-  assert.match(panel, /estimate\.complete && estimate\.irrPct != null/);
+  assert.match(panel, /Partial estimated annualised XIRR/);
+  assert.match(panel, /estimate\.irrPct != null/);
   assert.match(panel, /retry: false/);
+});
+
+test("dashboard estimates accept older statement dates across asset classes and retain source dates", async () => {
+  for (const assetClass of ["DIRECT_EQUITY", "MUTUAL_FUND", "EQUITY_ETF", "DEBT_FUNDS",
+    "SHORT_TERM_FUNDS", "PMS", "PRIVATE_EQUITY", "ALTERNATIVES", "PROMOTER", "IIFL",
+    "FOREIGN_STOCKS", "FIXED_INCOME", "PRIVATE_INVESTMENTS", "INSURANCE_INVESTMENT", "REAL_ESTATE", "BANK_CASH"]) {
+    const result = await buildPortfolioPeriodEstimate(report([row({
+      assetClass, startValuationDate: "2025-12-31", endValuationDate: "2026-08-31",
+    })]), window, noFx);
+    assert.ok(Number.isFinite(result.irrPct), assetClass);
+    assert.equal(result.valuationRows[0].startValuationDate, "2025-12-31");
+    assert.match(result.issues.join(" "), /Large date gaps/);
+  }
+});
+
+test("partial dashboard estimate uses a matched subset, never unrelated one-sided totals", async () => {
+  const rows = [
+    row({ key: "pair", startValue: 100_000_000, endValue: 82_000_000 }),
+    row({ key: "open-only", startValue: 900_000_000, endValue: null }),
+    row({ key: "close-only", startValue: null, endValue: 500_000_000 }),
+  ];
+  const before = JSON.stringify(rows);
+  const result = await buildPortfolioPeriodEstimate(report(rows), window, noFx,
+    { total: 1_000_000_000, source: "Reviewed opening", sourceDate: "2026-04-06" });
+  assert.equal(result.complete, false);
+  assert.equal(result.openingValue, 100_000_000);
+  assert.equal(result.closingValue, 82_000_000);
+  assert.equal(result.includedCount, 1);
+  assert.equal(result.excludedCount, 2);
+  assert.ok(Math.abs(result.irrPct!) < 0.00001);
+  assert.equal(result.openingSource, null);
+  assert.equal(JSON.stringify(rows), before);
 });

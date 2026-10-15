@@ -23,6 +23,8 @@ type PortfolioEstimate = {
   gain: number | null;
   irrPct: number | null;
   complete: boolean;
+  includedCount?: number;
+  excludedCount?: number;
   issues: string[];
   classes: Array<{
     assetClass: string;
@@ -201,13 +203,14 @@ export function PortfolioPeriodEstimate({
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-md border bg-background p-3">
-                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Annualised XIRR</p>
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{estimate.complete ? "Estimated annualised XIRR" : "Partial estimated annualised XIRR"}</p>
                 <p className="mt-1 font-mono text-lg font-semibold tabular-nums" data-private>
-                  {estimate.complete && estimate.irrPct != null
+                  {estimate.irrPct != null
                     ? `${estimate.irrPct.toFixed(2)}%`
                     : "Unavailable"}
                 </p>
-                {!estimate.complete && <p className="text-[11px] text-muted-foreground">Incomplete dated valuation coverage</p>}
+                {!estimate.complete && <p className="text-[11px] text-muted-foreground">Not the whole portfolio. Only matching opening/closing coverage is included; full assumed expenses retained.</p>}
+                {estimate.includedCount != null && <p className="text-[11px] text-muted-foreground">{estimate.includedCount} investments included · {estimate.excludedCount ?? 0} excluded. Unsupported classes are listed in the gaps below.</p>}
               </div>
               <div className="rounded-md border bg-background p-3">
                 <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Opening value</p>

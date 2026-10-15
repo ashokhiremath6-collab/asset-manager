@@ -185,7 +185,7 @@ export function registerLrsPeriodPerformanceRoute(app: Express, deps: Deps) {
       const total = (nearestStatements ? aggregateStatementPeriodRows : aggregatePeriodRows)(
         investments, "FOREIGN_STOCKS", "INR", from, to);
       res.json({ from, to, investments, dates: data.dates, excludedCash: data.excludedCash,
-        total: { ...total, irrPct: total.complete ? total.irrPct : null } });
+        total });
     } catch (error: any) {
       res.status(error.status || 500).json({ message: error.status === 400
         ? error.message : "Could not calculate LRS period returns. Please retry." });

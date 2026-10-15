@@ -12757,6 +12757,8 @@ export async function registerRoutes(
         entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
         requireExactPmsBoundaries: !!intelligence || isBridgeRequest,
         allowEstimatedPmsBoundaries: isBridgeRequest,
+        nearestPmsStatements: isPortfolioEstimate,
+        pmsStatementThroughDate: todayIst,
         carryForeignSnapshotPositions: isBridgeRequest,
       };
       let report = await buildPeriodPerformanceReport(performanceOptions);

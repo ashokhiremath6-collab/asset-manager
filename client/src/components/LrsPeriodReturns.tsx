@@ -68,10 +68,10 @@ export function LrsPeriodReturns({ entityIds, includeUnassigned, advisorId, inve
       {report && !query.isFetching && <>
         <p className="font-medium">Statement-based period XIRR — selected dates: {from} to {to} · annualised XIRR in INR</p>
         <section className="rounded border p-3" data-testid="lrs-period-combined">
-          <strong>Combined investment period XIRR: {report.total.irrPct == null ? "Unavailable" : `${report.total.irrPct.toFixed(2)}%`}</strong>
+          <strong>{!report.total.complete ? "Partial estimated combined" : "Estimated combined"} investment period XIRR: {report.total.irrPct == null ? "Unavailable" : `${report.total.irrPct.toFixed(2)}%`}</strong>
           <p>{report.total.investmentCount} supported · {report.total.excludedCount} unavailable</p>
-          {!report.total.complete && <p className="text-amber-700">Incomplete evidence; no complete investment-scope return is shown.</p>}
-          {report.total.complete && report.total.irrPct == null && <p className="text-amber-700">Actual statement windows differ or no valid XIRR exists; no combined rate is shown.</p>}
+          {!report.total.complete && <p className="text-amber-700">Partial estimate: unavailable investments are excluded, not treated as zero.</p>}
+          {report.total.irrPct == null && <p className="text-amber-700">No usable combination of dated values and cash flows produces a valid XIRR.</p>}
           <p className="text-xs text-muted-foreground">
             Combines actual investment cash flows, not average returns. Liquidity cash is excluded ({report.excludedCash} positions).
             This is an investment-only return, not the return of the entire LRS account including cash.

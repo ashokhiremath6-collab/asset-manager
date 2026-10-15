@@ -53,12 +53,18 @@ export async function buildPortfolioPeriodEstimate(
     throw new Error("Portfolio estimate valuation boundaries do not match.");
   // Existing adapters own identity, quantity, correction and provenance checks.
   // Only independent balance-sheet evidence may bypass missing cash-flow history.
+  // Older dated marks are permitted for this explicitly approximate scenario.
   const projection: DashboardBridgeInput = {
     ...report,
     investments: report.investments.map(row => {
       const independent = row.status === "ok" || row.boundaryValuesIndependent === true;
-      const opening = independent && monthlyMarkSupported(row.startValuationDate, window.openingDate, row.valuationEstimated);
-      const closing = independent && monthlyMarkSupported(row.endValuationDate, window.closingDate, row.valuationEstimated);
+      const dated = (source: string | null) => !!source &&
+        /^\d{4}-\d{2}-\d{2}$/.test(source) &&
+        Number.isFinite(Date.parse(`${source}T00:00:00Z`)) &&
+        iso(new Date(`${source}T00:00:00Z`)) === source &&
+        source <= new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const opening = independent && dated(row.startValuationDate);
+      const closing = independent && dated(row.endValuationDate);
       return { ...row, boundaryValuesIndependent: true,
         startValue: opening ? row.startValue : null, endValue: closing ? row.endValue : null,
         startFxDate: window.openingDate, endFxDate: window.closingDate,
@@ -69,33 +75,47 @@ export async function buildPortfolioPeriodEstimate(
   const sheet = await buildDatedInrBridge(projection, getFx);
   const openingOverride = approvedOpening && Number.isFinite(approvedOpening.total) &&
     approvedOpening.total > 0 ? approvedOpening : null;
-  const openingValue = openingOverride?.total ?? (sheet.total.startComplete ? sheet.total.startValue : null);
-  const closingValue = sheet.total.endComplete ? sheet.total.endValue : null;
+  // In partial estimates use the SAME investment set at both ends. Summing
+  // unrelated one-sided subtotals would invent a gain from coverage changes.
+  const paired = sheet.classes.flatMap(group => group.rows).filter(row =>
+    row.startValue != null && row.endValue != null);
+  const fullClosing = sheet.total.endComplete;
+  const useOpeningOverride = !!openingOverride && fullClosing;
+  const openingValue = useOpeningOverride ? openingOverride!.total :
+    paired.length ? paired.reduce((sum, row) => sum + row.startValue!, 0) : null;
+  const closingValue = useOpeningOverride ? sheet.total.endValue :
+    paired.length ? paired.reduce((sum, row) => sum + row.endValue!, 0) : null;
   const complete = openingValue != null && openingValue > 0 && closingValue != null && closingValue >= 0;
   const flows = [
     { date: new Date(`${window.openingDate}T00:00:00Z`), amount: -(openingValue ?? 0) },
     ...window.withdrawals.map(row => ({ date: new Date(`${row.date}T00:00:00Z`), amount: row.amount })),
     { date: new Date(`${window.closingDate}T00:00:00Z`), amount: closingValue ?? 0 },
   ];
+  const coverageComplete = complete && (useOpeningOverride || sheet.total.startComplete) && fullClosing;
   const rate = complete ? calculateXIRR(flows) : null;
   const issues: string[] = [];
   if (openingValue == null) issues.push("Complete opening valuation unavailable. Known opening amounts are a subtotal, not total wealth.");
   if (openingValue != null && openingValue <= 0) issues.push("A positive opening portfolio value is required for this no-additions estimate.");
   if (closingValue == null) issues.push("Complete closing valuation unavailable. Known closing amounts are a subtotal, not total wealth.");
   if (complete && rate == null) issues.push("The supplied values do not produce a solvable XIRR.");
+  if (!coverageComplete && paired.length) issues.push("Partial portfolio estimate: only investments with usable opening AND closing values are included. The full selected-scope expense assumption is retained; this is not the whole-portfolio return.");
   for (const row of sheet.classes) {
     issues.push(...row.reasons.map(reason => `${row.assetClass}: ${reason}`));
     for (const mark of row.rows) {
-      const missing = [!openingOverride && mark.startValue == null ? "opening" : "",
+      const missing = [!useOpeningOverride && mark.startValue == null ? "opening" : "",
         mark.endValue == null ? "closing" : ""].filter(Boolean);
       if (missing.length) issues.push(`${mark.name}: missing supported ${missing.join(" and ")} value. ${mark.reasons.join(" ")}`.trim());
+      if (mark.startValuationDate !== window.openingDate || mark.endValuationDate !== window.closingDate)
+        issues.push(`${mark.name}: estimated boundaries use source dates ${mark.startValuationDate || "unavailable"} and ${mark.endValuationDate || "unavailable"}; values are carried to the selected boundaries without interpolation. Large date gaps can materially affect the estimate.`);
     }
   }
   return { ...window, openingValue, closingValue,
     knownOpeningSubtotal: sheet.total.startValue, knownClosingSubtotal: sheet.total.endValue,
     gain: complete ? closingValue! - openingValue! + window.withdrawalTotal : null,
-    irrPct: rate == null ? null : rate * 100, complete,
-    openingSource: openingOverride ? `${openingOverride.source} (source ${openingOverride.sourceDate}; estimated month-end opening)` : null,
+    irrPct: rate == null ? null : rate * 100, complete: coverageComplete,
+    includedCount: useOpeningOverride ? sheet.classes.flatMap(group => group.rows).filter(row => row.endValue != null).length : paired.length,
+    excludedCount: sheet.classes.flatMap(group => group.rows).length - (useOpeningOverride ? sheet.classes.flatMap(group => group.rows).filter(row => row.endValue != null).length : paired.length),
+    openingSource: useOpeningOverride ? `${openingOverride!.source} (source ${openingOverride!.sourceDate}; estimated month-end opening)` : null,
     issues: [...new Set(issues)],
     classes: sheet.classes.map(({ assetClass, startValue, endValue, startComplete, endComplete }) =>
       ({ assetClass, startValue, endValue, startComplete, endComplete })),

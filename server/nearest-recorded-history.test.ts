@@ -92,10 +92,19 @@ test("Alternatives uses saved snapshots and linked cash movements, not acquisiti
   assert.equal(result.investments[0].startValue, 100);
 });
 
-test("combined statement return requires the same actual window and complete evidence", () => {
+test("all statement asset classes pool differing windows and label partial estimates", () => {
   const row = pe().investments[0];
   const other = { ...row, key: "other", endValuationDate: "2026-09-29" };
-  assert.equal(aggregateStatementPeriodRows([row, other], "PRIVATE_EQUITY", "INR", from, to).irrPct, null);
-  assert.equal(aggregateStatementPeriodRows([row, { ...row, status: "unavailable" }], "PRIVATE_EQUITY", "INR", from, to).irrPct, null);
+  for (const assetClass of ["PRIVATE_EQUITY", "ALTERNATIVES", "PROMOTER", "IIFL", "FOREIGN_STOCKS",
+    "FIXED_INCOME", "PRIVATE_INVESTMENTS", "INSURANCE_INVESTMENT", "REAL_ESTATE", "PMS"]) {
+    const combined = aggregateStatementPeriodRows([row, other], assetClass, "INR", from, to);
+    assert.ok(Number.isFinite(combined.irrPct), assetClass);
+    assert.equal(combined.statementWindowEstimated, true);
+    const partial = aggregateStatementPeriodRows([row, { ...row, status: "unavailable" }], assetClass, "INR", from, to);
+    assert.ok(Number.isFinite(partial.irrPct), assetClass);
+    assert.equal(partial.complete, false);
+    assert.equal(partial.excludedCount, 1);
+  }
+  assert.equal(aggregateStatementPeriodRows([row, other], "PRIVATE_EQUITY", "INR", from, to, false).irrPct, null);
   assert.equal(aggregateStatementPeriodRows([row, { ...row, key: "other" }], "PRIVATE_EQUITY", "INR", from, to).irrPct, row.irrPct);
 });
