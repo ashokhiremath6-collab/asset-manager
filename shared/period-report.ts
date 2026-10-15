@@ -59,6 +59,7 @@ export interface PeriodAggregateRow {
   excludedCount: number;
   complete: boolean;
   estimatedCount?: number;
+  statementWindowEstimated?: boolean;
 }
 
 /**
@@ -117,12 +118,18 @@ export function aggregatePeriodRows(
   };
 }
 
-/** A single period label cannot cover funds with different observed windows. */
+/** Strict reports require a common window; opted-in estimates disclose pooled actual windows. */
 export function aggregateStatementPeriodRows(
   rows: PeriodInvestmentRow[], assetClass: string, currency: string, from: string, to: string,
+  allowApproximation = false,
 ): PeriodAggregateRow {
   const total = aggregatePeriodRows(rows, assetClass, currency, from, to);
   const windows = new Set(rows.filter(row => row.status === "ok")
     .map(row => `${row.startValuationDate}|${row.endValuationDate}`));
+  if (allowApproximation) {
+    // Pool dated capital and receipts, never average individual percentages.
+    // Retain actual statement dates; differing windows are an explicit estimate.
+    return { ...total, statementWindowEstimated: windows.size > 1 || !total.complete };
+  }
   return { ...total, irrPct: total.complete && windows.size === 1 ? total.irrPct : null };
 }

@@ -1,4 +1,4 @@
-import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
+import { aggregateStatementPeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 
 export function selectPmsPeriodRows(
   rows: PeriodInvestmentRow[],
@@ -13,8 +13,7 @@ export function selectPmsPeriodRows(
 
 export function summarizePmsPeriodRows(rows: PeriodInvestmentRow[], openingDate: string, endDate: string) {
   return [...new Set(rows.map(row => row.currency))].map(currency => {
-    const total = aggregatePeriodRows(rows.filter(row => row.currency === currency),
-      "PMS", currency, openingDate, endDate);
-    return { ...total, irrPct: total.complete ? total.irrPct : null };
+    return aggregateStatementPeriodRows(rows.filter(row => row.currency === currency),
+      "PMS", currency, openingDate, endDate, true);
   });
 }

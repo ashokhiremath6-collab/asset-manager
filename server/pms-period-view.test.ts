@@ -87,7 +87,7 @@ test("PMS combined return uses real cash flows and keeps currencies separate", a
   assert.equal(filtered[0].accountId, "a");
 });
 
-test("Missing opening evidence and flows after last closing statement suppress whole-scope XIRR", async () => {
+test("Missing evidence stays unavailable while supported PMS rows retain a labelled partial estimate", async () => {
   const missing = await report({ snapshots: [snap("close", "a", "2026-09-30", 110)] });
   assert.equal(missing.investments[0].status, "unavailable");
   assert.equal(summarizePmsPeriodRows(missing.investments, missing.openingDate, missing.endDate)[0].irrPct, null);
@@ -100,7 +100,32 @@ test("Missing opening evidence and flows after last closing statement suppress w
   const valid = (await report()).investments[0];
   const [partial] = summarizePmsPeriodRows([valid, gap.investments[0]], gap.openingDate, gap.endDate);
   assert.equal(partial.complete, false);
-  assert.equal(partial.irrPct, null);
+  assert.ok(Number.isFinite(partial.irrPct));
+  assert.equal(partial.excludedCount, 1);
+  assert.equal(partial.statementWindowEstimated, true);
+});
+
+test("PMS differing statement windows produce a disclosed pooled estimate without changing records", async () => {
+  const result = await report({
+    nearestPmsStatements: true,
+    portfolios: [portfolio("a"), portfolio("b")],
+    snapshots: [
+      snap("ao", "a", "2026-03-31", 100), snap("ac", "a", "2026-09-30", 110),
+      snap("bo", "b", "2026-05-13", 900), snap("bc", "b", "2026-10-01", 950),
+    ],
+    pmsStatementThroughDate: "2026-10-15",
+    pmsCashFlows: [{ portfolioId: "b", date: "2026-06-01", type: "DISTRIBUTION", amount: 5 }],
+  });
+  const before = JSON.stringify(result.investments);
+  const [total] = summarizePmsPeriodRows(result.investments, result.openingDate, result.endDate);
+  assert.equal(total.complete, true);
+  assert.equal(total.statementWindowEstimated, true);
+  assert.ok(Number.isFinite(total.irrPct));
+  assert.equal(total.withdrawn, 5);
+  assert.notEqual(total.irrPct, (result.investments[0].irrPct! + result.investments[1].irrPct!) / 2);
+  assert.equal(JSON.stringify(result.investments), before);
+  assert.equal(result.assetClasses[0].irrPct, total.irrPct);
+  assert.equal(result.totals[0].irrPct, total.irrPct);
 });
 
 test("PMS re-import history combines statements across the same owner and fund", async () => {

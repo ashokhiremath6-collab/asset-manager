@@ -4,8 +4,8 @@ import { StatementDateBasis, StatementDatePolicy } from "@/components/StatementD
 import { useQuery } from "@tanstack/react-query";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { api } from "@/lib/api";
-import { selectPmsPeriodRows } from "@/lib/pms-period-view";
-import { aggregateStatementPeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
+import { selectPmsPeriodRows, summarizePmsPeriodRows } from "@/lib/pms-period-view";
+import { type PeriodInvestmentRow } from "@shared/period-report";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,8 +38,7 @@ export default function PmsPeriodReturns({ entityName, search }: { entityName: s
   const report = requested?.start === start && requested.end === end &&
     query.data?.startDate === start && query.data.endDate === end ? query.data : null;
   const rows = selectPmsPeriodRows(report?.investments || [], entityName, search);
-  const totals = report ? [...new Set(rows.map(row => row.currency))].map(currency =>
-    aggregateStatementPeriodRows(rows.filter(row => row.currency === currency), "PMS", currency, start, end)) : [];
+  const totals = report ? summarizePmsPeriodRows(rows, start, end) : [];
   return <HistoryWorkspace label="PMS" scope={scope.label} period={
     <section className="space-y-4" data-testid="pms-period-returns">
     <div>
@@ -64,17 +63,18 @@ export default function PmsPeriodReturns({ entityName, search }: { entityName: s
       Cash flows outside those actual dates are not included in this statement-based return.
       The existing since-inception returns below remain unchanged.
     </p>
-    <StatementDatePolicy />
+    <StatementDatePolicy approximateCombined />
     {query.isError && <p role="alert" className="text-sm text-destructive">
       Could not load PMS period returns. If your session expired, sign in again; otherwise use Calculate to retry.
     </p>}
     {report && <>
       <p className="text-sm font-medium">Statement-based period XIRR — selected dates: {start} to {end} · {scope.label} · annualised</p>
       <div className="flex flex-wrap gap-3">{totals.map(total => <div key={total.currency} className="rounded border p-3">
-        <p className="text-sm font-semibold">Combined period XIRR ({total.currency}): {total.irrPct == null ? "Unavailable" : `${total.irrPct.toFixed(2)}%`}</p>
+        <p className="text-sm font-semibold">{!total.complete ? "Partial estimated combined" : total.statementWindowEstimated ? "Estimated combined" : "Combined"} period XIRR ({total.currency}): {total.irrPct == null ? "Unavailable" : `${total.irrPct.toFixed(2)}%`}</p>
         <p className="text-xs text-muted-foreground">{total.investmentCount} supported · {total.excludedCount} unavailable in the displayed scope</p>
-        {!total.complete && <p className="text-xs text-amber-700">Incomplete evidence: no whole-portfolio return is shown.</p>}
-        {total.complete && total.irrPct == null && <p className="text-xs text-amber-700">Actual statement windows differ or no valid XIRR exists; no combined rate is shown.</p>}
+        {!total.complete && <p className="text-xs text-amber-700">Partial estimate: excludes the unavailable investments listed below; not the whole PMS portfolio.</p>}
+        {total.statementWindowEstimated && <p className="text-xs text-muted-foreground">Approximation using each included fund’s actual statement dates and recorded cash flows. Different windows are pooled, not averaged or treated as exact selected-date values. Long statement gaps can materially affect the estimate.</p>}
+        {total.irrPct == null && <p className="text-xs text-amber-700">No usable dated cash-flow combination produces a valid XIRR.</p>}
       </div>)}</div>
       {!rows.length && <p className="text-sm">No PMS history matches the current scope and filters.</p>}
       <div className="overflow-x-auto">

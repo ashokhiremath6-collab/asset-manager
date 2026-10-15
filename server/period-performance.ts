@@ -1022,6 +1022,7 @@ export async function buildPeriodPerformanceReport(
         currency,
         openingDate,
         endDate,
+        nearestPmsStatements && assetClass === "PMS",
       );
     })
     .sort((a, b) => a.assetClass.localeCompare(b.assetClass) || a.currency.localeCompare(b.currency));
@@ -1029,7 +1030,8 @@ export async function buildPeriodPerformanceReport(
   const currencyKeys = Array.from(new Set(investments.map((r) => r.currency)));
   const totals = currencyKeys
     .map((currency) => (nearestPmsStatements ? aggregateStatementPeriodRows : aggregatePeriodRows)(
-      investments.filter((r) => r.currency === currency), "ALL", currency, openingDate, endDate))
+      investments.filter((r) => r.currency === currency), "ALL", currency, openingDate, endDate,
+      nearestPmsStatements && investments.filter(r => r.currency === currency).every(r => r.assetClass === "PMS")))
     .sort((a, b) => a.currency.localeCompare(b.currency));
 
   // Asset classes present in the workspace that this report cannot cover.
