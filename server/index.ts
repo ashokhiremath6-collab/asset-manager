@@ -1,4 +1,5 @@
 import express, { type Request, Response, NextFunction } from "express";
+import { startupGate, serveProductionAssets } from "./asset-delivery";
 import { diagnostic, diagnosticRequests } from "./diagnostic-log";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
@@ -24,13 +25,7 @@ let appReady = false;
 
 const LOADING_HTML = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Equity Decision Desk</title><meta http-equiv="refresh" content="2"></head><body style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:system-ui;background:#0f172a;color:#e2e8f0"><div style="text-align:center"><h2>Starting up...</h2><p>Please wait a moment</p></div></body></html>';
 
-app.use((req, res, next) => {
-  if (!appReady) {
-    res.status(200).type("html").send(LOADING_HTML);
-    return;
-  }
-  next();
-});
+app.use(startupGate(() => appReady, LOADING_HTML));
 
 app.use(diagnosticRequests);
 app.use(
@@ -184,13 +179,7 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
       const fs = await import("fs");
       const distPath = path.resolve(process.cwd(), "dist", "public");
       if (fs.existsSync(distPath)) {
-        app.use(express.static(distPath, { maxAge: "1y", immutable: true, index: false }));
-        app.use("/{*path}", (_req: Request, res: Response) => {
-          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-          res.setHeader("Pragma", "no-cache");
-          res.setHeader("Expires", "0");
-          res.sendFile(path.resolve(distPath, "index.html"));
-        });
+        serveProductionAssets(app, distPath);
         console.log("Static files configured from:", distPath);
       } else {
         console.error("WARNING: dist/public not found at", distPath);
