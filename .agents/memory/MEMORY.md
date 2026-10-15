@@ -134,3 +134,4 @@
 - [Nearest statement windows](nearest-statement-windows.md) — arbitrary dates map to disclosed actual statement windows; combined period XIRR needs complete common boundaries.
 - [Statement reader deadlines](statement-reader-deadlines.md) — one budget across fallback calls; reject late/partial previews, disable SDK retries and never automatically replay financial writes.
 - [Mastertrust performance evidence](mastertrust-performance-evidence.md) — populated manager XIRR tables do not establish client returns; optional yearly columns change TWRR cell positions.
+- [Portfolio working assumptions](portfolio-working-assumptions.md) — estimated consolidated return assumes no additions and ₹30 lakh monthly expenses until actual withdrawals are reconciled.
