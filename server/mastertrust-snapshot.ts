@@ -51,11 +51,26 @@ export function extractMastertrustSnapshot(text: string, pageCount: number): any
   const gain = amountAtLabel("Unrealised Gain/Loss");
   if (Math.abs(money(totals[0][2]) - value) > 0.01 || Math.abs(cost + gain - value) > 0.01)
     throw new Error("Mastertrust snapshot totals do not reconcile. No figures were accepted.");
-  const twrrRow = pages[1].match(/Returns of Client Portfolio \(TWRR Unitised\)\s+(\(?-?[\d.]+\)?)\s+(\(?-?[\d.]+\)?)/);
+  const returnNumber = String.raw`(?:\(-?\d+\.\d+\)|-?\d+\.\d+)`;
+  const twrrRow = pages[1].match(new RegExp(
+    String.raw`Returns of Client Portfolio \(TWRR Unitised\)[ \t]+(${returnNumber}(?:[ \t]+${returnNumber})+)[ \t]*$`, "m"));
+  const twrrValues = twrrRow?.[1].match(new RegExp(returnNumber, "g"));
   const xirrTable = pages[2].split("Performance of the Investment Approach - XIRR")[1]?.split("NOTES:")[0];
-  if (!twrrRow || !xirrTable || /\d+\.\d+/.test(xirrTable) ||
+  // These are aggregate manager statistics, not this client's return or dated
+  // transactions. Validate the known row without promoting it to account XIRR.
+  const approachRowPattern = new RegExp(
+    String.raw`^[ \t]*Master Trust India Growth Investment Approach[ \t]+(${returnNumber})[ \t]+(${returnNumber})[ \t]+(${returnNumber})[ \t]+(${returnNumber})[ \t]*$`, "gm");
+  const approachRows = [...(xirrTable || "").matchAll(approachRowPattern)];
+  const hasApproachFigures = /\d/.test(xirrTable || "");
+  const unexplainedFigures = (xirrTable || "").replace(approachRowPattern, "");
+  if (!twrrValues || !xirrTable ||
+      (hasApproachFigures && (approachRows.length !== 1 || /\d/.test(unexplainedFigures))) ||
       /\bCapital (?:Contribution|Movement)|Transaction Date/i.test(text))
     throw new Error("Mastertrust snapshot includes an unsupported performance or cash-flow table; review the complete source.");
+  const investmentApproachXirr = approachRows.length === 1 ? {
+    reported: money(approachRows[0][1]), minimum: money(approachRows[0][2]),
+    maximum: money(approachRows[0][3]), median: money(approachRows[0][4]),
+  } : null;
   const activationDate = pages[0].match(/Active Date\s+(\d{2}-[A-Za-z]{3}-\d{4})/)?.[1];
   return {
     isPmsDocument: true, mastertrustSummary: {
@@ -63,7 +78,9 @@ export function extractMastertrustSnapshot(text: string, pageCount: number): any
       openingValue: amountAtLabel("Portfolio Value at the beginning of Period/ Activation"),
       periodCapitalInflow: amountAtLabel("Capital Inflow"),
       periodCapitalOutflow: amountAtLabel("Capital Outflow"),
-      reportedPeriodTwrr: money(twrrRow[1]), reportedSinceInceptionTwrr: money(twrrRow[2]),
+      reportedPeriodTwrr: money(twrrValues[0]),
+      reportedSinceInceptionTwrr: money(twrrValues[twrrValues.length - 1]),
+      investmentApproachXirr,
       pagesReviewed: [1, 2, 3],
     },
     statementKind: "account_performance", fundName: name, asOfDate: endDate,

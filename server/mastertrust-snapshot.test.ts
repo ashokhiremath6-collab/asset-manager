@@ -47,6 +47,28 @@ test("partial pages, inconsistent dates, unreconciled totals and nonempty XIRR t
   assert.throws(() => extractMastertrustSnapshot(source + "\fExtra history", 4), /layout/);
 });
 
+test("populated investment-approach statistics do not block or become account XIRR", () => {
+  const withPerformance = source
+    .replace("(4.33) (4.33)", "16.41 (0.73) 21.02 16.41")
+    .replace("Min. Max. Median", "Min. Max. Median\nMaster Trust India Growth Investment Approach 22.60 (2.37) 44.54 18.26");
+  const parsed = extractMastertrustSnapshot(withPerformance, 3);
+  assert.equal(parsed.mastertrustSummary.reportedPeriodTwrr, 16.41);
+  assert.equal(parsed.mastertrustSummary.reportedSinceInceptionTwrr, 16.41,
+    "the second column is 1-year TWRR, not since-inception TWRR");
+  assert.deepEqual(parsed.mastertrustSummary.investmentApproachXirr,
+    { reported: 22.6, minimum: -2.37, maximum: 44.54, median: 18.26 });
+  assert.equal(parsed.irrPct, null);
+  assert.equal(parsed.rSI, null);
+  assert.equal(parsed.initialInvestment, null);
+  assert.deepEqual(parsed.capitalFlows, []);
+  assert.throws(() => extractMastertrustSnapshot(
+    withPerformance.replace("44.54 18.26", "unreadable 18.26"), 3), /unsupported/);
+  assert.throws(() => extractMastertrustSnapshot(
+    withPerformance.replace("NOTES:", "Unknown Strategy 99.00\nNOTES:"), 3), /unsupported/);
+  assert.throws(() => extractMastertrustSnapshot(
+    withPerformance.replace("NOTES:", "Transaction Date 31-May-22 100.00\nNOTES:"), 3), /unsupported/);
+});
+
 test("a stalled reader is invoked once, aborted and releases the request at its deadline", async () => {
   let calls = 0;
   let signal: AbortSignal | undefined;

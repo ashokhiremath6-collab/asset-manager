@@ -497,7 +497,11 @@ async function parsePmsStatementWithinDeadline(
           status: "no_rows_extracted",
           issues: [
             "This summary reports period capital totals, not dated investor transactions. Existing cash-flow history is preserved; this snapshot alone cannot establish calculated XIRR.",
-            `The reported client return is TWRR (${parsed.mastertrustSummary.reportedSinceInceptionTwrr}%), not XIRR. The investment-approach XIRR table is blank.`,
+            `The reported client return is TWRR (${parsed.mastertrustSummary.reportedSinceInceptionTwrr}%), not XIRR. ${
+              parsed.mastertrustSummary.investmentApproachXirr
+                ? "The investment-approach XIRR figures are manager-level statistics, not this account's calculated XIRR."
+                : "The investment-approach XIRR table is blank."
+            }`,
           ],
         };
       }
