@@ -8,6 +8,7 @@ export function connectBankBridge(
   snapshot: Awaited<ReturnType<typeof bankCashSnapshot>>,
   matches: (entityId?: string | null, entityName?: string | null) => boolean,
   ownerNames: Map<string, string>,
+  boundariesOnly = false,
 ) {
   if (snapshot.from !== report.openingDate || snapshot.to !== report.endDate)
     throw new Error("Bank cash bridge boundaries do not match the requested dates.");
@@ -16,8 +17,8 @@ export function connectBankBridge(
     .map(account => {
       const b = account.bridge;
       const endpointsAvailable = account.openingBalance.available && account.closingBalance.available;
-      const available = b.available && endpointsAvailable;
-      const reasons = b.available ? [] : [b.reason];
+      const available = (boundariesOnly || b.available) && endpointsAvailable;
+      const reasons = boundariesOnly || b.available ? [] : [b.reason];
       if (!b.available || !endpointsAvailable) {
         reasons.push(...account.gaps
           .filter(gap => gap.startDate <= snapshot.to && gap.endDate >= snapshot.from)
@@ -29,10 +30,11 @@ export function connectBankBridge(
         name: account.name, entityId: account.entityId, entityName: ownerNames.get(account.entityId) || null,
         assetClass: "BANK_CASH", currency: account.currency,
         status: available ? "ok" : "unavailable", reasons,
-        startValue: available && account.openingBalance.available ? Number(account.openingBalance.balance) : null,
-        endValue: available && account.closingBalance.available ? Number(account.closingBalance.balance) : null,
-        startValuationDate: available && account.openingBalance.available ? account.openingBalance.date : null,
-        endValuationDate: available && account.closingBalance.available ? account.closingBalance.date : null,
+        boundaryValuesIndependent: boundariesOnly,
+        startValue: (available || boundariesOnly) && account.openingBalance.available ? Number(account.openingBalance.balance) : null,
+        endValue: (available || boundariesOnly) && account.closingBalance.available ? Number(account.closingBalance.balance) : null,
+        startValuationDate: (available || boundariesOnly) && account.openingBalance.available ? account.openingBalance.date : null,
+        endValuationDate: (available || boundariesOnly) && account.closingBalance.available ? account.closingBalance.date : null,
         // Credits/debits explain cash movement, not income or investment return.
         invested: available && b.available ? Number(b.credits) : 0,
         withdrawn: available && b.available ? Number(b.debits) : 0,

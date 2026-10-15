@@ -22,6 +22,7 @@ import { assetDateInputValue, assetDateToIso, formatAssetDate } from "../../../s
 import { currentIstIsoDate } from "../../../shared/ist-date";
 import { dashboardAssetClassLabel, DASHBOARD_ASSET_CLASS_LABELS } from "../../../shared/dashboard-bridge";
 import { AprilOpeningReview } from "@/components/AprilOpeningReview";
+import { PortfolioPeriodEstimate } from "@/components/PortfolioPeriodEstimate";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -340,6 +341,7 @@ export default function Dashboard() {
       </div>
 
       <ValuationCoverageNotice coverage={dashboardValuationCoverage} />
+      <PortfolioPeriodEstimate entityIds={entityIds ?? undefined} includeUnassigned={includeUnassigned} scopeLabel={label} />
       {valuationIncomplete && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-800 dark:text-amber-300" data-testid="dashboard-valuation-incomplete">
           <p className="font-semibold">Complete INR valuation unavailable</p>

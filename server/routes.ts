@@ -12592,11 +12592,11 @@ export async function registerRoutes(
   // unavailability instead of guessed values.
   const computePeriodPerformance = async (req: Request, tenantId: string, intelligence?: {
     question: string; intent: import("./portfolio-intelligence").IntelligenceIntent;
-  }) => {
+  }, estimateWindow?: { startDate: string; endDate: string }) => {
       const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
       const currentFy = currentIndianFy(todayIst);
-      const requestedStartDate = intelligence?.intent.start ?? (typeof req.query.startDate === "string" ? req.query.startDate : currentFy.start);
-      const endDate = intelligence?.intent.end ?? (typeof req.query.endDate === "string" ? req.query.endDate : todayIst);
+      const requestedStartDate = estimateWindow?.startDate ?? intelligence?.intent.start ?? (typeof req.query.startDate === "string" ? req.query.startDate : currentFy.start);
+      const endDate = estimateWindow?.endDate ?? intelligence?.intent.end ?? (typeof req.query.endDate === "string" ? req.query.endDate : todayIst);
       if (!isValidIso(requestedStartDate) || !isValidIso(endDate)) {
         throw Object.assign(new Error("startDate and endDate must be valid YYYY-MM-DD dates"), { status: 400 });
       }
@@ -12679,7 +12679,31 @@ export async function registerRoutes(
           type: flow.type,
         })),
       ))).flat();
-      const isBridgeRequest = req.path.endsWith("/dashboard/bridge");
+      const isPortfolioEstimate = req.path.endsWith("/dashboard/portfolio-estimate");
+      const isBridgeRequest = req.path.endsWith("/dashboard/bridge") || isPortfolioEstimate;
+      const statementSources = new Map<string, string>();
+      const pmsIds = new Set(dbData.ports.filter(p => p.type === "PMS").map(p => p.id));
+      const performanceSnapshots = isPortfolioEstimate
+        ? await (async () => {
+          const { statementReportingMonthEnd } = await import("./portfolio-period-estimate");
+          return dbData.snaps.map(snapshot => {
+            if (!snapshot.portfolioId || !pmsIds.has(snapshot.portfolioId)) return snapshot;
+            const sourceDate = assetDateToIso(snapshot.asOfDate);
+            if (!sourceDate) return snapshot;
+            const reportingDate = statementReportingMonthEnd(sourceDate);
+            if (reportingDate === sourceDate) return snapshot;
+            // Do not replace an actual month-end observation with an issue-date
+            // estimate, or choose between conflicting first-week reports.
+            const alternatives = dbData.snaps.filter(other =>
+              other.id !== snapshot.id && other.portfolioId === snapshot.portfolioId &&
+              statementReportingMonthEnd(assetDateToIso(other.asOfDate) || "") === reportingDate);
+            if (alternatives.length) return snapshot;
+            const key = `${snapshot.portfolioId}:${reportingDate}`;
+            const existing = statementSources.get(key);
+            if (!existing || sourceDate > existing) statementSources.set(key, sourceDate);
+            return { ...snapshot, asOfDate: reportingDate };
+          });
+        })() : dbData.snaps;
       const foreignImportedPortfolioIds = new Set(dbData.ports
         .filter(p => p.type === "FOREIGN_STOCKS" && /Imported from Wealth Register Report/i.test(p.description || ""))
         .map(p => p.id));
@@ -12699,8 +12723,8 @@ export async function registerRoutes(
         portfolios: (intelligence && intelligence.intent.assetClass !== "ALL"
           ? dbData.ports.filter(p => p.type === intelligence.intent.assetClass) : dbData.ports)
           .filter(p => p.type !== "DIRECT_EQUITY" &&
-            !(req.path.endsWith("/dashboard/bridge") && p.type === "MUTUAL_FUND")),
-        snapshots: dbData.snaps,
+            !(isBridgeRequest && p.type === "MUTUAL_FUND")),
+        snapshots: performanceSnapshots,
         getHoldings: async (snapshotId: string) => {
           const holdings = dbData.holdings.get(snapshotId) || [];
           if (!isBridgeRequest) return holdings;
@@ -12731,7 +12755,7 @@ export async function registerRoutes(
         pmsCashFlows,
         matchesEntity,
         entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
-        requireExactPmsBoundaries: !!intelligence || req.path.endsWith("/dashboard/bridge"),
+        requireExactPmsBoundaries: !!intelligence || isBridgeRequest,
         allowEstimatedPmsBoundaries: isBridgeRequest,
         carryForeignSnapshotPositions: isBridgeRequest,
       };
@@ -12756,7 +12780,7 @@ export async function registerRoutes(
           aggregatePeriodRows(report.investments.filter(row => row.currency === currency), "ALL", currency, report.openingDate, report.endDate));
       }
 
-      if (req.path.endsWith("/dashboard/bridge")) {
+      if (isBridgeRequest) {
         const funds = await loadConsolidatedMf(req, tenantId, { from: report.openingDate, to: report.endDate });
         if (!funds.datedHistory) throw new Error("Mutual fund dated history was not returned.");
         const { connectMfBridge } = await import("./mf-bridge-contribution");
@@ -12849,12 +12873,12 @@ export async function registerRoutes(
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
           bankCashSnapshot(tx, tenantId, { asOf: report.endDate, from: report.openingDate, to: report.endDate }));
         connectBankBridge(report, bankSnapshot, matchesEntity,
-          new Map(dbData.entities.map(entity => [entity.id, entity.name])));
+          new Map(dbData.entities.map(entity => [entity.id, entity.name])), isPortfolioEstimate);
       }
 
       const unsupportedRows = dbData.iiflRows
         .filter((row) => matchesEntity(null, row.entityName));
-      if (!req.path.endsWith("/dashboard/bridge") &&
+      if (!isBridgeRequest &&
           unsupportedRows.length > 0 && (!intelligence || intelligence.intent.assetClass === "ALL")) {
         report.excludedAssetClasses.push({
           assetClass: "IIFL",
@@ -12882,6 +12906,14 @@ export async function registerRoutes(
               if (holding.isin && equityIsins.has(holding.isin.toUpperCase())) equityNames.add(normalizeIntelligenceName(holding.companyName));
             }
           }
+        }
+      }
+      if (isPortfolioEstimate) {
+        for (const row of report.investments.filter(row => row.assetClass === "PMS")) {
+          const openingSource = statementSources.get(`${row.accountId}:${row.startValuationDate}`);
+          const closingSource = statementSources.get(`${row.accountId}:${row.endValuationDate}`);
+          if (openingSource) row.startValuationDate = openingSource;
+          if (closingSource) row.endValuationDate = closingSource;
         }
       }
       return { report, equityNames };
@@ -12982,6 +13014,34 @@ export async function registerRoutes(
 
   app.get("/api/period-performance", (req, res) => periodPerformanceHandler(req, res));
   app.get("/api/dashboard/bridge", (req, res) => periodPerformanceHandler(req, res));
+  app.get("/api/dashboard/portfolio-estimate", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const { portfolioMonthWindow, buildPortfolioPeriodEstimate } = await import("./portfolio-period-estimate");
+      const window = portfolioMonthWindow(
+        typeof req.query.startDate === "string" ? req.query.startDate : "2026-04-01",
+        typeof req.query.endDate === "string" ? req.query.endDate : "2026-10-01",
+        new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
+      );
+      const { report } = await computePeriodPerformance(req, tenantId, undefined,
+        { startDate: window.startDate, endDate: window.closingDate });
+      // A consolidated reviewed opening is never allocated to a filtered branch.
+      const baseline = !req.query.entityIds && window.startDate === APRIL_OPENING_DATE
+        ? await withTenantDbContext(getUserId(req), tenantId, tx =>
+          tx.select().from(aprilOpeningBaselines)
+            .where(and(eq(aprilOpeningBaselines.tenantId, tenantId),
+              eq(aprilOpeningBaselines.effectiveDate, APRIL_OPENING_DATE)))
+            .orderBy(desc(aprilOpeningBaselines.createdAt), desc(aprilOpeningBaselines.id)).limit(1))
+        : [];
+      res.json(await buildPortfolioPeriodEstimate(
+        report, window, getDatedFxRate, baseline[0] ?? null));
+    } catch (err: any) {
+      console.error("[portfolio-estimate] Calculation failed");
+      res.status(err.status === 400 ? 400 : 500).json({
+        message: err.status === 400 ? err.message : "Could not reconstruct portfolio values. No records were changed.",
+      });
+    }
+  });
 
   app.post("/api/dashboard/bridge/opening/preview", upload.single("file"), async (req: Request, res: Response) => {
     try {

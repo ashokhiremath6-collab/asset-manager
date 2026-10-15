@@ -50,6 +50,21 @@ test("bank report and total bridge share balances and movements, not investment 
   connectBankBridge(report, s, id => id === "owner", new Map());
   assert.deepEqual(report.totals, before);
 });
+
+test("black-box estimate uses independently verified balances without assuming bank movement completeness", () => {
+  const s = snapshot();
+  s.accounts[0].bridge = { ...s.accounts[0].bridge, available: false, reason: "Incomplete movements" } as any;
+  const normal = base();
+  connectBankBridge(normal, s, () => true, new Map());
+  assert.equal(normal.investments[0].endValue, null);
+  const estimate = base();
+  connectBankBridge(estimate, s, () => true, new Map(), true);
+  assert.equal(estimate.investments[0].startValue, 100);
+  assert.equal(estimate.investments[0].endValue, 175);
+  assert.equal(estimate.investments[0].boundaryValuesIndependent, true);
+  assert.equal(estimate.investments[0].invested, 0);
+  assert.equal(estimate.investments[0].withdrawn, 0);
+});
 test("negative/zero closes, native currencies, and unavailable accounts are preserved", () => {
   const report = base();
   connectBankBridge(report, snapshot([
