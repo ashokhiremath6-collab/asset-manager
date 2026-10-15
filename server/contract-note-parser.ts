@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import { openai } from "./replit_integrations/image/client";
 import { parseKotakHtmlContractNote } from "./kotak-html-contract-note";
 import { diagnostic } from "./diagnostic-log";
+import { runStatementReadWithDeadline, isStatementReadingTimeout, type StatementReadBudget } from "./statement-reading-deadline";
 
 // ---------------------------------------------------------------------------
 // Extended canonical trade shape
@@ -1150,7 +1151,7 @@ interface LlmCallResult {
   truncated: boolean;
 }
 
-async function callLlm(content: string, isVision: boolean, imageDataUrls?: string[]): Promise<LlmCallResult> {
+async function callLlm(content: string, isVision: boolean, budget: StatementReadBudget, imageDataUrls?: string[]): Promise<LlmCallResult> {
   if (isVision && imageDataUrls && imageDataUrls.length > 0) {
     const imageMessages = imageDataUrls.map((url) => ({
       type: "image_url" as const,
@@ -1169,7 +1170,8 @@ async function callLlm(content: string, isVision: boolean, imageDataUrls?: strin
         },
       ],
       max_tokens: 8192,
-    });
+    }, budget.requestOptions());
+    budget.check();
     const choice = response.choices[0];
     return {
       text: choice?.message?.content || "",
@@ -1184,7 +1186,8 @@ async function callLlm(content: string, isVision: boolean, imageDataUrls?: strin
       { role: "user", content: "Document content:\n\n" + content },
     ],
     max_tokens: 8192,
-  });
+  }, budget.requestOptions());
+  budget.check();
   const choice = response.choices[0];
   return {
     text: choice?.message?.content || "",
@@ -1215,34 +1218,36 @@ function splitTextAtRowBoundary(content: string): [string, string] | null {
   return left && right ? [left, right] : null;
 }
 
-async function parseTextChunkWithRetry(content: string, depth = 0): Promise<Record<string, unknown>[]> {
-  const response = await callLlm(content, false);
+async function parseTextChunkWithRetry(content: string, budget: StatementReadBudget, depth = 0): Promise<Record<string, unknown>[]> {
+  const response = await callLlm(content, false, budget);
   try {
     if (response.truncated) throw new Error("MODEL_OUTPUT_TRUNCATED");
     return [parseLlmJson(response.text)];
   } catch (error) {
+    budget.check();
     const split = depth < 6 ? splitTextAtRowBoundary(content) : null;
     if (!split) throw error;
     const [left, right] = split;
     const [leftParsed, rightParsed] = await Promise.all([
-      parseTextChunkWithRetry(left, depth + 1),
-      parseTextChunkWithRetry(right, depth + 1),
+      parseTextChunkWithRetry(left, budget, depth + 1),
+      parseTextChunkWithRetry(right, budget, depth + 1),
     ]);
     return [...leftParsed, ...rightParsed];
   }
 }
 
-async function parseVisionBatchWithRetry(imageDataUrls: string[]): Promise<Record<string, unknown>[]> {
-  const response = await callLlm("", true, imageDataUrls);
+async function parseVisionBatchWithRetry(imageDataUrls: string[], budget: StatementReadBudget): Promise<Record<string, unknown>[]> {
+  const response = await callLlm("", true, budget, imageDataUrls);
   try {
     if (response.truncated) throw new Error("MODEL_OUTPUT_TRUNCATED");
     return [parseLlmJson(response.text)];
   } catch (error) {
+    budget.check();
     if (imageDataUrls.length <= 1) throw error;
     const midpoint = Math.ceil(imageDataUrls.length / 2);
     const [leftParsed, rightParsed] = await Promise.all([
-      parseVisionBatchWithRetry(imageDataUrls.slice(0, midpoint)),
-      parseVisionBatchWithRetry(imageDataUrls.slice(midpoint)),
+      parseVisionBatchWithRetry(imageDataUrls.slice(0, midpoint), budget),
+      parseVisionBatchWithRetry(imageDataUrls.slice(midpoint), budget),
     ]);
     return [...leftParsed, ...rightParsed];
   }
@@ -1560,6 +1565,17 @@ export async function parseContractNoteFile(
   buffer: Buffer,
   filename: string,
   mimetype: string,
+  options?: { shortTermFunds?: boolean; budgetMs?: number },
+): Promise<ContractNoteParseResult> {
+  return runStatementReadWithDeadline(budget =>
+    parseContractNoteWithinDeadline(buffer, filename, mimetype, budget, options), options?.budgetMs);
+}
+
+async function parseContractNoteWithinDeadline(
+  buffer: Buffer,
+  filename: string,
+  mimetype: string,
+  budget: StatementReadBudget,
   options?: { shortTermFunds?: boolean },
 ): Promise<ContractNoteParseResult> {
   const fileHash = sha256Hex(buffer);
@@ -1655,18 +1671,21 @@ export async function parseContractNoteFile(
     }
     const textChunks = verifiedKotak ? [] : chunkPdfPages(textPages.map((page) => page.text));
     for (const chunk of textChunks) {
-      parsedChunks.push(...await parseTextChunkWithRetry(chunk));
+      parsedChunks.push(...await parseTextChunkWithRetry(chunk, budget));
     }
 
     for (let start = 0; start < imagePages.length; start += 3) {
+      budget.check();
       const pageBatch = imagePages.slice(start, start + 3);
       try {
         const images = await extractPdfScreenshotsAsDataUrls(buffer, pageBatch);
         if (images.length !== pageBatch.length) {
           throw new Error(`rendered ${images.length} of ${pageBatch.length} requested pages`);
         }
-        parsedChunks.push(...await parseVisionBatchWithRetry(images));
+        parsedChunks.push(...await parseVisionBatchWithRetry(images, budget));
       } catch (screenshotErr: any) {
+        if (isStatementReadingTimeout(screenshotErr) || budget.signal.aborted) throw screenshotErr;
+        budget.check();
         throw new Error(
           `Scanned/image PDF page extraction failed (${pageBatch.join(", ")}): ` +
           `${screenshotErr?.message || "unknown error"}. Nothing was imported. ` +
@@ -1685,7 +1704,7 @@ export async function parseContractNoteFile(
       );
     }
     for (const chunk of matrix.chunks) {
-      parsedChunks.push(...await parseTextChunkWithRetry(chunk));
+      parsedChunks.push(...await parseTextChunkWithRetry(chunk, budget));
     }
     rawTextDigest = fileHash.slice(0, 16);
     sourceMetadata.bytes = buffer.length;

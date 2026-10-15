@@ -2997,7 +2997,12 @@ function registerBankCashRoutes(app: Express) {
       });
       const sessionId = cacheBankParseSession({ tenantId, userId, statementHash, extracted: parsed.extracted, warnings: parsed.warnings });
       res.json({ sessionId, extracted: parsed.extracted, warnings: parsed.warnings, candidateAccountId, duplicate: Boolean(prior) });
-    } catch (err: any) { res.status(400).json({ message: err.message || "Could not parse statement" }); }
+    } catch (err: any) {
+      res.status(err?.code === "STATEMENT_PROCESSING_LIMIT" ? 504 : 400).json({
+        message: err.message || "Could not parse statement",
+        ...(err?.code === "STATEMENT_PROCESSING_LIMIT" ? { code: err.code } : {}),
+      });
+    }
   });
   app.post("/api/bank-cash/statement/confirm", async (req, res) => {
     try {
@@ -13204,6 +13209,9 @@ export async function registerRoutes(
     } catch (err: any) {
       if (err?.code === "PASSWORD_REQUIRED") {
         return res.status(400).json({ message: err.message, code: "PASSWORD_REQUIRED" });
+      }
+      if (err?.code === "STATEMENT_PROCESSING_LIMIT") {
+        return res.status(504).json({ message: err.message, code: err.code });
       }
       console.error("[contract-note-parse] Error:", err);
       res.status(422).json({ message: err.message || "Failed to parse contract note" });

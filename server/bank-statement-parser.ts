@@ -3,6 +3,7 @@ import { spawnSync } from "child_process";
 import { readFileSync, readdirSync, unlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
+import { runStatementReadWithDeadline, isStatementReadingTimeout, type StatementReadBudget } from "./statement-reading-deadline";
 
 export type BankStatementExtracted = {
   bankName: string | null;
@@ -110,29 +111,35 @@ function pdfPages(buffer: Buffer): Buffer[] {
   }
 }
 
-async function askText(text: string): Promise<any> {
+async function askText(text: string, budget: StatementReadBudget): Promise<any> {
   const result = await openai.chat.completions.create({
     model: "gpt-5",
     messages: [{ role: "system", content: "Return strict JSON only." }, { role: "user", content: `${PROMPT}\n\nSTATEMENT TEXT:\n${text.slice(0, 24000)}` }],
     response_format: { type: "json_object" },
-  });
+  }, budget.requestOptions());
+  budget.check();
   return JSON.parse(result.choices[0]?.message?.content || "{}");
 }
 
-async function askVision(images: Buffer[], mimeType = "image/png"): Promise<any> {
+async function askVision(images: Buffer[], budget: StatementReadBudget, mimeType = "image/png"): Promise<any> {
   const content: any[] = [{ type: "text", text: PROMPT }];
   for (const image of images) content.push({ type: "image_url", image_url: { url: `data:${mimeType};base64,${image.toString("base64")}`, detail: "high" } });
-  const result = await openai.chat.completions.create({ model: "gpt-5", messages: [{ role: "user", content }], max_completion_tokens: 1024 });
+  const result = await openai.chat.completions.create({ model: "gpt-5", messages: [{ role: "user", content }], max_completion_tokens: 1024 }, budget.requestOptions());
+  budget.check();
   const match = (result.choices[0]?.message?.content || "").match(/\{[\s\S]*\}/);
   return match ? JSON.parse(match[0]) : {};
 }
 
-export async function parseBankStatement(buffer: Buffer, mimeType: string, originalName = ""): Promise<BankStatementParseResult> {
+export async function parseBankStatement(buffer: Buffer, mimeType: string, originalName = "", options?: { budgetMs?: number }): Promise<BankStatementParseResult> {
+  return runStatementReadWithDeadline(budget => parseBankWithinDeadline(buffer, mimeType, originalName, budget), options?.budgetMs);
+}
+
+async function parseBankWithinDeadline(buffer: Buffer, mimeType: string, originalName: string, budget: StatementReadBudget): Promise<BankStatementParseResult> {
   const isPdf = mimeType === "application/pdf" || /\.pdf$/i.test(originalName);
   const isImage = mimeType.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(originalName);
   if (!isPdf && !isImage) throw new Error("Unsupported file type. Upload a PDF or image.");
   try {
-    if (isImage) return normalizeBankStatementExtraction(await askVision([buffer], mimeType.startsWith("image/") ? mimeType : "image/png"));
+    if (isImage) return normalizeBankStatementExtraction(await askVision([buffer], budget, mimeType.startsWith("image/") ? mimeType : "image/png"));
     let text = "";
     try {
       const { PDFParse } = await import("pdf-parse");
@@ -140,14 +147,18 @@ export async function parseBankStatement(buffer: Buffer, mimeType: string, origi
       text = parsed?.text || "";
     } catch { /* fall through to vision */ }
     if (text.trim()) {
-      const parsed = await askText(text);
+      const parsed = await askText(text, budget);
       const normalized = normalizeBankStatementExtraction(parsed);
       if (normalized.extracted.documentType !== "non_bank_statement" && normalized.extracted.latestBalance != null) return normalized;
     }
+    budget.check();
     const images = pdfPages(buffer);
+    budget.check();
     if (!images.length) return { extracted: empty(), warnings: ["Could not read the statement. Upload a text PDF or clearer image."] };
-    return normalizeBankStatementExtraction(await askVision(images));
-  } catch {
+    return normalizeBankStatementExtraction(await askVision(images, budget));
+  } catch (error) {
+    if (isStatementReadingTimeout(error) || budget.signal.aborted) throw error;
+    budget.check();
     // Never include extracted values in diagnostic output.
     return { extracted: empty(), warnings: ["Could not extract a bank statement. Please review the file and try again."] };
   }

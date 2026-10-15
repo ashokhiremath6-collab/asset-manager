@@ -1,3 +1,4 @@
+import { uploadBankStatementPreview } from "./bank-statement-upload";
 import { queryClient } from "./queryClient";
 import { submitReviewedPmsStatement } from "./pms-statement-submit";
 
@@ -214,14 +215,7 @@ export const api = {
     const form = new FormData();
     form.append("file", file);
     if (password) form.append("password", password);
-    const res = await fetch(`${API_BASE}/bank-cash/statement/parse`, { method: "POST", body: form, credentials: "include" });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const error: any = new Error(body.message || body.error || "Could not read statement");
-      error.code = body.code;
-      throw error;
-    }
-    return body as BankStatementParseResponse;
+    return uploadBankStatementPreview<BankStatementParseResponse>(`${API_BASE}/bank-cash/statement/parse`, form);
   },
   confirmBankStatement: (data: BankStatementConfirmInput) =>
     fetchAPI("/bank-cash/statement/confirm", { method: "POST", body: JSON.stringify(data) }),

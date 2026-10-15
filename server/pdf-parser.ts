@@ -1,6 +1,7 @@
 import { PDFParse } from "pdf-parse";
 import * as XLSX from "xlsx";
 import { openai } from "./replit_integrations/image/client";
+import { runStatementReadWithDeadline, isStatementReadingTimeout, type StatementReadBudget } from "./statement-reading-deadline";
 
 const STANDARD_HEADERS = [
   "Holding",
@@ -21,7 +22,11 @@ export interface PdfParseResult {
   accountId?: string;
 }
 
-export async function convertPdfToExcelBuffer(pdfBuffer: Buffer, password?: string): Promise<PdfParseResult> {
+export async function convertPdfToExcelBuffer(pdfBuffer: Buffer, password?: string, options?: { budgetMs?: number }): Promise<PdfParseResult> {
+  return runStatementReadWithDeadline(budget => convertPdfWithinDeadline(pdfBuffer, password, budget), options?.budgetMs);
+}
+
+async function convertPdfWithinDeadline(pdfBuffer: Buffer, password: string | undefined, budget: StatementReadBudget): Promise<PdfParseResult> {
   let rawText = "";
   let isPasswordError = false;
 
@@ -72,7 +77,9 @@ export async function convertPdfToExcelBuffer(pdfBuffer: Buffer, password?: stri
   if (badQuality) {
     console.log("[pdf-parser] Text parser produced bad results (" + rows.length + " rows, pages=" + pageCount + ", textLen=" + rawText.length + "). Trying AI fallback...");
     try {
-      const aiResult = await parseWithAI(rawText);
+      budget.check();
+      const aiResult = await parseWithAI(rawText, budget);
+      budget.check();
       if (aiResult.rows.length > rows.length && !checkBadQuality(aiResult.rows, rawText.length, pageCount)) {
         console.log("[pdf-parser] AI fallback extracted", aiResult.rows.length, "holdings");
         rows = aiResult.rows;
@@ -87,6 +94,8 @@ export async function convertPdfToExcelBuffer(pdfBuffer: Buffer, password?: stri
         }
       }
     } catch (aiErr: any) {
+      if (isStatementReadingTimeout(aiErr) || budget.signal.aborted) throw aiErr;
+      budget.check();
       console.log("[pdf-parser] AI fallback failed:", aiErr.message);
     }
   }
@@ -470,7 +479,7 @@ Respond with ONLY valid JSON:
   ]
 }`;
 
-async function parseWithAI(rawText: string): Promise<{ rows: any[][]; entityName: string; accountId: string; dateStr: string }> {
+async function parseWithAI(rawText: string, budget: StatementReadBudget): Promise<{ rows: any[][]; entityName: string; accountId: string; dateStr: string }> {
   const holdingsSection = extractHoldingsSection(rawText);
   const textToSend = holdingsSection || rawText;
   const truncated = textToSend.length > 60000 ? textToSend.slice(0, 60000) : textToSend;
@@ -482,7 +491,7 @@ async function parseWithAI(rawText: string): Promise<{ rows: any[][]; entityName
       { role: "user", content: "Here is the raw text from the PDF:\n\n" + truncated },
     ],
     max_completion_tokens: 8192,
-  });
+  }, budget.requestOptions());
 
   const responseText = response.choices[0]?.message?.content || "";
   const jsonMatch = responseText.match(/\{[\s\S]*\}/);
