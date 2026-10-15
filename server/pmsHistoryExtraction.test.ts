@@ -76,9 +76,26 @@ test("zero extracted rows describe extraction coverage, not absence of source hi
 
 test("invalid page counts and an exhausted budget do not attempt partial extraction", async () => {
   const reader = async () => { throw new Error("Must not call"); };
-  assert.equal((await extractPmsHistoryPages(31, reader)).status, "review_required");
+  for (const count of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal((await extractPmsHistoryPages(count, reader)).status, "review_required");
+  }
   const result = await extractPmsHistoryPages(1, reader, 0);
   assert.match(result.issues.join(" "), /time limit/);
+});
+
+test("37-page history reviews every page without truncating at the former limit", async () => {
+  const requested: number[] = [];
+  const result = await extractPmsHistoryPages(37, async pages => {
+    requested.push(...pages);
+    return { pages: pages.map(page => ({
+      page, rows: page === 37 ? [flow("2026-09-30", "CONTRIBUTION", 500)] : [], unreadableRows: 0,
+    })) };
+  });
+  assert.deepEqual(requested, Array.from({ length: 37 }, (_, i) => i + 1));
+  assert.deepEqual(result.pagesReviewed, requested);
+  assert.equal(result.status, "extracted");
+  assert.equal(result.flows.length, 1);
+  assert.equal(result.flows[0].amount, 500);
 });
 
 test("valid-looking JSON with a truncated or refused finish is rejected", () => {

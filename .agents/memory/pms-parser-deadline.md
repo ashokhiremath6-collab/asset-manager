@@ -14,3 +14,9 @@ The response deadline must bound the entire reader independently of SDK cancella
 **Why:** A Mastertrust snapshot contains selectable summary amounts and TWRR, but a blank strategy-XIRR table. Multiple extraction passes add latency without establishing investor cash-flow evidence; SDK abort signals alone do not guarantee every awaited operation finishes.
 
 **How to apply:** Use a bounded whole-request race plus cancellation, validate complete known layouts deterministically, preserve reported TWRR as TWRR, and keep summary capital totals separate from dated transactions. Unsupported layouts must fail explicitly rather than accept partial evidence.
+
+Do not restore an arbitrary PMS page-count cap as a substitute for processing and evidence safeguards.
+
+**Why:** The user explicitly removed the page cap after a valid monthly Roha statement was rejected for its length.
+
+**How to apply:** Preserve deadlines, text-budget limits and complete-page checks for history extraction. Recognised Roha account summaries retain their approved summary-only scope; accepting a long statement does not certify complete investor history.

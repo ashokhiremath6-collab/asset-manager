@@ -473,8 +473,8 @@ async function parsePmsStatementWithinDeadline(
             const r = await p.getText();
             pdfPageCount = Number(r.total) || 0;
             text = r?.text || "";
-            if (text.length > 150000 || pdfPageCount > 30) {
-              return empty(["This statement is too long for complete extraction. Upload an account-level statement of at most 30 pages containing the full cash-flow history; no partial history has been accepted."]);
+            if (text.length > 150000) {
+              return empty(["This statement contains too much text for complete extraction. Upload an account-level statement containing the required figures and full cash-flow history; no partial history has been accepted."]);
             }
             const { extractWallfortGrandTotal } = await import("./pms-wallfort-grand-total");
             verifiedWallfortTotal = extractWallfortGrandTotal(text, pdfPageCount);
@@ -600,7 +600,7 @@ async function parsePmsStatementWithinDeadline(
   } catch (err: any) {
     console.error("[pms-statement-parser] error:", err.message);
     if (deadlineSignal.aborted || err?.name === "AbortError" || err?.name === "TimeoutError") {
-      return empty(["Statement reading timed out. Nothing was saved. Please retry the same file once; if it times out again, use a smaller account-level statement of at most 30 pages."]);
+      return empty(["Statement reading timed out. Nothing was saved. Please retry the same file once; if it times out again, use an account-level statement containing the required figures and full cash-flow history."]);
     }
     return empty([`Statement processing failed: ${err.message}`]);
   }

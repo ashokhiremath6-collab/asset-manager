@@ -31,8 +31,8 @@ export async function extractPmsHistoryPages(
   budgetMs = 180000,
 ): Promise<PmsHistoryExtraction> {
   const result: PmsHistoryExtraction = { flows: [], droppedRows: 0, pagesReviewed: [], pageCount, status: "review_required", issues: [] };
-  if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 30) {
-    return { ...result, droppedRows: 1, issues: ["The complete statement page count could not be verified (maximum 30 pages)."] };
+  if (!Number.isSafeInteger(pageCount) || pageCount < 1) {
+    return { ...result, droppedRows: 1, issues: ["The complete statement page count could not be verified."] };
   }
   const deadline = Date.now() + budgetMs;
   try {

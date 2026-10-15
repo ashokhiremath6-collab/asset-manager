@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { extractRohaFirstPage, scopeRohaSummary } from "./roha-first-page";
 import { parsePmsStatement } from "./screenshot-parser";
+import { openai } from "./replit_integrations/image/client";
 
 const summary = `PERFORMANCE APPRAISAL
 As Of 30/09/2026
@@ -96,8 +97,22 @@ test("37-page Roha PDF accepts only page one without AI or complete-history revi
   assert.equal(result.errors.some(error => /too long|complete cash-flow page review/i.test(error)), false);
 });
 
-test("other PMS statements retain their complete-document page limit", async () => {
-  const result = await parsePmsStatement(pdf(summary.replace("Roha", "Other")), "application/pdf", "other.pdf");
-  assert.equal(result.currentValue, null);
-  assert.match(result.errors.join(" "), /too long/);
+test("other 37-page PDFs reach document validation instead of a page-count rejection", async () => {
+  const original = openai.chat.completions.create;
+  let calls = 0;
+  (openai.chat.completions as any).create = async () => {
+    calls++;
+    return { choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+      isPmsDocument: false, documentType: "non_pms_document",
+    }) } }] };
+  };
+  try {
+    const result = await parsePmsStatement(pdf(summary.replace("Roha", "Other")), "application/pdf", "other.pdf");
+    assert.equal(calls, 1, "A long document reaches the normal reader");
+    assert.equal(result.currentValue, null);
+    assert.equal(result.errors.some(error => /30 pages|too long/i.test(error)), false);
+    assert.ok(result.errors.length > 0, "Removing the limit does not bypass document validation");
+  } finally {
+    (openai.chat.completions as any).create = original;
+  }
 });
