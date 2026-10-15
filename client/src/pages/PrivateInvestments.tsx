@@ -632,7 +632,7 @@ export default function PrivateInvestments() {
       </div>
 
       <PrivateInvestmentHistoryPanel matches={id => globalEntityFilter.matchesId(id)} scopeLabel={globalEntityFilter.label} />
-      <ManualCashFlowEntryPanel title="Private investment cash-flow entry" targets={filteredInvestments.map((investment: any) => ({ assetClass: "PRIVATE_INVESTMENT" as const, id: investment.id, name: investment.companyName, currency: investment.currency || "INR" }))} />
+      <ManualCashFlowEntryPanel title="Private investment transactions & dated valuations" actionLabel="Record transaction / dated valuation" targets={filteredInvestments.map((investment: any) => ({ assetClass: "PRIVATE_INVESTMENT" as const, id: investment.id, name: investment.companyName, currency: investment.currency || "INR" }))} />
 
       {/* Import Preview Dialog */}
       <Dialog open={showImport} onOpenChange={(open) => { if (!open) { setShowImport(false); setImportData(null); setImportSelected(new Set()); } }}>

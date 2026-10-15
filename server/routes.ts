@@ -12911,6 +12911,12 @@ export async function registerRoutes(
         }
       }
       if (isPortfolioEstimate) {
+        const { connectIiflPortfolioStatements, loadIiflPortfolioStatements } =
+          await import("./iifl-portfolio-estimate");
+        const monthlyIifl = await withTenantDbContext(getUserId(req), tenantId,
+          tx => loadIiflPortfolioStatements(tx, tenantId));
+        connectIiflPortfolioStatements(report, monthlyIifl, tenantId, todayIst,
+          new Map(dbData.entities.map(entity => [entity.id, entity.name])), matchesEntity);
         for (const row of report.investments.filter(row => row.assetClass === "PMS")) {
           const openingSource = statementSources.get(`${row.accountId}:${row.startValuationDate}`);
           const closingSource = statementSources.get(`${row.accountId}:${row.endValuationDate}`);

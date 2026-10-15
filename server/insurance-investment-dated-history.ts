@@ -1,7 +1,7 @@
 import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
 import { calculateXIRR } from "@shared/xirr";
-import { selectLatestActiveManualValuation, strictManualLedgerIsoDate } from "./manual-asset-ledger";
+import { selectLatestActiveManualValuation, strictManualLedgerIsoDate, registerEstimateFrom } from "./manual-asset-ledger";
 
 export type InsuranceInvestmentHistoryRow = PeriodInvestmentRow & {
   contributions: number;
@@ -92,6 +92,8 @@ export function buildInsuranceInvestmentHistory(input: Input) {
       }
     }
 
+    const registerEstimate = registerEstimateFrom(currentValue, input.today,
+      !policy.orphan && !archived, reasons, marks, policy.startDate);
     function boundary(date: string) {
       if (input.bridgeAsOf && date === input.today && !marks.some(mark => mark.valuationDate === date) &&
         !policy.orphan && !archived && money(currentValue) && Number(currentValue) >= 0) {
@@ -188,6 +190,7 @@ export function buildInsuranceInvestmentHistory(input: Input) {
       withholdingTax,
       taxPayments,
       currentValue,
+      registerEstimate,
       archived,
     };
   });

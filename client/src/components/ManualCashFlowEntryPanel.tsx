@@ -21,10 +21,10 @@ type CashFlowEntry = { id?: string; kind: "FLOW" | "VALUATION"; date: string; am
 const TYPES: Array<{ value: FlowType; label: string }> = [
   { value: "INVESTMENT", label: "Investment / contribution" }, { value: "WITHDRAWAL", label: "Withdrawal" },
   { value: "DISTRIBUTION", label: "Distribution" }, { value: "INTEREST", label: "Interest" }, { value: "DIVIDEND", label: "Dividend" },
-  { value: "PRINCIPAL_REPAYMENT", label: "Principal repayment" }, { value: "TAX_PAYMENT", label: "Tax payment" }, { value: "TERMINAL_VALUATION", label: "Terminal valuation" },
+  { value: "PRINCIPAL_REPAYMENT", label: "Principal repayment" }, { value: "TAX_PAYMENT", label: "Tax payment" }, { value: "TERMINAL_VALUATION", label: "Dated market valuation / revaluation (no cash movement)" },
 ];
 const emptyDraft = (): Draft => ({ type: "INVESTMENT", date: "", amount: "", withholdingTax: "", description: "", evidenceReference: "" });
-const typeLabel = (value?: string | null, kind?: string) => kind === "VALUATION" ? "Terminal valuation" : TYPES.find((item) => item.value === value)?.label || String(value || "Cash flow").replace(/_/g, " ");
+const typeLabel = (value?: string | null, kind?: string) => kind === "VALUATION" ? "Dated market valuation / revaluation" : TYPES.find((item) => item.value === value)?.label || String(value || "Cash flow").replace(/_/g, " ");
 const symbol = (currency?: string | null) => ({ INR: "₹", USD: "$", GBP: "£", EUR: "€", SGD: "S$" }[(currency || "INR").toUpperCase()] || `${currency} `);
 
 export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry", actionLabel = "Record cash flow / valuation" }: { targets: ManualCashFlowTarget[]; title?: string; actionLabel?: string }) {
@@ -80,6 +80,10 @@ export function ManualCashFlowEntryPanel({ targets, title = "Cash-flow entry", a
     </Button>
   </div></AssetEntryAction>;
   return <Card className="border-primary/20 bg-card" data-testid="manual-cash-flow-entry-panel"><CardContent className="space-y-3 p-4 sm:p-5">
+    {targets.some(item => item.assetClass === "REAL_ESTATE" || item.assetClass === "PRIVATE_INVESTMENT") &&
+      <p className="text-xs text-muted-foreground" data-testid="dated-revaluation-help">
+        To record a deemed market-price change, choose “Dated market valuation / revaluation”, enter its effective date and the total asset value (not the increase), then save the entries. This records a valuation, not an investment, withdrawal or cash receipt.
+      </p>}
     <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-bold tracking-tight">{title}</h2><p className="text-xs text-muted-foreground">Stage dated entries, review the ledger, then save the complete batch together.</p></div><Button type="button" variant="ghost" size="sm" onClick={() => setIsOpen(false)} data-testid="button-close-manual-cash-flow-entry"><X className="mr-1 size-4" />Close</Button></div>
     <div className="grid grid-cols-1 gap-3 border-y border-border/70 py-3 md:grid-cols-6">
       <div className="space-y-1 md:col-span-2"><Label>Holding</Label><Select value={targetId} onValueChange={(value) => { setTargetId(value); setStaged([]); setEditingParent(null); }}><SelectTrigger data-testid="select-cash-flow-target"><SelectValue /></SelectTrigger><SelectContent>{targets.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select></div>

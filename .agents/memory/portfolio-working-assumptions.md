@@ -11,6 +11,18 @@ For the current working overall-portfolio calculation, assume no new external co
 
 The user accepted the six-month working scenario and requested it be built: first-of-month controls denote prior month-end closing values, and assumed expenses are dated at each intervening month-end. The schedule remains an estimate, not verified payments.
 
+**Rule:** For this Dashboard black-box estimate, the user explicitly permits corrected current-register values as unchanged-value assumptions when dated marks are missing. Existing dated boundary marks take precedence; carrying one available dated mark to the other boundary is preferable to introducing a different undated register value.
+
+**Why:** Excluding investments without opening history substantially understated the displayed closing portfolio. The user approved labelled unchanged-value estimates, and clarified that deemed-market revaluations of property and private investments should be recorded through dated transaction entry.
+
+**How to apply:** Keep this read-time policy out of strict historical reports and financial ledgers. Preserve corrections, ownership, currency, archived/exited status, known acquisition dates, valuation conflicts and dated FX. Do not force a target closing total. Property/private revaluations are full dated values, not cash flows or price-difference receipts. A read-time fallback must never overwrite a recorded revaluation.
+
+**Rule:** Saved IIFL monthly account reports are separate from manual valuation observations and must be inspected before declaring statement coverage absent.
+
+**Why:** Monthly reports were present while the Dashboard only consumed the manual IIFL valuation adapter, incorrectly excluding valid account closing evidence.
+
+**How to apply:** In the black-box estimate, use owner-scoped printed account totals at the nearest disclosed statement dates, replacing—not adding to—the same owner's IIFL holding rows. Preserve printed-total versus extracted-row residuals as disclosures, not extra assets. Do not infer complete external cash-flow history or mix IIFL with Promoter Investments.
+
 **Why:** The user requested the six-month calculation after the month-end expense recommendation, then approved building the dashboard reconstruction rather than supplying a closing total manually.
 
 **How to apply:** For 1 April–1 October use 31 March and 30 September values, with six expense receipts. Calculate on demand so historical reconstruction does not delay the current dashboard. Independent supported boundary values may be used without complete internal-flow history, but assumptions never bypass ownership, quantity, correction, FX or valuation coverage guards.

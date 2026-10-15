@@ -41,3 +41,22 @@ export function isManualLedgerSource(source: string | undefined, sourceType: str
   return (source === undefined || source === "MANUAL")
     && (sourceType === undefined || sourceType === "MANUAL");
 }
+
+/** An explicitly approved scenario fallback, not a dated valuation or cash flow. */
+export function registerEstimateFrom(
+  amount: unknown, today: string, eligible: boolean, reasons: string[],
+  marks: ManualLedgerValuation[], acquisitionDate?: unknown,
+) {
+  if (!eligible || reasons.length || amount == null || amount === "" ||
+    !Number.isFinite(Number(amount)) || Number(amount) < 0) return undefined;
+  const byDate = new Map<string, number>();
+  for (const mark of marks) {
+    if (!strictManualLedgerIsoDate(mark.valuationDate) || !Number.isFinite(Number(mark.amount)) ||
+      Number(mark.amount) < 0 || mark.valuationDate > today) return undefined;
+    if (byDate.has(mark.valuationDate) && byDate.get(mark.valuationDate) !== Number(mark.amount))
+      return undefined;
+    byDate.set(mark.valuationDate, Number(mark.amount));
+  }
+  return { amount: Number(amount), sourceDate: today,
+    acquisitionDate: strictManualLedgerIsoDate(acquisitionDate) };
+}

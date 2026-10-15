@@ -159,7 +159,7 @@ export default function RealEstate() {
       </div>
 
       <RealEstateHistoryPanel matches={id => globalEntityFilter.matchesId(id)} scopeLabel={globalEntityFilter.label} />
-      <ManualCashFlowEntryPanel title="Property cash-flow entry" targets={properties.map((property) => ({ assetClass: "REAL_ESTATE" as const, id: property.id, name: property.propertyName, currency: "INR" }))} />
+      <ManualCashFlowEntryPanel title="Property transactions & dated valuations" actionLabel="Record transaction / dated valuation" targets={properties.map((property) => ({ assetClass: "REAL_ESTATE" as const, id: property.id, name: property.propertyName, currency: "INR" }))} />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Card className="border-border/60">

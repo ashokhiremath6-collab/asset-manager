@@ -32,6 +32,13 @@ export interface PeriodInvestmentRow {
   /** Dated balance-sheet evidence may establish either boundary even when
    * the other boundary is unavailable. It does not establish period gain. */
   boundaryValuesIndependent?: boolean;
+  /** Approved black-box scenario only; never historical valuation evidence. */
+  registerEstimate?: {
+    amount: number;
+    sourceDate: string;
+    acquisitionDate: string | null;
+  };
+  registerEstimateApplied?: boolean;
   /** Position statement dates when quantities came from an earlier checkpoint. */
   startPositionDate?: string | null;
   endPositionDate?: string | null;

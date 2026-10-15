@@ -1,6 +1,6 @@
 import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 import { calculateXIRR } from "@shared/xirr";
-import { selectLatestActiveManualValuation, strictManualLedgerIsoDate } from "./manual-asset-ledger";
+import { selectLatestActiveManualValuation, strictManualLedgerIsoDate, registerEstimateFrom } from "./manual-asset-ledger";
 
 export type PrivateEquityHistoryRow = PeriodInvestmentRow & {
   contributions: number;
@@ -87,6 +87,9 @@ export function buildPrivateEquityHistory(input: Input) {
       }
     }
 
+    const registerEstimate = registerEstimateFrom(fund.nav, input.today,
+      !fund.orphan && !/exited|closed|liquidated/i.test(fund.status || ""),
+      reasons, marks, fund.investmentDate);
     function boundary(date: string) {
       if (input.bridgeAsOf && date === input.today && !marks.some(mark => mark.valuationDate === date) &&
         !fund.orphan && money(fund.nav) && Number(fund.nav) >= 0) {
@@ -178,6 +181,7 @@ export function buildPrivateEquityHistory(input: Input) {
       withholdingTax,
       taxPayments,
       currentValue: fund.nav ?? null,
+      registerEstimate,
     };
   });
 

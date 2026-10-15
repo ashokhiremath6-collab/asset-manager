@@ -25,6 +25,7 @@ type PortfolioEstimate = {
   complete: boolean;
   includedCount?: number;
   excludedCount?: number;
+  registerEstimatedCount?: number;
   issues: string[];
   classes: Array<{
     assetClass: string;
@@ -201,6 +202,16 @@ export function PortfolioPeriodEstimate({
 
         {rangeMatchesRequest && estimate && !estimateQuery.isFetching && (
           <div className="space-y-4">
+            {!estimate.complete && estimate.knownClosingSubtotal != null &&
+              estimate.knownClosingSubtotal !== estimate.closingValue &&
+              <div className="rounded-md border bg-background p-3" data-testid="portfolio-known-closing">
+                <p className="text-xs font-medium">All available closing valuations</p>
+                <p className="mt-1 font-mono text-lg font-semibold" data-private>{amount(estimate.knownClosingSubtotal)}</p>
+                <p className="text-xs text-muted-foreground">Includes closing values even where opening evidence is missing. This is still a known subtotal, not a verified whole-portfolio value. The XIRR below uses only matched opening/closing coverage.</p>
+              </div>}
+            {!!estimate.registerEstimatedCount && <p className="text-xs text-amber-700 dark:text-amber-400" data-testid="portfolio-register-assumptions">
+              {estimate.registerEstimatedCount} investments use unchanged-value assumptions where dated values are missing. Recorded dated valuations take precedence. These assumptions are not saved transactions.
+            </p>}
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-md border bg-background p-3">
                 <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{estimate.complete ? "Estimated annualised XIRR" : "Partial estimated annualised XIRR"}</p>
@@ -218,7 +229,7 @@ export function PortfolioPeriodEstimate({
                 {estimate.openingValue == null && <p className="text-[11px] text-muted-foreground">Known subtotal: {amount(estimate.knownOpeningSubtotal)} (partial)</p>}
               </div>
               <div className="rounded-md border bg-background p-3">
-                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Closing value · after expenses</p>
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{estimate.complete ? "Closing value · after expenses" : "Return-scope closing value · after expenses"}</p>
                 <p className="mt-1 font-mono text-base font-semibold tabular-nums" data-private>{amount(estimate.closingValue)}</p>
                 {estimate.closingValue == null && <p className="text-[11px] text-muted-foreground">Known subtotal: {amount(estimate.knownClosingSubtotal)} (partial)</p>}
               </div>

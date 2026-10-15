@@ -1,6 +1,6 @@
 import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 import { calculateXIRR } from "@shared/xirr";
-import { selectLatestActiveManualValuation, strictManualLedgerIsoDate } from "./manual-asset-ledger";
+import { selectLatestActiveManualValuation, strictManualLedgerIsoDate, registerEstimateFrom } from "./manual-asset-ledger";
 
 export type RealEstateHistoryRow = PeriodInvestmentRow & {
   acquisitions: number;
@@ -104,6 +104,9 @@ export function buildRealEstateHistory(input: Input) {
       }
     }
 
+    const registerEstimate = registerEstimateFrom(property.currentValue, input.today,
+      !property.orphan && !/sold|exited|closed/i.test(property.status || ""),
+      reasons, marks, property.purchaseDate);
     function boundary(date: string) {
       if (input.bridgeAsOf && date === input.today && !marks.some(mark => mark.valuationDate === date) &&
         !property.orphan && money(property.currentValue) && Number(property.currentValue) >= 0) {
@@ -212,6 +215,7 @@ export function buildRealEstateHistory(input: Input) {
       withholdingTax,
       taxPayments,
       currentValue: property.currentValue ?? null,
+      registerEstimate,
     };
   });
 

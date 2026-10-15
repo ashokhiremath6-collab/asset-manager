@@ -1,6 +1,6 @@
 import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 import { calculateXIRR } from "@shared/xirr";
-import { selectLatestActiveManualValuation, strictManualLedgerIsoDate } from "./manual-asset-ledger";
+import { selectLatestActiveManualValuation, strictManualLedgerIsoDate, registerEstimateFrom } from "./manual-asset-ledger";
 
 export type PromoterHistoryRow = PeriodInvestmentRow & {
   contributions: number; salesAndCapitalReturned: number; netIncome: number;
@@ -56,6 +56,8 @@ export function buildEquityLineHistory(input: Input, assetClass: EquityLineHisto
         Math.abs(gross - tax - net) > Math.max(0.01, Math.abs(gross) * 1e-7))
         reasons.push("Income, withholding tax and net cash do not reconcile.");
     }
+    const registerEstimate = registerEstimateFrom(record.currentValue, input.today,
+      !record.orphan && !record.ownerAmbiguous, reasons, marks, record.purchaseDate);
     function boundary(date: string) {
       const same = marks.filter(mark => mark.valuationDate === date);
       if (!same.length) {
@@ -153,7 +155,7 @@ export function buildEquityLineHistory(input: Input, assetClass: EquityLineHisto
       invested, withdrawn,
       gain: status === "ok" && !valuationEstimated ? endValue! - startValue! - invested + withdrawn : null,
       irrPct: rate == null ? null : rate * 100, flows, contributions, salesAndCapitalReturned,
-      netIncome, grossIncome, withholdingTax, taxPayments, currentValue: record.currentValue ?? null };
+      netIncome, grossIncome, withholdingTax, taxPayments, currentValue: record.currentValue ?? null, registerEstimate };
   });
   return { from: input.from, to: input.to, investments,
     totals: [aggregatePeriodRows(investments, assetClass, "INR", input.from, input.to)],

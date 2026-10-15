@@ -1,6 +1,7 @@
 import { calculateXIRR } from "../shared/xirr";
 import type { DashboardBridgeInput } from "../shared/dashboard-bridge";
 import { buildDatedInrBridge } from "./dated-inr-bridge";
+import { portfolioRegisterEstimate } from "./portfolio-register-estimate";
 
 const MONTHLY_EXPENSE = 3_000_000;
 const iso = (date: Date) => date.toISOString().slice(0, 10);
@@ -56,7 +57,8 @@ export async function buildPortfolioPeriodEstimate(
   // Older dated marks are permitted for this explicitly approximate scenario.
   const projection: DashboardBridgeInput = {
     ...report,
-    investments: report.investments.map(row => {
+    investments: report.investments.map(original => {
+      const row = portfolioRegisterEstimate(original, window.openingDate, window.closingDate);
       const independent = row.status === "ok" || row.boundaryValuesIndependent === true;
       const dated = (source: string | null) => !!source &&
         /^\d{4}-\d{2}-\d{2}$/.test(source) &&
@@ -110,6 +112,7 @@ export async function buildPortfolioPeriodEstimate(
     }
   }
   return { ...window, openingValue, closingValue,
+    registerEstimatedCount: projection.investments.filter(row => row.registerEstimateApplied).length,
     knownOpeningSubtotal: sheet.total.startValue, knownClosingSubtotal: sheet.total.endValue,
     gain: complete ? closingValue! - openingValue! + window.withdrawalTotal : null,
     irrPct: rate == null ? null : rate * 100, complete: coverageComplete,

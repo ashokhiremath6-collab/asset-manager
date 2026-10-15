@@ -7,7 +7,7 @@ description: Approved calendar-date selection for statement-based history and pe
 
 **Why:** The user approved extending LRS's unrestricted calendar selection to other statement-based sections, including period XIRR, instead of requiring exact saved statement dates.
 
-**How to apply:** Show selected and actual dates with day gaps. Statements can precede or follow requested dates; disclose this, including long gaps. Anchor values, FX, XIRR and cash-flow inclusion to the actual observation window, not the selected window. Reject a two-date return when both boundaries resolve to the same observation. Never substitute current register values or cumulative fields, relax identity/reversal/quantity safeguards, or mutate records.
+**How to apply:** Show selected and actual dates with day gaps. Statements can precede or follow requested dates; disclose this, including long gaps. Anchor values, FX, XIRR and cash-flow inclusion to the actual observation window, not the selected window. Reject a two-date return when both boundaries resolve to the same observation. Never substitute current register values or cumulative fields in strict history, relax identity/reversal/quantity safeguards, or mutate records. The separately approved Dashboard unchanged-register scenario is documented in portfolio-working-assumptions.md.
 
 **Rule:** Estimated combined statement-based period XIRR may pool actual dated values and flows across differing statement windows in every asset class. Missing investments may produce a clearly labelled partial estimate.
 
