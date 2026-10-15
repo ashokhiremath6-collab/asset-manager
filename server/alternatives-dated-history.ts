@@ -77,7 +77,7 @@ export function buildAlternativesHistory(input: Input) {
         return null;
       }
       const values = same.map(snapshot => Number(snapshot.totalValue));
-      if (values.some(value => !Number.isFinite(value) || value < 0)) {
+      if (same.some(snapshot => !money(snapshot.totalValue)) || values.some(value => !Number.isFinite(value) || value < 0)) {
         reasons.push(`An Alternatives valuation for ${date} has a missing or invalid total value.`);
         return null;
       }

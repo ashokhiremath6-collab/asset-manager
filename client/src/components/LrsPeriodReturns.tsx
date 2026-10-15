@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import type { PeriodAggregateRow, PeriodInvestmentRow } from "@shared/period-report";
+import { StatementDateBasis, StatementDatePolicy } from "@/components/StatementDateBasis";
 
 type Report = { from: string; to: string; investments: PeriodInvestmentRow[];
   total: PeriodAggregateRow; dates: string[]; excludedCash: number };
@@ -23,6 +24,7 @@ export function LrsPeriodReturns({ entityIds, includeUnassigned, advisorId, inve
     enabled: !!requested, retry: false, staleTime: 60_000,
     queryFn: async () => {
       const params = new URLSearchParams(requested!);
+      params.set("nearestStatements", "1");
       if (entityIds !== null) params.set("entityIds", entityIds.join(","));
       if (includeUnassigned) params.set("includeUnassigned", "1");
       if (advisorId && advisorId !== "all") params.set("advisorId", advisorId);
@@ -41,9 +43,10 @@ export function LrsPeriodReturns({ entityIds, includeUnassigned, advisorId, inve
   return <Panel className={embedded ? "" : "rounded-lg border bg-card p-4"} data-testid="lrs-period-returns">
     {!embedded && <summary className="cursor-pointer font-semibold">LRS period XIRR (INR)</summary>}
     <div className="mt-4 space-y-4 text-sm">
-      <p>Select the start-day and end-day closing valuations. Uses exact saved dated values and reconciled history.
+      <p>Select any start and end dates. Uses nearest saved dated values and reconciled history.
         Each boundary and cash flow is converted at its own dated exchange rate—not today’s rate.
         The existing since-inception return is unchanged.</p>
+      <StatementDatePolicy />
       <div className="flex flex-wrap items-end gap-3">
         <label>Start date<Input type="date" aria-label="LRS period start date" max={to}
           value={from} onChange={e => setFrom(e.target.value)} list="lrs-period-dates" /></label>
@@ -63,11 +66,12 @@ export function LrsPeriodReturns({ entityIds, includeUnassigned, advisorId, inve
         <p>Dates changed. Calculate again; no previous-period return is displayed.</p>}
       {query.isError && <p role="alert" className="text-destructive">{(query.error as Error).message}</p>}
       {report && !query.isFetching && <>
-        <p className="font-medium">Period: {from} to {to} · annualised XIRR in INR</p>
+        <p className="font-medium">Statement-based period XIRR — selected dates: {from} to {to} · annualised XIRR in INR</p>
         <section className="rounded border p-3" data-testid="lrs-period-combined">
           <strong>Combined investment period XIRR: {report.total.irrPct == null ? "Unavailable" : `${report.total.irrPct.toFixed(2)}%`}</strong>
           <p>{report.total.investmentCount} supported · {report.total.excludedCount} unavailable</p>
           {!report.total.complete && <p className="text-amber-700">Incomplete evidence; no complete investment-scope return is shown.</p>}
+          {report.total.complete && report.total.irrPct == null && <p className="text-amber-700">Actual statement windows differ or no valid XIRR exists; no combined rate is shown.</p>}
           <p className="text-xs text-muted-foreground">
             Combines actual investment cash flows, not average returns. Liquidity cash is excluded ({report.excludedCash} positions).
             This is an investment-only return, not the return of the entire LRS account including cash.
@@ -81,6 +85,7 @@ export function LrsPeriodReturns({ entityIds, includeUnassigned, advisorId, inve
           <p className="font-semibold mt-2">Period XIRR: {row.status !== "ok" || row.irrPct == null ? "Unavailable" : `${row.irrPct.toFixed(2)}%`}</p>
           <p>Opening: {money(row.startValue)} · {row.startValuationDate || "Missing"}</p>
           <p>Closing: {money(row.endValue)} · {row.endValuationDate || "Missing"}</p>
+          <StatementDateBasis from={from} to={to} opening={row.startValuationDate} closing={row.endValuationDate} />
           <p>Contributions: {money(row.status === "ok" ? row.invested : null)} · Receipts: {money(row.status === "ok" ? row.withdrawn : null)}</p>
           {row.reasons.map(reason => <p key={reason} className="mt-1 text-xs text-amber-700 break-words">{reason}</p>)}
         </article>)}</div>

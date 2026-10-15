@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { HistoryModeControls } from "@/components/HistoryModeControls";
+import { StatementDateBasis, StatementDatePolicy } from "@/components/StatementDateBasis";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePrivacy } from "@/contexts/PrivacyContext";
-import { aggregatePeriodRows } from "@shared/period-report";
-import { equityLinePeriodSummary } from "@/lib/equity-line-period-view";
+import { aggregateStatementPeriodRows } from "@shared/period-report";
 import type { buildPromoterHistory } from "../../../server/promoter-dated-history";
 export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOTER",
   entityIds = null, includeUnassigned = false }: {
@@ -24,6 +24,7 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
     queryKey: [endpoint, range, scopeKey, includeUnassigned, period], enabled: !!range, retry: false, staleTime: 0,
     queryFn: async () => {
       const params = new URLSearchParams(range!);
+      params.set("nearestStatements", "1");
       if (isIifl && entityIds !== null) {
         params.set("entityIds", entityIds.join(","));
         if (includeUnassigned) params.set("includeUnassigned", "1");
@@ -36,9 +37,9 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
   const valid = !!to && to <= today && (!(bridge || period) || (!!from && (period ? from < to : from <= to)));
   const rows = (query.data?.investments || []).filter(row => row.assetClass === assetClass &&
     (isIifl || matches(row.entityName)));
-  const periodTotals = equityLinePeriodSummary(rows, assetClass, range?.from || to, range?.to || to);
+  const periodTotals = [aggregateStatementPeriodRows(rows, assetClass, "INR", range?.from || to, range?.to || to)];
   const totals = isIifl && query.data ? query.data.totals :
-    [aggregatePeriodRows(rows, assetClass, "INR", range?.from || to, range?.to || to)];
+    [aggregateStatementPeriodRows(rows, assetClass, "INR", range?.from || to, range?.to || to)];
   const money = (value: number | null) => value == null || !Number.isFinite(value)
     ? "Unavailable / not recorded" : privacyMode ? "••••" :
       `INR ${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -46,8 +47,9 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
     <summary className="cursor-pointer font-semibold">{label} period XIRR, historical positions &amp; bridge</summary>
     <div className="mt-4 space-y-4">
       <p className="text-sm">Scope: {scopeLabel}. Dates are end-of-day; movements are after From through To.</p>
-      <p className="text-sm text-muted-foreground">Uses exact dated holding totals and recorded cash flows.
+      <p className="text-sm text-muted-foreground">Uses saved dated holding totals and recorded cash flows.
         Units, prices, purchase value, current value, reported XIRR and edit dates are not period evidence.</p>
+      <StatementDatePolicy />
       <HistoryModeControls mode={period ? "period" : bridge ? "bridge" : "position"}
         periodTestId={`${assetClass.toLowerCase()}-period-mode`}
         onPosition={() => { setBridge(false); setPeriod(false); setRange(null); }}
@@ -55,8 +57,8 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
         onPeriod={() => { setPeriod(true); setBridge(false); setRange(null);
           if (from === to) setFrom("2026-04-01"); }} />
       {period && <p className="text-xs text-muted-foreground">
-        Annualised money-weighted return from the selected start-day close to the end-day close.
-        Includes recorded contributions, sales, capital returned, net income and separate tax payments after the start through the end.
+        Annualised money-weighted return between the actual statement valuation dates.
+        Includes recorded contributions, sales, capital returned, net income and separate tax payments between those dates.
         Combined XIRR uses pooled cash flows, not an average of individual returns. Missing dated evidence remains unavailable.
         Existing since-inception returns are unchanged.
       </p>}
@@ -72,7 +74,7 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
       {range && !fresh && <p role="status">Dates changed. Show history again to calculate them.</p>}
       {fresh && query.isError && <p role="alert">{query.error.message}</p>}
       {fresh && query.data && !query.isFetching && <>
-        <p className="font-medium">{period ? `Period XIRR: ${range!.from} → ${range!.to} (annualised)` :
+        <p className="font-medium">{period ? `Statement-based period XIRR — selected dates: ${range!.from} → ${range!.to} (annualised)` :
           bridge ? `${range!.from} → ${range!.to}` : `Position at close on ${range!.to}`}</p>
         {period && periodTotals.map(total => <section key={total.currency} className="rounded border p-3 text-sm"
           data-testid={`${assetClass.toLowerCase()}-period-combined`}>
@@ -80,6 +82,7 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
             `${total.irrPct.toFixed(2)}%`}</strong>
           <p>{total.investmentCount} supported · {total.excludedCount} unavailable in this scope.</p>
           {!total.complete && <p className="text-amber-700">Incomplete dated evidence; no whole-portfolio return is shown.</p>}
+          {total.complete && total.irrPct == null && <p className="text-amber-700">No combined rate: actual statement windows differ or no valid XIRR exists.</p>}
         </section>)}
         {period && !rows.length && <p>No {label} dated positions match this scope.</p>}
         {totals.map(total => <section key={total.currency} className="rounded border p-3 text-sm">
@@ -93,8 +96,8 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
             {period && <p className="mt-2 font-semibold" data-testid={`${assetClass.toLowerCase()}-period-individual`}>
               Period XIRR: {row.status !== "ok" || row.irrPct == null ? "Unavailable" : `${row.irrPct.toFixed(2)}%`}
             </p>}
-            {period && <p className="text-xs text-muted-foreground">Opening valuation: {row.startValuationDate || "Unavailable"} ·
-              Closing valuation: {row.endValuationDate || "Unavailable"}</p>}
+            <StatementDateBasis from={range!.from} to={range!.to}
+              opening={row.startValuationDate} closing={row.endValuationDate} />
             {row.status !== "ok" && <p className="font-medium text-amber-700">Unresolved — excluded from subtotal; dated figures are unverified</p>}
             {row.reasons.map(reason => <p key={reason} className="mt-1 break-words text-amber-700">{reason}</p>)}
             <dl className="mt-3 grid grid-cols-2 gap-3 [&_dd]:break-words">{(bridge || period ? [

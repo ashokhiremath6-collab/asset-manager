@@ -55,8 +55,8 @@ An intact approved demerger pair can contribute to a combined period XIRR across
 
 **How to apply:** Require both owner/book/currency-scoped sides in the displayed aggregate, include real fractional cash once, preserve stale-price and split guards, and never substitute carried acquisition cost for a transfer valuation.
 
-PMS selected-period returns retain the historical reporting engine's statement-date convention rather than pretending PMS has daily market values.
+PMS generic historical reports retain the historical reporting engine's statement-date convention rather than pretending PMS has daily market values. The interactive period selector has separately approved nearest-statement windows.
 
 **Why:** The user requested PMS start/end controls like Direct Equity, but PMS statements may be quarterly. Actual measurable dates can differ from the requested dates; silently presenting an exact daily return would mislead.
 
-**How to apply:** Show both statement dates, preserve the quarterly coverage limit and post-closing-flow blockers, and keep since-inception returns separate. Compute combined cash-flow XIRR per currency over displayed funds only; incomplete scope must not show a whole-portfolio return. Calculate on demand without triggering other asset classes' market-data requests.
+**How to apply:** Generic reports preserve the quarterly coverage limit and post-closing-flow blockers. The interactive period selector follows [nearest statement windows](nearest-statement-windows.md): show both actual statement dates and gaps, include flows only in the actual observed interval, and suppress combined rates for differing actual windows. Keep since-inception returns separate and calculate on demand without triggering other asset classes' market-data requests.

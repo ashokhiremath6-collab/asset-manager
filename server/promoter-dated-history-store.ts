@@ -5,11 +5,12 @@ import { storage } from "./storage";
 import { reviewedPromoterCashFlows } from "./reviewed-full-stock-histories";
 import { overlayHoldingRows } from "./holding-corrections";
 import { buildEquityLineHistory, type EquityLineHistoryClass } from "./promoter-dated-history";
-import { aggregatePeriodRows } from "@shared/period-report";
+import { aggregatePeriodRows, aggregateStatementPeriodRows } from "@shared/period-report";
 import { matchesIdentitySafeEntityScope, uniqueNamesForSelectedEntities } from "@shared/entity-scope";
+import { nearestRecordedHistory } from "./nearest-recorded-history";
 type IiflScope = { entityIds: string[] | null; includeUnassigned: boolean };
 export function scopeIiflHistory(history: ReturnType<typeof buildEquityLineHistory>,
-  owners: { id: string; name: string }[], scope: IiflScope) {
+  owners: { id: string; name: string }[], scope: IiflScope, nearestStatements = false) {
   const selected = scope.entityIds === null ? null : new Set(scope.entityIds);
   if (selected && [...selected].some(id => !owners.some(owner => owner.id === id)))
     throw Object.assign(new Error("One or more selected entities are not in this workspace"), { status: 400 });
@@ -18,10 +19,11 @@ export function scopeIiflHistory(history: ReturnType<typeof buildEquityLineHisto
     includeUnassigned: scope.includeUnassigned };
   const investments = history.investments.filter(row => matchesIdentitySafeEntityScope(row, entityScope));
   return { ...history, investments,
-    totals: [aggregatePeriodRows(investments, "IIFL", "INR", history.from, history.to)] };
+    totals: [(nearestStatements ? aggregateStatementPeriodRows : aggregatePeriodRows)(
+      investments, "IIFL", "INR", history.from, history.to)] };
 }
 async function loadEquityLineHistory(userId: string, tenantId: string, from: string, to: string, today: string,
-  assetClass: EquityLineHistoryClass, scope?: IiflScope, bridgeAsOf = false) {
+  assetClass: EquityLineHistoryClass, scope?: IiflScope, bridgeAsOf = false, nearestStatements = false) {
   return withTenantDbContext(userId, tenantId, async tx => {
     const [raw, owners, cashFlows, valuations] = await Promise.all([
       tx.select().from(equityLineHoldings).where(and(eq(equityLineHoldings.tenantId, tenantId),
@@ -47,13 +49,16 @@ async function loadEquityLineHistory(userId: string, tenantId: string, from: str
         ownerAmbiguous: !!row.entityName && nameCounts.get(String(row.entityName).trim().toUpperCase()) !== 1 }));
     const effectiveCashFlows = assetClass === "PROMOTER"
       ? reviewedPromoterCashFlows(await storage.getTradeTransactions(tenantId, tx), cashFlows, tenantId) : cashFlows;
-    const history = buildEquityLineHistory({ from, to, today, holdings, cashFlows: effectiveCashFlows, valuations, bridgeAsOf }, assetClass);
-    return scope ? scopeIiflHistory(history, owners, scope) : history;
+    const build = (from: string, to: string) => buildEquityLineHistory({
+      from, to, today, holdings, cashFlows: effectiveCashFlows, valuations, bridgeAsOf: nearestStatements ? false : bridgeAsOf,
+    }, assetClass);
+    const history = nearestStatements ? nearestRecordedHistory({ from, to, today, valuations, build }) : build(from, to);
+    return scope ? scopeIiflHistory(history, owners, scope, nearestStatements) : history;
   });
 }
 export const loadPromoterHistory = (userId: string, tenantId: string, from: string, to: string, today: string,
-  bridgeAsOf = false) =>
-  loadEquityLineHistory(userId, tenantId, from, to, today, "PROMOTER", undefined, bridgeAsOf);
+  bridgeAsOf = false, nearestStatements = false) =>
+  loadEquityLineHistory(userId, tenantId, from, to, today, "PROMOTER", undefined, bridgeAsOf, nearestStatements);
 export const loadIiflHistory = (userId: string, tenantId: string, from: string, to: string, today: string,
-  scope?: IiflScope, bridgeAsOf = false) =>
-  loadEquityLineHistory(userId, tenantId, from, to, today, "IIFL", scope, bridgeAsOf);
+  scope?: IiflScope, bridgeAsOf = false, nearestStatements = false) =>
+  loadEquityLineHistory(userId, tenantId, from, to, today, "IIFL", scope, bridgeAsOf, nearestStatements);

@@ -19,6 +19,38 @@ const report = (extra: Partial<Parameters<typeof buildPeriodPerformanceReport>[0
     ...extra,
   });
 
+test("nearest PMS statement mode uses actual dates and includes only their cash-flow window", async () => {
+  const result = await report({
+    startDate: "2026-04-03", endDate: "2026-09-28", nearestPmsStatements: true,
+    pmsStatementThroughDate: "2026-10-01",
+    snapshots: [snap("open", "a", "2026-03-31", 100), snap("close", "a", "2026-09-30", 165)],
+    pmsCashFlows: [
+      { portfolioId: "a", date: "2026-03-30", type: "INVESTMENT", amount: 999 },
+      { portfolioId: "a", date: "2026-09-29", type: "INVESTMENT", amount: 50 },
+      { portfolioId: "a", date: "2026-10-01", type: "INVESTMENT", amount: 999 },
+    ],
+  });
+  const row = result.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValuationDate, "2026-03-31");
+  assert.equal(row.endValuationDate, "2026-09-30");
+  assert.deepEqual(row.flows, [{ date: "2026-09-29", amount: -50 }]);
+  assert.equal(row.gain, 15);
+  assert.ok(Number.isFinite(row.irrPct));
+});
+
+test("nearest PMS mode rejects a single statement and permits disclosed long gaps", async () => {
+  const single = await report({ nearestPmsStatements: true,
+    snapshots: [snap("only", "a", "2026-09-30", 110)] });
+  assert.equal(single.investments[0].status, "unavailable");
+  assert.match(single.investments[0].reasons.join(" "), /both dates resolve/);
+  const old = await report({ nearestPmsStatements: true,
+    snapshots: [snap("old", "a", "2022-04-30", 100), snap("new", "a", "2026-09-30", 110)],
+    startDate: "2023-01-01" });
+  assert.equal(old.investments[0].startValuationDate, "2022-04-30");
+  assert.equal(old.investments[0].status, "ok");
+});
+
 test("PMS selected window uses actual opening and closing statements, not lifetime returns", async () => {
   const result = await report();
   const [row] = result.investments;

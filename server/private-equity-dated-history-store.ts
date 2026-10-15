@@ -3,6 +3,7 @@ import { assetValuationObservations, entities, manualAssetCashFlows, privateEqui
 import { withTenantDbContext } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 import { buildPrivateEquityHistory } from "./private-equity-dated-history";
+import { nearestRecordedHistory } from "./nearest-recorded-history";
 
 export async function loadPrivateEquityHistory(
   userId: string,
@@ -11,6 +12,7 @@ export async function loadPrivateEquityHistory(
   to: string,
   today: string,
   bridgeAsOf = false,
+  nearestStatements = false,
 ) {
   return withTenantDbContext(userId, tenantId, async tx => {
     const [rawFunds, owners, cashFlows, valuations] = await Promise.all([
@@ -26,15 +28,16 @@ export async function loadPrivateEquityHistory(
       )),
     ]);
     const funds = await overlayHoldingRows(tx, tenantId, "private_equity", rawFunds);
-    return buildPrivateEquityHistory({
+    const build = (from: string, to: string) => buildPrivateEquityHistory({
       from,
       to,
       today,
-      bridgeAsOf,
+      bridgeAsOf: nearestStatements ? false : bridgeAsOf,
       funds,
       cashFlows,
       valuations,
       ownerNames: new Map(owners.map(owner => [owner.id, owner.name])),
     });
+    return nearestStatements ? nearestRecordedHistory({ from, to, today, valuations, build }) : build(from, to);
   });
 }

@@ -116,3 +116,13 @@ export function aggregatePeriodRows(
     estimatedCount: ok.filter(r => r.valuationEstimated || r.historyEstimated).length,
   };
 }
+
+/** A single period label cannot cover funds with different observed windows. */
+export function aggregateStatementPeriodRows(
+  rows: PeriodInvestmentRow[], assetClass: string, currency: string, from: string, to: string,
+): PeriodAggregateRow {
+  const total = aggregatePeriodRows(rows, assetClass, currency, from, to);
+  const windows = new Set(rows.filter(row => row.status === "ok")
+    .map(row => `${row.startValuationDate}|${row.endValuationDate}`));
+  return { ...total, irrPct: total.complete && windows.size === 1 ? total.irrPct : null };
+}

@@ -23,8 +23,10 @@ import {
   type HistoricalHoldingValue,
 } from "./historical-gains-valuation";
 import { calculateXIRR, normalizeDateToIso } from "./xirr";
+import { nearestStatementDate } from "@shared/statement-date";
 import {
   aggregatePeriodRows,
+  aggregateStatementPeriodRows,
   type PeriodAggregateRow,
   type PeriodCashFlow,
   type PeriodInvestmentRow,
@@ -91,6 +93,9 @@ export interface PeriodPerformanceOptions {
    * boundary and disclose its actual date. The default covers quarterly uploads.
    */
   maxPmsSnapshotAgeDays?: number;
+  /** Explicit statement-window UI only; generic reports keep their existing policy. */
+  nearestPmsStatements?: boolean;
+  pmsStatementThroughDate?: string;
   maxSnapshotAgeDays?: number;
   /** Per-class checkpoint age limits; LRS supports quarterly position statements. */
   maxSnapshotAgeDaysByClass?: Partial<Record<(typeof SNAPSHOT_CLASSES)[number], number>>;
@@ -287,6 +292,8 @@ export async function buildPeriodPerformanceReport(
     maxSnapshotAgeDays = 7,
     maxSnapshotAgeDaysByClass = { FOREIGN_STOCKS: 100 },
     maxPmsSnapshotAgeDays = 100,
+    nearestPmsStatements = false,
+    pmsStatementThroughDate = endDate,
     entities = [],
     requireExactPmsBoundaries = false,
     allowEstimatedPmsBoundaries = false,
@@ -866,16 +873,20 @@ export async function buildPeriodPerformanceReport(
       .map((f) => ({ ...f, iso: isoTradeDate(f.date) }))
       .filter((f): f is typeof f & { iso: string } => !!f.iso);
     const boundarySnap = (boundary: string) => {
-      const snap = selectSnapshotOnOrBefore(portfolioSnaps, boundary);
+      const nearestDate = nearestPmsStatements ? nearestStatementDate(
+        [...snapByDate.keys()].filter(date => date <= pmsStatementThroughDate), boundary) : null;
+      const snap = nearestPmsStatements
+        ? (nearestDate ? snapByDate.get(nearestDate) : null)
+        : selectSnapshotOnOrBefore(portfolioSnaps, boundary);
       if (!snap) return null;
       const date = parseSnapshotAsOf(snap.asOfDate)!;
-      if (date < addDaysIso(boundary, -maxPmsSnapshotAgeDays) &&
+      if (!nearestPmsStatements && date < addDaysIso(boundary, -maxPmsSnapshotAgeDays) &&
           !(requireExactPmsBoundaries && allowEstimatedPmsBoundaries)) return null;
       if (snap.totalValue == null || !Number.isFinite(snap.totalValue)) return null;
       return { date, value: snap.totalValue };
     };
 
-    const startSnap = boundarySnap(openingDate);
+    const startSnap = boundarySnap(nearestPmsStatements ? startDate : openingDate);
     const endSnap = boundarySnap(endDate);
     const reasons: string[] = [];
     let status: "ok" | "unavailable" = "ok";
@@ -884,7 +895,7 @@ export async function buildPeriodPerformanceReport(
     // Re-import rows are unioned by fund name and owner. In bridge mode, do not
     // combine statement marks and cash movements if those rows disagree on
     // currency: their identity cannot be safely established from this input.
-    if (requireExactPmsBoundaries &&
+    if ((requireExactPmsBoundaries || nearestPmsStatements) &&
         new Set(groupRows.map((row) => currencyOf(row))).size > 1) {
       status = "unavailable";
       reasons.push(`${portfolio.name}: PMS re-import rows have conflicting currencies; the fund identity cannot be reconciled`);
@@ -900,7 +911,7 @@ export async function buildPeriodPerformanceReport(
       const earliestFlow = flowsAll
         .slice()
         .sort((a, b) => a.iso.localeCompare(b.iso))[0];
-      if (earliestFlow && earliestFlow.iso > openingDate && earliestFlow.type === "INVESTMENT") {
+      if (!nearestPmsStatements && earliestFlow && earliestFlow.iso > openingDate && earliestFlow.type === "INVESTMENT") {
         startValue = 0; // fund verifiably began inside the period
       } else if (!earliestFlow) {
         status = "unavailable";
@@ -928,11 +939,15 @@ export async function buildPeriodPerformanceReport(
     }
     const endValue = endSnap?.value ?? 0;
     const endAnchor = endSnap?.date ?? endDate;
+    if (nearestPmsStatements && startSnap && endSnap && startAnchor >= endAnchor) {
+      status = "unavailable";
+      reasons.push(`${portfolio.name}: both dates resolve to ${startAnchor}; choose a wider interval or upload another statement.`);
+    }
 
     // Cash flows recorded inside the requested period but after the end
     // statement fall outside the measurable window — the IRR would silently
     // ignore real money movements, so the row is explicitly unavailable.
-    if (status === "ok" && endAnchor < endDate && !mayEstimatePmsBoundaries) {
+    if (status === "ok" && endAnchor < endDate && !mayEstimatePmsBoundaries && !nearestPmsStatements) {
       const gapFlowCount = flowsAll.filter((f) =>
         f.iso > endAnchor && f.iso <= endDate &&
         (f.type === "INVESTMENT" || f.type === "WITHDRAWAL" || f.type === "DISTRIBUTION")).length;
@@ -1001,7 +1016,7 @@ export async function buildPeriodPerformanceReport(
   const assetClasses = classKeys
     .map((key) => {
       const [assetClass, currency] = key.split("|");
-      return aggregatePeriodRows(
+      return (nearestPmsStatements && assetClass === "PMS" ? aggregateStatementPeriodRows : aggregatePeriodRows)(
         investments.filter((r) => r.assetClass === assetClass && r.currency === currency),
         assetClass,
         currency,
@@ -1013,7 +1028,8 @@ export async function buildPeriodPerformanceReport(
 
   const currencyKeys = Array.from(new Set(investments.map((r) => r.currency)));
   const totals = currencyKeys
-    .map((currency) => aggregatePeriodRows(investments.filter((r) => r.currency === currency), "ALL", currency, openingDate, endDate))
+    .map((currency) => (nearestPmsStatements ? aggregateStatementPeriodRows : aggregatePeriodRows)(
+      investments.filter((r) => r.currency === currency), "ALL", currency, openingDate, endDate))
     .sort((a, b) => a.currency.localeCompare(b.currency));
 
   // Asset classes present in the workspace that this report cannot cover.

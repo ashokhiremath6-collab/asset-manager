@@ -112,6 +112,17 @@ test("LRS period endpoint rejects foreign owners and respects explicit empty and
   assert.equal((await routeFixture({ from: "invalid", to })).status, 400);
 });
 
+test("LRS nearest mode resolves arbitrary dates to actual statements and rejects a single window", async () => {
+  const result = await routeFixture({ from: "2026-04-03", to: "2026-09-28", nearestStatements: "1", entityIds: "owner" });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.investments[0].status, "ok");
+  assert.equal(result.body.investments[0].startValuationDate, from);
+  assert.equal(result.body.investments[0].endValuationDate, to);
+  const same = await routeFixture({ from: "2026-09-27", to: "2026-09-28", nearestStatements: "1" });
+  assert.equal(same.body.investments[0].status, "unavailable");
+  assert.equal(same.body.total.irrPct, null);
+});
+
 test("LRS period endpoint never guesses missing opening values or ignores statement unit mismatches", async () => {
   for (const result of [
     await routeFixture({ from, to }, true), await routeFixture({ from, to }, false, true),

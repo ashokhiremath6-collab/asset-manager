@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { HistoryWorkspace } from "@/components/HistoryModeControls";
+import { AlternativesHistoryPanel } from "@/components/AlternativesHistoryPanel";
 import {
   Plus, Layers, ArrowRight, Search, ChevronUp, ChevronDown, Pencil,
   Loader2, Upload, FileSpreadsheet, List, LayoutGrid, Download, ReceiptText,
@@ -435,7 +435,8 @@ export default function Alternatives({ section = "alternatives" }: { section?: "
         onRequestHandled={() => setCashFlowTargetId(null)}
       />
 
-      <HistoryWorkspace label="Alternatives" />
+      <AlternativesHistoryPanel scopeLabel={globalEntityFilter.label}
+        matches={name => globalEntityFilter.matchesName(name) && (entityFilter === "all" || entityFilter === name)} />
       {/* Summary stats */}
       {!isLoading && (altList?.length ?? 0) > 0 && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" data-testid="alternatives-summary-banner">

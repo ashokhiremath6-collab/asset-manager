@@ -25,4 +25,4 @@ description: A late-imported DBS statement must use its reporting date's FX, not
 
 **Why:** The user requested unrestricted date selection rather than a dropdown limited to imported dates, with nearest monthly statement evidence.
 
-**How to apply:** Show requested dates, actual statement dates and day gaps, explicitly disclose that a selected statement may precede or follow the requested date, and use actual statement dates for marks, FX and activity. Reject a comparison when both boundaries map to the same statement. This approval is for the statement value bridge, not permission to silently approximate period XIRR boundaries.
+**How to apply:** Show requested dates, actual statement dates and day gaps, explicitly disclose that a selected statement may precede or follow the requested date, and use actual statement dates for marks, FX and activity. Reject a comparison when both boundaries map to the same statement. The user subsequently approved period XIRR using actual observed windows as well; apply [nearest statement windows](nearest-statement-windows.md), never silently relabel an observation as a valuation on the selected date.

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { HistoryWorkspace } from "@/components/HistoryModeControls";
+import { StatementDateBasis, StatementDatePolicy } from "@/components/StatementDateBasis";
 import { useQuery } from "@tanstack/react-query";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { api } from "@/lib/api";
-import { selectPmsPeriodRows, summarizePmsPeriodRows } from "@/lib/pms-period-view";
-import type { PeriodInvestmentRow } from "@shared/period-report";
+import { selectPmsPeriodRows } from "@/lib/pms-period-view";
+import { aggregateStatementPeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -37,7 +38,8 @@ export default function PmsPeriodReturns({ entityName, search }: { entityName: s
   const report = requested?.start === start && requested.end === end &&
     query.data?.startDate === start && query.data.endDate === end ? query.data : null;
   const rows = selectPmsPeriodRows(report?.investments || [], entityName, search);
-  const totals = report ? summarizePmsPeriodRows(rows, report.openingDate, report.endDate) : [];
+  const totals = report ? [...new Set(rows.map(row => row.currency))].map(currency =>
+    aggregateStatementPeriodRows(rows.filter(row => row.currency === currency), "PMS", currency, start, end)) : [];
   return <HistoryWorkspace label="PMS" scope={scope.label} period={
     <section className="space-y-4" data-testid="pms-period-returns">
     <div>
@@ -58,19 +60,21 @@ export default function PmsPeriodReturns({ entityName, search }: { entityName: s
     </div>
     {!valid && <p className="text-sm text-destructive">Choose a start before the end date; the end cannot be in the future.</p>}
     <p className="text-xs text-muted-foreground">
-      Opening uses the latest statement on or before the day preceding the start; closing uses the latest statement on or before the end (up to 100 days old).
-      XIRR uses their actual statement dates, shown below. Missing statements or cash flows after the closing statement make the result unavailable.
+      Each boundary uses the nearest saved PMS statement. XIRR uses the actual statement dates shown below.
+      Cash flows outside those actual dates are not included in this statement-based return.
       The existing since-inception returns below remain unchanged.
     </p>
+    <StatementDatePolicy />
     {query.isError && <p role="alert" className="text-sm text-destructive">
       Could not load PMS period returns. If your session expired, sign in again; otherwise use Calculate to retry.
     </p>}
     {report && <>
-      <p className="text-sm font-medium">Selected period: {start} to {end} · {scope.label} · annualised</p>
+      <p className="text-sm font-medium">Statement-based period XIRR — selected dates: {start} to {end} · {scope.label} · annualised</p>
       <div className="flex flex-wrap gap-3">{totals.map(total => <div key={total.currency} className="rounded border p-3">
         <p className="text-sm font-semibold">Combined period XIRR ({total.currency}): {total.irrPct == null ? "Unavailable" : `${total.irrPct.toFixed(2)}%`}</p>
         <p className="text-xs text-muted-foreground">{total.investmentCount} supported · {total.excludedCount} unavailable in the displayed scope</p>
         {!total.complete && <p className="text-xs text-amber-700">Incomplete evidence: no whole-portfolio return is shown.</p>}
+        {total.complete && total.irrPct == null && <p className="text-xs text-amber-700">Actual statement windows differ or no valid XIRR exists; no combined rate is shown.</p>}
       </div>)}</div>
       {!rows.length && <p className="text-sm">No PMS history matches the current scope and filters.</p>}
       <div className="overflow-x-auto">
@@ -79,7 +83,8 @@ export default function PmsPeriodReturns({ entityName, search }: { entityName: s
             <th className="p-2">Opening / date</th><th className="p-2">Closing / date</th><th className="p-2">Contributions / receipts</th></tr></thead>
           <tbody>{rows.map(row => <tr key={row.key} className="border-b align-top" data-testid="pms-period-row">
             <td className="p-2 min-w-48">{row.name}<p className="text-xs text-muted-foreground">{row.entityName || "Unassigned"} · {row.currency}</p>
-              {row.reasons.map(reason => <p key={reason} className="text-xs text-amber-700 mt-1">{reason}</p>)}</td>
+              {row.reasons.map(reason => <p key={reason} className="text-xs text-amber-700 mt-1">{reason}</p>)}
+              <StatementDateBasis from={start} to={end} opening={row.startValuationDate} closing={row.endValuationDate} /></td>
             <td className="p-2 font-mono">{row.status !== "ok" || row.irrPct == null ? "Unavailable" : `${row.irrPct.toFixed(2)}%`}</td>
             <td className="p-2 whitespace-nowrap">{money(row.startValue, row.currency)}<p className="text-xs text-muted-foreground">{row.startValuationDate || "—"}</p></td>
             <td className="p-2 whitespace-nowrap">{money(row.endValue, row.currency)}<p className="text-xs text-muted-foreground">{row.endValuationDate || "—"}</p></td>

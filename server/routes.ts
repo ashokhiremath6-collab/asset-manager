@@ -2013,9 +2013,10 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
             ? [...new Set(req.query.entityIds.split(",").map(id => id.trim()).filter(Boolean))] : null;
           res.json(await loadIiflHistory((req.user as any).id, tenantId, from, to, today, {
             entityIds, includeUnassigned: req.query.includeUnassigned === "1",
-          }));
+          }, false, req.query.nearestStatements === "1"));
         } else {
-          res.json(await loadPromoterHistory((req.user as any).id, tenantId, from, to, today));
+          res.json(await loadPromoterHistory((req.user as any).id, tenantId, from, to, today,
+            false, req.query.nearestStatements === "1"));
         }
       } catch (err: any) {
         if (err.status === 400) return res.status(400).json({ message: err.message });
@@ -12963,6 +12964,7 @@ export async function registerRoutes(
       });
       const report = await buildPeriodPerformanceReport({
         startDate, endDate, ...data,
+        nearestPmsStatements: true, pmsStatementThroughDate: today,
         getHoldings: async () => [],
         tradeTransactions: [],
         matchesEntity: () => true,
@@ -18804,9 +18806,25 @@ RULES:
     try {
       const { loadPrivateEquityHistory } = await import("./private-equity-dated-history-store");
       res.setHeader("Cache-Control", "private, no-store");
-      res.json(await loadPrivateEquityHistory(getUserId(req), tenantId, from, to, today));
+      res.json(await loadPrivateEquityHistory(getUserId(req), tenantId, from, to, today,
+        false, req.query.nearestStatements === "1"));
     } catch {
       res.status(500).json({ message: "Could not load private-equity history. Please retry." });
+    }
+  });
+
+  app.get("/api/alternatives/history", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const from = String(req.query.from || ""), to = String(req.query.to || "");
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    if (!strictManualLedgerIsoDate(from) || !strictManualLedgerIsoDate(to) || from > to || to > today)
+      return res.status(400).json({ message: "Choose valid dates in order, on or before today." });
+    try {
+      const { loadAlternativesHistory } = await import("./alternatives-dated-history-store");
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(await loadAlternativesHistory(getUserId(req), tenantId, from, to, today, false, true));
+    } catch {
+      res.status(500).json({ message: "Could not load Alternatives statement history. Please retry." });
     }
   });
 

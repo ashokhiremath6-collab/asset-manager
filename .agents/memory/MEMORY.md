@@ -131,3 +131,4 @@
 - [Direct Stocks reviewed baseline](direct-stocks-reviewed-baseline.md) — individually approved existing history is the complete working baseline by user assumption, not independent verification.
 - [Full screenshot histories](full-screenshot-histories.md) — recording a supplied full history means every visible transaction, not only linking recent broker sales.
 - [History controls format](history-controls-format.md) — use the approved three-mode disclosure across investment sections; layout only, unsupported tools stay explicit.
+- [Nearest statement windows](nearest-statement-windows.md) — arbitrary dates map to disclosed actual statement windows; combined period XIRR needs complete common boundaries.

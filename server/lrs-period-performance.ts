@@ -5,6 +5,8 @@ import { isLrsCashBalanceType, toLrsDisplayInvestmentType } from "@shared/lrs-en
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 import { calculateXIRR } from "@shared/xirr";
+import { nearestStatementDate } from "@shared/statement-date";
+import { aggregateStatementPeriodRows } from "@shared/period-report";
 import { normalizeDateToIso } from "./xirr";
 import { buildLrsStatementContinuity } from "./lrs-statement-continuity";
 import { loadEffectiveLrsLedgerCashFlows, loadLrsHistoryReadSnapshot } from "./lrs-record-history";
@@ -57,6 +59,7 @@ export function registerLrsPeriodPerformanceRoute(app: Express, deps: Deps) {
   app.get("/api/lrs/period-performance", async (req, res) => {
     const tenantId = await deps.resolveTenantId(req, res); if (!tenantId) return;
     const from = String(req.query.from || ""), to = String(req.query.to || "");
+    const nearestStatements = req.query.nearestStatements === "1";
     const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     if (!validDate(from) || !validDate(to) || from >= to || to > today) {
       res.status(400).json({ message: "Choose valid start and end dates, with start before end and no future end date." }); return;
@@ -108,15 +111,19 @@ export function registerLrsPeriodPerformanceRoute(app: Express, deps: Deps) {
               amount: h.currentValue == null && raw?.nativeCurrentValue == null ? NaN : native.amount,
               currency: native.currency, created: new Date(sourceRow.snapshotCreatedAt || 0).getTime() };
           }).filter(mark => mark.date).sort((a, b) => b.created - a.created);
-          const openingMark = observations.find(mark => mark.date === from);
-          const closingMark = observations.find(mark => mark.date === to);
+          const savedDates = observations.map(mark => mark.date!).filter(date => date <= today);
+          const actualFrom = nearestStatements ? nearestStatementDate(savedDates, from) || from : from;
+          const actualTo = nearestStatements ? nearestStatementDate(savedDates, to) || to : to;
+          const openingMark = observations.find(mark => mark.date === actualFrom);
+          const closingMark = observations.find(mark => mark.date === actualTo);
           const reasons: string[] = [];
+          if (actualFrom >= actualTo) reasons.push(`Both selected dates resolve to ${actualFrom}; choose a wider interval or upload another statement.`);
           if (chain.ids.some(link => continuity.invalidIds.has(link))) reasons.push("The statement history has an invalid continuity link.");
           let openingDiagnostic: HoldingLedgerDiagnostic | undefined, closingDiagnostic: HoldingLedgerDiagnostic | undefined;
           const [startLedger, endLedger] = await Promise.all([
-            (deps.loadLedger || loadEffectiveLrsLedgerCashFlows)(tx, tenantId, id, d => { openingDiagnostic = d; }, from,
+            (deps.loadLedger || loadEffectiveLrsLedgerCashFlows)(tx, tenantId, id, d => { openingDiagnostic = d; }, actualFrom,
               { nativeOnly: true, snapshot: evidence, reviewedCalculation: true }),
-            (deps.loadLedger || loadEffectiveLrsLedgerCashFlows)(tx, tenantId, id, d => { closingDiagnostic = d; }, to,
+            (deps.loadLedger || loadEffectiveLrsLedgerCashFlows)(tx, tenantId, id, d => { closingDiagnostic = d; }, actualTo,
               { nativeOnly: true, snapshot: evidence, reviewedCalculation: true }),
           ]);
           if (!endLedger || !endLedger.cashFlows.length || closingDiagnostic?.status === "unavailable")
@@ -129,16 +136,16 @@ export function registerLrsPeriodPerformanceRoute(app: Express, deps: Deps) {
             reasons.push("Opening statement units do not reconcile to the effective transaction history.");
           if (closingMark && mismatch(closingMark.quantity, endLedger?.projectedQuantity))
             reasons.push("Closing statement units do not reconcile to the effective transaction history.");
-          const beganInside = !openingMark && startLedger?.projectedQuantity === 0 &&
+          const beganInside = !nearestStatements && !openingMark && startLedger?.projectedQuantity === 0 &&
             !!endLedger?.cashFlows.some(flow => flow.date > from && flow.date <= to && flow.amount < 0) &&
             endLedger.cashFlows.every(flow => flow.date > from);
-          const fullExit = !closingMark && endLedger?.projectedQuantity === 0 &&
+          const fullExit = !nearestStatements && !closingMark && endLedger?.projectedQuantity === 0 &&
             endLedger.purchasedQuantity > 0 && endLedger.soldQuantity > 0;
           if (!openingMark && !beganInside) reasons.push(`No exact dated valuation on ${from}; select a saved valuation date or add reviewed opening evidence.`);
           if (!closingMark && !fullExit) reasons.push(`No exact dated valuation on ${to}; select a saved valuation date or add reviewed closing evidence.`);
-          const opening = openingMark ? { date: from, amount: openingMark.amount, currency: openingMark.currency }
+          const opening = openingMark ? { date: actualFrom, amount: openingMark.amount, currency: openingMark.currency }
             : beganInside ? { date: from, amount: 0, currency: "INR" } : null;
-          const closing = closingMark ? { date: to, amount: closingMark.amount, currency: closingMark.currency }
+          const closing = closingMark ? { date: actualTo, amount: closingMark.amount, currency: closingMark.currency }
             : fullExit ? { date: to, amount: 0, currency: "INR" } : null;
           if ([opening, closing].some(mark => mark && (!Number.isFinite(mark.amount) || mark.amount < 0 || !mark.currency)))
             reasons.push("A boundary valuation has no valid amount or denomination.");
@@ -151,7 +158,7 @@ export function registerLrsPeriodPerformanceRoute(app: Express, deps: Deps) {
             endValuationDate: closing?.date || null, invested: 0, withdrawn: 0, gain: null, irrPct: null, flows: [],
           };
           rows.push({ row, opening, closing, nativeFlows: (endLedger?.cashFlows || [])
-            .filter(flow => flow.date > from && flow.date <= to) });
+            .filter(flow => flow.date > actualFrom && flow.date <= actualTo) });
         }
         return { rows, dates: [...dates].sort(), excludedCash };
       });
@@ -175,7 +182,8 @@ export function registerLrsPeriodPerformanceRoute(app: Express, deps: Deps) {
             reasons: [...row.reasons, error instanceof Error ? error.message : "Dated FX unavailable."] };
         }
       }));
-      const total = aggregatePeriodRows(investments, "FOREIGN_STOCKS", "INR", from, to);
+      const total = (nearestStatements ? aggregateStatementPeriodRows : aggregatePeriodRows)(
+        investments, "FOREIGN_STOCKS", "INR", from, to);
       res.json({ from, to, investments, dates: data.dates, excludedCash: data.excludedCash,
         total: { ...total, irrPct: total.complete ? total.irrPct : null } });
     } catch (error: any) {
