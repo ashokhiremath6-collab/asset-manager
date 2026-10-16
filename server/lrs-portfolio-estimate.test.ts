@@ -140,3 +140,30 @@ test("multiple current accounts are retained separately instead of merging by na
   assert.equal(input.investments.length, 2);
   assert.equal((await estimate(input)).closingValue, 45000);
 });
+
+test("legacy investmentCurrency, not the stored INR label, denominates native amounts", async () => {
+  const input = report();
+  connectLrsPortfolioEstimate(input, [current({
+    currency: "INR", currentValue: 999999,
+    rawRowJson: { investmentCurrency: "USD" },
+  })], today, () => true);
+  assert.equal(input.investments[0].currency, "USD");
+  assert.equal((await estimate(input)).closingValue, 18000);
+});
+
+test("approved INR-only estimates preserve saved INR without inventing native money or FX", async () => {
+  const input = report();
+  connectLrsPortfolioEstimate(input, [current({
+    currency: "INR", currentValue: 50000000, currentValueInr: 50000000,
+    nativeCurrentValue: null, rawRowJson: { investmentCurrency: "USD" },
+    nativeValueReviewReason: "INR-only statement value; USD current value was not supplied. Verify against the source statement.",
+  })], today, () => true);
+  const result = await buildPortfolioPeriodEstimate(input, window, async () => {
+    throw new Error("Must not convert an INR mark again");
+  });
+  assert.equal(result.openingValue, 50000000);
+  assert.equal(result.closingValue, 50000000);
+  assert.equal(result.registerEstimatedCount, 1);
+  assert.match(result.issues.join(" "), /INR-only unchanged-value estimate/);
+  assert.equal(result.valuationRows[0].entityName, "Owner");
+});

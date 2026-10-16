@@ -29,6 +29,12 @@ For a mid-month closing request, use the selected day's closing position; retain
 
 **How to apply:** Preserve supported, uniquely owner/account-matched dated values and evidenced full exits. Only missing boundaries use labelled unchanged-value assumptions. Alternatives fallback requires an actual saved valuation, not acquisition cost; native LRS values require boundary-date FX. Keep this policy out of strict historical reports and all saved financial records.
 
+For this black-box estimate only, a canonical Wealth Register INR-only mark may be carried as an explicitly labelled unchanged INR-value estimate when its native valuation is absent. This does not verify a native holding or establish historical foreign-currency performance.
+
+**Why:** Requiring a native mark excluded amounts already included in Dashboard wealth despite the user's approved unchanged-value approximation. Converting an already-INR mark again would be equally wrong.
+
+**How to apply:** Restrict this exception to identified INR-only statement marks with a valid canonical INR amount and source date. Do not invent native amounts, apply FX to that INR mark, or extend the exception to conflicting ownership, invalid values or other review failures.
+
 **Rule:** Saved IIFL monthly account reports are separate from manual valuation observations and must be inspected before declaring statement coverage absent.
 
 **Why:** Monthly reports were present while the Dashboard only consumed the manual IIFL valuation adapter, incorrectly excluding valid account closing evidence.

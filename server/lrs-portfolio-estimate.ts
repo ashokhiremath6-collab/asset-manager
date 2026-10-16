@@ -2,11 +2,13 @@ import type { DashboardBridgeInput } from "../shared/dashboard-bridge";
 import type { PeriodInvestmentRow } from "../shared/period-report";
 import { parseSnapshotAsOf } from "./gains-statement";
 import { registerEstimateFrom } from "./manual-asset-ledger";
+import { resolveInvestmentCurrency } from "../shared/investment-currency";
 
 type CurrentLrsRow = {
   id: string; name: string; portfolioId: string; portfolioName?: string | null;
   entityId?: string | null; entityName?: string | null; currency?: string | null;
   currentValue?: number | null; nativeCurrentValue?: number | null;
+  currentValueInr?: number | null;
   nativeValueReviewReason?: string | null; purchaseDate?: string | null;
   valuationDate?: string | null; asOfDate?: string | null;
   rawRowJson?: unknown;
@@ -46,15 +48,21 @@ export function connectLrsPortfolioEstimate(
     const candidates = byScope.get(key) || [];
     // Never match names across portfolios/owners, or collapse multiple accounts.
     const source = candidates.length === 1 && multiplicity.get(key) === 1 ? candidates[0] : undefined;
-    const raw = row.rawRowJson && typeof row.rawRowJson === "object"
-      ? row.rawRowJson as Record<string, unknown> : {};
-    const currency = String(raw.nativeCurrency || row.currency || "").trim().toUpperCase();
-    const amount = row.nativeCurrentValue ??
+    const nativeCurrency = resolveInvestmentCurrency(row);
+    // Some older Wealth Register observations have a genuine INR mark but no
+    // native mark. The approved black-box approximation can retain that INR
+    // amount unchanged; it must NOT invent native units or multiply it by FX.
+    const inrOnly = row.nativeCurrentValue == null &&
+      /^INR-only statement value; /.test(row.nativeValueReviewReason || "") &&
+      row.currency?.toUpperCase() === "INR" && nativeCurrency != null &&
+      nativeCurrency !== "INR" && validAmount(row.currentValueInr);
+    const currency = inrOnly ? "INR" : nativeCurrency || "";
+    const amount = inrOnly ? row.currentValueInr : row.nativeCurrentValue ??
       (currency === String(row.currency || "").toUpperCase() ? row.currentValue : null);
     const reasons: string[] = [];
     if (!/^[A-Z]{3}$/.test(currency)) reasons.push("Canonical LRS valuation currency is invalid.");
     if (!validAmount(amount)) reasons.push("Canonical LRS native valuation is missing or invalid.");
-    if (row.nativeValueReviewReason) reasons.push(row.nativeValueReviewReason);
+    if (row.nativeValueReviewReason && !inrOnly) reasons.push(row.nativeValueReviewReason);
     if (source?.reasons.some(reason => /conflict|attribution changed|different owner|mixed currenc/i.test(reason)))
       reasons.push(...source.reasons);
     const independent = !!source && (source.status === "ok" || source.boundaryValuesIndependent === true) &&
@@ -82,7 +90,9 @@ export function connectLrsPortfolioEstimate(
       status: start && end ? "ok" : "unavailable", boundaryValuesIndependent: reasons.length === 0,
       startValue: start?.value ?? null, endValue: end?.value ?? null,
       startValuationDate: start?.date ?? null, endValuationDate: end?.date ?? null,
-      reasons, registerEstimate: fallback, invested: 0, withdrawn: 0,
+      reasons: [...reasons, ...(inrOnly ? [
+        `${row.name}: INR-only unchanged-value estimate. Native ${nativeCurrency} valuation is unavailable; the saved INR mark is used without FX conversion. This does not establish a verified native-currency valuation.`,
+      ] : [])], registerEstimate: fallback, invested: 0, withdrawn: 0,
       gain: null, irrPct: null, flows: [],
     };
   });

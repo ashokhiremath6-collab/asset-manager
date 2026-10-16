@@ -101,6 +101,7 @@ export async function buildPortfolioPeriodEstimate(
   const coverageComplete = complete && (useOpeningOverride || sheet.total.startComplete) && fullClosing;
   const rate = complete ? calculateXIRR(flows) : null;
   const issues: string[] = [];
+  const ownersByKey = new Map(projection.investments.map(row => [row.key, row.entityName || row.entityId]));
   if (openingValue == null) issues.push("Complete opening valuation unavailable. Known opening amounts are a subtotal, not total wealth.");
   if (openingValue != null && openingValue <= 0) issues.push("A positive opening portfolio value is required for this no-additions estimate.");
   if (closingValue == null) issues.push("Complete closing valuation unavailable. Known closing amounts are a subtotal, not total wealth.");
@@ -109,7 +110,7 @@ export async function buildPortfolioPeriodEstimate(
   for (const row of sheet.classes) {
     issues.push(...row.reasons.map(reason => `${row.assetClass}: ${reason}`));
     for (const mark of row.rows) {
-      issues.push(...mark.reasons.filter(reason => reason.includes("unchanged-value assumption")));
+      issues.push(...mark.reasons.filter(reason => /unchanged-value (assumption|estimate)/.test(reason)));
       const missing = [!useOpeningOverride && mark.startValue == null ? "opening" : "",
         mark.endValue == null ? "closing" : ""].filter(Boolean);
       if (missing.length) issues.push(`${mark.name}: missing supported ${missing.join(" and ")} value. ${mark.reasons.join(" ")}`.trim());
@@ -128,6 +129,8 @@ export async function buildPortfolioPeriodEstimate(
     issues: [...new Set(issues)],
     classes: sheet.classes.map(({ assetClass, startValue, endValue, startComplete, endComplete }) =>
       ({ assetClass, startValue, endValue, startComplete, endComplete })),
-    valuationRows: sheet.classes.flatMap(group => group.rows),
+    valuationRows: sheet.classes.flatMap(group => group.rows).map(row => ({
+      ...row, entityName: ownersByKey.get(row.key) || null,
+    })),
   };
 }

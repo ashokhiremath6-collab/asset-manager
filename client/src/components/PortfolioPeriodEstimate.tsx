@@ -37,6 +37,7 @@ type PortfolioEstimate = {
   valuationRows: Array<{
     key: string;
     name: string;
+    entityName?: string | null;
     assetClass: string;
     startValue: number | null;
     endValue: number | null;
@@ -128,6 +129,8 @@ export function PortfolioPeriodEstimate({
   const estimate = estimateQuery.data;
   const rangeMatchesRequest = !!estimate && !!submittedRange &&
     estimate.startDate === submittedRange.startDate && estimate.endDate === submittedRange.endDate;
+  const excludedRows = estimate?.valuationRows.filter(row =>
+    (!estimate.openingSource && row.startValue == null) || row.endValue == null) ?? [];
 
   return (
     <details
@@ -275,6 +278,20 @@ export function PortfolioPeriodEstimate({
               </div>
             </div>
 
+            {excludedRows.length > 0 && <details open className="rounded-md border p-3" data-testid="portfolio-excluded-investments">
+              <summary className="cursor-pointer text-sm font-medium">
+                Investments excluded from XIRR ({excludedRows.length})
+              </summary>
+              <p className="mt-2 text-xs text-muted-foreground">These are the excluded investments, not the longer list of date and estimation disclosures.</p>
+              <ul className="mt-2 space-y-3 text-xs">
+                {excludedRows.map(row => <li key={row.key}>
+                  <p className="font-medium">{row.name}{row.entityName ? ` · ${row.entityName}` : ""} · {row.assetClass}</p>
+                  <p>Missing: {[!estimate.openingSource && row.startValue == null ? "opening value" : "",
+                    row.endValue == null ? "closing value" : ""].filter(Boolean).join(" and ")}.</p>
+                  {row.reasons.map((reason, index) => <p key={index} className="text-muted-foreground">{reason}</p>)}
+                </li>)}
+              </ul>
+            </details>}
             <div className="overflow-x-auto rounded-md border">
               <table className="w-full min-w-[520px] border-collapse text-xs">
                 <caption className="sr-only">Portfolio estimate requested and actual boundary dates, values, and gain</caption>

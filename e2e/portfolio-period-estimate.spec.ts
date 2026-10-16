@@ -82,7 +82,15 @@ test("partial coverage displays an explicitly partial estimate and errors can re
     calls++;
     if (calls === 1) return route.fulfill({ status: 500, json: { message: "Temporary read failure" } });
     return route.fulfill({ json: { ...result, complete: false, includedCount: 1, excludedCount: 1,
-      issues: ["Fixture bank: missing supported closing value."] } });
+      issues: ["Fixture bank: missing supported closing value."],
+      valuationRows: [
+        { key: "included", name: "Included fixture", assetClass: "PMS",
+          startValue: 100, endValue: 110, startValuationDate: "2026-03-31",
+          endValuationDate: "2026-09-30", reasons: [] },
+        { key: "excluded", name: "Fixture bank", entityName: "Fixture owner", assetClass: "BANK_CASH",
+          startValue: 100, endValue: null, startValuationDate: "2026-03-31",
+          endValuationDate: null, reasons: ["Closing balance has not been supplied."] },
+      ] } });
   });
   await page.goto("/portfolio-period-estimate-test.html");
   const panel = page.getByTestId("portfolio-period-estimate");
@@ -94,6 +102,13 @@ test("partial coverage displays an explicitly partial estimate and errors can re
   await expect(page.getByText("Partial estimated annualised XIRR", { exact: true })).toBeVisible();
   await expect(page.getByText("23.12%")).toBeVisible();
   await expect(page.getByText(/Not the whole portfolio/)).toBeVisible();
+  const exclusions = page.getByTestId("portfolio-excluded-investments");
+  await expect(exclusions).toBeVisible();
+  await expect(exclusions).toContainText("Investments excluded from XIRR (1)");
+  await expect(exclusions).toContainText("Fixture bank · Fixture owner");
+  await expect(exclusions).toContainText("Missing: closing value.");
+  await expect(exclusions).toContainText("Closing balance has not been supplied.");
+  await expect(exclusions).not.toContainText("Included fixture");
   await page.getByText("Review gaps, asset classes & valuation source dates", { exact: true }).click();
   await expect(page.getByText("Fixture bank: missing supported closing value.")).toBeVisible();
 });
