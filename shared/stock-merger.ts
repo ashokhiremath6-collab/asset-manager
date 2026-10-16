@@ -32,6 +32,7 @@ export const stockMergerInput = z.object({
   marketPrice: z.number().finite().nonnegative(),
   currency: z.string().regex(/^[A-Z]{3}$/),
   fractionalCash: z.number().finite().nonnegative(),
+  fractionalSettlement: z.enum(["PENDING", "RECEIVED"]).optional(),
   cashDate: day.nullable(),
   notes: z.string().trim().max(1000),
 }).strict().superRefine((v, ctx) => {
@@ -55,11 +56,21 @@ export const stockMergerInput = z.object({
   const entitlement = v.oldQuantity * v.ratioNew / v.ratioOld;
   const fractionalQuantity = entitlement - v.receivedQuantity;
   if (!Number.isFinite(entitlement) || fractionalQuantity < -1e-7 || fractionalQuantity >= 1 - 1e-7) error("Received shares must equal the entitlement, less a fractional share only.");
-  if (fractionalQuantity > 1e-7 && !(v.fractionalCash > 0 && v.cashDate)) error("Record the actual payment and date for the fractional share. Pending payments cannot be treated as received.");
+  if (v.fractionalSettlement === "PENDING" && (fractionalQuantity <= 1e-7 || v.fractionalCash !== 0 || v.cashDate))
+    error("A pending fractional entitlement requires a fractional share, zero received cash and no receipt date.");
+  if (fractionalQuantity > 1e-7 && v.fractionalSettlement !== "PENDING" && !(v.fractionalCash > 0 && v.cashDate))
+    error("Record the actual fractional payment and date, or explicitly mark it pending.");
   if (fractionalQuantity <= 1e-7 && v.fractionalCash > 0) error("Cash is supported only for a fractional-share settlement.");
   if (v.fractionalCash > 0 && !v.cashDate) error("Enter the cash receipt date.");
 });
 export type StockMergerInput = z.infer<typeof stockMergerInput>;
+
+export const stockMergerSettlementInput = z.object({
+  requestId: z.string().uuid(),
+  amount: z.number().finite().positive(),
+  date: day,
+  notes: z.string().trim().min(1).max(1000),
+}).strict();
 
 export function mergerAmounts(v: Pick<StockMergerInput, "oldQuantity" | "ratioNew" | "ratioOld" | "receivedQuantity" | "originalCost">
   & Partial<Pick<StockMergerInput, "actionType" | "costAllocationPercent">>) {

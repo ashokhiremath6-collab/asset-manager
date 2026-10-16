@@ -4,7 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import { db, pool } from "./db";
 import { entities, equityHoldings, holdingCorrections, portfolios, snapshots, tenants, tradeTransactions, users } from "@shared/schema";
 import { stockMergerInput, mergerAmounts, type StockMergerInput } from "@shared/stock-merger";
-import { saveStockMerger, stockMergerBook, undoStockMerger, previewStockDemerger } from "./stock-mergers";
+import { saveStockMerger, settleStockMergerFraction, stockMergerBook, undoStockMerger, previewStockDemerger } from "./stock-mergers";
 import { buildDirectEquityCompleteHistory } from "./direct-equity-complete-history";
 import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history";
 import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
@@ -150,6 +150,91 @@ test("ratios, dates and fractional payments reject impossible or unconfirmed val
     { newTicker: "", newIsin: "" }, { originalCost: -1 },
   ]) assert.equal(stockMergerInput.safeParse(input(change)).success, false, JSON.stringify(change));
   assert.deepEqual(mergerAmounts(input()), { entitlement: 300, carriedCost: 10000, fractionalCost: 0, avgCost: 10000 / 300 });
+});
+
+test("pending fractions require explicit unpaid status and never accept invented cash or dates", () => {
+  const pending = input({ oldQuantity: 201, ratioOld: 2, ratioNew: 3, receivedQuantity: 301,
+    fractionalSettlement: "PENDING" });
+  assert.equal(stockMergerInput.safeParse(pending).success, true);
+  for (const change of [
+    { fractionalSettlement: undefined }, { fractionalSettlement: "RECEIVED" },
+    { fractionalCash: 1 }, { cashDate: "2026-08-03" }, { receivedQuantity: 301.5 },
+  ]) assert.equal(stockMergerInput.safeParse({ ...pending, ...change }).success, false, JSON.stringify(change));
+  assert.ok(mergerAmounts(pending).fractionalCost > 0);
+});
+
+test("full sale after eligibility preserves allotment, pending fractional cost and one later actual receipt", async () => {
+  await fixture(async (tx, c) => {
+    const trades = await tx.insert(tradeTransactions).values([
+      { tenantId: c.tenant.id, portfolioId: c.portfolio.id, entityId: c.owner.id,
+        appliedHoldingId: c.source.id, name: c.source.companyName, ticker: "OLDCO",
+        action: "BUY", quantity: 200, amount: 10000, tradeDate: "2025-01-15", currency: "INR" },
+      { tenantId: c.tenant.id, portfolioId: c.portfolio.id, entityId: c.owner.id,
+        appliedHoldingId: c.source.id, name: c.source.companyName, ticker: "OLDCO",
+        action: "SELL", quantity: 200, amount: 15000, tradeDate: "2026-07-24", currency: "INR" },
+    ]).returning();
+    await tx.update(equityHoldings).set({ quantity: 0, purchaseValue: 0, avgCost: 0, currentValue: 0 })
+      .where(eq(equityHoldings.id, c.source.id));
+    const details = { allocationPercent: 30, receivedQuantity: 66, ratioOld: 3, ratioNew: 1,
+      newTicker: "DEMNEW", newIsin: "", allotmentDate: "2026-07-28" };
+    const preview = await previewStockDemerger(tx, c.tenant.id, c.portfolio.id, c.source.id, "2026-07-22", details);
+    assert.equal(preview.eligibleQuantity, 200);
+    assert.equal(preview.currentQuantity, 0);
+    assert.equal(preview.sourceCurrentCost, 0);
+    const body = input({ actionType: "DEMERGER", mode: "EXISTING", sourceHoldingId: c.source.id,
+      entityId: c.owner.id, newName: "Demerged Company", newTicker: "DEMNEW",
+      oldQuantity: preview.eligibleQuantity, originalCost: preview.eligibleCost,
+      eligibilityDate: "2026-07-22", eligibilityVersion: preview.eligibilityVersion,
+      targetEligibilityVersion: String(preview.targetEligibilityVersion), ratioOld: 3, ratioNew: 1,
+      receivedQuantity: 66, mergerDate: "2026-07-28", costAllocationPercent: 30,
+      originalMarketPrice: 40, fractionalSettlement: "PENDING", notes: "Published allotment; fractional payment pending" });
+    const result = await saveStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, body);
+    assert.equal((await saveStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, body)).eventId, result.eventId);
+    const before = await stockMergerBook(tx, c.tenant.id, c.portfolio.id);
+    const original = before.current.find(h => h.id === c.source.id)!;
+    const child = before.current.find(h => h.id === result.receivedHoldingId)!;
+    assert.equal(original.quantity, 0); assert.equal(original.purchaseValue, 0);
+    assert.equal(child.entityId, c.owner.id); assert.equal(child.quantity, 66);
+    assert.ok(Math.abs(child.purchaseValue! - 2970) < 1e-6);
+    let ledger = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, c.tenant.id));
+    const legs = ledger.filter((l: any) => l.linkedEventId === result.eventId);
+    assert.equal(legs.length, 3);
+    assert.equal(legs.some((l: any) => l.action === "MERGER_CASH"), false);
+    assert.ok(Math.abs(legs[0].evidenceJson.fractionalCost - 30) < 1e-6);
+    assert.equal(legs[0].evidenceJson.fractionalSettlement, "PENDING");
+    const makeReport = () => {
+      const holdings = [original, child].map(h => ({ ...h, portfolioId: c.portfolio.id }));
+      return buildDirectEquityCompleteHistory({ ledgerRows: prepareDirectStockWorkingHistory(holdings, ledger),
+        holdings, terminalDate: "2026-08-08", includeWorkingHistory: true });
+    };
+    const pending = makeReport().currencies[0].securities.find(s => s.workingHistory?.demerger?.side === "RECEIVING");
+    assert.ok(pending, "Pending cash must not block verified demerger attribution");
+    assert.equal(pending.workingHistory!.demerger!.fractionalCash, 0);
+    const receipt = { requestId: crypto.randomUUID(), amount: 100, date: "2026-08-03", notes: "Actual payment reference" };
+    await assert.rejects(settleStockMergerFraction(tx, crypto.randomUUID(), c.user.id, c.portfolio.id, result.eventId, receipt), /not found/);
+    await assert.rejects(settleStockMergerFraction(tx, c.tenant.id, c.user.id, crypto.randomUUID(), result.eventId, receipt), /not found/);
+    await assert.rejects(settleStockMergerFraction(tx, c.tenant.id, c.user.id, c.portfolio.id, result.eventId,
+      { ...receipt, date: "2026-07-27" }), /actual receipt date/);
+    const settled = await settleStockMergerFraction(tx, c.tenant.id, c.user.id, c.portfolio.id, result.eventId, receipt);
+    assert.deepEqual(await settleStockMergerFraction(tx, c.tenant.id, c.user.id, c.portfolio.id, result.eventId, receipt), settled);
+    await assert.rejects(settleStockMergerFraction(tx, c.tenant.id, c.user.id, c.portfolio.id, result.eventId,
+      { ...receipt, amount: 101 }), /already settled/);
+    await assert.rejects(settleStockMergerFraction(tx, c.tenant.id, c.user.id, c.portfolio.id, result.eventId,
+      { ...receipt, requestId: crypto.randomUUID() }), /already settled/);
+    ledger = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, c.tenant.id));
+    for (const trade of trades) assert.deepEqual(ledger.find((l: any) => l.id === trade.id), trade);
+    const cash = ledger.filter((l: any) => l.action === "MERGER_CASH");
+    assert.equal(cash.length, 1); assert.equal(cash[0].amount, 100);
+    assert.ok(Math.abs(cash[0].realizedGain - 70) < 1e-6);
+    assert.equal(cash[0].tradeDate, receipt.date);
+    const paid = makeReport().currencies[0].securities.find(s => s.workingHistory?.demerger?.side === "RECEIVING")!;
+    assert.equal(paid.workingHistory!.demerger!.fractionalCash, 100);
+    assert.equal(paid.workingHistory!.demerger!.cashDate, receipt.date);
+    assert.equal(paid.flows.filter(f => f.date === receipt.date).reduce((n, f) => n + f.amount, 0), 100);
+    const after = await stockMergerBook(tx, c.tenant.id, c.portfolio.id);
+    assert.deepEqual(after.current, before.current, "Cash settlement must not alter shares or acquisition cost");
+    await assert.rejects(undoStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, result.eventId), /Later transactions/);
+  });
 });
 
 test("demerger retains original shares and dates, conserves acquisition cost, records no cash purchase and undoes both holdings", async () => {
@@ -314,8 +399,8 @@ test("historical demerger replays later trades, conserves actual cash and undoes
       from: "2026-07-30", to: "2026-08-08", today: "2026-08-08",
       value: async (_s, quantity, date) => ({ marketValue: quantity * 10, priceDate: date }) });
     assert.ok(datedReport.investments.every(i => i.performance.xirrPct !== null));
-    assert.ok(datedReport.investments.every(i => i.status === "unavailable"),
-      "lifetime attribution must not invent a verified period bridge across the corporate action");
+    assert.ok(datedReport.investments.every(i => i.status === "ok" && i.irrPct === null && i.periodReturnGroupId),
+      "an intact pair supports a joint period return, not invented standalone company returns");
     await undoStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, result.eventId);
     const restored = await stockMergerBook(tx, c.tenant.id, c.portfolio.id);
     assert.ok(Math.abs(restored.current.find(h => h.id === c.source.id)!.purchaseValue! - 20000 * 2 / 3) < 1e-6);

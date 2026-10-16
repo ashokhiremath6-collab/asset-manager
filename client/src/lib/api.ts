@@ -330,6 +330,8 @@ export const api = {
   previewStockDemerger: (portfolioId: string, sourceHoldingId: string, date: string, details: Record<string, string>) =>
     fetchAPI(`/portfolios/${portfolioId}/stock-mergers/demerger-preview?${new URLSearchParams({ sourceHoldingId, date, ...details })}`),
   saveStockMerger: (portfolioId: string, body: unknown) => fetchAPI(`/portfolios/${portfolioId}/stock-mergers`, { method: "POST", body: JSON.stringify(body) }),
+  settleStockMergerFraction: (portfolioId: string, eventId: string, body: unknown) =>
+    fetchAPI(`/portfolios/${portfolioId}/stock-mergers/${eventId}/fractional-settlement`, { method: "POST", body: JSON.stringify(body) }),
   undoStockMerger: (portfolioId: string, eventId: string) => fetchAPI(`/portfolios/${portfolioId}/stock-mergers/${eventId}`, { method: "DELETE" }),
   updateTradeTransaction: (id: string, body: {
     action?: TradeTransactionAction;

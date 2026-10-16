@@ -169,10 +169,20 @@ export function attributeDemergerReturns(securities: CompleteHistorySecurity[], 
         JSON.stringify(l.evidenceJson.merger) !== JSON.stringify(input)))
         reject("Corporate-action owner, book, currency or allocation evidence conflicts.");
       const cashLegs = legs.filter(l => l.action === "MERGER_CASH");
-      if (legs.length !== 3 + (input.fractionalCash > 0 ? 1 : 0) ||
-        cashLegs.length !== (input.fractionalCash > 0 ? 1 : 0) ||
-        cashLegs.some(l => l.appliedHoldingId !== received.appliedHoldingId || l.tradeDate !== input.cashDate ||
-          !closeStockNumber(cash(l), input.fractionalCash)))
+      const pendingReceipt = input.fractionalSettlement === "PENDING" && cashLegs.length === 1
+        ? cashLegs[0].evidenceJson?.fractionalSettlementReceipt : null;
+      if (input.fractionalSettlement === "PENDING" && cashLegs.length &&
+        (!pendingReceipt || cashLegs[0].evidenceJson?.fractionalSettlement !== "RECEIVED" ||
+          !pendingReceipt.requestId || !pendingReceipt.notes || pendingReceipt.date < input.mergerDate ||
+          pendingReceipt.date !== cashLegs[0].tradeDate || !(pendingReceipt.amount > 0) ||
+          !closeStockNumber(pendingReceipt.amount, cash(cashLegs[0]))))
+        reject("Pending fractional entitlement has no verified actual settlement receipt.");
+      const fractionalCash = pendingReceipt ? pendingReceipt.amount : input.fractionalCash;
+      const cashDate = pendingReceipt ? pendingReceipt.date : input.cashDate;
+      if (legs.length !== 3 + (fractionalCash > 0 ? 1 : 0) ||
+        cashLegs.length !== (fractionalCash > 0 ? 1 : 0) ||
+        cashLegs.some(l => l.appliedHoldingId !== received.appliedHoldingId || l.tradeDate !== cashDate ||
+          !closeStockNumber(cash(l), fractionalCash)))
         reject("Actual fractional-share cash evidence is missing or conflicts with the reviewed action.");
       if ([source, target].some(s => s.quantityReconciliation.currentQuantity > 0 && s.positionCost == null))
         reject("A current acquisition-cost checkpoint is missing.");
@@ -237,8 +247,8 @@ export function attributeDemergerReturns(securities: CompleteHistorySecurity[], 
             costBasis,
             actionDate: input.mergerDate, eligibilityDate: input.eligibilityDate || input.mergerDate,
             allocationPercent: input.costAllocationPercent, receivedQuantity: input.receivedQuantity,
-            carriedCost: Number(received.evidenceJson.carriedCost), fractionalCash: input.fractionalCash,
-            fractionalCost: Number(out.evidenceJson.fractionalCost), cashDate: input.cashDate,
+            carriedCost: Number(received.evidenceJson.carriedCost), fractionalCash,
+            fractionalCost: Number(out.evidenceJson.fractionalCost), cashDate,
             sourceRows: minimal(originRows), receivingRows: minimal(targetRows) };
         }
         s.flows = [...mapped.values()].sort((a, b) => a.date.localeCompare(b.date)); s.flowCount = s.flows.length;

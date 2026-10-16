@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { entities, equityHoldings, holdingCorrections, portfolios, snapshots, tradeTransactions, type EquityHolding } from "@shared/schema";
-import { stockMergerInput, mergerAmounts, type StockMergerInput } from "@shared/stock-merger";
+import { stockMergerInput, stockMergerSettlementInput, mergerAmounts, type StockMergerInput } from "@shared/stock-merger";
 import { assetDateToIso } from "@shared/asset-date";
 import { applyHoldingCorrectionOverlay } from "./holding-corrections";
 import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
@@ -261,7 +261,10 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
     entityId: input.entityId, assetType: "equity", currency: input.currency, tradeDate: input.mergerDate,
     linkedEventId: input.requestId, entryMode: "APPLIED", amount: 0, price: 0,
     notes: input.notes || "Non-cash merger share exchange.", correctedByUserId: actor,
-    evidenceJson: { merger: input, carriedCost: amounts.carriedCost, fractionalCost: amounts.fractionalCost },
+    evidenceJson: { merger: input, carriedCost: amounts.carriedCost, fractionalCost: amounts.fractionalCost,
+      ...(input.fractionalSettlement === "PENDING" ? {
+        fractionalEntitlement: amounts.entitlement - input.receivedQuantity, fractionalSettlement: "PENDING",
+      } : {}) },
   };
   const legs = await tx.insert(tradeTransactions).values([
     ...(source ? [{ ...base, action: "MERGER_OUT", quantity: input.oldQuantity,
@@ -295,6 +298,57 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
     beforeValues: { input, sourceRaw, sourceEffective: source, targetRaw, targetEffective: target || null },
     afterValues: result, reason: `User recorded a non-cash ${actionLabel.toLowerCase()}; audit evidence and acquisition cost retained.` });
   await refreshTotals(tx, [snapshotId, ...(source ? [source.snapshotId] : [])]);
+  return result;
+}
+
+export async function settleStockMergerFraction(tx: DbClient, tenantId: string, actor: string, portfolioId: string, eventId: string, body: unknown) {
+  const parsed = stockMergerSettlementInput.safeParse(body);
+  if (!parsed.success) throw new StockMergerError(parsed.error.issues.map(i => i.message).join(" "), 400);
+  const receipt = parsed.data;
+  await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
+  const history = await tx.select().from(holdingCorrections).where(and(
+    eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "stock_merger"),
+    eq(holdingCorrections.holdingId, eventId))).orderBy(holdingCorrections.version);
+  const event = history[0];
+  if (!event || event.afterValues.portfolioId !== portfolioId) throw new StockMergerError("Merger not found.", 404);
+  if (history.length !== 1 || event.afterValues.status !== "APPLIED") fail("This corporate action is no longer active.");
+  const input = event.beforeValues.input as StockMergerInput;
+  const saved = event.afterValues as any;
+  const amounts = mergerAmounts(input);
+  if (input.fractionalSettlement !== "PENDING" || !(amounts.entitlement - input.receivedQuantity > 1e-7))
+    fail("This action has no pending fractional entitlement.");
+  if (receipt.date < input.mergerDate || receipt.date > new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }))
+    fail("Enter an actual receipt date on or after allotment and not in the future.");
+  const legs = await tx.select().from(tradeTransactions).where(and(
+    eq(tradeTransactions.tenantId, tenantId), eq(tradeTransactions.linkedEventId, eventId)));
+  const cash = legs.filter(l => l.action === "MERGER_CASH");
+  if (cash.length) {
+    if (cash.length === 1 && isDeepStrictEqual(cash[0].evidenceJson?.fractionalSettlementReceipt, receipt))
+      return { eventId, portfolioId, transactionId: cash[0].id, ...receipt };
+    fail("The fractional entitlement is already settled; a second receipt was not added.");
+  }
+  const received = legs.find(l => l.action === "MERGER_IN" && l.appliedHoldingId === saved.receivedHoldingId);
+  if (!received) throw new StockMergerError("The saved receiving leg is missing; no settlement was recorded.");
+  if (legs.length !== saved.transactionIds.length || legs.some(l =>
+    !saved.transactionIds.includes(l.id) || l.portfolioId !== portfolioId || l.entityId !== input.entityId ||
+    l.currency !== input.currency || l.reversalOfTransactionId || l.correctionOfTransactionId ||
+    !isDeepStrictEqual(l.evidenceJson?.merger, input)))
+    fail("The saved corporate-action evidence changed; no settlement was recorded.");
+  const [transaction] = await tx.insert(tradeTransactions).values({
+    tenantId, portfolioId, portfolioName: received.portfolioName, portfolioType: received.portfolioType,
+    entityId: input.entityId, assetType: "equity", currency: input.currency,
+    tradeDate: receipt.date, action: "MERGER_CASH", quantity: 0, amount: receipt.amount, price: 0,
+    name: received.name, ticker: received.ticker, isin: received.isin, exchange: received.exchange,
+    series: received.series, linkedEventId: eventId, entryMode: "APPLIED",
+    appliedHoldingId: received.appliedHoldingId, appliedSnapshotId: received.appliedSnapshotId,
+    realizedGain: receipt.amount - amounts.fractionalCost, notes: receipt.notes, correctedByUserId: actor,
+    evidenceJson: { ...received.evidenceJson, fractionalSettlement: "RECEIVED", fractionalSettlementReceipt: receipt },
+  }).returning();
+  const result = { eventId, portfolioId, transactionId: transaction.id, ...receipt };
+  await tx.insert(holdingCorrections).values({ tenantId, actorUserId: actor, holdingFamily: "stock_merger_settlement",
+    holdingId: eventId, version: 1, correctionMode: "MERGER",
+    beforeValues: { status: "PENDING", fractionalCost: amounts.fractionalCost },
+    afterValues: result, reason: "Actual fractional-share cash received; original allotment and share balances unchanged." });
   return result;
 }
 

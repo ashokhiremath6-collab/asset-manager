@@ -54,6 +54,12 @@ New demerger entry must explicitly collect the eligibility/record date separatel
 
 **How to apply:** Review and save the eligibility date and its reconstructed eligible shares, alongside the allotment date and current original-share balance. Preserve later sales, keep receiving shares separate, and do not reinterpret older saved events.
 
+An explicitly pending fractional entitlement must not block confirmed whole-share allotments. Retain its allocated cost as evidence, not invented cash or an estimated current receivable value.
+
+**Why:** The user requested implementing pending-settlement entry and complete-exit protection. Waiting for fractional cash must not hide shares already allotted, while anticipated money is not a received XIRR flow.
+
+**How to apply:** Preserve the original action and share balances. Append a separately audited actual cash receipt once, only on its received date, with portfolio locking and retry-safe receipt identity. Do not rewrite original action evidence or synthesise a bank credit.
+
 Demerger per-company XIRR is allocation-attributed, not a separate cash purchase: allocate the remaining evidenced acquisition payments at their original dates using the published percentage. Earlier receipts remain with the original company. Combined XIRR must retain actual cash flows exactly once.
 
 **Why:** The user explicitly requested historical demergers and return continuity in the main chat. Whole-purchase allocation would wrongly move already-realized history; deriving a purchase from transferred cost would invent cash. Average-cost accounting remains the default, but a separately approved FIFO correction must use surviving FIFO lots for both cost checks and dated attribution.

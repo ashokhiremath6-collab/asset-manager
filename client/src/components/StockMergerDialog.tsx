@@ -18,7 +18,7 @@ const empty = () => ({ actionType: "MERGER", costAllocationPercent: "", original
   oldName: "", oldQuantity: "", originalCost: "", originalPurchaseDate: "",
   newName: "", newTicker: "", newIsin: "", exchange: "NSE", ratioOld: "1", ratioNew: "1",
   receivedQuantity: "", mergerDate: today(), valuationDate: today(), marketPrice: "",
-  currency: "INR", fractionalCash: "0", cashDate: "", notes: "" } as Record<string, string>);
+  currency: "INR", fractionalCash: "0", fractionalSettlement: "RECEIVED", cashDate: "", notes: "" } as Record<string, string>);
 
 export function StockMergerDialog({ portfolioId }: { portfolioId: string }) {
   const [open, setOpen] = useState(false);
@@ -41,6 +41,7 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [undoId, setUndoId] = useState<string | null>(null);
+  const [settlement, setSettlement] = useState<{ eventId: string; requestId: string; amount: string; date: string; notes: string } | null>(null);
   const { data: book, isLoading, error: loadError } = useQuery<any>({
     queryKey: ["stock-mergers", portfolioId], queryFn: () => api.getStockMergers(portfolioId),
   });
@@ -64,7 +65,7 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
     setBusy(true); setError("");
     try {
       await operation(); await refresh();
-      toast({ title: message }); setReview(null); setForm(empty()); setRequestId(crypto.randomUUID()); setUndoId(null);
+      toast({ title: message }); setReview(null); setForm(empty()); setRequestId(crypto.randomUUID()); setUndoId(null); setSettlement(null);
     } catch (e: any) { setError(e.message || "Could not save. Your draft has been kept."); }
     finally { setBusy(false); }
   };
@@ -96,6 +97,9 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
       } catch (error) { setError(error instanceof Error ? error.message : "Could not reconstruct record-date eligibility."); return; }
       finally { setBusy(false); }
     }
+    if (raw.oldQuantity * raw.ratioNew / raw.ratioOld - raw.receivedQuantity > 1e-7) {
+      if (raw.fractionalSettlement === "PENDING") { raw.fractionalCash = 0; raw.cashDate = null; }
+    } else delete raw.fractionalSettlement;
     const result = stockMergerInput.safeParse(raw);
     if (!result.success) { setError(result.error.issues.map(i => `${i.path.join(" ")}: ${i.message}`).join(" ")); return; }
     setError(""); setReview(result.data);
@@ -131,7 +135,11 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
         Published allocation to new company: {review.costAllocationPercent}%.</p>}
       <p>Cost carried forward: {review.currency} {amounts!.carriedCost.toLocaleString("en-IN", { maximumFractionDigits: 2 })}.
         Original purchase: {review.originalPurchaseDate}.</p>
-      <p>Fractional-share cash: {review.currency} {review.fractionalCash} {review.cashDate ? `on ${review.cashDate}` : ""}.</p>
+      {review.fractionalSettlement === "PENDING"
+        ? <p data-testid="fractional-pending-review">Fractional entitlement pending: {(amounts!.entitlement - review.receivedQuantity).toFixed(6)} share.
+          {" "}Cost held separately: {review.currency} {amounts!.fractionalCost.toLocaleString("en-IN", { maximumFractionDigits: 2 })}.
+          No cash received, no realised gain and no XIRR receipt recorded. Record actual cash here when paid.</p>
+        : <p>Fractional-share cash: {review.currency} {review.fractionalCash} {review.cashDate ? `on ${review.cashDate}` : ""}.</p>}
       <p className="text-sm text-muted-foreground">
         {demerger ? "The original share quantity and purchase date will be retained."
           : review.mode === "EXISTING" ? "The old position will be exchanged in full." : "No old holding will be removed."}
@@ -215,16 +223,52 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
         {field("marketPrice", "Receiving share price at valuation date", "number")}
         {field("valuationDate", "Valuation date", "date")}
         {field("currency", "Currency (e.g. INR)", "text", existing)}
-        {field("fractionalCash", "Cash received for fractional share", "number")}
-        {field("cashDate", "Fractional cash receipt date", "date")}
+        <div className="space-y-1">
+          <Label htmlFor="fractional-settlement-status">Fractional-share payment</Label>
+          <select id="fractional-settlement-status" value={form.fractionalSettlement}
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            onChange={e => change("fractionalSettlement", e.target.value)}>
+            <option value="RECEIVED">Received — enter actual payment</option>
+            <option value="PENDING">Pending — no cash received yet</option>
+          </select>
+          {form.fractionalSettlement === "PENDING" && <p className="text-xs text-muted-foreground">The whole shares can be recorded now. The unpaid fraction is retained as evidence, not included as cash or an estimated portfolio value.</p>}
+        </div>
+        {field("fractionalCash", "Cash received for fractional share", "number", form.fractionalSettlement === "PENDING")}
+        {field("cashDate", "Fractional cash receipt date", "date", form.fractionalSettlement === "PENDING")}
         {field("notes", "Reference / notes")}
       </div>
       {demerger && <p className="text-xs text-muted-foreground">Use the company's published tax-cost allocation, not the share ratio or today's market-value ratio. Record one entry for each owner. Review reconstructs eligible shares and cost at the record-date close, then replays later trades without changing them. Enter the official record date if it differs from allotment.</p>}
       <p className="text-xs text-muted-foreground">This entry adds the allotted shares. Do not enter it again if they are already included in your holdings. To edit a saved corporate action, undo it below and enter the corrected details.</p>
       <div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={prepare} disabled={busy}>Review {actionLabel.toLowerCase()}</Button></div>
+      {settlement && <div className="rounded border p-3 space-y-2" data-testid="fractional-settlement-form">
+        <h3 className="font-medium">Record actual fractional-share payment</h3>
+        <p className="text-sm text-muted-foreground">This records one cash receipt. It does not add shares, change the original allotment or create a bank credit.</p>
+        <Label htmlFor="fractional-receipt-amount">Actual amount received</Label>
+        <Input id="fractional-receipt-amount" type="number" step="any" value={settlement.amount}
+          onChange={e => setSettlement({ ...settlement, amount: e.target.value })} />
+        <Label htmlFor="fractional-receipt-date">Actual receipt date</Label>
+        <Input id="fractional-receipt-date" type="date" value={settlement.date}
+          onChange={e => setSettlement({ ...settlement, date: e.target.value })} />
+        <Label htmlFor="fractional-receipt-notes">Payment reference</Label>
+        <Input id="fractional-receipt-notes" value={settlement.notes}
+          onChange={e => setSettlement({ ...settlement, notes: e.target.value })} />
+        <div className="flex gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => setSettlement(null)}>Cancel payment entry</Button>
+          <Button disabled={busy || !(Number(settlement.amount) > 0) || !settlement.date || !settlement.notes.trim()}
+            onClick={() => void run(() => api.settleStockMergerFraction(portfolioId, settlement.eventId, {
+              requestId: settlement.requestId, amount: Number(settlement.amount), date: settlement.date, notes: settlement.notes,
+            }), "Fractional payment recorded")}>Confirm actual payment</Button>
+        </div>
+      </div>}
       {!!book.events.length && <div className="border-t pt-3 space-y-2"><h3 className="font-medium">Recorded mergers / demergers</h3>
         {book.events.map((event: any) => <div className="flex items-center justify-between gap-2 text-sm" key={event.id}>
           <span>{event.input?.actionType === "DEMERGER" ? "Demerger: " : ""}{event.input?.oldName} → {event.input?.newName} · {event.input?.mergerDate} · {event.status === "UNDONE" ? "Undone" : "Recorded"}</span>
+          {event.status === "APPLIED" && event.input?.fractionalSettlement === "PENDING" &&
+            (event.fractionalSettlement
+              ? <span className="text-sm">Fractional cash received: {event.input.currency} {Number(event.fractionalSettlement.amount).toLocaleString("en-IN")} on {event.fractionalSettlement.date}</span>
+              : <Button variant="outline" disabled={busy} onClick={() => setSettlement({
+                eventId: event.id, requestId: crypto.randomUUID(), amount: "", date: today(), notes: "",
+              })}>Record fractional payment</Button>)}
           {event.status === "APPLIED" && <ActionsMenu triggerLabel="Merger actions" items={[{ label: event.input?.actionType === "DEMERGER" ? "Undo demerger" : "Undo merger", destructive: true, disabled: busy, onSelect: () => setUndoId(event.id) }]} />}
         </div>)}
       </div>}
