@@ -291,6 +291,7 @@ import { explicitInvestmentLinkIssue, matchesInvestmentHistoryReviewRow } from "
 import { selectEffectiveDirectEquityLedgerRows as selectWorkingDirectStockVersions } from "./direct-equity-complete-history";
 import { retireMissingStockHistory } from "./stock-history-retirement";
 import { saveStockMerger, settleStockMergerFraction, undoStockMerger, stockMergerBook, previewStockDemerger, StockMergerError } from "./stock-mergers";
+import { reviewDemergerCost, correctDemergerCost } from "./stock-demerger-cost-corrections";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import {
   applyEffectiveLrsHistoryToTerminal,
@@ -10225,6 +10226,32 @@ export async function registerRoutes(
     });
   });
 
+  app.get("/api/holding-corrections/equity_holding/:id/demerger-cost", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const result = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        reviewDemergerCost(tx, tenantId, param(req, "id"),
+          req.query.purchaseValue == null ? undefined : Number(req.query.purchaseValue)));
+      res.json(result);
+    } catch (error) {
+      if (error instanceof StockMergerError) { res.status(error.status).json({ message: error.message }); return; }
+      throw error;
+    }
+  });
+  app.post("/api/holding-corrections/equity_holding/:id/demerger-cost", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    try {
+      const result = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        correctDemergerCost(tx, tenantId, getUserId(req), param(req, "id"), req.body));
+      dashboardResponseCache.invalidateTenant(tenantId);
+      classificationCacheByTenant.delete(tenantId);
+      res.json(result);
+    } catch (error) {
+      if (error instanceof StockMergerError) { res.status(error.status).json({ message: error.message }); return; }
+      throw error;
+    }
+  });
   app.get("/api/portfolios/:id/stock-mergers/demerger-preview", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
@@ -10256,10 +10283,15 @@ export async function registerRoutes(
           eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "stock_merger_settlement"),
           sql`${holdingCorrections.afterValues}->>'portfolioId' = ${param(req, "id")}`,
         ));
+        const costRevisions = await tx.select().from(holdingCorrections).where(and(
+          eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "stock_demerger_cost"),
+          sql`${holdingCorrections.afterValues}->>'portfolioId' = ${param(req, "id")}`,
+        )).orderBy(holdingCorrections.version);
         return { holdings: book.current.filter(h => h.quantity >= 0), portfolioOwnerId: book.portfolio.entityId,
           events: [...latest.values()].map(event => ({
             id: event.holdingId, status: event.afterValues.status,
-            input: events.find(e => e.holdingId === event.holdingId && e.version === 1)?.beforeValues.input,
+            input: costRevisions.filter(c => c.holdingId === event.holdingId).at(-1)?.afterValues.input ||
+              events.find(e => e.holdingId === event.holdingId && e.version === 1)?.beforeValues.input,
             fractionalSettlement: settlements.find(s => s.holdingId === event.holdingId)?.afterValues || null,
           })) };
       });

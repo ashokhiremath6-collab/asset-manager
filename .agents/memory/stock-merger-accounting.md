@@ -2,6 +2,12 @@
 
 ## Corporate-action marks and current quotes
 
+The user approved correcting an existing demerged holding's purchase value or average cost through a reviewed, linked correction of both companies' acquisition costs.
+
+**Why:** A read-only purchase field must not force users to record another allotment, and changing the displayed cost alone would leave financial history inconsistent.
+
+**How to apply:** Preserve total pre-demerger acquisition cost, actual transactions, quantities, dates and market valuations. Preview both current costs and any fractional cost, retain before/after audit evidence, and use the revised split for returns and later fractional receipts. This approval enables the correction workflow; it does not authorize choosing or saving a particular financial amount.
+
 Crossing-period demerger returns should expose the intact pair's joint XIRR even when standalone attribution is unavailable. Unrelated missing positions must not suppress all supported period returns.
 
 **Why:** The user explicitly objected to saved demerger evidence being treated as a reason to block XIRR. A non-cash share receipt is not a purchase, and separate company period returns require a supported transfer valuation.

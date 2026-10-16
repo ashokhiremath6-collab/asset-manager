@@ -112,7 +112,7 @@ export async function stockMergerBook(tx: DbClient, tenantId: string, portfolioI
   return { portfolio, snapshotRows, rawRows, effective, current: selected?.holdings || [], latest: selected?.latest };
 }
 
-async function writeHolding(tx: DbClient, tenantId: string, actor: string, raw: EquityHolding,
+export async function writeHolding(tx: DbClient, tenantId: string, actor: string, raw: EquityHolding,
   effective: EquityHolding & { version: number }, values: Partial<EquityHolding>, reason: string) {
   await tx.insert(holdingCorrections).values({ tenantId, actorUserId: actor, holdingFamily: "equity_holding",
     holdingId: raw.id, version: effective.version + 1, correctionMode: "DIRECT",
@@ -312,7 +312,10 @@ export async function settleStockMergerFraction(tx: DbClient, tenantId: string, 
   const event = history[0];
   if (!event || event.afterValues.portfolioId !== portfolioId) throw new StockMergerError("Merger not found.", 404);
   if (history.length !== 1 || event.afterValues.status !== "APPLIED") fail("This corporate action is no longer active.");
-  const input = event.beforeValues.input as StockMergerInput;
+  const costRevisions = await tx.select().from(holdingCorrections).where(and(
+    eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "stock_demerger_cost"),
+    eq(holdingCorrections.holdingId, eventId))).orderBy(holdingCorrections.version);
+  const input = (costRevisions.at(-1)?.afterValues.input || event.beforeValues.input) as StockMergerInput;
   const saved = event.afterValues as any;
   const amounts = mergerAmounts(input);
   if (input.fractionalSettlement !== "PENDING" || !(amounts.entitlement - input.receivedQuantity > 1e-7))

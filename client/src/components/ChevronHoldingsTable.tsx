@@ -28,6 +28,7 @@ import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
 import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
 import { ValuationStatus, type ValuationLike } from "@/components/ValuationStatus";
 import { isLiquidBeesHolding, isLiquidBeesResidual } from "@shared/liquid-bees-residual";
+import { DemergerCostCorrection } from "@/components/DemergerCostCorrection";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -585,6 +586,8 @@ export function EditRowDialog({ row, fields: configuredFields, endpoint, method,
             ? "All holding details are shown together. ISIN, folio/account details and any additional description are editable; the demat/account reference is optional for direct stocks. These changes do not rewrite transactions. Fields marked read-only are protected because this holding is linked to investment history."
             : notice || "Only changed values are submitted. This correction is retained with the source record and may update valuations, returns, and allocation totals."}
         </div>
+        {transactionDerived && correctionFamily === "equity_holding" &&
+          <DemergerCostCorrection holdingId={row.id} onSaved={onClose} />}
         <div className={`grid gap-3 ${configuredFields.length > 4 ? "sm:grid-cols-2" : ""}`}>
           {configuredFields.map((f) => {
             const def = EDIT_FIELD_DEFAULTS[f.key];
