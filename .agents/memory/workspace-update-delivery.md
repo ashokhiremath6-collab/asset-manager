@@ -1,4 +1,10 @@
 ---
+
+Keep a calculated report's last successful result and expanded disclosures mounted during same-scope background refreshes, including when the refresh fails. On-demand portfolio calculations should not refetch merely on window focus.
+
+**Why:** The user could not capture the portfolio coverage table because a refresh removed the results while they were reading them. Preserving the review surface is necessary even when freshness updates continue.
+
+**How to apply:** Show refresh progress or a clearly labelled refresh failure beside the retained result. Never reuse retained results across a changed owner scope or submitted period; keep those boundaries in the query key.
 name: Workspace update delivery
 description: Shared update propagation is separate from financial calculation and transaction authority.
 ---

@@ -97,3 +97,44 @@ test("partial coverage displays an explicitly partial estimate and errors can re
   await page.getByText("Review gaps, asset classes & valuation source dates", { exact: true }).click();
   await expect(page.getByText("Fixture bank: missing supported closing value.")).toBeVisible();
 });
+
+test("expanded report stays visible during background refresh and a failed refresh", async ({ page }) => {
+  let calls = 0;
+  let release: (() => void) | undefined;
+  await page.route("**/api/dashboard/portfolio-estimate?*", async route => {
+    calls++;
+    if (calls === 2) {
+      await new Promise<void>(resolve => { release = resolve; });
+      return route.fulfill({ status: 503, json: { message: "Synthetic refresh failure" } });
+    }
+    return route.fulfill({ json: { ...result,
+      classes: [{ assetClass: "PMS", startValue: 100_000_000, endValue: 92_000_000,
+        startComplete: true, endComplete: true }],
+      issues: ["Synthetic source-date disclosure."],
+    } });
+  });
+  await page.goto("/portfolio-period-estimate-test.html");
+  const panel = page.getByTestId("portfolio-period-estimate");
+  await panel.locator("summary").first().click();
+  await page.getByRole("button", { name: "Calculate", exact: true }).click();
+  await expect(page.getByText("23.12%")).toBeVisible();
+  const disclosure = page.getByText("Review gaps, asset classes & valuation source dates", { exact: true });
+  await disclosure.click();
+  const classTable = panel.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Asset class", exact: true }) });
+  await expect(classTable).toContainText("PMS");
+  await page.getByRole("button", { name: "Refresh estimate data", exact: true }).click();
+  await expect.poll(() => calls).toBe(2);
+  await expect(page.getByTestId("portfolio-calculation-spinner")).toBeVisible();
+  await expect(page.getByText("23.12%")).toBeVisible();
+  await expect(classTable).toBeVisible();
+  await expect(page.getByText("Synthetic source-date disclosure.", { exact: true })).toBeVisible();
+  release!();
+  await expect(page.getByText("Synthetic refresh failure")).toBeVisible();
+  await expect(page.getByText("23.12%")).toBeVisible();
+  await expect(classTable).toBeVisible();
+  await expect(panel.getByText(/last successful result is still displayed/)).toBeVisible();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.poll(() => calls).toBe(3);
+  await expect(page.getByText("Synthetic refresh failure")).toHaveCount(0);
+  await expect(classTable).toBeVisible();
+});

@@ -95,6 +95,9 @@ export function PortfolioPeriodEstimate({
     ],
     enabled: isOpen && submittedRange !== null,
     retry: false,
+    // Reviewing/capturing a calculated report must not start another request
+    // merely because the user switches back to this browser tab.
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       if (!submittedRange) throw new Error("Choose a period to calculate.");
       const query = new URLSearchParams({
@@ -196,16 +199,22 @@ export function PortfolioPeriodEstimate({
 
         {submittedRange && estimateQuery.isFetching && (
           <div aria-label="Loading portfolio estimate" aria-busy="true" role="status" className="space-y-2">
-            <p className="text-sm text-muted-foreground">Calculating portfolio values and period XIRR…</p>
-            <Skeleton className="h-12 w-full" />
-            <Skeleton className="h-20 w-full" />
+            <p className="text-sm text-muted-foreground">{rangeMatchesRequest
+              ? "Refreshing the calculation. The last successful result remains visible below."
+              : "Calculating portfolio values and period XIRR…"}</p>
+            {!rangeMatchesRequest && <>
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-20 w-full" />
+            </>}
           </div>
         )}
 
         {submittedRange && estimateQuery.isError && (
           <div role="alert" className="flex flex-col gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="text-sm font-medium">The period estimate could not be loaded.</p>
+              <p className="text-sm font-medium">{rangeMatchesRequest
+                ? "The refresh failed. The last successful result is still displayed below; it has not been updated."
+                : "The period estimate could not be loaded."}</p>
               <p className="mt-1 text-xs text-muted-foreground">{estimateQuery.error instanceof Error ? estimateQuery.error.message : "Please try again."}</p>
             </div>
             <Button type="button" variant="outline" size="sm" onClick={() => void estimateQuery.refetch()}>
@@ -215,7 +224,7 @@ export function PortfolioPeriodEstimate({
           </div>
         )}
 
-        {rangeMatchesRequest && estimate && !estimateQuery.isFetching && (
+        {rangeMatchesRequest && estimate && (
           <div className="space-y-4">
             {currentDashboardValue != null && Number.isFinite(currentDashboardValue) &&
               <div className="rounded-md border bg-muted/30 p-3 text-xs" data-testid="portfolio-current-value-reference">
