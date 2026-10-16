@@ -23,6 +23,12 @@ For a mid-month closing request, use the selected day's closing position; retain
 
 **How to apply:** Keep this read-time policy out of strict historical reports and financial ledgers. Preserve corrections, ownership, currency, archived/exited status, known acquisition dates, valuation conflicts and dated FX. Do not force a target closing total. Property/private revaluations are full dated values, not cash flows or price-difference receipts. A read-time fallback must never overwrite a recorded revaluation.
 
+**Rule:** The approved Dashboard unchanged-value estimate also covers LRS and Alternatives, including InvITs. LRS inventory must come from the canonical current register, not an additive combination of legacy Wealth Register and DBS observations.
+
+**Why:** The user explicitly approved fixing these two classes' estimated coverage after a large discrepancy between the period subtotal and current wealth. The matching rounded discrepancy is a diagnostic lead, not proof or permission to force the total.
+
+**How to apply:** Preserve supported, uniquely owner/account-matched dated values and evidenced full exits. Only missing boundaries use labelled unchanged-value assumptions. Alternatives fallback requires an actual saved valuation, not acquisition cost; native LRS values require boundary-date FX. Keep this policy out of strict historical reports and all saved financial records.
+
 **Rule:** Saved IIFL monthly account reports are separate from manual valuation observations and must be inspected before declaring statement coverage absent.
 
 **Why:** Monthly reports were present while the Dashboard only consumed the manual IIFL valuation adapter, incorrectly excluding valid account closing evidence.

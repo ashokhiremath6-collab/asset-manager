@@ -114,3 +114,20 @@ test("owner-scoped connector replaces legacy Alternatives rows idempotently", ()
   assert.throws(() => connectAlternativesBridge({ ...report, endDate: "2026-09-22" },
     history, () => true), /boundaries/);
 });
+
+test("Dashboard-only fallback covers InvITs but never bypasses invalid/conflicting evidence", () => {
+  const input = { ...base, from: "2026-03-31", bridgeAsOf: true,
+    portfolios: [{ ...portfolio, name: "Fixture InvIT" }],
+    snapshots: [snapshot("latest", to, 1150)] };
+  assert.equal(buildAlternativesHistory(input).investments[0].registerEstimate, undefined);
+  const approximate = buildAlternativesHistory({ ...input, allowRegisterEstimates: true }).investments[0];
+  assert.equal(approximate.startValue, null);
+  assert.equal(approximate.registerEstimate?.amount, 1150);
+  for (const changes of [
+    { snapshots: [...input.snapshots, snapshot("conflict", to, 1200)] },
+    { cashFlows: [{ ...flow("wrong-owner", "INTEREST", 10), entityId: "other" }] },
+    { cashFlows: [{ ...flow("wrong-currency", "INTEREST", 10), currency: "USD" }] },
+    { snapshots: [snapshot("negative", to, -1)] },
+  ]) assert.equal(buildAlternativesHistory({ ...input, ...changes,
+    allowRegisterEstimates: true }).investments[0].registerEstimate, undefined);
+});

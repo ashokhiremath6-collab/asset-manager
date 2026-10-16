@@ -7,7 +7,8 @@ import { nearestRecordedHistory } from "./nearest-recorded-history";
 import { parseSnapshotAsOf } from "./gains-statement";
 
 export async function loadAlternativesHistory(userId: string, tenantId: string,
-  from: string, to: string, today: string, bridgeAsOf = false, nearestStatements = false) {
+  from: string, to: string, today: string, bridgeAsOf = false, nearestStatements = false,
+  allowRegisterEstimates = false) {
   return withTenantDbContext(userId, tenantId, async tx => {
     const [alternatives, owners] = await Promise.all([
       tx.select().from(portfolios).where(and(
@@ -21,7 +22,7 @@ export async function loadAlternativesHistory(userId: string, tenantId: string,
     ]) : [[], []];
     const build = (from: string, to: string) => buildAlternativesHistory({
       from, to, today, bridgeAsOf: nearestStatements ? false : bridgeAsOf, portfolios: alternatives, snapshots: datedSnapshots, cashFlows,
-      ownerNames: new Map(owners.map(owner => [owner.id, owner.name])),
+      ownerNames: new Map(owners.map(owner => [owner.id, owner.name])), allowRegisterEstimates,
     });
     // Snapshots are the Alternatives engine's actual dated marks, not commitments.
     const valuations = datedSnapshots.map(snapshot => ({

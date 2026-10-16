@@ -2,6 +2,7 @@ import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-re
 import { calculateXIRR } from "@shared/xirr";
 import { parseSnapshotAsOf } from "./gains-statement";
 import { activeCashFlows, cashFlowScopeIssue } from "./pms-cash-flow-xirr";
+import { registerEstimateFrom } from "./manual-asset-ledger";
 
 export type AlternativesHistoryRow = PeriodInvestmentRow & {
   contributions: number;
@@ -21,6 +22,7 @@ type Input = {
   cashFlows: any[];
   ownerNames: Map<string, string>;
   bridgeAsOf?: boolean;
+  allowRegisterEstimates?: boolean;
 };
 
 const outgoing = new Set(["INVESTMENT", "CONTRIBUTION", "TAX_PAYMENT"]);
@@ -60,6 +62,7 @@ export function buildAlternativesHistory(input: Input) {
       }
     }
 
+    const validationReasons = [...reasons];
     function boundary(date: string) {
       const eligible = portfolioSnapshots.filter(snapshot => {
         const asOf = parseSnapshotAsOf(snapshot.asOfDate);
@@ -94,6 +97,18 @@ export function buildAlternativesHistory(input: Input) {
     const startValue = startBoundary?.value ?? null;
     const endValue = endBoundary?.value ?? null;
     const valuationEstimated = !!(startBoundary?.estimated || endBoundary?.estimated);
+    const latestSnapshot = [...portfolioSnapshots].sort((a, b) =>
+      (parseSnapshotAsOf(b.asOfDate) || "").localeCompare(parseSnapshotAsOf(a.asOfDate) || ""))[0];
+    // Only the explicitly approximate Dashboard estimate may carry a recorded
+    // value back to an otherwise missing boundary. Never substitute cost.
+    const registerEstimate = input.allowRegisterEstimates ? registerEstimateFrom(
+      latestSnapshot?.totalValue, input.today, !!currency, validationReasons,
+      portfolioSnapshots.map(snapshot => ({
+        valuationDate: parseSnapshotAsOf(snapshot.asOfDate) || "",
+        amount: snapshot.totalValue,
+      })),
+      portfolio.acquisitionDate || portfolio.purchaseDate,
+    ) : undefined;
     const period = cashFlows.filter(flow => {
       const date = parseSnapshotAsOf(flow.date);
       return !!date && date > input.from && date <= input.to;
@@ -140,6 +155,7 @@ export function buildAlternativesHistory(input: Input) {
       startValuationDate: startBoundary?.valuationDate ?? null,
       endValuationDate: endBoundary?.valuationDate ?? null,
       valuationEstimated,
+      registerEstimate,
       invested,
       withdrawn,
       gain: status === "ok" && !valuationEstimated ? endValue! - startValue! - invested + withdrawn : null,

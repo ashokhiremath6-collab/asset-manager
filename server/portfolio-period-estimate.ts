@@ -109,6 +109,7 @@ export async function buildPortfolioPeriodEstimate(
   for (const row of sheet.classes) {
     issues.push(...row.reasons.map(reason => `${row.assetClass}: ${reason}`));
     for (const mark of row.rows) {
+      issues.push(...mark.reasons.filter(reason => reason.includes("unchanged-value assumption")));
       const missing = [!useOpeningOverride && mark.startValue == null ? "opening" : "",
         mark.endValue == null ? "closing" : ""].filter(Boolean);
       if (missing.length) issues.push(`${mark.name}: missing supported ${missing.join(" and ")} value. ${mark.reasons.join(" ")}`.trim());

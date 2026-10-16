@@ -12869,7 +12869,8 @@ export async function registerRoutes(
         const { loadAlternativesHistory } = await import("./alternatives-dated-history-store");
         const { connectAlternativesBridge } = await import("./alternatives-bridge");
         connectAlternativesBridge(report, await loadAlternativesHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true, false,
+          isPortfolioEstimate), matchesEntity);
         const { loadPromoterHistory } = await import("./promoter-dated-history-store");
         const { connectPromoterBridge } = await import("./promoter-bridge");
         connectPromoterBridge(report, await loadPromoterHistory(
@@ -12962,6 +12963,9 @@ export async function registerRoutes(
         }
       }
       if (isPortfolioEstimate) {
+        const { connectLrsPortfolioEstimate } = await import("./lrs-portfolio-estimate");
+        connectLrsPortfolioEstimate(report,
+          await loadAuthoritativeLrsHoldings(tenantId, getUserId(req)), todayIst, matchesEntity);
         const { connectIiflPortfolioStatements, loadIiflPortfolioStatements } =
           await import("./iifl-portfolio-estimate");
         const monthlyIifl = await withTenantDbContext(getUserId(req), tenantId,

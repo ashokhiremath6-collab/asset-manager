@@ -2,7 +2,7 @@ import type { PeriodInvestmentRow } from "../shared/period-report";
 import { strictManualLedgerIsoDate } from "./manual-asset-ledger";
 
 const classes = new Set(["REAL_ESTATE", "PRIVATE_INVESTMENT", "PRIVATE_EQUITY",
-  "FIXED_INCOME", "INSURANCE_INVESTMENT", "PROMOTER", "IIFL"]);
+  "FIXED_INCOME", "INSURANCE_INVESTMENT", "PROMOTER", "IIFL", "ALTERNATIVES", "FOREIGN_STOCKS"]);
 
 /** Read-time black-box approximation only. Strict historical reports stay unchanged. */
 export function portfolioRegisterEstimate(row: PeriodInvestmentRow, opening: string, closing: string) {
