@@ -121,6 +121,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [holdingsDate, setHoldingsDate] = useState("");
   const [stockPeriodStart, setStockPeriodStart] = useState(DIRECT_STOCKS_FIRST_DATE);
   const [stockPeriodMode, setStockPeriodMode] = useState(false);
+  const [stockPeriodDraft, setStockPeriodDraft] = useState({ from: DIRECT_STOCKS_FIRST_DATE, to: "" });
 
   const { data: allPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -176,6 +177,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   }, [stockCategories, stockCategoryFilter]);
   const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const stockEndDate = holdingsDate || todayIso;
+  const draftPeriodEnd = stockPeriodDraft.to || todayIso;
+  const validDraftPeriod = isValidDirectStockDatedViewDate(stockPeriodDraft.from, todayIso, "1900-01-01")
+    && isValidDirectStockDatedViewDate(draftPeriodEnd, todayIso, "1900-01-01")
+    && stockPeriodDraft.from < draftPeriodEnd;
+  const periodDatesPending = stockPeriodDraft.from !== stockPeriodStart || draftPeriodEnd !== stockEndDate;
   const [todayYear, todayMonth] = todayIso.split("-").map(Number);
   const latestFinancialYearEnd = `${todayMonth > 3 ? todayYear : todayYear - 1}-03-31`;
   const suggestedHistoricalDate = snapshotDateToIso(
@@ -772,26 +778,53 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
       {isDirectEquity && !isSubPortfolio && <DatedStockHistoryPanel
         periodActive={stockPeriodMode}
-        onPeriod={() => setStockPeriodMode(true)}
+        onPeriod={() => {
+          setStockPeriodDraft({ from: stockPeriodStart, to: stockEndDate });
+          setStockPeriodMode(true);
+        }}
         onHistoryMode={() => setStockPeriodMode(false)}
         periodContent={<div className="space-y-3">
-          <p className="text-sm text-muted-foreground">Period XIRR uses the existing dated positions and recorded cash flows.
-            Results are displayed in the holdings table below.</p>
+          <p className="text-sm text-muted-foreground">Choose dates, then click Calculate period XIRR.
+            Annualised returns use the existing dated positions and recorded cash flows and appear in the holdings table below.</p>
           <div className="flex flex-wrap items-end gap-3">
             <label className="text-sm">Start date
               <Input type="date" aria-label="Direct stocks start date" data-testid="input-direct-stocks-start-date"
-                min={stockMinimumDate} max={stockEndDate} value={stockPeriodStart}
-                onChange={event => setStockPeriodStart(event.target.value)} />
+                min={stockMinimumDate} max={draftPeriodEnd} value={stockPeriodDraft.from}
+                onChange={event => setStockPeriodDraft(draft => ({ ...draft, from: event.target.value }))} />
             </label>
             <label className="text-sm">End date / holdings date
               <Input type="date" aria-label="Direct stocks period end date"
-                min={stockMinimumDate} max={todayIso} value={holdingsDate || todayIso}
-                onChange={event => setHoldingsDate(event.target.value === todayIso ? "" : event.target.value)} />
+                min={stockMinimumDate} max={todayIso} value={stockPeriodDraft.to}
+                data-testid="input-direct-stocks-period-end-date"
+                onChange={event => setStockPeriodDraft(draft => ({ ...draft, to: event.target.value }))} />
             </label>
+            <Button data-testid="button-calculate-direct-stocks-period-xirr"
+              disabled={!stockPeriodDraft.to || !validDraftPeriod || loadingDatedStocks}
+              onClick={() => {
+                if (!periodDatesPending) {
+                  void retryDatedStocks();
+                } else {
+                  setStockPeriodStart(stockPeriodDraft.from);
+                  setHoldingsDate(draftPeriodEnd === todayIso ? "" : draftPeriodEnd);
+                }
+              }}>
+              {loadingDatedStocks ? "Calculating…" : "Calculate period XIRR"}
+            </Button>
             <Button variant="outline" onClick={() => { setHoldingsDate(""); setStockPeriodMode(false); }}>
               Current holdings
             </Button>
           </div>
+          <p className="text-sm text-muted-foreground" role="status" data-testid="direct-stocks-calculated-period">
+            {loadingDatedStocks
+              ? `Calculating period XIRR: ${stockPeriodStart} to ${stockEndDate} (annualised).`
+              : datedStocksError
+                ? `Could not calculate period XIRR for ${stockPeriodStart} to ${stockEndDate}. Try again.`
+                : `Results below are for ${stockPeriodStart} to ${stockEndDate} (annualised).`}
+            {periodDatesPending && " Dates changed—not yet calculated. Click Calculate period XIRR to update the results."}
+          </p>
+          {(!stockPeriodDraft.to || !validDraftPeriod) && <p className="text-sm text-destructive">
+            Choose valid dates with the start before the end and neither date in the future.
+          </p>}
         </div>}
         entityIds={directHistoryScope.entityIds} includeUnassigned={directHistoryScope.includeUnassigned}
         scopeLabel={directHistoryScope.label} currentHoldings={consolidatedHoldings || []}

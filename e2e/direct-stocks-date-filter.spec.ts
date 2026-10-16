@@ -58,6 +58,16 @@ async function prepareDirectStocksPage(
     sourceName: "Synthetic direct-stock fixture",
     entityNames: ["Juniper Test Owner", "Cedar Test Owner"],
   }])));
+  await page.route("**/api/direct-stocks/snapshot-index", route => route.fulfill(json([{
+    snapshotId: "snapshot", snapshotDate: "2026-08-20",
+    portfolioId: "direct", portfolioName: "Direct Equity",
+    holdings: [
+      { id: "current-astec", companyName: "Current Juniper Stock", entityId: "astec",
+        entityName: "Juniper Test Owner", quantity: 10, currency: "INR" },
+      { id: "current-other", companyName: "Current Cedar Stock", entityId: "other",
+        entityName: "Cedar Test Owner", quantity: 5, currency: "EUR" },
+    ],
+  }])));
   await page.route("**/api/snapshots/snapshot/holdings", route => route.fulfill(json([
     {
       id: "current-astec", snapshotId: "snapshot", companyName: "Current Juniper Stock",
@@ -283,6 +293,40 @@ async function prepareDirectStocksPage(
 function latestDatedRequest(requests: string[]) {
   return new URL(requests[requests.length - 1]);
 }
+
+test("Direct Stocks applies period dates only when Calculate is clicked and labels the displayed period", async ({ page }) => {
+  const { datedRequests, writes } = await prepareDirectStocksPage(page);
+  await expect(page.getByText("Current Juniper Stock", { exact: true })).toBeVisible();
+  await page.getByText("Direct Stocks period XIRR, historical positions & bridge", { exact: true }).click();
+  await page.getByRole("button", { name: "Period XIRR", exact: true }).click();
+  const calculate = page.getByTestId("button-calculate-direct-stocks-period-xirr");
+  await expect(calculate).toBeEnabled();
+  const previousRequestCount = datedRequests.length;
+  const status = page.getByTestId("direct-stocks-calculated-period");
+  await page.getByTestId("input-direct-stocks-start-date").fill("2026-05-01");
+  await page.getByTestId("input-direct-stocks-period-end-date").fill("2026-09-30");
+  await expect(status).toContainText("Dates changed—not yet calculated");
+  await expect(status).toContainText(`2026-04-01 to ${todayInIndia()}`);
+  expect(datedRequests.length).toBe(previousRequestCount);
+  await calculate.click();
+  await expect(calculate).toBeEnabled();
+  expect(latestDatedRequest(datedRequests).searchParams.get("from")).toBe("2026-05-01");
+  expect(latestDatedRequest(datedRequests).searchParams.get("to")).toBe("2026-09-30");
+  await expect(status).toHaveText("Results below are for 2026-05-01 to 2026-09-30 (annualised).");
+  const afterCalculate = datedRequests.length;
+  await calculate.click();
+  await expect.poll(() => datedRequests.length).toBeGreaterThan(afterCalculate);
+  await expect(calculate).toBeEnabled();
+  await page.getByTestId("input-direct-stocks-start-date").fill("2026-10-01");
+  await expect(calculate).toBeDisabled();
+  await page.getByTestId("input-direct-stocks-start-date").fill("2026-05-01");
+  await page.getByTestId("input-direct-stocks-period-end-date").fill("");
+  await expect(calculate).toBeDisabled();
+  await page.getByRole("button", { name: "Current holdings", exact: true }).click();
+  await expect(page.getByText("Current Juniper Stock", { exact: true })).toBeVisible();
+  await expect(calculate).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
 
 test("Direct Stocks never flashes the legacy snapshot table while dated holdings load or are empty", async ({ page }) => {
   const fixture = await prepareDirectStocksPage(page, {
