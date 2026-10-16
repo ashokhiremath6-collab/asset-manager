@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Calculator, ChevronDown, RefreshCw } from "lucide-react";
+import { AlertCircle, Calculator, ChevronDown, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -58,10 +58,12 @@ export function PortfolioPeriodEstimate({
   entityIds,
   includeUnassigned = false,
   scopeLabel,
+  currentDashboardValue,
 }: {
   entityIds?: string[];
   includeUnassigned?: boolean;
   scopeLabel: string;
+  currentDashboardValue?: number | null;
 }) {
   const [startDate, setStartDate] = useState("2026-04-01");
   const [endDate, setEndDate] = useState("2026-10-01");
@@ -75,8 +77,8 @@ export function PortfolioPeriodEstimate({
   const scopeKey = `${normalizedIds?.join(",") ?? "all"}|unassigned:${includeUnassigned ? "1" : "0"}`;
   const validationError = !startDate || !endDate
     ? "Choose both boundary dates."
-    : !/^\d{4}-\d{2}-01$/.test(startDate) || !/^\d{4}-\d{2}-01$/.test(endDate)
-      ? "Both dates must be the first day of a month."
+    : !/^\d{4}-\d{2}-01$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+      ? "The opening date must be the first day of a month; choose any valid closing date."
       : startDate >= endDate
         ? "The closing date must be after the opening date."
         : startDate > todayIst || endDate > todayIst
@@ -113,8 +115,12 @@ export function PortfolioPeriodEstimate({
   });
 
   const calculate = () => {
-    if (validationError) return;
-    setSubmittedRange({ startDate, endDate });
+    if (validationError || estimateQuery.isFetching) return;
+    if (submittedRange?.startDate === startDate && submittedRange.endDate === endDate) {
+      void estimateQuery.refetch();
+    } else {
+      setSubmittedRange({ startDate, endDate });
+    }
   };
   const estimate = estimateQuery.data;
   const rangeMatchesRequest = !!estimate && !!submittedRange &&
@@ -158,12 +164,20 @@ export function PortfolioPeriodEstimate({
               />
             </label>
           </div>
-          <Button type="button" onClick={calculate} disabled={!!validationError} className="shrink-0">
-            <Calculator aria-hidden="true" className="mr-2 size-4" />
-            Calculate
+          <Button type="button" onClick={calculate} disabled={!!validationError || estimateQuery.isFetching}
+            aria-busy={estimateQuery.isFetching} className="shrink-0">
+            {estimateQuery.isFetching
+              ? <Loader2 aria-hidden="true" className="mr-2 size-4 animate-spin" data-testid="portfolio-calculation-spinner" />
+              : <Calculator aria-hidden="true" className="mr-2 size-4" />}
+            {estimateQuery.isFetching ? "Calculating…" : "Calculate"}
           </Button>
         </div>
 
+        <p className="text-xs text-muted-foreground">
+          Opening uses the previous month-end. A closing date on the 1st uses the previous month-end;
+          any other closing date uses that day's position. To value 15 October, select 15 October.
+          Monthly statements retain their disclosed source dates. Expenses are scheduled only at completed month-ends.
+        </p>
         <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           Expense assumption: <strong className="font-semibold text-foreground">₹30 lakh per month</strong> for the selected scope, with no additions.
           The scheduled expenses are treated as positive receipts for XIRR; the closing value is already after these expenses.
@@ -177,11 +191,12 @@ export function PortfolioPeriodEstimate({
         )}
 
         {!submittedRange && (
-          <p className="text-xs text-muted-foreground">Choose a valid month-boundary period, then calculate to load its estimate.</p>
+          <p className="text-xs text-muted-foreground">Choose a valid period, then calculate to load its estimate.</p>
         )}
 
         {submittedRange && estimateQuery.isFetching && (
-          <div aria-label="Loading portfolio estimate" aria-busy="true" className="space-y-2">
+          <div aria-label="Loading portfolio estimate" aria-busy="true" role="status" className="space-y-2">
+            <p className="text-sm text-muted-foreground">Calculating portfolio values and period XIRR…</p>
             <Skeleton className="h-12 w-full" />
             <Skeleton className="h-20 w-full" />
           </div>
@@ -202,6 +217,17 @@ export function PortfolioPeriodEstimate({
 
         {rangeMatchesRequest && estimate && !estimateQuery.isFetching && (
           <div className="space-y-4">
+            {currentDashboardValue != null && Number.isFinite(currentDashboardValue) &&
+              <div className="rounded-md border bg-muted/30 p-3 text-xs" data-testid="portfolio-current-value-reference">
+                <p>Current dashboard reference · {formatDate(todayIst)}: <strong data-private>{amount(currentDashboardValue)}</strong></p>
+                <p className="mt-1 text-muted-foreground">
+                  Historical closing position requested: {formatDate(estimate.closingDate)}.
+                  {estimate.knownClosingSubtotal != null && <>
+                    {" "}Difference from current dashboard: <span data-private>{amount(currentDashboardValue - estimate.knownClosingSubtotal)}</span>.
+                  </>}
+                  {" "}Different valuation dates and coverage can change this total; the current value is not substituted into historical XIRR.
+                </p>
+              </div>}
             {!estimate.complete && estimate.knownClosingSubtotal != null &&
               estimate.knownClosingSubtotal !== estimate.closingValue &&
               <div className="rounded-md border bg-background p-3" data-testid="portfolio-known-closing">

@@ -341,7 +341,8 @@ export default function Dashboard() {
       </div>
 
       <ValuationCoverageNotice coverage={dashboardValuationCoverage} />
-      <PortfolioPeriodEstimate entityIds={entityIds ?? undefined} includeUnassigned={includeUnassigned} scopeLabel={label} />
+      <PortfolioPeriodEstimate entityIds={entityIds ?? undefined} includeUnassigned={includeUnassigned} scopeLabel={label}
+        currentDashboardValue={data.totalValue} />
       {valuationIncomplete && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-800 dark:text-amber-300" data-testid="dashboard-valuation-incomplete">
           <p className="font-semibold">Complete INR valuation unavailable</p>

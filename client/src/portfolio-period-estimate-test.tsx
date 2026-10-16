@@ -10,7 +10,8 @@ function Fixture() {
   return <QueryClientProvider client={client}><main className="mx-auto max-w-4xl p-4">
     <button onClick={() => setBranch(value => !value)}>Change scope</button>
     <PortfolioPeriodEstimate entityIds={branch ? ["fixture-owner"] : undefined}
-      includeUnassigned={!branch} scopeLabel={branch ? "Fixture branch" : "Whole family"} />
+      includeUnassigned={!branch} scopeLabel={branch ? "Fixture branch" : "Whole family"}
+      currentDashboardValue={120_000_000} />
   </main></QueryClientProvider>;
 }
 createRoot(document.getElementById("root")!).render(<Fixture />);

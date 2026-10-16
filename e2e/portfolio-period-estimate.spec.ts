@@ -11,6 +11,40 @@ const result = {
   gain: 10_000_000, irrPct: 23.12, complete: true, issues: [], classes: [], valuationRows: [], openingSource: null,
 };
 
+test("Calculate spins during a request, refreshes unchanged dates, and accepts a mid-month close", async ({ page }) => {
+  let calls = 0;
+  let release: (() => void) | undefined;
+  await page.route("**/api/dashboard/portfolio-estimate?*", async route => {
+    calls++;
+    await new Promise<void>(resolve => { release = resolve; });
+    const endDate = new URL(route.request().url()).searchParams.get("endDate")!;
+    await route.fulfill({ json: { ...result, endDate,
+      closingDate: endDate === "2026-10-01" ? "2026-09-30" : endDate } });
+  });
+  await page.goto("/portfolio-period-estimate-test.html");
+  await page.getByTestId("portfolio-period-estimate").locator("summary").first().click();
+  const button = page.getByRole("button", { name: "Calculate", exact: true });
+  await button.click();
+  await expect(page.getByTestId("portfolio-calculation-spinner")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Calculating…" })).toBeDisabled();
+  await expect(page.getByRole("status")).toContainText("Calculating portfolio values");
+  await expect.poll(() => calls).toBe(1);
+  release!();
+  await expect(button).toBeEnabled();
+  await expect(page.getByTestId("portfolio-calculation-spinner")).toHaveCount(0);
+  await button.click();
+  await expect.poll(() => calls).toBe(2);
+  await expect(page.getByTestId("portfolio-calculation-spinner")).toBeVisible();
+  release!();
+  await expect(button).toBeEnabled();
+  await page.getByLabel("Requested closing boundary date").fill("2026-10-15");
+  await button.click();
+  await expect.poll(() => calls).toBe(3);
+  release!();
+  await expect(button).toBeEnabled();
+  await expect(page.getByRole("table").first()).toContainText("15-10-26");
+});
+
 test("calculation is explicit, dates are validated, and six expense receipts are visible", async ({ page }) => {
   const requests: string[] = [];
   await page.route("**/api/dashboard/portfolio-estimate?*", route => {
@@ -29,6 +63,10 @@ test("calculation is explicit, dates are validated, and six expense receipts are
   await page.getByLabel("Requested opening boundary date").fill("2026-04-01");
   await page.getByRole("button", { name: "Calculate", exact: true }).click();
   await expect(page.getByText("23.12%")).toBeVisible();
+  const reference = page.getByTestId("portfolio-current-value-reference");
+  await expect(reference).toContainText("₹12.00 Cr");
+  await expect(reference).toContainText("₹2.80 Cr");
+  await expect(reference).toContainText("not substituted into historical XIRR");
   expect(new URL(requests[0]).searchParams.get("endDate")).toBe("2026-10-01");
   await page.getByText("Audit monthly expense receipts (6)", { exact: true }).click();
   await expect(page.getByText("Audit monthly expense receipts (6)", { exact: true })

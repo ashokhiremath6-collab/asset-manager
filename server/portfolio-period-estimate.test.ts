@@ -32,6 +32,18 @@ test("six month schedule uses both month-end closes and six actual month lengths
     assert.throws(() => portfolioMonthWindow(start, end, "2026-10-15"), /first of two months/);
 });
 
+test("a mid-month closing date uses that day and does not charge a future month-end expense", () => {
+  const midMonth = portfolioMonthWindow("2026-04-01", "2026-10-15", "2026-10-16");
+  assert.equal(midMonth.openingDate, "2026-03-31");
+  assert.equal(midMonth.closingDate, "2026-10-15");
+  assert.equal(midMonth.withdrawalTotal, 18_000_000);
+  assert.equal(midMonth.withdrawals.at(-1)?.date, "2026-09-30");
+  assert.equal(portfolioMonthWindow("2026-04-01", "2026-04-15", "2026-10-16").withdrawals.length, 0);
+  assert.equal(portfolioMonthWindow("2026-04-01", "2026-04-30", "2026-10-16").withdrawals.length, 1);
+  assert.throws(() => portfolioMonthWindow("2026-04-01", "2026-04-31", "2026-10-16"));
+  assert.throws(() => portfolioMonthWindow("2026-04-01", "2026-10-17", "2026-10-16"));
+});
+
 test("XIRR ignores all internal flows and includes expenses exactly once", async () => {
   const result = await buildPortfolioPeriodEstimate(report([row({
     startValue: 100_000_000, endValue: 82_000_000,

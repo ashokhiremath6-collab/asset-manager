@@ -17,18 +17,23 @@ export function statementReportingMonthEnd(source: string) {
 }
 
 export function portfolioMonthWindow(startDate: string, endDate: string, today: string) {
-  const valid = (date: string) => /^\d{4}-\d{2}-01$/.test(date) &&
+  const valid = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) &&
     Number.isFinite(Date.parse(`${date}T00:00:00Z`)) && iso(new Date(`${date}T00:00:00Z`)) === date;
-  if (!valid(startDate) || !valid(endDate) || startDate >= endDate || endDate > today)
-    throw Object.assign(new Error("Choose the first of two months, with the end after the start and not in the future."), { status: 400 });
+  if (!valid(startDate) || !startDate.endsWith("-01") || !valid(endDate) || startDate >= endDate || endDate > today)
+    throw Object.assign(new Error("Choose the first of two months, or a first-of-month opening and any later closing date not in the future."), { status: 400 });
+  // Preserve the approved month-boundary convention; other closing dates
+  // explicitly request that day's end-of-day position.
+  const closingDate = endDate.endsWith("-01") ? previousDay(endDate) : endDate;
   const withdrawals: { date: string; amount: number }[] = [];
   const cursor = new Date(`${startDate}T00:00:00Z`);
-  while (iso(cursor) < endDate) {
+  while (true) {
     cursor.setUTCMonth(cursor.getUTCMonth() + 1);
-    withdrawals.push({ date: previousDay(iso(cursor)), amount: MONTHLY_EXPENSE });
+    const expenseDate = previousDay(iso(cursor));
+    if (expenseDate > closingDate) break;
+    withdrawals.push({ date: expenseDate, amount: MONTHLY_EXPENSE });
     if (withdrawals.length > 120) throw Object.assign(new Error("Choose a period of at most ten years."), { status: 400 });
   }
-  return { startDate, endDate, openingDate: previousDay(startDate), closingDate: previousDay(endDate),
+  return { startDate, endDate, openingDate: previousDay(startDate), closingDate,
     monthlyWithdrawal: MONTHLY_EXPENSE, withdrawals,
     withdrawalTotal: withdrawals.length * MONTHLY_EXPENSE };
 }

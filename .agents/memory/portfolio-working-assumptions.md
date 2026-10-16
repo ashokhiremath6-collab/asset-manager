@@ -11,6 +11,12 @@ For the current working overall-portfolio calculation, assume no new external co
 
 The user accepted the six-month working scenario and requested it be built: first-of-month controls denote prior month-end closing values, and assumed expenses are dated at each intervening month-end. The schedule remains an estimate, not verified payments.
 
+For a mid-month closing request, use the selected day's closing position; retain the prior-month-end convention when the closing selector is the first of a month. Include assumed expenses only at month-ends already completed by that closing date.
+
+**Why:** The user requested a 15 October valuation while the first-of-month-only controls still selected 30 September. Changing the established first-of-month meaning would silently change existing six-month estimates.
+
+**How to apply:** Explain both date conventions beside the controls. Keep current Dashboard wealth separate as a comparison, not an override for historical closing values or coverage gaps.
+
 **Rule:** For this Dashboard black-box estimate, the user explicitly permits corrected current-register values as unchanged-value assumptions when dated marks are missing. Existing dated boundary marks take precedence; carrying one available dated mark to the other boundary is preferable to introducing a different undated register value.
 
 **Why:** Excluding investments without opening history substantially understated the displayed closing portfolio. The user approved labelled unchanged-value estimates, and clarified that deemed-market revaluations of property and private investments should be recorded through dated transaction entry.
