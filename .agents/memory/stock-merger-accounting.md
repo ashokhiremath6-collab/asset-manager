@@ -48,6 +48,12 @@ A demerger retains the original company's shares and adds a second company's sha
 
 **How to apply:** Require actual allotment and published allocation evidence. Reconstruct eligibility at the official record-date close, which may precede allotment, and replay later trades without rewriting them. If dated acquisition payments cannot establish that reconstruction, fail explicitly rather than splitting today's changed basis.
 
+New demerger entry must explicitly collect the eligibility/record date separately from allotment, even when both dates are equal.
+
+**Why:** The user requires entitlement to survive a later sale of some or all original shares, including sales before allotment. A silent allotment-date default can incorrectly reduce eligibility.
+
+**How to apply:** Review and save the eligibility date and its reconstructed eligible shares, alongside the allotment date and current original-share balance. Preserve later sales, keep receiving shares separate, and do not reinterpret older saved events.
+
 Demerger per-company XIRR is allocation-attributed, not a separate cash purchase: allocate the remaining evidenced acquisition payments at their original dates using the published percentage. Earlier receipts remain with the original company. Combined XIRR must retain actual cash flows exactly once.
 
 **Why:** The user explicitly requested historical demergers and return continuity in the main chat. Whole-purchase allocation would wrongly move already-realized history; deriving a purchase from transferred cost would invent cash. Average-cost accounting remains the default, but a separately approved FIFO correction must use surviving FIFO lots for both cost checks and dated attribution.

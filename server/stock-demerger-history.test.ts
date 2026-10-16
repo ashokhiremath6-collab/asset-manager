@@ -21,6 +21,21 @@ test("complete exit before record date gives no eligibility, later exit does not
   assert.equal(replayDemergerHistory(rows, "2025-01-01", 30).eligible.quantity, 0);
   assert.equal(replayDemergerHistory(rows, "2023-01-01", 30).current.quantity, 0);
 });
+test("selling original shares between eligibility and allotment does not cancel the new-share entitlement", () => {
+  const eligibility = "2026-07-22", allotment = "2026-07-28";
+  for (const sold of [60, 100]) {
+    const original = replayDemergerHistory([
+      row("purchase", "BUY", "2025-01-01", 100, 1000),
+      row("later-sale", "SELL", "2026-07-24", sold, sold * 15),
+    ], eligibility, 30);
+    assert.equal(original.eligible.quantity, 100);
+    assert.equal(original.current.quantity, 100 - sold);
+    const receiving = replayDemergerHistory([], eligibility, 0,
+      { date: allotment, quantity: 50, cost: 300 });
+    assert.equal(receiving.current.quantity, 50);
+    assert.equal(receiving.current.cost, 300);
+  }
+});
 test("receiving-company trades are replayed with the allotted shares rather than resetting later history", () => {
   const rows = [row("buy", "BUY", "2024-01-01", 100, 6000), row("sell", "SELL", "2026-08-05", 100, 12000)];
   const result = replayDemergerHistory(rows, "2026-08-01", 0,

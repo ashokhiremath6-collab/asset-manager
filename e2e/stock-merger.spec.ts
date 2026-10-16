@@ -68,6 +68,10 @@ for (const mode of ["EXISTING", "RECEIVED", "DEMERGER", "HISTORICAL_DEMERGER"]) 
     await page.getByLabel("Receiving share price at valuation date", { exact: true }).fill("20");
     if (demerger) {
       await page.getByRole("button", { name: "Review demerger", exact: true }).click();
+      await expect(page.getByRole("alert")).toContainText("eligibility / record date");
+      expect(bodies).toHaveLength(0);
+      await page.getByLabel("Eligibility / record date", { exact: true }).fill("2026-07-22");
+      await page.getByRole("button", { name: "Review demerger", exact: true }).click();
       await expect(page.getByRole("alert")).toContainText("published acquisition-cost percentage");
       expect(bodies).toHaveLength(0);
       await page.getByLabel("Published cost allocation to new company (%)", { exact: true }).fill("30");
@@ -79,6 +83,9 @@ for (const mode of ["EXISTING", "RECEIVED", "DEMERGER", "HISTORICAL_DEMERGER"]) 
     if (demerger) {
       await expect(page.getByText(/Cost retained in original company: INR 700/)).toBeVisible();
       await expect(page.getByText(/100 shares eligible on the record date; plus/)).toBeVisible();
+      await expect(page.getByTestId("demerger-eligibility-review")).toContainText("2026-07-22");
+      await expect(page.getByTestId("demerger-eligibility-review")).toContainText("2026-08-01");
+      await expect(page.getByTestId("demerger-eligibility-review")).toContainText("Sales after that date do not reduce");
       await expect(page.getByText(historical ? /Current original shares retained: 200/ : /Current original shares retained: 100/)).toBeVisible();
       if (historical) await expect(page.getByText(/Original basis after replaying later trades: INR 1,700/)).toBeVisible();
     }
@@ -96,6 +103,7 @@ for (const mode of ["EXISTING", "RECEIVED", "DEMERGER", "HISTORICAL_DEMERGER"]) 
       expect(bodies[0].costAllocationPercent).toBe(30);
       expect(bodies[0].originalMarketPrice).toBe(8);
       expect(bodies[0].eligibilityVersion).toBe("fixture-review");
+      expect(bodies[0].eligibilityDate).toBe("2026-07-22");
       expect(bodies[0].oldQuantity).toBe(100);
       expect(bodies[0].originalCost).toBe(1000);
     }

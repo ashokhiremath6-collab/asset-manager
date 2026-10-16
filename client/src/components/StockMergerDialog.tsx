@@ -78,6 +78,7 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
     for (const key of numbers) raw[key] = form[key].trim() === "" ? NaN : Number(form[key]);
     raw.newIsin = raw.newIsin.toUpperCase(); raw.newTicker = raw.newTicker.toUpperCase();
     if (raw.actionType === "DEMERGER") {
+      if (!form.eligibilityDate) { setError("Enter the eligibility / record date. Entitlement is based on shares held at that day's close, even if they were sold before allotment."); return; }
       if (raw.costAllocationPercent == null) { setError("Enter the company's published acquisition-cost percentage allocated to the new company."); return; }
       if (!raw.sourceHoldingId) { setError("Select the original holding."); return; }
       setBusy(true);
@@ -117,6 +118,9 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
       <h3 className="font-semibold">Review before saving</h3>
       <p>{review.oldName}: {review.oldQuantity} shares {demerger ? "eligible on the record date; plus" : "→"} {review.newName}: {review.receivedQuantity} shares allotted</p>
       {demerger && eligibility && <div className="rounded border p-3 text-sm space-y-1">
+        <p data-testid="demerger-eligibility-review">Eligibility / record date: {review.eligibilityDate}. Allotment date: {review.mergerDate}.
+          {" "}Entitlement uses {review.oldQuantity} original shares held at the eligibility-date close, not today's balance.
+          Sales after that date do not reduce the new-share entitlement.</p>
         <p>Current original shares retained: {eligibility.currentQuantity}. Original basis after replaying later trades: {review.currency} {Number(eligibility.sourceCurrentCost).toLocaleString("en-IN", { maximumFractionDigits: 2 })}.</p>
         <p>Receiving company after entry: {eligibility.receivingCurrentQuantity} shares; current basis {review.currency} {Number(eligibility.receivingCurrentCost).toLocaleString("en-IN", { maximumFractionDigits: 2 })}.</p>
         <p>{eligibility.verifiedHistory ? "Actual acquisition history reconciles; later trades are preserved."
@@ -201,8 +205,13 @@ function MergerForm({ portfolioId, onClose }: { portfolioId: string; onClose: ()
         {field("receivedQuantity", "Actual new shares allotted", "number")}
         {demerger && field("costAllocationPercent", "Published cost allocation to new company (%)", "number")}
         {demerger && field("originalMarketPrice", "Original share price at valuation date", "number")}
+        {demerger && <div className="space-y-1">
+          {field("eligibilityDate", "Eligibility / record date", "date")}
+          <p className="text-xs text-muted-foreground">Required for a demerger. Shares held at this day's close determine entitlement.
+            Selling some or all original shares afterward—even before allotment—does not cancel the new shares.
+            If eligibility and allotment are on the same date, enter that date in both fields.</p>
+        </div>}
         {field("mergerDate", demerger ? "Demerger / allotment date" : "Merger / allotment date", "date")}
-        {demerger && field("eligibilityDate", "Record / eligibility date (blank = allotment date)", "date")}
         {field("marketPrice", "Receiving share price at valuation date", "number")}
         {field("valuationDate", "Valuation date", "date")}
         {field("currency", "Currency (e.g. INR)", "text", existing)}
