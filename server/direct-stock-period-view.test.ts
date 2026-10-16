@@ -37,7 +37,12 @@ test("full exits stay in period returns and their sale proceeds replace the clos
 test("owner scope, missing evidence and currency separation remain enforced", () => {
   assert.equal(map([{ ...investment, entityId: "other" }]).length, 0);
   const missing = map([investment, { ...investment, key: "missing", status: "unavailable", reasons: ["Missing price"], irrPct: null }]);
-  assert.equal(directStockDatedGroupXirr(missing, true)["all-holdings"].value, null);
+  const partial = directStockDatedGroupXirr(missing, true)["all-holdings"];
+  assert.ok(Math.abs(partial.value! - 20) < 1e-8);
+  assert.equal(partial.includedCount, 1);
+  assert.equal(partial.excludedCount, 1);
+  assert.equal(partial.complete, false);
+  assert.match(partial.description, /Partial return/);
   const mixed = map([investment, { ...investment, key: "usd", currency: "USD" }]);
   assert.equal(directStockDatedGroupXirr(mixed, true)["all-holdings"].value, null);
 });

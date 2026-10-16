@@ -177,20 +177,32 @@ export function directStockDatedGroupXirr(rows: ReturnType<typeof mapDirectStock
   }
   return Object.fromEntries([...groups].map(([key, entries]) => {
     const mixedCurrency = new Set(entries.map(e => e.currency)).size > 1;
+    // A missing unrelated position must not suppress supported period returns.
+    // Keep corporate-action pairs indivisible: never include just one side.
+    const pairs = new Map<string, typeof entries>();
+    for (const entry of entries) {
+      const id = entry.historicalPerformance?.periodReturnGroupId;
+      if (id) pairs.set(id, [...(pairs.get(id) || []), entry]);
+    }
+    const usable = (entry: typeof entries[number]) => {
+      const flows = entry.historicalPerformance?.xirrFlows;
+      return Array.isArray(flows) && flows.length > 0 &&
+        flows.every((f: any) => assetDateToIso(f.date) === f.date && Number.isFinite(f.amount));
+    };
+    const supported = period ? entries.filter(entry => {
+      if (!usable(entry)) return false;
+      const id = entry.historicalPerformance?.periodReturnGroupId;
+      if (!id) return true;
+      const pair = pairs.get(id)!;
+      return pair.length === 2 && pair.every(usable) &&
+        new Set(pair.map(e => e.historicalPerformance.periodReturnGroupSide)).size === 2 &&
+        pair.some(e => e.historicalPerformance.periodReturnGroupSide === "SOURCE") &&
+        pair.some(e => e.historicalPerformance.periodReturnGroupSide === "RECEIVING");
+    }) : entries;
     const combine = (cycle: boolean) => {
-      if (period) {
-        const pairs = new Map<string, Set<string>>();
-        for (const e of entries) if (e.historicalPerformance?.periodReturnGroupId) {
-          const id = e.historicalPerformance.periodReturnGroupId;
-          const sides = pairs.get(id) || new Set<string>();
-          sides.add(e.historicalPerformance.periodReturnGroupSide);
-          pairs.set(id, sides);
-        }
-        if ([...pairs.values()].some(sides => !sides.has("SOURCE") || !sides.has("RECEIVING"))) return null;
-      }
-      if (mixedCurrency || entries.some(e => !e.historicalPerformance?.xirrFlows ||
+      if (!supported.length || mixedCurrency || supported.some(e => !e.historicalPerformance?.xirrFlows ||
         (cycle && e.historicalPerformance?.currentHoldingsXirrReason))) return null;
-      const flows = entries.flatMap(e => cycle
+      const flows = supported.flatMap(e => cycle
         ? e.historicalPerformance.currentCycleFlows : e.historicalPerformance.xirrFlows);
       const rate = calculateXIRR(flows.map((f: any) => ({
         date: new Date(`${f.date}T00:00:00Z`), amount: f.amount,
@@ -203,10 +215,29 @@ export function directStockDatedGroupXirr(rows: ReturnType<typeof mapDirectStock
     return [key, {
       status: value == null ? "unavailable" as const : "calculated" as const,
       value, reason: value == null ? reason : null,
-      description: period ? "Combined opening values, recorded period cash flows and closing values. Not an average."
+      includedCount: supported.length,
+      excludedCount: entries.length - supported.length,
+      complete: supported.length === entries.length,
+      description: period ? `${supported.length < entries.length ? `Partial return: ${supported.length} positions included, ${entries.length - supported.length} excluded. ` : ""}Combined opening values, recorded period cash flows and closing values. Not an average.`
         : "Combined lifetime cash flows of the displayed positions, including their prior cycles. Not an average.",
       currentHoldingsXirr: current,
       currentHoldingsXirrReason: current == null ? reason : null,
     }];
   }));
+}
+
+/** A crossing demerger has a valid joint return, not two standalone returns. */
+export function directStockDatedPairReturns(rows: ReturnType<typeof mapDirectStockDatedRows>) {
+  const pairs = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const id = row.historicalPerformance?.periodReturnGroupId;
+    if (id) pairs.set(id, [...(pairs.get(id) || []), row]);
+  }
+  return [...pairs].flatMap(([id, entries]) => {
+    const result = directStockDatedGroupXirr(entries.map(e => ({ ...e, groupId: "pair" })), true).pair;
+    return result?.complete && result.value != null ? [{
+      id, currency: entries[0].currency, entityName: entries[0].entityName || "Unassigned",
+      names: entries.map(e => e.name).join(" + "), value: result.value,
+    }] : [];
+  });
 }

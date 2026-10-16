@@ -2,6 +2,12 @@
 
 ## Corporate-action marks and current quotes
 
+Crossing-period demerger returns should expose the intact pair's joint XIRR even when standalone attribution is unavailable. Unrelated missing positions must not suppress all supported period returns.
+
+**Why:** The user explicitly objected to saved demerger evidence being treated as a reason to block XIRR. A non-cash share receipt is not a purchase, and separate company period returns require a supported transfer valuation.
+
+**How to apply:** Pool the exact scoped source and receiving boundaries and actual cash flows once. Display joint-pair returns explicitly; label partial headline coverage with inclusion/exclusion counts. Exclude incomplete pairs together, preserve genuine evidence gaps and leave financial records unchanged.
+
 Saved demerger initialisation marks must not freeze live pricing. Preserve explicit valuation corrections anywhere in the correction chain.
 
 **Why:** Cost-allocation corrections also carry initial market values. Treating every carried field as a manual valuation prevents retained original shares from receiving current quotes.

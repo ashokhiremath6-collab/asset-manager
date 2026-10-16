@@ -46,6 +46,7 @@ import {
   mapDirectStockDatedRows,
   summarizeDirectStockDatedRows,
   directStockDatedGroupXirr,
+  directStockDatedPairReturns,
 } from "@/lib/direct-stock-dated-view";
 import { selectHoldingXirr } from "@/lib/holding-xirr-display";
 import { stockXirrColumns } from "@/lib/stock-xirr-columns";
@@ -609,9 +610,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const periodPortfolioReturns = stockPeriodMode ? historicalSummaries.map(summary => {
     const rows = historicalFilteredHoldings.filter(row => row.currency === summary.currency)
       .map(row => ({ ...row, groupId: "period-portfolio" }));
-    return { currency: summary.currency,
-      value: directStockDatedGroupXirr(rows, true)["period-portfolio"]?.value ?? null };
+    const result = directStockDatedGroupXirr(rows, true)["period-portfolio"];
+    return { currency: summary.currency, value: result?.value ?? null,
+      includedCount: result?.includedCount ?? 0, excludedCount: result?.excludedCount ?? rows.length };
   }) : [];
+  const periodDemergerReturns = stockPeriodMode ? directStockDatedPairReturns(historicalFilteredHoldings) : [];
   const historicalCoverageCount = historicalFilteredHoldings.filter((holding: any) =>
     holding.incompleteHistoricalCoverage || holding.quantity == null || holding.currentValue == null).length;
   const historicalIndustryCurrencies = Array.from(new Set(
@@ -1160,9 +1163,20 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   </p>}
                   {periodPortfolioReturns.map(result => <p key={result.currency}
                     data-testid={`direct-stock-period-combined-${result.currency}`} className="mb-2 font-medium">
-                    Combined period XIRR ({result.currency}): {result.value == null
-                      ? "Unavailable — review dated coverage or incomplete demerger pairs in the selected scope."
+                    {result.excludedCount > 0 ? "Partial combined period XIRR" : "Combined period XIRR"} ({result.currency}): {result.value == null
+                      ? "Unavailable — no supported combination of opening values, cash flows and closing values."
                       : `${result.value.toFixed(2)}%`}
+                    {result.excludedCount > 0 && <span className="block text-xs font-normal text-muted-foreground">
+                      {result.includedCount} positions included · {result.excludedCount} excluded.
+                      {" "}Not the whole selected portfolio. Incomplete demerger pairs are excluded together.
+                    </span>}
+                  </p>)}
+                  {periodDemergerReturns.map(pair => <p key={pair.id}
+                    data-testid="direct-stock-demerger-period-return" className="mb-2 text-xs">
+                    <strong>{pair.entityName} · Combined demerger-pair period XIRR ({pair.currency}): {pair.value.toFixed(2)}%</strong>
+                    <span className="block text-muted-foreground">{pair.names}. Included once in the headline return.
+                      {" "}The individual company cells are blank because the period crosses the non-cash demerger;
+                      this is their joint return, not a separate return for each company.</span>
                   </p>)}
                   <div className="flex flex-wrap gap-x-6 gap-y-1">
                     {historicalSummaries.map(summary => (

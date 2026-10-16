@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDatedStockHistory } from "./direct-stock-dated-history";
-import { mapDirectStockDatedRows, directStockDatedGroupXirr } from "../client/src/lib/direct-stock-dated-view";
+import { mapDirectStockDatedRows, directStockDatedGroupXirr, directStockDatedPairReturns } from "../client/src/lib/direct-stock-dated-view";
 
 const from = "2026-04-01", to = "2026-10-14";
 const security = (side?: "SOURCE" | "RECEIVING"): any => ({
@@ -54,6 +54,32 @@ test("intact reviewed demerger pair contributes real opening and closing values,
   const rows = mapDirectStockDatedRows(result.investments, ["owner"], false, "alphabetical", { from, to });
   assert.notEqual(directStockDatedGroupXirr(rows, true)["all-holdings"].value, null);
   assert.equal(directStockDatedGroupXirr(rows.slice(0, 1), true)["all-holdings"].value, null);
+  const pairs = directStockDatedPairReturns(rows);
+  assert.equal(pairs.length, 1);
+  assert.equal(pairs[0].value, directStockDatedGroupXirr(rows, true)["all-holdings"].value);
+  assert.equal(directStockDatedPairReturns(rows.slice(0, 1)).length, 0);
+});
+
+test("unrelated missing evidence does not block an intact pair; a broken pair is excluded as a unit", async () => {
+  const result = await buildDatedStockHistory({ from, to, today: to,
+    securities: [security("SOURCE"), security("RECEIVING")], value });
+  const missing: any = { ...result.investments[0], key: "missing", name: "Missing price",
+    periodReturnGroupId: undefined, periodReturnGroupSide: undefined,
+    status: "unavailable", reasons: ["Missing price"], irrPct: null };
+  const map = (investments: any[]) => mapDirectStockDatedRows(investments, ["owner"], false, "alphabetical", { from, to });
+  const rows = map([...result.investments, missing]);
+  const partial = directStockDatedGroupXirr(rows, true)["all-holdings"];
+  assert.notEqual(partial.value, null);
+  assert.equal(partial.includedCount, 2);
+  assert.equal(partial.excludedCount, 1);
+  assert.equal(directStockDatedPairReturns(rows).length, 1);
+  const broken = map([result.investments[0], { ...result.investments[1], status: "unavailable" },
+    { ...missing, status: "ok", reasons: [], startValue: 100, endValue: 110 }]);
+  const excluded = directStockDatedGroupXirr(broken, true)["all-holdings"];
+  assert.equal(excluded.includedCount, 1);
+  assert.equal(excluded.excludedCount, 2);
+  assert.notEqual(excluded.value, null);
+  assert.equal(directStockDatedPairReturns(broken).length, 0);
 });
 
 test("missing counterpart and a stale pre-action end price remain blocked", async () => {
