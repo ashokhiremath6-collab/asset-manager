@@ -38,9 +38,35 @@ test("approved opening plus complete exit establishes zero without inventing an 
   assert.deepEqual(result.investments[0].flows, [{ date: "2026-05-14", amount: 120 }]);
   assert.notEqual(result.investments[0].irrPct, null);
   const earlier = await buildDatedStockHistory({ from: "2025-04-01", to, today: to, securities: [s], value });
-  assert.equal(earlier.investments[0].status, "unavailable");
+  assert.equal(earlier.investments[0].status, "ok");
+  assert.equal(earlier.investments[0].periodStartDate, "2026-03-08");
+  assert.equal(earlier.investments[0].valuationEstimated, true);
+  assert.match(earlier.investments[0].historyEvidenceNote!, /no earlier shares or purchase cash flow/);
+  const rows = mapDirectStockDatedRows(earlier.investments, ["owner"], false, "alphabetical",
+    { from: "2025-04-01", to });
+  assert.equal(rows[0].historicalPerformance.xirrFlows[0].date, "2026-03-08");
+  assert.equal(directStockDatedGroupXirr(rows, true)["all-holdings"].value, earlier.totals[0].irrPct);
+  const beforeStatement = await buildDatedStockHistory({ from: "2026-02-01", to: "2026-02-01",
+    today: to, securities: [s], value });
+  assert.equal(beforeStatement.investments[0].status, "unavailable");
   const missing = await buildDatedStockHistory({ from, to, today: to, securities: [security()], value });
   assert.equal(missing.investments[0].status, "unavailable");
+});
+
+test("a partial sale retains the remaining closing shares and actual sale proceeds", async () => {
+  const s = security();
+  s.workingHistory.currentPositionQuantity = 6;
+  s.workingHistory.events[0].quantity = 4;
+  s.workingHistory.events[0].amount = 48;
+  const result = await buildDatedStockHistory({ from, to, today: to, securities: [s], value });
+  const r = result.investments[0];
+  assert.equal(r.status, "ok");
+  assert.equal(r.openingQuantity, 10);
+  assert.equal(r.closingQuantity, 6);
+  assert.equal(r.startValue, 100);
+  assert.equal(r.endValue, 60);
+  assert.deepEqual(r.flows, [{ date: "2026-05-14", amount: 48 }]);
+  assert.notEqual(r.irrPct, null);
 });
 
 test("intact reviewed demerger pair contributes real opening and closing values, with no synthetic cash", async () => {

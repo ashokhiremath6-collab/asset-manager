@@ -612,6 +612,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       .map(row => ({ ...row, groupId: "period-portfolio" }));
     const result = directStockDatedGroupXirr(rows, true)["period-portfolio"];
     return { currency: summary.currency, value: result?.value ?? null,
+      estimatedCount: result?.estimatedCount ?? 0,
       includedCount: result?.includedCount ?? 0, excludedCount: result?.excludedCount ?? rows.length };
   }) : [];
   const periodDemergerReturns = stockPeriodMode ? directStockDatedPairReturns(historicalFilteredHoldings) : [];
@@ -1163,21 +1164,29 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   </p>}
                   {periodPortfolioReturns.map(result => <p key={result.currency}
                     data-testid={`direct-stock-period-combined-${result.currency}`} className="mb-2 font-medium">
-                    {result.excludedCount > 0 ? "Partial combined period XIRR" : "Combined period XIRR"} ({result.currency}): {result.value == null
+                    {result.excludedCount > 0 ? "Partial combined period XIRR" : "Combined period XIRR"}{result.estimatedCount > 0 ? " (estimated)" : ""} ({result.currency}): {result.value == null
                       ? "Unavailable — no supported combination of opening values, cash flows and closing values."
                       : `${result.value.toFixed(2)}%`}
                     {result.excludedCount > 0 && <span className="block text-xs font-normal text-muted-foreground">
                       {result.includedCount} positions included · {result.excludedCount} excluded.
                       {" "}Not the whole selected portfolio. Incomplete demerger pairs are excluded together.
                     </span>}
+                    {result.estimatedCount > 0 && <span className="block text-xs font-normal text-muted-foreground">
+                      {result.estimatedCount} positions use estimated coverage or earlier available prices.
+                      {" "}Where an approved opening statement is later than the selected start, its actual date is used; see dated evidence below.
+                    </span>}
                   </p>)}
                   {periodDemergerReturns.map(pair => <p key={pair.id}
                     data-testid="direct-stock-demerger-period-return" className="mb-2 text-xs">
-                    <strong>{pair.entityName} · Combined demerger-pair period XIRR ({pair.currency}): {pair.value.toFixed(2)}%</strong>
+                    <strong>{pair.entityName} · Demerger pair only — period XIRR ({pair.currency}): {pair.value.toFixed(2)}%</strong>
                     <span className="block text-muted-foreground">{pair.names}. Included once in the headline return.
                       {" "}The individual company cells are blank because the period crosses the non-cash demerger;
                       this is their joint return, not a separate return for each company.</span>
                   </p>)}
+                  {periodDemergerReturns.length > 0 && <p className="mb-2 text-xs text-muted-foreground">
+                    The demerger-pair figures are not the owners' whole-portfolio returns. The headline pools all supported stocks' opening values,
+                    actual cash flows and closing values; losses elsewhere can outweigh gains in these pairs.
+                  </p>}
                   <div className="flex flex-wrap gap-x-6 gap-y-1">
                     {historicalSummaries.map(summary => (
                       <p key={summary.currency}>
@@ -1221,6 +1230,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             Recorded period cash flows: {p?.periodFlows?.length || 0}
                           </p>}
                           {stockPeriodMode && p?.periodReturnReason && <p>{p.periodReturnReason}</p>}
+                          {stockPeriodMode && p?.periodStartDate && <p>Actual period opening: {p.periodStartDate}</p>}
                           {p?.returnReasons?.length > 0 && <p>{stockPeriodMode ? "Period XIRR" : "Overall XIRR"}: {p.returnReasons.join(" ")}</p>}
                           {!stockPeriodMode && p?.currentHoldingsXirrReason && <p>Current Holdings XIRR: {p.currentHoldingsXirrReason}</p>}
                           {!p && <p>Dated performance evidence is unavailable.</p>}

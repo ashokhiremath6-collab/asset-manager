@@ -23,10 +23,24 @@ import { isEquityEtfHolding } from "@shared/equity-etf";
 
 /** Use the same approved identities as current quotes, without changing ledger identity. */
 export function datedStockPriceHolding(security: CompleteHistorySecurity, book: GainsPortfolio,
-  resolver: SecurityQuoteResolver, quantity: number) {
+  resolver: SecurityQuoteResolver, quantity: number, lineageHoldings: any[] = []) {
   const holding = { companyName: security.name, isin: security.workingHistory?.isin,
     ticker: security.workingHistory?.ticker, quantity, currency: security.currency };
-  const approved = resolveSecurityFromDatabase(holding, resolver);
+  let approved = resolveSecurityFromDatabase(holding, resolver);
+  // A closed ledger's abbreviated broker name is not a new security identity.
+  // Follow only its exact reviewed source IDs, with owner/book/currency guards.
+  if (!approved && !holding.ticker && security.quantityReconciliation?.status === "MATCHED" &&
+    !security.workingHistory?.issues.length) {
+    const ids = new Set(security.corporateActionHoldingIds || []);
+    const candidates = lineageHoldings.filter(h => ids.has(h.id) && h.entityId === security.entityId &&
+      h.portfolioId === security.workingHistory?.portfolioId && h.currency === security.currency &&
+      (!h.isin || !holding.isin || normalizeSecurityIsin(h.isin) === normalizeSecurityIsin(holding.isin)));
+    const matches = candidates.map(h => resolveSecurityFromDatabase(h, resolver));
+    if (matches.length && matches.every(m => m?.status === "listed") &&
+      new Set(matches.map(m => m!.id)).size === 1 &&
+      matches.every(m => !m!.normalizedIsin || !holding.isin ||
+        normalizeSecurityIsin(m!.normalizedIsin) === normalizeSecurityIsin(holding.isin))) approved = matches[0];
+  }
   // An explicitly unlisted security must not fall through to a similarly named listing.
   if (approved && approved.status !== "listed") return null;
   const ticker = resolveApprovedQuoteSymbol(holding, approved ?? null, book.market, resolver.officialNseSymbols);
@@ -185,7 +199,7 @@ export async function loadDatedStockContext(tx: any, tenantId: string,
   }), notes, portfolios).filter(row => !isEquityEtfHolding(row));
   const linked = await resolveStockLedgerSnapshotLinks(tx, tenantId, current, selectedRows);
   return { current: projectDemergerDisplayDates(tenantId, current, linked),
-    prepared: prepareDirectStockWorkingHistory(current, linked), entityNames, portfolios, quoteResolver };
+    prepared: prepareDirectStockWorkingHistory(current, linked), entityNames, portfolios, quoteResolver, lineageHoldings };
 }
 
 export async function datedStocksFromContext(context: Awaited<ReturnType<typeof loadDatedStockContext>>,
@@ -205,7 +219,7 @@ export async function datedStocksFromContext(context: Awaited<ReturnType<typeof 
       if (remaining <= 0) return null;
       const book = books.get(security.workingHistory?.portfolioId || "");
       if (!book) return null;
-      const holding = datedStockPriceHolding(security, book, context.quoteResolver, quantity);
+      const holding = datedStockPriceHolding(security, book, context.quoteResolver, quantity, context.lineageHoldings);
       if (!holding) return null;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {

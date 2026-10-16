@@ -25,6 +25,8 @@ test(`${scope.entityId}/${scope.isin}: opening evidence closes the sale; only a 
   assert.deepEqual(position.quantityReconciliation, { ledgerQuantity: 0, currentQuantity: 0, difference: 0, status: "MATCHED" });
   assert.equal(position.openingPositionEvidence?.cost, scope.cost);
   assert.equal(position.openingPositionEvidence?.purchaseDate, scope.purchaseDate);
+  if (["INE385F01024", "INE095N01031", "INE379A01028"].includes(scope.isin))
+    assert.equal(position.openingPositionEvidence?.asOfDate, "2026-03-08");
   const sale = position.flows.find(flow => flow.date === scope.saleDate)!;
   assert.ok(Math.abs(sale.amount - scope.netProceeds) < 0.02);
   assert.equal(sale.sourceTransactionIds.length, scope.fillCount);

@@ -85,6 +85,24 @@ test("an approved ISIN mapping takes precedence over names and empty stored tick
   assert.equal(datedStockPriceHolding(security("Imported name", "INE818A01017"), book, resolver, 7000)?.ticker, "ANTELOPUS.NS");
 });
 
+test("an exited broker abbreviation follows only exact scoped source IDs to the approved directory", () => {
+  const resolver = directory();
+  resolver.byAlias.set(normalizeQuoteCompanyName("IOL Chemicals & Pharmaceuticals Ltd."), {
+    id: "canonical-iol", status: "listed", providerTicker: "IOLCP", market: "India",
+  } as any);
+  const s = { ...security("IOL CHEMICALS & PHAR", "INE485C01029"), entityId: "owner",
+    corporateActionHoldingIds: ["original"], quantityReconciliation: { status: "MATCHED" } } as any;
+  const source = { id: "original", entityId: "owner", portfolioId: "book", currency: "INR",
+    companyName: "IOL Chemicals & Pharmaceuticals Ltd." };
+  assert.equal(datedStockPriceHolding(s, book, resolver, 28500, [source])?.ticker, "IOLCP.NS");
+  for (const changed of [{ ...source, id: "other" }, { ...source, entityId: "other" },
+    { ...source, portfolioId: "other" }, { ...source, currency: "USD" },
+    { ...source, isin: "INE000000001" }]) {
+    assert.ok(!datedStockPriceHolding(s, book, resolver, 28500, [changed])?.ticker);
+  }
+  assert.equal(s.workingHistory.ticker, null);
+});
+
 test("unlisted directory entries do not fall back to a listed lookalike", () => {
   const resolver = directory();
   resolver.byAlias.set(normalizeQuoteCompanyName("Banco India"), { status: "unlisted", providerTicker: null } as any);

@@ -177,7 +177,8 @@ export function reviewedSgOpeningForRows(rows: Row[]) {
   return { quantity: review.quantity, cost: review.cost, purchaseDate: review.purchaseDate,
     // SG Mart's retained opening statement is dated 8 March 2026. Unknown
     // purchase dates cannot establish a position before that statement.
-    asOfDate: review.isin === sgClosedScope.isin ? "2026-03-08" : review.purchaseDate,
+    asOfDate: [sgClosedScope.isin, "INE095N01031", "INE379A01028"].includes(review.isin)
+      ? "2026-03-08" : review.purchaseDate,
     ...("purchaseCashBasis" in review ? {
       purchaseCashBasis: review.purchaseCashBasis,
       reportedPurchasePrice: review.reportedPurchasePrice,

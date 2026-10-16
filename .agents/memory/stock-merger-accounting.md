@@ -8,6 +8,12 @@ Crossing-period demerger returns should expose the intact pair's joint XIRR even
 
 **How to apply:** Pool the exact scoped source and receiving boundaries and actual cash flows once. Display joint-pair returns explicitly; label partial headline coverage with inclusion/exclusion counts. Exclude incomplete pairs together, preserve genuine evidence gaps and leave financial records unchanged.
 
+Approved closed-position statements can establish a shorter period return without establishing an earlier requested opening or an inception purchase.
+
+**Why:** Reviewed ITC Hotels, NBCC and SG Mart exits retained opening evidence dated 8 March 2026. A February selection must neither discard the intact exits nor silently invent February shares or cash payments.
+
+**How to apply:** Use the actual approved opening date, disclose differing windows and label the pooled result estimated. Keep exact earlier position queries unavailable when unsupported. Preserve sale proceeds and zero closing balances. For abbreviated broker names, resolve prices through exact scoped source IDs and the trusted directory, not fuzzy company-name searches.
+
 Saved demerger initialisation marks must not freeze live pricing. Preserve explicit valuation corrections anywhere in the correction chain.
 
 **Why:** Cost-allocation corrections also carry initial market values. Treating every carried field as a manual valuation prevents retained original shares from receiving current quotes.

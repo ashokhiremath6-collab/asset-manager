@@ -6,6 +6,7 @@ import { isValidIso } from "./gains-statement";
 import { datedStockPerformance } from "./direct-stock-dated-performance";
 
 export type DatedStockRow = PeriodInvestmentRow & {
+  periodStartDate?: string;
   periodReturnGroupId?: string;
   periodReturnGroupSide?: "SOURCE" | "RECEIVING";
   performance: ReturnType<typeof datedStockPerformance>;
@@ -58,6 +59,19 @@ export async function buildDatedStockHistory(input: {
         e.date <= input.today && !e.id.startsWith("saved-purchase:"));
       const reasons = [...(history?.issues || [])];
       let anchor = history?.currentPositionQuantity;
+      let periodStartDate = input.from;
+      const reviewedOpeningDate = security.openingPositionEvidence?.purchaseDate ||
+        security.openingPositionEvidence?.asOfDate;
+      // A reviewed full exit does not need an invented inception purchase.
+      // When its first statement is later than the requested opening, use that
+      // actual date for a disclosed shorter period, not a fabricated balance.
+      if (anchor == null && input.from < input.to && reviewedOpeningDate &&
+        isValidIso(reviewedOpeningDate) && reviewedOpeningDate > input.from && reviewedOpeningDate < input.to &&
+        security.quantityReconciliation.status === "MATCHED" &&
+        security.quantityReconciliation.currentQuantity === 0 &&
+        security.quantityReconciliation.ledgerQuantity === 0 &&
+        events.some(e => ["SELL", "REDEMPTION"].includes(e.action)) &&
+        !events.some(e => e.date < reviewedOpeningDate)) periodStartDate = reviewedOpeningDate;
       // Compatibility for explicitly constructed working histories. Production
       // always supplies the current-holding anchor, including an explicit null.
       if (anchor === undefined && history && security.quantityReconciliation.currentQuantity > 0) {
@@ -67,7 +81,7 @@ export async function buildDatedStockHistory(input: {
       // A missing purchase date is not needed to reconstruct later positions.
       if (anchor == null && security.openingPositionEvidence &&
         !!(security.openingPositionEvidence.purchaseDate || security.openingPositionEvidence.asOfDate) &&
-        (security.openingPositionEvidence.purchaseDate || security.openingPositionEvidence.asOfDate)! <= input.from &&
+        (security.openingPositionEvidence.purchaseDate || security.openingPositionEvidence.asOfDate)! <= periodStartDate &&
         security.quantityReconciliation.status === "MATCHED" &&
         security.quantityReconciliation.currentQuantity === 0 &&
         security.quantityReconciliation.ledgerQuantity === 0 &&
@@ -104,7 +118,7 @@ export async function buildDatedStockHistory(input: {
       if (!history || anchor == null || !Number.isFinite(anchor) || anchor < 0) {
         reasons.push("An effective current share position or independently verified full exit is unavailable.");
       }
-      const laterEvents = events.filter(e => e.date > input.from);
+      const laterEvents = events.filter(e => e.date > periodStartDate);
       // Reverse daily closes, not individual fills with unknown same-day order.
       // Only movements after the earliest requested close affect reconstruction.
       const byDate = new Map<string, number>();
@@ -122,14 +136,14 @@ export async function buildDatedStockHistory(input: {
       }
       const quantityValid = reasons.length === 0;
       const at = (date: string) => anchor! - events.filter(e => e.date > date).reduce((q, e) => q + units(e), 0);
-      const openingQuantity = quantityValid ? Math.max(0, at(input.from)) : null;
+      const openingQuantity = quantityValid ? Math.max(0, at(periodStartDate)) : null;
       const closingQuantity = quantityValid ? Math.max(0, at(input.to)) : null;
       if (input.securities.some(other => other !== security && other.entityId === security.entityId &&
         other.securityKey === security.securityKey && other.workingHistory?.portfolioId === history?.portfolioId &&
         other.currency !== security.currency)) {
         reasons.push("The same recorded position has cash flows in another currency; dated currency normalization is required before measuring its return.");
       }
-      const period = events.filter(e => e.date > input.from && e.date <= input.to);
+      const period = events.filter(e => e.date > periodStartDate && e.date <= input.to);
       const sum = (actions: string[]) => period.filter(e => actions.includes(e.action)).reduce((n, e) => n + e.amount, 0);
       const purchases = sum(["BUY", "SUBSCRIPTION"]), sales = sum(["SELL", "REDEMPTION"]);
       const income = sum(["DIVIDEND", "INTEREST", ...(verifiedPair ? ["MERGER_CASH"] : [])]), fees = sum(["FEE"]);
@@ -155,11 +169,11 @@ export async function buildDatedStockHistory(input: {
           return v;
         } catch { return null; }
       }
-      const start = await boundary(openingQuantity, input.from);
+      const start = await boundary(openingQuantity, periodStartDate);
       const end = input.from === input.to ? start : await boundary(closingQuantity, input.to);
       if (quantityValid && !start && !corporateActionGap) reasons.push(`No usable price could be retrieved on or before ${input.from}, including the extended history lookup.`);
       if (quantityValid && !end && !corporateActionGap) reasons.push(`No usable price could be retrieved on or before ${input.to}, including the extended history lookup.`);
-      const valuationEstimated = !!((start && Date.parse(input.from) - Date.parse(start.priceDate) > 7 * 86400000) ||
+      const valuationEstimated = periodStartDate !== input.from || !!((start && Date.parse(periodStartDate) - Date.parse(start.priceDate) > 7 * 86400000) ||
         (end && Date.parse(input.to) - Date.parse(end.priceDate) > 7 * 86400000));
       const invested = purchases + fees, withdrawn = sales + income;
       const status = reasons.length ? "unavailable" as const : "ok" as const;
@@ -168,7 +182,7 @@ export async function buildDatedStockHistory(input: {
         .map(e => ({ date: e.date, amount: e.amount * (["BUY", "SUBSCRIPTION", "FEE"].includes(e.action) ? -1 : 1) }));
       const gain = status === "ok" ? end!.marketValue - start!.marketValue - invested + withdrawn : null;
       const xirr = status === "ok" && input.from !== input.to ? calculateXIRR([
-        { date: new Date(`${input.from}T00:00:00Z`), amount: -start!.marketValue },
+        { date: new Date(`${periodStartDate}T00:00:00Z`), amount: -start!.marketValue },
         ...flows.map(f => ({ ...f, date: new Date(`${f.date}T00:00:00Z`) })),
         { date: new Date(`${input.to}T00:00:00Z`), amount: end!.marketValue },
       ]) : null;
@@ -194,6 +208,10 @@ export async function buildDatedStockHistory(input: {
         startValuationDate: start?.priceDate ?? null, endValuationDate: end?.priceDate ?? null,
         invested, withdrawn, purchases, sales, income, fees, gain,
         irrPct: crossingDemerger || xirr == null ? null : xirr * 100, flows,
+        periodStartDate,
+        ...(periodStartDate !== input.from ? {
+          historyEvidenceNote: `Estimated selected-period coverage: the earliest approved opening position is ${periodStartDate}, after the requested ${input.from}. This position's XIRR starts on ${periodStartDate}; no earlier shares or purchase cash flow are assumed.`,
+        } : {}),
         ...(crossingDemerger ? {
           periodReturnGroupId: `${security.entityId}|${security.currency}|${history!.portfolioId}|${demerger!.eventId}`,
           periodReturnGroupSide: demerger!.side,
@@ -206,8 +224,22 @@ export async function buildDatedStockHistory(input: {
     }
   }));
   investments.sort((a, b) => (a.entityName || "").localeCompare(b.entityName || "") || a.name.localeCompare(b.name));
-  const totals = [...new Set(investments.map(r => r.currency))].map(currency =>
-    aggregatePeriodRows(investments.filter(r => r.currency === currency), "DIRECT_EQUITY", currency, input.from, input.to));
+  const totals = [...new Set(investments.map(r => r.currency))].map(currency => {
+    const rows = investments.filter(r => r.currency === currency);
+    const total = aggregatePeriodRows(rows, "DIRECT_EQUITY", currency, input.from, input.to);
+    if (rows.some(r => r.periodStartDate && r.periodStartDate !== input.from)) {
+      const cashFlows = rows.filter(r => r.status === "ok").flatMap(r => [
+        { date: r.periodStartDate || input.from, amount: -r.startValue! }, ...r.flows,
+        { date: input.to, amount: r.endValue! },
+      ]);
+      const rate = calculateXIRR(cashFlows.map(f => ({
+        date: new Date(`${f.date}T00:00:00Z`), amount: f.amount,
+      })));
+      total.irrPct = rate == null ? null : rate * 100;
+      total.statementWindowEstimated = true;
+    }
+    return total;
+  });
   return { from: input.from, to: input.to, dateBasis: "end-of-day-trade-date" as const,
     quantityBasis: "current-position-backtrack" as const, investments, totals,
     complete: investments.length > 0 && investments.every(r => r.status === "ok"),
