@@ -3,6 +3,12 @@ name: Minor financial discrepancies
 description: Warn and continue for demonstrably immaterial discrepancies without rewriting evidence
 ---
 
+Reviewed new demerger entries must not be blocked solely by an INR acquisition-cost difference below ₹2,000 when the reconstructed and saved share quantities match.
+
+**Why:** The user approved fixing a demerger save blocked by a negligible cost gap despite already reconciled shares and trades. The existing accepted balance must remain the baseline, not be silently replaced by the replay.
+
+**How to apply:** Retain the saved cost checkpoint and apply only the new action's allocation delta, identically in preview and save. Keep quantity, identity, history completeness and review-version checks. Do not waive material or unvalued foreign-currency differences, invent a balancing transaction, or save the allotment without the user's reviewed confirmation.
+
 Quantity-mismatch regression fixtures must establish a monetary gap at or above the shared materiality threshold when asserting that XIRR is blocked.
 
 **Why:** A synthetic fund fixture had a substantial-looking unit gap but a cash impact below ₹2,000. The existing engine correctly allowed it; making the adapter stricter would have violated the approved policy.

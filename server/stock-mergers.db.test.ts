@@ -14,6 +14,69 @@ import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { correctDemergerCost, reviewDemergerCost } from "./stock-demerger-cost-corrections";
 
 after(() => pool.end());
+test("a sub-rupee-policy demerger gap does not block reviewed allotment or overwrite the approved residual cost", async () => {
+  await fixture(async (tx, c) => {
+    const savedCost = 1103337.753968254;
+    await tx.update(equityHoldings).set({ quantity: 2600, purchaseValue: savedCost,
+      avgCost: savedCost / 2600, currentValue: 764478, purchaseDate: "2024-06-19" })
+      .where(eq(equityHoldings.id, c.source.id));
+    const originalTrades = await tx.insert(tradeTransactions).values([
+      { tenantId: c.tenant.id, portfolioId: c.portfolio.id, entityId: c.owner.id, appliedHoldingId: c.source.id,
+        name: c.source.companyName, action: "BUY", quantity: 22500, amount: 9550575, tradeDate: "2024-06-19", currency: "INR" },
+      { tenantId: c.tenant.id, portfolioId: c.portfolio.id, entityId: c.owner.id, appliedHoldingId: c.source.id,
+        name: c.source.companyName, action: "BUY", quantity: 100, amount: 39940, tradeDate: "2024-06-26", currency: "INR" },
+      { tenantId: c.tenant.id, portfolioId: c.portfolio.id, entityId: c.owner.id, appliedHoldingId: c.source.id,
+        name: c.source.companyName, action: "SELL", quantity: 10000, amount: 3080001.8, tradeDate: "2026-08-20", currency: "INR" },
+      { tenantId: c.tenant.id, portfolioId: c.portfolio.id, entityId: c.owner.id, appliedHoldingId: c.source.id,
+        name: c.source.companyName, action: "SELL", quantity: 10000, amount: 2940300, tradeDate: "2026-08-25", currency: "INR" },
+    ]).returning();
+    const details = { allocationPercent: 13.4, receivedQuantity: 7533, ratioOld: 3, ratioNew: 1,
+      newTicker: "CHILD", newIsin: "", allotmentDate: "2026-07-28" };
+    const review = await previewStockDemerger(tx, c.tenant.id, c.portfolio.id, c.source.id, "2026-07-22", details);
+    assert.equal(review.eligibleQuantity, 22600);
+    assert.equal(review.currentQuantity, 2600);
+    assert.equal(review.eligibleCost, 9590515);
+    const replayedCost = 9590515 / 22600 * 2600;
+    assert.ok(Math.abs((savedCost - replayedCost) - 4.169897457584739) < 1e-6);
+    const expectedCost = savedCost - replayedCost * 0.134;
+    assert.ok(Math.abs(Number(review.sourceCurrentCost) - expectedCost) < 1e-6);
+    const saved = await saveStockMerger(tx, c.tenant.id, c.user.id, c.portfolio.id, input({
+      actionType: "DEMERGER", mode: "EXISTING", sourceHoldingId: c.source.id, entityId: c.owner.id,
+      oldQuantity: review.eligibleQuantity, originalCost: review.eligibleCost, originalPurchaseDate: review.purchaseDate!,
+      eligibilityDate: "2026-07-22", eligibilityVersion: review.eligibilityVersion,
+      mergerDate: "2026-07-28", valuationDate: "2026-10-16", costAllocationPercent: 13.4,
+      newTicker: "CHILD", newName: "Allotted shares", ratioOld: 3, ratioNew: 1, receivedQuantity: 7533,
+      originalMarketPrice: 294.03, fractionalSettlement: "PENDING", notes: "Published allocation notice",
+    }));
+    const book = await stockMergerBook(tx, c.tenant.id, c.portfolio.id);
+    const source = book.current.find(h => h.id === c.source.id)!;
+    const target = book.current.find(h => h.id === saved.receivedHoldingId)!;
+    assert.equal(source.quantity, 2600);
+    assert.ok(Math.abs(source.purchaseValue! - expectedCost) < 1e-6);
+    assert.equal(target.quantity, 7533);
+    const ledger = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, c.tenant.id));
+    assert.deepEqual(ledger.filter((l: any) => ["BUY", "SELL"].includes(l.action)), originalTrades);
+    assert.equal(ledger.some((l: any) => l.action === "MERGER_CASH"), false);
+    const holdings = [source, target].map(h => ({ ...h, portfolioId: c.portfolio.id }));
+    const report = buildDirectEquityCompleteHistory({ ledgerRows: prepareDirectStockWorkingHistory(holdings, ledger),
+      holdings, terminalDate: "2026-10-16", includeWorkingHistory: true });
+    assert.ok(report.currencies[0].securities.every(s => s.demergerFlowsVerified),
+      JSON.stringify(report.currencies[0].securities.map(s => s.reconciliation.warnings)));
+  });
+});
+
+test("demerger preview still rejects material cost gaps, foreign-currency gaps and different share quantities", async () => {
+  for (const [currency, gap, quantity] of [["INR", 2000, 200], ["USD", 4.17, 200], ["INR", 4.17, 199]] as const) {
+    await fixture(async (tx, c) => {
+      await tx.update(equityHoldings).set({ currency, quantity, purchaseValue: 10000 + gap }).where(eq(equityHoldings.id, c.source.id));
+      await tx.insert(tradeTransactions).values({ tenantId: c.tenant.id, portfolioId: c.portfolio.id,
+        entityId: c.owner.id, appliedHoldingId: c.source.id, name: c.source.companyName,
+        action: "BUY", quantity: 200, amount: 10000, tradeDate: "2025-01-15", currency });
+      await assert.rejects(previewStockDemerger(tx, c.tenant.id, c.portfolio.id, c.source.id, "2026-07-22"),
+        /do not reconcile/);
+    });
+  }
+});
 test("reviewed demerger cost correction reallocates both positions without new shares or cash", async () => {
   await fixture(async (tx, c) => {
     const action = input({ actionType: "DEMERGER", mode: "EXISTING", sourceHoldingId: c.source.id,

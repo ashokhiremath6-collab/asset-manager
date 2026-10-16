@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { entities, equityHoldings, holdingCorrections, portfolios, snapshots, tradeTransactions, type EquityHolding } from "@shared/schema";
 import { stockMergerInput, stockMergerSettlementInput, mergerAmounts, type StockMergerInput } from "@shared/stock-merger";
 import { assetDateToIso } from "@shared/asset-date";
+import { isImmaterialInrDifference } from "@shared/financial-materiality";
 import { applyHoldingCorrectionOverlay } from "./holding-corrections";
 import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
@@ -38,16 +39,22 @@ async function demergerEvidence(tx: DbClient, tenantId: string, portfolioId: str
     const purchaseDate = assetDateToIso(source.purchaseDate);
     if (!purchaseDate || (requireEligibility && (purchaseDate > date || source.quantity <= 0)) || source.rawRowJson?.mergerEventId)
       fail("Complete acquisition history is required to establish shares eligible on the record date.");
-    return { rows, version, verifiedHistory: false, eligible: { quantity: source.quantity, cost },
+    return { rows, version, verifiedHistory: false, currentCostAdjustment: 0, eligible: { quantity: source.quantity, cost },
       current: { quantity: source.quantity, cost }, purchaseDate, latestTradeDate: date };
   }
   let replay;
   try { replay = replayDemergerHistory(rows, date); } catch (error) { fail((error as Error).message); }
-  if (!closeStockNumber(replay!.current.quantity, source.quantity) || !closeStockNumber(replay!.current.cost, cost))
-    fail("Actual dated trades do not reconcile to the current shares and acquisition cost. Review the missing or corrected history first.");
+  if (!closeStockNumber(replay!.current.quantity, source.quantity))
+    fail(`Actual dated trades do not reconcile to the current shares: history ${replay!.current.quantity}, saved ${source.quantity}. Review the missing or corrected history first.`);
+  const currentCostAdjustment = cost - replay!.current.cost;
+  if (!closeStockNumber(replay!.current.cost, cost) &&
+    !isImmaterialInrDifference(currentCostAdjustment, source.currency || "INR"))
+    fail(`Actual dated trades do not reconcile to the current acquisition cost: history ${replay!.current.cost.toFixed(2)}, saved ${cost.toFixed(2)} (${source.currency || "INR"}). Review the missing or corrected history first.`);
   if (requireEligibility && (!(replay!.eligible.quantity > 0) || !replay!.purchaseDate))
     fail("No evidenced original shares were eligible on this record date.");
-  return { ...replay!, rows, version, verifiedHistory: true };
+  // Apply only the new corporate action's cost delta. A tolerated discrepancy
+  // must not silently replace the already reviewed current acquisition basis.
+  return { ...replay!, rows, version, verifiedHistory: true, currentCostAdjustment };
 }
 
 export async function previewStockDemerger(tx: DbClient, tenantId: string, portfolioId: string, sourceId: string, date: string,
@@ -76,10 +83,10 @@ export async function previewStockDemerger(tx: DbClient, tenantId: string, portf
     const targetHistory = target ? await demergerEvidence(tx, tenantId, portfolioId, target, d.allotmentDate, false, book.current) : null;
     const targetCost = targetHistory?.verifiedHistory
       ? replayDemergerHistory(targetHistory.rows, d.allotmentDate, 0,
-        { date: d.allotmentDate, quantity: d.receivedQuantity, cost: amounts.carriedCost }).current.cost
+        { date: d.allotmentDate, quantity: d.receivedQuantity, cost: amounts.carriedCost }).current.cost + targetHistory.currentCostAdjustment
       : Number(targetHistory?.current.cost || 0) + amounts.carriedCost;
     projection = { sourceCurrentCost: evidence.verifiedHistory
-      ? replayDemergerHistory(evidence.rows, date, d.allocationPercent).current.cost
+      ? replayDemergerHistory(evidence.rows, date, d.allocationPercent).current.cost + evidence.currentCostAdjustment
       : evidence.eligible.cost * (100 - d.allocationPercent) / 100,
       receivingCurrentQuantity: Number(target?.quantity || 0) + d.receivedQuantity,
       receivingCurrentCost: targetCost, targetEligibilityVersion: targetHistory?.version || "NONE",
@@ -212,7 +219,7 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
     if (input.targetEligibilityVersion && input.targetEligibilityVersion !== targetHistory.version)
       fail("Receiving-company history changed. Review the demerger again.");
     if (targetHistory.verifiedHistory) targetCost = replayDemergerHistory(targetHistory.rows, input.mergerDate, 0,
-      { date: input.mergerDate, quantity: input.receivedQuantity, cost: amounts.carriedCost }).current.cost;
+      { date: input.mergerDate, quantity: input.receivedQuantity, cost: amounts.carriedCost }).current.cost + targetHistory.currentCostAdjustment;
   }
   const targetValue = demerger ? targetQuantity * input.marketPrice
     : Number(target?.currentValue || 0) + input.receivedQuantity * input.marketPrice;
@@ -233,7 +240,8 @@ export async function saveStockMerger(tx: DbClient, tenantId: string, actor: str
     eq(tradeTransactions.tenantId, tenantId), inArray(tradeTransactions.appliedHoldingId, affectedIds),
   )) : [];
   if (source && sourceRaw) {
-    const currentSourceCost = sourceReplay?.current.cost ?? retainedCost;
+    const currentSourceCost = sourceReplay
+      ? sourceReplay.current.cost + (eligible?.currentCostAdjustment || 0) : retainedCost;
     const retainedValue = source.quantity * Number(input.originalMarketPrice);
     await writeHolding(tx, tenantId, actor, sourceRaw, source, demerger ? {
       quantity: source.quantity, purchaseValue: currentSourceCost, avgCost: source.quantity > 0 ? currentSourceCost / source.quantity : 0,
