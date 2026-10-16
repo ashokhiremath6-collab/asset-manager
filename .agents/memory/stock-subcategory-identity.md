@@ -27,3 +27,9 @@ Group XIRR is a current-holdings view, not a reconstructed lifetime strategy ret
 **Why:** Current allocation quantities do not establish which historical purchases and sales belonged to a strategy. Scaling the full holding's history would silently invent that attribution.
 
 **How to apply:** Combining categories may restore the full position and permit its existing history to be used once. Partial positions without allocation-specific history remain explicitly unavailable. Keep currencies separate and require the report's owner, quantity and ending value to match the displayed holding.
+
+When an already-reconciled stock loses XIRR only in a strategy-filtered view, compare its owner-specific allocated quantity with its authoritative full quantity before requesting history again.
+
+**Why:** A transposed allocation quantity made a complete, calculable holding appear to have missing history. The position and trades were intact; the strategy view selected only part of the shares.
+
+**How to apply:** Reproduce the full-position and filtered results separately. Report the exact allocation gap and obtain approval before changing the category allocation; never alter trades or silently prorate historical cash flows to conceal it.
