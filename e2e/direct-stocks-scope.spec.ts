@@ -44,12 +44,17 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   const historyScopes: string[] = [];
   const datedRequests: string[] = [];
   let releaseBridge: (() => void) | undefined;
+  let failNextBridge = false;
   await page.route("**/api/direct-stocks/dated-history?*", async route => {
     const url = new URL(route.request().url());
     datedRequests.push(url.toString());
     const from = url.searchParams.get("from"), to = url.searchParams.get("to");
     const single = from === to;
     if (!single) await new Promise<void>(resolve => { releaseBridge = resolve; });
+    if (!single && failNextBridge) {
+      failNextBridge = false;
+      return route.fulfill({ status: 503, ...json({ message: "Test refresh failed" }) });
+    }
     return route.fulfill(json({ from, to, complete: !single,
       totals: [{ currency: "INR", startValue: single ? 0 : 500, endValue: single ? 0 : 840, complete: !single, investmentCount: single ? 0 : 1, estimatedCount: single ? 0 : 1, excludedCount: single ? 1 : 0 }],
       investments: [{ key: "dated", name: "Prior dated stock", entityName: url.searchParams.get("entityIds"),
@@ -132,6 +137,20 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await expect(datedPanel).toContainText("Estimated using latest available earlier close.");
   await expect(datedPanel).toContainText("Prices: 2026-07-20 / 2026-08-20");
   await datedPanel.getByText("1 period entries", { exact: true }).click();
+  // A repeated calculation must not remove totals, dates or expanded evidence
+  // while loading, or after a background/manual refresh failure.
+  releaseBridge = undefined;
+  failNextBridge = true;
+  await datedPanel.getByRole("button", { name: "Calculate bridge", exact: true }).click();
+  await expect(calculating).toBeDisabled();
+  await expect(page.getByTestId("end-stock-value-INR")).toContainText("INR 840");
+  await expect(datedPanel).toContainText("2026-08-15 · BUY");
+  await expect.poll(() => !!releaseBridge).toBe(true);
+  releaseBridge!();
+  await expect(datedPanel.getByRole("alert")).toContainText("last calculated result remains below");
+  await expect(page.getByTestId("end-stock-value-INR")).toContainText("INR 840");
+  await expect(datedPanel.getByLabel("Stock history from date")).toHaveValue("2026-08-01");
+  await expect(datedPanel.getByLabel("Stock history to date")).toHaveValue("2026-08-20");
   await expect(datedPanel).toContainText("2026-08-15 · BUY · 2 · INR 200");
   await page.screenshot({ path: "/tmp/direct-stock-dated-history-ui.png", fullPage: true });
   await datedPanel.getByLabel("Stock history to date").fill("2026-07-31");

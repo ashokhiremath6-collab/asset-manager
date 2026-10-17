@@ -35,6 +35,12 @@ Background revalidation must not cancel the first unresolved read of an active s
 
 Keep routine unchanged-revision revalidation quiet; show refresh progress for actual saved changes or a changed workspace revision, but do not show a global read-refresh failure or “Retry refresh” popup.
 
+Explicitly calculated financial reports must remain readable while the user reviews or screenshots them; routine tab focus/reconnect must not reset them. Refresh failures retain the last successful same-scope result with an explicit stale-result warning, never substitute a different scope.
+
+**Why:** The user repeatedly reported calculated results disappearing before they could review or capture them.
+
+**How to apply:** Preserve a completed same-date/scope report during revalidation; committed source changes can still trigger refresh. Do not claim this is cross-navigation or permanent report storage.
+
 **Why:** A published session showed "Refreshing saved data" repeatedly across pages without any saves because regaining focus forced a full refresh and the fallback timer visibly refreshed everything.
 
 **How to apply:** On focus, check the revision before refreshing. Preserve bounded fallback reads for missed notifications but do not present routine checks as new saved activity. On 2026-10-08 the user explicitly rejected the global retry-refresh popup and chose manual refresh when needed. Keep page-level source errors and genuine/uncertain save warnings visible; suppress only the advisory global refresh-failure notice, without replaying writes or removing background recovery.

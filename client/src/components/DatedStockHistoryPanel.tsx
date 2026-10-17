@@ -48,6 +48,10 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
       return body;
     },
     staleTime: 0,
+    // Explicitly calculated reports stay on screen while being reviewed.
+    // Source-change invalidations still refresh them without clearing the result.
+    refetchOnWindowFocus: controlledPosition,
+    refetchOnReconnect: controlledPosition,
   });
   const money = (v: number | null, currency: string) => v == null ? "Unavailable" :
     privacyMode ? "••••" : `${currency} ${v.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -142,9 +146,10 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
       </p>}
       {query.isError && matchesDraft && <div role="alert" className="text-sm text-destructive">
         <p>{(query.error as Error).message}</p>
+        {query.data && <p>The last calculated result remains below. Refresh failed; its values have not been updated.</p>}
         <Button variant="outline" size="sm" className="mt-2" onClick={() => void query.refetch()}>Retry</Button>
       </div>}
-      {valid && query.data && !query.isFetching && !query.isError && matchesDraft && <div className="space-y-3">
+      {valid && query.data && matchesDraft && <div className="space-y-3">
         {comparison && <section className="rounded border p-3 text-sm" data-testid="stock-current-comparison">
           <h3 className="font-semibold">Same-date check · {today} · All stocks</h3>
           <p>{comparison.matched} holdings match the current table’s full scope; {comparison.differences.length} differences require attention.</p>
