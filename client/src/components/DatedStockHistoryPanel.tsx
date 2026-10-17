@@ -197,7 +197,9 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
             : "History unresolved"}
             <p>{controlledPosition ? `Price date: ${r.endValuationDate || "—"}` :
               `Prices: ${r.startValuationDate || "—"} / ${r.endValuationDate || "—"}`}</p>
-            {r.valuationEstimated && <p className="text-muted-foreground">Estimated using latest available earlier close.</p>}
+            {r.valuationNotes?.length
+              ? r.valuationNotes.map((note: string) => <p key={note} className="text-muted-foreground">{note}</p>)
+              : r.valuationEstimated && <p className="text-muted-foreground">Estimated using latest available earlier close.</p>}
             {r.reasons?.length > 0 && <details><summary className="cursor-pointer text-amber-700">Why unavailable</summary>{r.reasons.map((s: string) => <p key={s}>{s}</p>)}</details>}
             {!!r.events?.length && <details><summary className="cursor-pointer underline">{r.events.length} period entries</summary>
               {r.events.map((e: any) => <p key={e.id}>{e.date} · {e.action} · {shares(e.quantity)} · {money(e.amount, r.currency)}</p>)}</details>}

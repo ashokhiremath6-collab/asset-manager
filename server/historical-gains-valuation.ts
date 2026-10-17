@@ -67,7 +67,8 @@ export interface GainsPositionTransaction {
 export interface HistoricalHoldingValue {
   marketValue: number;
   priceDate: string;
-  source: "historical_stock_close" | "historical_mf_nav" | "current_stock_mark";
+  source: "historical_stock_close" | "historical_mf_nav" | "current_stock_mark"
+    | "approved_current_stock_estimate" | "saved_stock_statement";
 }
 
 export interface BoundaryCurrencyTotal {

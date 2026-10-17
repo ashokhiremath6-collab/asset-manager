@@ -135,3 +135,4 @@
 - [Statement reader deadlines](statement-reader-deadlines.md) — one budget across fallback calls; reject late/partial previews, disable SDK retries and never automatically replay financial writes.
 - [Mastertrust performance evidence](mastertrust-performance-evidence.md) — populated manager XIRR tables do not establish client returns; optional yearly columns change TWRR cell positions.
 - [Portfolio working assumptions](portfolio-working-assumptions.md) — estimated consolidated return assumes no additions and ₹30 lakh monthly expenses until actual withdrawals are reconciled.
+- [Triveni pre-listing estimate](triveni-prelisting-estimate.md) — approved current-price estimate only for Triveni Power missing historical quotes; preserve shares and actual observation date.

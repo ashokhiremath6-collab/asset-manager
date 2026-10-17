@@ -21,6 +21,7 @@ export type DatedStockRow = PeriodInvestmentRow & {
   purchases: number; sales: number; income: number; fees: number;
   marketMovement: number | null; netWorthMovement: number | null;
   quantityStatus: "verified" | "unavailable";
+  valuationNotes?: string[];
   events: NonNullable<CompleteHistorySecurity["workingHistory"]>["events"];
 };
 const units = (e: { action: string; quantity: number }) =>
@@ -31,7 +32,8 @@ const tolerance = (q: number) => Math.max(1e-6, Math.abs(q) * 1e-5);
 
 /**
  * End-of-day trade-date positions. Both boundaries are actual requested dates;
- * movements are (from, to]. No current value or undated price is backfilled.
+ * movements are (from, to]. Only the explicitly approved Triveni Power
+ * current-price assumption may use a later observation, with disclosure.
  * Anchor effective current shares and reverse subsequent immutable ledger
  * movements. Missing inception purchases do not invalidate a later position.
  */
@@ -152,6 +154,7 @@ export async function buildDatedStockHistory(input: {
       const corporateActionGap = laterEvents.some(e => e.action === "SPLIT" ||
         (e.action.startsWith("MERGER_") && !verifiedPair));
       if (corporateActionGap) reasons.push("Corporate-action quantities are recorded; dated valuation requires verified unadjusted prices and transfer treatment.");
+      const valuationNotes: string[] = [];
       async function boundary(quantity: number | null, date: string) {
         // Verified demerger lineage permits a post-action close for lifetime
         // attribution; it does not prove a pre-action price or period transfer.
@@ -160,7 +163,12 @@ export async function buildDatedStockHistory(input: {
         if (quantity === 0) return { marketValue: 0, priceDate: date };
         try {
           const v = await input.value(security, quantity, date);
-          if (!v || !Number.isFinite(v.marketValue) || v.marketValue <= 0 || !isValidIso(v.priceDate) || v.priceDate > date) return null;
+          if (!v || !Number.isFinite(v.marketValue) || v.marketValue <= 0 || !isValidIso(v.priceDate) ||
+            v.priceDate > input.today || (v.priceDate > date && v.source !== "approved_current_stock_estimate")) return null;
+          if (v.source === "approved_current_stock_estimate") valuationNotes.push(
+            `User-approved Triveni Power estimate for ${date}: current price observed on ${v.priceDate} applied to the shares held at the selected date. This is not a historical market quote.`);
+          if (v.source === "saved_stock_statement") valuationNotes.push(
+            `Saved statement valuation dated ${v.priceDate} carried forward to ${date}; no public historical price was available.`);
           if (events.some(e => (e.action === "SPLIT" || e.action.startsWith("MERGER_")) &&
             e.date > v.priceDate && e.date <= date)) {
             reasons.push("The available historical price predates a recorded corporate action; its price/share basis is not verified.");
@@ -173,7 +181,7 @@ export async function buildDatedStockHistory(input: {
       const end = input.from === input.to ? start : await boundary(closingQuantity, input.to);
       if (quantityValid && !start && !corporateActionGap) reasons.push(`No usable price could be retrieved on or before ${input.from}, including the extended history lookup.`);
       if (quantityValid && !end && !corporateActionGap) reasons.push(`No usable price could be retrieved on or before ${input.to}, including the extended history lookup.`);
-      const valuationEstimated = periodStartDate !== input.from || !!((start && Date.parse(periodStartDate) - Date.parse(start.priceDate) > 7 * 86400000) ||
+      const valuationEstimated = valuationNotes.length > 0 || periodStartDate !== input.from || !!((start && Date.parse(periodStartDate) - Date.parse(start.priceDate) > 7 * 86400000) ||
         (end && Date.parse(input.to) - Date.parse(end.priceDate) > 7 * 86400000));
       const invested = purchases + fees, withdrawn = sales + income;
       const status = reasons.length ? "unavailable" as const : "ok" as const;
@@ -204,6 +212,7 @@ export async function buildDatedStockHistory(input: {
         entityId: security.entityId, entityName: security.entityName,
         accountId: history?.portfolioId || null, accountName: null, status, reasons: [...new Set(reasons)], valuationEstimated,
         openingQuantity, closingQuantity, quantityStatus: quantityValid ? "verified" : "unavailable",
+        valuationNotes,
         startValue: start?.marketValue ?? null, endValue: end?.marketValue ?? null,
         startValuationDate: start?.priceDate ?? null, endValuationDate: end?.priceDate ?? null,
         invested, withdrawn, purchases, sales, income, fees, gain,
@@ -245,8 +254,8 @@ export async function buildDatedStockHistory(input: {
     complete: investments.length > 0 && investments.every(r => r.status === "ok"),
     warnings: [
       ...(investments.some(r => r.historyEstimated) ? ["Some closed stock history uses user-approved assumed purchase dates and estimated costs. Gains and returns involving that history are estimates, not verified returns; complete dividend/fee coverage is unavailable."] : []),
-      ...(investments.some(r => r.valuationEstimated) ? ["Some stock valuations use earlier available closing prices more than seven days old. These valuations, movements and returns are estimates; actual price dates are shown for each position."] : []),
-      "The latest available closing price on or before each selected date is used automatically; extended gaps are carried forward as estimates, never filled with a future price.",
+      ...(investments.some(r => r.valuationEstimated) ? ["Some stock valuations use saved statement marks, earlier available closes or the user-approved Triveni Power current-price assumption. These valuations, movements and returns are estimates; actual price dates and assumptions are shown for each position."] : []),
+      "The latest available closing price on or before each selected date is used automatically; earlier saved statement marks are used when public prices are unavailable. Triveni Power alone may use the user-approved current-price estimate, with its actual price date disclosed.",
       "Shares are reconstructed from effective current positions by reversing recorded share movements after each selected day's close. Missing inception purchases are not required; unrecorded interval transactions can affect the reconstructed positions.",
       "Coverage is for retained recorded positions and transactions. Older unrecorded exits cannot be inferred.",
       "Purchases and sales are transfers between investments and cash, not automatically net-worth gains. No bank entries are created.",

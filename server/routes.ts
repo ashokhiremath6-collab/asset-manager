@@ -11381,7 +11381,9 @@ export async function registerRoutes(
       });
       const context = await withTenantDbContext(getUserId(req), tenantId, tx => loadDatedStockContext(tx, tenantId, matches));
       let currentValues: Map<string, import("./historical-gains-valuation").HistoricalHoldingValue | null> | undefined;
-      if (to === today) {
+      // Also needed for the explicitly approved Triveni Power pre-listing
+      // estimate when both requested boundaries are historical.
+      {
         const books = new Map(context.portfolios.map(p => [p.id, p]));
         const symbols = new Map<string, string>();
         for (const h of context.current) {

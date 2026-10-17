@@ -20,6 +20,7 @@ import { resolveApprovedQuoteSymbol } from "./live-quote-symbol";
 import type { CompleteHistorySecurity } from "./direct-equity-complete-history";
 import type { GainsPortfolio } from "./historical-gains-valuation";
 import { isEquityEtfHolding } from "@shared/equity-etf";
+import { datedStockFallbackValue } from "./dated-stock-fallback-value";
 
 /** Use the same approved identities as current quotes, without changing ledger identity. */
 export function datedStockPriceHolding(security: CompleteHistorySecurity, book: GainsPortfolio,
@@ -210,23 +211,29 @@ export async function datedStocksFromContext(context: Awaited<ReturnType<typeof 
   const deadline = Date.now() + 25000;
   const result = await buildDatedStockHistory({ from, to, today, securities: report.currencies.flatMap(c => c.securities),
     value: async (security, quantity, date) => {
+      const fallback = () => datedStockFallbackValue({
+        security, quantity, date, today, current: context.current, currentValues,
+      });
       // Today's boundary uses the same dated mark as the current holdings page,
       // not a separate chart request with a different price observation.
       if (date === today && currentValues && security.securityKey.startsWith("holding:")) {
         return currentValues.get(security.securityKey.slice(8)) ?? null;
       }
       const remaining = deadline - Date.now();
-      if (remaining <= 0) return null;
+      if (remaining <= 0) return fallback();
       const book = books.get(security.workingHistory?.portfolioId || "");
       if (!book) return null;
       const holding = datedStockPriceHolding(security, book, context.quoteResolver, quantity, context.lineageHoldings);
-      if (!holding) return null;
+      if (!holding) return fallback();
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        return await Promise.race([
+        const historical = await Promise.race([
           historicalHoldingValue(book, holding, date, { nearestPrior: true }),
           new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), remaining); }),
         ]);
+        return historical || fallback();
+      } catch {
+        return fallback();
       } finally { if (timer) clearTimeout(timer); }
     },
   });
