@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { compareCurrentStockRows } from "@shared/stock-current-comparison";
 import { assetDateToIso } from "@shared/asset-date";
+import { Loader2 } from "lucide-react";
 
 export const DIRECT_STOCKS_FIRST_DATE = "2026-04-01";
 const isValidIso = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && assetDateToIso(date) === date;
@@ -60,7 +61,8 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
       // Compare the selected historical position with today, never a reversed interval.
       const start = to && to <= today ? to : today;
       setFrom(start); setTo(today);
-      setRange({ from: start, to: today, mode: nextMode });
+      // Let the user choose both dates before calculating the bridge.
+      setRange(null);
     } else if (to && to <= today) {
       setRange({ from: to, to, mode: nextMode });
     }
@@ -68,7 +70,7 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
   const rows = (query.data?.investments || []).filter((r: any) => range?.mode === "bridge" ||
     r.closingQuantity !== 0 || r.quantityStatus !== "verified");
   const unresolved = (query.data?.investments || []).filter((r: any) => r.status === "unavailable" || r.reasons?.length);
-  const comparison = query.data && matchesDraft && range?.to === today && !currentLoading
+   const comparison = query.data && matchesDraft && range?.mode === "position" && range?.to === today && !currentLoading
     ? compareCurrentStockRows(currentHoldings, query.data.investments || []) : null;
   const currentCurrencies = [...new Set(currentHoldings.map(h => h.currency || "INR"))];
   const total = (holdings: any[], currency: string) => {
@@ -121,7 +123,12 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
         <Button disabled={!valid || query.isFetching} onClick={() => {
           const next = { from: mode === "position" ? to : from, to, mode };
           if (JSON.stringify(next) === JSON.stringify(range)) void query.refetch(); else setRange(next);
-        }}>{query.isFetching ? "Reconstructing…" : "Show history"}</Button>
+        }} aria-busy={query.isFetching}>
+          {query.isFetching && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+          {mode === "bridge"
+            ? query.isFetching ? "Calculating bridge…" : "Calculate bridge"
+            : query.isFetching ? "Reconstructing…" : "Show history"}
+        </Button>
       </div></>}
       <div hidden={periodActive && !controlledPosition} className="space-y-4">
       {!valid && <p role="alert" className="text-sm text-destructive">{controlledPosition
@@ -129,7 +136,7 @@ export function DatedStockHistoryPanel({ entityIds, includeUnassigned, scopeLabe
         : !to || (mode === "bridge" && !from)
         ? "Choose both dates to compare the stock values." : to > today ? "Choose an end date on or before today."
         : "The start date must be on or before the end date."}</p>}
-      {valid && range && !matchesDraft && <p role="status" className="text-sm text-muted-foreground">Dates changed. Click Show history to calculate the selected dates.</p>}
+      {valid && range && !matchesDraft && <p role="status" className="text-sm text-muted-foreground">Dates changed. Click {mode === "bridge" ? "Calculate bridge" : "Show history"} to calculate the selected dates.</p>}
       {controlledPosition && valid && query.isFetching && <p role="status" className="text-sm text-muted-foreground">
         Loading holdings and values for {to}…
       </p>}

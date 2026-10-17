@@ -16,6 +16,14 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
     id: "snapshot", asOfDate: "2026-08-20", totalValue: 3000, sourceName: "Mixed statement",
     entityNames: ["Astec Crop Care Pvt Ltd", "Other Owner"],
   }])));
+  await page.route("**/api/direct-stocks/snapshot-index", route => route.fulfill(json([{
+    snapshotId: "snapshot", snapshotDate: "2026-08-20",
+    portfolioId: "direct", portfolioName: "Direct Equity",
+    holdings: [
+      { id: "a", companyName: "Astec owned stock", entityId: "astec", entityName: "Astec Crop Care Pvt Ltd", quantity: 10, currency: "INR" },
+      { id: "b", companyName: "Other owned stock", entityId: "other", entityName: "Other Owner", quantity: 20, currency: "INR" },
+    ],
+  }])));
   await page.route("**/api/snapshots/snapshot/holdings", route => route.fulfill(json([
     { id: "a", snapshotId: "snapshot", companyName: "Astec owned stock", entityId: "astec", entityName: "Astec Crop Care Pvt Ltd", quantity: 10, currentValue: 1000, purchaseValue: 900, currency: "INR" },
     { id: "b", snapshotId: "snapshot", companyName: "Other owned stock", entityId: "other", entityName: "Other Owner", quantity: 20, currentValue: 2000, purchaseValue: 1800, currency: "INR" },
@@ -35,11 +43,13 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   })));
   const historyScopes: string[] = [];
   const datedRequests: string[] = [];
-  await page.route("**/api/direct-stocks/dated-history?*", route => {
+  let releaseBridge: (() => void) | undefined;
+  await page.route("**/api/direct-stocks/dated-history?*", async route => {
     const url = new URL(route.request().url());
     datedRequests.push(url.toString());
     const from = url.searchParams.get("from"), to = url.searchParams.get("to");
     const single = from === to;
+    if (!single) await new Promise<void>(resolve => { releaseBridge = resolve; });
     return route.fulfill(json({ from, to, complete: !single,
       totals: [{ currency: "INR", startValue: single ? 0 : 500, endValue: single ? 0 : 840, complete: !single, investmentCount: single ? 0 : 1, estimatedCount: single ? 0 : 1, excludedCount: single ? 1 : 0 }],
       investments: [{ key: "dated", name: "Prior dated stock", entityName: url.searchParams.get("entityIds"),
@@ -94,13 +104,23 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await expect(datedPanel).toContainText("Historical price unavailable for this date.");
   expect(datedRequests.at(-1)).toContain("entityIds=astec");
   expect(datedRequests.at(-1)).toContain("from=2026-08-20");
+  const requestsBeforeBridge = datedRequests.length;
   await datedPanel.getByRole("button", { name: "Movement bridge", exact: true }).click();
   await expect(datedPanel.getByLabel("Stock history from date")).toHaveValue("2026-08-20");
-  await expect(datedPanel).toContainText("Closing positions: 2026-08-20");
+  await expect(datedPanel.getByRole("button", { name: "Calculate bridge", exact: true })).toBeEnabled();
+  expect(datedRequests).toHaveLength(requestsBeforeBridge);
+  await expect(datedPanel).not.toContainText("Closing positions:");
   await expect(datedPanel).not.toContainText("Position at close on");
   await datedPanel.getByLabel("Stock history from date").fill("2026-08-01");
   await datedPanel.getByLabel("Stock history to date").fill("2026-08-20");
-  await datedPanel.getByRole("button", { name: "Show history", exact: true }).click();
+  expect(datedRequests).toHaveLength(requestsBeforeBridge);
+  await datedPanel.getByRole("button", { name: "Calculate bridge", exact: true }).click();
+  const calculating = datedPanel.getByRole("button", { name: "Calculating bridge…", exact: true });
+  await expect(calculating).toBeDisabled();
+  await expect(calculating).toHaveAttribute("aria-busy", "true");
+  await expect(calculating.locator(".animate-spin")).toBeVisible();
+  await expect.poll(() => !!releaseBridge).toBe(true);
+  releaseBridge!();
   await expect(datedPanel).toContainText("Closing positions: 2026-08-01 → 2026-08-20");
   await expect(datedPanel).toContainText("Value movement");
   await expect(datedPanel).toContainText("INR 340");
@@ -116,7 +136,7 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await page.screenshot({ path: "/tmp/direct-stock-dated-history-ui.png", fullPage: true });
   await datedPanel.getByLabel("Stock history to date").fill("2026-07-31");
   await expect(datedPanel.getByRole("alert")).toContainText("start date must be on or before");
-  await expect(datedPanel.getByRole("button", { name: "Show history", exact: true })).toBeDisabled();
+  await expect(datedPanel.getByRole("button", { name: "Calculate bridge", exact: true })).toBeDisabled();
   await expect(page.getByTestId("start-stock-value-INR")).toHaveCount(0);
   await datedPanel.getByLabel("Stock history to date").fill("2026-08-20");
 

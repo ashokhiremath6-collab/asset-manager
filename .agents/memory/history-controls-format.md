@@ -14,3 +14,9 @@ Direct Stocks period dates must be explicitly applied through “Calculate perio
 **Why:** The user could not tell whether changing dates recalculated the shown returns and explicitly requested the calculation button.
 
 **How to apply:** Keep pending edits separate from applied dates, label the displayed annualised period, and retain the existing return engine and coverage rules.
+
+Direct Stocks “Movement bridge” must let the user choose two dates and explicitly calculate the bridge, rather than automatically running a history/comparison report when the tab is selected.
+
+**Why:** The user requested a clear two-date bridge calculation instead of the ambiguous “Show history” action and same-date comparison.
+
+**How to apply:** Use “Calculate bridge”, show calculation progress, and keep the current-holdings same-date check confined to position mode. Preserve the existing bridge mathematics and evidence rules.
