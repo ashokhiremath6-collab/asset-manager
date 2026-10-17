@@ -1,4 +1,6 @@
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
+import { canMoveStockToPrivateInvestment } from "@shared/stock-private-investment-move";
+import { StockPrivateInvestmentMoveDialog } from "@/components/StockPrivateInvestmentMoveDialog";
 import { resolveEntitySelection, useEntityFilter } from "@/contexts/EntityFilterContext";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { useState, useRef, useEffect, useMemo } from "react";
@@ -117,6 +119,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [snapshotDate, setSnapshotDate] = useState("");
   const [showCategoryManager, setShowCategoryManager] = useState(false);
   const [categoryHolding, setCategoryHolding] = useState<any | null>(null);
+  const [privateMoveHoldingId, setPrivateMoveHoldingId] = useState<string | null>(null);
   const [stockCategoryFilter, setStockCategoryFilter] = useState("all");
   const [holdingsDate, setHoldingsDate] = useState("");
   const [stockPeriodStart, setStockPeriodStart] = useState(DIRECT_STOCKS_FIRST_DATE);
@@ -1339,6 +1342,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     showSerialNumbers={isDirectEquity}
                     rows={displayedHoldings.map((h: any): ChevronRow => ({
                       id: h.id,
+                      menuActions: isDirectEquity && !historicalStocksView && canMoveStockToPrivateInvestment(h.companyName || "") &&
+                        !h.isAggregate && !h.aggregateOnly && !(h.sourceHoldingIds?.length > 1) &&
+                        !(h.totalQuantity != null && Math.abs(h.totalQuantity - Number(h.quantity)) > 1e-6)
+                        ? [{ label: "Move to Private Investments", onClick: () => setPrivateMoveHoldingId(h.id) }] : undefined,
                       deleteDisabledReason: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1 ||
                         (h.totalQuantity != null && Math.abs(h.totalQuantity - Number(h.quantity)) > 1e-6)
                         ? "Select All Stocks and open an individual holding to delete the complete entry." : null,
@@ -1924,6 +1931,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         </Dialog>
       )}
 
+      {privateMoveHoldingId && <StockPrivateInvestmentMoveDialog holdingId={privateMoveHoldingId} onClose={() => setPrivateMoveHoldingId(null)} />}
       <ConfirmDialog
         open={confirmDeleteSnapshot}
         onOpenChange={setConfirmDeleteSnapshot}

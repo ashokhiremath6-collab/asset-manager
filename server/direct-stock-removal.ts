@@ -35,6 +35,7 @@ export const stockRemovalRequest = z.object({
 export async function removeDirectStockHolding(
   tx: DbClient, tenantId: string, actorUserId: string, id: string,
   expected: z.infer<typeof stockRemovalRequest>,
+  transfer?: { privateInvestmentId: string },
 ) {
   const read = async () => {
     const [row] = await tx.select({ holding: equityHoldings, portfolio: portfolios, snapshot: snapshots })
@@ -107,8 +108,11 @@ export async function removeDirectStockHolding(
     tenantId, holdingFamily: "equity_holding", holdingId: id, correctionMode: "REMOVAL",
     version: version + 1, actorUserId,
     beforeValues: { sourceHolding: row.holding, sourceSnapshot: row.snapshot, effectiveHolding: effective, transactions: archived, categoryAssignments: categoryRows },
-    afterValues: { ...cleared, archivedTransactionIds: ids, retainedRetiredTransactionIds: retainedRetiredIds },
-    reason: "User removed this holding entry and its working transaction history. Original evidence retained. No sale or proceeds recorded.",
+    afterValues: { ...cleared, archivedTransactionIds: ids, retainedRetiredTransactionIds: retainedRetiredIds,
+      ...(transfer ? { movedToPrivateInvestmentId: transfer.privateInvestmentId } : {}) },
+    reason: transfer
+      ? `Moved to Private Investments (${transfer.privateInvestmentId}) with effective cash flows and dated valuations. Original correction/reversal chains and evidence retained. No sale or proceeds recorded.`
+      : "User removed this holding entry and its working transaction history. Original evidence retained. No sale or proceeds recorded.",
   });
   if (categoryRows.length) await tx.delete(stockCategoryAssignments).where(and(
     eq(stockCategoryAssignments.tenantId, tenantId), inArray(stockCategoryAssignments.id, categoryRows.map(category => category.id)),

@@ -80,6 +80,7 @@ import multer from "multer";
 import passport from "passport";
 import { storage } from "./storage";
 import { activeStockTransactionPredicate, removeDirectStockHolding, stockRemovalRequest, StockRemovalError } from "./direct-stock-removal";
+import { moveStockToPrivateInvestment, previewStockPrivateInvestmentMove, StockPrivateInvestmentMoveError } from "./stock-private-investment-move";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { isReviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
 import { isReviewedJyotiExitedHolding } from "./reviewed-jyoti-history";
@@ -10341,6 +10342,39 @@ export async function registerRoutes(
     } catch (error) {
       if (error instanceof StockMergerError) { res.status(error.status).json({ message: error.message }); return; }
       throw error;
+    }
+  });
+
+  app.get("/api/holdings/:id/private-investment-move-preview", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    try {
+      const plan = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        previewStockPrivateInvestmentMove(tx, tenantId, param(req, "id"), currentIstIsoDate()));
+      res.json(plan.preview);
+    } catch (error) {
+      res.status(error instanceof StockPrivateInvestmentMoveError ? error.status : 500).json({
+        message: error instanceof StockPrivateInvestmentMoveError ? error.message : "Could not review the transfer. No records were changed.",
+      });
+    }
+  });
+  app.post("/api/holdings/:id/move-to-private-investments", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const token = req.body?.reviewToken;
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token))
+      return res.status(400).json({ message: "Review this transfer before confirming." });
+    try {
+      const moved = await withTenantDbContext(getUserId(req), tenantId, tx =>
+        moveStockToPrivateInvestment(tx, tenantId, getUserId(req), param(req, "id"), token, currentIstIsoDate()));
+      classificationCacheByTenant.delete(tenantId);
+      dashboardResponseCache.invalidateTenant(tenantId);
+      res.json(moved);
+    } catch (error) {
+      const known = error instanceof StockPrivateInvestmentMoveError || error instanceof StockRemovalError || error instanceof StockHistoryLockedError;
+      res.status(known ? error.status : 500).json({
+        message: known ? error.message : "The transfer could not be completed. No partial transfer was saved.",
+      });
     }
   });
 
