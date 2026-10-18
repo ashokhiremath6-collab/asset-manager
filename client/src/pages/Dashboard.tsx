@@ -23,6 +23,7 @@ import { currentIstIsoDate } from "../../../shared/ist-date";
 import { dashboardAssetClassLabel, DASHBOARD_ASSET_CLASS_LABELS } from "../../../shared/dashboard-bridge";
 import { AprilOpeningReview } from "@/components/AprilOpeningReview";
 import { PortfolioPeriodEstimate } from "@/components/PortfolioPeriodEstimate";
+import { DashboardActivityList } from "@/components/DashboardActivityList";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -524,19 +525,9 @@ export default function Dashboard() {
           </summary>
          {activityQuery.isLoading ? <div className="space-y-3 p-5">{[1, 2, 3].map(item => <Skeleton key={item} className="h-10 w-full" />)}</div> :
            activityQuery.isError ? <div className="flex items-center justify-between p-5"><p className="text-sm text-muted-foreground">The action feed is temporarily unavailable.</p><Button variant="outline" size="sm" onClick={() => activityQuery.refetch()}>Retry</Button></div> :
-           activityQuery.data?.items?.length ? <div className="divide-y">{activityQuery.data.items.map((item: any) => <div key={item.id} className="grid grid-cols-[82px_minmax(0,1fr)_auto] items-center gap-3 px-5 py-2.5 transition-colors hover:bg-muted/35">
-             <span className="text-[11px] font-mono text-muted-foreground">{formatAssetDate(item.date)}</span>
-             <div className="min-w-0"><div className="flex items-center gap-2"><span className="truncate text-xs font-semibold">{item.name}</span><Badge variant="outline" className="h-4 rounded-sm px-1 text-[9px] font-medium">{item.action}</Badge>{item.isCorrection && <span className="text-[9px] font-semibold uppercase tracking-wide text-amber-700">Correction</span>}{item.isReversal && <span className="text-[9px] font-semibold uppercase tracking-wide text-red-600">Reversal</span>}</div><p className="truncate text-[10px] text-muted-foreground">{[item.assetClass, item.entityName, item.accountName, item.source].filter(Boolean).join(" · ")}</p></div>
-              <span className="text-right">
-                {item.amountInr == null ? <span className="text-amber-700">INR unavailable</span> : <SignedAmount value={item.amountInr} currency="INR" />}
-                {item.amountInr == null && item.amount != null && item.currency !== "INR" &&
-                  <span className="block text-xs"><SignedAmount value={item.amount} currency={item.currency} /></span>}
-                {item.currency !== "INR" && <span className="block text-[10px] text-muted-foreground">
-                  {item.amount == null ? "Cash amount not recorded" : item.amount === 0 ? "Recorded zero cash; no FX conversion needed" :
-                    item.fxDate ? `${item.currency}/INR ${Number(item.fxRateToInr).toFixed(4)} · ${formatAssetDate(item.fxDate)}` : "Dated FX unavailable"}
-                </span>}
-              </span>
-           </div>)}</div> : <div className="p-8 text-center"><p className="text-sm font-medium">No recorded actions in this window</p><p className="mt-1 text-xs text-muted-foreground">Change the reconciliation dates to inspect another period.</p></div>}
+           activityQuery.data?.items?.length ? <DashboardActivityList items={activityQuery.data.items}
+             renderAmount={(value, currency) => <SignedAmount value={value} currency={currency} />}
+           /> : <div className="p-8 text-center"><p className="text-sm font-medium">No recorded actions in this window</p><p className="mt-1 text-xs text-muted-foreground">Change the reconciliation dates to inspect another period.</p></div>}
         </details>
           </div>
         </DialogContent>

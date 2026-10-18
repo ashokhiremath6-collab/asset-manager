@@ -5,6 +5,12 @@ description: Durable storage and valuation rules for dashboard activity feeds an
 
 Dashboard activity feeds and net-worth bridges must be computed on demand from existing audit ledgers, snapshots, valuations, and cash-flow evidence. Do not add derived feed-history tables, bridge-history tables, or duplicate daily rollups merely to render these views.
 
+Activity fill grouping is presentation-only and must not reopen or require another reconciliation.
+
+**Why:** The user approved expandable contract-note summaries on 2026-10-18 specifically on the condition that previously reconciled history would remain final.
+
+**How to apply:** Group only exact source-note, security, owner, book, date, currency and action matches; preserve every fill as expandable evidence and keep corrections/reversals explicit. Never delete small trades as though they were rounding differences.
+
 **Why:** Source evidence already persists for portfolio correctness and auditability. Persisting projections would accumulate redundant data and create reconciliation drift.
 
 **How to apply:** Keep rolling-window behavior in queries and presentation, not retention. Distinguish a balance-sheet position carried from the latest uploaded statement from an exact-boundary performance calculation; only the latter requires reconciled movements. Keep each native currency separate and render unavailable values as unknown, never zero.
