@@ -274,6 +274,9 @@ test("approved Balanced Advantage cost and units survive unmatched switch links 
   assert.equal(row.purchaseDate, "2026-04-20");
   assert.equal(row.irrPct, null);
   assert.equal(row.status, "unavailable");
+  assert.equal(row.boundaryValuesIndependent, true);
+  assert.equal(row.startValue, 0);
+  assert.ok(row.endValue! > 0);
   assert.match(row.costBasisNote!, /original saved purchase basis/);
   // Neither dates before completion, other holdings nor subsequently changed
   // cost may borrow the reviewed final position's remaining purchase basis.

@@ -51,6 +51,49 @@ test("bank report and total bridge share balances and movements, not investment 
   assert.deepEqual(report.totals, before);
 });
 
+test("balance-only canonical snapshots cover estimated bridge dates without new statement reconciliation", () => {
+  const s = snapshot([account("a", "owner", []), account("b", "other", [])]);
+  const balances = [
+    { accountId: "a", balanceDate: "2026-08-31", latestBalance: "1000", createdAt: "2026-09-01" },
+    { accountId: "a", balanceDate: "2026-08-31", latestBalance: "1200", createdAt: "2026-09-02" },
+    { accountId: "a", balanceDate: "2026-09-10", latestBalance: "1300" },
+    { accountId: "b", balanceDate: "2026-09-10", latestBalance: "999999" },
+  ];
+  const strict = base();
+  connectBankBridge(strict, s, id => id === "owner", new Map(), false, balances);
+  assert.equal(strict.investments[0].endValue, null);
+  const original = JSON.stringify(s);
+  const estimated = base();
+  connectBankBridge(estimated, s, id => id === "owner", new Map(), true, balances);
+  assert.equal(estimated.investments.length, 1);
+  assert.equal(estimated.investments[0].startValue, 1200);
+  assert.equal(estimated.investments[0].endValue, 1300);
+  assert.equal(estimated.investments[0].startValuationDate, "2026-08-31");
+  assert.equal(estimated.investments[0].endValuationDate, "2026-09-10");
+  assert.equal(estimated.investments[0].valuationEstimated, true);
+  assert.equal(estimated.investments[0].invested, 0);
+  assert.equal(estimated.investments[0].irrPct, null);
+  assert.match(estimated.investments[0].reasons.join(" "), /Unchanged recorded bank-balance estimate/);
+  assert.equal(JSON.stringify(s), original);
+});
+test("bank estimates retain zeros, overdrafts and source currency without overriding conflicting evidence", () => {
+  const s = snapshot([account("zero", "owner", [], "USD"), account("negative", "owner", []),
+    account("conflict", "owner", []), account("missing", "owner", [])]);
+  s.accounts[2].openingBalance = { available: false, date: from, reason: "Conflicting statement evidence" };
+  const report = base();
+  connectBankBridge(report, s as any, () => true, new Map(), true, [
+    { accountId: "zero", balanceDate: "2026-09-10", latestBalance: "0" },
+    { accountId: "negative", balanceDate: "2026-08-31", latestBalance: "-50" },
+    { accountId: "conflict", balanceDate: "2026-08-31", latestBalance: "100" },
+    { accountId: "missing", balanceDate: "2099-01-01", latestBalance: "100" },
+    { accountId: "missing", balanceDate: "2026-08-31", latestBalance: "" },
+  ]);
+  const get = (key: string) => report.investments.find(row => row.accountId === key)!;
+  assert.equal(get("zero").startValue, 0); assert.equal(get("zero").currency, "USD");
+  assert.equal(get("negative").endValue, -50);
+  assert.equal(get("conflict").startValue, null);
+  assert.equal(get("missing").endValue, null);
+});
 test("black-box estimate uses independently verified balances without assuming bank movement completeness", () => {
   const s = snapshot();
   s.accounts[0].bridge = { ...s.accounts[0].bridge, available: false, reason: "Incomplete movements" } as any;

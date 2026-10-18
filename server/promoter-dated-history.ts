@@ -6,6 +6,7 @@ export type PromoterHistoryRow = PeriodInvestmentRow & {
   contributions: number; salesAndCapitalReturned: number; netIncome: number;
   grossIncome: number | null; withholdingTax: number | null; taxPayments: number;
   currentValue: number | null;
+  currentValuationDate?: string | null;
 };
 type Input = { from: string; to: string; today: string; holdings: any[]; cashFlows: any[]; valuations: any[];
   bridgeAsOf?: boolean };
@@ -56,7 +57,9 @@ export function buildEquityLineHistory(input: Input, assetClass: EquityLineHisto
         Math.abs(gross - tax - net) > Math.max(0.01, Math.abs(gross) * 1e-7))
         reasons.push("Income, withholding tax and net cash do not reconcile.");
     }
-    const registerEstimate = registerEstimateFrom(record.currentValue, input.today,
+    const currentSourceDate = strictManualLedgerIsoDate(record.currentValuationDate) &&
+      record.currentValuationDate! <= input.today ? record.currentValuationDate! : input.today;
+    const registerEstimate = registerEstimateFrom(record.currentValue, currentSourceDate,
       !record.orphan && !record.ownerAmbiguous, reasons, marks, record.purchaseDate);
     function boundary(date: string) {
       const same = marks.filter(mark => mark.valuationDate === date);
@@ -93,7 +96,7 @@ export function buildEquityLineHistory(input: Input, assetClass: EquityLineHisto
           return null;
         }
         if (reasons.length) return null;
-        return { value: Number(record.currentValue), valuationDate: date, estimated: false };
+        return { value: Number(record.currentValue), valuationDate: currentSourceDate, estimated: currentSourceDate !== date };
       }
       if (!eligible.length) {
         reasons.push(`No recorded ${label} value exists on or before ${date}; an opening balance is not inferred.`);

@@ -54,6 +54,20 @@ test("as-of does not backfill before the first mark and carries through intermed
   assert.equal(unresolved.endValue, 1100);
   assert.equal(unresolved.irrPct, null);
 });
+test("bridge promoter closing uses the canonical market value and retains its actual quote date", () => {
+  const row = buildPromoterHistory({ ...base, bridgeAsOf: true, to: today,
+    valuations: [mark("opening", from, 1000)],
+    holdings: [{ ...holding, currentValue: 1300, currentValuationDate: "2026-09-21" }],
+  }).investments[0];
+  assert.equal(row.startValue, 1000); assert.equal(row.endValue, 1300);
+  assert.equal(row.endValuationDate, "2026-09-21");
+  assert.equal(row.valuationEstimated, true);
+  const strict = buildPromoterHistory({ ...base, to: today,
+    valuations: [mark("opening", from, 1000)],
+    holdings: [{ ...holding, currentValue: 1300, currentValuationDate: "2026-09-21" }],
+  }).investments[0];
+  assert.equal(strict.endValue, null);
+});
 test("as-of today uses only a safe intact holding dashboard mark and rejects owner ambiguity", () => {
   const current = buildPromoterHistory({ ...base, bridgeAsOf: true, to: today,
     valuations: [mark("opening", from, 1000)] }).investments[0];

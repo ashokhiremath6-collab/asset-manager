@@ -23,8 +23,9 @@ export function scopeIiflHistory(history: ReturnType<typeof buildEquityLineHisto
       investments, "IIFL", "INR", history.from, history.to)] };
 }
 async function loadEquityLineHistory(userId: string, tenantId: string, from: string, to: string, today: string,
-  assetClass: EquityLineHistoryClass, scope?: IiflScope, bridgeAsOf = false, nearestStatements = false) {
-  return withTenantDbContext(userId, tenantId, async tx => {
+  assetClass: EquityLineHistoryClass, scope?: IiflScope, bridgeAsOf = false, nearestStatements = false,
+  priceCurrent?: (rows: any[]) => Promise<any[]>) {
+  const data = await withTenantDbContext(userId, tenantId, async tx => {
     const [raw, owners, cashFlows, valuations] = await Promise.all([
       tx.select().from(equityLineHoldings).where(and(eq(equityLineHoldings.tenantId, tenantId),
         eq(equityLineHoldings.bucket, assetClass))),
@@ -49,16 +50,23 @@ async function loadEquityLineHistory(userId: string, tenantId: string, from: str
         ownerAmbiguous: !!row.entityName && nameCounts.get(String(row.entityName).trim().toUpperCase()) !== 1 }));
     const effectiveCashFlows = assetClass === "PROMOTER"
       ? reviewedPromoterCashFlows(await storage.getTradeTransactions(tenantId, tx), cashFlows, tenantId) : cashFlows;
-    const build = (from: string, to: string) => buildEquityLineHistory({
-      from, to, today, holdings, cashFlows: effectiveCashFlows, valuations, bridgeAsOf: nearestStatements ? false : bridgeAsOf,
-    }, assetClass);
-    const history = nearestStatements ? nearestRecordedHistory({ from, to, today, valuations, build }) : build(from, to);
-    return scope ? scopeIiflHistory(history, owners, scope, nearestStatements) : history;
+    return { holdings, owners, effectiveCashFlows, valuations };
   });
+  // Release the tenant DB connection before quote/resolver IO.
+  const holdings = priceCurrent && bridgeAsOf && !nearestStatements
+    ? (await priceCurrent(data.holdings)).map(row => ({ ...row,
+      currentValuationDate: row.valuation?.source === "market-close" ? row.valuation.asOfDate : undefined }))
+    : data.holdings;
+  const { owners, effectiveCashFlows, valuations } = data;
+  const build = (from: string, to: string) => buildEquityLineHistory({
+    from, to, today, holdings, cashFlows: effectiveCashFlows, valuations, bridgeAsOf: nearestStatements ? false : bridgeAsOf,
+  }, assetClass);
+  const history = nearestStatements ? nearestRecordedHistory({ from, to, today, valuations, build }) : build(from, to);
+  return scope ? scopeIiflHistory(history, owners, scope, nearestStatements) : history;
 }
 export const loadPromoterHistory = (userId: string, tenantId: string, from: string, to: string, today: string,
-  bridgeAsOf = false, nearestStatements = false) =>
-  loadEquityLineHistory(userId, tenantId, from, to, today, "PROMOTER", undefined, bridgeAsOf, nearestStatements);
+  bridgeAsOf = false, nearestStatements = false, priceCurrent?: (rows: any[]) => Promise<any[]>) =>
+  loadEquityLineHistory(userId, tenantId, from, to, today, "PROMOTER", undefined, bridgeAsOf, nearestStatements, priceCurrent);
 export const loadIiflHistory = (userId: string, tenantId: string, from: string, to: string, today: string,
   scope?: IiflScope, bridgeAsOf = false, nearestStatements = false) =>
   loadEquityLineHistory(userId, tenantId, from, to, today, "IIFL", scope, bridgeAsOf, nearestStatements);

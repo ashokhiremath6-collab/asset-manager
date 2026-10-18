@@ -17,6 +17,18 @@ The bridge shares the approved portfolio-estimate valuation policy: independent 
 
 **How to apply:** Use the same valuation selectors as the portfolio estimate, retain identity/ownership/FX and acquisition guards, and distinguish IIFL from Promoter. Preserve Alternatives categories. Sum actual class values rather than forcing a dashboard target. Do not add assumed expense withdrawals to a valuation-only bridge or allocate the separate coarse April opening across classes.
 
+Balance-only bank imports remain valid evidence for labelled approximate bridge boundaries; they do not establish full transaction coverage.
+
+**Why:** Requiring running-statement coverage excluded already-saved canonical bank balances from the closing bridge.
+
+**How to apply:** Prefer statement-covered boundaries, then eligible dated canonical account balances only in the approved estimate mode. Preserve date, currency, zeros, overdrafts and corrections; never use fallback to bypass conflicting evidence or alter the strict bank-history report.
+
+Current Promoter bridge marks must use the same corrected quote overlay as the dashboard, with the actual quote date retained.
+
+**Why:** Reading stored source value alone made the bridge disagree with the dashboard's market-valued holding.
+
+**How to apply:** Keep pricing read-only, outside the held tenant connection. Do not extend the quote-date rule to unrelated asset classes or replace genuine historical marks with today's quote.
+
 Activity fill grouping is presentation-only and must not reopen or require another reconciliation.
 
 **Why:** The user approved expandable contract-note summaries on 2026-10-18 specifically on the condition that previously reconciled history would remain final.

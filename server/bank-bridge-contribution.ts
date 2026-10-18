@@ -1,6 +1,28 @@
 import type { DashboardBridgeInput } from "@shared/dashboard-bridge";
 import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 import type { bankCashSnapshot } from "./bank-cash-snapshot";
+import { latestBankBalancesByAccount, type BankBalanceRecord } from "./bank-cash-domain";
+import { validBankDate } from "@shared/bank-statement-history";
+import type { BankDatedBalance } from "@shared/bank-running-statement";
+
+function boundaryMark(original: BankDatedBalance, balances: BankBalanceRecord[],
+  accountId: string, date: string, enabled: boolean) {
+  if (original.available) return { available: true, balance: Number(original.balance), date: original.date, estimated: false };
+  // Never turn inconsistent/invalid statement evidence into an estimate.
+  if (!enabled || !original.reason.startsWith("No complete statement coverage for this date."))
+    return { available: false, balance: null, date: null, estimated: false };
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const eligible = balances.filter(row => row.accountId === accountId && validBankDate(row.balanceDate) &&
+    row.balanceDate <= today && row.latestBalance != null && String(row.latestBalance).trim() !== "" &&
+    Number.isFinite(Number(row.latestBalance)));
+  const prior = eligible.filter(row => row.balanceDate <= date);
+  const firstAfter = eligible.filter(row => row.balanceDate > date).map(row => row.balanceDate).sort()[0];
+  const selected = latestBankBalancesByAccount(prior.length ? prior :
+    eligible.filter(row => row.balanceDate === firstAfter)).get(accountId);
+  return selected
+    ? { available: true, balance: Number(selected.latestBalance), date: selected.balanceDate, estimated: true }
+    : { available: false, balance: null, date: null, estimated: false };
+}
 
 /** Same statement-covered closing balances as the bank page; no persisted writes. */
 export function connectBankBridge(
@@ -9,6 +31,7 @@ export function connectBankBridge(
   matches: (entityId?: string | null, entityName?: string | null) => boolean,
   ownerNames: Map<string, string>,
   boundariesOnly = false,
+  balanceEstimates: BankBalanceRecord[] = [],
 ) {
   if (snapshot.from !== report.openingDate || snapshot.to !== report.endDate)
     throw new Error("Bank cash bridge boundaries do not match the requested dates.");
@@ -16,7 +39,9 @@ export function connectBankBridge(
     .filter(account => matches(account.entityId, ownerNames.get(account.entityId)))
     .map(account => {
       const b = account.bridge;
-      const endpointsAvailable = account.openingBalance.available && account.closingBalance.available;
+      const opening = boundaryMark(account.openingBalance, balanceEstimates, account.accountId, snapshot.from, boundariesOnly);
+      const closing = boundaryMark(account.closingBalance, balanceEstimates, account.accountId, snapshot.to, boundariesOnly);
+      const endpointsAvailable = opening.available && closing.available;
       const available = (boundariesOnly || b.available) && endpointsAvailable;
       const reasons = boundariesOnly || b.available ? [] : [b.reason];
       if (!b.available || !endpointsAvailable) {
@@ -25,16 +50,19 @@ export function connectBankBridge(
           .map(gap => `Statement coverage gap: ${gap.startDate} through ${gap.endDate}.`));
       }
       if (b.available && !endpointsAvailable) reasons.push("A verified opening or closing balance is missing for a bridge boundary.");
+      if (opening.estimated || closing.estimated) reasons.push(
+        `Unchanged recorded bank-balance estimate: opening source ${opening.date || "unavailable"}; closing source ${closing.date || "unavailable"}. No statement coverage or transactions have been invented.`);
       return {
         key: `bank:${account.accountId}`, accountId: account.accountId, accountName: account.name,
         name: account.name, entityId: account.entityId, entityName: ownerNames.get(account.entityId) || null,
         assetClass: "BANK_CASH", currency: account.currency,
         status: available ? "ok" : "unavailable", reasons,
         boundaryValuesIndependent: boundariesOnly,
-        startValue: (available || boundariesOnly) && account.openingBalance.available ? Number(account.openingBalance.balance) : null,
-        endValue: (available || boundariesOnly) && account.closingBalance.available ? Number(account.closingBalance.balance) : null,
-        startValuationDate: (available || boundariesOnly) && account.openingBalance.available ? account.openingBalance.date : null,
-        endValuationDate: (available || boundariesOnly) && account.closingBalance.available ? account.closingBalance.date : null,
+        valuationEstimated: opening.estimated || closing.estimated,
+        startValue: (available || boundariesOnly) && opening.available ? opening.balance : null,
+        endValue: (available || boundariesOnly) && closing.available ? closing.balance : null,
+        startValuationDate: (available || boundariesOnly) && opening.available ? opening.date : null,
+        endValuationDate: (available || boundariesOnly) && closing.available ? closing.date : null,
         // Credits/debits explain cash movement, not income or investment return.
         invested: available && b.available ? Number(b.credits) : 0,
         withdrawn: available && b.available ? Number(b.debits) : 0,

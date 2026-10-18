@@ -256,6 +256,9 @@ export async function buildDatedMfHistory(input: {
         openingUnits, closingUnits, currentUnits: p.closed ? 0 : h.quantity ?? null,
         currentValue: p.closed ? 0 : h.currentValue ?? null, currentDate: p.valuationDate,
         startValue: start?.marketValue ?? null, endValue: end?.marketValue ?? null,
+        // Performance-only gaps (e.g. a missing switch counter-leg) do not
+        // invalidate independently reconciled quantities and dated NAV marks.
+        boundaryValuesIndependent: valid && !!start && !!end,
         startValuationDate: start?.priceDate ?? null, endValuationDate: end?.priceDate ?? null,
         purchases, redemptions, switchIn, switchOut, distributions, fees, invested, withdrawn, gain,
         historyBasis: savedEntries || retainedSavedOpening ? "saved_entries" : "ledger", basisNote,

@@ -12913,7 +12913,7 @@ export async function registerRoutes(
         const { loadPromoterHistory } = await import("./promoter-dated-history-store");
         const { connectPromoterBridge } = await import("./promoter-bridge");
         connectPromoterBridge(report, await loadPromoterHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true, false, priceEquityLines), matchesEntity);
         const { loadIiflHistory } = await import("./promoter-dated-history-store");
         const { connectIiflBridge } = await import("./promoter-bridge");
         connectIiflBridge(report, await loadIiflHistory(
@@ -12963,10 +12963,13 @@ export async function registerRoutes(
         }
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
-        const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
-          bankCashSnapshot(tx, tenantId, { asOf: report.endDate, from: report.openingDate, to: report.endDate }));
+        const [bankSnapshot, bankBalanceEstimates] = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
+          Promise.all([
+            bankCashSnapshot(tx, tenantId, { asOf: report.endDate, from: report.openingDate, to: report.endDate }),
+            tx.select().from(bankCashBalances).where(eq(bankCashBalances.tenantId, tenantId)),
+          ]));
         connectBankBridge(report, bankSnapshot, matchesEntity,
-          new Map(dbData.entities.map(entity => [entity.id, entity.name])), isBridgeRequest);
+          new Map(dbData.entities.map(entity => [entity.id, entity.name])), isBridgeRequest, bankBalanceEstimates);
       }
 
       const unsupportedRows = dbData.iiflRows
