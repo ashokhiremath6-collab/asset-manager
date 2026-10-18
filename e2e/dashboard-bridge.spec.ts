@@ -10,13 +10,13 @@ test("streamed bridge shows asset-class opening, closing and change without tran
   });
   await page.route("**/api/**", route => route.fulfill(json([])));
   await page.route("**/api/dashboard?*", route => route.fulfill(json({
-    hasSnapshot: true, totalValue: 110, grandTotal: 110, valuationComplete: true,
+    hasSnapshot: true, totalValue: 115, grandTotal: 115, valuationComplete: false,
     holdingsCount: 1, portfolioCount: 1, privateInvestmentsCount: 0, watchlistCount: 0, themesCount: 0,
     typeBreakdown: { "Direct Equity": 110 }, portfolioBreakdown: [], entityBreakdown: [],
     topPositions: [], biggestMovers: [],
   })));
   await page.route("**/api/dashboard", route => route.fulfill(json({
-    hasSnapshot: true, totalValue: 110, grandTotal: 110, valuationComplete: true,
+    hasSnapshot: true, totalValue: 115, grandTotal: 115, valuationComplete: false,
     holdingsCount: 1, portfolioCount: 1, privateInvestmentsCount: 0, watchlistCount: 0, themesCount: 0,
     typeBreakdown: { "Direct Equity": 110 }, portfolioBreakdown: [], entityBreakdown: [],
     topPositions: [], biggestMovers: [],
@@ -52,6 +52,12 @@ test("streamed bridge shows asset-class opening, closing and change without tran
   await expect(equity).toContainText("₹110");
   await expect(equity).toContainText("+₹10");
   await expect(page.getByTestId("bridge-sheet-total-INR")).toBeVisible();
+  // Independent class marks remain usable even if the live dashboard differs;
+  // its extra value must not become a synthetic asset or suppress the change.
+  await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText("₹110");
+  await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText("+₹10");
+  await expect(page.getByTestId("bridge-sheet-asset-total-INR")).toContainText("+₹10");
+  await expect(page.getByTestId("bridge-sheet-closing-gap-INR")).toHaveCount(0);
   await expect(dialog.getByText("Hidden holding evidence")).toHaveCount(0);
   await expect(page.getByTestId("bridge-supporting-details")).toHaveCount(0);
   await expect(page.getByTestId("section-action-feed")).toHaveCount(0);

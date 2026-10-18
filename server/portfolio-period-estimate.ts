@@ -49,18 +49,12 @@ export function monthlyMarkSupported(source: string | null, boundary: string, es
   return days < 0 && (estimated || (days >= -7 && source.slice(0, 7) === boundary.slice(0, 7)));
 }
 
-export async function buildPortfolioPeriodEstimate(
+/** Independent balance-sheet marks only; this does not establish cash-flow history. */
+export function projectPortfolioValuations(
   report: DashboardBridgeInput,
-  window: ReturnType<typeof portfolioMonthWindow>,
-  getFx: Parameters<typeof buildDatedInrBridge>[1],
-  approvedOpening?: { total: number; source: string; sourceDate: string } | null,
-) {
-  if (report.openingDate !== window.openingDate || report.endDate !== window.closingDate)
-    throw new Error("Portfolio estimate valuation boundaries do not match.");
-  // Existing adapters own identity, quantity, correction and provenance checks.
-  // Only independent balance-sheet evidence may bypass missing cash-flow history.
-  // Older dated marks are permitted for this explicitly approximate scenario.
-  const projection: DashboardBridgeInput = {
+  window: { openingDate: string; closingDate: string },
+): DashboardBridgeInput {
+  return {
     ...report,
     investments: report.investments.map(original => {
       const row = portfolioRegisterEstimate(original, window.openingDate, window.closingDate);
@@ -79,6 +73,20 @@ export async function buildPortfolioPeriodEstimate(
       };
     }),
   };
+}
+
+export async function buildPortfolioPeriodEstimate(
+  report: DashboardBridgeInput,
+  window: ReturnType<typeof portfolioMonthWindow>,
+  getFx: Parameters<typeof buildDatedInrBridge>[1],
+  approvedOpening?: { total: number; source: string; sourceDate: string } | null,
+) {
+  if (report.openingDate !== window.openingDate || report.endDate !== window.closingDate)
+    throw new Error("Portfolio estimate valuation boundaries do not match.");
+  // Existing adapters own identity, quantity, correction and provenance checks.
+  // Only independent balance-sheet evidence may bypass missing cash-flow history.
+  // Older dated marks are permitted for this explicitly approximate scenario.
+  const projection = projectPortfolioValuations(report, window);
   const sheet = await buildDatedInrBridge(projection, getFx);
   const openingOverride = approvedOpening && Number.isFinite(approvedOpening.total) &&
     approvedOpening.total > 0 ? approvedOpening : null;

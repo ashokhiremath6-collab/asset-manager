@@ -12773,7 +12773,7 @@ export async function registerRoutes(
       const isBridgeRequest = req.path.endsWith("/dashboard/bridge") || isPortfolioEstimate;
       const statementSources = new Map<string, string>();
       const pmsIds = new Set(dbData.ports.filter(p => p.type === "PMS").map(p => p.id));
-      const performanceSnapshots = isPortfolioEstimate
+      const performanceSnapshots = isBridgeRequest
         ? await (async () => {
           const { statementReportingMonthEnd } = await import("./portfolio-period-estimate");
           return dbData.snaps.map(snapshot => {
@@ -12847,7 +12847,7 @@ export async function registerRoutes(
         entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
         requireExactPmsBoundaries: !!intelligence || isBridgeRequest,
         allowEstimatedPmsBoundaries: isBridgeRequest,
-        nearestPmsStatements: isPortfolioEstimate,
+        nearestPmsStatements: isBridgeRequest,
         pmsStatementThroughDate: todayIst,
         carryForeignSnapshotPositions: isBridgeRequest,
       };
@@ -12909,7 +12909,7 @@ export async function registerRoutes(
         const { connectAlternativesBridge } = await import("./alternatives-bridge");
         connectAlternativesBridge(report, await loadAlternativesHistory(
           getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true, false,
-          isPortfolioEstimate), matchesEntity);
+          isBridgeRequest), matchesEntity);
         const { loadPromoterHistory } = await import("./promoter-dated-history-store");
         const { connectPromoterBridge } = await import("./promoter-bridge");
         connectPromoterBridge(report, await loadPromoterHistory(
@@ -12966,7 +12966,7 @@ export async function registerRoutes(
         const bankSnapshot = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
           bankCashSnapshot(tx, tenantId, { asOf: report.endDate, from: report.openingDate, to: report.endDate }));
         connectBankBridge(report, bankSnapshot, matchesEntity,
-          new Map(dbData.entities.map(entity => [entity.id, entity.name])), isPortfolioEstimate);
+          new Map(dbData.entities.map(entity => [entity.id, entity.name])), isBridgeRequest);
       }
 
       const unsupportedRows = dbData.iiflRows
@@ -13001,7 +13001,7 @@ export async function registerRoutes(
           }
         }
       }
-      if (isPortfolioEstimate) {
+      if (isBridgeRequest) {
         const { connectLrsPortfolioEstimate } = await import("./lrs-portfolio-estimate");
         connectLrsPortfolioEstimate(report,
           await loadAuthoritativeLrsHoldings(tenantId, getUserId(req)), todayIst, matchesEntity);
@@ -13017,6 +13017,12 @@ export async function registerRoutes(
           if (openingSource) row.startValuationDate = openingSource;
           if (closingSource) row.endValuationDate = closingSource;
         }
+      }
+      if (req.path.endsWith("/dashboard/bridge")) {
+        const { estimatedDashboardBridgeInput } = await import("./estimated-dashboard-bridge");
+        report = estimatedDashboardBridgeInput(report, new Map(dbData.ports
+          .filter(portfolio => portfolio.type === "ALTERNATIVES")
+          .map(portfolio => [portfolio.id, portfolio.category || "Uncategorized"])));
       }
       return { report, equityNames };
   };
@@ -13042,25 +13048,13 @@ export async function registerRoutes(
         : [];
       const bridge = buildDashboardBridge({ ...report, startDate: report.openingDate });
       const inrSheet = await buildDatedInrBridge({ ...report, startDate: report.openingDate }, getDatedFxRate);
-      const aprilWorkingWindow = consolidated && req.query.startDate === APRIL_OPENING_DATE;
-      // Keep dated sub-totals auditable, but never render their difference as
-      // a consolidated net-worth change against the coarse opening estimate.
-      const aprilCurrencyTotals = aprilWorkingWindow
-        ? bridge.currencyTotals.map(row => ({ ...row, complete: false, totalDelta: null }))
-        : bridge.currencyTotals;
       const result = {
         ...bridge,
-        inrSheet: aprilWorkingWindow
-          ? { ...inrSheet, total: { ...inrSheet.total, complete: false, change: null } }
-          : inrSheet,
-        currencyTotals: aprilCurrencyTotals,
-        totals: aprilWorkingWindow && bridge.totals
-          ? { ...bridge.totals, complete: false, totalDelta: null } : bridge.totals,
-        complete: aprilWorkingWindow ? false : bridge.complete,
-        warnings: aprilWorkingWindow ? [...bridge.warnings,
-          baseline[0]
-            ? "The approved working opening is a coarse 6 Apr source estimate carried back to 1 Apr. Dated Bridge subtotals are independent; they do not reconcile to this opening, and 1–6 Apr flows must not be added to it. A complete compatible closing valuation and movements are still needed."
-            : "No reviewed April working opening has been imported. Dated Bridge subtotals alone do not establish a full 1 Apr to-date net-worth reconciliation."] : bridge.warnings,
+        inrSheet,
+        complete: inrSheet.total.complete,
+        warnings: [...bridge.warnings,
+          "Estimated valuation bridge: nearest statements and approved unchanged register values may be used. These are read-time assumptions, not new ledger entries or verified XIRR history.",
+          ...(baseline[0] ? ["The separate approved April working opening is a reference only; it is not substituted for or allocated across the asset-class opening values."] : [])],
         approvedOpening: baseline[0] ? {
           effectiveDate: baseline[0].effectiveDate, sourceDate: baseline[0].sourceDate,
           source: baseline[0].source, estimated: baseline[0].estimated, currency: baseline[0].currency,

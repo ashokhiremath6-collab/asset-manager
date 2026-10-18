@@ -11,6 +11,12 @@ The Dashboard Bridge dialog is an asset-class summary: opening value, closing va
 
 **How to apply:** Preserve the financial calculation and class-level coverage/estimate labels. Transaction evidence remains in its native ledgers; hiding it here must not change or reopen reconciliations.
 
+The bridge shares the approved portfolio-estimate valuation policy: independent boundary marks, nearest monthly statements and eligible unchanged-value assumptions. It is not a cash-flow-completeness report.
+
+**Why:** Keeping the bridge on stricter adapter settings excluded whole classes despite existing approved estimate support.
+
+**How to apply:** Use the same valuation selectors as the portfolio estimate, retain identity/ownership/FX and acquisition guards, and distinguish IIFL from Promoter. Preserve Alternatives categories. Sum actual class values rather than forcing a dashboard target. Do not add assumed expense withdrawals to a valuation-only bridge or allocate the separate coarse April opening across classes.
+
 Activity fill grouping is presentation-only and must not reopen or require another reconciliation.
 
 **Why:** The user approved expandable contract-note summaries on 2026-10-18 specifically on the condition that previously reconciled history would remain final.
