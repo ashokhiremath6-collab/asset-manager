@@ -81,6 +81,7 @@ import passport from "passport";
 import { storage } from "./storage";
 import { activeStockTransactionPredicate, removeDirectStockHolding, stockRemovalRequest, StockRemovalError } from "./direct-stock-removal";
 import { moveStockToPrivateInvestment, previewStockPrivateInvestmentMove, StockPrivateInvestmentMoveError } from "./stock-private-investment-move";
+import { dashboardActivityCash } from "@shared/dashboard-activity-cash";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { isReviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
 import { isReviewedJyotiExitedHolding } from "./reviewed-jyoti-history";
@@ -11771,10 +11772,6 @@ export async function registerRoutes(
       .filter((row) => row.tradeDate >= startDate && row.tradeDate <= endDate)
       .filter((row) => matchesEntity(row.entityId, row.entityName))
       .map((row) => {
-        const charges = Number.isFinite(row.charges) ? Number(row.charges) : 0;
-        const rawAmount = Number.isFinite(row.amount) ? Number(row.amount) : 0;
-        const isInflow = row.action === "SELL" || row.action === "SWITCH_OUT" || row.action === "DIVIDEND";
-        const forwardAmount = isInflow ? rawAmount - charges : -(rawAmount + charges);
         return {
           id: row.id,
           date: row.tradeDate,
@@ -11784,7 +11781,7 @@ export async function registerRoutes(
           assetClass: DASHBOARD_ASSET_CLASS_LABELS[row.portfolioType || ""]
             || DASHBOARD_ASSET_CLASS_LABELS[row.assetType === "equity" ? "DIRECT_EQUITY" : row.assetType === "mutual_fund" ? "MUTUAL_FUND" : row.assetType === "foreign_stock" ? "FOREIGN_STOCKS" : ""]
             || row.portfolioType || row.assetType || "Investment",
-          amount: row.reversalOfTransactionId ? -forwardAmount : forwardAmount,
+          amount: dashboardActivityCash(row),
           currency: (row.currency || "INR").toUpperCase(),
           entityId: row.entityId,
           entityName: row.entityName,
@@ -11796,6 +11793,7 @@ export async function registerRoutes(
         };
       });
     const convertedItems = await Promise.all(items.map(async (item) => {
+      if (item.amount == null) return { ...item, amountInr: null, fxRateToInr: null, fxDate: null };
       if (item.currency === "INR" || item.amount === 0) {
         return { ...item, amountInr: item.amount,
           fxRateToInr: item.currency === "INR" ? 1 : null,

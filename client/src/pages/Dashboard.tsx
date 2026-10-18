@@ -116,6 +116,8 @@ export default function Dashboard() {
     queryKey: ["dashboard-bridge", range.startDate, range.endDate, idsKey],
     queryFn: () => api.getDashboardBridge(range.startDate, range.endDate, entityIds, includeUnassigned),
     staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     enabled: showReconciliation && range.startDate <= range.endDate,
   });
 
@@ -397,12 +399,20 @@ export default function Dashboard() {
             </details>
           )}
 
+         {bridgeQuery.isError && bridgeQuery.data && <div role="alert" className="px-5 py-3 text-sm text-amber-700">
+           Could not refresh the bridge. The last successful result remains below and has not been updated.
+         </div>}
          {bridgeQuery.isLoading ? (
             <div className="space-y-2 p-4"><Skeleton className="h-8 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
-         ) : bridgeQuery.isError ? (
+         ) : bridgeQuery.isError && !bridgeQuery.data ? (
            <div className="flex flex-col items-start gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-             <div><p className="text-sm font-medium">The reconciliation could not be loaded.</p><p className="text-xs text-muted-foreground">Your consolidated dashboard remains available while this is retried.</p></div>
-             <Button variant="outline" size="sm" onClick={() => bridgeQuery.refetch()}><RefreshCw className="mr-2 size-3.5" />Retry</Button>
+             <div role="alert"><p className="text-sm font-medium">The reconciliation could not be loaded.</p>
+               <p className="text-xs text-muted-foreground">{(bridgeQuery.error as Error)?.message || "Please retry the calculation."}</p>
+               <p className="text-xs text-muted-foreground">Your consolidated dashboard remains available. No financial records have been changed.</p></div>
+             <Button variant="outline" size="sm" disabled={bridgeQuery.isFetching} onClick={() => bridgeQuery.refetch()}>
+               <RefreshCw className={`mr-2 size-3.5 ${bridgeQuery.isFetching ? "animate-spin" : ""}`} />
+               {bridgeQuery.isFetching ? "Retrying bridge…" : "Retry"}
+             </Button>
            </div>
          ) : bridgeQuery.data ? (
            <>
@@ -519,8 +529,11 @@ export default function Dashboard() {
              <div className="min-w-0"><div className="flex items-center gap-2"><span className="truncate text-xs font-semibold">{item.name}</span><Badge variant="outline" className="h-4 rounded-sm px-1 text-[9px] font-medium">{item.action}</Badge>{item.isCorrection && <span className="text-[9px] font-semibold uppercase tracking-wide text-amber-700">Correction</span>}{item.isReversal && <span className="text-[9px] font-semibold uppercase tracking-wide text-red-600">Reversal</span>}</div><p className="truncate text-[10px] text-muted-foreground">{[item.assetClass, item.entityName, item.accountName, item.source].filter(Boolean).join(" · ")}</p></div>
               <span className="text-right">
                 {item.amountInr == null ? <span className="text-amber-700">INR unavailable</span> : <SignedAmount value={item.amountInr} currency="INR" />}
+                {item.amountInr == null && item.amount != null && item.currency !== "INR" &&
+                  <span className="block text-xs"><SignedAmount value={item.amount} currency={item.currency} /></span>}
                 {item.currency !== "INR" && <span className="block text-[10px] text-muted-foreground">
-                  {item.fxDate ? `${item.currency}/INR ${Number(item.fxRateToInr).toFixed(4)} · ${formatAssetDate(item.fxDate)}` : "Dated FX unavailable"}
+                  {item.amount == null ? "Cash amount not recorded" : item.amount === 0 ? "Recorded zero cash; no FX conversion needed" :
+                    item.fxDate ? `${item.currency}/INR ${Number(item.fxRateToInr).toFixed(4)} · ${formatAssetDate(item.fxDate)}` : "Dated FX unavailable"}
                 </span>}
               </span>
            </div>)}</div> : <div className="p-8 text-center"><p className="text-sm font-medium">No recorded actions in this window</p><p className="mt-1 text-xs text-muted-foreground">Change the reconciliation dates to inspect another period.</p></div>}
