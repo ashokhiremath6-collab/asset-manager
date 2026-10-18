@@ -1,6 +1,11 @@
 import { expect, test } from "@playwright/test";
 
-test("streamed bridge shows asset-class opening, closing and change without transactions or holding detail", async ({ page }) => {
+for (const categorizedAlternatives of [false, true]) {
+test(`streamed bridge shows asset-class values without duplicate Alternatives or holding detail (categories=${categorizedAlternatives})`, async ({ page }) => {
+  const closingTotal = categorizedAlternatives ? 140 : 110;
+  const alternativeClass = { assetClass: "Alternatives — Debentures", currency: "INR",
+    startValue: 30, endValue: 30, change: 0, complete: true, details: [], rows: [] };
+  const typeBreakdown = { "Direct Equity": 110, ...(categorizedAlternatives ? { "Alternatives — Debentures": 30 } : {}) };
   const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
   const activityRequests: string[] = [];
   const writes: string[] = [];
@@ -10,15 +15,15 @@ test("streamed bridge shows asset-class opening, closing and change without tran
   });
   await page.route("**/api/**", route => route.fulfill(json([])));
   await page.route("**/api/dashboard?*", route => route.fulfill(json({
-    hasSnapshot: true, totalValue: 115, grandTotal: 115, valuationComplete: false,
+    hasSnapshot: true, totalValue: closingTotal + 5, grandTotal: closingTotal + 5, valuationComplete: false,
     holdingsCount: 1, portfolioCount: 1, privateInvestmentsCount: 0, watchlistCount: 0, themesCount: 0,
-    typeBreakdown: { "Direct Equity": 110 }, portfolioBreakdown: [], entityBreakdown: [],
+    typeBreakdown, portfolioBreakdown: [], entityBreakdown: [],
     topPositions: [], biggestMovers: [],
   })));
   await page.route("**/api/dashboard", route => route.fulfill(json({
-    hasSnapshot: true, totalValue: 115, grandTotal: 115, valuationComplete: false,
+    hasSnapshot: true, totalValue: closingTotal + 5, grandTotal: closingTotal + 5, valuationComplete: false,
     holdingsCount: 1, portfolioCount: 1, privateInvestmentsCount: 0, watchlistCount: 0, themesCount: 0,
-    typeBreakdown: { "Direct Equity": 110 }, portfolioBreakdown: [], entityBreakdown: [],
+    typeBreakdown, portfolioBreakdown: [], entityBreakdown: [],
     topPositions: [], biggestMovers: [],
   })));
   let release: (() => void) | undefined;
@@ -29,12 +34,14 @@ test("streamed bridge shows asset-class opening, closing and change without tran
     const start = url.searchParams.get("startDate"), end = url.searchParams.get("endDate");
     const report = {
       assetClasses: [{ assetClass: "Direct Equity", currency: "INR", startValue: 100, endValue: 110,
-        complete: true, details: [{ name: "Hidden holding evidence" }] }],
+        complete: true, details: [{ name: "Hidden holding evidence" }] },
+        ...(categorizedAlternatives ? [alternativeClass] : [])],
       excludedAssetClasses: [], warnings: [],
       inrSheet: { openingDate: start, endDate: end, note: "Test dated evidence",
         classes: [{ assetClass: "Direct Equity", startValue: 100, endValue: 110, change: 10, complete: true,
-          rows: [{ key: "hidden", name: "Hidden holding evidence" }] }],
-        total: { startValue: 100, endValue: 110, change: 10, complete: true } },
+          rows: [{ key: "hidden", name: "Hidden holding evidence" }] },
+          ...(categorizedAlternatives ? [alternativeClass] : [])],
+        total: { startValue: closingTotal - 10, endValue: closingTotal, change: 10, complete: true } },
     };
     await route.fulfill({ contentType: "application/x-ndjson",
       body: `{"type":"progress"}\n${JSON.stringify({ type: "result", report })}\n` });
@@ -54,13 +61,22 @@ test("streamed bridge shows asset-class opening, closing and change without tran
   await expect(page.getByTestId("bridge-sheet-total-INR")).toBeVisible();
   // Independent class marks remain usable even if the live dashboard differs;
   // its extra value must not become a synthetic asset or suppress the change.
-  await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText("₹110");
+  await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText(`₹${closingTotal}`);
   await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText("+₹10");
   await expect(page.getByTestId("bridge-sheet-asset-total-INR")).toContainText("+₹10");
   await expect(page.getByTestId("bridge-sheet-closing-gap-INR")).toHaveCount(0);
   await expect(dialog.getByText("Hidden holding evidence")).toHaveCount(0);
   await expect(page.getByTestId("bridge-supporting-details")).toHaveCount(0);
   await expect(page.getByTestId("section-action-feed")).toHaveCount(0);
+  await expect(table.getByRole("rowheader").filter({ hasText: /^Alternatives(?:\s*No recorded holdings in this view)?$/ }))
+    .toHaveCount(categorizedAlternatives ? 0 : 1);
+  if (categorizedAlternatives) {
+    const category = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Alternatives — Debentures", exact: true }) });
+    await expect(category).toHaveCount(1);
+    await expect(category).toContainText("₹30");
+    await expect(category).toContainText("+₹0");
+  }
   expect(activityRequests).toEqual([]);
   expect(writes).toEqual([]);
 });
+}

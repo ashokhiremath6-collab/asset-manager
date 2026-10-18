@@ -7,6 +7,8 @@ Dashboard activity feeds and net-worth bridges must be computed on demand from e
 
 The Dashboard Bridge dialog is an asset-class summary: opening value, closing value, change and totals. Do not place holding-level details or the recorded-activity feed in this dialog.
 
+When Alternatives category rows exist, omit the empty generic Alternatives placeholder. Preserve actual uncategorized holdings and category values.
+
 **Why:** On 2026-10-18 the user explicitly requested an asset-class-wise bridge, not a detailed breakdown.
 
 **How to apply:** Preserve the financial calculation and class-level coverage/estimate labels. Transaction evidence remains in its native ledgers; hiding it here must not change or reopen reconciliations.

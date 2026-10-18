@@ -226,6 +226,11 @@ export default function Dashboard() {
   const linkedBridgeLabels = new Set(
     (bridgeQuery.data?.assetClasses || []).map((row: BridgeClass) => dashboardAssetClassLabel(row.assetClass)),
   );
+  const hasAlternativeCategoryRows = [
+    ...linkedBridgeLabels,
+    ...(bridgeQuery.data?.inrSheet?.classes || []).map((row: { assetClass: string }) => dashboardAssetClassLabel(row.assetClass)),
+    ...Object.keys(data.typeBreakdown || {}).map(dashboardAssetClassLabel),
+  ].some(label => label.startsWith("Alternatives — "));
   const bridgeAssetClasses: BridgeClass[] = bridgeQuery.data
     ? [
         ...(bridgeQuery.data.assetClasses || []),
@@ -258,6 +263,7 @@ export default function Dashboard() {
           })),
         ...[...new Set(Object.values(DASHBOARD_ASSET_CLASS_LABELS))]
           .filter(label => !linkedBridgeLabels.has(label) &&
+            !(label === "Alternatives" && hasAlternativeCategoryRows) &&
             !Object.keys(data.typeBreakdown || {}).some(name => dashboardAssetClassLabel(name) === label))
           .map(label => ({
             assetClass: label, currency: "—", startValue: null, endValue: null,
