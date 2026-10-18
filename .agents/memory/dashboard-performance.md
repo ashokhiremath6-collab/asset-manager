@@ -3,6 +3,12 @@ name: Dashboard performance
 description: Non-obvious performance constraints for dashboard data loading after audited holding corrections.
 ---
 
+Slow Dashboard Bridge delivery needs progress before the completed financial report.
+
+**Why:** Production bridge requests logged successful server responses after 30–51 seconds while the browser reported failure. Published request timeouts can precede completion; server HTTP 200 alone does not prove browser delivery.
+
+**How to apply:** Keep opt-in streamed bridge transport compatible with ordinary JSON callers. Progress is never a partial report. Preserve explicit failures, end streams on completion/disconnect, and never solve a transport problem by rewriting financial data.
+
 Dashboard loading must batch holding-correction overlays by tenant and family and run independent source reads concurrently. Do not query corrections once per portfolio, asset bucket, or holding.
 
 **Why:** With a real 250+ holding workspace, serial correction/source reads pushed the dashboard endpoint to roughly 31–32 seconds, while an empty workspace returned in milliseconds.

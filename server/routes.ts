@@ -82,6 +82,7 @@ import { storage } from "./storage";
 import { activeStockTransactionPredicate, removeDirectStockHolding, stockRemovalRequest, StockRemovalError } from "./direct-stock-removal";
 import { moveStockToPrivateInvestment, previewStockPrivateInvestmentMove, StockPrivateInvestmentMoveError } from "./stock-private-investment-move";
 import { dashboardActivityCash } from "@shared/dashboard-activity-cash";
+import { startBridgeJsonStream } from "./bridge-json-stream";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { isReviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
 import { isReviewedJyotiExitedHolding } from "./reviewed-jyoti-history";
@@ -13020,8 +13021,11 @@ export async function registerRoutes(
       return { report, equityNames };
   };
   const periodPerformanceHandler = async (req: Request, res: Response) => {
+    let stream: ReturnType<typeof startBridgeJsonStream> | null = null;
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      // Opt-in transport only; tenant/date checks, evidence and calculation stay unchanged.
+      if (req.path.endsWith("/dashboard/bridge") && req.query.stream === "1") stream = startBridgeJsonStream(res);
       const { report } = await computePeriodPerformance(req, tenantId);
       if (!req.path.endsWith("/dashboard/bridge")) {
         res.json(report);
@@ -13044,7 +13048,7 @@ export async function registerRoutes(
       const aprilCurrencyTotals = aprilWorkingWindow
         ? bridge.currencyTotals.map(row => ({ ...row, complete: false, totalDelta: null }))
         : bridge.currencyTotals;
-      res.json({
+      const result = {
         ...bridge,
         inrSheet: aprilWorkingWindow
           ? { ...inrSheet, total: { ...inrSheet.total, complete: false, change: null } }
@@ -13063,10 +13067,14 @@ export async function registerRoutes(
           classes: baseline[0].classes, lrsDetail: baseline[0].lrsDetail, total: baseline[0].total,
           reviewedAt: baseline[0].createdAt,
         } : null,
-      });
+      };
+      if (stream) stream.complete(result);
+      else res.json(result);
     } catch (err: any) {
       console.error("[period-performance] Error:", err);
-      res.status(err.status === 400 ? 400 : 500).json({ message: err.message || "Failed to build period performance report" });
+      if (stream) stream.fail(err.status === 400 ? 400 : 500,
+        err.status === 400 ? err.message : "Could not calculate the bridge. No financial records were changed. Please retry.");
+      else res.status(err.status === 400 ? 400 : 500).json({ message: err.message || "Failed to build period performance report" });
     }
   };
   app.get("/api/pms/period-performance", async (req: Request, res: Response) => {

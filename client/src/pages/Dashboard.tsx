@@ -23,7 +23,6 @@ import { currentIstIsoDate } from "../../../shared/ist-date";
 import { dashboardAssetClassLabel, DASHBOARD_ASSET_CLASS_LABELS } from "../../../shared/dashboard-bridge";
 import { AprilOpeningReview } from "@/components/AprilOpeningReview";
 import { PortfolioPeriodEstimate } from "@/components/PortfolioPeriodEstimate";
-import { DashboardActivityList } from "@/components/DashboardActivityList";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -119,13 +118,7 @@ export default function Dashboard() {
     staleTime: 60 * 1000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    enabled: showReconciliation && range.startDate <= range.endDate,
-  });
-
-  const activityQuery = useQuery({
-    queryKey: ["dashboard-activity", range.startDate, range.endDate, idsKey],
-    queryFn: () => api.getDashboardActivity(range.startDate, range.endDate, entityIds, includeUnassigned),
-    staleTime: 60 * 1000,
+    retry: false,
     enabled: showReconciliation && range.startDate <= range.endDate,
   });
 
@@ -404,7 +397,7 @@ export default function Dashboard() {
            Could not refresh the bridge. The last successful result remains below and has not been updated.
          </div>}
          {bridgeQuery.isLoading ? (
-            <div className="space-y-2 p-4"><Skeleton className="h-8 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
+            <div className="space-y-2 p-4"><p role="status" className="text-sm text-muted-foreground">Calculating bridge… The report will appear when the calculation finishes.</p><Skeleton className="h-8 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
          ) : bridgeQuery.isError && !bridgeQuery.data ? (
            <div className="flex flex-col items-start gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
              <div role="alert"><p className="text-sm font-medium">The reconciliation could not be loaded.</p>
@@ -492,43 +485,10 @@ export default function Dashboard() {
                  </p>}
                  <p className="text-xs text-muted-foreground">{bridgeQuery.data.inrSheet?.note} The dated subtotal adds the asset rows; the top closing uses the current dashboard when To is today. A carried-forward valuation is an estimate, not a fresh quote. A dash means unavailable, not zero; a known subtotal excludes missing history.</p>
               </div>
-              <details className="border-t" data-testid="bridge-supporting-details">
-                <summary className="cursor-pointer px-5 py-3 text-sm font-medium">Review valuation dates, FX and missing history</summary>
-                <div className="space-y-3 border-t p-4 text-xs">
-                   {inrBridgeClasses.flatMap((asset: any) => asset.rows || []).map((row: any) =>
-                    <div key={row.key} className="border-b pb-2 last:border-0">
-                      <p className="font-medium">{row.name} · {dashboardAssetClassLabel(row.assetClass)}</p>
-                      <p className="text-muted-foreground" data-private>Opening {row.startValue == null ? "unavailable" : formatCurrency(row.startValue, "INR")}
-                        {" · "}Closing {row.endValue == null ? "unavailable" : formatCurrency(row.endValue, "INR")}
-                         {row.valuationEstimated && ` · Carried forward from ${row.startValuationDate || "unknown"} / ${row.endValuationDate || "unknown"}`}
-                        {row.sourceCurrency !== "INR" && row.startFx.rate != null && row.endFx.rate != null &&
-                          ` · ${row.sourceCurrency}/INR rates ${row.startFx.rate.toFixed(4)} (${formatAssetDate(row.startFx.date)}) → ${row.endFx.rate.toFixed(4)} (${formatAssetDate(row.endFx.date)})`}
-                      </p>
-                      {row.reasons?.length > 0 && <p className="text-amber-700">{row.reasons.join(" · ")}</p>}
-                    </div>)}
-                  {bridgeAssetClasses.filter(asset => asset.currency === "—").map(asset =>
-                    <p key={asset.assetClass} className="text-amber-700">{asset.assetClass}: {asset.details?.[0]?.reasons?.join(" · ") || "No dated records in this scope."}</p>)}
-                  {(bridgeQuery.data.warnings || []).map((warning: string, index: number) =>
-                    <p key={index} className="text-muted-foreground">{warning}</p>)}
-                  {(bridgeQuery.data.excludedAssetClasses || []).map((excluded: { assetClass: string; reason: string }) =>
-                    <p key={excluded.assetClass} className="text-amber-700">{dashboardAssetClassLabel(excluded.assetClass)}: {excluded.reason}</p>)}
-                </div>
-              </details>
            </>
          ) : null}
        </section>
 
-        <details className="rounded-xl border bg-card shadow-sm" data-testid="section-action-feed">
-          <summary className="cursor-pointer border-b px-5 py-3 text-sm font-semibold">
-            Recorded activity · {formatAssetDate(range.startDate)} — {formatAssetDate(range.endDate)}
-           {activityQuery.isFetching && <RefreshCw className="size-3.5 animate-spin text-muted-foreground" />}
-          </summary>
-         {activityQuery.isLoading ? <div className="space-y-3 p-5">{[1, 2, 3].map(item => <Skeleton key={item} className="h-10 w-full" />)}</div> :
-           activityQuery.isError ? <div className="flex items-center justify-between p-5"><p className="text-sm text-muted-foreground">The action feed is temporarily unavailable.</p><Button variant="outline" size="sm" onClick={() => activityQuery.refetch()}>Retry</Button></div> :
-           activityQuery.data?.items?.length ? <DashboardActivityList items={activityQuery.data.items}
-             renderAmount={(value, currency) => <SignedAmount value={value} currency={currency} />}
-           /> : <div className="p-8 text-center"><p className="text-sm font-medium">No recorded actions in this window</p><p className="mt-1 text-xs text-muted-foreground">Change the reconciliation dates to inspect another period.</p></div>}
-        </details>
           </div>
         </DialogContent>
       </Dialog>

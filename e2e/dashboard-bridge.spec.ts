@@ -1,0 +1,60 @@
+import { expect, test } from "@playwright/test";
+
+test("streamed bridge shows asset-class opening, closing and change without transactions or holding detail", async ({ page }) => {
+  const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
+  const activityRequests: string[] = [];
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.url().includes("/api/dashboard/activity")) activityRequests.push(request.url());
+    if (!["GET", "HEAD"].includes(request.method())) writes.push(request.url());
+  });
+  await page.route("**/api/**", route => route.fulfill(json([])));
+  await page.route("**/api/dashboard?*", route => route.fulfill(json({
+    hasSnapshot: true, totalValue: 110, grandTotal: 110, valuationComplete: true,
+    holdingsCount: 1, portfolioCount: 1, privateInvestmentsCount: 0, watchlistCount: 0, themesCount: 0,
+    typeBreakdown: { "Direct Equity": 110 }, portfolioBreakdown: [], entityBreakdown: [],
+    topPositions: [], biggestMovers: [],
+  })));
+  await page.route("**/api/dashboard", route => route.fulfill(json({
+    hasSnapshot: true, totalValue: 110, grandTotal: 110, valuationComplete: true,
+    holdingsCount: 1, portfolioCount: 1, privateInvestmentsCount: 0, watchlistCount: 0, themesCount: 0,
+    typeBreakdown: { "Direct Equity": 110 }, portfolioBreakdown: [], entityBreakdown: [],
+    topPositions: [], biggestMovers: [],
+  })));
+  let release: (() => void) | undefined;
+  await page.route("**/api/dashboard/bridge?*", async route => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get("stream")).toBe("1");
+    await new Promise<void>(resolve => { release = resolve; });
+    const start = url.searchParams.get("startDate"), end = url.searchParams.get("endDate");
+    const report = {
+      assetClasses: [{ assetClass: "Direct Equity", currency: "INR", startValue: 100, endValue: 110,
+        complete: true, details: [{ name: "Hidden holding evidence" }] }],
+      excludedAssetClasses: [], warnings: [],
+      inrSheet: { openingDate: start, endDate: end, note: "Test dated evidence",
+        classes: [{ assetClass: "Direct Equity", startValue: 100, endValue: 110, change: 10, complete: true,
+          rows: [{ key: "hidden", name: "Hidden holding evidence" }] }],
+        total: { startValue: 100, endValue: 110, change: 10, complete: true } },
+    };
+    await route.fulfill({ contentType: "application/x-ndjson",
+      body: `{"type":"progress"}\n${JSON.stringify({ type: "result", report })}\n` });
+  });
+  await page.goto("/dashboard-bridge-test.html");
+  await page.getByTestId("button-open-reconciliation").click();
+  await expect(page.getByRole("status")).toContainText("Calculating bridge");
+  await expect.poll(() => !!release).toBe(true);
+  release!();
+  const dialog = page.getByRole("dialog");
+  const table = page.getByTestId("bridge-sheet-INR");
+  await expect(table).toBeVisible();
+  const equity = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Direct Equity", exact: true }) });
+  await expect(equity).toContainText("₹100");
+  await expect(equity).toContainText("₹110");
+  await expect(equity).toContainText("+₹10");
+  await expect(page.getByTestId("bridge-sheet-total-INR")).toBeVisible();
+  await expect(dialog.getByText("Hidden holding evidence")).toHaveCount(0);
+  await expect(page.getByTestId("bridge-supporting-details")).toHaveCount(0);
+  await expect(page.getByTestId("section-action-feed")).toHaveCount(0);
+  expect(activityRequests).toEqual([]);
+  expect(writes).toEqual([]);
+});

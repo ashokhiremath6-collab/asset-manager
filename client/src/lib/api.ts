@@ -1,6 +1,7 @@
 import { uploadBankStatementPreview } from "./bank-statement-upload";
 import { queryClient } from "./queryClient";
 import { submitReviewedPmsStatement } from "./pms-statement-submit";
+import { fetchDashboardBridge } from "./dashboard-bridge-stream";
 
 const API_BASE = "/api";
 const PMS_PARSE_TIMEOUT_MS = 105_000;
@@ -224,10 +225,10 @@ export const api = {
   getDashboard: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
     fetchAPI(`/dashboard${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),
   getDashboardBridge: (startDate: string, endDate: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
-    const query = new URLSearchParams({ startDate, endDate });
+    const query = new URLSearchParams({ startDate, endDate, stream: "1" });
     if (entityIds && entityIds.length) query.set("entityIds", entityIds.join(","));
     if (includeUnassigned) query.set("includeUnassigned", "1");
-    return fetchAPI(`/dashboard/bridge?${query.toString()}`);
+    return fetchDashboardBridge(`${API_BASE}/dashboard/bridge?${query.toString()}`);
   },
   previewAprilOpening: async (file: File) => {
     const form = new FormData();

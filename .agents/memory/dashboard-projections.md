@@ -5,6 +5,12 @@ description: Durable storage and valuation rules for dashboard activity feeds an
 
 Dashboard activity feeds and net-worth bridges must be computed on demand from existing audit ledgers, snapshots, valuations, and cash-flow evidence. Do not add derived feed-history tables, bridge-history tables, or duplicate daily rollups merely to render these views.
 
+The Dashboard Bridge dialog is an asset-class summary: opening value, closing value, change and totals. Do not place holding-level details or the recorded-activity feed in this dialog.
+
+**Why:** On 2026-10-18 the user explicitly requested an asset-class-wise bridge, not a detailed breakdown.
+
+**How to apply:** Preserve the financial calculation and class-level coverage/estimate labels. Transaction evidence remains in its native ledgers; hiding it here must not change or reopen reconciliations.
+
 Activity fill grouping is presentation-only and must not reopen or require another reconciliation.
 
 **Why:** The user approved expandable contract-note summaries on 2026-10-18 specifically on the condition that previously reconciled history would remain final.
