@@ -126,7 +126,7 @@ function ActivityAmount({ item }: { item: MonthlyActivityItem }) {
 }
 
 function groupedRows(items: MonthlyActivityItem[]) {
-  return groupDashboardActivity(items as DashboardActivityItem[]).map(group => ({
+  return groupDashboardActivity(items as DashboardActivityItem[], { consolidateDailyTrades: true }).map(group => ({
     ...group,
     item: {
       ...group.item,
@@ -163,7 +163,7 @@ function ActivityRow({ group }: { group: EntityActivity["groups"][number] }) {
         <details className="col-span-3 -mx-3 mt-1 border-t border-border/60 px-3 pt-2 sm:col-span-4 sm:-mx-4 sm:px-4">
           <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
             <ChevronDown className="h-3.5 w-3.5 transition-transform [details[open]_&]:rotate-180" aria-hidden="true" />
-            {group.fills.length} contract-note fills
+            {group.fills.length} line items
           </summary>
           <div className="mt-2 space-y-1.5 border-l border-border pl-3">
             {group.fills.map(fill => (
@@ -287,7 +287,7 @@ export function DashboardMonthlyActivity({
                 <span className="flex min-w-0 items-center gap-2">
                   <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" />
                   <span className="truncate text-sm font-semibold text-foreground" data-private>{entity.label}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{entity.items.length} {entity.items.length === 1 ? "record" : "records"}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{entity.groups.length} {entity.groups.length === 1 ? "activity" : "activities"}</span>
                 </span>
                 <span className="grid gap-x-5 gap-y-0.5 pl-6 text-xs sm:grid-cols-2 sm:pl-0">
                   <CurrencyTotals items={entity.items} />

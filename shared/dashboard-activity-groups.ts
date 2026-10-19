@@ -17,14 +17,25 @@ const sumKnown = (items: DashboardActivityItem[], key: "amount" | "amountInr") =
     ? items.reduce((sum, item) => sum + item[key]!, 0) : null;
 
 /** Presentation only: no matching, reconciliation, filtering or source mutation. */
-export function groupDashboardActivity(items: DashboardActivityItem[]): DashboardActivityGroup[] {
+export function groupDashboardActivity(items: DashboardActivityItem[], options?: { consolidateDailyTrades?: boolean }): DashboardActivityGroup[] {
   const groups: DashboardActivityGroup[] = [];
   const byTrade = new Map<string, DashboardActivityGroup>();
   for (const item of items) {
     // Legacy responses without exact source/book identity remain itemized.
     const groupable = !!item.contractNoteImportId && !!item.portfolioId && !!item.currency &&
       !item.isCorrection && !item.isReversal && (item.action === "BUY" || item.action === "SELL");
-    const key = groupable ? JSON.stringify([
+    const dailyGroupable = options?.consolidateDailyTrades && !item.isReversal &&
+      !!item.currency && !!(item.portfolioId || item.accountName) &&
+      ["BUY", "SELL", "SUBSCRIPTION", "CONTRIBUTION", "INVESTMENT", "REDEMPTION", "WITHDRAWAL",
+        "CAPITAL_DISTRIBUTION", "DISTRIBUTION", "PRINCIPAL_REPAYMENT", "SWITCH_IN", "SWITCH_OUT"].includes(item.action);
+    // Monthly verification already receives effective corrected rows. Consolidate
+    // their display even across notes or when a legacy row has no note link.
+    // This sums every line; it never deduplicates or changes financial history.
+    const key = dailyGroupable ? JSON.stringify([
+      "daily", item.portfolioId || null, item.accountName || null,
+      item.entityId || item.entityName || null, item.currency, item.date, item.action, item.assetClass,
+      item.isin ? ["isin", item.isin] : item.ticker ? ["ticker", item.ticker] : ["name", item.name.trim().toLowerCase()],
+    ]) : groupable ? JSON.stringify([
       item.contractNoteImportId, item.portfolioId, item.entityId || null, item.entityName || null,
       item.currency, item.date, item.action, item.assetClass,
       item.isin || null, item.ticker || null, item.name,

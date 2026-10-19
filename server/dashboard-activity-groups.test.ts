@@ -38,3 +38,33 @@ test("unknown amounts remain unavailable, native currencies are separate, and ze
     fill("b", { fxDate: "2026-09-16", fxRateToInr: 89 })]);
   assert.equal(fx.mixedFx, true); assert.equal(fx.item.fxDate, null);
 });
+
+test("monthly daily summaries consolidate effective corrections, legacy lines and separate contract notes without changing totals", () => {
+  const items = Array.from({ length: 1527 }, (_, i) => fill(`fill-${i}`, {
+    contractNoteImportId: i % 3 ? `note-${i % 5}` : null,
+    isCorrection: i % 2 === 0,
+    entityName: i % 2 ? "Owner" : "OWNER",
+    name: i % 2 ? "IRB INVIT FUND" : "IRB InvIT Fund",
+    amount: i + 1, amountInr: i + 1,
+  }));
+  const original = JSON.stringify(items);
+  const groups = groupDashboardActivity(items, { consolidateDailyTrades: true });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].fills.length, 1527);
+  assert.equal(groups[0].item.amount, items.reduce((s, r) => s + r.amount!, 0));
+  assert.equal(JSON.stringify(items), original);
+});
+
+test("monthly consolidation preserves owner, account, book, currency, date, security and action boundaries", () => {
+  for (const patch of [
+    { entityId: "other" }, { portfolioId: "other" }, { accountName: "other account" },
+    { currency: "USD" }, { date: "2026-09-18" }, { isin: "OTHER" },
+    { action: "BUY" }, { assetClass: "Debt Funds" }, { isReversal: true },
+  ] satisfies Partial<DashboardActivityItem>[]) {
+    assert.equal(groupDashboardActivity([fill("a"), fill("b", patch)], { consolidateDailyTrades: true }).length, 2);
+  }
+  const [unknown] = groupDashboardActivity([fill("a", { amount: null }), fill("b")], { consolidateDailyTrades: true });
+  assert.equal(unknown.item.amount, null);
+  assert.equal(groupDashboardActivity([fill("a", { portfolioId: null, contractNoteImportId: null }),
+    fill("b", { portfolioId: null, contractNoteImportId: null })], { consolidateDailyTrades: true }).length, 2);
+});

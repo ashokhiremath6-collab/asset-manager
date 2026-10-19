@@ -9,7 +9,7 @@ const rows = [
     amount: 25, amountInr: 25, entityId: "owner", entityName: "Owner", kind: "Partial redemption", direction: "withdrawal" },
   ...[10, 20].map((amount, i) => ({ id: `fill${i}`, date: "2026-10-07", action: "SELL", name: "Sample Stock", assetClass: "Direct Equity", currency: "INR",
     amount, amountInr: amount, entityId: "owner", entityName: "Owner", kind: i ? "Full redemption" : "Partial redemption", direction: "withdrawal",
-    contractNoteImportId: "note", portfolioId: "stocks", isin: "INE123456789" })),
+    contractNoteImportId: i ? null : "note", isCorrection: !!i, portfolioId: "stocks", isin: "INE123456789" })),
   { id: "usd", date: "2026-10-08", action: "INVESTMENT", name: "Sample PE", assetClass: "Private Equity", currency: "USD",
     amount: -200, amountInr: null, entityId: "other", entityName: "Other", kind: "Additional investment", direction: "investment" },
 ];
@@ -38,7 +38,9 @@ test("current month groups entities/fills and keeps native currency totals separ
   await expect(owner).toContainText("Partial redemption");
   await expect(owner).toContainText("Full redemption");
   await expect(panel.getByText("Sample Stock", { exact: true })).toHaveCount(1);
-  await owner.getByText("2 contract-note fills").click();
+  await expect(owner.locator("summary").first()).toContainText("4 activities");
+  await expect(owner.getByText("₹10", { exact: true })).not.toBeVisible();
+  await owner.getByText("2 line items").click();
   await expect(owner.getByText("₹10", { exact: true })).toBeVisible();
   await expect(owner.getByText("₹20", { exact: true })).toBeVisible();
   await expect(panel.getByText("USD", { exact: true })).toBeVisible();

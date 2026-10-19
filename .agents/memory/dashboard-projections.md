@@ -9,7 +9,7 @@ Monthly entity activity is an entry-verification view, not a new reconciliation 
 
 **Why:** The user requested one dashboard view to verify monthly entries without revisiting every asset class. Internal switches and redemptions must not become external additions or expense withdrawals in portfolio XIRR.
 
-**How to apply:** Resolve corrections before month selection, preserve reviewed ledgers, group exact contract-note fills, and total only the displayed scoped records in separate native currencies. Do not synthesize transactions from imported position values or infer a full exit from cash alone.
+**How to apply:** Resolve corrections before month selection, preserve reviewed ledgers, and consolidate monthly lines for the same day, owner, book/account, security, currency and action—even across contract notes and effective corrections. Keep original lines collapsed underneath and show the consolidated activity count, not the fill count. The user reiterated that raw repeated line items are not an acceptable dashboard summary. Total only the displayed scoped records in separate native currencies. Do not synthesize transactions from imported position values or infer a full exit from cash alone.
 
 The Dashboard Bridge dialog is an asset-class summary: opening value, closing value, change and totals. Do not place holding-level details or the recorded-activity feed in this dialog.
 
