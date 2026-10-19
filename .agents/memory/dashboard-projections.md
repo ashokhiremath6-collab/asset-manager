@@ -5,6 +5,12 @@ description: Durable storage and valuation rules for dashboard activity feeds an
 
 Dashboard activity feeds and net-worth bridges must be computed on demand from existing audit ledgers, snapshots, valuations, and cash-flow evidence. Do not add derived feed-history tables, bridge-history tables, or duplicate daily rollups merely to render these views.
 
+Monthly entity activity is an entry-verification view, not a new reconciliation process or a measure of external portfolio contributions. Include recorded investments and capital withdrawals across native ledgers; keep income and ordinary bank spending separate.
+
+**Why:** The user requested one dashboard view to verify monthly entries without revisiting every asset class. Internal switches and redemptions must not become external additions or expense withdrawals in portfolio XIRR.
+
+**How to apply:** Resolve corrections before month selection, preserve reviewed ledgers, group exact contract-note fills, and total only the displayed scoped records in separate native currencies. Do not synthesize transactions from imported position values or infer a full exit from cash alone.
+
 The Dashboard Bridge dialog is an asset-class summary: opening value, closing value, change and totals. Do not place holding-level details or the recorded-activity feed in this dialog.
 
 When Alternatives category rows exist, omit the empty generic Alternatives placeholder. Preserve actual uncategorized holdings and category values.

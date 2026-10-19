@@ -246,6 +246,12 @@ export const api = {
     if (includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/dashboard/activity?${query.toString()}`);
   },
+  getDashboardMonthlyActivity: (month: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
+    const query = new URLSearchParams({ month });
+    if (entityIds?.length) query.set("entityIds", entityIds.join(","));
+    if (includeUnassigned) query.set("includeUnassigned", "1");
+    return fetchAPI(`/dashboard/monthly-activity?${query}`) as Promise<import("@shared/dashboard-monthly-activity").DashboardMonthlyActivity>;
+  },
 
   // Portfolios
   getPortfolios: () => fetchAPI("/portfolios"),

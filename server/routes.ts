@@ -82,6 +82,9 @@ import { storage } from "./storage";
 import { activeStockTransactionPredicate, removeDirectStockHolding, stockRemovalRequest, StockRemovalError } from "./direct-stock-removal";
 import { moveStockToPrivateInvestment, previewStockPrivateInvestmentMove, StockPrivateInvestmentMoveError } from "./stock-private-investment-move";
 import { dashboardActivityCash } from "@shared/dashboard-activity-cash";
+import { dashboardMonthRange } from "@shared/dashboard-monthly-activity";
+import { buildDashboardMonthlyActivity } from "./dashboard-monthly-activity";
+import { loadDashboardMonthlyActivitySources } from "./dashboard-monthly-activity-store";
 import { startBridgeJsonStream } from "./bridge-json-stream";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { isReviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
@@ -11720,6 +11723,43 @@ export async function registerRoutes(
     } catch (err: any) {
       console.error("[direct-equity-complete-history] Error:", err);
       res.status(500).json({ message: err.message || "Could not build complete direct-stock history" });
+    }
+  });
+
+  app.get("/api/dashboard/monthly-activity", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const today = currentIstIsoDate();
+    const month = typeof req.query.month === "string" ? req.query.month : today.slice(0, 7);
+    const range = dashboardMonthRange(month, today);
+    if (!range) { res.status(400).json({ message: "Choose the current month or an earlier month" }); return; }
+    const selected = typeof req.query.entityIds === "string"
+      ? new Set(req.query.entityIds.split(",").map(id => id.trim()).filter(Boolean)) : null;
+    const includeUnassigned = req.query.includeUnassigned === "1";
+    try {
+      const sources = await withTenantDbContext(getUserId(req), tenantId,
+        tx => loadDashboardMonthlyActivitySources(tx, tenantId));
+      const valid = new Set(sources.entities.map((e: any) => e.id));
+      if (selected && (!selected.size || [...selected].some(id => !valid.has(id)))) {
+        res.status(400).json({ message: "One or more selected entities are not in this workspace" }); return;
+      }
+      const counts = new Map<string, number>();
+      for (const e of sources.entities) {
+        const name = e.name.trim().toUpperCase();
+        counts.set(name, (counts.get(name) || 0) + 1);
+      }
+      const names = new Set<string>(sources.entities
+        .filter((e: any) => (!selected || selected.has(e.id)) && counts.get(e.name.trim().toUpperCase()) === 1)
+        .map((e: any) => e.name.trim().toUpperCase()));
+      const items = buildDashboardMonthlyActivity({
+        ...sources, tenantId, ...range,
+        matchesEntity: (entityId, entityName) => matchesIdentitySafeEntityScope(
+          { entityId, entityName },
+          { entityIds: selected, uniqueEntityNames: selected ? names : null, includeUnassigned }),
+      });
+      res.json({ month, ...range, items });
+    } catch (error) {
+      console.error("[dashboard-monthly-activity] Could not read activity", error instanceof Error ? error.name : "UnknownError");
+      res.status(500).json({ message: "Could not load monthly investment activity. Please retry." });
     }
   });
 
