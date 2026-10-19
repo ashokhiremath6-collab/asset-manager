@@ -3,6 +3,12 @@ name: Dashboard performance
 description: Non-obvious performance constraints for dashboard data loading after audited holding corrections.
 ---
 
+Manually requested historical bridge calculations must not share the background refresh cancellation deadline.
+
+**Why:** The workspace updater's 20-second timeout repeatedly cancelled 33–50-second bridge reads, even while the server later logged HTTP 200. Keeping the transport alive alone did not prevent this client-side cancellation loop.
+
+**How to apply:** Mark manual reports separately from automatic source refreshes. Mark them stale without recalculating or cancelling them; explicit calculation updates the report. Clear retained manual reports on identity/workspace changes and cancel them at session cleanup.
+
 Slow Dashboard Bridge delivery needs progress before the completed financial report.
 
 **Why:** Production bridge requests logged successful server responses after 30–51 seconds while the browser reported failure. Published request timeouts can precede completion; server HTTP 200 alone does not prove browser delivery.

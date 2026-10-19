@@ -115,7 +115,10 @@ export default function Dashboard() {
   const bridgeQuery = useQuery({
     queryKey: ["dashboard-bridge", range.startDate, range.endDate, idsKey],
     queryFn: () => api.getDashboardBridge(range.startDate, range.endDate, entityIds, includeUnassigned),
-    staleTime: 60 * 1000,
+    staleTime: Infinity,
+    meta: { workspaceSync: "manual" },
+    refetchInterval: false,
+    refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
@@ -284,9 +287,11 @@ export default function Dashboard() {
             assetClass: asset.assetClass, startValue: null, endValue: null, change: null,
             complete: false, notInScope: asset.notInScope, excludedCount: asset.excludedCount,
           })),
-      ]
+      ].filter(asset => !(asset.notInScope && hasAlternativeCategoryRows &&
+        dashboardAssetClassLabel(asset.assetClass) === "Alternatives"))
     : [];
   const estimatedBridge = inrBridgeClasses.some(asset => (asset.estimatedCount || 0) > 0);
+  const bridgeChange = inrBridge?.total.change ?? inrBridge?.total.knownChange ?? null;
   const dashboardClosing = range.endDate === isoToday() && data.grandTotal != null &&
     Number.isFinite(Number(data.grandTotal)) ? Number(data.grandTotal) : null;
   const dashboardClasses = new Map<string, number>();
@@ -397,6 +402,7 @@ export default function Dashboard() {
 
          {bridgeQuery.isError && bridgeQuery.data && <div role="alert" className="px-5 py-3 text-sm text-amber-700">
            Could not refresh the bridge. The last successful result remains below and has not been updated.
+           <p className="text-xs">{(bridgeQuery.error as Error)?.message}</p>
          </div>}
          {bridgeQuery.isLoading ? (
             <div className="space-y-2 p-4"><p role="status" className="text-sm text-muted-foreground">Calculating bridge… The report will appear when the calculation finishes.</p><Skeleton className="h-8 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
@@ -438,7 +444,7 @@ export default function Dashboard() {
                            </th>
                            <td className="border-b px-2 py-2 text-right" data-private>{netWorthOpening == null ? "—" : <AmountWithTooltip value={netWorthOpening} currency="INR" />}</td>
                            <td className="border-b px-2 py-2 text-right" data-private>{netWorthClosing == null ? "—" : <AmountWithTooltip value={netWorthClosing} currency="INR" />}</td>
-                           <td className="border-b px-3 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.change == null ? "—" : <SignedAmount value={bridgeQuery.data.inrSheet.total.change} />}</td>
+                           <td className="border-b px-3 py-2 text-right" data-private>{bridgeChange == null ? "—" : <><SignedAmount value={bridgeChange} />{!inrBridge.total.complete && <span className="block text-[10px] font-normal text-amber-700">Partial change · covered positions only</span>}</>}</td>
                         </tr>
                          {inrBridgeClasses.map((asset: any) => <tr key={asset.assetClass} className="even:bg-muted/20">
                           <th scope="row" className="border-b px-3 py-2 text-left font-medium">
@@ -451,7 +457,7 @@ export default function Dashboard() {
                           </th>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency="INR" />}</td>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency="INR" />}</td>
-                          <td className="border-b px-3 py-2 text-right" data-private>{asset.change == null ? "—" : <SignedAmount value={asset.change} />}</td>
+                           <td className="border-b px-3 py-2 text-right" data-private>{(asset.change ?? asset.knownChange) == null ? "—" : <><SignedAmount value={asset.change ?? asset.knownChange} />{!asset.complete && <span className="block text-[10px] font-normal text-amber-700">Partial change · covered positions only</span>}</>}</td>
                         </tr>)}
                          <tr className="bg-muted/40 font-semibold" data-testid="bridge-sheet-asset-total-INR">
                            <th scope="row" className="px-3 py-2 text-left">
@@ -460,7 +466,7 @@ export default function Dashboard() {
                            </th>
                            <td className="px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.startValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.startValue} currency="INR" />}</td>
                            <td className="px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.endValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.endValue} currency="INR" />}</td>
-                            <td className="px-3 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.change == null ? "—" : <SignedAmount value={bridgeQuery.data.inrSheet.total.change} />}</td>
+                             <td className="px-3 py-2 text-right" data-private>{bridgeChange == null ? "—" : <><SignedAmount value={bridgeChange} />{!inrBridge.total.complete && <span className="block text-[10px] font-normal text-amber-700">Partial change · covered positions only</span>}</>}</td>
                          </tr>
                       </tbody>
                     </table>

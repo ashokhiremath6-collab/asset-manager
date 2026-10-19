@@ -9,6 +9,12 @@ The Dashboard Bridge dialog is an asset-class summary: opening value, closing va
 
 When Alternatives category rows exist, omit the empty generic Alternatives placeholder. Preserve actual uncategorized holdings and category values.
 
+Partial bridge changes must sum only positions with both supported boundary values and be labelled as covered-position changes, never the complete net-worth change.
+
+**Why:** Missing small positions otherwise blank every contribution and total; subtracting independently available boundary subtotals would instead invent zero balances for one-sided coverage.
+
+**How to apply:** Keep full-coverage completeness and unavailable positions unchanged. Expose matched-value change separately, retain actual boundary subtotals, and never promote this arithmetic into verified XIRR evidence.
+
 **Why:** On 2026-10-18 the user explicitly requested an asset-class-wise bridge, not a detailed breakdown.
 
 **How to apply:** Preserve the financial calculation and class-level coverage/estimate labels. Transaction evidence remains in its native ledgers; hiding it here must not change or reopen reconciliations.

@@ -73,6 +73,9 @@ export async function buildDatedInrBridge(
       endComplete: allRows.length > 0 && closing.length === allRows.length,
       change: available.length && allRows.length === available.length
         ? paise(available.reduce((sum, row) => sum + row.change!, 0)) : null,
+      // Pairwise coverage only: never subtract unrelated one-sided subtotals
+      // or silently assign zero to an unknown opening/closing value.
+      knownChange: available.length ? paise(available.reduce((sum, row) => sum + row.change!, 0)) : null,
       complete: allRows.length > 0 && allRows.length === available.length,
       availableCount: available.length,
       excludedCount: allRows.length - available.length,
@@ -125,6 +128,6 @@ export async function buildDatedInrBridge(
       change: totalChange,
       estimatedCount: rows.filter(row => row.status === "ok" && row.valuationEstimated).length,
     },
-    note: "Each asset-class change is its closing value minus its opening value, including cash movements and FX. When all positions reconcile, their changes sum to the net-worth change. Native values use dated FX for each selected date.",
+    note: "Each asset-class change is its closing value minus its opening value, including cash movements and FX. Partial changes include only positions with both opening and closing values; they exclude unresolved positions and need not equal the difference between independently available boundary subtotals. When all positions reconcile, their changes sum to the net-worth change. Native values use dated FX for each selected date.",
   };
 }

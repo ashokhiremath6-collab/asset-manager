@@ -1,7 +1,51 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { startWorkspaceSync } from "./workspace-sync";
+
+test("background refresh does not cancel or restart a manual bridge, but workspace changes clear it", async () => {
+  const originalWindow = globalThis.window, originalDocument = globalThis.document;
+  let scope = "first", bridgeReads = 0;
+  const fakeWindow = {
+    location: { href: "https://app.example.test/", origin: "https://app.example.test" },
+    fetch: async () => Response.json({ scope, revision: "1" }),
+    setInterval, clearInterval, setTimeout, clearTimeout,
+    addEventListener: () => {}, removeEventListener: () => {},
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: fakeWindow });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {},
+  } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  let finish!: (value: { value: number }) => void;
+  const sync = startWorkspaceSync(client, { intervalMs: 5, fallbackMs: 60_000 });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 15));
+    const key = ["dashboard-bridge", "2026-04-01", "2026-10-18"];
+    client.setQueryData(key, { value: 10 });
+    const calculation = client.fetchQuery({
+      queryKey: key, meta: { workspaceSync: "manual" }, staleTime: 0,
+      queryFn: () => { bridgeReads++; return new Promise<{ value: number }>(resolve => { finish = resolve; }); },
+    });
+    await sync.refresh();
+    assert.equal(bridgeReads, 1);
+    assert.equal(client.getQueryState(key)?.fetchStatus, "fetching");
+    assert.deepEqual(client.getQueryData(key), { value: 10 });
+    finish({ value: 20 });
+    assert.deepEqual(await calculation, { value: 20 });
+    await sync.refresh();
+    assert.equal(bridgeReads, 1, "a completed manual report is not silently recalculated");
+    assert.deepEqual(client.getQueryData(key), { value: 20 });
+    scope = "second";
+    for (let attempt = 0; attempt < 30 && client.getQueryData(key) !== undefined; attempt++)
+      await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(client.getQueryData(key), undefined, "another workspace must never inherit the retained report");
+  } finally {
+    sync.stop(); client.clear();
+    Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
+    Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
+  }
+});
 
 test("review requests do not refresh; committed statements acknowledge before a single deferred refresh", async () => {
   const originalWindow = globalThis.window;

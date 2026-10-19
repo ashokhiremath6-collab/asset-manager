@@ -31,6 +31,27 @@ function report(investments: PeriodInvestmentRow[]): DashboardBridgeInput {
   };
 }
 
+test("partial change pairs covered positions instead of subtracting unrelated boundary subtotals", async () => {
+  const oneSided: PeriodInvestmentRow = { ...investment("one-sided", "INR", 0, 900),
+    status: "unavailable", boundaryValuesIndependent: true, startValue: null };
+  const missing: PeriodInvestmentRow = { ...investment("missing", "INR", 0, 0),
+    status: "unavailable", startValue: null, endValue: null };
+  const sheet = await buildDatedInrBridge(report([
+    investment("covered", "INR", 100, 110), oneSided, missing,
+  ]), fx({}));
+  assert.equal(sheet.total.complete, false);
+  assert.equal(sheet.total.startValue, 100);
+  assert.equal(sheet.total.endValue, 1010);
+  assert.equal(sheet.total.change, null);
+  assert.equal(sheet.total.knownChange, 10, "the unknown opening must not be treated as zero");
+  assert.equal(sheet.classes[0].knownChange, 10);
+  assert.match(sheet.note, /only positions with both opening and closing values/);
+  const zero = await buildDatedInrBridge(report([investment("zero", "INR", 0, 0), missing]), fx({}));
+  assert.equal(zero.total.knownChange, 0);
+  const unknown = await buildDatedInrBridge(report([missing]), fx({}));
+  assert.equal(unknown.total.knownChange, null);
+});
+
 function fx(rates: Record<string, number>): (currency: string, date: string) => Promise<DatedFxResult> {
   return async (currency, date) => {
     const rate = rates[`${currency}:${date}`];

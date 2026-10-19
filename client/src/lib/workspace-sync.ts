@@ -22,6 +22,10 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
   let uncertainSave = false;
   const status = (value: SyncStatus) => { if (!stopped) options.onStatus?.(value); };
   const predicate = (query: { queryKey: readonly unknown[] }) => isWorkspaceDataQuery(query.queryKey);
+  const manual = (query: { queryKey: readonly unknown[]; meta?: Record<string, unknown> }) =>
+    predicate(query) && query.meta?.workspaceSync === "manual";
+  const automatic = (query: { queryKey: readonly unknown[]; meta?: Record<string, unknown> }) =>
+    predicate(query) && !manual(query);
   const hadCachedData = client.getQueryCache().getAll().some(query => predicate(query) && query.state.data !== undefined);
   const hasUnfinishedInitialRead = () => client.getQueryCache().getAll().some(query =>
     predicate(query) && query.getObserversCount() > 0 &&
@@ -54,7 +58,7 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
         refreshIsVisible = true;
         status({ state: "refreshing" });
       }
-      if (interrupt) void client.cancelQueries({ predicate });
+      if (interrupt) void client.cancelQueries({ predicate: automatic });
       return running;
     }
     refreshIsVisible = !quiet;
@@ -66,11 +70,15 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
           pending = false;
           // Discard reads started before the write, even if their fetch ignores
           // AbortSignal. The query promise is cancelled before new reads start.
-          await client.cancelQueries({ predicate });
+          await client.cancelQueries({ predicate: automatic });
           try {
-            await invalidate(query => predicate(query) && isWorkspaceIndexQuery(query.queryKey));
-            await invalidate(query => predicate(query) && isWorkspaceSourceQuery(query.queryKey) && !isWorkspaceIndexQuery(query.queryKey));
-            await invalidate(query => predicate(query) && !isWorkspaceSourceQuery(query.queryKey));
+            await invalidate(query => automatic(query) && isWorkspaceIndexQuery(query.queryKey));
+            await invalidate(query => automatic(query) && isWorkspaceSourceQuery(query.queryKey) && !isWorkspaceIndexQuery(query.queryKey));
+            await invalidate(query => automatic(query) && !isWorkspaceSourceQuery(query.queryKey));
+            // A saved change may stale a report, but must not interrupt or
+            // silently recalculate its selected historical period.
+            if (client.getQueryCache().getAll().some(manual))
+              await client.invalidateQueries({ predicate: manual, refetchType: "none" });
           } catch (error) {
             // Existing onSuccess handlers may supersede a refresh. Reconcile
             // again instead of labelling that intentional cancellation a failure.
@@ -83,7 +91,7 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
           ? { state: "error", uncertainSave: true, message: "A save could not be confirmed. Data has been refreshed; check the record before submitting it again." }
           : { state: "idle" });
       } catch {
-        void client.cancelQueries({ predicate });
+        void client.cancelQueries({ predicate: automatic });
         status({ state: "error", message: "Displayed data could not be fully refreshed. A saved change may not be visible yet. Retry the refresh—not the save." });
       } finally { running = null; refreshIsVisible = false; }
     })();
@@ -96,7 +104,7 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
     // bursts of writes (e.g. a multi-section import) into one refresh.
     if (running) {
       pending = true;
-      void client.cancelQueries({ predicate });
+      void client.cancelQueries({ predicate: automatic });
     }
     if (writeRefreshTimer !== null) window.clearTimeout(writeRefreshTimer);
     writeRefreshTimer = window.setTimeout(() => {
@@ -141,6 +149,13 @@ export function startWorkspaceSync(client: QueryClient, options: Options = {}) {
       if (typeof next.scope !== "string" || !/^\d+$/.test(next.revision)) throw new Error("Invalid revision");
       const changed = scope !== null && (scope !== next.scope || revision !== next.revision);
       const initial = scope === null;
+      // Manual reports are excluded from ordinary refresh, not from identity
+      // changes. Never retain another session/workspace's calculated report.
+      if (((initial && hadCachedData) || (scope !== null && scope !== next.scope)) &&
+          client.getQueryCache().getAll().some(manual)) {
+        await client.cancelQueries({ predicate: manual });
+        client.removeQueries({ predicate: manual });
+      }
       scope = next.scope; revision = next.revision;
       // A fresh login is already loading its queries. Don't start a duplicate
       // expensive dashboard calculation merely to establish the revision baseline.

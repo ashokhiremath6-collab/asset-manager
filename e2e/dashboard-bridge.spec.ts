@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-for (const categorizedAlternatives of [false, true]) {
+for (const categorizedAlternatives of [false, true, "partial"]) {
 test(`streamed bridge shows asset-class values without duplicate Alternatives or holding detail (categories=${categorizedAlternatives})`, async ({ page }) => {
-  const closingTotal = categorizedAlternatives ? 140 : 110;
+  const partial = categorizedAlternatives === "partial";
+  const closingTotal = (categorizedAlternatives ? 140 : 110) + (partial ? 20 : 0);
+  const expectedChange = partial ? "+₹30" : "+₹10";
   const alternativeClass = { assetClass: "Alternatives — Debentures", currency: "INR",
     startValue: 30, endValue: 30, change: 0, complete: true, details: [], rows: [] };
   const typeBreakdown = { "Direct Equity": 110, ...(categorizedAlternatives ? { "Alternatives — Debentures": 30 } : {}) };
@@ -43,6 +45,20 @@ test(`streamed bridge shows asset-class values without duplicate Alternatives or
           ...(categorizedAlternatives ? [alternativeClass] : [])],
         total: { startValue: closingTotal - 10, endValue: closingTotal, change: 10, complete: true } },
     };
+    if (categorizedAlternatives) report.inrSheet.classes.push({
+      assetClass: "Alternatives", notInScope: true, startValue: null, endValue: null,
+      change: null, complete: false, rows: [], excludedCount: 0,
+    } as any);
+    if (partial) {
+      report.inrSheet.classes.push({
+        assetClass: "SHORT_TERM_FUNDS", startValue: 0, endValue: 20,
+        change: null, knownChange: 20, complete: false, excludedCount: 1, rows: [],
+      } as any);
+      Object.assign(report.inrSheet.total, {
+        startValue: closingTotal - 30, endValue: closingTotal, change: null,
+        knownChange: 30, complete: false,
+      });
+    }
     await route.fulfill({ contentType: "application/x-ndjson",
       body: `{"type":"progress"}\n${JSON.stringify({ type: "result", report })}\n` });
   });
@@ -62,8 +78,14 @@ test(`streamed bridge shows asset-class values without duplicate Alternatives or
   // Independent class marks remain usable even if the live dashboard differs;
   // its extra value must not become a synthetic asset or suppress the change.
   await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText(`₹${closingTotal}`);
-  await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText("+₹10");
-  await expect(page.getByTestId("bridge-sheet-asset-total-INR")).toContainText("+₹10");
+  await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText(expectedChange);
+  await expect(page.getByTestId("bridge-sheet-asset-total-INR")).toContainText(expectedChange);
+  if (partial) {
+    const shortTerm = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Short-Term Funds/ }) });
+    await expect(shortTerm).toContainText("+₹20");
+    await expect(shortTerm).toContainText("Partial change");
+    await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText("Partial change");
+  }
   await expect(page.getByTestId("bridge-sheet-closing-gap-INR")).toHaveCount(0);
   await expect(dialog.getByText("Hidden holding evidence")).toHaveCount(0);
   await expect(page.getByTestId("bridge-supporting-details")).toHaveCount(0);
