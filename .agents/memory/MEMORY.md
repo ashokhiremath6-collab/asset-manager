@@ -1,6 +1,6 @@
 - [Alternative fund NAV boxes](alternative-fund-nav-boxes.md) — use labelled total NAV, not closing capital or per-unit NAV; preserve its explicit valuation date.
 - [Follow-up task discipline](followup-discipline.md) — only propose follow-ups that genuinely improve functioning; do not pad to fill slots.
-- [Encrypted PDF diagnosis](pdf-reading.md) — password protection can look like corrupt streams or missing pages; request an unlocked copy or first-page image.
+- [PDF reading safeguards](pdf-reading.md) — encrypted PDFs can look corrupt; table dates need visual column order, not PDF drawing order.
 - [Workspace sharing / tenant model](workspace-sharing-model.md) — single shared tenant; new registrants get no membership (invite-only); analyst role = view+edit; share = add tenant_member.
 - [Multi-tenant hardening gaps](tenant-hardening-gaps.md) — user deferred fixes but all future work must not widen gaps: partial RLS, legacy user_id routes; put tenant_id directly on new tables.
 - [Forecast engine gating](forecast-engine-gating.md) — /forecast advanced engine routing + payload field names must stay in lockstep with client classifyFinancialSector & ForecastTool reads.

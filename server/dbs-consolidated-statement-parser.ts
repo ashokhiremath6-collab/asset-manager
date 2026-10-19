@@ -40,8 +40,8 @@ const currencyFrom = (value: string) =>
   value.match(/\b(USD|SGD|EUR|GBP|AUD|HKD|JPY|CHF|CAD|NZD)\b/i)?.[1]?.toUpperCase();
 
 /** Extracts real positioned text rather than relying on PDF reading order. */
-export async function extractDbsPositionedPages(data: Uint8Array): Promise<DbsPositionedPage[]> {
-  const task = pdfjs.getDocument({ data });
+export async function extractDbsPositionedPages(data: Uint8Array, password?: string): Promise<DbsPositionedPage[]> {
+  const task = pdfjs.getDocument({ data, password });
   const doc = await task.promise;
   try {
     const pages: DbsPositionedPage[] = [];

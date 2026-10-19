@@ -18608,8 +18608,13 @@ RULES:
 - Convert all monetary amounts to plain numbers (no commas, no currency symbols)
 - If amounts are in lakhs/crores, convert to absolute numbers (1 Cr = 10000000, 1 L = 100000)
 - If IRR shows negative, keep it negative
+- Return null for missing fields. Never infer NAV or XIRR from commitment, capital paid, units or face value.
+- Capital paid less returned is not NAV. Preserve explicitly reported zero distributions as zero.
+- Use the transaction/allotment date for investmentDate, not a capital-call due date. Return dates as YYYY-MM-DD.
 - Infer currency from symbols: ₹=INR, $=USD, €=EUR, £=GBP, S$=SGD`;
 
+      const { runStatementReadWithDeadline } = await import("./statement-reading-deadline");
+      const { parsed, asOfDate } = await runStatementReadWithDeadline(async budget => {
       let parsed: any[] = [];
       let asOfDate: string | null = null;
 
@@ -18639,7 +18644,7 @@ RULES:
           model: "gpt-5",
           max_completion_tokens: 4096,
           messages: [{ role: "user", content: imageContent }],
-        });
+        }, budget.requestOptions());
         const result = await parseGptResponse(response.choices[0]?.message?.content || "");
         parsed = result.funds;
         asOfDate = result.asOfDate;
@@ -18647,24 +18652,8 @@ RULES:
         let textContent = "";
 
         if (isPdf) {
-          try {
-            const excelBuffer = await convertPdfToExcelBuffer(file.buffer);
-            const XLSX = await import("xlsx");
-            const workbook = XLSX.read(excelBuffer, { type: "buffer" });
-            for (const sheetName of workbook.SheetNames) {
-              const sheet = workbook.Sheets[sheetName];
-              const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-              textContent += rows.map(r => r.map(String).join("\t")).join("\n") + "\n";
-            }
-          } catch {
-            const pdfParse = await import("pdf-parse");
-            try {
-              const pdfData = await (pdfParse as any).default(file.buffer);
-              textContent = pdfData.text || "";
-            } catch {
-              textContent = "";
-            }
-          }
+          const { readPrivateEquityPdfText } = await import("./private-equity-statement-reader");
+          textContent = await readPrivateEquityPdfText(file.buffer);
         } else {
           const XLSX = await import("xlsx");
           const workbook = XLSX.read(file.buffer, { type: "buffer" });
@@ -18676,23 +18665,25 @@ RULES:
         }
 
         if (textContent.length > 50) {
+          budget.check();
           const { openai } = await import("./replit_integrations/image/client");
           const response = await openai.chat.completions.create({
             model: "gpt-5",
             max_completion_tokens: 4096,
             messages: [{
               role: "user",
-              content: PE_EXTRACTION_PROMPT + "\n\nHere is the document content:\n\n" + textContent.substring(0, 60000),
+              content: PE_EXTRACTION_PROMPT + "\n\nHere is the document content:\n\n" + textContent,
             }],
-          });
+          }, budget.requestOptions());
           const result = await parseGptResponse(response.choices[0]?.message?.content || "");
           parsed = result.funds;
           asOfDate = result.asOfDate;
         }
       } else {
-        res.status(400).json({ message: "Unsupported file type. Please upload an Excel (.xlsx), PDF, or image file." });
-        return;
+        throw new Error("Unsupported file type. Please upload an Excel (.xlsx), PDF, or image file.");
       }
+      return { parsed, asOfDate };
+      });
 
       if (parsed.length === 0) {
         res.status(400).json({ message: "Could not extract any PE fund data from the uploaded file. Try a different format or add funds manually." });
@@ -18702,10 +18693,10 @@ RULES:
       const results: any[] = [];
       for (const fund of parsed) {
         const { entityId } = await resolveEntityId(fund.entityName || "", getUserId(req));
-        const committed = fund.committedCapital ? parseFloat(String(fund.committedCapital)) : null;
-        const called = fund.calledCapital ? parseFloat(String(fund.calledCapital)) : null;
-        const distributed = fund.distributions ? parseFloat(String(fund.distributions)) : null;
-        const nav = fund.nav ? parseFloat(String(fund.nav)) : null;
+        const committed = fund.committedCapital != null ? parseFloat(String(fund.committedCapital)) : null;
+        const called = fund.calledCapital != null ? parseFloat(String(fund.calledCapital)) : null;
+        const distributed = fund.distributions != null ? parseFloat(String(fund.distributions)) : null;
+        const nav = fund.nav != null ? parseFloat(String(fund.nav)) : null;
         results.push({
           fundName: fund.fundName || "Unknown Fund",
           fundManager: fund.fundManager || null,

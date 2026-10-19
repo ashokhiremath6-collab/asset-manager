@@ -100,6 +100,10 @@ export default function PrivateEquity() {
   const [showImport, setShowImport] = useState(false);
   const [importParsing, setImportParsing] = useState(false);
   const [importData, setImportData] = useState<any>(null);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importPassword, setImportPassword] = useState("");
+  const [importNeedsPassword, setImportNeedsPassword] = useState(false);
+  const [importError, setImportError] = useState("");
   const [importSelected, setImportSelected] = useState<Set<number>>(new Set());
   const fileInputRef = useRef<HTMLInputElement>(null);
   const screenshotInputRef = useRef<HTMLInputElement>(null);
@@ -176,23 +180,35 @@ export default function PrivateEquity() {
     onError: (err: any) => toast({ title: "Import failed", description: err.message, variant: "destructive" }),
   });
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const readImportFile = async (file: File, password?: string) => {
     setImportParsing(true);
+    setImportError("");
     setShowImport(true);
     try {
-      const result = await api.importPrivateEquity(file);
+      const result = await api.importPrivateEquity(file, password);
       setImportData(result);
       setImportSelected(new Set(result.funds.map((_: any, i: number) => i)));
+      setImportFile(null);
+      setImportPassword("");
+      setImportNeedsPassword(false);
     } catch (err: any) {
-      toast({ title: "Parse failed", description: err.message, variant: "destructive" });
-      setShowImport(false);
+      setImportError(err.message || "Could not read the statement. Retry the same file.");
+      setImportNeedsPassword(err.code === "PASSWORD_REQUIRED");
     } finally {
       setImportParsing(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
       if (screenshotInputRef.current) screenshotInputRef.current.value = "";
     }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportData(null);
+    setImportFile(file);
+    setImportPassword("");
+    setImportNeedsPassword(false);
+    await readImportFile(file);
   };
 
   const handleConfirmImport = () => {
@@ -594,7 +610,7 @@ export default function PrivateEquity() {
       <ManualCashFlowEntryPanel title="Private-equity cash-flow entry" targets={globallyFilteredFunds.map((fund: any) => ({ assetClass: "PRIVATE_EQUITY" as const, id: fund.id, name: fund.fundName, currency: fund.currency || "INR" }))} />
 
       {/* Import Preview Dialog */}
-      <Dialog open={showImport} onOpenChange={(open) => { if (!open) { setShowImport(false); setImportData(null); setImportSelected(new Set()); } }}>
+      <Dialog open={showImport} onOpenChange={(open) => { if (!open) { setShowImport(false); setImportData(null); setImportSelected(new Set()); setImportFile(null); setImportPassword(""); setImportError(""); setImportNeedsPassword(false); } }}>
         <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -606,6 +622,26 @@ export default function PrivateEquity() {
             <div className="flex flex-col items-center justify-center py-12 gap-3">
               <Loader2 className="size-8 animate-spin text-primary" />
               <p className="text-sm text-muted-foreground">Parsing file...</p>
+            </div>
+          ) : importError ? (
+            <div className="space-y-4">
+              <p role="alert" className="text-sm text-destructive">{importError}</p>
+              {importNeedsPassword ? (
+                <form className="space-y-3" onSubmit={event => {
+                  event.preventDefault();
+                  if (importFile && importPassword) void readImportFile(importFile, importPassword);
+                }}>
+                  <Label htmlFor="pe-statement-password">PDF password</Label>
+                  <Input id="pe-statement-password" type="password" autoComplete="off"
+                    value={importPassword} onChange={event => setImportPassword(event.target.value)} />
+                  <Button type="submit" disabled={!importFile || !importPassword}>Unlock and read statement</Button>
+                </form>
+              ) : (
+                <Button disabled={!importFile} onClick={() => {
+                  if (importFile) void readImportFile(importFile, importPassword || undefined);
+                }}>Retry reading the same file</Button>
+              )}
+              <p className="text-xs text-muted-foreground">Nothing has been imported. Your selected file is kept here until you close this dialog.</p>
             </div>
           ) : importData ? (
             <div className="space-y-4">
@@ -653,13 +689,13 @@ export default function PrivateEquity() {
                         <TableCell className="text-sm text-muted-foreground">{fund.fundManager || "—"}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">{fund.strategy || "—"}</TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {fund.committedCapital ? <AmountWithTooltip value={fund.committedCapital} currency={fund.currency || "INR"} display={fmtCurrency(fund.committedCapital, fund.currency || "INR")} /> : "—"}
+                          {fund.committedCapital != null ? <AmountWithTooltip value={fund.committedCapital} currency={fund.currency || "INR"} display={fmtCurrency(fund.committedCapital, fund.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {fund.calledCapital ? <AmountWithTooltip value={fund.calledCapital} currency={fund.currency || "INR"} display={fmtCurrency(fund.calledCapital, fund.currency || "INR")} /> : "—"}
+                          {fund.calledCapital != null ? <AmountWithTooltip value={fund.calledCapital} currency={fund.currency || "INR"} display={fmtCurrency(fund.calledCapital, fund.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {fund.nav ? <AmountWithTooltip value={fund.nav} currency={fund.currency || "INR"} display={fmtCurrency(fund.nav, fund.currency || "INR")} /> : "—"}
+                          {fund.nav != null ? <AmountWithTooltip value={fund.nav} currency={fund.currency || "INR"} display={fmtCurrency(fund.nav, fund.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
                           {fund.irr != null ? `${fund.irr.toFixed(2)}%` : "—"}

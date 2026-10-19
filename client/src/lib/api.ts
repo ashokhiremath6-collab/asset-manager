@@ -786,18 +786,30 @@ export const api = {
     fetchAPI(`/private-investments/${id}/move-to-private-equity`, { method: "POST" }),
 
   // Private Equity Funds
-  importPrivateEquity: async (file: File) => {
+  importPrivateEquity: async (file: File, password?: string) => {
     const formData = new FormData();
     formData.append("file", file);
-    const res = await fetch(`${API_BASE}/private-equity/import`, {
-      method: "POST",
-      body: formData,
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: "Upload failed" }));
-      throw new Error(err.message);
+    if (password) formData.append("password", password);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 100_000);
+    try {
+      const res = await fetch(`${API_BASE}/private-equity/import`, {
+        method: "POST", body: formData, signal: controller.signal,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ message: "Upload failed" }));
+        throw Object.assign(new Error(err.message), { code: err.code });
+      }
+      return await res.json();
+    } catch (error) {
+      if (controller.signal.aborted) throw Object.assign(
+        new Error("Statement reading exceeded the processing limit. Retry the same file; nothing has been imported."),
+        { code: "STATEMENT_PROCESSING_LIMIT" },
+      );
+      throw error;
+    } finally {
+      clearTimeout(timer);
     }
-    return res.json();
   },
   bulkCreatePrivateEquityFunds: (funds: any[], asOfDate: string | null) =>
     fetchAPI("/private-equity/bulk-create", { method: "POST", body: JSON.stringify({ funds, asOfDate }) }),
