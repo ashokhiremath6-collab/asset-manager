@@ -371,7 +371,7 @@ export default function Dashboard() {
                 <h3 className="text-base font-semibold tracking-tight">Net-worth bridge</h3>
                 <Badge variant="outline" className="border-primary/20 bg-background/60 text-[10px] font-semibold uppercase tracking-[0.12em]">Dated movement</Badge>
              </div>
-               <p className="text-xs text-muted-foreground">How much did net worth change, and which asset classes contributed? Each contribution is its closing position minus its opening position, in INR.</p>
+               <p className="text-xs text-muted-foreground">Opening, closing and movement by asset class, in INR.</p>
            </div>
            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
              <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
@@ -419,11 +419,6 @@ export default function Dashboard() {
          ) : bridgeQuery.data ? (
            <>
               <div className="space-y-4 p-3 sm:p-5" data-testid="dashboard-bridge-sheet">
-                {bridgeQuery.data.approvedOpening && range.startDate === "2026-04-01" && !entityIds?.length && (
-                  <p className="rounded border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:bg-amber-950/20 dark:text-amber-200">
-                    Approved working opening: <strong data-private>{formatCurrency(bridgeQuery.data.approvedOpening.total, "INR")}</strong> (estimated for {formatAssetDate(bridgeQuery.data.approvedOpening.effectiveDate)} from the {formatAssetDate(bridgeQuery.data.approvedOpening.sourceDate)} statement). It is not reconciled to the dated rows below.
-                  </p>
-                )}
                 {bridgeQuery.data.inrSheet ? (
                   <div className="overflow-x-auto rounded-md border bg-background">
                     <table className="w-full min-w-[380px] border-collapse text-xs" data-testid="bridge-sheet-INR">
@@ -438,50 +433,33 @@ export default function Dashboard() {
                       <tbody>
                          <tr className="bg-primary/[0.055] font-semibold" data-testid="bridge-sheet-total-INR">
                            <th scope="row" className="border-b px-3 py-2 text-left">
-                             {!inrBridge?.total?.complete ? "Known asset-class subtotal"
-                               : estimatedBridge ? "Estimated net worth" : "Net worth"}
-                             {!inrBridge?.total?.complete && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Partial coverage; unavailable values are not zero</span>}
+                             Total from available history
                            </th>
                            <td className="border-b px-2 py-2 text-right" data-private>{netWorthOpening == null ? "—" : <AmountWithTooltip value={netWorthOpening} currency="INR" />}</td>
                            <td className="border-b px-2 py-2 text-right" data-private>{netWorthClosing == null ? "—" : <AmountWithTooltip value={netWorthClosing} currency="INR" />}</td>
-                           <td className="border-b px-3 py-2 text-right" data-private>{bridgeChange == null ? "—" : <><SignedAmount value={bridgeChange} />{!inrBridge.total.complete && <span className="block text-[10px] font-normal text-amber-700">Partial change · covered positions only</span>}</>}</td>
+                           <td className="border-b px-3 py-2 text-right" data-private>{bridgeChange == null ? "—" : <SignedAmount value={bridgeChange} />}</td>
                         </tr>
                          {inrBridgeClasses.map((asset: any) => <tr key={asset.assetClass} className="even:bg-muted/20">
                           <th scope="row" className="border-b px-3 py-2 text-left font-medium">
                             {dashboardAssetClassLabel(asset.assetClass)}
-                             {!asset.complete && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">{asset.notInScope ? "No recorded holdings in this view" : "Incomplete history"}</span>}
-                             {dashboardClosing != null && asset.complete && dashboardClasses.has(dashboardAssetClassLabel(asset.assetClass)) &&
-                               Math.abs((asset.endValue ?? 0) - dashboardClasses.get(dashboardAssetClassLabel(asset.assetClass))!) >= 0.01 &&
-                               <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Closing differs from dashboard class</span>}
-                             {!!asset.estimatedCount && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Includes {asset.estimatedCount} position{asset.estimatedCount === 1 ? "" : "s"} with estimated valuations or purchase history</span>}
                           </th>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency="INR" />}</td>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency="INR" />}</td>
-                           <td className="border-b px-3 py-2 text-right" data-private>{(asset.change ?? asset.knownChange) == null ? "—" : <><SignedAmount value={asset.change ?? asset.knownChange} />{!asset.complete && <span className="block text-[10px] font-normal text-amber-700">Partial change · covered positions only</span>}</>}</td>
+                            <td className="border-b px-3 py-2 text-right" data-private>{(asset.change ?? asset.knownChange) == null ? "—" : <SignedAmount value={asset.change ?? asset.knownChange} />}</td>
                         </tr>)}
                          <tr className="bg-muted/40 font-semibold" data-testid="bridge-sheet-asset-total-INR">
                            <th scope="row" className="px-3 py-2 text-left">
-                              {inrBridge?.total?.complete ? "Sum of asset-class values" : "Known asset-class subtotal"}
-                              {!inrBridge?.total?.complete && <span className="block text-[10px] font-normal text-amber-700 dark:text-amber-300">Partial coverage; unavailable values are not zero</span>}
+                              Total from available history
                            </th>
                            <td className="px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.startValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.startValue} currency="INR" />}</td>
                            <td className="px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.endValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.endValue} currency="INR" />}</td>
-                             <td className="px-3 py-2 text-right" data-private>{bridgeChange == null ? "—" : <><SignedAmount value={bridgeChange} />{!inrBridge.total.complete && <span className="block text-[10px] font-normal text-amber-700">Partial change · covered positions only</span>}</>}</td>
+                             <td className="px-3 py-2 text-right" data-private>{bridgeChange == null ? "—" : <SignedAmount value={bridgeChange} />}</td>
                          </tr>
                       </tbody>
                     </table>
                   </div>
                 ) : <p role="alert" className="rounded-md border p-4 text-sm text-destructive">Dated INR bridge unavailable. No native USD totals are substituted.</p>}
-                 {currentClosingComparison != null && !closingMatchesDashboard && <p role="alert" className="rounded border border-amber-500/40 p-3 text-xs text-amber-900 dark:text-amber-200" data-private>
-                    The dashboard reference differs from these dated asset-class closing values by {formatCurrency(currentClosingComparison, "INR")}. It is not substituted for the bridge values or assigned to an asset class.
-                 </p>}
-                 {dashboardClosing != null && closingMatchesDashboard && !classesMatchDashboard && <p role="alert" className="rounded border border-amber-500/40 p-3 text-xs text-amber-900 dark:text-amber-200">
-                   The total happens to match the current dashboard, but one or more asset classes do not. Offsetting differences are not a reconciled bridge.
-                 </p>}
-                 {dashboardClosing != null && data.valuationComplete !== true && <p role="alert" className="rounded border border-amber-500/40 p-3 text-xs text-amber-900 dark:text-amber-200">
-                   The current dashboard has incomplete valuation coverage; its figure cannot verify a complete net-worth change.
-                 </p>}
-                 <p className="text-xs text-muted-foreground">{bridgeQuery.data.inrSheet?.note} Opening, closing and change add the asset-class rows. Nearest monthly statements and approved unchanged register values are labelled estimates, not fresh quotes. A dash means unavailable, not zero; a known subtotal excludes missing history. This valuation bridge does not add assumed expense withdrawals.</p>
+                 <p className="text-xs text-muted-foreground" data-testid="bridge-history-note">Numbers read from the available history.</p>
               </div>
            </>
          ) : null}

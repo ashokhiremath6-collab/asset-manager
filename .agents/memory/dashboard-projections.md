@@ -9,15 +9,21 @@ The Dashboard Bridge dialog is an asset-class summary: opening value, closing va
 
 When Alternatives category rows exist, omit the empty generic Alternatives placeholder. Preserve actual uncategorized holdings and category values.
 
-Partial bridge changes must sum only positions with both supported boundary values and be labelled as covered-position changes, never the complete net-worth change.
+Partial bridge changes must sum only positions with both supported boundary values, never be promoted into a verified complete net-worth change.
 
 **Why:** Missing small positions otherwise blank every contribution and total; subtracting independently available boundary subtotals would instead invent zero balances for one-sided coverage.
 
-**How to apply:** Keep full-coverage completeness and unavailable positions unchanged. Expose matched-value change separately, retain actual boundary subtotals, and never promote this arithmetic into verified XIRR evidence.
+**How to apply:** Keep full-coverage completeness and unavailable positions unchanged. Retain matched-value changes and actual boundary subtotals, and never promote this arithmetic into verified XIRR evidence. The user-facing bridge uses the simplified presentation below.
 
 **Why:** On 2026-10-18 the user explicitly requested an asset-class-wise bridge, not a detailed breakdown.
 
-**How to apply:** Preserve the financial calculation and class-level coverage/estimate labels. Transaction evidence remains in its native ledgers; hiding it here must not change or reopen reconciliations.
+**How to apply:** Preserve the financial calculation. Transaction evidence remains in its native ledgers; hiding it here must not change or reopen reconciliations.
+
+Show the bridge as a clean asset-class table with one note: “Numbers read from the available history.” Use “Total from available history” for the totals; omit repetitive coverage, estimate and comparison remarks.
+
+**Why:** On 2026-10-19 the user explicitly asked to finalise the bridge without unnecessary remarks, retaining only this history-source indication.
+
+**How to apply:** This is presentation only. Preserve calculation safeguards, missing-value dashes, source evidence and genuine request-failure messages. Do not change records or label partial results as independently verified.
 
 The bridge shares the approved portfolio-estimate valuation policy: independent boundary marks, nearest monthly statements and eligible unchanged-value assumptions. It is not a cash-flow-completeness report.
 

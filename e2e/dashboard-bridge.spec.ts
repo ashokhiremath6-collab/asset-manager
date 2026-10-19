@@ -83,10 +83,14 @@ test(`streamed bridge shows asset-class values without duplicate Alternatives or
   if (partial) {
     const shortTerm = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Short-Term Funds/ }) });
     await expect(shortTerm).toContainText("+₹20");
-    await expect(shortTerm).toContainText("Partial change");
-    await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText("Partial change");
+    await expect(shortTerm).not.toContainText("Partial change");
+    await expect(page.getByTestId("bridge-sheet-total-INR")).not.toContainText("Partial change");
   }
   await expect(page.getByTestId("bridge-sheet-closing-gap-INR")).toHaveCount(0);
+   await expect(page.getByTestId("bridge-history-note")).toHaveText("Numbers read from the available history.");
+   await expect(table).not.toContainText("Incomplete history");
+   await expect(table).not.toContainText("Partial coverage");
+   await expect(dialog.getByText(/The dashboard reference differs|The current dashboard has incomplete/)).toHaveCount(0);
   await expect(dialog.getByText("Hidden holding evidence")).toHaveCount(0);
   await expect(page.getByTestId("bridge-supporting-details")).toHaveCount(0);
   await expect(page.getByTestId("section-action-feed")).toHaveCount(0);
