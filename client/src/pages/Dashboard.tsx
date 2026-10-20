@@ -397,9 +397,18 @@ export default function Dashboard() {
                  setDraftRange(latest);
                  setRange(latest);
                }} data-testid="button-bridge-latest-dashboard">Latest dashboard</Button>
-               <Button size="sm" className="h-8" disabled={!!draftRangeError} onClick={() => {
-                if (draftStartIso && draftEndIso) setRange({ startDate: draftStartIso, endDate: draftEndIso });
-               }} data-testid="button-apply-bridge-range">Show bridge</Button>
+               <Button size="sm" className="h-8" disabled={!!draftRangeError || bridgeQuery.isFetching} aria-busy={bridgeQuery.isFetching} onClick={() => {
+                if (draftStartIso && draftEndIso) {
+                  if (range.startDate === draftStartIso && range.endDate === draftEndIso) {
+                    void bridgeQuery.refetch();
+                  } else {
+                    setRange({ startDate: draftStartIso, endDate: draftEndIso });
+                  }
+                }
+               }} data-testid="button-apply-bridge-range">
+                 {bridgeQuery.isFetching && <RefreshCw aria-hidden="true" className="mr-2 size-3.5 animate-spin" />}
+                 {bridgeQuery.isFetching ? "Calculating…" : "Show bridge"}
+               </Button>
            </div>
          </div>
 
