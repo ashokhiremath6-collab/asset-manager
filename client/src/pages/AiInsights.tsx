@@ -18,6 +18,22 @@ import {
   Loader2,
 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import type { InsightValuationBasis } from "@shared/ai-insight-valuation";
+
+function ValuationBasis({ basis }: { basis: InsightValuationBasis }) {
+  return <details className="mb-3 rounded-md border bg-muted/30 p-3 text-xs">
+    <summary className="cursor-pointer font-medium">
+      Dashboard total used: ₹{(basis.totalValueInr / 1e7).toFixed(2)} Cr · {basis.asOf} · {basis.scope}
+    </summary>
+    <p className="mt-2 text-muted-foreground">Saved valuation basis for this analysis. Amounts are already in INR.</p>
+    {!basis.valuationComplete && <p>Known Dashboard subtotal; some valuations are unavailable.</p>}
+    <table className="mt-2 w-full"><thead><tr><th className="text-left">Asset class</th><th className="text-right">Value (₹ Cr)</th><th className="text-right">Allocation</th></tr></thead>
+      <tbody>{basis.assetClasses.map(row => <tr key={row.name}><td>{row.name}</td>
+        <td className="text-right">{(row.valueInr / 1e7).toFixed(2)}</td>
+        <td className="text-right">{row.allocationPct == null ? "—" : `${row.allocationPct.toFixed(2)}%`}</td></tr>)}</tbody></table>
+  </details>;
+}
 
 const INSIGHT_TYPES = [
   {
@@ -141,10 +157,12 @@ function renderInlineMarkdown(text: string): React.ReactNode {
 }
 
 export default function AiInsights() {
+  const { entityIds, includeUnassigned } = useEntityFilter();
   const queryClient = useQueryClient();
   const [activeType, setActiveType] = useState<string | null>(null);
   const [streamingContent, setStreamingContent] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
+  const [valuationBasis, setValuationBasis] = useState<InsightValuationBasis | null>(null);
   const [customQuestion, setCustomQuestion] = useState("");
   const streamRef = useRef<HTMLDivElement>(null);
 
@@ -173,9 +191,13 @@ export default function AiInsights() {
     setActiveType(type);
     setStreamingContent("");
     setIsStreaming(true);
+    setValuationBasis(null);
 
     try {
-      const resp = await fetch("/api/ai-insights/generate", {
+      const scope = new URLSearchParams();
+      if (entityIds !== null) scope.set("entityIds", entityIds.join(","));
+      if (includeUnassigned) scope.set("includeUnassigned", "1");
+      const resp = await fetch(`/api/ai-insights/generate?${scope}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type, question }),
@@ -202,6 +224,7 @@ export default function AiInsights() {
             if (line.startsWith("data: ")) {
               try {
                 const data = JSON.parse(line.slice(6));
+                if (data.valuationBasis) setValuationBasis(data.valuationBasis);
                 if (data.content) {
                   accumulated += data.content;
                   setStreamingContent(accumulated);
@@ -220,6 +243,7 @@ export default function AiInsights() {
         if (buffer.startsWith("data: ")) {
           try {
             const data = JSON.parse(buffer.slice(6));
+            if (data.valuationBasis) setValuationBasis(data.valuationBasis);
             if (data.content) {
               accumulated += data.content;
               setStreamingContent(accumulated);
@@ -361,6 +385,7 @@ export default function AiInsights() {
             </div>
           </CardHeader>
           <CardContent>
+            {valuationBasis && <ValuationBasis basis={valuationBasis} />}
             <div ref={streamRef} className="max-h-[600px] overflow-y-auto">
               <MarkdownContent content={streamingContent} />
               {isStreaming && <span className="inline-block w-2 h-4 bg-primary animate-pulse ml-0.5" />}
@@ -411,6 +436,15 @@ export default function AiInsights() {
                   </div>
                 </CardHeader>
                 <CardContent>
+                  {insight.context?.valuationBasis
+                    ? <ValuationBasis basis={insight.context.valuationBasis} />
+                    : typeof insight.content === "string" && insight.content.trim() && <div className="mb-3 space-y-2">
+                        <p className="text-xs text-amber-700">Earlier analysis used the previous valuation basis. Its total and exposure percentages may be incorrect.</p>
+                        <Button variant="outline" size="sm" disabled={isStreaming}
+                          onClick={() => generateInsight(insight.type, insight.context?.question || (insight.type === "custom" ? insight.title : undefined))}>
+                          Generate with Dashboard values
+                        </Button>
+                      </div>}
                   {typeof insight.content !== "string" || !insight.content.trim() ? (
                     <div className="space-y-2">
                       <p className="text-sm text-muted-foreground">No analysis was saved for this entry.</p>

@@ -1,4 +1,5 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
+import { buildInsightValuationBasis } from "@shared/ai-insight-valuation";
 import { APRIL_OPENING_DATE, issueAprilOpeningReceipt, parseAprilOpeningWorkbook, verifyAprilOpeningReceipt } from "./april-opening-basis";
 import { aprilOpeningBaselines } from "@shared/schema";
 import { diagnostic, traceOperation } from "./diagnostic-log";
@@ -21315,11 +21316,19 @@ RULES:
       }
 
       const { generateInsight, getInsightTitle, validateInsightResult } = await import("./ai-insights");
-      const stream = await generateInsight({ type, question }, tenantId, getUserId(req));
+      // Match the Dashboard's server-owned scope and current valuation exactly.
+      if (typeof req.query.entityIds === "string" && !req.query.entityIds.trim()) {
+        return res.status(400).json({ message: "No entities are selected. Select an entity or family before generating analysis." });
+      }
+      const dashboard = await loadDashboardSummary(req, tenantId);
+      const valuationBasis = buildInsightValuationBasis(dashboard, currentIstIsoDate(),
+        req.query.entityIds || req.query.entityId ? "Selected entities" : "All entities");
+      const stream = await generateInsight({ type, question }, tenantId, getUserId(req), dashboard, valuationBasis);
 
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
+      res.write(`data: ${JSON.stringify({ valuationBasis })}\n\n`);
 
       let fullContent = "";
       let finishReason: string | null = null;
@@ -21339,7 +21348,7 @@ RULES:
         type,
         title,
         content: fullContent,
-        context: { question: question || null },
+        context: { question: question || null, valuationBasis },
         userId: getUserId(req),
         tenantId,
       });

@@ -18,7 +18,7 @@ function routeBody(startMarker: string, endMarker: string): string {
 }
 
 test("dashboard includes only resolved investment insurance value", () => {
-  const dashboard = routeBody('app.get("/api/dashboard"', "// ─── Performance Scorecard");
+  const dashboard = routeBody("async function loadDashboardSummary(", 'app.get("/api/dashboard"');
   assert.match(dashboard, /getInsurancePolicies\(undefined, tenantId\)/);
   assert.match(dashboard, /buildCanonicalRowSlices\(\{[\s\S]*insurance: insurancePolicies/);
   assert.match(currentAggregation, /insuranceInvestmentValue, isCurrentInsuranceInvestment/);
@@ -61,8 +61,9 @@ test("archived policies and their retained documents are immutable", () => {
 });
 
 test("AI portfolio context requires and applies the active tenant", () => {
-  assert.match(aiInsights, /buildPortfolioContext\(tenantId: string, userId: string\)/);
-  assert.match(aiInsights, /getInsurancePolicies\(undefined, tenantId\)/);
+  assert.match(aiInsights, /buildPortfolioContext\(tenantId: string, userId: string,/);
+  assert.match(aiInsights, /insightValuationContext\(basis, dashboard\)/);
+  assert.doesNotMatch(aiInsights, /getInsurancePolicies|insuranceInvestmentValue|totalValueInr \+=/);
   assert.doesNotMatch(aiInsights, /storage\.get(?:Portfolios|Entities|PrivateInvestments|PrivateEquityFunds|Decisions|Goals|Watchlist|DebtFunds|FixedIncomeHoldings|InsurancePolicies)\(\)/);
-  assert.match(routes, /generateInsight\(\{ type, question \}, tenantId, getUserId\(req\)\)/);
+  assert.match(routes, /generateInsight\(\{ type, question \}, tenantId, getUserId\(req\), dashboard, valuationBasis\)/);
 });
