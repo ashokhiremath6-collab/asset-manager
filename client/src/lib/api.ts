@@ -376,18 +376,18 @@ export const api = {
   },
   getPeriodPerformance: (startDate: string, endDate: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
     const query = new URLSearchParams({ startDate, endDate });
-    if (entityIds && entityIds.length) {
+    if (entityIds != null) {
       query.set("entityIds", entityIds.join(","));
-      if (includeUnassigned) query.set("includeUnassigned", "1");
     }
+    if (includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/period-performance?${query.toString()}`);
   },
   getPeriodPerformanceCoverage: (entityIds?: string[] | null, includeUnassigned?: boolean) => {
     const query = new URLSearchParams();
-    if (entityIds && entityIds.length) {
+    if (entityIds != null) {
       query.set("entityIds", entityIds.join(","));
-      if (includeUnassigned) query.set("includeUnassigned", "1");
     }
+    if (includeUnassigned) query.set("includeUnassigned", "1");
     const qs = query.toString();
     return fetchAPI(`/period-performance/coverage${qs ? `?${qs}` : ""}`);
   },

@@ -662,6 +662,33 @@ test("current holdings, dashboard, family, and report consumers share dated stoc
   assert.deepEqual(ownerBDashboard.body.valuationWarnings, []);
 });
 
+test("period performance uses dated sources and separates supported returns from current dashboard value", { timeout: 100_000 }, async () => {
+  const today = currentIstIsoDate();
+  for (const scope of ["", `&entityIds=${ownerAId}&includeUnassigned=1`, "&entityIds="]) {
+    const dashboard = await request(`/api/dashboard?${scope.slice(1)}`);
+    const response = await request(`/api/period-performance?startDate=${isoDaysBefore(today, 2)}&endDate=${today}${scope}`);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    const report = response.body;
+    assert.equal(report.calculationBasis, "dated-asset-history");
+    assert.equal(report.annualised, true);
+    if (scope !== "&entityIds=") {
+      assert.ok(dashboard.body.totalValue > 0, "a zero fixture cannot establish current-value parity");
+      assert.equal(report.valuationSummary.closingBasis, "dashboard");
+      approx(report.valuationSummary.total.endValue, dashboard.body.totalValue, "period-page current value");
+      assert.ok(report.investments.some((row: any) => row.assetClass === "MUTUAL_FUND"), "funds must use their native dated adapter");
+      assert.ok(report.investments.filter((row: any) => row.assetClass === "FOREIGN_STOCKS").every((row: any) =>
+        row.currency === "INR"), "canonical LRS converts each boundary and effective cash flow once");
+      assert.ok(!report.warnings.some((warning: string) => /latest statement .*more than 7 days before/.test(warning)),
+        "obsolete snapshot-only fund warnings must not survive replacement");
+    } else assert.equal(report.investments.length, 0, "an explicit empty entity scope never expands");
+    for (const total of report.totals) {
+      const covered = report.investments.filter((row: any) =>
+        row.currency === total.currency && row.assetClass !== "BANK_CASH" && row.status === "ok");
+      approx(total.endValue, covered.reduce((sum: number, row: any) => sum + row.endValue, 0), "return subtotal owns only its covered investments");
+    }
+  }
+});
+
 test("current dashboard bridge shares exact non-zero closing totals and classes for consolidated and entity scopes", { timeout: 100_000 }, async () => {
   const today = currentIstIsoDate();
   for (const scope of ["", `&entityIds=${ownerAId}&includeUnassigned=1`]) {

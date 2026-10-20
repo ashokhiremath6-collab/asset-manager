@@ -60,3 +60,9 @@ PMS generic historical reports retain the historical reporting engine's statemen
 **Why:** The user requested PMS start/end controls like Direct Equity, but PMS statements may be quarterly. Actual measurable dates can differ from the requested dates; silently presenting an exact daily return would mislead.
 
 **How to apply:** Generic reports preserve the quarterly coverage limit and post-closing-flow blockers. The interactive period selector follows [nearest statement windows](nearest-statement-windows.md): show both actual statement dates and gaps, include flows only in the actual observed interval, and suppress combined rates for differing actual windows. Keep since-inception returns separate and calculate on demand without triggering other asset classes' market-data requests.
+
+**Rule:** Show the portfolio's recorded value separately from the subset that supports an investment XIRR. Statement-date inventories alone must not declare native asset history unavailable.
+
+**Why:** The legacy cross-asset page excluded funds based on old snapshot dates even when the fund section could reconstruct dated units and NAVs. Its partial return subtotal was presented as “All Asset Classes,” which made the portfolio appear understated.
+
+**How to apply:** Reuse each asset section's effective history, preserving currency, corrections, continuity, owner scope and evidence limits. A current dashboard valuation or an IIFL monthly account total establishes value, not complete cash flows; never insert it into a covered-return calculation simply to match wealth. Label annualisation and the covered subset explicitly; keep detailed source notes collapsed.

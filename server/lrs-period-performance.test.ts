@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateLrsPeriodValues, registerLrsPeriodPerformanceRoute } from "./lrs-period-performance";
+import { buildLrsPeriodReport, calculateLrsPeriodValues, registerLrsPeriodPerformanceRoute } from "./lrs-period-performance";
 import type { DatedFxResult } from "./dated-fx";
 import { aggregatePeriodRows, type PeriodInvestmentRow } from "@shared/period-report";
 
@@ -55,7 +55,7 @@ test("zero closing value retains actual exit receipts and pooled XIRR matches it
   assert.ok(Math.abs(total.irrPct! - row.irrPct!) < 1e-8);
 });
 
-async function routeFixture(query: Record<string, string>, missingOpening = false, quantityMismatch = false) {
+async function routeFixture(query: Record<string, string>, missingOpening = false, quantityMismatch = false, integrated = false) {
   let handler: any;
   const app = { get: (_path: string, callback: any) => { handler = callback; } };
   const observations = ["2026-04-01", "2026-09-30"].flatMap((date, index) =>
@@ -69,7 +69,7 @@ async function routeFixture(query: Record<string, string>, missingOpening = fals
       metadata: { investmentType: "MUTUAL FUNDS", advisorId: "advisor" },
       snapshotAsOfDate: date, snapshotCreatedAt: date,
     }]);
-  registerLrsPeriodPerformanceRoute(app as any, {
+  const deps: Parameters<typeof registerLrsPeriodPerformanceRoute>[1] = {
     resolveTenantId: async () => "tenant",
     userId: () => "user",
     withTenant: async (user, tenant, callback) => {
@@ -88,12 +88,28 @@ async function routeFixture(query: Record<string, string>, missingOpening = fals
         purchasedQuantity: 1, soldQuantity: 0 };
     },
     getDatedFxRate: fx,
-  });
+  };
+  registerLrsPeriodPerformanceRoute(app as any, deps);
   let status = 200, body: any;
   const res = { status: (code: number) => { status = code; return res; }, json: (data: any) => { body = data; } };
-  await handler({ query }, res);
+  if (integrated) {
+    body = await buildLrsPeriodReport({ query } as any, "tenant", deps,
+      { from, to, nearestStatements: query.nearestStatements === "1" });
+  } else await handler({ query }, res);
   return { status, body };
 }
+
+test("the consolidated period page reuses canonical LRS continuity, dated FX and effective flows", async () => {
+  for (const query of [{ from, to, entityIds: "owner" }, { from, to, entityIds: "" }]) {
+    const standalone = await routeFixture(query);
+    const integrated = await routeFixture(query, false, false, true);
+    assert.deepEqual(integrated.body, standalone.body);
+  }
+  const result = await routeFixture({ from, to, entityIds: "owner" }, false, false, true);
+  assert.equal(result.body.investments.length, 1, "repeat statement observations are not additional holdings");
+  assert.equal(result.body.investments[0].status, "ok");
+  assert.ok(result.body.total.endValue > 0);
+});
 
 test("LRS period endpoint joins exact statement continuity and avoids upload-day INR conversions", async () => {
   const { status, body } = await routeFixture({ from, to, entityIds: "owner" });

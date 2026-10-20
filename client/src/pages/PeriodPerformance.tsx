@@ -4,6 +4,7 @@ import { api } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dashboard-bridge";
 import {
   aggregatePeriodRows,
   type PeriodAggregateRow as AggregateRow,
@@ -26,10 +27,11 @@ import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
-  AlertTriangle, CalendarRange, ChevronDown, ChevronRight, Info, TrendingUp,
+  AlertTriangle, CalendarRange, ChevronDown, ChevronRight, Info, TrendingUp, Loader2,
 } from "lucide-react";
 
 const TYPE_LABELS: Record<string, string> = {
+  ...DASHBOARD_ASSET_CLASS_LABELS,
   DIRECT_EQUITY: "Direct Equity",
   MUTUAL_FUND: "Mutual Funds",
   FOREIGN_STOCKS: "LRS / Foreign Stocks",
@@ -46,6 +48,10 @@ interface PeriodReport {
   totals: AggregateRow[];
   excludedAssetClasses: Array<{ assetClass: string; reason: string }>;
   warnings: string[];
+  valuationSummary?: {
+    closingBasis?: string;
+    total: { startValue: number | null; endValue: number | null };
+  };
 }
 
 interface CoverageWindow {
@@ -210,7 +216,7 @@ export default function PeriodPerformance() {
 
   const scopeKey = `${entityIds ? entityIds.join(",") : "all"}|${includeUnassigned ? 1 : 0}`;
 
-  const { data: report, isFetching, error } = useQuery<PeriodReport>({
+  const { data: report, isFetching, error, refetch } = useQuery<PeriodReport>({
     queryKey: ["period-performance", params?.start, params?.end, scopeKey],
     queryFn: () => api.getPeriodPerformance(params!.start, params!.end, entityIds, includeUnassigned),
     enabled: params != null,
@@ -229,13 +235,6 @@ export default function PeriodPerformance() {
     .map((w) => w.firstData)
     .filter((d): d is string => !!d)
     .sort()[0] || null;
-
-  const startIsoLive = assetDateToIso(startInput);
-  // Incomplete for the chosen start: statements begin after it, or some
-  // accounts in the class have no dated statements at all (fullFrom null —
-  // those can never be fully covered, whatever the period).
-  const incompleteClasses = coverage.filter((w) =>
-    w.fullFrom == null || (startIsoLive != null && startIsoLive < w.fullFrom));
 
   const applyPreset = (preset: string) => {
     const today = todayIso();
@@ -282,6 +281,10 @@ export default function PeriodPerformance() {
       return;
     }
     setInputError(null);
+    if (params?.start === start && params.end === end) {
+      void refetch();
+      return;
+    }
     setParams({ start, end });
   };
 
@@ -334,7 +337,7 @@ export default function PeriodPerformance() {
     if (!report || !filtersActive) return [];
     const currencies = Array.from(new Set(investments.map((r) => r.currency))).sort();
     return currencies.map((currency) => aggregatePeriodRows(
-      investments.filter((r) => r.currency === currency),
+      investments.filter((r) => r.currency === currency && r.assetClass !== "BANK_CASH"),
       classFilter === "all" ? "ALL" : classFilter,
       currency,
       report.openingDate,
@@ -416,14 +419,17 @@ export default function PeriodPerformance() {
               </Select>
               <Button onClick={generate} disabled={isFetching} data-testid="button-generate">
                 <TrendingUp className="h-4 w-4 mr-2" />
-                {isFetching ? "Computing…" : "Compute XIRR"}
+              {isFetching && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              {isFetching ? "Calculating…" : "Calculate period XIRR"}
               </Button>
             </div>
             {inputError && (
               <p className="text-sm text-red-600 mt-2" data-testid="text-input-error">{inputError}</p>
             )}
             {coverage.length > 0 && (
-              <p className="text-xs text-muted-foreground mt-3" data-testid="text-coverage">
+              <details className="text-xs text-muted-foreground mt-3">
+                <summary className="cursor-pointer">Saved statement dates (reference only)</summary>
+              <p className="mt-2" data-testid="text-coverage">
                 <span className="font-medium">Data coverage:</span>{" "}
                 {coverage.map((w, index) => (
                   <span key={w.assetClass}>
@@ -434,21 +440,11 @@ export default function PeriodPerformance() {
                   </span>
                 ))}
               </p>
-            )}
-            {incompleteClasses.length > 0 && (
-              <p className="text-xs text-amber-600 mt-2" data-testid="text-coverage-warning">
-                Coverage is incomplete for{" "}
-                {incompleteClasses.map((w) => TYPE_LABELS[w.assetClass] || w.assetClass).join(", ")}{" "}
-                — statements begin after the chosen start date or are missing for some accounts,
-                so those holdings will show as unavailable. No software can reconstruct values
-                that were never captured; import older statements to extend coverage.
-              </p>
+              </details>
             )}
             <p className="text-xs text-muted-foreground mt-3">
-              XIRR counts every rupee in and out: the value at the start, buys and sells (or
-              PMS contributions and withdrawals) during the period, and the value at the end.
-              Values come from your imported statements and historical market prices — anything
-              that can't be valued reliably is listed as unavailable, never guessed.
+              Uses available dated asset history and recorded cash flows. XIRR is annualised,
+              not the percentage gain over the selected period. Portfolio values and return-covered holdings are shown separately.
             </p>
           </CardContent>
         </Card>
@@ -470,13 +466,30 @@ export default function PeriodPerformance() {
 
         {report && !isFetching && (
           <>
+            <p className="text-sm font-medium" data-testid="period-result-dates">
+              {formatAssetDate(report.startDate)} – {formatAssetDate(report.endDate)} · Annualised period XIRR
+            </p>
+            {report.valuationSummary && (
+              <Card data-testid="period-portfolio-values">
+                <CardContent className="grid gap-4 pt-5 sm:grid-cols-3">
+                  <div><p className="text-xs text-muted-foreground">Opening value · available history</p>
+                    <p className="mt-1 text-xl font-semibold">{report.valuationSummary.total.startValue == null ? "—" : formatCurrency(report.valuationSummary.total.startValue, "INR")}</p></div>
+                  <div><p className="text-xs text-muted-foreground">{report.valuationSummary.closingBasis === "dashboard" ? "Closing portfolio value" : "Closing value · available history"} · INR</p>
+                    <p className="mt-1 text-xl font-semibold" data-testid="period-portfolio-closing">{report.valuationSummary.total.endValue == null ? "—" : formatCurrency(report.valuationSummary.total.endValue, "INR")}</p>
+                    {report.valuationSummary.closingBasis === "dashboard" && <p className="mt-1 text-xs text-muted-foreground">Same current valuation as Dashboard</p>}</div>
+                  <div><p className="text-xs text-muted-foreground">Return coverage · investments, excluding bank cash</p>
+                    <p className="mt-1 text-sm">{report.investments.filter(row => row.assetClass !== "BANK_CASH" && row.status === "ok").length} included · {report.investments.filter(row => row.assetClass !== "BANK_CASH" && row.status !== "ok").length} unavailable</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Missing return history does not remove a recorded portfolio value.</p></div>
+                </CardContent>
+              </Card>
+            )}
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {report.totals.map((total) => (
+              {report.totals.filter(total => total.investmentCount > 0).map((total) => (
                 <Card key={total.currency} data-testid={`card-total-${total.currency}`}>
                   <CardHeader className="pb-2">
                     <CardTitle className="text-sm font-medium flex items-center justify-between">
-                      <span>All Asset Classes ({total.currency})</span>
-                      {!total.complete && (
+                      <span>{total.complete && report.excludedAssetClasses.length === 0 ? "Investment XIRR" : "Covered-investment XIRR"} ({total.currency})</span>
+                      {(!total.complete || report.excludedAssetClasses.length > 0) && (
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <Badge variant="outline" className="text-amber-600 border-amber-600">
@@ -495,10 +508,13 @@ export default function PeriodPerformance() {
                     <div className="text-3xl font-bold" data-testid={`text-total-irr-${total.currency}`}>
                       <IrrCell value={total.irrPct} />
                     </div>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Annualised · {total.investmentCount} included{!total.complete || report.excludedAssetClasses.length > 0 ? " · not the whole portfolio" : ""}
+                    </p>
                     <div className="grid grid-cols-2 gap-x-4 gap-y-1 mt-3 text-sm">
-                      <span className="text-muted-foreground">Start value</span>
+                      <span className="text-muted-foreground">Covered opening value</span>
                       <span className="text-right">{formatCurrency(total.startValue, total.currency)}</span>
-                      <span className="text-muted-foreground">End value</span>
+                      <span className="text-muted-foreground">Covered closing value</span>
                       <span className="text-right">{formatCurrency(total.endValue, total.currency)}</span>
                       <span className="text-muted-foreground">Added</span>
                       <span className="text-right">{formatCurrency(total.invested, total.currency)}</span>
@@ -510,7 +526,7 @@ export default function PeriodPerformance() {
                   </CardContent>
                 </Card>
               ))}
-              {report.totals.length === 0 && (
+              {!report.totals.some(total => total.investmentCount > 0) && (
                 <Card className="md:col-span-2 lg:col-span-3">
                   <CardContent className="pt-6 text-sm text-muted-foreground">
                     Nothing could be measured for this period — see the notes below.
@@ -520,10 +536,9 @@ export default function PeriodPerformance() {
             </div>
 
             {(report.warnings.length > 0 || report.excludedAssetClasses.length > 0) && (
-              <Alert data-testid="alert-coverage">
-                <Info className="h-4 w-4" />
-                <AlertTitle>Coverage notes</AlertTitle>
-                <AlertDescription>
+              <details className="rounded-lg border bg-muted/20 p-4" data-testid="alert-coverage">
+                <summary className="cursor-pointer text-sm font-medium">Sources and unresolved history</summary>
+                <div className="mt-3 max-h-64 overflow-y-auto">
                   <ul className="list-disc pl-4 space-y-1 mt-1 text-xs">
                     {report.excludedAssetClasses.map((item) => (
                       <li key={item.assetClass}>
@@ -534,8 +549,8 @@ export default function PeriodPerformance() {
                       <li key={index}>{warning}</li>
                     ))}
                   </ul>
-                </AlertDescription>
-              </Alert>
+                </div>
+              </details>
             )}
 
             <Tabs defaultValue="by-class">
@@ -593,11 +608,11 @@ export default function PeriodPerformance() {
                                     </span>
                                   </button>
                                 </TableCell>
-                                <TableCell className="text-right">{formatCurrency(row.startValue, row.currency)}</TableCell>
-                                <TableCell className="text-right">{formatCurrency(row.invested, row.currency)}</TableCell>
-                                <TableCell className="text-right">{formatCurrency(row.withdrawn, row.currency)}</TableCell>
-                                <TableCell className="text-right">{formatCurrency(row.endValue, row.currency)}</TableCell>
-                                <TableCell className="text-right"><GainCell value={row.gain} currency={row.currency} /></TableCell>
+                                <TableCell className="text-right">{row.investmentCount ? formatCurrency(row.startValue, row.currency) : "—"}</TableCell>
+                                <TableCell className="text-right">{row.investmentCount ? formatCurrency(row.invested, row.currency) : "—"}</TableCell>
+                                <TableCell className="text-right">{row.investmentCount ? formatCurrency(row.withdrawn, row.currency) : "—"}</TableCell>
+                                <TableCell className="text-right">{row.investmentCount ? formatCurrency(row.endValue, row.currency) : "—"}</TableCell>
+                                <TableCell className="text-right">{row.investmentCount ? <GainCell value={row.gain} currency={row.currency} /> : "—"}</TableCell>
                                 <TableCell className="text-right"><IrrCell value={row.irrPct} /></TableCell>
                               </TableRow>
                               {isExpanded && (

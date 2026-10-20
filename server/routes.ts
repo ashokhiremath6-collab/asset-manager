@@ -12812,6 +12812,8 @@ export async function registerRoutes(
       ))).flat();
       const isPortfolioEstimate = req.path.endsWith("/dashboard/portfolio-estimate");
       const isBridgeRequest = req.path.endsWith("/dashboard/bridge") || isPortfolioEstimate;
+      const isPeriodPage = !intelligence && req.path.endsWith("/period-performance");
+      const useDatedAssetHistory = isBridgeRequest || isPeriodPage;
       const statementSources = new Map<string, string>();
       const pmsIds = new Set(dbData.ports.filter(p => p.type === "PMS").map(p => p.id));
       const performanceSnapshots = isBridgeRequest
@@ -12854,7 +12856,8 @@ export async function registerRoutes(
         portfolios: (intelligence && intelligence.intent.assetClass !== "ALL"
           ? dbData.ports.filter(p => p.type === intelligence.intent.assetClass) : dbData.ports)
           .filter(p => p.type !== "DIRECT_EQUITY" &&
-            !(isBridgeRequest && p.type === "MUTUAL_FUND")),
+            !(useDatedAssetHistory && p.type === "MUTUAL_FUND") &&
+            !(isPeriodPage && p.type === "FOREIGN_STOCKS")),
         snapshots: performanceSnapshots,
         getHoldings: async (snapshotId: string) => {
           const holdings = dbData.holdings.get(snapshotId) || [];
@@ -12913,7 +12916,7 @@ export async function registerRoutes(
           aggregatePeriodRows(report.investments.filter(row => row.currency === currency), "ALL", currency, report.openingDate, report.endDate));
       }
 
-      if (isBridgeRequest) {
+      if (useDatedAssetHistory) {
         const funds = await loadConsolidatedMf(req, tenantId, { from: report.openingDate, to: report.endDate });
         if (!funds.datedHistory) throw new Error("Mutual fund dated history was not returned.");
         const { connectMfBridge } = await import("./mf-bridge-contribution");
@@ -12929,36 +12932,37 @@ export async function registerRoutes(
         const { loadFixedIncomeHistory } = await import("./fixed-income-dated-history-store");
         const { connectFixedIncomeBridge } = await import("./fixed-income-bridge");
         connectFixedIncomeBridge(report, await loadFixedIncomeHistory(getUserId(req), tenantId,
-          report.openingDate, report.endDate, todayIst, true), matchesEntity);
+          report.openingDate, report.endDate, todayIst, isBridgeRequest), matchesEntity);
         const { loadPrivateEquityHistory } = await import("./private-equity-dated-history-store");
         const { connectPrivateEquityBridge } = await import("./private-equity-bridge");
         connectPrivateEquityBridge(report, await loadPrivateEquityHistory(getUserId(req), tenantId,
-          report.openingDate, report.endDate, todayIst, true), matchesEntity);
+          report.openingDate, report.endDate, todayIst, isBridgeRequest), matchesEntity);
         const { loadRealEstateHistory } = await import("./real-estate-dated-history-store");
         const { connectRealEstateBridge } = await import("./real-estate-bridge");
         connectRealEstateBridge(report, await loadRealEstateHistory(getUserId(req), tenantId,
-          report.openingDate, report.endDate, todayIst, true), matchesEntity);
+          report.openingDate, report.endDate, todayIst, isBridgeRequest), matchesEntity);
         const { loadInsuranceInvestmentHistory } = await import("./insurance-investment-dated-history-store");
         const { connectInsuranceInvestmentBridge } = await import("./insurance-investment-bridge");
         connectInsuranceInvestmentBridge(report, await loadInsuranceInvestmentHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest), matchesEntity);
         const { loadPrivateInvestmentHistory } = await import("./private-investment-dated-history-store");
         const { connectPrivateInvestmentBridge } = await import("./private-investment-bridge");
         connectPrivateInvestmentBridge(report, await loadPrivateInvestmentHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest), matchesEntity);
         const { loadAlternativesHistory } = await import("./alternatives-dated-history-store");
         const { connectAlternativesBridge } = await import("./alternatives-bridge");
         connectAlternativesBridge(report, await loadAlternativesHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true, false,
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest, false,
           isBridgeRequest), matchesEntity);
         const { loadPromoterHistory } = await import("./promoter-dated-history-store");
         const { connectPromoterBridge } = await import("./promoter-bridge");
         connectPromoterBridge(report, await loadPromoterHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, true, false, priceEquityLines), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest, false, priceEquityLines), matchesEntity);
         const { loadIiflHistory } = await import("./promoter-dated-history-store");
         const { connectIiflBridge } = await import("./promoter-bridge");
         connectIiflBridge(report, await loadIiflHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, undefined, true), matchesEntity);
+          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, undefined, isBridgeRequest), matchesEntity);
+        if (isBridgeRequest) {
         const { buildLrsAsOfBridge } = await import("./lrs-asof-bridge");
         const dbsPortfolios = dbData.ports.filter(portfolio =>
           portfolio.type === "FOREIGN_STOCKS" && matchesEntity(portfolio.entityId, null));
@@ -13002,6 +13006,7 @@ export async function registerRoutes(
             aggregatePeriodRows(report.investments.filter(row => row.currency === currency),
               "ALL", currency, report.openingDate, report.endDate));
         }
+        }
         const { bankCashSnapshot } = await import("./bank-cash-snapshot");
         const { connectBankBridge } = await import("./bank-bridge-contribution");
         const [bankSnapshot, bankBalanceEstimates] = await withBankCashTenantDbContext(getUserId(req), tenantId, tx =>
@@ -13015,7 +13020,7 @@ export async function registerRoutes(
 
       const unsupportedRows = dbData.iiflRows
         .filter((row) => matchesEntity(null, row.entityName));
-      if (!isBridgeRequest &&
+      if (!useDatedAssetHistory &&
           unsupportedRows.length > 0 && (!intelligence || intelligence.intent.assetClass === "ALL")) {
         report.excludedAssetClasses.push({
           assetClass: "IIFL",
@@ -13068,6 +13073,27 @@ export async function registerRoutes(
           .filter(portfolio => portfolio.type === "ALTERNATIVES")
           .map(portfolio => [portfolio.id, portfolio.category || "Uncategorized"])));
       }
+      if (isPeriodPage) {
+        const { buildLrsPeriodReport } = await import("./lrs-period-performance");
+        const lrs = await buildLrsPeriodReport(req, tenantId, {
+          resolveTenantId: resolveActiveTenantId, userId: getUserId,
+          withTenant: withTenantDbContext, getDatedFxRate,
+        }, { from: report.openingDate, to: report.endDate, nearestStatements: true });
+        report.investments = [...report.investments.filter(row => row.assetClass !== "FOREIGN_STOCKS"), ...lrs.investments];
+        report.excludedAssetClasses = report.excludedAssetClasses.filter(row => row.assetClass !== "FOREIGN_STOCKS");
+        const currencies = [...new Set(report.investments.map(row => row.currency))];
+        report.assetClasses = [...new Set(report.investments.map(row => row.assetClass))].flatMap(assetClass =>
+          currencies.flatMap(currency => {
+            const rows = report.investments.filter(row => row.assetClass === assetClass && row.currency === currency);
+            return rows.length ? [aggregatePeriodRows(rows, assetClass, currency, report.openingDate, report.endDate)] : [];
+          }));
+        // Bank transfers are not external portfolio contributions. Keep them
+        // visible by class, but never let their internal movements own XIRR.
+        report.totals = currencies.map(currency => aggregatePeriodRows(
+          report.investments.filter(row => row.currency === currency && row.assetClass !== "BANK_CASH"),
+          "ALL", currency, report.openingDate, report.endDate));
+        for (const row of report.assetClasses) if (row.assetClass === "BANK_CASH") row.irrPct = null;
+      }
       return { report, equityNames };
   };
   const periodPerformanceHandler = async (req: Request, res: Response) => {
@@ -13078,7 +13104,21 @@ export async function registerRoutes(
       if (req.path.endsWith("/dashboard/bridge") && req.query.stream === "1") stream = startBridgeJsonStream(res);
       const { report } = await computePeriodPerformance(req, tenantId);
       if (!req.path.endsWith("/dashboard/bridge")) {
-        res.json(report);
+        const valuationReport = { ...report, investments: [...report.investments], warnings: [...report.warnings] };
+        const { connectIiflPortfolioStatements, loadIiflPortfolioStatements } = await import("./iifl-portfolio-estimate");
+        const [statements, owners] = await withTenantDbContext(getUserId(req), tenantId, async tx => Promise.all([
+          loadIiflPortfolioStatements(tx, tenantId), storage.getEntities(undefined, tenantId, tx),
+        ]));
+        const selected = typeof req.query.entityIds === "string" ? new Set(req.query.entityIds.split(",").filter(Boolean)) : null;
+        connectIiflPortfolioStatements(valuationReport, statements, tenantId, currentIstIsoDate(),
+          new Map(owners.map(owner => [owner.id, owner.name])),
+          (id) => !selected || (!!id && selected.has(id)));
+        const historicalValues = await buildDatedInrBridge(valuationReport, getDatedFxRate);
+        const values = report.endDate === currentIstIsoDate() && selected?.size !== 0
+          ? withDashboardBridgeClosing(historicalValues, await loadDashboardSummary(req, tenantId), currentIstIsoDate())
+          : historicalValues;
+        res.json({ ...report, valuationSummary: values, calculationBasis: "dated-asset-history",
+          annualised: true, bankCashExcludedFromReturn: true });
         return;
       }
       // The reviewed statement is consolidated only. It is not allocated to

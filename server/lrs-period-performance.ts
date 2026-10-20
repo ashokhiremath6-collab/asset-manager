@@ -55,16 +55,14 @@ type Deps = {
 const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) &&
   Number.isFinite(new Date(date).getTime()) && new Date(date).toISOString().slice(0, 10) === date;
 
-export function registerLrsPeriodPerformanceRoute(app: Express, deps: Deps) {
-  app.get("/api/lrs/period-performance", async (req, res) => {
-    const tenantId = await deps.resolveTenantId(req, res); if (!tenantId) return;
-    const from = String(req.query.from || ""), to = String(req.query.to || "");
-    const nearestStatements = req.query.nearestStatements === "1";
+export async function buildLrsPeriodReport(req: Request, tenantId: string, deps: Deps,
+  window?: { from: string; to: string; nearestStatements: boolean }) {
+    const from = window?.from ?? String(req.query.from || ""), to = window?.to ?? String(req.query.to || "");
+    const nearestStatements = window?.nearestStatements ?? req.query.nearestStatements === "1";
     const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     if (!validDate(from) || !validDate(to) || from >= to || to > today) {
-      res.status(400).json({ message: "Choose valid start and end dates, with start before end and no future end date." }); return;
+      throw Object.assign(new Error("Choose valid start and end dates, with start before end and no future end date."), { status: 400 });
     }
-    try {
       const entityIds = typeof req.query.entityIds === "string"
         ? new Set(req.query.entityIds.split(",").filter(Boolean)) : null;
       const includeUnassigned = req.query.includeUnassigned === "1" || req.query.includeUnassigned === "true";
@@ -184,8 +182,14 @@ export function registerLrsPeriodPerformanceRoute(app: Express, deps: Deps) {
       }));
       const total = (nearestStatements ? aggregateStatementPeriodRows : aggregatePeriodRows)(
         investments, "FOREIGN_STOCKS", "INR", from, to);
-      res.json({ from, to, investments, dates: data.dates, excludedCash: data.excludedCash,
-        total });
+      return { from, to, investments, dates: data.dates, excludedCash: data.excludedCash, total };
+}
+
+export function registerLrsPeriodPerformanceRoute(app: Express, deps: Deps) {
+  app.get("/api/lrs/period-performance", async (req, res) => {
+    const tenantId = await deps.resolveTenantId(req, res); if (!tenantId) return;
+    try {
+      res.json(await buildLrsPeriodReport(req, tenantId, deps));
     } catch (error: any) {
       res.status(error.status || 500).json({ message: error.status === 400
         ? error.message : "Could not calculate LRS period returns. Please retry." });

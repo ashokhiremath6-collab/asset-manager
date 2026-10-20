@@ -81,7 +81,9 @@ test("register and dashboard bridge call the same source loader, with legacy bri
   assert.match(routes, /res\.json\(await loadConsolidatedMf\(req, tenantId/);
   assert.match(routes, /loadConsolidatedMf\(req, tenantId, \{ from: report\.openingDate, to: report\.endDate \}\)/);
   assert.match(routes, /connectMfBridge\(report, funds\.datedHistory, funds\.holdings, matchesEntity, funds\.datedEtfHistory\)/);
-  assert.match(routes, /req\.path\.endsWith\("\/dashboard\/bridge"\) && p\.type === "MUTUAL_FUND"/);
+  assert.match(routes, /const useDatedAssetHistory = isBridgeRequest \|\| isPeriodPage/);
+  assert.match(routes, /useDatedAssetHistory && p\.type === "MUTUAL_FUND"/);
+  assert.match(routes, /isPeriodPage && p\.type === "FOREIGN_STOCKS"/);
   assert.match(routes, /schemeCode: liveNav\?\.schemeCode \|\| h\.schemeCode \|\| null/);
 });
 
