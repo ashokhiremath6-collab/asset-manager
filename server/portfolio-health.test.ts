@@ -120,3 +120,47 @@ test("adapter links curated ticker and ISIN, rejects conflicting identities and 
   assert.equal(accounts[0].positions[0].date, date);
   assert.equal(healthDate("01/02/2026"), null);
 });
+
+test("LRS ordinary shares retain names and ISIN-linked sectors without requiring a row ticker", () => {
+  const accounts = adaptHealthAccounts([{
+    id: "lrs:USD", name: "DBS", assetClass: "LRS", valueInr: 100, date,
+    positions: [
+      { id: "tech", name: "Recorded tech issuer", isin: "US0378331005", investmentType: "ORDINARY SHARES", currentValueInr: 40 },
+      { id: "unclassified", name: "Another ordinary share", investmentType: "ORDINARY SHARES", currentValueInr: 30 },
+      { id: "note", name: "ELN linked to tech issuers", investmentType: "ELN", currentValueInr: 30 },
+    ],
+  }], [
+    { id: "apple", normalizedIsin: "US0378331005", providerTicker: "AAPL", market: "US" },
+  ], [{ ticker: "AAPL", market: "US", sector: "Technology" }]);
+  assert.equal(accounts[0].positions[0].kind, "stock");
+  assert.equal(accounts[0].positions[0].name, "Recorded tech issuer");
+  assert.equal(accounts[0].positions[0].sector, "Technology");
+  assert.equal(accounts[0].positions[1].kind, "stock");
+  assert.equal(accounts[0].positions[2].kind, "unknown");
+  const report = buildPortfolioHealth(
+    buildInsightValuationBasis({ totalValue: 100, typeBreakdown: { LRS: 100 } }, date, "Selected"),
+    accounts,
+  );
+  assert.equal(report.overlap.sectorCoveredInr, 40);
+  assert.equal(report.overlap.stockCoveredInr, 40);
+  assert.equal(report.recordedInstruments?.length, 3);
+  assert.equal(report.recordedInstruments?.[2].instrumentType, "ELN");
+});
+
+test("full recorded inventory includes tech holdings outside the five largest stocks without inventing sectors", () => {
+  const positions = Array.from({ length: 6 }, (_, i) => ({
+    ...stock(`Stock ${i}`, (7 - i) * 100, `isin:${i}`), sector: null,
+  }));
+  positions[5].name = "Smaller technology holding";
+  const total = positions.reduce((sum, p) => sum + p.valueInr!, 0);
+  const report = buildPortfolioHealth(
+    buildInsightValuationBasis({ totalValue: total, typeBreakdown: { "Direct Equity": total } }, date, "Selected"),
+    [account("Direct", "Direct Equity", total, positions)],
+  );
+  assert.equal(report.overlap.stocks.length, 5);
+  assert.equal(report.recordedInstruments?.length, 6);
+  assert.equal(report.recordedInstruments?.[5].name, "Smaller technology holding");
+  assert.equal(report.overlap.allStocks?.length, 6);
+  assert.equal(report.overlap.allStocks?.[5].name, "Smaller technology holding");
+  assert.equal(report.overlap.sectorCoveredInr, 0); // Unknown, never a calculated tech zero.
+});

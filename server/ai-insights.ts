@@ -100,7 +100,16 @@ target weights, inferred constituents, trades or external research.`,
 export async function generateInsight(request: InsightRequest, tenantId: string, userId: string,
   dashboard: InsightDashboard, basis: InsightValuationBasis, healthReport?: PortfolioHealthReport) {
   const context = await buildPortfolioContext(tenantId, userId, dashboard, basis)
-    + (healthReport ? `\n=== ENGINE-CALCULATED HEALTH AND PARTIAL EXPOSURES ===\n${portfolioHealthMarkdown(healthReport)}\n${JSON.stringify(healthReport.overlap)}\nUse only these calculated exposures. Do not extend them to uncovered investments or infer targets or overlap from names.` : "");
+    + (healthReport ? `\n=== ENGINE-CALCULATED HEALTH AND PARTIAL EXPOSURES ===\n${portfolioHealthMarkdown(healthReport)}\n${JSON.stringify(healthReport.overlap)}
+=== FULL DATED RECORDED INSTRUMENT INVENTORY (SUBSETS OF DASHBOARD WEALTH, NOT ADDITIONAL ASSETS) ===
+${JSON.stringify(healthReport.recordedInstruments || [])}
+The top-five/top-three exposure tables are display limits, not the full inventory. allStocks and allSectors contain every identified aggregate exposure, including dated fund constituents. Examine every recorded instrument and these complete exposure lists when answering about concentration, a stock, a theme or rebalancing. Never base advice only on the five largest stocks.
+Use only calculated exposures for sector amounts and overlap. A missing sector or 0% identified sector coverage means unclassified, NOT no technology exposure and NOT evidence that exposure is low.
+You may acknowledge the technology businesses of clearly identified public stock issuers qualitatively, but do not turn that into a calculated sector percentage.
+Explicitly distinguish direct shares, funds and structured notes. Named underlyings in a structured note establish linkage only, not equal weights, stock ownership or delta exposure. Do not allocate its full value to every underlying.
+Do not contradict the investor's stated technology exposure merely because classifications or fund look-through are missing. Explain what the recorded inventory supports and what remains unquantified.
+For requested rebalancing advice, review the full inventory across all asset classes, repeated issuer/sector exposures and structured-note links. Give specific prioritized review recommendations with named instruments and recorded amounts supporting each recommendation, not generic advice. Distinguish overlapping risks from calculated stock ownership. Do not claim the review is complete when underlying evidence is missing.
+Do not invent the investor's target allocation, liquidity needs, tax cost or risk tolerance. Without agreed targets, do not prescribe exact trade sizes or label a sector objectively overweight. State which proposed reductions/diversifications are conditional on those objectives rather than withholding all useful advice.` : "");
   const typePrompt = request.type === "custom" ? (request.question || "Analyze my portfolio") : TYPE_PROMPTS[request.type];
   const userMessage = request.type === "custom"
     ? `Based on my portfolio data below, answer this question:\n\n${request.question}\n\n--- PORTFOLIO DATA ---\n${context}`

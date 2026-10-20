@@ -52,6 +52,10 @@ export function adaptHealthAccounts(evidence: HealthAccountEvidence[], securitie
   for (const company of companyRows) {
     if (company.sector?.trim()) put(sectorByTicker, tickerKey(company.ticker, company.market), company.sector.trim());
   }
+  const sectorByIdentity = new Map<string, string | null>();
+  for (const [ticker, sector] of sectorByTicker) {
+    if (sector) put(sectorByIdentity, identities.get(ticker) || ticker, sector);
+  }
   const resolve = (row: Record<string, any>) => {
     const isin = isinKey(row.isin);
     const ticker = tickerKey(row.ticker, row.market);
@@ -62,7 +66,10 @@ export function adaptHealthAccounts(evidence: HealthAccountEvidence[], securitie
       return { identity: null, sector: null };
     }
     const identity = distinct.size ? [...distinct][0]! : isin || ticker;
-    return { identity, sector: ticker ? sectorByTicker.get(ticker) ?? null : null };
+    const recordedSector = typeof row.sector === "string" && row.sector.trim()
+      && !/^(unknown|other|others|unclassified|n\/a)$/i.test(row.sector.trim()) ? row.sector.trim() : null;
+    return { identity, sector: (identity ? sectorByIdentity.get(identity) : null)
+      ?? (ticker ? sectorByTicker.get(ticker) : null) ?? recordedSector };
   };
   return evidence.map(account => ({
     ...account, date: healthDate(account.date),
@@ -76,12 +83,14 @@ export function adaptHealthAccounts(evidence: HealthAccountEvidence[], securitie
       const nonStock = /BOND|DEBENTURE|NOTE|ELN|FUND|ETF|CASH|DEPOSIT/.test(instrument);
       const stock = !wrapper && !nonStock && !raw.isPmsMandate && (
         account.assetClass === "Direct Equity" || instrument === "PUBLIC STOCK" || instrument === "EQUITY"
+        || instrument === "ORDINARY SHARES" || instrument === "ORDINARY SHARE"
         || !!resolved.sector
       );
       const schemeCode = raw.schemeCode || raw.amfiSchemeCode || raw.amfiCode || row.schemeCode;
       const holdings = wrapper && schemeCode ? getCachedMfHoldingsForSchemeCode(String(schemeCode)) : null;
       return {
-        id: row.id, name: row.companyName || "Recorded position",
+        id: row.id, name: row.companyName || row.name || "Recorded position",
+        instrumentType: instrument || null,
         valueInr: typeof row.currentValueInr === "number" && Number.isFinite(row.currentValueInr) ? row.currentValueInr : null,
         date: positionDate, identity: resolved.identity, sector: resolved.sector,
         currency: stock && typeof row.currency === "string" && /^[A-Z]{3}$/.test(row.currency.toUpperCase()) ? row.currency.toUpperCase() : null,

@@ -16091,7 +16091,7 @@ export async function registerRoutes(
         : null,
     })));
     healthEvidence.push(...authoritativeLrsHeadline.portfolios.map(portfolio => ({
-      id: portfolio.portfolioId, name: portfolio.portfolioName, assetClass: "LRS",
+      id: `${portfolio.portfolioId}:${portfolio.currency}`, name: portfolio.portfolioName, assetClass: "LRS",
       valueInr: portfolio.valueInr, date: portfolio.priceDate || null, valuationSource: portfolio.valuationSource,
       positions: portfolio.rows,
     })));

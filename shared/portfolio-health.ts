@@ -16,6 +16,7 @@ export type HealthPosition = {
   sector: string | null;
   currency: string | null;
   kind: "stock" | "wrapper" | "unknown";
+  instrumentType?: string | null;
   constituents?: ExposurePart[];
 };
 export type HealthAccount = {
@@ -41,8 +42,13 @@ export type PortfolioHealthReport = {
   observations: string[];
   actions: string[];
   gaps: string[];
+  recordedInstruments?: {
+    account: string; name: string; identity: string | null; sector: string | null;
+    kind: HealthPosition["kind"]; instrumentType: string | null; valueInr: number; date: string;
+  }[];
   overlap: {
     stocks: CombinedExposure[]; sectors: CombinedExposure[];
+    allStocks?: CombinedExposure[]; allSectors?: CombinedExposure[];
     stockCoveredInr: number; sectorCoveredInr: number;
     stockCoveragePct: number | null; sectorCoveragePct: number | null;
     missingAccountCount: number; rejectedEvidenceCount: number;
@@ -65,6 +71,7 @@ export function buildPortfolioHealth(basis: InsightValuationBasis, accounts: Hea
   const seenAccounts = new Set<string>();
   const accountBudgets = new Map<string, number>();
   let stockCovered = 0, sectorCovered = 0, missing = 0, rejected = 0;
+  const recordedInstruments: NonNullable<PortfolioHealthReport["recordedInstruments"]> = [];
   const currencies = new Map<string, number>();
   const largestAccounts: HealthAccount[] = [];
   const add = (map: Map<string, CombinedExposure>, key: string, name: string, contribution: ExposureContribution) => {
@@ -92,6 +99,11 @@ export function buildPortfolioHealth(basis: InsightValuationBasis, accounts: Hea
     let accountStock = 0;
     for (const position of valued) {
       if (!validDate(position.date, basis.asOf)) { rejected++; continue; }
+      recordedInstruments.push({
+        account: account.name, name: position.name, identity: position.identity, sector: position.sector,
+        kind: position.kind, instrumentType: position.instrumentType || null,
+        valueInr: position.valueInr!, date: position.date!,
+      });
       if (position.kind === "stock" && position.currency) {
         currencies.set(position.currency, (currencies.get(position.currency) || 0) + position.valueInr!);
       }
@@ -128,7 +140,9 @@ export function buildPortfolioHealth(basis: InsightValuationBasis, accounts: Hea
     ...row, allocationPct: pct(row.valueInr, basis.totalValueInr),
     overlapping: new Set(row.contributions.map(c => `${c.accountId}:${c.instrumentId}`)).size > 1,
   })).sort((a, b) => b.valueInr - a.valueInr || a.identity.localeCompare(b.identity)).slice(0, limit);
-  const stockRows = finish(stocks, 5), sectorRows = finish(sectors, 3);
+  // Display limits must never limit the inventory used for portfolio advice.
+  const allStocks = finish(stocks, stocks.size), allSectors = finish(sectors, sectors.size);
+  const stockRows = allStocks.slice(0, 5), sectorRows = allSectors.slice(0, 3);
   const biggest = [...basis.assetClasses].sort((a, b) => b.valueInr - a.valueInr)[0];
   largestAccounts.sort((a, b) => b.valueInr - a.valueInr);
   const liquid = basis.assetClasses.filter(row => row.name === "Bank Cash" || row.name === "Short Term Funds")
@@ -158,6 +172,7 @@ export function buildPortfolioHealth(basis: InsightValuationBasis, accounts: Hea
   ];
   return {
     version: 1,
+    recordedInstruments,
     checks: [
       { id: "allocation", title: "Allocation", finding: `${basis.assetClasses.length} asset classes reconcile to the Dashboard total of ${money(basis.totalValueInr)}. Percentages use that same denominator.` },
       { id: "concentration", title: "Concentration", finding: largestAccounts[0]
@@ -173,6 +188,7 @@ export function buildPortfolioHealth(basis: InsightValuationBasis, accounts: Hea
     observations, actions, gaps,
     overlap: {
       stocks: stockRows, sectors: sectorRows, stockCoveredInr: stockCovered, sectorCoveredInr: sectorCovered,
+      allStocks, allSectors,
       stockCoveragePct, sectorCoveragePct, missingAccountCount: missing, rejectedEvidenceCount: rejected,
     },
   };
