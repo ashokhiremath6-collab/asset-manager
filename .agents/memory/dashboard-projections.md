@@ -13,6 +13,12 @@ Monthly entity activity is an entry-verification view, not a new reconciliation 
 
 The Dashboard Bridge dialog is an asset-class summary: opening value, closing value, change and totals. Do not place holding-level details or the recorded-activity feed in this dialog.
 
+Bridge calculations require an explicit “Show bridge” click after both dates are valid. Opening the dialog, editing dates or choosing “Latest dashboard” only prepares the date selection.
+
+**Why:** The user explicitly requested that calculations wait for date confirmation instead of starting as soon as the dialog opens.
+
+**How to apply:** Keep draft dates separate from the submitted request and require submission for a new entity scope. Preserve successful results without automatically recalculating them.
+
 When Alternatives category rows exist, omit the empty generic Alternatives placeholder. Preserve actual uncategorized holdings and category values.
 
 Every displayed bridge difference, including each asset-class row, headline and footer, must equal its displayed closing value minus its displayed opening value whenever both are available. Never source displayed differences from another subtotal.

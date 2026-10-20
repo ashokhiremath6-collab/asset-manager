@@ -80,6 +80,7 @@ function SignedAmount({ value, currency = "INR" }: { value: number; currency?: s
 export default function Dashboard() {
   const [showBreakup, setShowBreakup] = useState(false);
   const [showReconciliation, setShowReconciliation] = useState(false);
+  const [confirmedBridgeKey, setConfirmedBridgeKey] = useState<string | null>(null);
   const [range, setRange] = useState(() => ({ startDate: "2026-04-01", endDate: isoToday() }));
   const [draftRange, setDraftRange] = useState(() => ({
     startDate: formatAssetDate("2026-04-01"),
@@ -124,7 +125,7 @@ export default function Dashboard() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
-    enabled: showReconciliation && range.startDate <= range.endDate,
+    enabled: showReconciliation && confirmedBridgeKey === `${idsKey}:${range.startDate}:${range.endDate}` && range.startDate <= range.endDate,
   });
 
   const activeEntityName = isActive ? label : undefined;
@@ -395,14 +396,15 @@ export default function Dashboard() {
                  if (!draftStartIso) return;
                  const latest = { startDate: draftStartIso, endDate: isoToday() };
                  setDraftRange(latest);
-                 setRange(latest);
                }} data-testid="button-bridge-latest-dashboard">Latest dashboard</Button>
                <Button size="sm" className="h-8" disabled={!!draftRangeError || bridgeQuery.isFetching} aria-busy={bridgeQuery.isFetching} onClick={() => {
                 if (draftStartIso && draftEndIso) {
-                  if (range.startDate === draftStartIso && range.endDate === draftEndIso) {
+                  const confirmedKey = `${idsKey}:${draftStartIso}:${draftEndIso}`;
+                  if (confirmedBridgeKey === confirmedKey && range.startDate === draftStartIso && range.endDate === draftEndIso) {
                     void bridgeQuery.refetch();
                   } else {
                     setRange({ startDate: draftStartIso, endDate: draftEndIso });
+                    setConfirmedBridgeKey(confirmedKey);
                   }
                 }
                }} data-testid="button-apply-bridge-range">

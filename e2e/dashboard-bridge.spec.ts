@@ -66,8 +66,14 @@ test(`streamed bridge shows asset-class values without duplicate Alternatives or
   });
   await page.goto("/dashboard-bridge-test.html");
   await page.getByTestId("button-open-reconciliation").click();
-  await expect(page.getByRole("status")).toContainText("Calculating bridge");
   const calculate = page.getByTestId("button-apply-bridge-range");
+  await expect(calculate).toHaveText("Show bridge");
+  await page.getByLabel("Bridge start date", { exact: true }).fill("01-09-26");
+  await page.getByTestId("button-bridge-latest-dashboard").click();
+  await expect(calculate).toBeEnabled();
+  expect(release).toBeUndefined();
+  await calculate.click();
+  await expect(page.getByRole("status")).toContainText("Calculating bridge");
   await expect(calculate).toHaveText("Calculating…");
   await expect(calculate).toBeDisabled();
   await expect(calculate.locator(".animate-spin")).toBeVisible();
@@ -151,6 +157,7 @@ test("historical dates stay historical; Latest dashboard aligns closing rows and
   });
   await page.goto("/dashboard-bridge-test.html");
   await page.getByTestId("button-open-reconciliation").click();
+  await page.getByTestId("button-apply-bridge-range").click();
   const total = page.getByTestId("bridge-sheet-total-INR");
   const bottomTotal = page.getByTestId("bridge-sheet-asset-total-INR");
   await expect(total).toContainText("₹115");
@@ -161,6 +168,8 @@ test("historical dates stay historical; Latest dashboard aligns closing rows and
   await expect(total).not.toContainText("₹115");
   await page.getByTestId("button-bridge-latest-dashboard").click();
   await expect(page.getByLabel("Bridge end date", { exact: true })).toHaveValue("20-10-26");
+  await expect(total).toContainText("₹100");
+  await page.getByTestId("button-apply-bridge-range").click();
   await expect(total).toContainText("₹115");
   currentValue = 120;
   await page.clock.runFor(3100);
