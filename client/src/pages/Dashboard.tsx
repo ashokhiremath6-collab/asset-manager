@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { withDashboardBridgeClosing } from "@shared/dashboard-bridge-closing";
 import { api } from "@/lib/api";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { usePrivacy } from "@/contexts/PrivacyContext";
@@ -277,7 +278,9 @@ export default function Dashboard() {
           })),
       ]
     : [];
-  const inrBridge = bridgeQuery.data?.inrSheet;
+  const inrBridge = bridgeQuery.data?.inrSheet
+    ? withDashboardBridgeClosing(bridgeQuery.data.inrSheet, data, isoToday())
+    : undefined;
   const inrBridgeClasses: any[] = inrBridge
     ? [
         ...inrBridge.classes,
@@ -384,6 +387,12 @@ export default function Dashboard() {
                To
                 <Input aria-label="Bridge end date" type="text" placeholder="DD-MM-YY" value={assetDateInputValue(draftRange.endDate)} onChange={(event) => setDraftRange(current => ({ ...current, endDate: event.target.value }))} className="h-8 w-full bg-background text-xs sm:w-[142px]" />
              </label>
+               <Button size="sm" variant="outline" className="h-8" disabled={!draftStartIso || draftStartIso > isoToday()} onClick={() => {
+                 if (!draftStartIso) return;
+                 const latest = { startDate: draftStartIso, endDate: isoToday() };
+                 setDraftRange(latest);
+                 setRange(latest);
+               }} data-testid="button-bridge-latest-dashboard">Latest dashboard</Button>
                <Button size="sm" className="h-8" disabled={!!draftRangeError} onClick={() => {
                 if (draftStartIso && draftEndIso) setRange({ startDate: draftStartIso, endDate: draftEndIso });
                }} data-testid="button-apply-bridge-range">Show bridge</Button>
@@ -453,8 +462,8 @@ export default function Dashboard() {
                            <th scope="row" className="px-3 py-2 text-left">
                               Total from available history
                            </th>
-                           <td className="px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.startValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.startValue} currency="INR" />}</td>
-                           <td className="px-2 py-2 text-right" data-private>{bridgeQuery.data.inrSheet.total.endValue == null ? "—" : <AmountWithTooltip value={bridgeQuery.data.inrSheet.total.endValue} currency="INR" />}</td>
+                           <td className="px-2 py-2 text-right" data-private>{netWorthOpening == null ? "—" : <AmountWithTooltip value={netWorthOpening} currency="INR" />}</td>
+                           <td className="px-2 py-2 text-right" data-private>{netWorthClosing == null ? "—" : <AmountWithTooltip value={netWorthClosing} currency="INR" />}</td>
                              <td className="px-3 py-2 text-right" data-private>{bridgeChange == null ? "—" : <SignedAmount value={bridgeChange} />}</td>
                          </tr>
                       </tbody>

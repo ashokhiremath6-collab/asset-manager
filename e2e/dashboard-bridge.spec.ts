@@ -4,10 +4,12 @@ for (const categorizedAlternatives of [false, true, "partial"]) {
 test(`streamed bridge shows asset-class values without duplicate Alternatives or holding detail (categories=${categorizedAlternatives})`, async ({ page }) => {
   const partial = categorizedAlternatives === "partial";
   const closingTotal = (categorizedAlternatives ? 140 : 110) + (partial ? 20 : 0);
-  const expectedChange = partial ? "+₹30" : "+₹10";
+  const expectedChange = "+₹15";
   const alternativeClass = { assetClass: "Alternatives — Debentures", currency: "INR",
     startValue: 30, endValue: 30, change: 0, complete: true, details: [], rows: [] };
-  const typeBreakdown = { "Direct Equity": 110, ...(categorizedAlternatives ? { "Alternatives — Debentures": 30 } : {}) };
+  const typeBreakdown = { "Direct Equity": 115,
+    ...(categorizedAlternatives ? { "Alternatives — Debentures": 30 } : {}),
+    ...(partial ? { "Short Term Funds": 20 } : {}) };
   const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
   const activityRequests: string[] = [];
   const writes: string[] = [];
@@ -17,13 +19,13 @@ test(`streamed bridge shows asset-class values without duplicate Alternatives or
   });
   await page.route("**/api/**", route => route.fulfill(json([])));
   await page.route("**/api/dashboard?*", route => route.fulfill(json({
-    hasSnapshot: true, totalValue: closingTotal + 5, grandTotal: closingTotal + 5, valuationComplete: false,
+    hasSnapshot: true, totalValue: closingTotal + 5, grandTotal: closingTotal + 5, valuationComplete: true,
     holdingsCount: 1, portfolioCount: 1, privateInvestmentsCount: 0, watchlistCount: 0, themesCount: 0,
     typeBreakdown, portfolioBreakdown: [], entityBreakdown: [],
     topPositions: [], biggestMovers: [],
   })));
   await page.route("**/api/dashboard", route => route.fulfill(json({
-    hasSnapshot: true, totalValue: closingTotal + 5, grandTotal: closingTotal + 5, valuationComplete: false,
+    hasSnapshot: true, totalValue: closingTotal + 5, grandTotal: closingTotal + 5, valuationComplete: true,
     holdingsCount: 1, portfolioCount: 1, privateInvestmentsCount: 0, watchlistCount: 0, themesCount: 0,
     typeBreakdown, portfolioBreakdown: [], entityBreakdown: [],
     topPositions: [], biggestMovers: [],
@@ -72,17 +74,19 @@ test(`streamed bridge shows asset-class values without duplicate Alternatives or
   await expect(table).toBeVisible();
   const equity = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Direct Equity", exact: true }) });
   await expect(equity).toContainText("₹100");
-  await expect(equity).toContainText("₹110");
-  await expect(equity).toContainText("+₹10");
+  await expect(equity).toContainText("₹115");
+  await expect(equity).toContainText("+₹15");
   await expect(page.getByTestId("bridge-sheet-total-INR")).toBeVisible();
-  // Independent class marks remain usable even if the live dashboard differs;
-  // its extra value must not become a synthetic asset or suppress the change.
-  await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText(`₹${closingTotal}`);
+  // Both closing totals and class values use the exact displayed dashboard,
+  // rather than the older marks returned in the historical report.
+  await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText(`₹${closingTotal + 5}`);
+  await expect(page.getByTestId("bridge-sheet-asset-total-INR")).toContainText(`₹${closingTotal + 5}`);
   await expect(page.getByTestId("bridge-sheet-total-INR")).toContainText(expectedChange);
   await expect(page.getByTestId("bridge-sheet-asset-total-INR")).toContainText(expectedChange);
   if (partial) {
     const shortTerm = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Short-Term Funds/ }) });
-    await expect(shortTerm).toContainText("+₹20");
+    await expect(shortTerm).toContainText("₹20");
+    await expect(shortTerm).not.toContainText("+₹20"); // Missing opening coverage is not fabricated.
     await expect(shortTerm).not.toContainText("Partial change");
     await expect(page.getByTestId("bridge-sheet-total-INR")).not.toContainText("Partial change");
   }
@@ -106,3 +110,53 @@ test(`streamed bridge shows asset-class values without duplicate Alternatives or
   expect(writes).toEqual([]);
 });
 }
+
+test("historical dates stay historical; Latest dashboard aligns closing rows and follows a live dashboard refresh", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-10-20T05:00:00Z") });
+  let currentValue = 115;
+  const json = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
+  await page.route("**/api/**", route => route.fulfill(json([])));
+  await page.route(/\/api\/dashboard(?:\?|$)/, route => route.fulfill(json({
+    hasSnapshot: true, totalValue: currentValue, grandTotal: currentValue, valuationComplete: true,
+    holdingsCount: 1, portfolioCount: 1, privateInvestmentsCount: 0, watchlistCount: 0, themesCount: 0,
+    typeBreakdown: { "Direct Equity": currentValue }, portfolioBreakdown: [], entityBreakdown: [],
+    topPositions: [], biggestMovers: [], priceFreshness: { refreshPending: true },
+  })));
+  await page.route("**/api/dashboard/bridge?*", route => {
+    const url = new URL(route.request().url());
+    const report = {
+      assetClasses: [], excludedAssetClasses: [], warnings: [],
+      inrSheet: {
+        openingDate: url.searchParams.get("startDate"), endDate: url.searchParams.get("endDate"),
+        classes: [{ assetClass: "DIRECT_EQUITY", startValue: 90, endValue: 100,
+          startComplete: true, endComplete: true, complete: true, change: 10, rows: [] }],
+        total: { startValue: 90, endValue: 100, startComplete: true, endComplete: true, complete: true, change: 10 },
+      },
+    };
+    return route.fulfill({ contentType: "application/x-ndjson",
+      body: `${JSON.stringify({ type: "result", report })}\n` });
+  });
+  await page.goto("/dashboard-bridge-test.html");
+  await page.getByTestId("button-open-reconciliation").click();
+  const total = page.getByTestId("bridge-sheet-total-INR");
+  const bottomTotal = page.getByTestId("bridge-sheet-asset-total-INR");
+  await expect(total).toContainText("₹115");
+  await expect(bottomTotal).toContainText("₹115");
+  await page.getByLabel("Bridge end date", { exact: true }).fill("19-10-26");
+  await page.getByTestId("button-apply-bridge-range").click();
+  await expect(total).toContainText("₹100");
+  await expect(total).not.toContainText("₹115");
+  await page.getByTestId("button-bridge-latest-dashboard").click();
+  await expect(page.getByLabel("Bridge end date", { exact: true })).toHaveValue("20-10-26");
+  await expect(total).toContainText("₹115");
+  currentValue = 120;
+  await page.clock.runFor(3100);
+  await expect(total).toContainText("₹120");
+  await expect(bottomTotal).toContainText("₹120");
+  const equity = page.getByTestId("bridge-sheet-INR").getByRole("row").filter({
+    has: page.getByRole("rowheader", { name: "Direct Equity", exact: true }),
+  });
+  await expect(equity).toContainText("₹120");
+  await expect(equity).toContainText("+₹30");
+  await page.screenshot({ path: "/tmp/dashboard-bridge-current-parity.png", fullPage: true });
+});

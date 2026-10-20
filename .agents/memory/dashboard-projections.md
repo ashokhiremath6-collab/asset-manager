@@ -33,6 +33,12 @@ Show the bridge as a clean asset-class table with one note: “Numbers read from
 
 The bridge shares the approved portfolio-estimate valuation policy: independent boundary marks, nearest monthly statements and eligible unchanged-value assumptions. It is not a cash-flow-completeness report.
 
+For a current-date closing boundary, the Bridge must match the dashboard's exact asset-class values and grand total under the same entity scope, including when the displayed dashboard refreshes. Earlier dates remain historical; “Latest dashboard” explicitly selects the current date.
+
+**Why:** The user confirmed that the Bridge should “really always match the dashboard number.” Independent historical quote/NAV calculations are not an acceptable alternative closing source for the current view.
+
+**How to apply:** Share the canonical dashboard calculation, not merely a headline override. Use its already-INR class values without another FX conversion. Preserve dated openings, source evidence and missing-opening safeguards. Never add a balancing asset, invent an opening, change reconciled transactions, or backdate today's values to force historical parity.
+
 **Why:** Keeping the bridge on stricter adapter settings excluded whole classes despite existing approved estimate support.
 
 **How to apply:** Use the same valuation selectors as the portfolio estimate, retain identity/ownership/FX and acquisition guards, and distinguish IIFL from Promoter. Preserve Alternatives categories. Sum actual class values rather than forcing a dashboard target. Do not add assumed expense withdrawals to a valuation-only bridge or allocate the separate coarse April opening across classes.

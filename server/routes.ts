@@ -231,6 +231,7 @@ import {
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
 import { buildPeriodPerformanceReport, computePeriodCoverage } from "./period-performance";
 import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dashboard-bridge";
+import { withDashboardBridgeClosing } from "@shared/dashboard-bridge-closing";
 import { currentIstIsoDate } from "@shared/ist-date";
 import { assetDateToIso } from "@shared/asset-date";
 import { normalizeInvestmentCurrency, resolveInvestmentCurrency } from "@shared/investment-currency";
@@ -13090,7 +13091,13 @@ export async function registerRoutes(
             .orderBy(desc(aprilOpeningBaselines.createdAt), desc(aprilOpeningBaselines.id)).limit(1))
         : [];
       const bridge = buildDashboardBridge({ ...report, startDate: report.openingDate });
-      const inrSheet = await buildDatedInrBridge({ ...report, startDate: report.openingDate }, getDatedFxRate);
+      const historicalSheet = await buildDatedInrBridge({ ...report, startDate: report.openingDate }, getDatedFxRate);
+      const inrSheet = report.endDate === currentIstIsoDate()
+        ? withDashboardBridgeClosing(historicalSheet, await loadDashboardSummary(req, tenantId), currentIstIsoDate())
+        : historicalSheet;
+      if (report.endDate === currentIstIsoDate() && !("closingBasis" in inrSheet)) {
+        throw new Error("The dashboard asset-class values could not be matched to its total");
+      }
       const result = {
         ...bridge,
         inrSheet,
@@ -15339,7 +15346,7 @@ export async function registerRoutes(
   });
 
   // ─── Dashboard Summary ─────────────────────────────
-  app.get("/api/dashboard", async (req: Request, res: Response) => {
+  async function loadDashboardSummary(req: Request, tenantId: string) {
     const requestStartedAt = Date.now();
     const timings: Record<string, number> = {};
     let phaseStartedAt = requestStartedAt;
@@ -15348,7 +15355,6 @@ export async function registerRoutes(
       timings[name] = now - phaseStartedAt;
       phaseStartedAt = now;
     };
-    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const requestId = investmentDiagnosticRequestId(req);
     phase("tenant");
     const workspaceRevision = await getWorkspaceRevision(tenantId);
@@ -15369,7 +15375,7 @@ export async function registerRoutes(
       ? entityIdsRaw.split(",").map(s => s.trim()).filter(Boolean)
       : entityFilterRaw ? [entityFilterRaw] : [];
     if (requestedEntityIds.some(id => !entityMap[id])) {
-      return res.status(400).json({ error: "Unknown entity" });
+      throw Object.assign(new Error("Unknown entity"), { status: 400 });
     }
     // includeUnassigned=1: untagged rows count toward the filtered total (used
     // by family-group selections that own the unassigned bucket).
@@ -15407,7 +15413,7 @@ export async function registerRoutes(
         },
       });
       console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=hit total=${Date.now() - requestStartedAt}ms`);
-      return res.json(cachedResponse);
+      return cachedResponse;
     }
 
     // LRS has its own authoritative corrected register loader below. Exclude
@@ -16494,7 +16500,17 @@ export async function registerRoutes(
     });
     dashboardResponseCache.set(responseCacheKey, responseBody, Date.now(), responseCacheGeneration);
     console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=miss total=${Date.now() - requestStartedAt}ms phases=${JSON.stringify(timings)}`);
-    res.json(responseBody);
+    return responseBody;
+  }
+  app.get("/api/dashboard", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      res.json(await loadDashboardSummary(req, tenantId));
+    } catch (err: any) {
+      if (err.status === 400) return res.status(400).json({ error: "Unknown entity" });
+      console.error("[dashboard] Failed to load summary", { errorClass: err?.name || "Error" });
+      res.status(500).json({ message: "Could not load the dashboard. Please retry." });
+    }
   });
 
   // ─── Performance Scorecard ───────────────────────────

@@ -27,6 +27,7 @@ import {
   users,
 } from "@shared/schema";
 import { currentIstIsoDate } from "@shared/ist-date";
+import { dashboardAssetClassLabel } from "@shared/dashboard-bridge";
 import { db } from "./db";
 import { registerRoutes } from "./routes";
 import { quoteDate } from "./daily-quote";
@@ -659,6 +660,24 @@ test("current holdings, dashboard, family, and report consumers share dated stoc
   approx(ownerBDashboard.body.totalValue, 17_000, "owner B dashboard scope");
   assert.equal(ownerBDashboard.body.valuationComplete, true);
   assert.deepEqual(ownerBDashboard.body.valuationWarnings, []);
+});
+
+test("current dashboard bridge shares exact non-zero closing totals and classes for consolidated and entity scopes", { timeout: 100_000 }, async () => {
+  const today = currentIstIsoDate();
+  for (const scope of ["", `&entityIds=${ownerAId}&includeUnassigned=1`]) {
+    const dashboard = await request(`/api/dashboard?${scope.slice(1)}`);
+    assert.equal(dashboard.status, 200);
+    assert.ok(dashboard.body.totalValue > 0, "parity cannot pass on an empty fixture");
+    const bridge = await request(`/api/dashboard/bridge?startDate=${isoDaysBefore(today, 2)}&endDate=${today}${scope}`);
+    assert.equal(bridge.status, 200, JSON.stringify(bridge.body));
+    assert.equal(bridge.body.inrSheet.closingBasis, "dashboard");
+    approx(bridge.body.inrSheet.total.endValue, dashboard.body.totalValue, "bridge current closing");
+    const classes = new Map(bridge.body.inrSheet.classes.map((row: any) =>
+      [dashboardAssetClassLabel(row.assetClass), row.endValue]));
+    for (const [type, value] of Object.entries(dashboard.body.typeBreakdown)) {
+      approx(classes.get(dashboardAssetClassLabel(type)), value as number, `bridge ${type}`);
+    }
+  }
 });
 
 test("authoritative LRS report preserves corrections, manual values, FX dates, and fallbacks", async () => {
