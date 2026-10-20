@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { connectIiflPortfolioStatements } from "./iifl-portfolio-estimate";
+import { connectIiflPortfolioStatements, readIiflStatementPositions } from "./iifl-portfolio-estimate";
 import type { DashboardBridgeInput } from "../shared/dashboard-bridge";
 import type { IiflHistoricalReport } from "./iifl-historical-report-parser";
 const owners = new Map([["a", "Fixture A"], ["b", "Fixture B"]]);
@@ -15,6 +15,29 @@ const source = (owner: string, date: string, value: number, tenantId = "tenant")
 const report = (): DashboardBridgeInput => ({
   startDate: "2026-04-01", openingDate: "2026-03-31", endDate: "2026-09-30",
   investments: [], assetClasses: [], totals: [], excludedAssetClasses: [], warnings: [],
+});
+test("history positions use nearest monthly reports with actual dates, scoped owners and no invented returns", () => {
+  const saved = [source("a", "2026-08-31", 100), source("a", "2026-09-30", 120),
+    source("b", "2026-08-31", 900), source("a", "2026-10-31", 999),
+    source("a", "2026-08-31", 999, "other-tenant")];
+  const rows = readIiflStatementPositions(saved, "tenant", "2026-10-20", owners,
+    "2026-09-01", "2026-10-20", id => id === "a");
+  assert.equal(rows.length, 1);
+  const row = rows[0];
+  assert.deepEqual([row.startValue, row.endValue], [100, 120]);
+  assert.deepEqual([row.startValuationDate, row.endValuationDate], ["2026-08-31", "2026-09-30"]);
+  assert.equal(row.endValue! - row.startValue!, 20);
+  assert.equal(row.statementAccount, true);
+  assert.equal(row.irrPct, null);
+  assert.equal(row.gain, null);
+  assert.deepEqual(row.flows, []);
+  const same = readIiflStatementPositions(saved, "tenant", "2026-10-20", owners,
+    "2026-09-29", "2026-10-20", id => id === "a")[0];
+  assert.equal(same.status, "ok"); // Same statement is a valid unchanged position, not a two-date return.
+  assert.equal(same.startValue, same.endValue);
+  assert.equal(same.irrPct, null);
+  assert.deepEqual(readIiflStatementPositions(saved, "tenant", "2026-10-20", owners,
+    "2026-09-01", "2026-10-20", () => false), []);
 });
 test("monthly account reports supply April opening and September closing without holding-name links", () => {
   const target = report();

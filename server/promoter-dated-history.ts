@@ -7,6 +7,7 @@ export type PromoterHistoryRow = PeriodInvestmentRow & {
   grossIncome: number | null; withholdingTax: number | null; taxPayments: number;
   currentValue: number | null;
   currentValuationDate?: string | null;
+  statementAccount?: boolean;
 };
 type Input = { from: string; to: string; today: string; holdings: any[]; cashFlows: any[]; valuations: any[];
   bridgeAsOf?: boolean };

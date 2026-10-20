@@ -8,6 +8,24 @@ type SavedReport = {
   report: IiflHistoricalReport;
 };
 
+/** Statement account positions are valuation evidence, never proof of cash-flow completeness. */
+export function readIiflStatementPositions(saved: SavedReport[], tenantId: string, today: string,
+  owners: Map<string, string>, from: string, to: string,
+  matches: (id?: string | null, name?: string | null) => boolean) {
+  const report: DashboardBridgeInput = {
+    startDate: from, openingDate: from, endDate: to, investments: [],
+    assetClasses: [], totals: [], excludedAssetClasses: [], warnings: [],
+  };
+  connectIiflPortfolioStatements(report, saved, tenantId, today, owners, matches);
+  return report.investments.map(row => ({
+    ...row,
+    reasons: row.reasons.filter(reason => !reason.startsWith("Nearest saved IIFL monthly statements:")),
+    statementAccount: true,
+    contributions: 0, salesAndCapitalReturned: 0, netIncome: 0,
+    grossIncome: null, withholdingTax: null, taxPayments: 0, currentValue: null,
+  }));
+}
+
 /** Account-level statement totals avoid fuzzy links and double-counting held rows. */
 export function connectIiflPortfolioStatements(
   report: DashboardBridgeInput, saved: SavedReport[], tenantId: string, today: string,

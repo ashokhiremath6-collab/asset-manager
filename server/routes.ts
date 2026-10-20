@@ -2021,7 +2021,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
             ? [...new Set(req.query.entityIds.split(",").map(id => id.trim()).filter(Boolean))] : null;
           res.json(await loadIiflHistory((req.user as any).id, tenantId, from, to, today, {
             entityIds, includeUnassigned: req.query.includeUnassigned === "1",
-          }, false, req.query.nearestStatements === "1"));
+          }, false, req.query.nearestStatements === "1", req.query.view === "positions"));
         } else {
           res.json(await loadPromoterHistory((req.user as any).id, tenantId, from, to, today,
             false, req.query.nearestStatements === "1"));

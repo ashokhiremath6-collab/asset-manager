@@ -25,6 +25,7 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
     queryFn: async () => {
       const params = new URLSearchParams(range!);
       params.set("nearestStatements", "1");
+      if (isIifl) params.set("view", period ? "returns" : "positions");
       if (isIifl && entityIds !== null) {
         params.set("entityIds", entityIds.join(","));
         if (includeUnassigned) params.set("includeUnassigned", "1");
@@ -98,9 +99,15 @@ export function PromoterHistoryPanel({ matches, scopeLabel, assetClass = "PROMOT
             </p>}
             <StatementDateBasis from={range!.from} to={range!.to}
               opening={row.startValuationDate} closing={row.endValuationDate} />
+            {row.statementAccount && <p className="mt-2 text-xs text-muted-foreground">
+              Saved monthly account statement totals. Cash flows and period XIRR are not inferred from these values.
+            </p>}
             {row.status !== "ok" && <p className="font-medium text-amber-700">Unresolved — excluded from subtotal; dated figures are unverified</p>}
             {row.reasons.map(reason => <p key={reason} className="mt-1 break-words text-amber-700">{reason}</p>)}
-            <dl className="mt-3 grid grid-cols-2 gap-3 [&_dd]:break-words">{(bridge || period ? [
+            <dl className="mt-3 grid grid-cols-2 gap-3 [&_dd]:break-words">{(row.statementAccount ? (bridge ? [
+              ["Opening value", row.startValue], ["Closing value", row.endValue],
+              ["Value movement", row.startValue == null || row.endValue == null ? null : row.endValue - row.startValue],
+            ] : [["Dated value", row.endValue]]) : bridge || period ? [
               ["Opening value", row.startValue], ["Closing value", row.endValue],
               ["Contributions", row.contributions], ["Sales / capital returned", row.salesAndCapitalReturned],
               ["Net income", row.netIncome], ["Tax withheld", row.withholdingTax],

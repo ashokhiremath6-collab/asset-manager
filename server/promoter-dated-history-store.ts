@@ -8,6 +8,7 @@ import { buildEquityLineHistory, type EquityLineHistoryClass } from "./promoter-
 import { aggregatePeriodRows, aggregateStatementPeriodRows } from "@shared/period-report";
 import { matchesIdentitySafeEntityScope, uniqueNamesForSelectedEntities } from "@shared/entity-scope";
 import { nearestRecordedHistory } from "./nearest-recorded-history";
+import { loadIiflPortfolioStatements, readIiflStatementPositions } from "./iifl-portfolio-estimate";
 type IiflScope = { entityIds: string[] | null; includeUnassigned: boolean };
 export function scopeIiflHistory(history: ReturnType<typeof buildEquityLineHistory>,
   owners: { id: string; name: string }[], scope: IiflScope, nearestStatements = false) {
@@ -24,7 +25,7 @@ export function scopeIiflHistory(history: ReturnType<typeof buildEquityLineHisto
 }
 async function loadEquityLineHistory(userId: string, tenantId: string, from: string, to: string, today: string,
   assetClass: EquityLineHistoryClass, scope?: IiflScope, bridgeAsOf = false, nearestStatements = false,
-  priceCurrent?: (rows: any[]) => Promise<any[]>) {
+  priceCurrent?: (rows: any[]) => Promise<any[]>, statementPositions = false) {
   const data = await withTenantDbContext(userId, tenantId, async tx => {
     const [raw, owners, cashFlows, valuations] = await Promise.all([
       tx.select().from(equityLineHoldings).where(and(eq(equityLineHoldings.tenantId, tenantId),
@@ -50,7 +51,9 @@ async function loadEquityLineHistory(userId: string, tenantId: string, from: str
         ownerAmbiguous: !!row.entityName && nameCounts.get(String(row.entityName).trim().toUpperCase()) !== 1 }));
     const effectiveCashFlows = assetClass === "PROMOTER"
       ? reviewedPromoterCashFlows(await storage.getTradeTransactions(tenantId, tx), cashFlows, tenantId) : cashFlows;
-    return { holdings, owners, effectiveCashFlows, valuations };
+    const savedReports = assetClass === "IIFL" && statementPositions
+      ? await loadIiflPortfolioStatements(tx, tenantId) : [];
+    return { holdings, owners, effectiveCashFlows, valuations, savedReports };
   });
   // Release the tenant DB connection before quote/resolver IO.
   const holdings = priceCurrent && bridgeAsOf && !nearestStatements
@@ -62,11 +65,22 @@ async function loadEquityLineHistory(userId: string, tenantId: string, from: str
     from, to, today, holdings, cashFlows: effectiveCashFlows, valuations, bridgeAsOf: nearestStatements ? false : bridgeAsOf,
   }, assetClass);
   const history = nearestStatements ? nearestRecordedHistory({ from, to, today, valuations, build }) : build(from, to);
-  return scope ? scopeIiflHistory(history, owners, scope, nearestStatements) : history;
+  const scoped = scope ? scopeIiflHistory(history, owners, scope, nearestStatements) : history;
+  if (!statementPositions || assetClass !== "IIFL") return scoped;
+  const accounts = readIiflStatementPositions(data.savedReports, tenantId, today,
+    new Map(owners.map(owner => [owner.id, owner.name])), from, to,
+    id => !scope || scope.entityIds === null || (!!id && scope.entityIds.includes(id)));
+  if (!accounts.length) return scoped;
+  const accountOwners = new Set(accounts.map(row => row.entityId));
+  const investments = [...scoped.investments.filter(row => !accountOwners.has(row.entityId)), ...accounts];
+  return { ...scoped, investments,
+    totals: [{ ...aggregatePeriodRows(investments, "IIFL", "INR", from, to), irrPct: null }],
+    basis: "Uses the nearest saved IIFL monthly account report for each boundary (earlier on a tie). Actual report dates are shown. Account totals replace, rather than add to, that owner's individual holdings. This is valuation movement, not investment gain or XIRR.",
+  };
 }
 export const loadPromoterHistory = (userId: string, tenantId: string, from: string, to: string, today: string,
   bridgeAsOf = false, nearestStatements = false, priceCurrent?: (rows: any[]) => Promise<any[]>) =>
   loadEquityLineHistory(userId, tenantId, from, to, today, "PROMOTER", undefined, bridgeAsOf, nearestStatements, priceCurrent);
 export const loadIiflHistory = (userId: string, tenantId: string, from: string, to: string, today: string,
-  scope?: IiflScope, bridgeAsOf = false, nearestStatements = false) =>
-  loadEquityLineHistory(userId, tenantId, from, to, today, "IIFL", scope, bridgeAsOf, nearestStatements);
+  scope?: IiflScope, bridgeAsOf = false, nearestStatements = false, statementPositions = false) =>
+  loadEquityLineHistory(userId, tenantId, from, to, today, "IIFL", scope, bridgeAsOf, nearestStatements, undefined, statementPositions);

@@ -9,6 +9,12 @@ description: Approved calendar-date selection for statement-based history and pe
 
 **How to apply:** Show selected and actual dates with day gaps. Statements can precede or follow requested dates; disclose this, including long gaps. Anchor values, FX, XIRR and cash-flow inclusion to the actual observation window, not the selected window. Reject a two-date return when both boundaries resolve to the same observation. Never substitute current register values or cumulative fields in strict history, relax identity/reversal/quantity safeguards, or mutate records. The separately approved Dashboard unchanged-register scenario is documented in portfolio-working-assumptions.md.
 
+For IIFL position and movement views, use the saved monthly account reports once per owner rather than requiring duplicate per-holding manual valuations. If both boundaries select the same report, show the unchanged account value and zero value movement; do not infer a period XIRR.
+
+**Why:** The user reaffirmed that uploaded month-end reports are the agreed boundary basis. A valid account-position comparison must not be blocked by return-history requirements or double-counted alongside its constituent holdings.
+
+**How to apply:** Disclose actual report dates, preserve tenant/owner scope and printed-total conflict checks, and keep account value movement separate from cash-flow-complete returns. Never turn missing flows into assumed zero contributions or withdrawals.
+
 **Rule:** Estimated combined statement-based period XIRR may pool actual dated values and flows across differing statement windows in every asset class. Missing investments may produce a clearly labelled partial estimate.
 
 **Why:** The user rejected date-window blockers first for PMS and then explicitly required the same approximation approach across all asset classes so aggregation is usable.
