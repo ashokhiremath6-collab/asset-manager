@@ -99,7 +99,7 @@ test(`streamed bridge shows asset-class values without duplicate Alternatives or
   if (partial) {
     const shortTerm = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Short-Term Funds/ }) });
     await expect(shortTerm).toContainText("₹20");
-    await expect(shortTerm).not.toContainText("+₹20"); // Missing opening coverage is not fabricated.
+    await expect(shortTerm).toContainText("+₹20"); // Difference uses the displayed 0 and 20, not coverage flags.
     await expect(shortTerm).not.toContainText("Partial change");
     await expect(page.getByTestId("bridge-sheet-total-INR")).not.toContainText("Partial change");
   }

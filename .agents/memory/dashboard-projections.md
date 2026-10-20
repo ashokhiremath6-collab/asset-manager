@@ -15,11 +15,11 @@ The Dashboard Bridge dialog is an asset-class summary: opening value, closing va
 
 When Alternatives category rows exist, omit the empty generic Alternatives placeholder. Preserve actual uncategorized holdings and category values.
 
-The bridge headline difference must equal the displayed closing total minus the displayed opening total whenever both are available. Keep matched-position changes separately in the underlying coverage calculation; do not substitute them into that headline.
+Every displayed bridge difference, including each asset-class row, headline and footer, must equal its displayed closing value minus its displayed opening value whenever both are available. Never source displayed differences from another subtotal.
 
-**Why:** The user reported that the headline difference did not agree with its displayed boundary totals. A matched-position subtotal can use different coverage and must not be presented as their arithmetic difference.
+**Why:** The user repeated that both the headline and asset-class differences must be simple subtraction of the adjacent values. A matched-position subtotal can use different coverage and must not be presented as their arithmetic difference.
 
-**How to apply:** Subtract the same displayed boundary totals in both headline and footer, retaining missing-value dashes. Preserve completeness flags, matched-value evidence and reconciled records. This arithmetic is movement in available valuations, not independently verified performance or XIRR evidence.
+**How to apply:** Subtract the same displayed boundary values in every row, retaining a dash only when either value is missing. Zero is a value. Preserve completeness flags, matched-value evidence and reconciled records. This arithmetic is movement in available valuations, not independently verified performance or XIRR evidence.
 
 **Why:** On 2026-10-18 the user explicitly requested an asset-class-wise bridge, not a detailed breakdown.
 

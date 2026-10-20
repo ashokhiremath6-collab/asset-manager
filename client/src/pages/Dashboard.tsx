@@ -469,7 +469,7 @@ export default function Dashboard() {
                           </th>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency="INR" />}</td>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency="INR" />}</td>
-                            <td className="border-b px-3 py-2 text-right" data-private>{(asset.change ?? asset.knownChange) == null ? "—" : <SignedAmount value={asset.change ?? asset.knownChange} />}</td>
+                            <td className="border-b px-3 py-2 text-right" data-private>{asset.startValue == null || asset.endValue == null ? "—" : <SignedAmount value={Math.round((asset.endValue - asset.startValue) * 100) / 100} />}</td>
                         </tr>)}
                          <tr className="bg-muted/40 font-semibold" data-testid="bridge-sheet-asset-total-INR">
                            <th scope="row" className="px-3 py-2 text-left">
