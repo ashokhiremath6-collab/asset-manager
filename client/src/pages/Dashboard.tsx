@@ -295,7 +295,6 @@ export default function Dashboard() {
         dashboardAssetClassLabel(asset.assetClass) === "Alternatives"))
     : [];
   const estimatedBridge = inrBridgeClasses.some(asset => (asset.estimatedCount || 0) > 0);
-  const bridgeChange = inrBridge?.total.change ?? inrBridge?.total.knownChange ?? null;
   const dashboardClosing = range.endDate === isoToday() && data.grandTotal != null &&
     Number.isFinite(Number(data.grandTotal)) ? Number(data.grandTotal) : null;
   const dashboardClasses = new Map<string, number>();
@@ -321,6 +320,11 @@ export default function Dashboard() {
   );
   const netWorthOpening = inrBridge?.total?.startValue ?? null;
   const netWorthClosing = inrBridge?.total?.endValue ?? null;
+  // The headline compares the two displayed totals, not a matched-position subset.
+  // This is valuation movement only; it does not establish complete return history.
+  const bridgeChange = netWorthOpening != null && netWorthClosing != null
+    ? Math.round((netWorthClosing - netWorthOpening) * 100) / 100
+    : null;
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">

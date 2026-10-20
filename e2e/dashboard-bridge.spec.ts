@@ -4,7 +4,7 @@ for (const categorizedAlternatives of [false, true, "partial"]) {
 test(`streamed bridge shows asset-class values without duplicate Alternatives or holding detail (categories=${categorizedAlternatives})`, async ({ page }) => {
   const partial = categorizedAlternatives === "partial";
   const closingTotal = (categorizedAlternatives ? 140 : 110) + (partial ? 20 : 0);
-  const expectedChange = "+₹15";
+  const expectedChange = partial ? "+₹35" : "+₹15";
   const alternativeClass = { assetClass: "Alternatives — Debentures", currency: "INR",
     startValue: 30, endValue: 30, change: 0, complete: true, details: [], rows: [] };
   const typeBreakdown = { "Direct Equity": 115,
