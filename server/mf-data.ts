@@ -314,6 +314,8 @@ export interface MfHolding {
   corpusPct: number;
   marketValueCr: number | null;
   stockSearchId: string | null;
+  isin?: string | null;
+  ticker?: string | null;
 }
 
 export interface MfHoldingsResult {
@@ -328,6 +330,12 @@ export interface MfHoldingsResult {
 
 const holdingsCache = new Map<string, { data: MfHoldingsResult; ts: number }>();
 const HOLDINGS_CACHE_TTL = 6 * 60 * 60 * 1000;
+
+/** Read existing provider evidence only. Health reviews never trigger external requests. */
+export function getCachedMfHoldingsForSchemeCode(schemeCode: string): MfHoldingsResult | null {
+  const searchId = growwCache.get(schemeCode)?.data.searchId;
+  return searchId ? holdingsCache.get(searchId)?.data ?? null : null;
+}
 
 export async function fetchMfHoldings(searchId: string): Promise<MfHoldingsResult | null> {
   const cached = holdingsCache.get(searchId);
@@ -363,6 +371,8 @@ export async function fetchMfHoldings(searchId: string): Promise<MfHoldingsResul
         corpusPct: Math.round(pct * 100) / 100,
         marketValueCr: h.market_value ? Math.round(h.market_value * 100) / 100 : null,
         stockSearchId: h.stock_search_id || null,
+        isin: h.isin || h.isin_code || null,
+        ticker: h.ticker || null,
       };
     });
 

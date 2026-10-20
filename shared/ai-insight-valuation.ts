@@ -41,7 +41,7 @@ export function insightValuationContext(basis: InsightValuationBasis, dashboard:
     JSON.stringify(basis),
     "Use totalValueInr as the only portfolio-total denominator. Asset classes are components, not additional wealth.",
     "Portfolio/account details and top positions below are subsets of this same total. Never sum them into another total or convert them again.",
-    "No complete look-through holdings are supplied. Do not invent stock/sector overlap amounts or infer underlying exposure from names or mandates.",
+    "Do not claim complete look-through coverage. Use only the engine-owned exposure report when supplied; do not invent stock/sector overlap amounts or infer underlying exposure from names or mandates.",
     "Without an agreed target allocation, do not declare an allocation overweight or prescribe target percentages or trades.",
     "=== DASHBOARD ACCOUNT DETAILS (NOT ADDITIONAL ASSETS) ===",
     JSON.stringify((dashboard.portfolioBreakdown || []).map((raw: any) => ({

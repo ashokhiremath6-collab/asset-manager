@@ -65,5 +65,5 @@ test("AI portfolio context requires and applies the active tenant", () => {
   assert.match(aiInsights, /insightValuationContext\(basis, dashboard\)/);
   assert.doesNotMatch(aiInsights, /getInsurancePolicies|insuranceInvestmentValue|totalValueInr \+=/);
   assert.doesNotMatch(aiInsights, /storage\.get(?:Portfolios|Entities|PrivateInvestments|PrivateEquityFunds|Decisions|Goals|Watchlist|DebtFunds|FixedIncomeHoldings|InsurancePolicies)\(\)/);
-  assert.match(routes, /generateInsight\(\{ type, question \}, tenantId, getUserId\(req\), dashboard, valuationBasis\)/);
+  assert.match(routes, /generateInsight\(\{ type, question \}, tenantId, getUserId\(req\), dashboard, valuationBasis, healthReport\)/);
 });

@@ -1,5 +1,7 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
 import { buildInsightValuationBasis } from "@shared/ai-insight-valuation";
+import { portfolioHealthMarkdown } from "@shared/portfolio-health";
+import { loadPortfolioHealth, type HealthAccountEvidence } from "./portfolio-health-store";
 import { APRIL_OPENING_DATE, issueAprilOpeningReceipt, parseAprilOpeningWorkbook, verifyAprilOpeningReceipt } from "./april-opening-basis";
 import { aprilOpeningBaselines } from "@shared/schema";
 import { diagnostic, traceOperation } from "./diagnostic-log";
@@ -15387,7 +15389,7 @@ export async function registerRoutes(
   });
 
   // ─── Dashboard Summary ─────────────────────────────
-  async function loadDashboardSummary(req: Request, tenantId: string) {
+  async function loadDashboardSummary(req: Request, tenantId: string, withHealthEvidence = false) {
     const requestStartedAt = Date.now();
     const timings: Record<string, number> = {};
     let phaseStartedAt = requestStartedAt;
@@ -15454,7 +15456,7 @@ export async function registerRoutes(
         },
       });
       console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=hit total=${Date.now() - requestStartedAt}ms`);
-      return cachedResponse;
+      return withHealthEvidence ? cachedResponse : { ...cachedResponse, healthEvidence: undefined };
     }
 
     // LRS has its own authoritative corrected register loader below. Exclude
@@ -15466,6 +15468,7 @@ export async function registerRoutes(
 
     let grandTotal = 0;
     let allHoldings: any[] = [];
+    const healthEvidence: HealthAccountEvidence[] = [];
     const portfolioBreakdown: {
       name: string;
       type: string;
@@ -16009,6 +16012,11 @@ export async function registerRoutes(
         }
       }
       allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate: fxRate ?? null })));
+      healthEvidence.push({
+        id: portfolio.id, name: displayName, assetClass: typeLabel, valueInr,
+        date: latest.asOfDate || null, valuationSource: valuationSource || "statement",
+        positions: holdings.map(h => ({ ...h, market: h.market || portfolio.market || null })),
+      });
     }
 
     // Consume exactly the same row sum shown by the LRS page. In particular,
@@ -16081,6 +16089,11 @@ export async function registerRoutes(
       fxRate: Number(holding.currentValue)
         ? Number(holding.currentValueInr || 0) / Number(holding.currentValue)
         : null,
+    })));
+    healthEvidence.push(...authoritativeLrsHeadline.portfolios.map(portfolio => ({
+      id: portfolio.portfolioId, name: portfolio.portfolioName, assetClass: "LRS",
+      valueInr: portfolio.valueInr, date: portfolio.priceDate || null, valuationSource: portfolio.valuationSource,
+      positions: portfolio.rows,
     })));
 
     for (const agg of Array.from(altBreakdownByCategory.values())) {
@@ -16463,6 +16476,7 @@ export async function registerRoutes(
         ? (allHoldings.length > 0 || grandTotal > 0)
         : (allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0 || fixedIncomeItems.length > 0),
       totalValue: grandTotal,
+      healthEvidence,
       knownValueInr: grandTotal,
       valuationComplete: dashboardValuationComplete,
       valuationCoverage: dashboardValuationCoverage,
@@ -16541,7 +16555,7 @@ export async function registerRoutes(
     });
     dashboardResponseCache.set(responseCacheKey, responseBody, Date.now(), responseCacheGeneration);
     console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=miss total=${Date.now() - requestStartedAt}ms phases=${JSON.stringify(timings)}`);
-    return responseBody;
+    return withHealthEvidence ? responseBody : { ...responseBody, healthEvidence: undefined };
   }
   app.get("/api/dashboard", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -21320,15 +21334,31 @@ RULES:
       if (typeof req.query.entityIds === "string" && !req.query.entityIds.trim()) {
         return res.status(400).json({ message: "No entities are selected. Select an entity or family before generating analysis." });
       }
-      const dashboard = await loadDashboardSummary(req, tenantId);
+      const dashboard = await loadDashboardSummary(req, tenantId, true);
       const valuationBasis = buildInsightValuationBasis(dashboard, currentIstIsoDate(),
         req.query.entityIds || req.query.entityId ? "Selected entities" : "All entities");
-      const stream = await generateInsight({ type, question }, tenantId, getUserId(req), dashboard, valuationBasis);
+      const healthReport = await loadPortfolioHealth(valuationBasis, dashboard.healthEvidence || []);
+      if (type === "portfolio_health") {
+        // Bounded, deterministic assessment: no provider call, tool loop or external search.
+        const content = portfolioHealthMarkdown(healthReport);
+        const saved = await storage.createAiInsight({
+          type, title: getInsightTitle(type), content,
+          context: { question: null, valuationBasis, healthReport },
+          userId: getUserId(req), tenantId,
+        });
+        res.setHeader("Content-Type", "text/event-stream");
+        res.setHeader("Cache-Control", "no-cache");
+        res.write(`data: ${JSON.stringify({ valuationBasis, healthReport })}\n\n`);
+        res.write(`data: ${JSON.stringify({ content })}\n\n`);
+        res.write(`data: ${JSON.stringify({ done: true, insightId: saved.id })}\n\n`);
+        return res.end();
+      }
+      const stream = await generateInsight({ type, question }, tenantId, getUserId(req), dashboard, valuationBasis, healthReport);
 
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
-      res.write(`data: ${JSON.stringify({ valuationBasis })}\n\n`);
+      res.write(`data: ${JSON.stringify({ valuationBasis, healthReport })}\n\n`);
 
       let fullContent = "";
       let finishReason: string | null = null;
@@ -21348,7 +21378,7 @@ RULES:
         type,
         title,
         content: fullContent,
-        context: { question: question || null, valuationBasis },
+        context: { question: question || null, valuationBasis, healthReport },
         userId: getUserId(req),
         tenantId,
       });

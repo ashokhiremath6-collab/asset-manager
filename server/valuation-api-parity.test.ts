@@ -104,6 +104,44 @@ async function request(path: string): Promise<{ status: number; body: any }> {
   };
 }
 
+test("bounded Portfolio Health uses the exact scoped Dashboard basis and preserves its saved report", async () => {
+  for (const scope of [`entityIds=${ownerAId}`, `entityIds=${ownerBId}`]) {
+    const dashboard = await request(`/api/dashboard?${scope}`);
+    assert.equal(dashboard.status, 200);
+    assert.equal(dashboard.body.healthEvidence, undefined, "internal position evidence must not enlarge public Dashboard payloads");
+    const response = await fetch(`${baseUrl}/api/ai-insights/generate?${scope}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "portfolio_health" }),
+    });
+    assert.equal(response.status, 200);
+    const frames = (await response.text()).split("\n").filter(line => line.startsWith("data: "))
+      .map(line => JSON.parse(line.slice(6)));
+    const metadata = frames.find(frame => frame.healthReport);
+    const done = frames.find(frame => frame.done);
+    assert.ok(done?.insightId, "the completed assessment must be saved");
+    try {
+      assert.equal(metadata.valuationBasis.totalValueInr, dashboard.body.totalValue);
+      assert.deepEqual(Object.fromEntries(metadata.valuationBasis.assetClasses.map((row: any) => [row.name, row.valueInr])),
+        dashboard.body.typeBreakdown);
+      assert.equal(metadata.healthReport.checks.length, 6);
+      assert.equal(metadata.healthReport.observations.length, 3);
+      assert.ok(metadata.healthReport.actions.length <= 3);
+      assert.ok(metadata.healthReport.overlap.stocks.length <= 5);
+      assert.ok(metadata.healthReport.overlap.sectors.length <= 3);
+      for (const row of metadata.healthReport.overlap.stocks) {
+        approx(row.allocationPct, row.valueInr / dashboard.body.totalValue * 100, "whole-portfolio denominator");
+        approx(row.contributions.reduce((sum: number, part: any) => sum + part.valueInr, 0), row.valueInr, "source sum");
+      }
+      const history = await request("/api/ai-insights");
+      const saved = history.body.find((row: any) => row.id === done.insightId);
+      assert.deepEqual(saved.context.healthReport, metadata.healthReport);
+      assert.equal(saved.context.valuationBasis.totalValueInr, dashboard.body.totalValue);
+    } finally {
+      await fetch(`${baseUrl}/api/ai-insights/${done.insightId}`, { method: "DELETE" });
+    }
+  }
+});
+
 before(async () => {
   // These are current-value parity tests, not calendar-boundary tests. Keep
   // US quote dates and the Indian reporting date on the same fixture day.

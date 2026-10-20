@@ -20,6 +20,8 @@ import {
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import type { InsightValuationBasis } from "@shared/ai-insight-valuation";
+import type { PortfolioHealthReport as HealthReport } from "@shared/portfolio-health";
+import { PortfolioHealthReport } from "@/components/PortfolioHealthReport";
 
 function ValuationBasis({ basis }: { basis: InsightValuationBasis }) {
   return <details className="mb-3 rounded-md border bg-muted/30 p-3 text-xs">
@@ -40,7 +42,7 @@ const INSIGHT_TYPES = [
     type: "portfolio_health",
     label: "Portfolio Health",
     icon: Activity,
-    description: "Overall allocation, concentration, top performers, and quality assessment",
+    description: "Six recorded-data checks, including combined stock and sector exposure",
     color: "text-emerald-700 font-semibold",
     bg: "bg-emerald-50 dark:bg-emerald-950/30",
   },
@@ -163,6 +165,7 @@ export default function AiInsights() {
   const [streamingContent, setStreamingContent] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [valuationBasis, setValuationBasis] = useState<InsightValuationBasis | null>(null);
+  const [healthReport, setHealthReport] = useState<HealthReport | null>(null);
   const [customQuestion, setCustomQuestion] = useState("");
   const streamRef = useRef<HTMLDivElement>(null);
 
@@ -192,6 +195,7 @@ export default function AiInsights() {
     setStreamingContent("");
     setIsStreaming(true);
     setValuationBasis(null);
+    setHealthReport(null);
 
     try {
       const scope = new URLSearchParams();
@@ -225,6 +229,7 @@ export default function AiInsights() {
               try {
                 const data = JSON.parse(line.slice(6));
                 if (data.valuationBasis) setValuationBasis(data.valuationBasis);
+                if (data.healthReport) setHealthReport(data.healthReport);
                 if (data.content) {
                   accumulated += data.content;
                   setStreamingContent(accumulated);
@@ -244,6 +249,7 @@ export default function AiInsights() {
           try {
             const data = JSON.parse(buffer.slice(6));
             if (data.valuationBasis) setValuationBasis(data.valuationBasis);
+            if (data.healthReport) setHealthReport(data.healthReport);
             if (data.content) {
               accumulated += data.content;
               setStreamingContent(accumulated);
@@ -387,7 +393,10 @@ export default function AiInsights() {
           <CardContent>
             {valuationBasis && <ValuationBasis basis={valuationBasis} />}
             <div ref={streamRef} className="max-h-[600px] overflow-y-auto">
-              <MarkdownContent content={streamingContent} />
+              {activeType === "portfolio_health" && healthReport
+                ? <PortfolioHealthReport report={healthReport} />
+                : <><MarkdownContent content={streamingContent} />
+                    {healthReport && <PortfolioHealthReport report={healthReport} overlapOnly />}</>}
               {isStreaming && <span className="inline-block w-2 h-4 bg-primary animate-pulse ml-0.5" />}
             </div>
           </CardContent>
@@ -459,7 +468,10 @@ export default function AiInsights() {
                       <span className="hidden group-open:inline">Hide analysis</span>
                     </summary>
                     <div className="mt-3">
-                      <MarkdownContent content={insight.content} />
+                      {insight.type === "portfolio_health" && insight.context?.healthReport
+                        ? <PortfolioHealthReport report={insight.context.healthReport} />
+                        : <><MarkdownContent content={insight.content} />
+                            {insight.context?.healthReport && <PortfolioHealthReport report={insight.context.healthReport} overlapOnly />}</>}
                     </div>
                   </details>}
                 </CardContent>

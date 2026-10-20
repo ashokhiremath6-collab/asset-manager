@@ -14,3 +14,9 @@ The health review is bounded to allocation, concentration, liquidity, currency, 
 **Why:** The user requested a defined stopping point and specifically added overlapping stock or sector exposure through different instruments.
 
 **How to apply:** Show combined proportional exposure through direct holdings, funds, ETFs and PMS only when underlying holdings and dates are available. Never infer stock exposure from instrument names or mandates, never double-count wrappers plus underlying holdings, and disclose incomplete look-through coverage. No unsupported health score, guessed return, or target-allocation recommendation.
+
+Keep the six-check health assessment deterministic rather than dependent on an unconstrained model response. Exposure percentages describe identified amounts divided by whole-portfolio wealth, not the percentage of an unknown equity universe that has been covered.
+
+**Why:** A bounded review must have a real stopping point and reproducible financial arithmetic. An investment account's total or currency alone cannot establish underlying stocks, sector mix, liquidity restrictions, or economic currency exposure.
+
+**How to apply:** Reuse scoped Dashboard evidence; do not independently rebuild positions or trigger web searches. Attribute wrappers only through dated, exact-identifier-linked constituents; retain residuals as unattributed and reject inconsistent weight/value groups instead of rescaling them. Existing public holdings caches may be read, but missing cache data must remain explicit rather than prompting background searches.

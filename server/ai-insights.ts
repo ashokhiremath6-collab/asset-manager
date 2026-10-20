@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { storage } from "./storage";
 import { insightValuationContext, type InsightDashboard, type InsightValuationBasis } from "@shared/ai-insight-valuation";
 import { INSIGHT_COMPLETION_OPTIONS } from "./ai-insight-result";
+import { portfolioHealthMarkdown, type PortfolioHealthReport } from "@shared/portfolio-health";
 export { validateInsightResult } from "./ai-insight-result";
 
 const openai = new OpenAI({
@@ -63,15 +64,10 @@ export interface InsightRequest {
 }
 
 const TYPE_PROMPTS: Record<string, string> = {
-  portfolio_health: `Perform a comprehensive portfolio health check. Analyze:
-1. Overall allocation across all asset classes: Direct Equity, PMS, MF, LRS, Debt Funds, Fixed Income (bonds/NCDs/G-Secs), Insurance, Private Investments, Private Equity
-2. Equity vs Debt vs Alternatives split — is the allocation appropriate for an HNI?
-3. Concentration risk — any single stock >10% of total portfolio? Any sector >30%?
-4. Debt portfolio quality — duration risk, credit quality (AAA vs AA vs lower), YTM vs inflation
-5. Entity-wise distribution — is wealth well-distributed across family entities?
-6. Top performers and underperformers with specific returns
-7. Overall portfolio quality assessment with a score out of 10
-8. 3-5 specific, actionable recommendations to improve the portfolio`,
+  portfolio_health: `Use only the bounded recorded-data report: allocation, concentration, liquidity,
+currency, valuation coverage, and stock/sector overlap. Exactly six checks, three material observations,
+at most three review actions and a short evidence-gap list. No health score, performance ranking,
+target weights, inferred constituents, trades or external research.`,
 
   decision_review: `Review the investor's recent investment decisions and outcomes. Analyze:
 1. Success rate of past buy/sell decisions
@@ -102,8 +98,9 @@ const TYPE_PROMPTS: Record<string, string> = {
 };
 
 export async function generateInsight(request: InsightRequest, tenantId: string, userId: string,
-  dashboard: InsightDashboard, basis: InsightValuationBasis) {
-  const context = await buildPortfolioContext(tenantId, userId, dashboard, basis);
+  dashboard: InsightDashboard, basis: InsightValuationBasis, healthReport?: PortfolioHealthReport) {
+  const context = await buildPortfolioContext(tenantId, userId, dashboard, basis)
+    + (healthReport ? `\n=== ENGINE-CALCULATED HEALTH AND PARTIAL EXPOSURES ===\n${portfolioHealthMarkdown(healthReport)}\n${JSON.stringify(healthReport.overlap)}\nUse only these calculated exposures. Do not extend them to uncovered investments or infer targets or overlap from names.` : "");
   const typePrompt = request.type === "custom" ? (request.question || "Analyze my portfolio") : TYPE_PROMPTS[request.type];
   const userMessage = request.type === "custom"
     ? `Based on my portfolio data below, answer this question:\n\n${request.question}\n\n--- PORTFOLIO DATA ---\n${context}`
