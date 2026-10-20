@@ -181,7 +181,8 @@ export default function AiInsights() {
         body: JSON.stringify({ type, question }),
       });
       if (!resp.ok) {
-        throw new Error(`Analysis request failed (${resp.status}). Please try again.`);
+        const failure = await resp.json().catch(() => null);
+        throw new Error(failure?.message || `Analysis request failed (${resp.status}). Please try again.`);
       }
 
       const reader = resp.body?.getReader();

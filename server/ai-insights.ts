@@ -4,6 +4,7 @@ import { getExchangeRate } from "./financial-data";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
 import { overlayHoldingRows } from "./holding-corrections";
 import { withTenantDbContext } from "./tenantContext";
+import { INSIGHT_COMPLETION_OPTIONS } from "./ai-insight-result";
 export { validateInsightResult } from "./ai-insight-result";
 
 function fmt(val: number, divisor = 100000, unit = "L") {
@@ -255,15 +256,13 @@ export async function generateInsight(request: InsightRequest, tenantId: string,
     : `Based on my portfolio data below, perform the following analysis:\n\n${typePrompt}\n\n--- PORTFOLIO DATA ---\n${context}`;
 
   const stream = await openai.chat.completions.create({
-    model: "gpt-5",
+    ...INSIGHT_COMPLETION_OPTIONS,
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: userMessage },
     ],
     stream: true,
-    reasoning_effort: "low",
-    max_completion_tokens: 4096,
-  });
+  }, { timeout: 90000, maxRetries: 0 });
 
   return stream;
 }

@@ -21347,11 +21347,17 @@ RULES:
       res.write(`data: ${JSON.stringify({ done: true, insightId: saved.id })}\n\n`);
       res.end();
     } catch (error: any) {
-      console.error("[ai-insights] Error:", error.message);
+      const { InsightResultError } = await import("./ai-insight-result");
+      const message = error instanceof InsightResultError
+        ? error.message : "The analysis could not be generated. Please try again.";
+      console.error("[ai-insights] Generation failed", {
+        name: error?.name, status: error?.status,
+        reason: error instanceof InsightResultError ? "invalid-result" : "generation-error",
+      });
       if (!res.headersSent) {
-        res.status(500).json({ message: error.message });
+        res.status(500).json({ message });
       } else {
-        res.write(`data: ${JSON.stringify({ error: error.message })}\n\n`);
+        res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
         res.end();
       }
     }
