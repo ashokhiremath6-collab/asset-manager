@@ -21314,7 +21314,7 @@ RULES:
         return res.status(400).json({ message: "question is required for custom type" });
       }
 
-      const { generateInsight, getInsightTitle } = await import("./ai-insights");
+      const { generateInsight, getInsightTitle, validateInsightResult } = await import("./ai-insights");
       const stream = await generateInsight({ type, question }, tenantId, getUserId(req));
 
       res.setHeader("Content-Type", "text/event-stream");
@@ -21322,8 +21322,10 @@ RULES:
       res.setHeader("Connection", "keep-alive");
 
       let fullContent = "";
+      let finishReason: string | null = null;
 
       for await (const chunk of stream) {
+        if (chunk.choices[0]?.finish_reason) finishReason = chunk.choices[0].finish_reason;
         const delta = chunk.choices[0]?.delta?.content || "";
         if (delta) {
           fullContent += delta;
@@ -21331,6 +21333,7 @@ RULES:
         }
       }
 
+      validateInsightResult(fullContent, finishReason);
       const title = getInsightTitle(type, question);
       const saved = await storage.createAiInsight({
         type,

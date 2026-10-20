@@ -4,6 +4,7 @@ import { getExchangeRate } from "./financial-data";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
 import { overlayHoldingRows } from "./holding-corrections";
 import { withTenantDbContext } from "./tenantContext";
+export { validateInsightResult } from "./ai-insight-result";
 
 function fmt(val: number, divisor = 100000, unit = "L") {
   return `₹${(val / divisor).toFixed(1)}${unit}`;
@@ -260,6 +261,7 @@ export async function generateInsight(request: InsightRequest, tenantId: string,
       { role: "user", content: userMessage },
     ],
     stream: true,
+    reasoning_effort: "low",
     max_completion_tokens: 4096,
   });
 

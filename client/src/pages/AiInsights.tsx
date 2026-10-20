@@ -180,8 +180,12 @@ export default function AiInsights() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type, question }),
       });
+      if (!resp.ok) {
+        throw new Error(`Analysis request failed (${resp.status}). Please try again.`);
+      }
 
       const reader = resp.body?.getReader();
+      if (!reader) throw new Error("No analysis response was received. Please try again.");
       const decoder = new TextDecoder();
       let accumulated = "";
       let buffer = "";
@@ -222,11 +226,18 @@ export default function AiInsights() {
             if (data.done) {
               queryClient.invalidateQueries({ queryKey: ["ai-insights"] });
             }
+            if (data.error) {
+              accumulated += `\n\nError: ${data.error}`;
+              setStreamingContent(accumulated);
+            }
           } catch {}
         }
       }
+      if (!accumulated.trim()) {
+        throw new Error("No analysis was returned. Please try again.");
+      }
     } catch (error: any) {
-      setStreamingContent(prev => prev + `\n\n⚠️ Error: ${error.message}`);
+      setStreamingContent(prev => prev + `\n\nError: ${error.message}`);
     } finally {
       setIsStreaming(false);
     }
@@ -399,7 +410,15 @@ export default function AiInsights() {
                   </div>
                 </CardHeader>
                 <CardContent>
-                  <details className="group">
+                  {typeof insight.content !== "string" || !insight.content.trim() ? (
+                    <div className="space-y-2">
+                      <p className="text-sm text-muted-foreground">No analysis was saved for this entry.</p>
+                      <Button variant="outline" size="sm" disabled={isStreaming}
+                        onClick={() => generateInsight(insight.type, insight.context?.question || (insight.type === "custom" ? insight.title : undefined))}>
+                        Generate again
+                      </Button>
+                    </div>
+                  ) : <details className="group">
                     <summary className="cursor-pointer text-xs text-primary font-medium hover:underline list-none flex items-center gap-1" data-testid={`button-expand-insight-${insight.id}`}>
                       <span className="group-open:hidden">Show full analysis</span>
                       <span className="hidden group-open:inline">Hide analysis</span>
@@ -407,7 +426,7 @@ export default function AiInsights() {
                     <div className="mt-3">
                       <MarkdownContent content={insight.content} />
                     </div>
-                  </details>
+                  </details>}
                 </CardContent>
               </Card>
             ))}
