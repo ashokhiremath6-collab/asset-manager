@@ -10,7 +10,7 @@ createRoot(document.getElementById("root")!).render(
       <DashboardAllocationCharts typeBreakdown={{
         "Direct Equity": 20_000_000, "Debt Funds": 10_000_000,
         LRS: 10_000_000, "Real Estate": 10_000_000,
-      }} totalValue={50_000_000} privacyMode={false} />
+      }} lrsAllocation={{ equity: 5_000_000, debt: 3_000_000, eln: 2_000_000 }} totalValue={50_000_000} privacyMode={false} />
     </main>
   </TooltipProvider>,
 );

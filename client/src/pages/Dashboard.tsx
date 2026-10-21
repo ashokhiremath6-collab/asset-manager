@@ -695,7 +695,7 @@ export default function Dashboard() {
           </CardContent>
         </Card>
 
-        <DashboardAllocationCharts typeBreakdown={data.typeBreakdown || {}} totalValue={data.totalValue || 0} privacyMode={privacyMode} />
+        <DashboardAllocationCharts typeBreakdown={data.typeBreakdown || {}} totalValue={data.totalValue || 0} privacyMode={privacyMode} lrsAllocation={data.lrsAllocation} />
       </div>
 
       <div className="grid gap-6 md:grid-cols-2">

@@ -1,4 +1,5 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
+import { splitLrsAllocation } from "@shared/dashboard-allocation";
 import { buildInsightValuationBasis } from "@shared/ai-insight-valuation";
 import { portfolioHealthMarkdown } from "@shared/portfolio-health";
 import { loadPortfolioHealth, type HealthAccountEvidence } from "./portfolio-health-store";
@@ -16533,6 +16534,7 @@ export async function registerRoutes(
         ? (allHoldings.length > 0 || grandTotal > 0)
         : (allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0 || fixedIncomeItems.length > 0),
       totalValue: grandTotal,
+      lrsAllocation: splitLrsAllocation(authoritativeLrsHeadline.rows),
       valuationReading,
       healthEvidence,
       knownValueInr: grandTotal,

@@ -1,4 +1,4 @@
-import { buildDashboardAllocation, dashboardAllocationBucket } from "@shared/dashboard-allocation";
+import { buildDashboardAllocation, type LrsAllocation } from "@shared/dashboard-allocation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { formatCurrencyExact } from "@/lib/utils";
@@ -8,14 +8,15 @@ const COLORS: Record<string, string> = {
   Equity: "#61A9BD", Debt: "#CED14E", Others: "#9267C6", "Real Estate": "#E98E2E",
 };
 
-export function DashboardAllocationCharts({ typeBreakdown, totalValue, privacyMode }: {
+export function DashboardAllocationCharts({ typeBreakdown, totalValue, privacyMode, lrsAllocation }: {
   typeBreakdown: Record<string, number>;
   totalValue: number;
   privacyMode: boolean;
+  lrsAllocation?: LrsAllocation;
 }) {
   let allocation;
   try {
-    allocation = buildDashboardAllocation(typeBreakdown, totalValue);
+    allocation = buildDashboardAllocation(typeBreakdown, totalValue, lrsAllocation);
   } catch (error) {
     return <Card className="min-w-0 lg:col-span-3"><CardHeader><CardTitle>Asset Allocation</CardTitle></CardHeader>
       <CardContent><p role="alert" className="text-sm text-muted-foreground">{(error as Error).message}</p></CardContent></Card>;
@@ -61,12 +62,8 @@ export function DashboardAllocationCharts({ typeBreakdown, totalValue, privacyMo
         ))}
         <p className="text-xs text-muted-foreground" data-testid="allocation-others-note">
           <span className="font-medium">Others includes: </span>
-          {Object.entries(typeBreakdown)
-            .filter(([name, value]) => value !== 0 && dashboardAllocationBucket(name) === "Others")
-            .map(([name]) => name)
-            .sort()
-            .join(", ") || "None in this view"}.
-          {" "}Based on recorded asset classes; mixed investments are not split into underlying equity and debt.
+          {allocation.othersClasses.join(", ") || "None in this view"}.
+          {" "}LRS bonds are debt; LRS ELNs are in Others; the remaining LRS holdings, IIFL and Private Investments are equity.
         </p>
       </CardContent>
     </Card>

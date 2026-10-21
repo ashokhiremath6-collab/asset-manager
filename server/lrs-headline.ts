@@ -2,6 +2,8 @@ import { snapshotDateToIso } from "@shared/snapshot-date";
 import { latestValuationDate } from "./valuationFreshness";
 
 export type AuthoritativeLrsRow = {
+  name?: string | null;
+  investmentType?: string | null;
   id?: string;
   portfolioId?: string | null;
   portfolioName?: string | null;
