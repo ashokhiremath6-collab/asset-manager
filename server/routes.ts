@@ -216,6 +216,7 @@ import {
 import { partitionEquityEtfValue } from "@shared/equity-etf";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { isStrictIsoDate, projectLrsCurrentSnapshot } from "./lrs-entry-domain";
+import { retireLrsEntry } from "./lrs-entry-retirement";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
 import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES, propertyCloudLinkContent, propertyDocumentMetadata } from "./real-estate-vault";
 import { PROPERTY_CLOUD_LINK_MIME } from "@shared/property-cloud-link";
@@ -5613,38 +5614,32 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/lrs/entries/:holdingId", async (req: Request, res: Response) => {
+  const removeLrsEntry = async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    const deleted = await withTenantDbContext(getUserId(req), tenantId, async tx => {
-      const readCurrentRow = async () => {
-        const [found] = await tx.select({ metadata: lrsEntryMetadata, holding: equityHoldings, portfolio: portfolios })
-          .from(equityHoldings).leftJoin(lrsEntryMetadata, eq(lrsEntryMetadata.holdingId, equityHoldings.id))
-          .innerJoin(snapshots, eq(equityHoldings.snapshotId, snapshots.id)).innerJoin(portfolios, eq(snapshots.portfolioId, portfolios.id))
-          .where(and(eq(equityHoldings.id, param(req, "holdingId")), eq(portfolios.tenantId, tenantId), eq(portfolios.type, "FOREIGN_STOCKS"))).limit(1);
-        return found;
-      };
-      const beforeLock = await readCurrentRow();
-      if (!beforeLock) return false;
-      await acquirePortfolioWriteLock(tx, tenantId, beforeLock.portfolio.id);
-      const row = await readCurrentRow();
-      if (!row || row.metadata?.deletedAt) return false;
-      const removal = {
-        deletedAt: new Date(), updatedAt: new Date(),
-        deletionSnapshot: { holding: row.holding, removedAt: new Date().toISOString(), reason: "USER_REMOVED_CURRENT_LRS_ENTRY" },
-      };
-      if (row.metadata) {
-        await tx.update(lrsEntryMetadata).set(removal).where(eq(lrsEntryMetadata.id, row.metadata.id));
-      } else {
-        await tx.insert(lrsEntryMetadata).values({ tenantId, holdingId: row.holding.id, isManualEntry: false, ...removal });
-      }
-      return true;
-    });
-    if (!deleted) return res.status(404).json({ message: "LRS entry not found" });
+    let receipt;
+    try {
+      receipt = await withTenantDbContext(getUserId(req), tenantId,
+        tx => retireLrsEntry(tx, tenantId, param(req, "holdingId")));
+    } catch (error) {
+      diagnostic("lrs.removal.failed", {
+        route: "/api/lrs/entries/:holdingId/remove-current", method: req.method,
+        stage: "retirement-transaction", status: 500,
+      }, error);
+      return res.status(500).json({
+        message: "The entry could not be removed. Its saved history has not been deleted.",
+      });
+    }
+    if (!receipt) return res.status(404).json({ message: "LRS entry not found" });
     classificationCacheByTenant.delete(tenantId);
     dashboardResponseCache.invalidateTenant(tenantId);
-    res.status(204).end();
-  });
+    lrsReadCache.invalidateTenant(tenantId);
+    if (req.method === "DELETE") return res.status(204).end();
+    return res.json({ ...receipt, historyPreserved: true });
+  };
+  // Current-value removal is an explicit action, not a financial-record DELETE.
+  app.post("/api/lrs/entries/:holdingId/remove-current", removeLrsEntry);
+  app.delete("/api/lrs/entries/:holdingId", removeLrsEntry);
 
   // Batch: all PMS portfolios with entity names and latest snapshot in one call
   app.get("/api/portfolios/pms-list", async (req: Request, res: Response) => {

@@ -171,6 +171,90 @@ after(async () => {
   }
 });
 
+test("LRS current-value removal retires one manual ELN and preserves the statement position and history", async (t) => {
+  const created = await request("/api/lrs/entries", {
+    method: "POST",
+    body: {
+      ...entryBody("ELN", ownerA, `${TAG}-duplicate-manual-ELN`, 89050),
+      quantity: 1, purchaseValue: 100000, purchaseDate: "2025-11-13",
+      valuationDate: "2026-09-03",
+    },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const manualId = created.body.id;
+  const [statementPortfolio] = await db.insert(portfolios).values({
+    name: `${TAG}-statement-ELN`, type: "FOREIGN_STOCKS",
+    tenantId: tenantA, entityId: ownerA, userId: userA, currency: "USD",
+  }).returning();
+  const [statement] = await db.insert(snapshots).values({
+    portfolioId: statementPortfolio.id, asOfDate: "2026-09-30",
+    totalValue: 77350, evidenceKind: "DBS_RECONCILED",
+  }).returning();
+  const [confirmed] = await db.insert(equityHoldings).values({
+    snapshotId: statement.id, entityId: ownerA,
+    companyName: `${TAG}-confirmed-ELN`, currency: "USD",
+    accountId: "TEST-CUSTODY-ACCOUNT", quantity: 100000,
+    purchaseValue: 100000, currentValue: 77350,
+    rawRowJson: { sourceKind: "dbs-investment-statement", statementClassification: "Equity" },
+  }).returning();
+  const sourceBefore = await db.select().from(equityHoldings)
+    .where(inArray(equityHoldings.id, [manualId, confirmed.id]));
+  const fixtureIds = [manualId, confirmed.id];
+  const fixtureSnapshots = await db.select().from(snapshots)
+    .where(inArray(snapshots.id, sourceBefore.map(row => row.snapshotId)));
+  t.after(async () => {
+    await db.delete(lrsRecordHistoryEvents).where(inArray(lrsRecordHistoryEvents.holdingId, fixtureIds));
+    await db.delete(tradeTransactions).where(inArray(tradeTransactions.appliedHoldingId, fixtureIds));
+    await db.delete(lrsEntryMetadata).where(inArray(lrsEntryMetadata.holdingId, fixtureIds));
+    await db.delete(equityHoldings).where(inArray(equityHoldings.id, fixtureIds));
+    await db.delete(snapshots).where(inArray(snapshots.id, fixtureSnapshots.map(row => row.id)));
+    await db.delete(portfolios).where(inArray(portfolios.id, fixtureSnapshots.map(row => row.portfolioId!)));
+  });
+  const historyBefore = await request(`/api/lrs/entries/${manualId}/history`);
+  assert.equal(historyBefore.status, 200);
+  const holdingsBefore = await request("/api/portfolios/lrs-holdings");
+  assert.equal(holdingsBefore.status, 200);
+  assert.ok(holdingsBefore.body.some((row: any) => row.id === manualId));
+  assert.ok(holdingsBefore.body.some((row: any) => row.id === confirmed.id));
+  const path = `/api/lrs/entries/${manualId}/remove-current`;
+  assert.equal((await request(path, { user: "b", method: "POST", body: {} })).status, 404);
+  // A viewer in the correct workspace still cannot remove a position.
+  await db.update(tenantMembers).set({ role: "viewer" })
+    .where(eq(tenantMembers.userId, userA));
+  try {
+    assert.equal((await request(path, { method: "POST", body: {} })).status, 403);
+  } finally {
+    await db.update(tenantMembers).set({ role: "owner" })
+      .where(eq(tenantMembers.userId, userA));
+  }
+  const result = await request(path, { method: "POST", body: {} });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.id, manualId);
+  assert.equal(result.body.historyPreserved, true);
+  assert.equal(result.body.alreadyRemoved, false);
+  const [receipt] = await db.select().from(lrsEntryMetadata)
+    .where(eq(lrsEntryMetadata.holdingId, manualId));
+  assert.ok(receipt.deletedAt);
+  assert.equal((receipt.deletionSnapshot as any).holding.currentValue, 89050);
+  const repeated = await request(path, { method: "POST", body: {} });
+  assert.equal(repeated.status, 200);
+  assert.equal(repeated.body.alreadyRemoved, true);
+  assert.equal(repeated.body.removedAt, result.body.removedAt);
+  assert.deepEqual(await db.select().from(lrsEntryMetadata)
+    .where(eq(lrsEntryMetadata.holdingId, manualId)), [receipt]);
+  assert.deepEqual(await db.select().from(equityHoldings)
+    .where(inArray(equityHoldings.id, [manualId, confirmed.id])), sourceBefore);
+  assert.deepEqual((await request(`/api/lrs/entries/${manualId}/history`)).body.transactions,
+    historyBefore.body.transactions);
+  const holdingsAfter = await request("/api/portfolios/lrs-holdings");
+  assert.equal(holdingsAfter.status, 200);
+  assert.ok(!holdingsAfter.body.some((row: any) => row.id === manualId));
+  assert.ok(holdingsAfter.body.some((row: any) => row.id === confirmed.id && row.currentValue === 77350));
+  const [retainedStatement] = await db.select().from(snapshots)
+    .where(eq(snapshots.id, statement.id));
+  assert.deepEqual(retainedStatement, statement);
+});
+
 test("LRS advisor and entry APIs preserve history and enforce tenant ownership", async () => {
   const createdAdvisor = await request("/api/lrs/advisors", {
     method: "POST",

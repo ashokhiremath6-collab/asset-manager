@@ -15,7 +15,9 @@ export const lrsApi = {
   deleteAdvisor: (id: string) => lrsJson("DELETE", `/api/lrs/advisors/${id}`),
   saveEntry: (id: string | undefined, body: Record<string, unknown>) =>
     lrsJson(id ? "PATCH" : "POST", id ? `/api/lrs/entries/${id}` : "/api/lrs/entries", body),
-  deleteEntry: (id: string) => lrsJson("DELETE", `/api/lrs/entries/${id}`),
+  deleteEntry: (id: string) => lrsJson<{ id: string; removedAt: string; historyPreserved: boolean }>(
+    "POST", `/api/lrs/entries/${encodeURIComponent(id)}/remove-current`, {},
+  ),
   history: (holdingId: string) => lrsJson<LrsHistoryResponse>("GET", `/api/lrs/entries/${encodeURIComponent(holdingId)}/history`),
   addHistory: async (holdingId: string, body: LrsHistoryPayload, requestId?: string) =>
     (await lrsJson<{ transaction: LrsHistoryRecord; message?: string }>("POST", `/api/lrs/entries/${encodeURIComponent(holdingId)}/history`, { ...body, ...(requestId ? { requestId } : {}) })).transaction,
