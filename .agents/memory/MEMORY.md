@@ -24,6 +24,7 @@
 - [Master entity filter](master-entity-filter.md) — sidebar scope: group members match by NAME; primary/consolidated groups own unassigned rows (includeUnassigned=1); totals must use the same filtered rows as lists.
 - [Consolidated selector semantics](consolidated-selector-semantics.md) — an explicit consolidated view includes all family branches and overrides the sidebar branch scope.
 - [Debt fund ownership](debt-fund-ownership.md) — preserve source owner through import; unassigned debt appears only in the primary family and must be visibly reviewable.
+- [Debt valuation identity](debt-valuation-identity.md) — statement ISIN outranks research scheme codes; Direct/Regular mismatches can manufacture bridge movements.
 - [Redemption statement identity](redemption-statement-identity.md) — broker/CAS folio suffix variations require matching PAN and explicit review; redemptions never synthesize bank credits.
 - [Historical diagnostics](history-diagnostic-presentation.md) — group non-actionable history notes behind a disclosure; retain unavailable returns and audit evidence.
 - [XIRR terminology](xirr-terminology.md) — use XIRR, never IRR, in all user-facing titles, labels, help text, and report terminology.

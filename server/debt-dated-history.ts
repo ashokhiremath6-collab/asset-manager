@@ -2,11 +2,14 @@ import { assetDateToIso } from "@shared/asset-date";
 import type { MfPortfolioPosition } from "@shared/mf-portfolio-xirr";
 import { buildDatedMfHistory } from "./mf-dated-history";
 import { selectLatestActiveManualValuation } from "./manual-asset-ledger";
+import { priceDebtFundRows } from "./debt-live-valuation";
+import type { MfLiveNavOverlay } from "./mfLiveNav";
 
 type Input = {
   from: string; to: string; today: string; funds: any[]; transactions: any[];
   cashFlows: any[]; valuations: any[]; ownerNames: Map<string, string>;
   corrections?: any[];
+  navOverlay?: MfLiveNavOverlay;
   assetClass?: "DEBT_FUND" | "SHORT_TERM_FUNDS";
   value?: Parameters<typeof buildDatedMfHistory>[0]["value"];
 };
@@ -75,16 +78,24 @@ export async function buildDatedDebtHistory(input: Input) {
       reasons.push("The manual valuation owner or currency does not match this debt fund.");
     if (selected.latest && Number(selected.latest.amount) !== fund.currentValue)
       reasons.push("The manual valuation differs from the current debt register value. Reconcile them before comparing dated holdings.");
+    const priced = input.navOverlay
+      ? priceDebtFundRows([{ ...fund,
+          valuation: { asOfDate: selected.latest?.valuationDate || fund.sourceAsOfDate },
+        }], input.navOverlay)[0]
+      : fund;
     const portfolioId = `debt:${fund.id}`;
     const rawCode = String(fund.schemeCode || "").trim();
     const holding = {
       id: fund.id, portfolioId, companyName: fund.fundName,
       entityId: fund.entityId || null, entityName: input.ownerNames.get(fund.entityId) || fund.entityName || "",
       currency: "INR", quantity: fund.units, purchaseValue: fund.investedAmount,
-      purchaseDate: fund.purchaseDate, currentValue: fund.currentValue,
+      purchaseDate: fund.purchaseDate, currentValue: priced.currentValue,
       isin: fund.sourceIsin || (/^[A-Z]{2}[A-Z0-9]{10}$/.test(rawCode) ? rawCode : null),
-      schemeCode: /^\d+$/.test(rawCode) ? rawCode : null, accountId: fund.sourceFolio || null,
-      valuation: { asOfDate: selected.latest?.valuationDate ||
+      // A statement ISIN outranks a research code which may identify another
+      // plan. If the cached matcher has no hit, let exact-ISIN resolution run.
+      schemeCode: priced.verifiedSchemeCode || (!fund.sourceIsin && /^\d+$/.test(rawCode) ? rawCode : null),
+      accountId: fund.sourceFolio || null,
+      valuation: { asOfDate: priced.navAsOfDate || selected.latest?.valuationDate ||
         assetDateToIso(fund.sourceAsOfDate || (fund.updatedAt instanceof Date ? fund.updatedAt.toISOString() : fund.updatedAt)) },
       datedHistoryReasons: reasons,
     };

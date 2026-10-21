@@ -9,9 +9,11 @@ const dateOf = (value: any) => assetDateToIso(value instanceof Date ? value.toIS
 /** Explicit one-purchase policy for Debt Funds only; never fabricate ledger rows. */
 export function debtFundPerformance(fund: any, flows: any[] = [], valuations: any[] = [], hasTrades = false) {
   const selected = selectLatestActiveManualValuation(valuations);
-  const terminalDate = selected.latest?.valuationDate
+  const navDate = fund.valuation?.source === "nav" ? dateOf(fund.valuation.asOfDate) : null;
+  const useNav = !!navDate && (!selected.latest || navDate >= selected.latest.valuationDate);
+  const terminalDate = (useNav ? navDate : null) || selected.latest?.valuationDate
     || dateOf(fund.sourceAsOfDate || fund.updatedAt);
-  const currentValue = selected.latest ? Number(selected.latest.amount) : fund.currentValue;
+  const currentValue = selected.latest && !useNav ? Number(selected.latest.amount) : fund.currentValue;
   const basis = flows.length ? "Recorded cash flows" : "One-time purchase";
   const unavailable = (reason: string) => ({
     reportedXirr: null, calculatedXirr: null, rateUnit: "fraction" as const,

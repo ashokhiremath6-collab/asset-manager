@@ -32,6 +32,7 @@ export interface MfLiveNavOverlay {
     isin?: string | null;
     ticker?: string | null;
     companyName?: string | null;
+    asOfDate?: string | null;
     rawRowJson?: unknown;
   }): LiveNavHit | null;
 }

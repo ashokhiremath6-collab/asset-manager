@@ -2,6 +2,7 @@ import { and, eq, or } from "drizzle-orm";
 import { debtFunds, entities, holdingCorrections, manualAssetCashFlows, assetValuationObservations, tradeTransactions } from "@shared/schema";
 import { overlayHoldingRows } from "./holding-corrections";
 import { buildDatedDebtHistory } from "./debt-dated-history";
+import { buildMfLiveNavOverlay } from "./mfLiveNav";
 import { withTenantDbContext } from "./tenantContext";
 
 export async function loadDatedDebtHistory(userId: string, tenantId: string, from: string, to: string, today: string) {
@@ -22,5 +23,5 @@ export async function loadDatedDebtHistory(userId: string, tenantId: string, fro
     ownerNames: new Map(owners.map(owner => [owner.id, owner.name])) };
   });
   // Release the database connection before bounded upstream NAV requests.
-  return buildDatedDebtHistory(input);
+  return buildDatedDebtHistory({ ...input, navOverlay: await buildMfLiveNavOverlay() });
 }

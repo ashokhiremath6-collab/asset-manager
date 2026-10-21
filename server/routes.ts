@@ -97,6 +97,7 @@ import { reviewedFullStockHistories, fullHistoryScope, reviewedScreenshotHistory
 import { db, pool } from "./db";
 import { isManualLedgerSource, selectLatestActiveManualValuation, strictManualLedgerIsoDate, toManualLedgerCents } from "./manual-asset-ledger";
 import { addDebtFundPerformance } from "./debt-fund-performance";
+import { priceDebtFundRows } from "./debt-live-valuation";
 import { hashPassword } from "./auth";
 import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
@@ -15627,7 +15628,7 @@ export async function registerRoutes(
     }
     const piInvestments = correctedSets[correctedSetIndex++];
     const peFunds = correctedSets[correctedSetIndex++];
-    const debtFunds = correctedSets[correctedSetIndex++];
+    const debtFunds = priceDebtFundRows(correctedSets[correctedSetIndex++], await buildMfLiveNavOverlay());
     const realEstateItems = correctedSets[correctedSetIndex++];
     const fixedIncomeItems = correctedSets[correctedSetIndex++];
     const [promoterHoldings, iiflHoldings] = await Promise.all([
@@ -22883,8 +22884,10 @@ Respond with ONLY valid JSON:
   app.get("/api/debt-funds", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const funds = await storage.getDebtFunds(undefined, tenantId);
+    const priced = priceDebtFundRows(await overlayHoldingRead(req, tenantId, "debt_fund", funds),
+      await buildMfLiveNavOverlay());
     res.json(await withTenantDbContext(getUserId(req), tenantId, async tx =>
-      addDebtFundPerformance(tx, tenantId, await overlayHoldingRows(tx, tenantId, "debt_fund", funds))));
+      addDebtFundPerformance(tx, tenantId, priced)));
   });
 
   app.get("/api/debt-funds/:id", async (req: Request, res: Response) => {
@@ -22892,8 +22895,10 @@ Respond with ONLY valid JSON:
     const fund = await storage.getDebtFund(param(req, "id"));
     if (!fund) return res.status(404).json({ message: "Not found" });
     if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
+    const priced = priceDebtFundRows(await overlayHoldingRead(req, tenantId, "debt_fund", [fund]),
+      await buildMfLiveNavOverlay());
     res.json(await withTenantDbContext(getUserId(req), tenantId, async tx =>
-      (await addDebtFundPerformance(tx, tenantId, await overlayHoldingRows(tx, tenantId, "debt_fund", [fund])))[0]));
+      (await addDebtFundPerformance(tx, tenantId, priced))[0]));
   });
 
   app.post("/api/debt-funds", async (req: Request, res: Response) => {
@@ -26931,7 +26936,7 @@ Respond with ONLY valid JSON:
         .filter(isCanonicalPortfolio)
         .filter((portfolio) => portfolio.type !== "FOREIGN_STOCKS");
       const familyAuthoritativeLrsRows = await loadAuthoritativeLrsHoldings(tenantId, getUserId(req));
-      const [dfs, fiItems, privInv, peFs, rawFamilyPromoterHoldings, rawFamilyIiflHoldings,
+      const [rawFamilyDebtFunds, fiItems, privInv, peFs, rawFamilyPromoterHoldings, rawFamilyIiflHoldings,
         stfHoldings, realEstate] = await Promise.all([
         overlayHoldingRead(req, tenantId, "debt_fund", rawDfs),
         overlayHoldingRead(req, tenantId, "fixed_income", rawFiItems),
@@ -26942,6 +26947,7 @@ Respond with ONLY valid JSON:
         overlayHoldingRead(req, tenantId, "equity_line", rawStfHoldings),
         overlayHoldingRead(req, tenantId, "real_estate", rawRealEstate),
       ]);
+      const dfs = priceDebtFundRows(rawFamilyDebtFunds, await buildMfLiveNavOverlay());
       const [promoterHoldings, iiflHoldings] = await Promise.all([
         priceEquityLines(rawFamilyPromoterHoldings),
         priceEquityLines(rawFamilyIiflHoldings),
