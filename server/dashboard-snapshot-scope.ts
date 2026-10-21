@@ -2,6 +2,8 @@ import { jyotiReview, isReviewedJyotiExitedHolding } from "./reviewed-jyoti-hist
 import { astecEnteroReview, isReviewedAstecEnteroExitedHolding } from "./reviewed-astec-entero-history";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
+import { normalizeDateToIso } from "./xirr";
+import { normalizeDbsAccountId, sameDbsSecurity } from "./dbs-statement-identifiers";
 
 type PortfolioScope = {
   id?: string;
@@ -35,6 +37,9 @@ type CurrentPortfolioEntry<
     accountId?: string | null;
     companyName?: string | null;
     rawHoldingText?: string | null;
+    isin?: string | null;
+    currency?: string | null;
+    rawRowJson?: any;
   },
 > = {
   portfolio: TPortfolio;
@@ -50,6 +55,9 @@ export function suppressSupersededDbsHoldings<
     accountId?: string | null;
     companyName?: string | null;
     rawHoldingText?: string | null;
+    isin?: string | null;
+    currency?: string | null;
+    rawRowJson?: any;
   },
 >(
   entries: CurrentPortfolioEntry<TPortfolio, TSnapshot, THolding>[],
@@ -87,7 +95,35 @@ export function suppressSupersededDbsHoldings<
   if (authoritativeEntities.size === 0) return entries;
 
   return entries.flatMap((entry) => {
-    if (entry.latest.evidenceKind === "DBS_RECONCILED") return [entry];
+    if (entry.latest.evidenceKind === "DBS_RECONCILED") {
+      // Classification can change between statements (e.g. funds reported as
+      // equity). Portfolio IDs therefore cannot define separate positions.
+      // Only strictly newer, exact account/security/currency evidence supersedes.
+      const date = normalizeDateToIso(entry.latest.asOfDate);
+      const currency = (holding: THolding) => String(holding.rawRowJson?.nativeCurrency ||
+        holding.rawRowJson?.investmentCurrency || holding.currency || "").toUpperCase();
+      const identifiers = (holding: THolding) => ({
+        isin: holding.isin || holding.rawRowJson?.ISIN || holding.rawRowJson?.isin,
+        securityCode: holding.rawRowJson?.securityCode,
+      });
+      const filtered = entry.holdings.filter(holding => {
+        const owner = holding.entityId || entry.portfolio.entityId;
+        const account = normalizeDbsAccountId(holding.accountId);
+        if (!owner || !account || !date || !currency(holding)) return true;
+        return !entries.some(newer => newer.latest.evidenceKind === "DBS_RECONCILED" &&
+          newer.latest.id !== entry.latest.id &&
+          (normalizeDateToIso(newer.latest.asOfDate) || "") > date &&
+          newer.holdings.some(next =>
+            (next.entityId || newer.portfolio.entityId) === owner &&
+            normalizeDbsAccountId(next.accountId) === account &&
+            currency(next) === currency(holding) &&
+            sameDbsSecurity(identifiers(holding), identifiers(next))));
+      });
+      return filtered.length ? [{
+        ...entry, holdings: filtered,
+        partial: entry.partial || filtered.length !== entry.holdings.length,
+      }] : [];
+    }
     const filtered = entry.holdings.filter((holding) => {
       const entityId = holding.entityId || entry.portfolio.entityId;
       if (!entityId || !authoritativeEntities.has(entityId)) return true;

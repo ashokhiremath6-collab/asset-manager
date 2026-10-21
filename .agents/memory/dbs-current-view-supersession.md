@@ -14,3 +14,9 @@ Masked Wealth Register account IDs may match a DBS account only when the fixed c
 **Why:** Legacy statements can mask digits with `xx`; exact matching then leaves an older copy visible beside its reconciled DBS replacement.
 
 **How to apply:** Treat mask runs as same-length alphanumeric wildcards, require one unique match, and limit this rule to Wealth Register supersession.
+
+Reconciled DBS observations may change statement classification between months. Separate “Mutual Fund” and “Equity” portfolios do not prove separate investments.
+
+**Why:** A later statement reported the same fund securities under Equity, leaving earlier Mutual Fund observations visible and counted alongside them.
+
+**How to apply:** For current views, strictly newer reconciled evidence supersedes older observations only with matching owner, account, exact security identifier and native currency. Preserve all statement history. Manual entries without matching custody identity require explicit review, not name-based merging.

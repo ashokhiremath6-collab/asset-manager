@@ -6,6 +6,40 @@ import {
   suppressSupersededDbsHoldings,
 } from "./dashboard-snapshot-scope";
 
+test("a newer DBS classification supersedes the same account/security without deleting other positions", () => {
+  const holding = (code: string, currency = "USD") => ({
+    entityId: "owner", accountId: "S-123456-0", companyName: code,
+    rawRowJson: { securityCode: code, nativeCurrency: currency },
+  });
+  const older = {
+    portfolio: { id: "funds", type: "FOREIGN_STOCKS", entityId: "owner" },
+    latest: { id: "aug", asOfDate: "2026-08-31", evidenceKind: "DBS_RECONCILED" },
+    holdings: [holding("POLAR"), holding("BGF"), holding("GOLD"), holding("AMOVA", "SGD"), holding("OTHER")],
+  };
+  const newer = {
+    portfolio: { id: "equity", type: "FOREIGN_STOCKS", entityId: "owner" },
+    latest: { id: "sep", asOfDate: "2026-09-30", evidenceKind: "DBS_RECONCILED" },
+    holdings: older.holdings.slice(0, 4).map(h => ({ ...h, companyName: `${h.companyName} renamed` })),
+  };
+  const result = applyLrsCurrentView([older, newer]);
+  assert.deepEqual(result[0].holdings.map(h => h.companyName), ["OTHER"]);
+  assert.equal(result[1].holdings.length, 4);
+  assert.equal(older.holdings.length, 5, "source snapshots stay untouched");
+  assert.equal(result[0].partial, true);
+  // Name-only, a different account/owner/currency, same-date evidence or
+  // HISTORY_ONLY evidence cannot replace the earlier position.
+  for (const changed of [
+    { ...newer, holdings: newer.holdings.map(h => ({ ...h, accountId: "other" })) },
+    { ...newer, holdings: newer.holdings.map(h => ({ ...h, entityId: "other" })) },
+    { ...newer, holdings: newer.holdings.map(h => ({ ...h, rawRowJson: { ...h.rawRowJson, nativeCurrency: "EUR" } })) },
+    { ...newer, holdings: newer.holdings.map(h => ({ ...h, rawRowJson: { nativeCurrency: "USD" } })) },
+    { ...newer, latest: { ...newer.latest, asOfDate: "2026-08-31" } },
+    { ...newer, latest: { ...newer.latest, evidenceKind: "HISTORY_ONLY" } },
+  ]) {
+    assert.equal(applyLrsCurrentView([older, changed as typeof newer])[0].holdings.length, 5);
+  }
+});
+
 const portfolio = { entityId: null };
 const entries = [
   {
