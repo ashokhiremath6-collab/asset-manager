@@ -12,6 +12,8 @@ test("two allocation pies show exact amounts and separately rebased percentages 
   await expect(included.getByTestId("allocation-row-Real-Estate")).toContainText("20.00%");
   await expect(excluded.locator(".recharts-pie")).toBeVisible();
   await expect(included.locator(".recharts-pie")).toBeVisible();
+  await expect(page.getByTestId("allocation-others-note")).toContainText("Others includes: LRS.");
+  await expect(page.getByTestId("allocation-others-note")).not.toContainText("Debt Funds");
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(included.getByTestId("allocation-row-Others")).toContainText("20.00%");

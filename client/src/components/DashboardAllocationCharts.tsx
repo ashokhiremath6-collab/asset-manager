@@ -1,4 +1,4 @@
-import { buildDashboardAllocation } from "@shared/dashboard-allocation";
+import { buildDashboardAllocation, dashboardAllocationBucket } from "@shared/dashboard-allocation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { formatCurrencyExact } from "@/lib/utils";
@@ -59,8 +59,14 @@ export function DashboardAllocationCharts({ typeBreakdown, totalValue, privacyMo
             </> : <p className="text-sm text-muted-foreground py-6">No investments in this view.</p>}
           </section>
         ))}
-        <p className="text-xs text-muted-foreground">
-          Based on recorded asset classes. Others includes bank cash and mixed or unclassified investments, including LRS and IIFL.
+        <p className="text-xs text-muted-foreground" data-testid="allocation-others-note">
+          <span className="font-medium">Others includes: </span>
+          {Object.entries(typeBreakdown)
+            .filter(([name, value]) => value !== 0 && dashboardAllocationBucket(name) === "Others")
+            .map(([name]) => name)
+            .sort()
+            .join(", ") || "None in this view"}.
+          {" "}Based on recorded asset classes; mixed investments are not split into underlying equity and debt.
         </p>
       </CardContent>
     </Card>
