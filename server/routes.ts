@@ -326,6 +326,8 @@ import { privateInvestmentToPrivateEquityFund } from "./private-investment-recla
 import { acquireManualAssetWriteLock } from "./manual-asset-write-lock";
 import { deletePrivateEquityFundSafely } from "./private-equity-deletion";
 import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
+import { DashboardConsistencyError, dashboardReadingPosition, saveDashboardValuationReading } from "./dashboard-valuation-reading";
+import { validateDashboardReading, type DashboardValuationReading } from "@shared/dashboard-valuation-reading";
 import { stfTradeIdentityLockKey } from "./stf-trade";
 import { removeShortTermFund } from "./short-term-fund-removal";
 import {
@@ -15628,7 +15630,9 @@ export async function registerRoutes(
     }
     const piInvestments = correctedSets[correctedSetIndex++];
     const peFunds = correctedSets[correctedSetIndex++];
-    const debtFunds = priceDebtFundRows(correctedSets[correctedSetIndex++], await buildMfLiveNavOverlay());
+    // One AMFI observation set for debt and equity funds in this reading.
+    const dashboardNavOverlay = await buildMfLiveNavOverlay();
+    const debtFunds = priceDebtFundRows(correctedSets[correctedSetIndex++], dashboardNavOverlay);
     const realEstateItems = correctedSets[correctedSetIndex++];
     const fixedIncomeItems = correctedSets[correctedSetIndex++];
     const [promoterHoldings, iiflHoldings] = await Promise.all([
@@ -15781,7 +15785,7 @@ export async function registerRoutes(
     // Live AMFI NAV overlay for mutual fund portfolios — same repricing as
     // /api/portfolios/mf-consolidated so Dashboard MF totals stay in sync.
     const hasMfPortfolios = portfolioEntries.some(e => e.portfolio.type === "MUTUAL_FUND");
-    const mfOverlay = hasMfPortfolios ? await buildMfLiveNavOverlay() : null;
+    const mfOverlay = hasMfPortfolios ? dashboardNavOverlay : null;
     const dashboardMfContext = hasMfPortfolios
       ? await withTenantDbContext(getUserId(req), tenantId, async tx => {
           const sourceRows = dedupedPortfolioEntries
@@ -16479,11 +16483,57 @@ export async function registerRoutes(
     const marketPricedRows = portfolioBreakdown.filter((p) => p.valuationSource);
     const dashboardValuationCoverage = aggregateValuationMarks(dashboardValuationMarks);
 
+    const scope = dashboardScopeKey(tenantId, requestedEntityIds, includeUnassigned);
+    const readingPositions = healthEvidence.flatMap(account => account.positions.map(row =>
+      dashboardReadingPosition(row, account.assetClass, account.id,
+        (row.entityId && entityMap[row.entityId]) || row.entityName || "Unassigned",
+        row.fxRate ?? (row.currency === "INR" ? 1 : null))));
+    // Synthetic/register classes use the exact canonical INR slices already
+    // included in the headline, not a second valuation query.
+    for (const [sourceType, rows] of Object.entries(syntheticRowsByType)) {
+      if (sourceType === "ALTERNATIVES") continue; // already in healthEvidence
+      for (const row of rows) {
+        const slice = canonicalRows.slices.find(value =>
+          value.sourceType === sourceType && value.sourceId === row.id);
+        if (!slice) continue;
+        const position = dashboardReadingPosition(row, slice.assetClass, sourceType,
+          (row.entityId && entityMap[row.entityId]) || row.entityName || "Unassigned",
+          canonicalRowRates.rates.get(String(row.currency || "INR").toUpperCase()) ?? null);
+        position.valueInr = slice.valueInr;
+        readingPositions.push(position);
+      }
+    }
+    readingPositions.sort((a, b) => a.key.localeCompare(b.key));
+    const reading: DashboardValuationReading = {
+      version: 1, scope, calculatedAt: new Date(requestStartedAt).toISOString(),
+      workspaceRevision, totalValue: grandTotal,
+      classes: Object.fromEntries(Object.entries(typeBreakdown).sort(([a], [b]) => a.localeCompare(b))),
+      positions: readingPositions,
+    };
+    validateDashboardReading(reading);
+    if (workspaceRevision !== await getWorkspaceRevision(tenantId) ||
+        responseCacheGeneration !== dashboardResponseCache.generation) {
+      throw new DashboardConsistencyError("Portfolio data changed during calculation. Refresh for a consistent reading.");
+    }
+    let valuationReading;
+    try {
+      valuationReading = await saveDashboardValuationReading(tenantId, getUserId(req), reading);
+    } catch (error) {
+      if (error instanceof DashboardConsistencyError) throw error;
+      // Audit storage failing must be visible, not silently called reconciled.
+      console.warn("[dashboard] Valuation reading could not be saved", { errorClass: (error as Error)?.name });
+      valuationReading = {
+        status: "unavailable" as const, saved: false, calculatedAt: reading.calculatedAt,
+        previousAt: null, previousTotal: null, currentTotal: grandTotal,
+        delta: null, unexplainedChange: true, classes: [],
+      };
+    }
     const responseBody = {
       hasSnapshot: entityFilter
         ? (allHoldings.length > 0 || grandTotal > 0)
         : (allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0 || fixedIncomeItems.length > 0),
       totalValue: grandTotal,
+      valuationReading,
       healthEvidence,
       knownValueInr: grandTotal,
       valuationComplete: dashboardValuationComplete,
@@ -16571,6 +16621,9 @@ export async function registerRoutes(
       res.json(await loadDashboardSummary(req, tenantId));
     } catch (err: any) {
       if (err.status === 400) return res.status(400).json({ error: "Unknown entity" });
+      if (err instanceof DashboardConsistencyError) {
+        return res.status(409).json({ message: err.message });
+      }
       console.error("[dashboard] Failed to load summary", { errorClass: err?.name || "Error" });
       res.status(500).json({ message: "Could not load the dashboard. Please retry." });
     }

@@ -1,0 +1,130 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import express from "express";
+import { eq, inArray } from "drizzle-orm";
+import { auditLogs, tenants, tenantMembers, users, entities, portfolios, snapshots, equityHoldings, systemCache } from "@shared/schema";
+import type { DashboardValuationReading } from "@shared/dashboard-valuation-reading";
+import { db } from "./db";
+import { saveDashboardValuationReading, DashboardConsistencyError } from "./dashboard-valuation-reading";
+import { registerRoutes } from "./routes";
+import { advanceWorkspaceRevision } from "./workspace-updates";
+
+test("readings persist, unchanged reads keep the last difference, stale reads fail and tenant membership is enforced", async () => {
+  const tag = `dashboard-reading-${randomUUID()}`;
+  const userIds: string[] = [], tenantIds: string[] = [];
+  try {
+    for (const suffix of ["a", "b"]) {
+      const [user] = await db.insert(users).values({ username: `${tag}-${suffix}`, password: "test-only" }).returning();
+      userIds.push(user.id);
+      const [tenant] = await db.insert(tenants).values({ name: `${tag}-${suffix}`, slug: `${tag}-${suffix}` }).returning();
+      tenantIds.push(tenant.id);
+      await db.insert(tenantMembers).values({ tenantId: tenant.id, userId: user.id, role: "owner", status: "active" });
+    }
+    const reading = (value: number, when: string, priceDate = "2026-10-21"): DashboardValuationReading => ({
+      version: 1, scope: `${tenantIds[0]}::owner::u0`, calculatedAt: when, workspaceRevision: "1",
+      totalValue: value, classes: { "Direct Equity": value },
+      positions: [{ key: "stock", name: "Fixture stock", owner: "Owner", assetClass: "Direct Equity",
+        valueInr: value, quantity: 10, price: value / 10, priceDate, fxRate: 1,
+        fxDate: priceDate, source: "market-close", sourceRecord: "statement" }],
+    });
+    const first = await saveDashboardValuationReading(tenantIds[0], userIds[0], reading(1000, "2026-10-21T10:00:00Z"));
+    assert.equal(first.status, "baseline");
+    const second = await saveDashboardValuationReading(tenantIds[0], userIds[0], reading(1100, "2026-10-21T10:01:00Z"));
+    assert.equal(second.delta, 100);
+    assert.equal(second.unexplainedChange, false);
+    const repeated = await saveDashboardValuationReading(tenantIds[0], userIds[0], reading(1100, "2026-10-21T10:02:00Z"));
+    assert.equal(repeated.delta, 100, "a poll must not erase the last actual movement");
+    const rows = await db.select().from(auditLogs).where(eq(auditLogs.tenantId, tenantIds[0]));
+    assert.equal(rows.length, 2);
+    assert.equal((rows.find(row => (row.newValues as any).totalValue === 1100)!.newValues as any).positions[0].price, 110);
+    await assert.rejects(saveDashboardValuationReading(tenantIds[0], userIds[0],
+      reading(900, "2026-10-21T09:59:00Z")), DashboardConsistencyError);
+    await assert.rejects(saveDashboardValuationReading(tenantIds[0], userIds[0],
+      reading(900, "2026-10-21T10:03:00Z", "2026-10-20")), DashboardConsistencyError);
+    await assert.rejects(saveDashboardValuationReading(tenantIds[0], userIds[1],
+      reading(1100, "2026-10-21T10:04:00Z")), /not an active member/);
+    const isolated = await saveDashboardValuationReading(tenantIds[1], userIds[1],
+      { ...reading(500, "2026-10-21T10:05:00Z"), scope: `${tenantIds[1]}::owner::u0`,
+        totalValue: 500, classes: { "Direct Equity": 500 }, positions: [] });
+    assert.equal(isolated.status, "baseline");
+  } finally {
+    if (tenantIds.length) {
+      await db.delete(auditLogs).where(inArray(auditLogs.tenantId, tenantIds));
+      await db.delete(tenantMembers).where(inArray(tenantMembers.tenantId, tenantIds));
+      await db.delete(tenants).where(inArray(tenants.id, tenantIds));
+    }
+    if (userIds.length) await db.delete(users).where(inArray(users.id, userIds));
+  }
+});
+
+test("the real dashboard API saves its exact scoped total and reports a changed statement without inventing market movement", async () => {
+  const tag = `dashboard-api-reading-${randomUUID()}`;
+  let userId = "", tenantId = "", entityId = "", portfolioId = "", snapshotId = "";
+  let server: Server | undefined;
+  try {
+    [userId] = (await db.insert(users).values({ username: tag, password: "test-only" }).returning()).map(row => row.id);
+    [tenantId] = (await db.insert(tenants).values({ name: tag, slug: tag }).returning()).map(row => row.id);
+    await db.insert(tenantMembers).values({ userId, tenantId, role: "owner", status: "active" });
+    [entityId] = (await db.insert(entities).values({ name: tag, tenantId, userId }).returning()).map(row => row.id);
+    [portfolioId] = (await db.insert(portfolios).values({
+      name: tag, type: "DIRECT_EQUITY", currency: "INR", market: "India", tenantId, userId, entityId,
+    }).returning()).map(row => row.id);
+    [snapshotId] = (await db.insert(snapshots).values({
+      portfolioId, asOfDate: "2026-10-20", sourceName: "Fixture statement", totalValue: 1000,
+    }).returning()).map(row => row.id);
+    await db.insert(equityHoldings).values({
+      snapshotId, entityId, companyName: tag, currency: "INR", quantity: 10, marketPrice: 100,
+      currentValue: 1000, purchaseValue: 900,
+    });
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.user = { id: userId, username: tag, password: "test-only" } as any;
+      req.isAuthenticated = (() => true) as any;
+      (req as any).session = {};
+      next();
+    });
+    server = createServer(app);
+    await registerRoutes(server, app);
+    await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
+    const address = server.address() as { port: number };
+    const get = async () => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/dashboard?entityIds=${entityId}`);
+      const body = await response.json() as any;
+      assert.equal(response.status, 200, JSON.stringify(body));
+      return body;
+    };
+    const first = await get();
+    assert.equal(first.totalValue, 1000);
+    assert.equal(first.typeBreakdown["Direct Equity"], 1000);
+    assert.equal(first.valuationReading.status, "baseline");
+    assert.equal(first.valuationReading.saved, true);
+    await db.update(snapshots).set({ totalValue: 1100 }).where(eq(snapshots.id, snapshotId));
+    await db.update(equityHoldings).set({ currentValue: 1100, marketPrice: 110 }).where(eq(equityHoldings.snapshotId, snapshotId));
+    await advanceWorkspaceRevision(tenantId);
+    const second = await get();
+    assert.equal(second.totalValue, 1100);
+    assert.equal(second.valuationReading.previousTotal, 1000);
+    assert.equal(second.valuationReading.delta, 100);
+    assert.equal(second.valuationReading.unexplainedChange, true,
+      "editing a stored statement must not be presented as a verified market gain");
+  } finally {
+    if (server?.listening) {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server!.close(() => resolve()));
+    }
+    if (snapshotId) await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+    if (snapshotId) await db.delete(snapshots).where(eq(snapshots.id, snapshotId));
+    if (portfolioId) await db.delete(portfolios).where(eq(portfolios.id, portfolioId));
+    if (entityId) await db.delete(entities).where(eq(entities.id, entityId));
+    if (tenantId) {
+      await db.delete(auditLogs).where(eq(auditLogs.tenantId, tenantId));
+      await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, tenantId));
+      await db.delete(tenants).where(eq(tenants.id, tenantId));
+      await db.delete(systemCache).where(eq(systemCache.key, `workspace-data-revision:v1:${tenantId}`));
+    }
+    if (userId) await db.delete(users).where(eq(users.id, userId));
+  }
+});

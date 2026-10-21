@@ -1,0 +1,106 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  compareDashboardReadings, dashboardReadingRegressions, validateDashboardReading,
+  type DashboardValuationReading, type DashboardReadingPosition,
+} from "@shared/dashboard-valuation-reading";
+import { dashboardReadingPosition } from "./dashboard-valuation-reading";
+
+const position = (patch: Partial<DashboardReadingPosition> = {}): DashboardReadingPosition => ({
+  key: "account:stock", name: "Stock", owner: "Owner", assetClass: "Direct Equity",
+  valueInr: 1000, quantity: 10, price: 100, priceDate: "2026-10-20", fxRate: 1,
+  fxDate: "2026-10-20", source: "market-close", sourceRecord: "statement", ...patch,
+});
+const reading = (positions = [position()], patch: Partial<DashboardValuationReading> = {}): DashboardValuationReading => {
+  const classes: Record<string, number> = {};
+  for (const p of positions) classes[p.assetClass] = (classes[p.assetClass] || 0) + p.valueInr;
+  return {
+    version: 1, scope: "tenant::owner::u0", calculatedAt: "2026-10-20T12:00:00Z",
+    workspaceRevision: "1", totalValue: positions.reduce((sum, p) => sum + p.valueInr, 0),
+    classes, positions, ...patch,
+  };
+};
+
+test("each asset-class difference and headline use exact saved closing minus opening", () => {
+  const old = reading([position(), position({ key: "cash", assetClass: "Bank Cash", valueInr: 500, price: null })]);
+  const current = reading([
+    position({ valueInr: 1100, price: 110, priceDate: "2026-10-21" }),
+    position({ key: "cash", assetClass: "Bank Cash", valueInr: 450, price: null }),
+  ]);
+  const result = compareDashboardReadings(current, old);
+  assert.equal(result.delta, 50);
+  assert.equal(result.classes.reduce((sum, row) => sum + row.delta, 0), result.delta);
+  assert.equal(result.classes.find(c => c.assetClass === "Direct Equity")!.changes[0].reason, "Price / NAV changed");
+  assert.equal(result.classes.find(c => c.assetClass === "Bank Cash")!.changes[0].explained, false);
+  assert.equal(result.unexplainedChange, true);
+});
+
+test("FX-only and combined movements require matching quantity × price × FX evidence", () => {
+  const old = reading([position({ valueInr: 94000, fxRate: 94 })]);
+  for (const [price, fxRate, reason] of [[100, 95, "FX changed"], [101, 95, "Price / NAV and FX changed"]] as const) {
+    const current = reading([position({ valueInr: 10 * price * fxRate, price, fxRate })]);
+    const change = compareDashboardReadings(current, old).classes[0].changes[0];
+    assert.equal(change.reason, reason);
+    assert.equal(change.explained, true);
+  }
+  const inconsistent = reading([position({ valueInr: 96000, price: 101, fxRate: 95 })]);
+  assert.equal(compareDashboardReadings(inconsistent, old).unexplainedChange, true);
+});
+
+test("a disappearing or incoming row is not automatically called a sale or purchase", () => {
+  const result = compareDashboardReadings(reading([]), reading());
+  assert.equal(result.classes[0].delta, -1000);
+  assert.match(result.classes[0].changes[0].reason, /not necessarily a sale/);
+  assert.equal(result.unexplainedChange, true);
+  assert.match(compareDashboardReadings(reading(), reading([])).classes[0].changes[0].reason, /not necessarily a new purchase/);
+});
+
+test("different scopes establish a new baseline; unchanged scope and zero values remain valid", () => {
+  assert.equal(compareDashboardReadings(reading(), reading([], { scope: "other-tenant" })).status, "baseline");
+  assert.equal(compareDashboardReadings(reading([position({ valueInr: 0 })]), null).status, "baseline");
+  const unchanged = compareDashboardReadings(reading(), reading());
+  assert.equal(unchanged.delta, 0);
+  assert.equal(unchanged.unexplainedChange, false);
+});
+
+test("uncovered account differences are explicitly unexplained, never balancing holdings", () => {
+  const current = reading([position()], { totalValue: 1200, classes: { "Direct Equity": 1200 } });
+  const result = compareDashboardReadings(current, reading());
+  assert.equal(result.classes[0].changes[0].delta, 200);
+  assert.equal(result.classes[0].changes[0].explained, false);
+  assert.equal(current.positions.length, 1);
+});
+
+test("invalid totals, NaN and duplicate evidence IDs fail validation", () => {
+  assert.throws(() => validateDashboardReading(reading([], { totalValue: 100 })), /add up/);
+  assert.throws(() => validateDashboardReading(reading([], { totalValue: NaN })), /invalid/);
+  assert.throws(() => validateDashboardReading(reading([position(), position()])), /duplicate/);
+});
+
+test("a price or FX date regression is blocked only for unchanged source and quantity", () => {
+  const old = reading();
+  const regressed = reading([position({ valueInr: 900, priceDate: "2026-10-19" })]);
+  assert.deepEqual(dashboardReadingRegressions(regressed, old), ["Stock"]);
+  assert.deepEqual(dashboardReadingRegressions(reading([position({ valueInr: 900, fxDate: null })]), old), ["Stock"]);
+  assert.deepEqual(dashboardReadingRegressions(reading([position({ valueInr: 900, priceDate: "2026-10-21" })]), old), []);
+  assert.deepEqual(dashboardReadingRegressions(reading([position({ valueInr: 900, priceDate: "2026-10-19", sourceRecord: "new-statement" })]), old), []);
+});
+
+test("classification transfers preserve the whole-portfolio total and show both class differences", () => {
+  const result = compareDashboardReadings(reading([position({ assetClass: "Mutual Funds" })]), reading());
+  assert.equal(result.delta, 0);
+  assert.equal(result.classes.length, 2);
+  assert.equal(result.classes.reduce((sum, row) => sum + row.delta, 0), 0);
+  assert.equal(result.unexplainedChange, false);
+});
+
+test("foreign wrapped-INR holdings retain their actual native mark and effective dated FX", () => {
+  const row = { id: "foreign", currency: "INR", currentValue: 94000, currentValueInr: 94000,
+    nativeCurrentValue: 1000, nativeMarketPrice: 100, marketPrice: 9400, quantity: 10,
+    valuation: { currency: "USD", asOfDate: "2026-10-20", source: "market-close", fx: { asOfDate: "2026-10-21" } } };
+  const result = dashboardReadingPosition(row, "LRS", "dbs", "Owner", null);
+  assert.equal(result.fxRate, 94);
+  assert.equal(result.price, 100);
+  assert.equal(result.valueInr, 94000);
+  assert.equal(result.fxDate, "2026-10-21");
+});

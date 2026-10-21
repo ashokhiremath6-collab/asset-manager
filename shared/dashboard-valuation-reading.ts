@@ -1,0 +1,151 @@
+export type DashboardReadingPosition = {
+  key: string;
+  name: string;
+  assetClass: string;
+  owner: string;
+  valueInr: number;
+  quantity: number | null;
+  sourceRecord: string;
+  price: number | null;
+  priceDate: string | null;
+  fxRate: number | null;
+  fxDate: string | null;
+  source: string | null;
+};
+
+export type DashboardValuationReading = {
+  version: 1;
+  scope: string;
+  calculatedAt: string;
+  workspaceRevision: string;
+  totalValue: number;
+  classes: Record<string, number>;
+  positions: DashboardReadingPosition[];
+};
+
+export type DashboardReadingChange = {
+  key: string;
+  name: string;
+  owner: string;
+  before: number;
+  after: number;
+  delta: number;
+  reason: string;
+  explained: boolean;
+  beforeDate: string | null;
+  afterDate: string | null;
+};
+
+export type DashboardValuationComparison = {
+  status: "baseline" | "compared" | "unavailable";
+  saved: boolean;
+  calculatedAt: string;
+  previousAt: string | null;
+  previousTotal: number | null;
+  currentTotal: number;
+  delta: number | null;
+  unexplainedChange: boolean;
+  classes: {
+    assetClass: string; before: number; after: number; delta: number;
+    changes: DashboardReadingChange[];
+  }[];
+};
+
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+const matches = (a: number, b: number) => Math.abs(a - b) <= 0.02;
+
+/** These are checks of the actual displayed arithmetic, never balancing entries. */
+export function validateDashboardReading(reading: DashboardValuationReading) {
+  const values = [reading.totalValue, ...Object.values(reading.classes), ...reading.positions.map(p => p.valueInr)];
+  if (values.some(value => !Number.isFinite(value))) throw new Error("Dashboard contains an invalid value");
+  if (!matches(reading.totalValue, sum(Object.values(reading.classes)))) {
+    throw new Error("Dashboard asset classes do not add up to its total");
+  }
+  const keys = reading.positions.map(p => p.key);
+  if (new Set(keys).size !== keys.length) throw new Error("Dashboard valuation evidence has duplicate identities");
+}
+
+export function compareDashboardReadings(
+  current: DashboardValuationReading,
+  previous: DashboardValuationReading | null,
+): DashboardValuationComparison {
+  validateDashboardReading(current);
+  if (!previous || previous.scope !== current.scope || previous.version !== current.version) return {
+    status: "baseline", saved: true, calculatedAt: current.calculatedAt, previousAt: null,
+    previousTotal: null, currentTotal: current.totalValue, delta: null, unexplainedChange: false, classes: [],
+  };
+  validateDashboardReading(previous);
+  const before = new Map(previous.positions.map(p => [p.key, p]));
+  const after = new Map(current.positions.map(p => [p.key, p]));
+  const classes = [...new Set([...Object.keys(previous.classes), ...Object.keys(current.classes)])].sort();
+  const result: DashboardValuationComparison = {
+    status: "compared", saved: true, calculatedAt: current.calculatedAt, previousAt: previous.calculatedAt,
+    previousTotal: previous.totalValue, currentTotal: current.totalValue,
+    delta: current.totalValue - previous.totalValue, unexplainedChange: false, classes: [],
+  };
+  for (const assetClass of classes) {
+    const changes: DashboardReadingChange[] = [];
+    for (const key of new Set([...before.keys(), ...after.keys()])) {
+      const left = before.get(key), right = after.get(key);
+      const beforeValue = left?.assetClass === assetClass ? left.valueInr : 0;
+      const afterValue = right?.assetClass === assetClass ? right.valueInr : 0;
+      if (beforeValue === afterValue) continue;
+      let reason = "Unexplained valuation change — requires review";
+      let explained = false;
+      if (!left || !right) {
+        reason = right ? "Position entered the current view — not necessarily a new purchase"
+          : "Position left the current view — not necessarily a sale";
+      } else if (left.assetClass !== right.assetClass) {
+        reason = `Classification changed: ${left.assetClass} → ${right.assetClass}`;
+        explained = true;
+      } else if (left.sourceRecord !== right.sourceRecord || left.quantity !== right.quantity || left.owner !== right.owner) {
+        reason = "Statement or position inputs changed — transaction effect not yet verified";
+      } else if (right.priceDate && left.priceDate &&
+        right.price != null && left.price != null && right.fxRate != null && left.fxRate != null &&
+        right.quantity != null && left.quantity === right.quantity &&
+        matches(left.valueInr, left.quantity! * left.price * left.fxRate) &&
+        matches(right.valueInr, right.quantity * right.price * right.fxRate) &&
+        (right.price === left.price || (
+          ["market-close", "nav"].includes(left.source || "") &&
+          ["market-close", "nav"].includes(right.source || ""))) &&
+        (right.price !== left.price || right.fxRate !== left.fxRate)) {
+        reason = right.price !== left.price && right.fxRate !== left.fxRate ? "Price / NAV and FX changed"
+          : right.price !== left.price ? "Price / NAV changed" : "FX changed";
+        explained = true;
+      }
+      changes.push({
+        key, name: right?.name || left!.name, owner: right?.owner || left!.owner,
+        before: beforeValue, after: afterValue, delta: afterValue - beforeValue, reason, explained,
+        beforeDate: left?.priceDate || null, afterDate: right?.priceDate || null,
+      });
+    }
+    const opening = previous.classes[assetClass] || 0;
+    const closing = current.classes[assetClass] || 0;
+    // Disclose a difference not covered by holding evidence; do not invent a
+    // holding, cash flow or adjustment to make it disappear.
+    const uncovered = closing - opening - sum(changes.map(change => change.delta));
+    if (Math.abs(uncovered) > 0.02) changes.push({
+      key: `${assetClass}:unattributed`, name: "Change not covered by saved holding evidence",
+      owner: "", before: opening, after: closing, delta: uncovered,
+      reason: "Unexplained account-level difference — requires review", explained: false,
+      beforeDate: null, afterDate: null,
+    });
+    if (changes.some(change => !change.explained)) result.unexplainedChange = true;
+    result.classes.push({ assetClass, before: opening, after: closing, delta: closing - opening, changes });
+  }
+  return result;
+}
+
+/** Never silently replace a dated verified mark with an older fallback. */
+export function dashboardReadingRegressions(current: DashboardValuationReading, previous: DashboardValuationReading) {
+  if (current.scope !== previous.scope) return [];
+  const prior = new Map(previous.positions.map(p => [p.key, p]));
+  return current.positions.filter(p => {
+    const old = prior.get(p.key);
+    return old && old.sourceRecord === p.sourceRecord && old.quantity === p.quantity &&
+      old.valueInr !== p.valueInr && (
+        (old.priceDate && (!p.priceDate || p.priceDate < old.priceDate)) ||
+        (old.fxDate && (!p.fxDate || p.fxDate < old.fxDate))
+      );
+  }).map(p => p.name);
+}

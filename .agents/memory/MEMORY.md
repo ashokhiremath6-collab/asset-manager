@@ -81,6 +81,7 @@
 - [DBS statement inventory](dbs-statement-inventory.md) — count owner+portfolio+date, deduplicate financial content, and separate local PDFs from saved/reconciled history.
 - [DBS current-view supersession](dbs-current-view-supersession.md) — reconciled account snapshots replace matching legacy Wealth Register rows without deleting history or hiding other custodians.
 - [Current-value aggregation parity](current-value-aggregation-parity.md) — Dashboard and Family Summary must share one correction, snapshot, valuation, FX, and owner-allocation policy.
+- [Dashboard change integrity](dashboard-change-integrity.md) — explain exact same-scope headline changes; never label unexplained differences as market movements or inferred trades.
 - [Universal XIRR adapters](universal-xirr-adapters.md) — normalize existing asset ledgers at read time; never blend holding returns or invent missing transaction history.
 - [Stock subcategory identity](stock-subcategory-identity.md) — portfolio subcategories follow exact security identity across snapshots; DBS evidence ISIN is authoritative.
 - [Cross-class asset moves](cross-class-asset-moves.md) — reclassify holdings atomically from effective values; never double-count or silently strand dated history.

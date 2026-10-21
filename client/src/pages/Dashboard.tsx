@@ -7,6 +7,7 @@ import { usePrivacy } from "@/contexts/PrivacyContext";
 import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
+import { DashboardValuationChanges } from "@/components/DashboardValuationChanges";
 import { ValuationSourceLabel } from "@/components/PriceFreshness";
 import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -100,12 +101,13 @@ export default function Dashboard() {
         ? "End date cannot be in the future"
         : null;
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error: dashboardError, refetch: refreshDashboard, isFetching: dashboardRefreshing } = useQuery({
     queryKey: ["dashboard", idsKey],
     queryFn: () => api.getDashboard(entityIds, includeUnassigned),
     // Current totals are backed by market-close/NAV/FX workers. Keep this
     // surface short-lived; historical evidence is queried separately below.
     staleTime: 60_000,
+    retry: false,
     refetchInterval: (query) => query.state.data?.priceFreshness?.refreshPending ? 3000 : false,
   });
 
@@ -140,6 +142,15 @@ export default function Dashboard() {
       </div>
     );
   }
+  if (dashboardError && !data) return (
+    <div className="rounded-lg border p-5 space-y-3" role="alert">
+      <h2 className="font-semibold">Dashboard total could not be verified</h2>
+      <p className="text-sm text-muted-foreground">{dashboardError.message}</p>
+      <Button onClick={() => void refreshDashboard()} disabled={dashboardRefreshing}>
+        {dashboardRefreshing ? "Checking…" : "Retry dashboard"}
+      </Button>
+    </div>
+  );
 
   const dashboardRows = Array.isArray((data as any)?.holdings)
     ? (data as any).holdings
@@ -353,6 +364,16 @@ export default function Dashboard() {
       </div>
 
       <ValuationCoverageNotice coverage={dashboardValuationCoverage} />
+      {dashboardError && (
+        <div className="rounded-lg border border-amber-400 p-3 text-sm" role="alert">
+          <p>The latest total could not be verified. The last loaded reading remains displayed.</p>
+          <p className="text-muted-foreground">{dashboardError.message}</p>
+          <Button variant="outline" size="sm" className="mt-2" onClick={() => void refreshDashboard()} disabled={dashboardRefreshing}>
+            {dashboardRefreshing ? "Checking…" : "Retry dashboard"}
+          </Button>
+        </div>
+      )}
+      <DashboardValuationChanges reading={data.valuationReading} />
       <PortfolioPeriodEstimate entityIds={entityIds ?? undefined} includeUnassigned={includeUnassigned} scopeLabel={label}
         currentDashboardValue={data.totalValue} />
       <DashboardMonthlyActivity entityIds={entityIds} includeUnassigned={includeUnassigned} scopeLabel={label} />
