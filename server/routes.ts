@@ -1,5 +1,6 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
 import { splitLrsAllocation } from "@shared/dashboard-allocation";
+import { loadDashboardMarketCap } from "./dashboard-market-cap";
 import { buildInsightValuationBasis } from "@shared/ai-insight-valuation";
 import { portfolioHealthMarkdown } from "@shared/portfolio-health";
 import { loadPortfolioHealth, type HealthAccountEvidence } from "./portfolio-health-store";
@@ -16512,6 +16513,17 @@ export async function registerRoutes(
       positions: readingPositions,
     };
     validateDashboardReading(reading);
+    let marketCapDistribution = null;
+    try {
+      const cachedMetrics = bulkMetricsResultCache?.data ??
+        JSON.parse((await storage.getSystemCache(BULK_METRICS_DB_CACHE_KEY))?.value || "[]");
+      marketCapDistribution = await loadDashboardMarketCap(typeBreakdown, grandTotal, healthEvidence, {
+        companies: await storage.getCompanies(),
+        metrics: Array.isArray(cachedMetrics) ? cachedMetrics : [],
+      });
+    } catch (error) {
+      console.error("[dashboard-market-cap] Classification unavailable:", error instanceof Error ? error.name : "UnknownError");
+    }
     if (workspaceRevision !== await getWorkspaceRevision(tenantId) ||
         responseCacheGeneration !== dashboardResponseCache.generation) {
       throw new DashboardConsistencyError("Portfolio data changed during calculation. Refresh for a consistent reading.");
@@ -16534,6 +16546,7 @@ export async function registerRoutes(
         ? (allHoldings.length > 0 || grandTotal > 0)
         : (allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0 || fixedIncomeItems.length > 0),
       totalValue: grandTotal,
+      marketCapDistribution,
       lrsAllocation: splitLrsAllocation(authoritativeLrsHeadline.rows),
       valuationReading,
       healthEvidence,

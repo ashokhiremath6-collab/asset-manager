@@ -101,6 +101,8 @@ test("the real dashboard API saves its exact scoped total and reports a changed 
     assert.equal(first.typeBreakdown["Direct Equity"], 1000);
     assert.equal(first.valuationReading.status, "baseline");
     assert.equal(first.valuationReading.saved, true);
+    assert.equal(first.marketCapDistribution.totalEquity, 1000);
+    assert.equal(Object.values(first.marketCapDistribution.buckets).reduce((sum: number, value) => sum + Number(value), 0), 1000);
     await db.update(snapshots).set({ totalValue: 1100 }).where(eq(snapshots.id, snapshotId));
     await db.update(equityHoldings).set({ currentValue: 1100, marketPrice: 110 }).where(eq(equityHoldings.snapshotId, snapshotId));
     await advanceWorkspaceRevision(tenantId);
@@ -108,6 +110,7 @@ test("the real dashboard API saves its exact scoped total and reports a changed 
     assert.equal(second.totalValue, 1100);
     assert.equal(second.valuationReading.previousTotal, 1000);
     assert.equal(second.valuationReading.delta, 100);
+    assert.equal(second.marketCapDistribution.totalEquity, 1100);
     assert.equal(second.valuationReading.unexplainedChange, true,
       "editing a stored statement must not be presented as a verified market gain");
   } finally {

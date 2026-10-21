@@ -17,5 +17,12 @@ test("two allocation pies show exact amounts and separately rebased percentages 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(included.getByTestId("allocation-row-Others")).toContainText("4.00%");
+  await expect(page.getByTestId("card-mcap-distribution")).toContainText("Equity exposure only");
+  await expect(page.getByTestId("market-cap-Large-Cap")).toContainText("42.22%");
+  await expect(page.getByTestId("market-cap-Mid-Cap")).toContainText("16.11%");
+  await expect(page.getByTestId("market-cap-Small-Cap")).toContainText("41.67%");
+  await page.getByTestId("market-cap-basis").locator("summary").click();
+  await expect(page.getByTestId("market-cap-basis")).toContainText("100% large cap — user-approved fallback");
+  await expect(page.getByTestId("market-cap-basis")).toContainText("100% small cap");
   expect(errors).toEqual([]);
 });

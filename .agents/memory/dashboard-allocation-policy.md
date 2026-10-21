@@ -13,4 +13,10 @@ For market-cap distribution, the user supplied these assumptions: PMS = 65% smal
 
 **Why:** The user explicitly defined these reporting assumptions on 2026-10-21 to replace blanket unclassified amounts.
 
-**How to apply:** Preserve the difference between user-assumed allocations and public-data classifications; these are reporting assumptions, not changes to holdings or source financial records. Do not extend the Private Investments rule to the separate Private Equity asset class without approval.
+**How to apply:** Preserve the difference between user-assumed allocations and public-data classifications; these are reporting assumptions, not changes to holdings or source financial records.
+
+Promoter Investments and Private Equity funds are also entirely small cap. LRS equity mutual funds use each fund's published market-cap allocation where available; otherwise assume entirely large cap.
+
+**Why:** The user explicitly confirmed these remaining categories and the LRS fund fallback on 2026-10-21.
+
+**How to apply:** Treat the fallback as an assumption, not verified fund holdings. Do not apply a large-cap fallback to individual stocks with missing public market-cap evidence.

@@ -9,6 +9,7 @@ import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFro
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { DashboardValuationChanges } from "@/components/DashboardValuationChanges";
 import { DashboardAllocationCharts } from "@/components/DashboardAllocationCharts";
+import { DashboardMarketCapChart } from "@/components/DashboardMarketCapChart";
 import { ValuationSourceLabel } from "@/components/PriceFreshness";
 import { ValuationCoverageNotice, ValuationStatus, summarizeValuations } from "@/components/ValuationStatus";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -110,12 +111,6 @@ export default function Dashboard() {
     staleTime: 60_000,
     retry: false,
     refetchInterval: (query) => query.state.data?.priceFreshness?.refreshPending ? 3000 : false,
-  });
-
-  const { data: classData, isLoading: classLoading } = useQuery({
-    queryKey: ["dashboard-classification", idsKey],
-    queryFn: () => api.getDashboardClassification(entityIds, includeUnassigned),
-    staleTime: 5 * 60 * 1000,
   });
 
   const bridgeQuery = useQuery({
@@ -772,60 +767,7 @@ export default function Dashboard() {
       </div>
 
       <div className="grid gap-6 md:grid-cols-2">
-        <Card data-testid="card-mcap-distribution">
-          <CardHeader>
-            <CardTitle>Market Cap Distribution</CardTitle>
-            <CardDescription>Portfolio allocation by market capitalization</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {classLoading ? (
-              <div className="flex items-center justify-center py-12">
-                <Skeleton className="h-[200px] w-[200px] rounded-full" />
-              </div>
-            ) : classData?.mcapBreakdown && Object.keys(classData.mcapBreakdown).length > 0 ? (
-              (() => {
-                const mcapData = Object.entries(classData.mcapBreakdown as Record<string, number>)
-                  .filter(([_, v]) => v > 0)
-                  .sort((a, b) => b[1] - a[1])
-                  .map(([name, value]) => ({
-                    name,
-                    value,
-                    fill: MCAP_COLORS[name] || "#94a3b8",
-                  }));
-                const total = mcapData.reduce((s, d) => s + d.value, 0);
-                return (
-                  <div className="flex flex-col items-center">
-                    <div className="h-[220px] w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <PieChart>
-                          <Pie data={mcapData} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={2} dataKey="value">
-                            {mcapData.map((entry, index) => (
-                              <Cell key={index} fill={entry.fill} />
-                            ))}
-                          </Pie>
-                          {!privacyMode && <Tooltip formatter={(value: number) => formatCurrencyExact(value)} />}
-                        </PieChart>
-                      </ResponsiveContainer>
-                    </div>
-                    <div className="flex flex-wrap gap-4 mt-4 justify-center">
-                      {mcapData.map((e, i) => (
-                        <div key={i} className="flex items-center gap-2 text-xs">
-                          <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
-                          <span className="font-medium">{e.name}</span>
-                          <span className="font-mono text-muted-foreground">
-                            {((e.value / total) * 100).toFixed(2)}%
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()
-            ) : (
-              <p className="text-sm text-muted-foreground text-center py-8">No classification data available</p>
-            )}
-          </CardContent>
-        </Card>
+        <DashboardMarketCapChart data={data.marketCapDistribution} privacyMode={privacyMode} />
 
         <Card data-testid="card-entity-breakdown">
           <CardHeader>
