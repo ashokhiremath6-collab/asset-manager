@@ -25,6 +25,12 @@ Manual positions are independent even when name and owner match. A backdated edi
 
 **How to apply:** preserve this rule consistently across LRS, Dashboard, and every Family Summary dedup stage, including the final family slice markers.
 
+When a manual position and a statement position are explicitly reviewed as the same investment, retire only the approved duplicate from current values and keep the statement-backed observation.
+
+**Why:** The user approved this evidence-preserving workflow and confirmed it worked in the published app on 2026-10-21. This is not permission to automatically deduplicate all matching manual positions or invent a redemption.
+
+**How to apply:** Require item-specific approval; preserve source history and do not generalize one successful removal into approval for other holdings.
+
 Manual BANK CASH in LRS does not mirror a Bank Cash account. It represents an independently entered foreign balance.
 
 **Why:** automatic mirroring without account identity could double-count a balance already recorded in Bank Cash.
