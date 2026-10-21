@@ -11,6 +11,12 @@ description: Approved calendar-date selection for statement-based history and pe
 
 For IIFL position and movement views, use the saved monthly account reports once per owner rather than requiring duplicate per-holding manual valuations. If both boundaries select the same report, show the unchanged account value and zero value movement; do not infer a period XIRR.
 
+The approved estimated Dashboard Bridge also permits both PMS boundaries to select the same monthly statement. Retain both dated marks; a shared report does not invalidate a balance-sheet comparison. Period XIRR still requires distinct actual observation dates.
+
+**Why:** Applying the period-XIRR same-statement rejection to the Bridge removed PMS opening wealth while the Dashboard supplied its closing wealth, making a coverage gap look like a large increase.
+
+**How to apply:** Allow shared marks only under the explicit estimated bridge policy, preserve currency/identity guards and original statement dates, and keep closing Dashboard parity and closing-minus-opening arithmetic.
+
 **Why:** The user reaffirmed that uploaded month-end reports are the agreed boundary basis. A valid account-position comparison must not be blocked by return-history requirements or double-counted alongside its constituent holdings.
 
 **How to apply:** Disclose actual report dates, preserve tenant/owner scope and printed-total conflict checks, and keep account value movement separate from cash-flow-complete returns. Never turn missing flows into assumed zero contributions or withdrawals.

@@ -939,7 +939,10 @@ export async function buildPeriodPerformanceReport(
     }
     const endValue = endSnap?.value ?? 0;
     const endAnchor = endSnap?.date ?? endDate;
-    if (nearestPmsStatements && startSnap && endSnap && startAnchor >= endAnchor) {
+    // A shared monthly mark is valid for the explicitly estimated balance-sheet
+    // bridge, but cannot establish an elapsed statement window for period XIRR.
+    if (nearestPmsStatements && startSnap && endSnap &&
+        (startAnchor > endAnchor || (startAnchor === endAnchor && !mayEstimatePmsBoundaries))) {
       status = "unavailable";
       reasons.push(`${portfolio.name}: both dates resolve to ${startAnchor}; choose a wider interval or upload another statement.`);
     }

@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildPeriodPerformanceReport } from "./period-performance";
 import { selectPmsPeriodRows, summarizePmsPeriodRows } from "../client/src/lib/pms-period-view";
+import { estimatedDashboardBridgeInput } from "./estimated-dashboard-bridge";
+import { buildDatedInrBridge } from "./dated-inr-bridge";
+import { withDashboardBridgeClosing } from "@shared/dashboard-bridge-closing";
 
 const portfolio = (id: string, entityId = "owner-a", currency = "INR") => ({
   id, name: `Fund ${id}`, type: "PMS", entityId, currency,
@@ -49,6 +52,45 @@ test("nearest PMS mode rejects a single statement and permits disclosed long gap
     startDate: "2023-01-01" });
   assert.equal(old.investments[0].startValuationDate, "2022-04-30");
   assert.equal(old.investments[0].status, "ok");
+});
+
+test("October bridge retains same-month PMS opening while period XIRR remains unavailable", async () => {
+  const snapshots = [snap("monthly", "a", "2026-09-30", 70.9e7)];
+  const original = JSON.stringify(snapshots);
+  const options = {
+    startDate: "2026-10-19", endDate: "2026-10-21",
+    nearestPmsStatements: true, pmsStatementThroughDate: "2026-10-21", snapshots,
+  };
+  const result = await report({
+    ...options, requireExactPmsBoundaries: true, allowEstimatedPmsBoundaries: true,
+  });
+  const row = result.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 70.9e7);
+  assert.equal(row.endValue, 70.9e7);
+  assert.equal(row.startValuationDate, "2026-09-30");
+  assert.equal(row.endValuationDate, "2026-09-30");
+  assert.equal(row.valuationEstimated, true);
+  assert.equal(row.irrPct, null);
+  const projected = estimatedDashboardBridgeInput(result, new Map());
+  const sheet = await buildDatedInrBridge(projected, async () => {
+    throw new Error("INR bridge must not request FX");
+  });
+  const closing = withDashboardBridgeClosing(sheet, {
+    totalValue: 70.9e7, typeBreakdown: { PMS: 70.9e7 },
+  }, "2026-10-21");
+  assert.equal(closing.total.startValue, 70.9e7);
+  assert.equal(closing.total.endValue, 70.9e7);
+  assert.equal(closing.total.change, 0);
+  assert.equal(closing.classes[0].change, 0);
+  const updatedClosing = withDashboardBridgeClosing(sheet, {
+    totalValue: 71e7, typeBreakdown: { PMS: 71e7 },
+  }, "2026-10-21");
+  assert.equal(updatedClosing.total.change, 0.1e7);
+  const strict = await report(options);
+  assert.equal(strict.investments[0].status, "unavailable");
+  assert.equal(strict.investments[0].irrPct, null);
+  assert.equal(JSON.stringify(snapshots), original);
 });
 
 test("PMS selected window uses actual opening and closing statements, not lifetime returns", async () => {
