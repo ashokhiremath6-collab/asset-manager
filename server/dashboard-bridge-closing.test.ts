@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { withDashboardBridgeClosing } from "@shared/dashboard-bridge-closing";
+import { partitionEquityEtfValue } from "@shared/equity-etf";
 
 const today = "2026-10-20";
 const boundary = (startValue: number | null, endValue: number | null, complete = true) => ({
@@ -81,4 +82,52 @@ test("incomplete opening evidence stays unavailable; inconsistent dashboard sour
   assert.equal(result.total.change, null);
   assert.equal(withDashboardBridgeClosing(input, { totalValue: 2596, typeBreakdown: { "Direct Equity": 1 } }, today), input);
   assert.equal(withDashboardBridgeClosing(input, { totalValue: 0, typeBreakdown: {} }, today), input);
+});
+
+test("unsold Nifty ETF retains its current closing value without duplicating Mutual Funds or wealth", () => {
+  const holdings = [
+    { id: "etf", companyName: "Nippon India ETF Nifty BEES", quantity: 17500, currentValueInr: 45.7e5 },
+    { id: "mf", companyName: "Ordinary Equity Fund", quantity: 100, currentValueInr: 2e7 },
+    { id: "liquid", companyName: "Nippon India ETF Liquid BEES", quantity: 0.5, currentValueInr: 500 },
+  ];
+  const original = JSON.stringify(holdings);
+  const totalValue = 45.7e5 + 2e7 + 500 + 100; // Retain the source-account residual.
+  const slices = partitionEquityEtfValue(totalValue, holdings);
+  const typeBreakdown = Object.fromEntries(slices.map(slice => [slice.assetClass, slice.valueInr]));
+  const input = {
+    endDate: today,
+    classes: [
+      { assetClass: "MUTUAL_FUND", ...boundary(2e7 + 600, 2e7 + 600) },
+      { assetClass: "EQUITY_ETF", ...boundary(45.7e5, 45.7e5) },
+    ],
+    total: boundary(totalValue, totalValue),
+  };
+  const result = withDashboardBridgeClosing(input, { totalValue, typeBreakdown }, today);
+  assert.equal(result.classes[1].endValue, 45.7e5);
+  assert.equal(result.classes[1].change, 0);
+  assert.equal(result.classes[0].endValue, 2e7 + 600);
+  assert.equal(result.total.endValue, totalValue);
+  assert.equal(result.total.change, 0);
+  assert.equal(result.classes.reduce((sum, row) => sum + row.endValue!, 0), totalValue);
+  assert.deepEqual(slices[1].holdings.map(row => row.id), ["etf"]);
+  assert.deepEqual(slices[0].holdings.map(row => row.id), ["mf", "liquid"]);
+  assert.equal(JSON.stringify(holdings), original);
+});
+
+test("a genuinely closed ETF remains zero and another entity's holdings cannot fill a scoped absence", () => {
+  for (const holdings of [
+    [{ companyName: "Nippon India ETF Nifty BEES", currentValueInr: 0 }],
+    [],
+  ]) {
+    const slices = partitionEquityEtfValue(100, holdings);
+    const result = withDashboardBridgeClosing({
+      endDate: today,
+      classes: [{ assetClass: "EQUITY_ETF", ...boundary(45.7e5, 0) },
+        { assetClass: "MUTUAL_FUND", ...boundary(100, 100) }],
+      total: boundary(45.7e5 + 100, 100),
+    }, { totalValue: 100, typeBreakdown: Object.fromEntries(slices.map(row => [row.assetClass, row.valueInr])) }, today);
+    assert.equal(result.classes[0].endValue, 0);
+    assert.equal(result.classes[0].change, -45.7e5);
+    assert.equal(result.total.endValue, 100);
+  }
 });

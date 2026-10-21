@@ -210,6 +210,7 @@ import {
   selectCanonicalSnapshot,
   selectCanonicalOwnerSlices,
 } from "./current-value-aggregation";
+import { partitionEquityEtfValue } from "@shared/equity-etf";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { isStrictIsoDate, projectLrsCurrentSnapshot } from "./lrs-entry-domain";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
@@ -16002,7 +16003,6 @@ export async function registerRoutes(
       }
 
       const typeLabel = canonicalPortfolioClass(portfolio);
-      typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + valueInr;
 
       if (!liveInrProjection && fxRate != null) {
         for (const holding of holdings) {
@@ -16012,11 +16012,18 @@ export async function registerRoutes(
         }
       }
       allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate: fxRate ?? null })));
-      healthEvidence.push({
-        id: portfolio.id, name: displayName, assetClass: typeLabel, valueInr,
-        date: latest.asOfDate || null, valuationSource: valuationSource || "statement",
-        positions: holdings.map(h => ({ ...h, market: h.market || portfolio.market || null })),
-      });
+      const classSlices = portfolio.type === "MUTUAL_FUND"
+        ? partitionEquityEtfValue(valueInr, holdings)
+        : [{ assetClass: typeLabel, valueInr, holdings }];
+      for (const slice of classSlices) {
+        typeBreakdown[slice.assetClass] = (typeBreakdown[slice.assetClass] || 0) + slice.valueInr;
+        healthEvidence.push({
+          id: slice.assetClass === "Equity ETFs" ? `${portfolio.id}:equity-etfs` : portfolio.id,
+          name: displayName, assetClass: slice.assetClass, valueInr: slice.valueInr,
+          date: latest.asOfDate || null, valuationSource: valuationSource || "statement",
+          positions: slice.holdings.map(h => ({ ...h, market: h.market || portfolio.market || null })),
+        });
+      }
     }
 
     // Consume exactly the same row sum shown by the LRS page. In particular,
