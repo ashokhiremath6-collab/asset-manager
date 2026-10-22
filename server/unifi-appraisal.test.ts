@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractUnifiAppraisal } from "./unifi-appraisal";
+import { extractUnifiAppraisal, readUnifiAppraisalForReview } from "./unifi-appraisal";
 import { classifyPmsStatement, validatePmsValuation, issuePmsStatementReceipt, verifyPmsStatementReceipt } from "./pms-statement-semantics";
 
 const header = "Security                                Quantity   Unit Cost             Cost      Price     Market Value Gain / Loss (+/-)     % G/L % Assets";
@@ -59,6 +59,32 @@ test("UNIFI missing essential rows or incomplete pages still fail closed", () =>
   for (const invalid of [
     appraisal.replace("Cash Rec/Payable  (200) 1.00 -200.00 1.00 -200.00 0 0.00% -4.00%", ""),
     appraisal.replace("BLENDED- RANGOLI", "OTHER MANAGER"),
-  ]) assert.throws(() => extractUnifiAppraisal(invalid, 1), /could not be reconciled/);
-  assert.throws(() => extractUnifiAppraisal(appraisal, 2), /could not be reconciled/);
+  ]) assert.throws(() => extractUnifiAppraisal(invalid, 1), /layout could not be fully checked/);
+  assert.throws(() => extractUnifiAppraisal(appraisal, 2), /layout could not be fully checked/);
+});
+
+test("readable UNIFI closing totals survive unsupported detail layouts for signed user review", () => {
+  const unfamiliar = appraisal
+    .replace("As of 30/09/2023", "As of 31/12/2023")
+    .replace("Cash Rec/Payable  (200) 1.00 -200.00 1.00 -200.00 0 0.00% -4.00%", "");
+  const parsed = readUnifiAppraisalForReview(unfamiliar, 1);
+  assert.equal(parsed.asOfDate, "2023-12-31");
+  assert.equal(parsed.currentValue, 5000);
+  assert.equal(parsed.holdingsCost, 1800);
+  assert.equal(parsed.unrealizedGain, 200);
+  assert.equal(parsed.unifiAppraisal, undefined, "Never invent accrued income to balance the total");
+  assert.equal(parsed.initialInvestment, null);
+  assert.equal(parsed.irrPct, null);
+  assert.deepEqual(parsed.capitalFlows, []);
+  assert.ok(parsed.reportWarnings.length);
+  const evidence = classifyPmsStatement(parsed);
+  evidence.reportWarnings = parsed.reportWarnings;
+  const bytes = Buffer.from("synthetic December UNIFI report");
+  const receipt = issuePmsStatementReceipt(evidence, bytes, "tenant", "editor");
+  assert.deepEqual(verifyPmsStatementReceipt(receipt, bytes, "tenant", "editor").reportWarnings, parsed.reportWarnings);
+  for (const unsupported of [
+    unfamiliar.replace("As of 31/12/2023", "As of 31/02/2023"),
+    unfamiliar.replace("1,800.00 5,000.00 200 11.11% 100.00%", ""),
+    unfamiliar.replace("BLENDED- RANGOLI", "OTHER MANAGER"),
+  ]) assert.equal(readUnifiAppraisalForReview(unsupported, 1), null);
 });

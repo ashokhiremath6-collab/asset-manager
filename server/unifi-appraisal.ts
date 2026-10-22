@@ -1,6 +1,7 @@
 /** Complete single-page UNIFI Blended-Rangoli appraisal, not investor cash-flow history. */
+export class UnifiAppraisalLayoutError extends Error {}
 export function extractUnifiAppraisal(layout: string, pageCount: number): any {
-  const fail = () => { throw new Error("The UNIFI appraisal columns or totals could not be reconciled. No partial figures were accepted."); };
+  const fail = () => { throw new UnifiAppraisalLayoutError("The UNIFI appraisal layout could not be fully checked. Review the report's printed closing total."); };
   if (pageCount !== 1 || layout.split("\f").filter(page => page.trim()).length !== 1 ||
       !/PORTFOLIO APPRAISAL/.test(layout) || !/BLENDED-\s*RANGOLI/.test(layout) ||
       !/Account\s*:/.test(layout) || !/Unit Cost\s+Cost\s+Price\s+Market Value\s+Gain \/ Loss/.test(layout) ||
@@ -8,7 +9,8 @@ export function extractUnifiAppraisal(layout: string, pageCount: number): any {
   const date = layout.match(/As of (\d{2})\/(\d{2})\/(\d{4})/);
   if (!date) fail();
   const asOfDate = `${date![3]}-${date![2]}-${date![1]}`;
-  if (new Date(asOfDate).toISOString().slice(0, 10) !== asOfDate) fail();
+  const instant = new Date(asOfDate);
+  if (!Number.isFinite(instant.getTime()) || instant.toISOString().slice(0, 10) !== asOfDate) fail();
   const number = (s: string) => Number(s.replaceAll(",", "").replace("(", "-").replace(")", ""));
   const numeric = String.raw`-?[\d,]+(?:\.\d+)?|\([\d,]+(?:\.\d+)?\)`;
   const totals: number[][] = [];
@@ -54,5 +56,40 @@ export function extractUnifiAppraisal(layout: string, pageCount: number): any {
     currentValueLabel: "Complete appraisal total, including accrued income",
     irrPct: null, r1m: null, r3m: null, r1y: null, r3y: null, r5y: null, rSI: null,
     capitalFlows: [], unifiAppraisal: { accruedIncome, pagesReviewed: [1] }, reportWarnings,
+  };
+}
+
+/** A summary can be readable even when a manager's detail-row layout changes. */
+export function readUnifiAppraisalForReview(layout: string, pageCount: number): any | null {
+  try {
+    return extractUnifiAppraisal(layout, pageCount);
+  } catch (error) {
+    if (!(error instanceof UnifiAppraisalLayoutError)) throw error;
+  }
+  if (pageCount !== 1 || !/PORTFOLIO APPRAISAL/.test(layout) ||
+    !/BLENDED-\s*RANGOLI/.test(layout) || !/Account\s*:/.test(layout) ||
+    !/Cost\s+Price\s+Market Value\s+Gain \/ Loss/.test(layout)) return null;
+  const date = layout.match(/As of (\d{2})\/(\d{2})\/(\d{4})/);
+  if (!date) return null;
+  const asOfDate = `${date[3]}-${date[2]}-${date[1]}`;
+  const instant = new Date(asOfDate);
+  if (!Number.isFinite(instant.getTime()) || instant.toISOString().slice(0, 10) !== asOfDate) return null;
+  const numeric = String.raw`-?[\d,]+(?:\.\d+)?|\([\d,]+(?:\.\d+)?\)`;
+  const totalPattern = new RegExp(`^\\s+(${numeric})\\s+(${numeric})\\s+(${numeric})\\s+(-?[\\d.]+)\\s*%\\s+100(?:\\.0+)?\\s*%\\s*$`);
+  const candidates = layout.split("\n").flatMap(line => {
+    const match = line.match(totalPattern);
+    return match ? [match.slice(1, 4).map(value => Number(value.replaceAll(",", "").replace("(", "-").replace(")", "")))] : [];
+  });
+  // Multiple 100% rows are ambiguous; let the normal report reader review it.
+  if (candidates.length !== 1 || !candidates[0].every(Number.isFinite) || candidates[0][1] < 0) return null;
+  const [holdingsCost, currentValue, unrealizedGain] = candidates[0];
+  return {
+    isPmsDocument: true, fundName: "UNIFI PMS — Blended-Rangoli", asOfDate,
+    statementKind: "holdings", initialInvestment: null, initialInvestmentLabel: null,
+    holdingsCost, currentValue, unrealizedGain, currentValueLabel: "Printed 100% account total — user review required",
+    irrPct: null, r1m: null, r3m: null, r1y: null, r3y: null, r5y: null, rSI: null, capitalFlows: [],
+    reportWarnings: [
+      `UNIFI detail-row layout was not fully checked. Printed account total: cost INR ${holdingsCost.toFixed(2)}, market value to save INR ${currentValue.toFixed(2)}, gain/loss INR ${unrealizedGain.toFixed(2)}. Confirm these figures against the report. Accrued income and detail-row completeness are not independently verified; no balancing entries will be created.`,
+    ],
   };
 }

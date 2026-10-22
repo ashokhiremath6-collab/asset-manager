@@ -411,6 +411,7 @@ async function parsePmsStatementWithinDeadline(
   let historyReview: import("./pms-history-extraction").PmsHistoryExtraction | null = null;
   let verifiedWallfortTotal: ReturnType<typeof import("./pms-wallfort-grand-total").extractWallfortGrandTotal> = null;
   let verifiedUnifiAppraisal: { accruedIncome: number; pagesReviewed: number[] } | null = null;
+  let recognizedUnifiAppraisal = false;
   let verifiedReportWarnings: string[] = [];
   const { extractPmsHistoryPages, PMS_HISTORY_PROMPT, readPmsExtractionJson } = await import("./pms-history-extraction");
   const readHistory = (images: Buffer[], mediaType = "image/png") => extractPmsHistoryPages(images.length, async (pages, signal) => {
@@ -489,10 +490,13 @@ async function parsePmsStatementWithinDeadline(
       }
 
       if (/PORTFOLIO APPRAISAL/.test(text) && /BLENDED-\s*RANGOLI/.test(text)) {
-        const { extractUnifiAppraisal } = await import("./unifi-appraisal");
-        parsed = extractUnifiAppraisal(await readPmsPdfLayout(buffer, deadlineSignal), pdfPageCount);
-        verifiedUnifiAppraisal = parsed.unifiAppraisal;
-        verifiedReportWarnings = parsed.reportWarnings;
+        recognizedUnifiAppraisal = true;
+        const { readUnifiAppraisalForReview } = await import("./unifi-appraisal");
+        parsed = readUnifiAppraisalForReview(await readPmsPdfLayout(buffer, deadlineSignal), pdfPageCount);
+        verifiedUnifiAppraisal = parsed?.unifiAppraisal || null;
+        verifiedReportWarnings = parsed?.reportWarnings || [
+          "The UNIFI detail-row layout was not automatically verified. Review the extracted statement date and closing value against the original report before confirming.",
+        ];
         historyReview = {
           flows: [], droppedRows: 0, pageCount: pdfPageCount, pagesReviewed: [1],
           status: "no_rows_extracted",
@@ -520,7 +524,7 @@ async function parsePmsStatementWithinDeadline(
       }
 
       // ── Step 2: text-based pass (if text layer exists) ──────────────────
-      let textParsed: any = parsed?.rohaSummary || parsed?.mastertrustSummary || verifiedUnifiAppraisal ? parsed : null;
+      let textParsed: any = parsed?.rohaSummary || parsed?.mastertrustSummary || (recognizedUnifiAppraisal && parsed) ? parsed : null;
       if (text.trim() && !textParsed) {
         const resp = await openai.chat.completions.create({
           model: "gpt-5",
@@ -601,7 +605,7 @@ async function parsePmsStatementWithinDeadline(
       } else {
         parsed = textParsed;
       }
-      if (parsed?.isPmsDocument && !verifiedUnifiAppraisal && !parsed.rohaSummary && !parsed.mastertrustSummary) {
+      if (parsed?.isPmsDocument && !recognizedUnifiAppraisal && !parsed.rohaSummary && !parsed.mastertrustSummary) {
         try {
           historyReview = await readHistory(await completeImages());
         } catch (error: any) {
