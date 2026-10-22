@@ -169,6 +169,8 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
   const expectedReportingTotals = new Map<string, number>();
   const parsedReportingTotals = new Map<string, number>();
   const validationErrors: string[] = [];
+  const reportWarnings: string[] = [];
+  const consumedIsins = new Map<string, number>();
   let section: ReturnType<typeof sectionFor> = null;
   let classification = "";
   const inBand = (items: DbsPositionedItem[], min: number, max: number) =>
@@ -345,6 +347,10 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       ratingText.match(/\(([A-Z+-]{1,5})\)/i)?.[1]?.toUpperCase() ||
       (/\bNot Rated\b/i.test(ratingText) ? "Not Rated" : null);
     groups.get(key)!.holdings.push(holding);
+    if (isin) {
+      const identity = normalizeDbsIsin(isin)!;
+      consumedIsins.set(identity, (consumedIsins.get(identity) || 0) + 1);
+    }
     parsedHoldingRows++;
     parsedReportingTotals.set(
       reportingKey(section, classification),
@@ -352,6 +358,14 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
         reportingValue + (reportingAccrued || 0),
     );
     index += block.length - 1;
+  }
+  const printedIsins = new Map<string, number>();
+  for (const row of portfolioLines) for (const item of row.items.filter(item => item.x >= 335 && item.x < 450)) {
+    const identity = normalizeDbsIsin(item.text);
+    if (identity) printedIsins.set(identity, (printedIsins.get(identity) || 0) + 1);
+  }
+  if ([...printedIsins].some(([identity, count]) => count > (consumedIsins.get(identity) || 0))) {
+    validationErrors.push("A printed security identity has no complete parsed holding row. Upload all Portfolio Details rows.");
   }
   if (eligibleHoldingRows !== parsedHoldingRows) {
     validationErrors.push("Not every Portfolio Details instrument row was consumed.");
@@ -363,7 +377,7 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       continue;
     }
     if (parsed !== undefined && Math.abs(parsed - expected) > 0.05) {
-      validationErrors.push(`Parsed holding coverage for ${key} (${parsed.toFixed(2)}) does not match a printed Portfolio Details subtotal (${expected.toFixed(2)}).`);
+      reportWarnings.push(`Portfolio Details ${key}: sum of parsed holding values SGD ${parsed.toFixed(2)}; printed subtotal SGD ${expected.toFixed(2)}; difference SGD ${(expected - parsed).toFixed(2)}. Save the individual printed holding values, not a balancing adjustment.`);
     }
   }
   // A DBS "Fund Transaction" header does not name its fund subcategory.
@@ -553,5 +567,5 @@ export function parseDbsConsolidatedPositionedPages(pages: DbsPositionedPage[]):
       `The recognized DBS statement layout could not be parsed completely (${validationErrors[0]}). Nothing was staged.`,
     );
   }
-  return { recognized: true, extraction: { reportTitle: "DBS Investment Statement", reportDate: statementDate, groups: Array.from(groups.values()), transactions }, rawText, portfolioText: portfolioLines.map(row => row.line).join("\n"), transactionalText: transactionLines.length ? transactionLines.map(row => row.line).join("\n") : null };
+  return { recognized: true, extraction: { reportTitle: "DBS Investment Statement", reportDate: statementDate, groups: Array.from(groups.values()), transactions, reportWarnings }, rawText, portfolioText: portfolioLines.map(row => row.line).join("\n"), transactionalText: transactionLines.length ? transactionLines.map(row => row.line).join("\n") : null };
 }

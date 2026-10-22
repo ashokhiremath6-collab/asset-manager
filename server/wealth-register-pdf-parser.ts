@@ -295,9 +295,16 @@ export function dbsExtractedCashBalancesMatch(
   transactionalDetails: string,
   transactions: unknown[],
 ): boolean {
+  const review = dbsCashBalanceReview(transactionalDetails, transactions);
+  return review.complete && review.issues.length === 0;
+}
+
+export function dbsCashBalanceReview(
+  transactionalDetails: string, transactions: unknown[],
+): { complete: boolean; issues: string[] } {
   const accountPattern = /Account\s+No\.\s+(MCSA\s+[A-Z0-9-]+-[A-Z]{3}-\d+)/gi;
   const matches = [...transactionalDetails.matchAll(accountPattern)];
-  if (!matches.length) return false;
+  if (!matches.length) return { complete: false, issues: [] };
   const balances = new Map<string, { opening?: number; closing?: number; currency: string }>();
   const parseAmount = (value: string | undefined): number | undefined => {
     if (!value) return undefined;
@@ -322,9 +329,9 @@ export function dbsExtractedCashBalancesMatch(
   }
   const complete = [...balances.entries()].filter(([, value]) =>
     value.opening != null && value.closing != null);
-  if (!complete.length || complete.length !== balances.size) return false;
+  if (!complete.length || complete.length !== balances.size) return { complete: false, issues: [] };
   const normalized = normalizeDbsLrsTransactions(transactions as DbsLrsTransactionInput[]);
-  if (normalized.errors.length) return false;
+  if (normalized.errors.length) return { complete: false, issues: [] };
   const sums = new Map<string, number>();
   for (const row of normalized.rows) {
     if (row.legKind === "SECURITY" || !row.cashAccount) continue;
@@ -336,10 +343,14 @@ export function dbsExtractedCashBalancesMatch(
       sums.set(key, (sums.get(key) || 0) + movement);
     }
   }
-  return complete.every(([account, value]) => {
+  const issues = complete.flatMap(([account, value]) => {
     const movement = sums.get(`${account}|${value.currency}`) ?? 0;
-    return Math.abs((value.opening! + movement) - value.closing!) <= 0.02;
+    const expected = value.opening! + movement;
+    return Math.abs(expected - value.closing!) <= 0.02 ? [] : [
+      `${account}: printed opening ${value.currency} ${value.opening!.toFixed(2)} + recorded movements ${movement.toFixed(2)} = ${expected.toFixed(2)}; printed closing ${value.closing!.toFixed(2)}; difference ${(value.closing! - expected).toFixed(2)}. Keep printed figures without a balancing transaction.`,
+    ];
   });
+  return { complete: true, issues };
 }
 
 const DBS_DATE_TOKEN = /^\d{1,2}[-/][A-Z]{3}[-/]\d{4}$/i;
@@ -968,7 +979,7 @@ export function applyDbsStatementReportingTotals(
   }
 
   const topLevelTotals = new Map<string, number>();
-  for (const label of ["Cash and Cash Investments", "Equity", "Fixed Income", "Fund"]) {
+  for (const label of ["Cash and Cash Investments", "Equity", "Fixed Income", "Fund", "Alternatives"]) {
     const amount = printedTotalForLabel(summaryLines, label);
     if (amount !== null) topLevelTotals.set(label.toLowerCase(), amount);
   }
@@ -993,6 +1004,12 @@ export function applyDbsStatementReportingTotals(
   }
 
   let coveredTotal = 0;
+  for (const [label, total] of topLevelTotals) {
+    if (total > 0.05 && !result.groups.some(group => {
+      const classification = String(group.classification || group.subcategory).toLowerCase();
+      return label.includes("cash") ? classification.includes("cash") : label === "fund" ? classification.endsWith("fund") : classification === label;
+    })) throw new Error(`The nonzero printed ${label} section has no parsed holdings. Upload the complete Portfolio Details tables.`);
+  }
   const groups = result.groups.map(group => {
     const classification = String(group.classification || group.subcategory).trim();
     const normalized = classification.toLowerCase();
@@ -1016,9 +1033,8 @@ export function applyDbsStatementReportingTotals(
     return { ...group, reportingTotal, reportingCurrency };
   });
   if (Math.abs(coveredTotal - grandTotal) > 0.05) {
-    throw new Error(
-      `The DBS section totals (${reportingCurrency} ${coveredTotal.toFixed(2)}) do not match Total Asset (${reportingCurrency} ${grandTotal.toFixed(2)}). Nothing was staged.`,
-    );
+    result = { ...result, reportWarnings: [...(result.reportWarnings || []),
+      `DBS section totals ${reportingCurrency} ${coveredTotal.toFixed(2)}; printed Total Asset ${reportingCurrency} ${grandTotal.toFixed(2)}; difference ${reportingCurrency} ${(grandTotal - coveredTotal).toFixed(2)}. Individual printed holding values will be saved without balancing entries.`] };
   }
   return { ...result, groups, reportingTotal: grandTotal, reportingCurrency };
 }
@@ -1064,9 +1080,11 @@ export async function tryParseWealthRegisterPdf(
       if (!normalized || normalized.errors.length) {
         throw new Error("The DBS Portfolio Details tables could not be parsed reliably. Nothing was staged.");
       }
-      if (deterministic.transactionalText &&
-          !dbsExtractedCashBalancesMatch(deterministic.transactionalText, deterministic.extraction.transactions as unknown[])) {
-        throw new Error("The DBS cash transactions do not reproduce the statement balances. Nothing was staged; please retry the original statement.");
+      normalized.reportWarnings = (deterministic.extraction.reportWarnings as string[] | undefined) || [];
+      if (deterministic.transactionalText) {
+        const review = dbsCashBalanceReview(deterministic.transactionalText, deterministic.extraction.transactions as unknown[]);
+        if (!review.complete) throw new Error("The DBS cash table is missing an essential account, opening, closing or transaction field. Upload the complete original statement.");
+        normalized.reportWarnings.push(...review.issues);
       }
       return applyDbsStatementReportingTotals(
         normalized,

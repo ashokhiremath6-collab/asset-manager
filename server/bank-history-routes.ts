@@ -12,8 +12,9 @@ import { optimizeBankPdfs } from "./bank-pdf-retention";
 import { retainedBankPdfReplacement } from "@shared/bank-pdf-retention";
 import { bankBalanceAsOf, bankRunningStatementCsv, buildBankRunningStatement } from "@shared/bank-running-statement";
 import { bankCashSnapshot } from "./bank-cash-snapshot";
+import { ReportDiscrepancyReviewRequired } from "./report-discrepancy-review";
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 12, fields: 2 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 12, fields: 4 } });
 const param = (value: string | string[]) => Array.isArray(value) ? value[0] : value;
 
 export function registerBankHistoryRoutes(app: Express) {
@@ -146,7 +147,9 @@ export function registerBankHistoryRoutes(app: Express) {
           });
         }
         const result = await withBankCashTenantDbContext(userId, tenantId, async tx => {
-          if (stage === "confirm") return { saved: await storeBankHistoryBatch(tx, tenantId, userId, parsed), fileCount: files.length };
+          if (stage === "confirm") return { saved: await storeBankHistoryBatch(tx, tenantId, userId, parsed, {
+            token: req.body.discrepancyToken, acknowledged: req.body.acknowledgeDiscrepancies === "true",
+          }), fileCount: files.length };
           const accounts = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
           const imports = await tx.select({ hash: bankCashStatementImports.statementHash, history: bankCashStatementImports.history,
             accountId: bankCashStatementImports.accountId }).from(bankCashStatementImports)
@@ -166,6 +169,9 @@ export function registerBankHistoryRoutes(app: Express) {
         });
         res.json(result);
       } catch (error) {
+        if (error instanceof ReportDiscrepancyReviewRequired) {
+          res.status(409).json({ code: error.code, message: error.message, issues: error.issues, token: error.token }); return;
+        }
         res.status(400).json({ message: error instanceof Error ? error.message : "Statement review failed. Nothing was saved." });
       }
     });

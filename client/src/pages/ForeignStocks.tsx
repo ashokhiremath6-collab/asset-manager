@@ -1,4 +1,5 @@
 import { useEntityFilter, resolveEntitySelection } from "@/contexts/EntityFilterContext";
+import { submitWithDiscrepancyReview } from "@/lib/report-discrepancy-submit";
 import { useState, useRef, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -556,10 +557,11 @@ export default function ForeignStocks() {
         setWealthReconciliationFingerprint(reconciliationFingerprint);
         setWealthReconciliationChecked(true);
       }
-      const res = await fetch("/api/snapshots/confirm-wealth-register", {
+      const data = await submitWithDiscrepancyReview(review => fetch("/api/snapshots/confirm-wealth-register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...review,
           parseSessionId: wealthParseSessionId,
           selectedGroups,
           selectedTransactionRowIds,
@@ -569,9 +571,7 @@ export default function ForeignStocks() {
           reconciliationReceipt,
           reconciliationFingerprint,
         }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Import failed");
+      }));
       setWealthResult(data.created);
       setWealthStep("done");
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
@@ -634,7 +634,7 @@ export default function ForeignStocks() {
     const selected = wealthParsed.groups.filter((g: any) => wealthSelected.has(g.groupKey || g.subcategory));
     const selectedTransactions = (wealthParsed.transactionEvents || []).filter((row: any) =>
       wealthTransactionSelections.has(row.canonicalRowId));
-    if (!dbsStatementTotalsMatch) wealthImportBlockers.push("The section totals do not match the printed statement total.");
+    if (!dbsStatementTotalsMatch && !wealthParsed.reportWarnings?.some((issue: string) => issue.startsWith("DBS section totals "))) wealthImportBlockers.push("The section totals are missing or incomplete; upload the full statement.");
     if (!selected.length) wealthImportBlockers.push("Select at least one section.");
     if (wealthParsed.sourceKind === "dbs-investment-statement" && wealthParsed.reportDate === "2025-04-30" &&
       (wealthSelected.size !== wealthParsed.groups.length || wealthTransactionSelections.size !== (wealthParsed.transactionEvents || []).length)) {
@@ -655,7 +655,7 @@ export default function ForeignStocks() {
       wealthImportBlockers.push("Click Check reconciliation after completing your selections.");
     }
     if (selected.some((g: any) => g.reconciliation?.status === "MISMATCH")) {
-      wealthImportBlockers.push("Resolve the reconciliation mismatch shown inside the selected section before importing.");
+      wealthImportBlockers.push("The selected transactions conflict with saved position history. Review the affected history before applying; a report-total acknowledgement cannot replace protected positions.");
     }
     if (selected.some((g: any) => g.reconciliation?.status === "UNAVAILABLE" &&
       !wealthUnavailableAcknowledgments.has(g.reconciliation.key))) {
@@ -937,7 +937,7 @@ export default function ForeignStocks() {
               )}
               {!dbsStatementTotalsMatch && (
                 <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-                  Import blocked: the displayed DBS section totals do not match the statement Total Asset. Nothing can be confirmed from this preview.
+                  The section totals differ from the printed statement total. Review the report differences when confirming; no balancing entries will be created. Missing essential totals still require a complete report.
                 </div>
               )}
               {wealthParsed.sourceKind === "dbs-investment-statement" && wealthParsed.reportDate === "2025-04-30" && (

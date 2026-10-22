@@ -85,16 +85,17 @@ test("mixed buy and sell securities reconcile independently", () => {
   ]);
 });
 
-test("invalid dates, times, cash signs and gross/net disagreement cannot verify", () => {
+test("invalid dates, times and cash signs cannot pass; readable arithmetic can be reviewed", () => {
   for (const [before, after] of [
     ["15/09/2026", "31/02/2026"],
     ["09:22:29", "29:22:29"],
     ["10:36:51", "10:66:51"],
     ["99.0000 -99.00", "99.0000 99.00"],
-    ["1 100.0000 1.0000", "1 200.0000 1.0000"],
   ]) {
     assert.equal(parseVerifiedKotakText(syntheticNote().replace(before, after)), null, `${before} -> ${after}`);
   }
+  const reviewed = parseVerifiedKotakText(syntheticNote().replace("1 100.0000 1.0000", "1 200.0000 1.0000"))!;
+  assert.ok((reviewed.reportWarnings as string[]).length);
 });
 
 test("conflicting fills sharing IDs remain visible but cannot verify", () => {
@@ -118,8 +119,8 @@ test("missing, duplicate, unmatched and financially inconsistent fills never ear
   assert.equal(parseVerifiedKotakText(fixture + "\n" + fill), null);
   assert.equal(parseVerifiedKotakText(fixture + "\nNSE 123 09:22:2912345 unreadable fill"), null);
   assert.equal(parseVerifiedKotakText(fixture.replace("S 12", "S 11")), null);
-  assert.equal(parseVerifiedKotakText(fixture.replace("-18,101.88\nINE", "-18,100.88\nINE")), null);
-  assert.equal(parseVerifiedKotakText(fixture.replace("1,508.4900 -18", "1,500.4900 -18")), null);
+  assert.ok((parseVerifiedKotakText(fixture.replace("-18,101.88\nINE", "-18,100.88\nINE"))!.reportWarnings as string[]).length);
+  assert.ok((parseVerifiedKotakText(fixture.replace("1,508.4900 -18", "1,500.4900 -18"))!.reportWarnings as string[]).length);
   assert.equal(parseVerifiedKotakText(fixture.replace("INE149A01033", "UNKNOWN")), null);
 });
 

@@ -99,6 +99,7 @@ export interface WealthRegisterResult {
   reportDate: string | null;
   groups: WealthGroup[];
   errors: string[];
+  reportWarnings?: string[];
   sourceKind?: "wealth-register" | "dbs-investment-statement";
   transactionEvents?: WealthTransactionEvent[];
   /** Printed DBS Investment Statement total, not a sum of mixed native currencies. */

@@ -1273,6 +1273,7 @@ export function mergeParsedChunks(parsedChunks: Record<string, unknown>[]): Reco
     noteNumber: firstValue("noteNumber"),
     tradeDate: firstValue("tradeDate"),
     clientName: firstValue("clientName"),
+    reportWarnings: parsedChunks.flatMap(chunk => Array.isArray(chunk.reportWarnings) ? chunk.reportWarnings : []),
     equitySummary: parsedChunks.flatMap((chunk) => {
       if (Array.isArray(chunk.equitySummary)) return chunk.equitySummary;
       if (Array.isArray(chunk.equitySegmentSummary)) return chunk.equitySegmentSummary;
@@ -1443,6 +1444,7 @@ export function parseVerifiedKotakText(text: string): Record<string, unknown> | 
   if (!trades.length || trades.length !== physicalRows.length) return null;
   const fillKeys = trades.map(row => `${row.exchange}:${row.orderId}:${row.tradeId}`);
   if (new Set(fillKeys).size !== fillKeys.length) return null;
+  const reportWarnings: string[] = [];
   if (trades.some(row => {
     const quantity = Number(row.quantity);
     const evidence = row.rawIdentifiers as any;
@@ -1452,9 +1454,18 @@ export function parseVerifiedKotakText(text: string): Record<string, unknown> | 
     return !validTime(evidence?.orderTime) || !validTime(evidence?.tradeTime) ||
       !Number.isInteger(quantity) || quantity <= 0 ||
       (row.action === "BUY" ? evidence?.signedNetAmount <= 0 : evidence?.signedNetAmount >= 0) ||
-      !Number.isFinite(netRate) || netRate <= 0 || Math.abs(expectedRate - netRate) > 0.00015 ||
-      Math.abs(quantity * netRate - Number(row.netAmount)) > quantity * 0.00005 + 0.011;
+      !Number.isFinite(netRate) || netRate <= 0 || !Number.isFinite(expectedRate);
   })) return null;
+  for (const row of trades) {
+    const evidence = row.rawIdentifiers as any;
+    const netRate = Number(evidence.netRate), quantity = Number(row.quantity);
+    const expectedRate = Number(row.price) + (row.action === "BUY" ? 1 : -1) * Number(evidence.brokeragePerUnit);
+    if (Math.abs(expectedRate - netRate) > 0.00015) reportWarnings.push(
+      `${row.name}: gross price plus signed brokerage ${expectedRate}; printed net rate ${netRate}; difference ${netRate - expectedRate}.`);
+    const expectedAmount = quantity * netRate;
+    if (Math.abs(expectedAmount - Number(row.netAmount)) > quantity * 0.00005 + 0.011) reportWarnings.push(
+      `${row.name}: units × printed net rate INR ${expectedAmount.toFixed(2)}; printed settlement to save INR ${Number(row.netAmount).toFixed(2)}; difference INR ${(Number(row.netAmount) - expectedAmount).toFixed(2)}.`);
+  }
   const normalized = normalizeParsedTrades(trades);
   const reconciled = reconcileTradesWithEquitySummary(normalized.trades, summary);
   if (normalized.trades.length !== trades.length || !reconciled.reconciliationComplete ||
@@ -1464,21 +1475,27 @@ export function parseVerifiedKotakText(text: string): Record<string, unknown> | 
     const net = fills.reduce((sum, row) => sum + (row.action === "BUY" ? 1 : -1) * Number(row.netAmount), 0);
     const evidence = security.rawIdentifiers as any;
     const expected = Number(evidence?.netObligation);
-    if (!Number.isFinite(expected) || Math.abs(net - expected) > 0.02) return null;
+    if (!Number.isFinite(expected)) return null;
+    if (Math.abs(net - expected) > 0.02) reportWarnings.push(
+      `${security.name}: fill settlements INR ${net.toFixed(2)}; printed security net obligation INR ${expected.toFixed(2)}; difference INR ${(expected - net).toFixed(2)}.`);
     const quantity = Number(security.buyQuantity) + Number(security.sellQuantity);
     const signedQuantity = Number(security.buyQuantity) - Number(security.sellQuantity);
     const gross = fills.reduce((sum, row) => sum + Number(row.quantity) * Number(row.price), 0);
     const summaryRate = Number(evidence.grossRate) + (signedQuantity > 0 ? 1 : -1) * Number(evidence.brokerageRate);
-    if (signedQuantity !== evidence.netQuantity || Math.abs(Math.abs(net) - evidence.totalValue) > 0.02 ||
-        Math.abs(summaryRate - evidence.netRate) > 0.00015 ||
-        Math.abs(gross - quantity * evidence.grossRate) > quantity * 0.00005 + 0.011) return null;
+    if (signedQuantity !== evidence.netQuantity) return null;
+    if (Math.abs(Math.abs(net) - evidence.totalValue) > 0.02) reportWarnings.push(
+      `${security.name}: fill settlement total INR ${Math.abs(net).toFixed(2)}; printed summary value INR ${Number(evidence.totalValue).toFixed(2)}; difference INR ${(Number(evidence.totalValue) - Math.abs(net)).toFixed(2)}.`);
+    if (Math.abs(summaryRate - evidence.netRate) > 0.00015) reportWarnings.push(
+      `${security.name}: calculated summary net rate ${summaryRate}; printed net rate ${evidence.netRate}; difference ${Number(evidence.netRate) - summaryRate}.`);
+    if (Math.abs(gross - quantity * evidence.grossRate) > quantity * 0.00005 + 0.011) reportWarnings.push(
+      `${security.name}: fill gross INR ${gross.toFixed(2)}; summary units × gross rate INR ${(quantity * evidence.grossRate).toFixed(2)}; difference INR ${(quantity * evidence.grossRate - gross).toFixed(2)}.`);
   }
   const clientName = text.match(/UCC Code[^\n]*\n([^\n]+)/)?.[1]?.trim() || null;
   return {
     documentType: "CONTRACT_NOTE", documentConfidence: 1,
     broker: "Kotak Securities Ltd.", noteNumber: header[1],
     tradeDate,
-    clientName, equitySummary: summary, trades,
+    clientName, equitySummary: summary, trades, reportWarnings,
   };
 }
 
@@ -1744,6 +1761,14 @@ async function parseContractNoteWithinDeadline(
     throw new Error("This Kotak HTML contract note did not pass shared fill normalization and security-summary reconciliation. Nothing was imported.");
   }
   const warnings = [...normalized.warnings, ...reconciled.warnings];
+  if (Array.isArray(parsed.reportWarnings) && parsed.reportWarnings.length) {
+    const reportWarnings = parsed.reportWarnings.filter((warning): warning is string => typeof warning === "string");
+    warnings.push(...reportWarnings);
+    for (const trade of reconciled.trades) {
+      trade.needsReview = true;
+      trade.reviewReasons = [...(trade.reviewReasons || []), ...reportWarnings];
+    }
+  }
 
   if (rawTextDigest) sourceMetadata.rawTextDigest = rawTextDigest;
   sourceMetadata.chunkCount = parsedChunks.length;

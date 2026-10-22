@@ -81,15 +81,19 @@ export function parseKotakHistoryPages(pages: DbsPositionedPage[]): BankStatemen
     throw new Error("Complete opening balance, transactions and account summary are required.");
   }
   let running = bankCents(openingBalance);
+  const reportWarnings: string[] = [];
   for (const row of transactions) {
     running += bankCents(row.credit) - bankCents(row.debit);
-    if (running !== bankCents(row.balance)) throw new Error(`Transaction ${row.sequence} does not reconcile.`);
+    if (running !== bankCents(row.balance)) reportWarnings.push(
+      `Transaction ${row.sequence}: previous printed balance plus credits minus debits = INR ${bankDecimal(running)}; printed balance = INR ${row.balance}; difference = INR ${bankDecimal(bankCents(row.balance) - running)}.`);
+    running = bankCents(row.balance);
   }
-  if (summary[0] !== openingBalance || summary[1] !== bankDecimal(running)) throw new Error("Account summary does not reconcile.");
+  if (summary[0] !== openingBalance) reportWarnings.push(`Opening: transaction table INR ${openingBalance}; summary INR ${summary[0]}; difference INR ${bankDecimal(bankCents(summary[0]) - bankCents(openingBalance))}.`);
+  if (summary[1] !== bankDecimal(running)) reportWarnings.push(`Closing: transaction table INR ${bankDecimal(running)}; summary (value to save) INR ${summary[1]}; difference INR ${bankDecimal(bankCents(summary[1]) - running)}.`);
   const history: BankStatementHistory = {
     version: 1, accountNumber, accountHolder: holder, accountType, currency: "INR", startDate, endDate,
     completeThrough: iso(generated) <= endDate ? nextBankDate(iso(generated), -1) : endDate,
-    openingBalance, closingBalance: bankDecimal(running), transactions,
+    openingBalance, closingBalance: summary[1], transactions, ...(reportWarnings.length ? { reportWarnings } : {}),
   };
   mergeBankHistory([history]);
   return history;

@@ -27,9 +27,10 @@ function flush(account: Account) {
     throw new Error("Transaction dates fall outside the statement period or are out of order.");
   }
   const previous = h.transactions.at(-1)?.balance || h.openingBalance;
-  if (!account.openingSeen || bankCents(previous) - bankCents(pending.debit) + bankCents(pending.credit) !== bankCents(pending.balance)) {
-    throw new Error(`Running balance does not reconcile at transaction ${h.transactions.length + 1}.`);
-  }
+  if (!account.openingSeen) throw new Error("Opening balance is missing. Review the original statement.");
+  const expected = bankCents(previous) - bankCents(pending.debit) + bankCents(pending.credit);
+  if (expected !== bankCents(pending.balance)) (h.reportWarnings ??= []).push(
+    `Transaction ${h.transactions.length + 1}: previous printed balance plus credits minus debits = INR ${bankDecimal(expected)}; printed balance = INR ${pending.balance}; difference = INR ${bankDecimal(bankCents(pending.balance) - expected)}.`);
   h.transactions.push({ ...pending, date, sequence: h.transactions.length + 1 });
   account.pending = undefined;
 }
@@ -147,12 +148,18 @@ export function parseKotakClassicPages(pages: DbsPositionedPage[]): BankStatemen
       return Number(value);
     };
     const sum = (field: "debit" | "credit") => bankDecimal(h.transactions.reduce((n, row) => n + bankCents(row[field]), 0n));
-    if (h.openingBalance !== opening || (h.transactions.at(-1)?.balance || opening) !== closing
-      || sum("debit") !== withdrawals || sum("credit") !== deposits
-      || h.transactions.filter(row => bankCents(row.debit) > 0n).length !== count("Withdrawal Count")
-      || h.transactions.filter(row => bankCents(row.credit) > 0n).length !== count("Deposit Count")
-      || bankCents(opening) - bankCents(withdrawals) + bankCents(deposits) !== bankCents(closing)) {
-      throw new Error("Transaction counts, amounts or closing balance disagree with the printed summary.");
+    if (h.transactions.filter(row => bankCents(row.debit) > 0n).length !== count("Withdrawal Count")
+      || h.transactions.filter(row => bankCents(row.credit) > 0n).length !== count("Deposit Count")) {
+      throw new Error("Transaction counts disagree with the printed summary. Check that every statement page and row is present.");
+    }
+    for (const [label, parsed, printed] of [
+      ["Opening", h.openingBalance, opening],
+      ["Closing (printed summary is saved)", h.transactions.at(-1)?.balance || opening, closing],
+      ["Withdrawals", sum("debit"), withdrawals], ["Deposits", sum("credit"), deposits],
+      ["Summary closing", bankDecimal(bankCents(opening) - bankCents(withdrawals) + bankCents(deposits)), closing],
+    ]) {
+      if (bankCents(parsed) !== bankCents(printed)) (h.reportWarnings ??= []).push(
+        `${label}: calculated/table INR ${parsed}; printed summary INR ${printed}; difference INR ${bankDecimal(bankCents(printed) - bankCents(parsed))}.`);
     }
     h.closingBalance = closing;
     mergeBankHistory([h]);

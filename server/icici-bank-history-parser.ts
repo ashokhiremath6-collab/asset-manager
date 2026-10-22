@@ -73,9 +73,12 @@ export function parseIciciHistoryPages(pages: DbsPositionedPage[]): BankStatemen
   const first = transactions[0], last = transactions[transactions.length - 1];
   const opening = bankCents(first.balance) - bankCents(first.credit) + bankCents(first.debit);
   let running = opening;
+  const reportWarnings: string[] = [];
   for (const row of transactions) {
     running += bankCents(row.credit) - bankCents(row.debit);
-    if (running !== bankCents(row.balance)) throw new Error(`ICICI transaction ${row.sequence} does not reconcile. Nothing was imported.`);
+    if (running !== bankCents(row.balance)) reportWarnings.push(
+      `Transaction ${row.sequence}: previous printed balance plus credits minus debits = INR ${bankDecimal(running)}; printed balance = INR ${row.balance}; difference = INR ${bankDecimal(bankCents(row.balance) - running)}.`);
+    running = bankCents(row.balance);
   }
   const history: BankStatementHistory = {
     version: 1, bankName: "ICICI Bank Ltd.", coverageBasis: "LISTED_TRANSACTIONS",
@@ -83,6 +86,7 @@ export function parseIciciHistoryPages(pages: DbsPositionedPage[]): BankStatemen
     // This PDF prints no statement period. Do not claim FY-wide coverage.
     startDate: first.date, endDate: last.date, completeThrough: last.date,
     openingBalance: bankDecimal(opening), closingBalance: last.balance, transactions,
+    ...(reportWarnings.length ? { reportWarnings } : {}),
   };
   mergeBankHistory([history]);
   return history;

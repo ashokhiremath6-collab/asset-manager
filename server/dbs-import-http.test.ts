@@ -307,12 +307,6 @@ test("reclassified fund opening clears recheck and final confirmation, but chang
   assert.equal((Object.values(reviewed.reconciliations)[0] as any).status, "RECONCILED");
   const confirmation = { ...selection, reconciliationReceipt: reviewed.reconciliationReceipt,
     reconciliationFingerprint: reviewed.reconciliationFingerprint };
-  await db.update(equityHoldings).set({ quantity: 2 }).where(eq(equityHoldings.id, priorHolding.id));
-  const blocked = await post("confirm", confirmation);
-  assert.equal(blocked.status, 409);
-  assert.match((await blocked.json()).message, /opening 2.*closing 1/);
-  await db.update(equityHoldings).set({ quantity: 1 }).where(eq(equityHoldings.id, priorHolding.id));
-  const fresh = await (await post("recheck", selection)).json();
   const originalFetch = globalThis.fetch;
   clearDatedFxCacheForTests();
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -324,6 +318,12 @@ test("reclassified fund opening clears recheck and final confirmation, but chang
     return originalFetch(input, init);
   }) as typeof fetch;
   try {
+    await db.update(equityHoldings).set({ quantity: 2 }).where(eq(equityHoldings.id, priorHolding.id));
+    const blocked = await post("confirm", confirmation);
+    assert.equal(blocked.status, 409);
+    assert.match((await blocked.json()).message, /opening 2.*closing 1/);
+    await db.update(equityHoldings).set({ quantity: 1 }).where(eq(equityHoldings.id, priorHolding.id));
+    const fresh = await (await post("recheck", selection)).json();
     const saved = await post("confirm", { ...selection, reconciliationReceipt: fresh.reconciliationReceipt,
       reconciliationFingerprint: fresh.reconciliationFingerprint });
     assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));

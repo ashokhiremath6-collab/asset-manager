@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePrivacy } from "@/contexts/PrivacyContext";
+import { submitWithDiscrepancyReview } from "@/lib/report-discrepancy-submit";
 import type { BankCashAccount } from "@/lib/api";
 import { compareBankHistory, type BankStatementHistory, type BankHistoryTransaction } from "@shared/bank-statement-history";
 import type { BankDatedBalance, buildBankRunningStatement } from "@shared/bank-running-statement";
@@ -44,7 +45,13 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
       const body = new FormData();
       files.forEach(file => body.append("files", file));
       if (stage === "confirm") body.append("selections", JSON.stringify(choices));
-      const result = await jsonResponse(await fetch(`/api/bank-cash/history/${stage}`, { method: "POST", body }));
+      const result = stage === "confirm" ? await submitWithDiscrepancyReview(async review => {
+        if (review) {
+          body.set("discrepancyToken", review.discrepancyToken);
+          body.set("acknowledgeDiscrepancies", String(review.acknowledgeDiscrepancies));
+        }
+        return fetch("/api/bank-cash/history/confirm", { method: "POST", body });
+      }) : await jsonResponse(await fetch("/api/bank-cash/history/preview", { method: "POST", body }));
       if (stage === "preview") {
         setReview(result.statements);
         setChoices(result.statements.map((s: Reviewed) => ({ hash: s.hash, accountId: s.candidateAccountId || undefined })));
@@ -79,7 +86,12 @@ export function BankHistoryImport({ accounts }: { accounts: BankCashAccount[] })
           <p className="break-all text-sm font-semibold">{s.fileName}</p>
           <p className="text-sm">{s.history.accountHolder} · {privacyMode ? `…${s.history.accountNumber.slice(-4)}` : s.history.accountNumber} · {s.history.accountType || "Account type not stated"}</p>
           {s.history.crn && <p className="text-xs text-muted-foreground">CRN: {privacyMode ? "••••••" : s.history.crn}{s.history.branch ? ` · Branch: ${s.history.branch}` : ""}</p>}
-          <p className="text-sm">{s.history.startDate} to {s.history.endDate} · {s.history.transactions.length} reconciled transactions</p>
+          <p className="text-sm">{s.history.startDate} to {s.history.endDate} · {s.history.transactions.length} transactions read from the report</p>
+          {!!s.history.reportWarnings?.length && <div className="rounded border border-amber-400 p-3 text-sm">
+            <p className="font-semibold">Report differences — review before saving</p>
+            {s.history.reportWarnings.map((warning, index) => <p key={index}>{warning}</p>)}
+            <p>The printed closing balance above will be saved, without balancing transactions. You can confirm these differences when saving or cancel and choose a corrected report.</p>
+          </div>}
           <p className="text-sm">Closing balance: {privacyMode ? "••••••" : amount(s.history.closingBalance, s.history.currency)} {s.duplicate && " · Already recorded"}</p>
           {s.candidateAccountId ? <p className="text-sm text-primary">Matched existing account: {accounts.find(a => a.id === s.candidateAccountId)?.bankName || "saved account"} · Owner: {accounts.find(a => a.id === s.candidateAccountId)?.entityName || "as recorded in the account"}. No duplicate account will be created.</p>
             : <label className="block text-sm">Link to account or choose a new owner
@@ -170,6 +182,11 @@ export function BankHistoryDetail({ account }: { account: BankCashAccount }) {
       {!!data.running.sourceCount && <a className="inline-block underline" href={`/api/bank-cash/${account.id}/running-statement.csv`}>Download running statement (CSV)</a>}
     </div>}
     {isLoading && <p>Loading…</p>}{error && <p role="alert">{error.message}</p>}
+    {data?.sources.filter(source => source.history?.discrepancyReview).map(source => <details key={source.id} className="rounded border p-2 text-sm">
+      <summary>Reviewed report differences · {source.fileName || "Statement"}</summary>
+      <p>Confirmed {new Date(source.history!.discrepancyReview!.confirmedAt).toLocaleString()}. Original figures retained; not independently reconciled.</p>
+      {source.history!.reportWarnings?.map((issue, index) => <p key={index}>{issue}</p>)}
+    </details>)}
     <div className="flex flex-wrap gap-3">
       <label className="text-sm">Balance as of<Input type="date" aria-label="Account balance as of" value={asOf || data?.dates?.asOf || ""} onChange={e => setAsOf(e.target.value)} /></label>
       <label className="text-sm">Bridge from<Input type="date" aria-label="History from" value={from || data?.dates?.from || ""} onChange={e => { setFrom(e.target.value); setPage(0); }} /></label>

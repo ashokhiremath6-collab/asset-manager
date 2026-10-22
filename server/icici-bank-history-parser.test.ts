@@ -52,7 +52,8 @@ test("ICICI missing rows and inconsistent balances fail closed", () => {
   assert.throws(() => parseIciciHistoryPages(missing), /incomplete or out of order/);
   const bad = page();
   bad[0].lines[7].items.at(-1)!.text = "1,46,89,533.0";
-  assert.throws(() => parseIciciHistoryPages(bad), /does not reconcile/);
+  const review = parseIciciHistoryPages(bad);
+  assert.ok(review.reportWarnings?.some(issue => issue.includes("difference")));
 });
 
 test("ICICI pages reconcile together when a transaction ID and date print on separate lines", () => {

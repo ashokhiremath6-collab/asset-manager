@@ -50,7 +50,7 @@ test("date and reference continuation across pages is attached to the original t
 });
 test("missing transactions, wrong count, missing summaries and broken signs are rejected", () => {
   const missing = classicPages(); missing[0].lines = missing[0].lines.filter(l => l.y !== 370);
-  assert.throws(() => parseKotakClassicPages(missing), /does not reconcile/);
+  assert.throws(() => parseKotakClassicPages(missing), /Transaction counts disagree/);
   const count = classicPages();
   count[0].lines.find(l => l.line === "Withdrawal Count : 1")!.line = "Withdrawal Count : 2";
   assert.throws(() => parseKotakClassicPages(count), /disagree/);

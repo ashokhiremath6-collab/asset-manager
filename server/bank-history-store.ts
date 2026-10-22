@@ -3,6 +3,7 @@ import { bankCashAccounts, bankCashBalances, bankCashStatementImports, entities 
 import { mergeBankHistory, type BankStatementHistory } from "@shared/bank-statement-history";
 import type { TenantDbTx } from "./tenantContext";
 import { hasRetainedBankReplacement, optimizeBankPdfs } from "./bank-pdf-retention";
+import { reviewReportDiscrepancies } from "./report-discrepancy-review";
 
 export type BankHistoryUpload = {
   hash: string; fileName: string; fileData: Buffer; history: BankStatementHistory;
@@ -11,10 +12,27 @@ export type BankHistoryUpload = {
 export const normalizedBankNumber = (value: string | null) => (value || "").replace(/[\s-]/g, "");
 
 /** All files, balances, and account changes commit together, or none do. */
-export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, userId: string, uploads: BankHistoryUpload[]) {
+export async function storeBankHistoryBatch(tx: TenantDbTx, tenantId: string, userId: string, uploads: BankHistoryUpload[],
+  review?: { token?: unknown; acknowledged?: unknown }) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`bank-history:${tenantId}`}))`);
   for (const hash of [...new Set(uploads.map(item => item.hash))].sort()) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`bank-statement:${tenantId}:${hash}`}))`);
+  }
+  const issues = uploads.flatMap(u => (u.history.reportWarnings || []).map(w => `${u.fileName} · ${u.history.accountNumber}: ${w}`));
+  if (issues.length) {
+    const accounts = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
+    const sources = await tx.select({ id: bankCashStatementImports.id, history: bankCashStatementImports.history,
+      accountId: bankCashStatementImports.accountId, hash: bankCashStatementImports.statementHash })
+      .from(bankCashStatementImports).where(eq(bankCashStatementImports.tenantId, tenantId));
+    const audit = reviewReportDiscrepancies({
+      tenantId, actorId: userId, kind: "bank-history",
+      evidence: uploads.map(u => ({ hash: u.hash, history: u.history, accountId: u.accountId,
+        entityId: u.entityId, legacyHoldingId: u.legacyHoldingId })),
+      state: { accounts: accounts.sort((a, b) => a.id.localeCompare(b.id)),
+        sources: sources.sort((a, b) => a.id.localeCompare(b.id)) },
+      issues, token: review?.token, acknowledged: review?.acknowledged,
+    });
+    for (const upload of uploads) if (upload.history.reportWarnings?.length) upload.history.discrepancyReview = audit;
   }
   const batchCreated = new Map<string, string>();
   const saved: Array<{ accountId: string; statementId: string; duplicate: boolean }> = [];

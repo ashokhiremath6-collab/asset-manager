@@ -105,7 +105,7 @@ test("Alternatives coverage still blocks missing positions and unsupported colum
     alternative.lines = alternative.lines.filter(row => missingHeader
       ? !row.items.some(item => item.text === "Net Capital Contribution")
       : !row.items.some(item => item.text === "GOLD SW(C)"));
-    assert.throws(() => parseDbsConsolidatedPositionedPages(pages), /coverage|unsupported|unresolved|no parsed holdings/);
+    assert.throws(() => parseDbsConsolidatedPositionedPages(pages), /coverage|unsupported|unresolved|no parsed holdings|complete parsed holding/);
   }
 });
 
@@ -135,12 +135,16 @@ test("cash-equivalents DBS PDF upload reads shifted columns and plural totals wi
   assert.equal(pending[0].valueDate, "2026-10-01");
 });
 
-test("cash-equivalents layout still rejects missing cash or equity positions", () => {
+test("missing security rows fail closed; a readable cash subtotal gap is reviewable", () => {
   for (const pageNumber of [2, 3]) {
     const pages = dbsCashEquivalentsPages();
     pages[pageNumber - 1].lines = pages[pageNumber - 1].lines.filter(row =>
       !(row.items[0]?.text === "USD" && row.items[1]?.text === (pageNumber === 2 ? "100.00" : "200")));
-    assert.throws(() => parseDbsConsolidatedPositionedPages(pages), /coverage|unresolved|completely/);
+    if (pageNumber === 3) assert.throws(() => parseDbsConsolidatedPositionedPages(pages), /complete parsed holding|coverage|unresolved|completely/);
+    else {
+      const result = parseDbsConsolidatedPositionedPages(pages);
+      assert.ok(result.recognized && (result.extraction.reportWarnings as string[]).length);
+    }
   }
 });
 
@@ -148,7 +152,8 @@ test("cash-equivalents PDF rejects omitted settled cash and uncovered summary to
   const { tryParseWealthRegisterPdf } = await import("./wealth-register-pdf-parser");
   const missingCash = dbsCashEquivalentsPages();
   missingCash[3].lines = missingCash[3].lines.filter(row => !row.line.includes("700000002"));
-  await assert.rejects(() => tryParseWealthRegisterPdf(dbsPdf(missingCash, 6)), /cash transactions.*balances/i);
+  const review = await tryParseWealthRegisterPdf(dbsPdf(missingCash, 6));
+  assert.ok(review?.reportWarnings?.some(warning => warning.includes("printed closing")));
   const uncovered = dbsCashEquivalentsPages();
   for (const row of uncovered[0].lines) {
     row.items = row.items.map(item => ({ ...item, text: item.text
@@ -156,7 +161,7 @@ test("cash-equivalents PDF rejects omitted settled cash and uncovered summary to
       .replace("Total Assets 8,005.00", "Total Assets 8,025.00") }));
     row.line = row.items.map(item => item.text).join(" ");
   }
-  await assert.rejects(() => tryParseWealthRegisterPdf(dbsPdf(uncovered, 6)), /section totals.*do not match/i);
+  await assert.rejects(() => tryParseWealthRegisterPdf(dbsPdf(uncovered, 6)), /nonzero printed.*no parsed holdings/i);
 });
 
 const deterministicDbsStatement = `
@@ -469,11 +474,12 @@ test("blocks staging when printed DBS section subtotals do not cover Total Asset
     }],
   }, "dbs-investment-statement");
   assert.ok(parsed);
-  assert.throws(() => applyDbsStatementReportingTotals(
+  const review = applyDbsStatementReportingTotals(
     parsed,
     "Investment Statement SGD equivalent\nEquity 100.00\nTotal Asset 120.00\nTotal Investment 120.00",
     "Your Total Equity",
-  ), /do not match Total Asset/i);
+  );
+  assert.ok(review.reportWarnings?.some(warning => warning.includes("difference SGD 20.00")));
 });
 
 test("normalizes detailed LRS PDF extraction into the existing preview shape", () => {

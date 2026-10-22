@@ -8,6 +8,8 @@ export type BankStatementHistory = {
   crn?: string; branch?: string;
   startDate: string; endDate: string; completeThrough: string;
   openingBalance: string; closingBalance: string; transactions: BankHistoryTransaction[];
+  reportWarnings?: string[];
+  discrepancyReview?: { status: "confirmed_with_warnings"; actorId: string; confirmedAt: string; fingerprint: string };
   /** Server-authored audit metadata; the extracted financial evidence stays intact. */
   pdfRetention?: {
     policyVersion: 1; replacementStatementId: string; removedAt: string; removedBy: string;
@@ -123,6 +125,9 @@ export function mergeBankHistory(statements: BankStatementHistory[]) {
 export function compareBankHistory(statements: BankStatementHistory[], from: string, to: string) {
   if (!validBankDate(from) || !validBankDate(to) || from > to) throw new Error("Choose valid dates in chronological order.");
   const rows = mergeBankHistory(statements);
+  if (statements.some(s => s.reportWarnings?.length && s.startDate <= to && s.endDate >= from)) {
+    return { available: false as const, reason: "Reviewed statement discrepancies remain in the source evidence; a reconciled movement calculation is unavailable." };
+  }
   let coveredUntil = nextBankDate(from, -1);
   for (const s of [...statements].sort((a, b) => a.startDate.localeCompare(b.startDate))) {
     if (s.completeThrough < from) continue;

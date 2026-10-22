@@ -8,6 +8,7 @@ import { users, tenants, tenantMembers, entities, equityLineHoldings, bankCashAc
 import { withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { storeBankHistoryBatch } from "./bank-history-store";
 import { registerBankHistoryRoutes } from "./bank-history-routes";
+import { ReportDiscrepancyReviewRequired } from "./report-discrepancy-review";
 import { parseKotakHistoryPages } from "./kotak-bank-history-parser";
 import { classicPdf } from "./test-fixtures/kotak-classic";
 import { iciciPages, iciciPdf } from "./test-fixtures/icici-transaction-list";
@@ -42,11 +43,14 @@ const positions = () => {
 test("positioned parser reconciles complete rows and both printed balances", () => {
   assert.deepEqual(parseKotakHistoryPages(positions()), history);
 });
-test("missing sequence and monetary discrepancies fail closed", () => {
+test("missing sequence fails closed; readable monetary discrepancies require review", () => {
   const missing = positions(); missing[0].lines.splice(8, 1);
   assert.throws(() => parseKotakHistoryPages(missing), /incomplete|out of order/);
   const bad = positions(); bad[0].lines[8].items.at(-1)!.text = "201.00";
-  assert.throws(() => parseKotakHistoryPages(bad), /does not reconcile/);
+  const reviewed = parseKotakHistoryPages(bad);
+  assert.ok(reviewed.reportWarnings?.length);
+  assert.equal(reviewed.transactions[0].balance, "201.00");
+  assert.equal(compareBankHistory([reviewed], reviewed.startDate, reviewed.endDate).available, false);
 });
 test("overlap is counted once and comparison excludes the From date", () => {
   assert.equal(mergeBankHistory([history, overlap]).length, 2);
@@ -231,8 +235,13 @@ test("three-page ICICI upload reviews, reconciles and saves once; altered rows o
   const damagedBytes = iciciPdf(damaged);
   const rejected = await fetch(`${base}/api/bank-cash/history/preview`,
     { method: "POST", body: form(damagedBytes) });
-  assert.equal(rejected.status, 400);
-  assert.match((await rejected.json()).message, /does not reconcile/i);
+  assert.equal(rejected.status, 200);
+  const discrepancyPreview = await rejected.json();
+  assert.ok(discrepancyPreview.statements[0].history.reportWarnings.some((issue: string) => issue.includes("difference")));
+  const challenged = await fetch(`${base}/api/bank-cash/history/confirm`,
+    { method: "POST", body: form(damagedBytes, [{ hash: discrepancyPreview.statements[0].hash, entityId }]) });
+  assert.equal(challenged.status, 409);
+  assert.equal((await challenged.json()).code, "REPORT_DISCREPANCY_REVIEW_REQUIRED");
   const swapped = await fetch(`${base}/api/bank-cash/history/confirm`,
     { method: "POST", body: form(damagedBytes, choices) });
   assert.equal(swapped.status, 400);
@@ -254,6 +263,32 @@ test("three-page ICICI upload reviews, reconciles and saves once; altered rows o
     { method: "POST", body: form(bytes, [{ hash, accountId: saved[0].accountId }]) });
   assert.equal(repeat.status, 200);
   assert.equal((await repeat.json()).saved[0].duplicate, true);
+});
+test("reviewed bank differences save the original figures and audit without balancing entries", async () => {
+  const reviewedHistory = { ...history, accountNumber: "700888999",
+    reportWarnings: ["Calculated closing INR 175.00; printed closing INR 180.00; difference INR 5.00."],
+    closingBalance: "180.00" };
+  const upload = () => ({ hash: `${tag}-reviewed`, fileName: "reviewed.pdf",
+    fileData: Buffer.from("%PDF-reviewed"), entityId, history: structuredClone(reviewedHistory) });
+  let token = "";
+  await assert.rejects(withBankCashTenantDbContext(userId, tenantId, tx =>
+    storeBankHistoryBatch(tx, tenantId, userId, [upload()])), error => {
+    assert.ok(error instanceof ReportDiscrepancyReviewRequired); token = error.token; return true;
+  });
+  const noWrites = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.accountNumber, reviewedHistory.accountNumber)));
+  assert.equal(noWrites.length, 0);
+  const altered = upload(); altered.history.closingBalance = "181.00";
+  await assert.rejects(withBankCashTenantDbContext(userId, tenantId, tx =>
+    storeBankHistoryBatch(tx, tenantId, userId, [altered], { token, acknowledged: true })), ReportDiscrepancyReviewRequired);
+  const saved = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    storeBankHistoryBatch(tx, tenantId, userId, [upload()], { token, acknowledged: true }));
+  const [stored] = await withBankCashTenantDbContext(userId, tenantId, tx =>
+    tx.select().from(bankCashStatementImports).where(eq(bankCashStatementImports.id, saved[0].statementId)));
+  assert.equal(stored.history!.discrepancyReview!.actorId, userId);
+  assert.equal(stored.history!.closingBalance, "180.00");
+  assert.deepEqual(stored.history!.transactions, reviewedHistory.transactions);
+  assert.deepEqual(stored.fileData, Buffer.from("%PDF-reviewed"));
 });
 test("older history preserves the newer balance and known account type", async () => {
   const older = { ...history, startDate: "2026-07-01", endDate: "2026-07-31", completeThrough: "2026-07-31",

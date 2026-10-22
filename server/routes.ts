@@ -125,6 +125,7 @@ import { fetchExchangePdf } from "./exchange-pdf";
 import { parseAiAnalysisRequest, loadTranscript } from "./ai-analysis-request";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { parseBankStatement, type BankStatementExtracted } from "./bank-statement-parser";
+import { ReportDiscrepancyReviewRequired, reviewReportDiscrepancies } from "./report-discrepancy-review";
 import { registerBankHistoryRoutes } from "./bank-history-routes";
 import { registerAifDistributionRoutes } from "./aif-distribution-routes";
 import { registerFundRedemptionRoutes } from "./fund-redemption-routes";
@@ -7239,7 +7240,8 @@ export async function registerRoutes(
         return;
       }
       const preparedGroups: any[] = [];
-      if (isDbsStatement && !dbsStatementReportingTotalsMatch(validation.session.result)) {
+      if (isDbsStatement && !dbsStatementReportingTotalsMatch(validation.session.result) &&
+        !validation.session.result.reportWarnings?.some(issue => issue.startsWith("DBS section totals "))) {
         res.status(409).json({
           message: "DBS section totals do not match the printed statement Total Asset. Nothing was imported; upload the statement again.",
         });
@@ -7377,6 +7379,36 @@ export async function registerRoutes(
         const claimedLrsPredecessors = new Set<string>();
         const recordedLrsTransactions = isDbsStatement
           ? await loadLrsDuplicateFilter(tx, tenantId, priorLrsRows) : null;
+        const reviewedReconciliations = new Map<string, ReturnType<typeof reconcileDbsPreviewGroup>>();
+        const reportIssues = [...(validation.session.result.reportWarnings || [])];
+        if (isDbsStatement) {
+          const allForeignPortfolios = (await storage.getPortfolios(undefined, tenantId, tx))
+            .filter((candidate: any) => candidate.type === "FOREIGN_STOCKS");
+          const candidateSnapshots = (await Promise.all(allForeignPortfolios.map((candidate: any) =>
+            storage.getSnapshotsByPortfolio(candidate.id, tx)))).flat();
+          const candidateHoldings = (await Promise.all(candidateSnapshots.map((candidate: any) =>
+            storage.getHoldingsBySnapshot(candidate.id, tx)))).flat();
+          for (const group of preparedGroups) {
+            const reconciliation = reconcileDbsPreviewGroup({
+              group: group.sourceGroup, reportDate: group.reportDate || asOfDate,
+              currentGroups: preparedGroups.filter(candidate => candidate.selectedEntityId === group.selectedEntityId).map(candidate => candidate.sourceGroup),
+              startApril2025History: isApril2025Opening(validation.session.result),
+              transactions: group.reconciliationTransactions,
+              evidence: scopeDbsEntityEvidence({ entityId: group.selectedEntityId, portfolios: allForeignPortfolios, snapshots: candidateSnapshots, holdings: candidateHoldings }),
+            });
+            reviewedReconciliations.set(group.groupKey, reconciliation);
+            if (reconciliation.status === "MISMATCH") {
+              throw new LedgerCorrectionError(409, `Selected ${group.classification || group.portfolioName} transactions conflict with saved position history: ${reconciliation.exceptions.join(" ")} Review the affected history before applying; a report-total acknowledgement cannot replace protected positions.`);
+            }
+          }
+        }
+        const reportReview = reviewReportDiscrepancies({
+          tenantId, actorId: userId, kind: "wealth-register",
+          evidence: { fileHash: validation.session.fileHash, preparedGroups, selectedTransactionRowIds },
+          state: { priorLrsRows, reconciliationFingerprint, reconciliations: [...reviewedReconciliations] },
+          issues: reportIssues,
+          token: req.body.discrepancyToken, acknowledged: req.body.acknowledgeDiscrepancies,
+        });
         const results: { portfolioName: string; holdings: number; classification: string | null; status: "imported" | "already imported" }[] = [];
         const statementSnapshots: string[] = [];
         const statementEvidenceKinds = new Set<string>();
@@ -7386,29 +7418,11 @@ export async function registerRoutes(
             throw new Error(`The reviewed entity for ${group.portfolioName} is not in the active tenant`);
           }
           if (isDbsStatement) {
-            const allForeignPortfolios = (await storage.getPortfolios(undefined, tenantId, tx))
-              .filter((candidate: any) => candidate.type === "FOREIGN_STOCKS");
-            const candidateSnapshots = (await Promise.all(allForeignPortfolios.map((candidate: any) =>
-              storage.getSnapshotsByPortfolio(candidate.id, tx)))).flat();
-            const candidateHoldings = (await Promise.all(candidateSnapshots.map((candidate: any) =>
-              storage.getHoldingsBySnapshot(candidate.id, tx)))).flat();
-            const reconciliation = reconcileDbsPreviewGroup({
-              group: group.sourceGroup,
-              reportDate: group.reportDate || asOfDate,
-              currentGroups: preparedGroups
-                .filter(candidate => candidate.selectedEntityId === group.selectedEntityId)
-                .map(candidate => candidate.sourceGroup),
-              startApril2025History: isApril2025Opening(validation.session.result),
-              transactions: group.reconciliationTransactions,
-              evidence: scopeDbsEntityEvidence({ entityId: group.selectedEntityId, portfolios: allForeignPortfolios, snapshots: candidateSnapshots, holdings: candidateHoldings }),
-            });
-            if (reconciliation.status === "MISMATCH") {
-              throw new LedgerCorrectionError(409, `Selected ${group.classification || group.portfolioName} transactions do not reconcile: ${reconciliation.exceptions.join(" ")}`);
-            }
+            const reconciliation = reviewedReconciliations.get(group.groupKey)!;
             if (reconciliation.status === "UNAVAILABLE" && !acknowledgedUnavailable.has(reconciliation.key)) {
               throw new LedgerCorrectionError(400, `Acknowledge unavailable opening evidence for ${group.classification || group.portfolioName} before confirming.`);
             }
-            snapshotEvidenceKind = reconciliation.status === "RECONCILED"
+            snapshotEvidenceKind = reconciliation.status === "RECONCILED" && !reportIssues.length
               ? "DBS_RECONCILED"
               : "HISTORY_ONLY";
           }
@@ -7509,6 +7523,8 @@ export async function registerRoutes(
               rawHoldingText: holding.rawHoldingText || holding.companyName,
               rawRowJson: {
                 ...(holding.rawRowJson || {}),
+                ...(reportReview ? { reportDiscrepancyReview: { ...reportReview,
+                  issues: reportIssues, fileHash: validation.session.fileHash } } : {}),
                 investmentCurrency: holding.currency || group.investmentCurrency,
                 ...(continuity?.status === "linked" ? { supersedesHoldingId: continuity.predecessorId } : {}),
               },
@@ -7646,6 +7662,9 @@ export async function registerRoutes(
 
       res.json({ created });
     } catch (err: any) {
+      if (err instanceof ReportDiscrepancyReviewRequired) {
+        res.status(409).json({ code: err.code, message: err.message, issues: err.issues, token: err.token }); return;
+      }
       if (err instanceof LedgerCorrectionError) {
         res.status(err.status).json({ message: err.message });
         return;
@@ -13695,6 +13714,12 @@ export async function registerRoutes(
         identityDate: sourceTradeDate || `source:${session.result.fileHash}`,
         sourceMetadata: {
           ...session.result.sourceMetadata,
+          reportReview: {
+            actorId: userId, confirmedAt: new Date().toISOString(),
+            reviewedRowIds, warnings: session.result.warnings,
+            figures: authoritativeTrades,
+            verification: "user_confirmed_not_independently_verified",
+          },
           parsedHeader: {
             broker: session.result.broker,
             noteNumber: session.result.noteNumber,

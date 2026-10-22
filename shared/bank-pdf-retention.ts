@@ -5,6 +5,7 @@ const identity = (value: string | null | undefined) => (value || "").replace(/\s
 /** Incomplete final days must never qualify for irreversible PDF removal. */
 function completeAndReconciled(h: BankStatementHistory): boolean {
   try {
+    if (h.reportWarnings?.length) return false;
     if (![h.startDate, h.endDate, h.completeThrough].every(validBankDate)
       || h.startDate > h.endDate || h.completeThrough !== h.endDate
       || !h.accountNumber || !h.currency || !h.accountHolder) return false;
