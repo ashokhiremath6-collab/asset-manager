@@ -7,7 +7,7 @@ import { db } from "./db";
 import { registerRoutes } from "./routes";
 import { dbsStatementDocuments, entities, equityHoldings, portfolios, snapshots, tenantMembers, tenants, tradeTransactions, users } from "@shared/schema";
 import { dbsAlternativesPages, dbsCashEquivalentsPages, dbsPages, dbsPdf, dbsSettlementPages } from "./test-fixtures/dbs-investment";
-import { clearDatedFxCacheForTests } from "./dated-fx";
+import { clearDatedFxCacheForTests, getDatedFxRate } from "./dated-fx";
 
 const tag = `dbs-gate-${crypto.randomUUID()}`;
 let userId = "", tenantId = "", entityId = "", base = "";
@@ -307,17 +307,19 @@ test("reclassified fund opening clears recheck and final confirmation, but chang
   assert.equal((Object.values(reviewed.reconciliations)[0] as any).status, "RECONCILED");
   const confirmation = { ...selection, reconciliationReceipt: reviewed.reconciliationReceipt,
     reconciliationFingerprint: reviewed.reconciliationFingerprint };
-  const originalFetch = globalThis.fetch;
   clearDatedFxCacheForTests();
-  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).includes("finance.yahoo.com/v8/finance/chart/SGDINR")) return Promise.resolve(new Response(
-      JSON.stringify({ chart: { result: [{ meta: { symbol: "SGDINR=X", currency: "INR", exchangeTimezoneName: "Asia/Kolkata" },
-        timestamp: [Date.parse("2026-09-30T10:00:00Z") / 1000],
-        indicators: { quote: [{ close: [60] }] } }] } }),
-      { status: 200, headers: { "Content-Type": "application/json" } }));
-    return originalFetch(input, init);
-  }) as typeof fetch;
   try {
+    // An injected fetcher bypasses the durable application cache and never
+    // persists this synthetic rate. A global fetch mock alone cannot do that.
+    const fx = await getDatedFxRate("SGD", "2026-09-30", {
+      fetcher: async () => Response.json({ chart: { result: [{
+        meta: { symbol: "SGDINR=X", currency: "INR", exchangeTimezoneName: "Asia/Kolkata" },
+        timestamp: [Date.parse("2026-09-30T10:00:00Z") / 1000],
+        indicators: { quote: [{ close: [60] }] },
+      }] } }),
+    });
+    assert.equal(fx.status, "available");
+    assert.equal(fx.rateToInr, 60);
     await db.update(equityHoldings).set({ quantity: 2 }).where(eq(equityHoldings.id, priorHolding.id));
     const blocked = await post("confirm", confirmation);
     assert.equal(blocked.status, 409);
@@ -329,7 +331,6 @@ test("reclassified fund opening clears recheck and final confirmation, but chang
     assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));
     assert.equal((await saved.json()).created[0].status, "imported");
   } finally {
-    globalThis.fetch = originalFetch;
     clearDatedFxCacheForTests();
   }
 });
