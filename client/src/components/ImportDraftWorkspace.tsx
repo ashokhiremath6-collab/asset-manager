@@ -93,6 +93,7 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const initializedDetail = useRef("");
+  const submitting = useRef(false);
 
   const listQuery = useQuery<{ drafts: Draft[] }>({
     queryKey: ["import-drafts", "PMS", portfolioId || ""],
@@ -214,7 +215,7 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
     return "";
   };
 
-  const saveReview = async (acknowledge: boolean) => {
+  const saveReview = async (acknowledge: boolean, keepBusy = false) => {
     if (!selected) return;
     if (acknowledge) {
       const validation = validationMessage();
@@ -245,7 +246,7 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
       if (cause.status === 409 || /version|conflict/i.test(cause.message)) await refreshDraft(selected.id);
       return undefined;
     } finally {
-      setBusy("");
+      if (!keepBusy) setBusy("");
     }
   };
 
@@ -261,12 +262,13 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
   };
 
   const submitReviewed = async () => {
-    if (!selected) return;
-    const saved = await saveReview(true);
-    if (!saved) return;
-    setBusy("submit");
-    setError("");
+    if (!selected || submitting.current) return;
+    submitting.current = true;
     try {
+      const saved = await saveReview(true, true);
+      if (!saved) return;
+      setBusy("submit");
+      setError("");
       const prepared = await request<{ draft: Draft; statementReceipt: string }>(
         `/api/import-drafts/${encodeURIComponent(saved.id)}/prepare`,
         {
@@ -306,6 +308,7 @@ export function ImportDraftWorkspace({ portfolioId }: Props) {
       setError(cause.message || "Could not submit the reviewed PMS statement.");
       if (cause.status === 409 || /version|conflict/i.test(cause.message || "")) await refreshDraft(selected.id);
     } finally {
+      submitting.current = false;
       setBusy("");
     }
   };

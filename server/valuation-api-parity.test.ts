@@ -33,6 +33,8 @@ import { registerRoutes } from "./routes";
 import { quoteDate } from "./daily-quote";
 import { setAmfiNavPersistence } from "./mf-data";
 import { advanceWorkspaceRevision } from "./workspace-updates";
+import { storage } from "./storage";
+import { clearDatedFxCacheForTests, getDatedFxRate } from "./dated-fx";
 
 const TAG = `valuation-api-parity-${process.pid}-${Date.now()}`;
 const USD_INR = 85;
@@ -63,7 +65,6 @@ let foreignSnapshotId = "";
 let historicalSnapshotId = "";
 let historicalHoldingId = "";
 let foreignHoldingIds: string[] = [];
-let previousQuoteCache: { key: string; value: string; updatedAt: Date } | undefined;
 let quoteMarketDateForTest = "";
 let usdBankAccountId = "";
 let cadBankAccountId = "";
@@ -143,13 +144,13 @@ test("bounded Portfolio Health uses the exact scoped Dashboard basis and preserv
 });
 
 before(async () => {
-  // These are current-value parity tests, not calendar-boundary tests. Keep
-  // US quote dates and the Indian reporting date on the same fixture day.
+  // Fixed weekday after the prior US close. These are completed-close parity
+  // tests, not intraday/calendar tests; never write synthetic global DB feeds.
   mock.timers.enable({
     apis: ["Date"],
-    now: new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00.000Z`),
+    now: new Date("2026-10-23T12:00:00.000Z"),
   });
-  const now = new Date(Date.now() - 60_000);
+  const now = new Date("2026-10-22T21:30:00.000Z");
   const quoteObservedAt = now.toISOString();
   const quoteMarketDate = quoteDate(
     { price: 1, currency: "USD", observedAt: quoteObservedAt },
@@ -161,9 +162,6 @@ before(async () => {
   const istDate = currentIstIsoDate();
   const staleObservedAt = new Date(now.getTime() - 10 * 86_400_000).toISOString();
 
-  [previousQuoteCache] = await db.select().from(systemCache)
-    .where(eq(systemCache.key, "daily_market_close_quotes")).limit(1);
-
   const quoteSnapshot = {
     resolverVersion: 14,
     marketDate: istDate,
@@ -174,11 +172,11 @@ before(async () => {
     quotes: {
       AAPL: {
         price: AAPL_PRICE, currency: "USD", source: "yahoo",
-        observedAt: quoteObservedAt,
+        observedAt: quoteObservedAt, priceBasis: "completed-close",
       },
       GOOGL: {
         price: GOOGL_PRICE, currency: "USD", source: "yahoo",
-        observedAt: quoteObservedAt,
+        observedAt: quoteObservedAt, priceBasis: "completed-close",
       },
       // The undated quote is deliberately present in the persisted cache. The
       // dated current snapshot must retain its statement value instead.
@@ -193,6 +191,7 @@ before(async () => {
       },
       "USDINR=X": {
         price: USD_INR, currency: "INR", source: "yahoo",
+        priceBasis: "completed-close",
         // Keep the dated INR close on the same market date as the equity
         // close. The persisted FX resolver validates the date, not intraday
         // timestamp, and this avoids a timezone-boundary false "stale" mark.
@@ -200,13 +199,22 @@ before(async () => {
       },
     },
   };
-  await db.insert(systemCache).values({
-    key: "daily_market_close_quotes",
-    value: JSON.stringify(quoteSnapshot),
-  }).onConflictDoUpdate({
-    target: systemCache.key,
-    set: { value: JSON.stringify(quoteSnapshot), updatedAt: new Date() },
-  });
+  const getSystemCache = storage.getSystemCache.bind(storage);
+  mock.method(storage, "getSystemCache", async (key: string) =>
+    key === "daily_market_close_quotes"
+      ? { key, value: JSON.stringify(quoteSnapshot), updatedAt: new Date() }
+      : getSystemCache(key));
+  clearDatedFxCacheForTests();
+  const fxDates = [isoDaysBefore(quoteMarketDate, 1), quoteMarketDate, istDate];
+  for (const currency of ["USD", "CAD"]) {
+    await getDatedFxRate(currency, istDate, {
+      fetcher: async () => Response.json({ chart: { result: [{
+        meta: { symbol: `${currency}INR=X`, currency: "INR", exchangeTimezoneName: "Europe/London" },
+        timestamp: currency === "USD" ? fxDates.map(date => Date.parse(`${date}T12:00:00Z`) / 1000) : [],
+        indicators: { quote: [{ close: currency === "USD" ? fxDates.map(() => USD_INR) : [] }] },
+      }] } }),
+    });
+  }
 
   // MF page requests use persisted AMFI data and never contact AMFI. This
   // synthetic entry matches by ISIN, which exercises the same route overlay as
@@ -591,16 +599,9 @@ after(async () => {
     if (tenantId) await db.delete(tenants).where(eq(tenants.id, tenantId));
     if (userId) await db.delete(users).where(eq(users.id, userId));
   } finally {
-    // Cache restoration is independent of fixture cleanup: an assertion or FK
-    // cleanup failure must never leave synthetic market data in the dev DB.
-    if (previousQuoteCache) {
-      await db.insert(systemCache).values(previousQuoteCache).onConflictDoUpdate({
-        target: systemCache.key,
-        set: { value: previousQuoteCache.value, updatedAt: previousQuoteCache.updatedAt },
-      });
-    } else {
-      await db.delete(systemCache).where(eq(systemCache.key, "daily_market_close_quotes"));
-    }
+    // Fixture feeds exist only in this process, including on cleanup failure.
+    mock.restoreAll();
+    clearDatedFxCacheForTests();
   }
 });
 
@@ -623,9 +624,7 @@ test("current holdings, dashboard, family, and report consumers share dated stoc
   approx(mfHolding.currentValue, 10 * MF_NAV, "MF units multiplied by NAV");
   assert.equal(mfHolding.marketPrice, MF_NAV);
   assert.equal(mfHolding.performance.valuation.source, "nav");
-  assert.equal(mfHolding.performance.valuation.asOfDate, new Date(
-    `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`,
-  ).toISOString().slice(0, 10));
+  assert.equal(mfHolding.performance.valuation.asOfDate, quoteMarketDateForTest);
   assert.equal(mf.body.navFreshness.liveHoldings, 1);
   approx(mf.body.totalValue, 10 * MF_NAV, "MF consolidated total");
 
@@ -655,7 +654,8 @@ test("current holdings, dashboard, family, and report consumers share dated stoc
   assert.ok(bankBreakdown);
   approx(bankBreakdown.valueInr, 8_500, "dashboard bank cash INR value");
   assert.equal(bankBreakdown.valuationCoverage.total, 2);
-  assert.equal(bankBreakdown.valuationCoverage.current, 1);
+  assert.equal(bankBreakdown.valuationCoverage.current, 0, "yesterday's saved bank balance is not today's balance");
+  assert.equal(bankBreakdown.valuationCoverage.stale, 1);
   assert.equal(bankBreakdown.valuationCoverage.statement, 2);
   assert.equal(bankBreakdown.valuationCoverage.unavailable, 1);
   const directBreakdown = dashboard.body.portfolioBreakdown.find(
@@ -684,7 +684,8 @@ test("current holdings, dashboard, family, and report consumers share dated stoc
   assert.ok(familyBankBreakdown);
   approx(familyBankBreakdown.currentValue, 8_500, "family dated USD bank cash");
   assert.equal(familyBankBreakdown.valuationCoverage.total, 2);
-  assert.equal(familyBankBreakdown.valuationCoverage.current, 1);
+  assert.equal(familyBankBreakdown.valuationCoverage.current, 0);
+  assert.equal(familyBankBreakdown.valuationCoverage.stale, 1);
   assert.equal(familyBankBreakdown.valuationCoverage.statement, 2);
   assert.equal(familyBankBreakdown.valuationCoverage.unavailable, 1);
 
@@ -733,6 +734,14 @@ test("current dashboard bridge shares exact non-zero closing totals and classes 
     const dashboard = await request(`/api/dashboard?${scope.slice(1)}`);
     assert.equal(dashboard.status, 200);
     assert.ok(dashboard.body.totalValue > 0, "parity cannot pass on an empty fixture");
+    approx(Object.values(dashboard.body.typeBreakdown).reduce<number>((sum, value) => sum + Number(value), 0),
+      dashboard.body.totalValue, "all asset-class values add to the headline");
+    for (let repeat = 0; repeat < 2; repeat++) {
+      const repeated = await request(`/api/dashboard?${scope.slice(1)}`);
+      assert.equal(repeated.status, 200);
+      assert.equal(repeated.body.totalValue, dashboard.body.totalValue, "unchanged closing evidence keeps the headline stable");
+      assert.deepEqual(repeated.body.typeBreakdown, dashboard.body.typeBreakdown);
+    }
     const bridge = await request(`/api/dashboard/bridge?startDate=${isoDaysBefore(today, 2)}&endDate=${today}${scope}`);
     assert.equal(bridge.status, 200, JSON.stringify(bridge.body));
     assert.equal(bridge.body.inrSheet.closingBasis, "dashboard");
