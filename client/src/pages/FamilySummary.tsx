@@ -162,20 +162,15 @@ function AssetBreakdownList({ assets, total, privacyMode }: { assets: AssetEntry
 }
 
 function fmtXirr(xirr: number | null): string {
-  const value = xirr ?? 0;
-  return `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`;
-}
-
-function groupWeightedXirr(rows: PortfolioRow[]): number {
-  const weighted = rows.filter((r) => r.irr != null && r.currentValue > 0);
-  if (!weighted.length) return 0;
-  const totalVal = weighted.reduce((s, r) => s + r.currentValue, 0);
-  if (totalVal === 0) return 0;
-  return weighted.reduce((s, r) => s + r.irr! * r.currentValue, 0) / totalVal;
+  if (xirr == null) return "—";
+  return `${xirr >= 0 ? "+" : ""}${xirr.toFixed(2)}%`;
 }
 
 function XirrCell({ xirr }: { xirr: number | null }) {
-  const value = xirr ?? 0;
+  if (xirr == null) {
+    return <span className="font-mono text-muted-foreground" title="A verified cash-flow XIRR is not available for this family slice.">—</span>;
+  }
+  const value = xirr;
   return (
     <span className={cn("font-mono font-medium", value >= 0 ? "text-emerald-500" : "text-red-500")}>
       {fmtXirr(value)}
@@ -220,7 +215,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
             const rows = byType.get(type)!;
             const isOpen = expanded.has(type);
             const groupTotal = rows.reduce((s, r) => s + r.currentValue, 0);
-            const groupXirr = groupWeightedXirr(rows);
+            const groupXirr = rows.length === 1 ? rows[0].irr : null;
             const label = rows[0].typeLabel;
             const color = ASSET_COLORS[type] ?? "#6b7280";
             const hasSubs = rows.length > 1;

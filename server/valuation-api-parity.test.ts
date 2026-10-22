@@ -682,6 +682,20 @@ test("current holdings, dashboard, family, and report consumers share dated stoc
   approx(groupA.totalCurrent, 211_390, "family owner A total");
   approx(groupB.totalCurrent, 17_000, "family owner B total");
   approx(family.body.knownValueInr, 228_390, "family consolidated total");
+  approx(family.body.knownValueInr, dashboard.body.totalValue, "same asset reader owns both headlines");
+  assert.deepEqual(family.body.valuationWarnings, dashboard.body.valuationWarnings);
+  assert.deepEqual(family.body.valuationCoverage, dashboard.body.valuationCoverage);
+  const familyClasses: Record<string, number> = {};
+  for (const group of family.body.groups) {
+    approx(group.portfolios.reduce((sum: number, row: any) => sum + row.currentValue, 0),
+      group.totalCurrent, "owner's portfolio rows sum to its total");
+    for (const asset of group.assets) familyClasses[asset.label] = (familyClasses[asset.label] ?? 0) + asset.value;
+    assert.ok(group.portfolios.every((row: any) => row.irr === null),
+      "unverified owner returns must not be synthesised from percentages or gains");
+  }
+  for (const [label, value] of Object.entries(dashboard.body.typeBreakdown)) {
+    approx(familyClasses[label] ?? 0, Number(value), `${label}: Family and Dashboard class equality`);
+  }
   assert.equal(family.body.valuationComplete, false);
   assert.ok(family.body.valuationWarnings.some((warning: string) => /CAD/.test(warning)));
   const familyBankBreakdown = groupA.portfolios.find(

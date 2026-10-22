@@ -95,6 +95,11 @@ test("Dashboard accepts repaired issuer pricing and all four separate Power lots
     const retry = await fetch(`${base}/api/dashboard`);
     assert.equal(retry.status, 200);
     assert.equal((await retry.json() as any).totalValue, dashboard.totalValue);
+    const familyResponse = await fetch(`${base}/api/family-groups/summary`);
+    const family = await familyResponse.json() as any;
+    assert.equal(familyResponse.status, 200);
+    assert.equal(family.knownValueInr, dashboard.totalValue,
+      "Family Summary must use the same four-lot valuation, even without configured branches");
     assert.deepEqual(await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId)), lots,
       "pricing and return reads must never rewrite approved position economics");
     assert.deepEqual(await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId)), originalLedger,

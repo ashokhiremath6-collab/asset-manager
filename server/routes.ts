@@ -221,6 +221,7 @@ import { purchaseDateValidationError } from "./purchase-date-validation";
 import { isStrictIsoDate, projectLrsCurrentSnapshot } from "./lrs-entry-domain";
 import { projectCurrentStockValuation } from "./current-stock-valuation";
 import { aggregateDashboardAssetClasses } from "./dashboard-aggregation";
+import { aggregateFamilyAssetValues, type FamilyValuedAccount } from "./family-summary-aggregation";
 import { retireLrsEntry } from "./lrs-entry-retirement";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
 import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES, propertyCloudLinkContent, propertyDocumentMetadata } from "./real-estate-vault";
@@ -15479,7 +15480,7 @@ export async function registerRoutes(
   });
 
   // ─── Authorised current-wealth scope (no valuation) ──
-  async function loadDashboardContext(req: Request, tenantId: string) {
+  async function loadDashboardContext(req: Request, tenantId: string, wholeFamily = false) {
     const requestStartedAt = Date.now();
     const timings: Record<string, number> = {};
     let phaseStartedAt = requestStartedAt;
@@ -15502,8 +15503,8 @@ export async function registerRoutes(
     // Optional entity filter: ?entityId=<id> narrows every dashboard number to
     // that entity. Row-level sources filter by their own entityId; snapshot
     // holdings fall back to the portfolio's entity when untagged.
-    const entityFilterRaw = typeof req.query.entityId === "string" ? req.query.entityId.trim() : "";
-    const entityIdsRaw = typeof req.query.entityIds === "string" ? req.query.entityIds.trim() : "";
+    const entityFilterRaw = !wholeFamily && typeof req.query.entityId === "string" ? req.query.entityId.trim() : "";
+    const entityIdsRaw = !wholeFamily && typeof req.query.entityIds === "string" ? req.query.entityIds.trim() : "";
     const requestedEntityIds = entityIdsRaw
       ? entityIdsRaw.split(",").map(s => s.trim()).filter(Boolean)
       : entityFilterRaw ? [entityFilterRaw] : [];
@@ -16559,10 +16560,81 @@ export async function registerRoutes(
       }
     }
     readingPositions.sort((a, b) => a.key.localeCompare(b.key));
+    // Family consumers receive already-valued rows and totals from this same
+    // reading. They may allocate owners, but must not price or convert again.
+    const familyAccounts: FamilyValuedAccount[] = healthEvidence.map(account => {
+      const source = portfolioEntries.find(entry =>
+        account.id === entry.portfolio.id || account.id === `${entry.portfolio.id}:equity-etfs`)?.portfolio
+        ?? allPortfolios.find(portfolio => account.id.startsWith(`${portfolio.id}:`));
+      const type = account.assetClass === "Equity ETFs" ? "EQUITY_ETF"
+        : source?.type === "ALTERNATIVES"
+          ? `ALTERNATIVES::${source.category || "Uncategorized"}`
+          : source?.type ?? (account.assetClass === "LRS" ? "FOREIGN_STOCKS" : account.assetClass);
+      return {
+        id: account.id, name: source?.name || account.name, type, assetClass: account.assetClass,
+        valueInr: account.valueInr, snapshotDate: account.date,
+        fallbackEntityName: source?.entityId ? entityMap[source.entityId] ?? null : null,
+        fallbackGroupId: source?.familyGroupId ?? null,
+        valuationSource: account.valuationSource,
+        priceDate: minimumValuationDate(account.positions.map((row: any) => row.valuation).filter(Boolean)),
+        valuationStale: account.positions.some((row: any) => row.valuation?.status === "stale"),
+        positions: account.positions.map((row: any) => {
+          const currency = String(row.currency || source?.currency || "INR").toUpperCase();
+          const rate = currency === "INR" ? 1
+            : liveFxResults.get(currency)?.rateToInr ?? fxRates[currency] ?? canonicalRowRates.rates.get(currency);
+          return {
+            entityName: row.entityId ? entityMap[row.entityId] ?? null : row.entityName ?? null,
+            valueInr: Number(row.currentValueInr ?? 0),
+            investedValueInr: source?.type !== "PMS" && row.purchaseValue != null && rate != null
+              ? Number(row.purchaseValue) * rate : null,
+            valuation: row.valuation ?? null,
+          };
+        }),
+      };
+    });
+    const familyType: Record<string, string> = {
+      DEBT_FUND: "DEBT_FUND_DIRECT", FIXED_INCOME: "FIXED_INCOME_DIRECT",
+      CASH: "BANK_CASH", STF: "SHORT_TERM_FUNDS",
+    };
+    for (const [sourceType, rows] of Object.entries(syntheticRowsByType)) {
+      if (sourceType === "ALTERNATIVES") continue;
+      for (const [index, row] of rows.entries()) {
+        const slice = canonicalRows.slices.find(value =>
+          value.sourceType === sourceType && value.sourceId === row.id);
+        if (!slice || !Object.prototype.hasOwnProperty.call(typeBreakdown, slice.assetClass)) continue;
+        const owner = row.entityId ? entityMap[row.entityId] ?? null : row.entityName ?? null;
+        familyAccounts.push({
+          id: sourceType === "CASH" ? sourceType : `${sourceType}:${row.id}`,
+          name: sourceType === "CASH" ? "Bank Cash"
+            : row.name || row.fundName || row.propertyName || slice.assetClass,
+          type: familyType[sourceType] || sourceType, assetClass: slice.assetClass,
+          valueInr: slice.valueInr, snapshotDate: row.balanceDate || null,
+          fallbackEntityName: owner, fallbackGroupId: null,
+          positions: [{
+            entityName: owner, valueInr: slice.valueInr, investedValueInr: null,
+            valuation: syntheticMarksByType.get(sourceType)?.[index] ?? null,
+          }],
+        });
+      }
+    }
+    // Unpriced bank balances still belong to their owner and retain their
+    // unavailable evidence. They add no invented INR value.
+    for (const [index, row] of dashboardBankCashUnavailableRows.entries()) {
+      const owner = row.entityId ? entityMap[row.entityId] ?? null : row.entityName ?? null;
+      familyAccounts.push({
+        id: "CASH", name: "Bank Cash", type: "BANK_CASH", assetClass: "Bank Cash",
+        valueInr: 0, snapshotDate: row.balanceDate || null,
+        fallbackEntityName: owner, fallbackGroupId: null,
+        positions: [{
+          entityName: owner, valueInr: 0, investedValueInr: null,
+          valuation: dashboardBankCashUnavailableMarks[index],
+        }],
+      });
+    }
     return {
       allHoldings, healthEvidence, portfolioBreakdown, typeBreakdown, entityBreakdown,
       dashboardValuationMarks, dashboardValuationComplete, dashboardValuationWarnings,
-      authoritativeLrsHeadline, readingPositions,
+      authoritativeLrsHeadline, readingPositions, familyAccounts,
       piInvestments, peFunds, debtFunds, fixedIncomeItems, portfolioEntries,
       portfolioEntriesRaw, dedupedPortfolioEntries, decisions, watchlistItems, themes,
       fxRates, livePricingWarnings,
@@ -27082,1088 +27154,35 @@ Respond with ONLY valid JSON:
   });
 
   // ─── Family Groups Summary (must precede /:id to avoid param capture) ────────
-  app.get("/api/family-groups/summary", requireAuth, async (req, res) => {
+  app.get("/api/family-groups/summary", requireAuth, async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
 
-      const [groups, members, allPortfoliosRaw, allEntities, rawDfs, rawFiItems, rawPrivInv, rawPeFs,
-              rawPromoterHoldings, rawIiflHoldings, bankCashRows, rawStfHoldings, rawRealEstate, insurancePolicies] = await Promise.all([
+      const [groups, members, context] = await Promise.all([
         storage.getFamilyGroups(tenantId),
         storage.getFamilyGroupMembers(tenantId),
-        storage.getPortfolios(undefined, tenantId),
-        storage.getEntities(undefined, tenantId),
-        storage.getDebtFunds(undefined, tenantId),
-        storage.getFixedIncomeHoldings(undefined, tenantId),
-        storage.getPrivateInvestments(undefined, tenantId),
-        storage.getPrivateEquityFunds(undefined, tenantId),
-        storage.getEquityLineHoldings("PROMOTER", undefined, tenantId),
-        storage.getEquityLineHoldings("IIFL", undefined, tenantId),
-        withBankCashTenantDbContext(getUserId(req), tenantId,
-          (tx) => bankAccountSummaries(tenantId, true, tx)),
-        storage.getEquityLineHoldings("STF", undefined, tenantId),
-        storage.getRealEstateProperties(undefined, tenantId),
-        storage.getInsurancePolicies(undefined, tenantId),
+        loadDashboardContext(req, tenantId, true),
       ]);
-      // FOREIGN_STOCKS are represented by the authoritative corrected LRS
-      // register below.  Do not select/overlay their historical snapshots a
-      // second time in Family Summary.
-      const allPortfolios = allPortfoliosRaw
-        .filter(isCanonicalPortfolio)
-        .filter((portfolio) => portfolio.type !== "FOREIGN_STOCKS");
-      const familyAuthoritativeLrsRows = await loadAuthoritativeLrsHoldings(tenantId, getUserId(req));
-      const [rawFamilyDebtFunds, fiItems, privInv, peFs, rawFamilyPromoterHoldings, rawFamilyIiflHoldings,
-        stfHoldings, realEstate] = await Promise.all([
-        overlayHoldingRead(req, tenantId, "debt_fund", rawDfs),
-        overlayHoldingRead(req, tenantId, "fixed_income", rawFiItems),
-        overlayHoldingRead(req, tenantId, "private_investment", rawPrivInv),
-        overlayHoldingRead(req, tenantId, "private_equity", rawPeFs),
-        overlayHoldingRead(req, tenantId, "equity_line", rawPromoterHoldings),
-        overlayHoldingRead(req, tenantId, "equity_line", rawIiflHoldings),
-        overlayHoldingRead(req, tenantId, "equity_line", rawStfHoldings),
-        overlayHoldingRead(req, tenantId, "real_estate", rawRealEstate),
-      ]);
-      const dfs = priceDebtFundRows(rawFamilyDebtFunds, await buildMfLiveNavOverlay());
-      const [promoterHoldings, iiflHoldings] = await Promise.all([
-        priceEquityLines(rawFamilyPromoterHoldings),
-        priceEquityLines(rawFamilyIiflHoldings),
-      ]);
-      const valuationNow = new Date();
-      // Family Summary uses the same canonical latest-account projection as the
-      // Bank & Cash page. Converted legacy CASH rows are already excluded by
-      // bankAccountSummaries; genuinely unconverted rows remain visible there
-      // and here until reviewed.
-      const bankCashCurrencies: string[] = Array.from(new Set<string>(
-        bankCashRows
-          .map((row: any) => String(row.currency || "INR").trim().toUpperCase())
-          .filter((currency: string) => currency !== "INR"),
-      ));
-      const bankCashFx = new Map<string, Awaited<ReturnType<typeof getPersistedClosingFxRate>>>();
-      await Promise.all(bankCashCurrencies.map(async (currency) => {
-        bankCashFx.set(currency, await getPersistedClosingFxRate(currency));
-      }));
-      bankCashFx.set("INR", await getPersistedClosingFxRate("INR"));
-      const bankCashRates = new Map<string, number>();
-      bankCashFx.forEach((fx, currency) => {
-        if (fx.status === "available" && fx.rateToInr != null
-            && Number.isFinite(fx.rateToInr) && fx.rateToInr > 0) {
-          bankCashRates.set(currency, fx.rateToInr);
-        }
-      });
-      const {
-        rows: cashHoldings,
-        excludedCurrencies: excludedBankCashCurrencies,
-      } = convertBankCashRowsToInr(bankCashRows, bankCashRates);
-      for (const row of cashHoldings as any[]) {
-        const currency = String(row.currency || "INR").trim().toUpperCase();
-        const fx = bankCashFx.get(currency);
-        row.__fxValuation = fx
-          ? {
-              asOfDate: fx.date,
-            status: fx.valuation?.status
-              || (fx.status === "available" ? "current" as const : "unavailable" as const),
-              source: fx.source,
-            }
-          : undefined;
+      const assets = await readCurrentAssetClassValues(req, tenantId, context);
+      const summary = aggregateFamilyAssetValues(groups, members, assets.familyAccounts);
+      const familyValuationCoverage = aggregateValuationMarks(assets.dashboardValuationMarks);
+      const marketPricedRows = assets.portfolioBreakdown.filter(portfolio => portfolio.valuationSource);
+      if (context.workspaceRevision !== await getWorkspaceRevision(tenantId)
+          || context.responseCacheGeneration !== dashboardResponseCache.generation) {
+        throw new DashboardConsistencyError("Portfolio data changed during calculation. Refresh for a consistent reading.");
       }
-      const bankCashUnavailableRows = bankCashRows
-        .filter((row: any) => excludedBankCashCurrencies.includes(
-          String(row.currency || "INR").trim().toUpperCase(),
-        ) && row.latestBalance != null);
-      const familyCurrencies = [
-        ...allPortfolios, ...privInv, ...peFs, ...insurancePolicies, ...dfs,
-        ...realEstate, ...fiItems, ...promoterHoldings, ...iiflHoldings, ...stfHoldings,
-      ].map((row: any) => row.currency || "INR");
-      const familyFx = await resolveCanonicalInrRates(familyCurrencies, async (currency) =>
-        getClosingExchangeRate(currency, "INR"));
-      const familyCanonicalRows = buildCanonicalRowSlices({
-        privateInvestments: privInv,
-        privateEquity: peFs,
-        insurance: insurancePolicies,
-        debtFunds: dfs,
-        realEstate,
-        fixedIncome: fiItems,
-        promoter: promoterHoldings,
-        iifl: iiflHoldings,
-        bankCash: cashHoldings.map((row: any) => ({ ...row, currency: "INR" })),
-        shortTermFunds: stfHoldings,
-      }, familyFx.rates);
-      const familyCanonicalValue = new Map(
-        familyCanonicalRows.slices.map((slice) => [`${slice.sourceType}:${slice.sourceId}`, slice.valueInr]),
-      );
-      const rowValue = (type: string, row: any) =>
-        familyCanonicalValue.get(`${type}:${row.id}`) || 0;
-      if (familyCanonicalRows.excludedCurrencies.length) {
-        console.warn(`[family-summary] Excluded current-value rows with unavailable INR rates: ${familyCanonicalRows.excludedCurrencies.join(", ")}`);
-      }
-      const familyValuationWarnings = [
-        ...excludedBankCashCurrencies.map(currency => `Bank cash: ${currency}/INR rate is unavailable`),
-        ...familyCanonicalRows.excludedCurrencies.map(currency => `${currency}/INR rate is unavailable for some assets`),
-      ];
-      let familyValuationComplete = familyValuationWarnings.length === 0;
-
-      // entityId → entity name lookup
-      const entityNameMap = new Map<string, string>();
-      for (const e of allEntities) entityNameMap.set(e.id, e.name);
-
-      // entityName (lower) → groupId
-      const memberMap = new Map<string, string>();
-      for (const m of members) memberMap.set(m.entityName.toLowerCase().trim(), m.groupId);
-
-      type AssetEntry = { type: string; label: string; value: number };
-      type PortfolioRow = {
-        id: string; name: string; type: string; typeLabel: string;
-        currentValue: number; investedValue: number; gain: number; gainPct: number;
-        snapshotDate: string | null; entityName: string | null;
-        irr: number | null;
-        valuationSource?: PortfolioValuationSource;
-        priceDate?: string | null;
-        valuationStale?: boolean;
-        valuationCoverage?: ReturnType<typeof aggregateValuationMarks>;
-        aggregateValuation?: ReturnType<typeof aggregateValuationMarks>;
-      };
-      // Weighted-average IRR helper — skips items with null/zero value, null irr, or
-      // outlier IRR (> ±300%) which arise from short-hold annualisation artifacts.
-      const IRR_SANITY_CAP = 300;
-      const weightedIrr = (items: Array<{ irr?: number | null; value?: number | null }>): number | null => {
-        let wSum = 0, wTotal = 0;
-        for (const it of items) {
-          if (it.irr != null && it.value && Math.abs(it.irr) <= IRR_SANITY_CAP) {
-            wSum += it.irr * it.value;
-            wTotal += it.value;
-          }
-        }
-        if (wTotal === 0) return null;
-        const avg = wSum / wTotal;
-        return Math.abs(avg) <= IRR_SANITY_CAP ? avg : null;
-      };
-      // rSI from snapshots is only reliable as a percentage-return for certain portfolio types.
-      // PRIVATE_INVESTMENT snapshots may store MOIC-derived figures; PRIVATE_EQUITY similarly unreliable.
-      // Also cap any value outside ±500% as clearly erroneous.
-      const SNAPSHOT_IRR_TYPES = new Set(["DIRECT_EQUITY", "MUTUAL_FUND", "PMS", "FOREIGN_STOCKS", "MANUAL_PORTFOLIO", "ALTERNATIVES"]);
-      const safeSnapshotIrr = (type: string, rSI: number | null | undefined): number | null => {
-        if (!SNAPSHOT_IRR_TYPES.has(type)) return null;
-        if (rSI == null) return null;
-        if (Math.abs(rSI) > 500) return null; // sanity cap — clearly not a percentage return
-        return rSI;
-      };
-      const groupData = new Map<string, {
-        invested: number;
-        current: number;
-        assets: AssetEntry[];
-        portfolios: PortfolioRow[];
-        valuationMarks: any[];
-      }>();
-      const nonConsolidatedGroups = groups.filter((g) => !g.isConsolidated);
-      for (const g of nonConsolidatedGroups) {
-        groupData.set(g.id, { invested: 0, current: 0, assets: [], portfolios: [], valuationMarks: [] });
-      }
-
-      // Primary (non-Supriya/Varun) group used as fallback for untagged holdings
-      const primaryGroup = nonConsolidatedGroups.find((g) => !g.isConsolidated && groupData.has(g.id) &&
-        !["supriya", "varun"].some((k) => g.name.toLowerCase().includes(k))) ??
-        nonConsolidatedGroups[0];
-      const primaryGroupId = primaryGroup?.id ?? "";
-
-      // Only listed-equity portfolios receive market quote overlays. Ownership
-      // allocation is independent: every snapshot-backed portfolio can carry
-      // holding-level entity tags and must respect them.
-      const LIVE_HOLDING_TYPES = new Set(["DIRECT_EQUITY"]);
-
-      const TYPE_LABEL: Record<string, string> = {
-        DIRECT_EQUITY: "Direct Equity", MUTUAL_FUND: "Equity MF", PMS: "PMS",
-        FOREIGN_STOCKS: "LRS / Foreign", PRIVATE_INVESTMENT: "Private Investments",
-        PRIVATE_EQUITY: "Private Equity", BANK_CASH: "Bank & Cash",
-        DEBT_FUND: "Debt Funds", FIXED_INCOME: "Fixed Income", INSURANCE: "Insurance",
-        REAL_ESTATE: "Real Estate", SHORT_TERM_FUNDS: "Short Term Funds",
-        PROMOTER: "Promoter", IIFL: "IIFL", MANUAL_PORTFOLIO: "My Portfolio",
-        ALTERNATIVES: "Alternatives",
-      };
-
-      // Dedup key: prevent double-counting when the same data is imported under multiple
-      // portfolio records (e.g. two user accounts in one tenant, same Excel upload).
-      // Key: groupId + type + name — portfolios with identical name+type in the same group
-      // are treated as duplicates; only the first encountered (latest snapshot) is counted.
-      const seenPortfolioKey = new Set<string>();
-
-      // Collect portfolios that couldn't be matched to any family group — these
-      // represent the gap between the Dashboard total and Family Summary total.
-      const unassignedPortfolios: Array<{
-        id: string;
-        name: string;
-        type: string;
-        typeLabel: string;
-        currentValue: number;
-        snapshotDate: string | null;
-        entityName: string | null;
-        valuationSource?: PortfolioValuationSource;
-        priceDate?: string | null;
-        valuationStale?: boolean;
-        valuationCoverage?: ReturnType<typeof aggregateValuationMarks>;
-        aggregateValuation?: ReturnType<typeof aggregateValuationMarks>;
-        note?: string;
-      }> = [];
-      const familyValuationMarks: any[] = [];
-      const familyBankCashUnavailableMarks = bankCashUnavailableRows.map((row: any) => {
-        const currency = String(row.currency || "INR").trim().toUpperCase();
-        const fx = bankCashFx.get(currency);
-        const mark = markStoredHolding(row, {
-          value: null,
-          currency: "INR",
-          asOfDate: row.balanceDate || null,
-          source: "statement",
-          fx: {
-            asOfDate: fx?.date || null,
-            status: "unavailable",
-            source: fx?.source || `Persisted EOD ${currency}INR=X close`,
-          },
-          reason: fx?.message || `Persisted ${currency}/INR exchange rate is unavailable`,
-          now: valuationNow,
-        });
-        row.__unavailableFxValuation = mark;
-        return mark;
-      });
-      familyValuationMarks.push(...familyBankCashUnavailableMarks);
-
-      // Live AMFI NAV overlay for MF portfolios — same repricing as the
-      // Mutual Funds page and Dashboard so family totals stay in sync.
-      const mfOverlay = allPortfolios.some((p) => p.type === "MUTUAL_FUND")
-        ? await buildMfLiveNavOverlay()
-        : null;
-
-      // Build one corrected, current projection for *every* snapshot-backed
-      // portfolio before pricing or bucketing. This is deliberately the same
-      // selection/dedup/DBS path as Dashboard; never select one portfolio at a
-      // time (which made duplicate winner depend on storage iteration order).
-      const familySecurityResolver = await loadSecurityQuoteResolver();
-      const familySnapshotEntries = await loadDashboardSnapshotEntries(allPortfolios.map((p) => p.id), tenantId, getUserId(req));
-      const allFamilyHoldings = Array.from(familySnapshotEntries.values()).flatMap((entries) =>
-        entries.flatMap((entry) => entry.holdings));
-      const correctedFamilyHoldings = await overlayHoldingRead(req, tenantId, "equity_holding", allFamilyHoldings);
-      for (const [portfolioId, entries] of familySnapshotEntries) {
-        familySnapshotEntries.set(portfolioId, applyCanonicalHoldingCorrections(entries, correctedFamilyHoldings));
-      }
-      const familyPortfolioGroups = new Map<string, any[]>();
-      for (const p of allPortfolios) {
-        const key = canonicalPortfolioIdentityKey(p);
-        if (!familyPortfolioGroups.has(key)) familyPortfolioGroups.set(key, []);
-        familyPortfolioGroups.get(key)!.push(p);
-      }
-      const familySelectedEntriesRaw: { portfolio: any; latest: any; holdings: any[]; partial?: boolean }[] = [];
-      for (const portfoliosInScope of familyPortfolioGroups.values()) {
-        const representative = portfoliosInScope[0];
-        const snapshotOwners = new Map<string, any>();
-        const entries: { latest: any; holdings: any[] }[] = [];
-        for (const p of portfoliosInScope) {
-          const sourceEntries = materializePortfolioHoldingOwners(
-            familySnapshotEntries.get(p.id) ?? [],
-            p.entityId,
-          );
-          for (const entry of sourceEntries) {
-            snapshotOwners.set(entry.latest.id, p);
-            entries.push(entry);
-          }
-        }
-        const selected = selectCanonicalSnapshot(representative, entries, null, false);
-        if (!selected) continue;
-        const sourcePortfolio = snapshotOwners.get(selected.latest.id) ?? representative;
-        familySelectedEntriesRaw.push({
-          portfolio: sourcePortfolio,
-          ...selected,
-        });
-      }
-      const linkedFamilyMfSources = await withTenantDbContext(getUserId(req), tenantId, tx =>
-        activeFundLinkSources(tx, tenantId));
-      const canonicalFamilySelections = suppressLinkedFundSources(
-        projectCanonicalPortfolios(familySelectedEntriesRaw), linkedFamilyMfSources).map((entry) => ({
-        ...entry,
-        holdings: entry.holdings.map((holding: any) => ({
-          ...holding,
-          __snapshotAsOfDate: holding.__snapshotAsOfDate || entry.latest?.asOfDate || null,
-        })),
-      }));
-      const hasFamilyMfPortfolios = canonicalFamilySelections.some(({ portfolio }) => portfolio.type === "MUTUAL_FUND");
-      const familyMfContext = hasFamilyMfPortfolios
-        ? await withTenantDbContext(getUserId(req), tenantId, async tx => {
-            const sourceRows = canonicalFamilySelections
-              .filter(({ portfolio }) => portfolio.type === "MUTUAL_FUND")
-              .flatMap(({ portfolio, holdings }) => holdings.map((holding: any) => ({
-                ...holding,
-                portfolioId: portfolio.id,
-                entityId: holding.entityId || portfolio.entityId || null,
-                currency: holding.currency || portfolio.currency || "INR",
-              })));
-            const [effectiveRows, tenantTransactions] = await Promise.all([
-              overlayHoldingRows(tx, tenantId, "equity_holding", sourceRows),
-              storage.getTradeTransactions(tenantId, tx),
-            ]);
-            return {
-              rows: effectiveRows,
-              transactions: await resolveInvestmentPositionLinks(tx, tenantId, effectiveRows, tenantTransactions),
-            };
-          })
-        : { rows: [], transactions: [] };
-      const familyMfHoldingContexts = new Map(familyMfContext.rows.map((holding: any) => [
-        holding.id, { holding, portfolioId: holding.portfolioId,
-          portfolioCurrency: canonicalFamilySelections.find(entry =>
-            entry.portfolio.id === holding.portfolioId)?.portfolio.currency },
-      ]));
-      const familyLiveSymbolSet = new Set<string>();
-      for (const selected of canonicalFamilySelections) {
-        const p = selected.portfolio;
-        const hlds = selected.holdings;
-        for (const h of hlds) {
-          if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
-          const sym = resolveDatabaseFirstQuoteSymbol(h, familySecurityResolver, p.market);
-          if (sym) familyLiveSymbolSet.add(sym);
-        }
-      }
-      const familyQuoteMap = familyLiveSymbolSet.size > 0
-        ? await getLiveQuotes(Array.from(familyLiveSymbolSet))
-        : {};
-      const familyNativeCurrencies = new Set<string>();
-      for (const selected of canonicalFamilySelections) {
-        for (const holding of selected.holdings) {
-          const currency = resolveInvestmentCurrency(holding, selected.portfolio);
-          if (currency && currency !== "INR") familyNativeCurrencies.add(currency);
-        }
-      }
-      const familyLiveFx = new Map<string, Awaited<ReturnType<typeof getDatedFxRate>>>();
-      await Promise.all(Array.from(familyNativeCurrencies).map(async (currency) => {
-        familyLiveFx.set(currency, await getPersistedClosingFxRate(currency));
-      }));
-
-      for (const selectedEntry of canonicalFamilySelections) {
-        const { portfolio: p, latest } = selectedEntry;
-        const selectedHoldingEntry = selectedEntry;
-        const selectedHoldings = selectedEntry.holdings;
-        const isPartialSelection = !!selectedEntry.partial;
-        let value = canonicalSnapshotBaseValue(selectedEntry);
-        const portfolioCurrency = String(p.currency || "INR").trim().toUpperCase();
-        const portfolioFxRate = familyFx.rates.get(portfolioCurrency);
-        if (portfolioFxRate == null
-            && (!LIVE_HOLDING_TYPES.has(p.type) || selectedHoldings.length === 0)) {
-          console.warn(`[family-summary] Excluded portfolio ${p.id} with unavailable ${portfolioCurrency}/INR rate`);
-          familyValuationComplete = false;
-          familyValuationWarnings.push(`${p.name}: ${portfolioCurrency}/INR rate is unavailable`);
-          continue;
-        }
-        let valuationSource: PortfolioValuationSource | undefined;
-        let priceDate: string | null = null;
-        let valuationStale = false;
-        let portfolioValuationMarks: any[] = [];
-        // Snapshot base + persisted NAV delta; unmatched holdings keep statement values.
-        let mfHoldings: any[] | null = null;
-        if (p.type === "MUTUAL_FUND" && mfOverlay) {
-          mfHoldings = selectedHoldings;
-          const navResult = computeMfLiveDelta(mfOverlay, mfHoldings, {
-            mutateHoldings: true,
-            portfolioCurrency: p.currency,
-            now: valuationNow,
-            qualifyRoundoff: (holding, currentValue) => {
-              const context = familyMfHoldingContexts.get(holding.id);
-              return context
-                ? qualifyMfPositionRoundoff({
-                    holding: context.holding,
-                    portfolioId: context.portfolioId,
-                    portfolioCurrency: context.portfolioCurrency,
-                    transactions: familyMfContext.transactions,
-                    allowIdentityMatch: false,
-                    currentValue,
-                  })
-                : null;
-            },
-          });
-          // For a merged/partial selection the base must be the retained
-          // holdings only; otherwise a different owner's snapshot residual
-          // leaks into this family's current value.
-          value += navResult.delta;
-          valuationSource = classifyValuationSource(navResult.pricedLive, navResult.eligibleHoldings);
-          if (valuationSource && valuationSource !== "statement") {
-            const marks = selectedHoldings.map((holding: any) => holding.valuation)
-              .filter((mark: any) => mark?.source === "nav");
-            priceDate = minimumValuationDate(marks)
-              || (navResult.latestNavDate ? snapshotDateToIso(navResult.latestNavDate) : null);
-            valuationStale = marks.some((mark: any) => mark.status === "stale");
-          }
-        }
-        // For live-priced types, don't skip on zero snapshot total — holdings
-        // may have quantity > 0 and the live overlay will compute a positive
-        // value from them (matching Dashboard behavior). Non-live-priced types
-        // with a zero snapshot have nothing to contribute, so skip them.
-        if (!value && !LIVE_HOLDING_TYPES.has(p.type)) continue;
-
-        let targetGroupId: string | null = p.familyGroupId ?? null;
-        if (!targetGroupId && p.entityId) {
-          const entityName = entityNameMap.get(p.entityId)?.toLowerCase().trim() ?? "";
-          if (entityName) targetGroupId = memberMap.get(entityName) ?? null;
-        }
-        const hlds = selectedHoldingEntry?.holdings ?? [];
-        let holdingsAlreadyInr = false;
-        if (LIVE_HOLDING_TYPES.has(p.type)) {
-          // ── Apply persisted quote overlay (same logic as Dashboard) ──
-          // Unresolvable or currency-mismatched holdings keep statement values.
-          if (hlds.length > 0) {
-            let eligibleHoldings = 0;
-            let pricedHoldings = 0;
-            for (const h of hlds) {
-              const eligible = isLiveQuoteEligibleHolding(h, p.type);
-              if (eligible) eligibleHoldings++;
-              const sym = eligible
-                ? resolveDatabaseFirstQuoteSymbol(h, familySecurityResolver, p.market)
-                : undefined;
-              const quote = sym ? familyQuoteMap[sym] : undefined;
-              const investmentCurrency = resolveInvestmentCurrency(h, p);
-              const valued = valueLiveHolding(
-                {
-                  ...h,
-                  asOfDate: h.__snapshotAsOfDate || h.asOfDate || null,
-                },
-                p, quote,
-                investmentCurrency ? familyLiveFx.get(investmentCurrency) : undefined,
-                { quoteSymbol: sym, now: valuationNow },
-              );
-              Object.assign(h, valued);
-              if (valued.valuation) familyValuationMarks.push(valued.valuation);
-              if (valued.livePricingUnavailableReason) {
-                console.warn(`[family-summary] ${h.companyName}: ${valued.livePricingUnavailableReason}`);
-              }
-              if (!valued.livePricingUnavailableReason) {
-                pricedHoldings++;
-              }
-              (h as any)._familyCurrentValueInr = valued.currentValueInr;
-              const storedCurrency = String(h.currency || portfolioCurrency).toUpperCase();
-              const basisRate = storedCurrency === "INR"
-                ? 1
-                : familyLiveFx.get(storedCurrency)?.rateToInr ?? portfolioFxRate;
-              (h as any)._familyPurchaseValueInr = basisRate == null
-                ? 0
-                : (h.purchaseValue ?? 0) * basisRate;
-            }
-            valuationSource = classifyValuationSource(pricedHoldings, eligibleHoldings);
-            if (valuationSource && valuationSource !== "statement") {
-              const marks = hlds.map((holding: any) => holding.valuation)
-                .filter((mark: any) => mark?.source === "market-close");
-              priceDate = minimumValuationDate(marks);
-              valuationStale = marks.some((mark: any) => mark.status === "stale");
-            }
-            // Update value to the live-priced holdings sum so the residual
-            // calculation below reflects the repriced portfolio total.
-            const projection = aggregateHoldingInrProjection({
-              holdings: hlds,
-              snapshotValue: canonicalSnapshotBaseValue(selectedEntry),
-              snapshotCurrency: portfolioCurrency,
-              snapshotFxRate: portfolioFxRate ?? null,
-              partial: isPartialSelection,
-            });
-            value = projection.knownValueInr;
-            if (!projection.valuationComplete) {
-              console.warn(`[family-summary] Portfolio ${p.id} INR valuation is incomplete; using known subtotal`);
-              familyValuationComplete = false;
-              familyValuationWarnings.push(`${p.name}: INR valuation is incomplete because a value or verified exchange rate is unavailable`);
-            }
-            holdingsAlreadyInr = true;
-          }
-        }
-        for (const holding of selectedHoldings) {
-          if (!holding.valuation) {
-            holding.valuation = markStoredHolding(holding, {
-              asOfDate: holding.__snapshotAsOfDate || latest.asOfDate || null,
-              currency: holding.currency || p.currency || "INR",
-              now: valuationNow,
-            });
-          }
-        }
-        portfolioValuationMarks = selectedHoldings.map((holding: any) => holding.valuation).filter(Boolean);
-        familyValuationMarks.push(
-          ...portfolioValuationMarks.filter((mark: any) => !familyValuationMarks.includes(mark)),
-        );
-        const portfolioValuationCoverage = aggregateValuationMarks(portfolioValuationMarks);
-        // Family buckets are always INR. Convert the authoritative total and
-        // every owner slice once, after native-currency NAV/quote repricing.
-        if (!holdingsAlreadyInr) {
-          value *= portfolioFxRate!;
-          for (const h of hlds) {
-            (h as any)._familyCurrentValueInr = (h.currentValue ?? 0) * portfolioFxRate!;
-            (h as any)._familyPurchaseValueInr = (h.purchaseValue ?? 0) * portfolioFxRate!;
-          }
-        }
-        // Any snapshot-backed portfolio can contain holdings owned by several
-        // family members. Allocate those rows by owner; only the residual uses
-        // the portfolio/group fallback.
-        const anyTagged = hlds.some((h) => h.entityId);
-        if (hlds.length > 0 && (anyTagged || !targetGroupId)) {
-          const fallbackGid = (targetGroupId && groupData.has(targetGroupId)) ? targetGroupId : primaryGroupId;
-          const crossKey = `whole:${fallbackGid}:${canonicalPortfolioIdentityKey(p)}`;
-          if (seenPortfolioKey.has(crossKey)) continue;
-          seenPortfolioKey.add(crossKey);
-
-          const byGroup = new Map<string, { value: number; cost: number; holdings: typeof hlds }>();
-          for (const h of hlds) {
-            const eName = h.entityId ? (entityNameMap.get(h.entityId)?.toLowerCase().trim() ?? "") : "";
-            const mapped = eName ? memberMap.get(eName) : null;
-            const gId = (mapped && groupData.has(mapped)) ? mapped : fallbackGid;
-            if (!gId) continue;
-            if (!byGroup.has(gId)) byGroup.set(gId, { value: 0, cost: 0, holdings: [] });
-            const bucket = byGroup.get(gId)!;
-            bucket.value += (h as any)._familyCurrentValueInr ?? 0;
-            bucket.cost += (h as any)._familyPurchaseValueInr ?? 0;
-            bucket.holdings.push(h);
-          }
-          const holdingsSum = hlds.reduce((s, h) => s + ((h as any)._familyCurrentValueInr ?? 0), 0);
-          const residual = value - holdingsSum;
-          if (Math.abs(residual) > 1 && fallbackGid && groupData.has(fallbackGid)) {
-            if (!byGroup.has(fallbackGid)) byGroup.set(fallbackGid, { value: 0, cost: 0, holdings: [] });
-            byGroup.get(fallbackGid)!.value += residual;
-          }
-          for (const [gId, chunk] of byGroup) {
-            if (!chunk.value) continue;
-            const gd = groupData.get(gId);
-            if (!gd) continue;
-            const sliceKey = familyPortfolioSliceKey(gId, p);
-            if (seenPortfolioKey.has(sliceKey)) continue;
-            seenPortfolioKey.add(sliceKey);
-
-            gd.current += chunk.value;
-            const label = canonicalPortfolioClass(p);
-            const assetType = p.type === "ALTERNATIVES"
-              ? `ALTERNATIVES::${String(p.category || "").trim() || "Uncategorized"}`
-              : p.type;
-            const existing = gd.assets.find((a) => a.type === assetType);
-            if (existing) existing.value += chunk.value;
-            else gd.assets.push({ type: assetType, label, value: chunk.value });
-
-            let portfolioIrr: number | null = weightedIrr(
-              chunk.holdings.map((h: any) => ({ irr: h.irr, value: h._familyCurrentValueInr })),
-            );
-            if (portfolioIrr == null && chunk.cost > 0 && chunk.value > 0) {
-              const ret = ((chunk.value - chunk.cost) / chunk.cost) * 100;
-              portfolioIrr = Math.abs(ret) <= IRR_SANITY_CAP ? ret : null;
-            }
-            const sliceEntityName = chunk.holdings[0]?.entityId
-              ? (entityNameMap.get(chunk.holdings[0].entityId) ?? null) : null;
-            const chunkValuationMarks = chunk.holdings.map((holding: any) => holding.valuation)
-              .filter(Boolean);
-            if (Math.abs(residual) > 1 && gId === fallbackGid) {
-              chunkValuationMarks.push(markStoredHolding({ currentValue: residual }, {
-                currency: "INR",
-                asOfDate: null,
-                now: valuationNow,
-              }));
-            }
-            const chunkValuationCoverage = aggregateValuationMarks(chunkValuationMarks);
-            familyValuationMarks.push(
-              ...chunkValuationMarks.filter((mark: any) => !familyValuationMarks.includes(mark)),
-            );
-            gd.valuationMarks.push(...chunkValuationMarks);
-            gd.portfolios.push({
-              id: p.id, name: p.name, type: p.type, typeLabel: label,
-              currentValue: chunk.value, investedValue: chunk.cost, gain: chunk.value - chunk.cost,
-              gainPct: chunk.cost > 0 ? ((chunk.value - chunk.cost) / chunk.cost) * 100 : 0,
-              snapshotDate: latest.asOfDate ?? null,
-              entityName: sliceEntityName,
-              irr: portfolioIrr,
-              valuationSource,
-              priceDate,
-              valuationStale,
-              valuationCoverage: chunkValuationCoverage,
-              aggregateValuation: chunkValuationCoverage,
-            });
-          }
-          continue;
-        }
-
-        if (!targetGroupId) {
-          unassignedPortfolios.push({
-            id: p.id, name: p.name, type: p.type, typeLabel: canonicalPortfolioClass(p),
-            currentValue: value, snapshotDate: latest.asOfDate ?? null,
-            entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
-            valuationSource, priceDate, valuationStale,
-            valuationCoverage: portfolioValuationCoverage,
-            aggregateValuation: portfolioValuationCoverage,
-          });
-          // Keep the diagnostic row, but do not exclude its value from the
-          // consolidated current-value aggregate. The primary group owns the
-          // residual/unassigned bucket, matching row-level family bucketing.
-          targetGroupId = primaryGroupId || null;
-          if (!targetGroupId) continue;
-        }
-
-        let gd = groupData.get(targetGroupId);
-        if (!gd) {
-          // targetGroupId resolved to a group not in groupData (e.g. the consolidated
-          // group, which is excluded from the per-group breakdown). Treat as unassigned
-          // so it appears in the diagnostic banner and the gap is surfaced.
-          const resolvedGroupName = groups.find((g) => g.id === targetGroupId)?.name ?? null;
-          unassignedPortfolios.push({
-            id: p.id, name: p.name, type: p.type, typeLabel: canonicalPortfolioClass(p),
-            currentValue: value, snapshotDate: latest.asOfDate ?? null,
-            entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
-            note: resolvedGroupName ? `linked to "${resolvedGroupName}" (consolidated — not a member group)` : `linked to unknown group ${targetGroupId}`,
-            valuationSource, priceDate, valuationStale,
-            valuationCoverage: portfolioValuationCoverage,
-            aggregateValuation: portfolioValuationCoverage,
-          });
-          targetGroupId = primaryGroupId || null;
-          if (!targetGroupId) continue;
-          gd = groupData.get(targetGroupId);
-          if (!gd) continue;
-        }
-
-        // Skip exact duplicates: same group + type + name + entity.
-        // Include entityId for non-MF types so the same fund held by multiple family
-        // members in the same group is counted separately (matches Dashboard logic).
-        const entityPart = p.type === "MUTUAL_FUND" ? "" : (p.entityId || "");
-        const dedupKey = `${targetGroupId}:${p.type}:${p.name.trim().toLowerCase()}:${entityPart}`;
-        if (seenPortfolioKey.has(dedupKey)) continue;
-        seenPortfolioKey.add(dedupKey);
-
-        gd.current += value;
-        gd.valuationMarks.push(...portfolioValuationMarks);
-        // Alternatives are broken down by subcategory (portfolios.category) so
-        // the Family Summary mirrors the Wealth Register report structure.
-        // Portfolios without a category fall under "Alternatives (uncategorized)".
-        let assetType = p.type;
-        let label = canonicalPortfolioClass(p);
-        if (p.type === "ALTERNATIVES") {
-          const cat = ((p as any).category || "").trim();
-          assetType = `ALTERNATIVES::${cat || "Uncategorized"}`;
-          label = cat ? `Alternatives — ${cat}` : "Alternatives (uncategorized)";
-        }
-        const existing = gd.assets.find((a) => a.type === assetType);
-        if (existing) existing.value += value;
-        else gd.assets.push({ type: assetType, label, value });
-
-        // IRR: cascade through the most reliable annualized metrics first.
-        // 1. rSI from snapshot (stated IRR/CAGR since inception on statement)
-        let portfolioIrr: number | null = safeSnapshotIrr(p.type, latest.rSI);
-        // 2. r1y / r3y from snapshot — explicitly annualized period returns.
-        //    Prefer these over a holdings aggregate for MF/DE/PMS where statements
-        //    may not carry rSI but do carry period returns.
-        if (portfolioIrr == null && SNAPSHOT_IRR_TYPES.has(p.type)) {
-          const r1y = (latest as any).r1y as number | null | undefined;
-          const r3y = (latest as any).r3y as number | null | undefined;
-          if (r1y != null && Math.abs(r1y) <= 500) portfolioIrr = r1y;
-          else if (r3y != null && Math.abs(r3y) <= 500) portfolioIrr = r3y;
-        }
-        // 3. Per-holding IRR (Wealth Register imports) then aggregate.
-        //    For MUTUAL_FUND: skip the non-annualized aggregate total-return fallback —
-        //    it gives multi-year cumulative P&L which looks like a massively inflated
-        //    annual return (e.g. 42% total over 3 yrs != 42% p.a.).
-        if (portfolioIrr == null && SNAPSHOT_IRR_TYPES.has(p.type)) {
-          const hlds = mfHoldings ?? selectedHoldings;
-          const holdingIrr = weightedIrr(hlds.map((h) => ({ irr: h.irr, value: h.currentValue })));
-          if (holdingIrr != null) {
-            portfolioIrr = holdingIrr;
-          } else if (p.type !== "MUTUAL_FUND") {
-            // For non-MF types (DE, LRS, PMS, etc.) the aggregate simple return is still
-            // informative since holdings are typically single-purchase positions.
-            const sumCost = hlds.reduce((s, h) => s + (h.purchaseValue ?? 0), 0);
-            const sumCurr = hlds.reduce((s, h) => s + (h.currentValue ?? 0), 0);
-            if (sumCost > 0 && sumCurr > 0) {
-              const ret = ((sumCurr - sumCost) / sumCost) * 100;
-              portfolioIrr = Math.abs(ret) <= IRR_SANITY_CAP ? ret : null;
-            }
-          }
-          // For MUTUAL_FUND: try ISIN → AMFI scheme code → mutual_fund_data.return1y.
-          // CAS-imported holdings store the ISIN in rawRowJson.isin.  The AMFI NAV map
-          // (already cached at startup) provides ISIN→schemeCode lookup.  We then query
-          // mutual_fund_data (populated whenever a user looks up a fund in MF Research)
-          // for per-scheme 1-year returns and value-weight them.
-          if (portfolioIrr == null && p.type === "MUTUAL_FUND" && hlds.length > 0) {
-            try {
-              const navMap = await fetchAmfiCurrentNavs();
-              const isinToCode = new Map<string, string>();
-              for (const [code, entry] of navMap) {
-                if (entry.isinGrowth && entry.isinGrowth !== "-") isinToCode.set(entry.isinGrowth, code);
-                if (entry.isinDiv && entry.isinDiv !== "-") isinToCode.set(entry.isinDiv, code);
-              }
-              const schemeCodes = hlds
-                .map((h) => { const isin = (h.rawRowJson as any)?.isin; return isin ? isinToCode.get(isin) ?? null : null; })
-                .filter((c): c is string => !!c);
-              if (schemeCodes.length > 0) {
-                const mfRows = await storage.getMutualFundDataBySchemeCodes(schemeCodes);
-                const byCode = new Map(mfRows.map((r) => [r.schemeCode!, r]));
-                const weighted = hlds.map((h) => {
-                  const isin = (h.rawRowJson as any)?.isin;
-                  const code = isin ? isinToCode.get(isin) ?? null : null;
-                  const row = code ? byCode.get(code) ?? null : null;
-                  return { irr: row?.return1y ?? null, value: h.currentValue };
-                });
-                portfolioIrr = weightedIrr(weighted);
-              }
-            } catch { /* ignore — returns null if lookup fails */ }
-          }
-        }
-
-        gd.portfolios.push({
-          id: p.id, name: p.name, type: p.type, typeLabel: label,
-          currentValue: value, investedValue: 0, gain: 0, gainPct: 0,
-          snapshotDate: latest.asOfDate ?? null,
-          entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
-          irr: portfolioIrr,
-          valuationSource,
-          priceDate,
-          valuationStale,
-          valuationCoverage: portfolioValuationCoverage,
-          aggregateValuation: portfolioValuationCoverage,
-        });
-      }
-
-      // Helper: resolve target group for an item that has an entityId.
-      // Falls back when the entity maps to a stale/deleted or consolidated
-      // group id so that value is never silently dropped from family totals.
-      const resolveGroupForEntity = makeResolveGroupForEntity(entityNameMap, memberMap, groupData);
-
-      // Private investments: group by entity → group membership, fallback to Ashok
-      const ashokGroup = nonConsolidatedGroups.find((g) => g.name.toLowerCase().includes("ashok")) ?? nonConsolidatedGroups[0];
-      const ashokFallbackId = ashokGroup?.id ?? "";
-
-      // LRS rows are authoritative after ledger supersession/correction. Keep
-      // their native/INR values and existing valuation metadata unchanged; this
-      // only allocates the already-computed rows to family owners.
-      const lrsByGroup = new Map<string, any[]>();
-      for (const row of familyAuthoritativeLrsRows as any[]) {
-        const gid = resolveGroupForEntity(row.entityId, ashokFallbackId);
-        if (!gid) continue;
-        const rows = lrsByGroup.get(gid) || [];
-        rows.push(row);
-        lrsByGroup.set(gid, rows);
-      }
-      for (const [gid, rows] of lrsByGroup) {
-        const gd = groupData.get(gid);
-        if (!gd) continue;
-        const value = rows.reduce((sum, row) => sum + Number(row.currentValueInr ?? 0), 0);
-        const marks = rows.map((row) => row.valuation || markStoredHolding(row, {
-          value: row.currentValue,
-          currency: row.currency || "INR",
-          asOfDate: row.valuationSource === "cached"
-            ? row.priceDate || row.asOfDate || null
-            : row.asOfDate || null,
-          source: row.valuationSource === "cached" ? "market-close" : "statement",
-          now: valuationNow,
-        }));
-        const coverage = aggregateValuationMarks(marks);
-        gd.current += value;
-        gd.valuationMarks.push(...marks);
-        familyValuationMarks.push(...marks);
-        const existingAsset = gd.assets.find((asset) => asset.type === "FOREIGN_STOCKS");
-        if (existingAsset) existingAsset.value += value;
-        else gd.assets.push({ type: "FOREIGN_STOCKS", label: "LRS / Foreign", value });
-        gd.portfolios.push({
-          id: `authoritative-lrs-${gid}`,
-          name: "LRS / Foreign",
-          type: "FOREIGN_STOCKS",
-          typeLabel: "LRS / Foreign",
-          currentValue: value,
-          investedValue: 0,
-          gain: 0,
-          gainPct: 0,
-          snapshotDate: rows.map((row) => row.asOfDate).filter(Boolean).sort().at(-1) || null,
-          entityName: null,
-          irr: null,
-          valuationSource: rows.some((row) => row.valuationSource === "cached")
-            ? rows.some((row) => row.valuationSource !== "cached") ? "mixed" : "cached"
-            : "statement",
-          priceDate: minimumValuationDate(marks.filter((mark) => mark.source === "market-close"))
-            || rows.map((row) => row.priceDate || row.asOfDate).filter(Boolean).sort()[0] || null,
-          valuationStale: marks.some((mark) => mark.status === "stale"),
-          valuationCoverage: coverage,
-          aggregateValuation: coverage,
-        });
-        if (rows.some((row) => row.currentValueInr == null && Number(row.currentValue ?? 0) !== 0)) {
-          familyValuationComplete = false;
-          familyValuationWarnings.push(`LRS / Foreign: INR valuation is unavailable for one or more current positions`);
-        }
-      }
-
-      // Bucket private investments per group
-      const piByGroup = new Map<string, number>();
-      for (const pi of privInv) {
-        const val = rowValue("PRIVATE_INVESTMENT", pi);
-        if (!val) continue;
-        const gid = resolveGroupForEntity(pi.entityId, ashokFallbackId);
-        if (!gid) continue;
-        piByGroup.set(gid, (piByGroup.get(gid) ?? 0) + val);
-      }
-      for (const [gid, total] of piByGroup) {
-        const gd = groupData.get(gid);
-        if (!gd) continue;
-        gd.current += total;
-        const ex = gd.assets.find((a) => a.type === "PRIVATE_INVESTMENT");
-        if (ex) ex.value += total; else gd.assets.push({ type: "PRIVATE_INVESTMENT", label: "Private Investments", value: total });
-        const piIrr = weightedIrr(privInv.filter((pi) => resolveGroupForEntity(pi.entityId, ashokFallbackId) === gid).map((pi) => ({ irr: pi.irr, value: rowValue("PRIVATE_INVESTMENT", pi) })));
-        const marks = privInv
-          .filter((pi) => resolveGroupForEntity(pi.entityId, ashokFallbackId) === gid)
-          .map((pi) => pi.valuation || markStoredHolding(pi, {
-            value: pi.currentValue ?? pi.currentValuation,
-            currency: pi.currency || "INR",
-            asOfDate: null,
-            now: valuationNow,
-          }));
-        const coverage = aggregateValuationMarks(marks);
-        gd.valuationMarks.push(...marks);
-        familyValuationMarks.push(...marks.filter((mark: any) => !familyValuationMarks.includes(mark)));
-        gd.portfolios.push({ id: `synthetic-priv-inv-${gid}`, name: "Private Investments", type: "PRIVATE_INVESTMENT", typeLabel: "Private Investments", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: piIrr, valuationCoverage: coverage, aggregateValuation: coverage });
-      }
-
-      // Bucket PE funds per group (by entityId of the fund LP)
-      const peByGroup = new Map<string, number>();
-      for (const pef of peFs) {
-        const val = rowValue("PRIVATE_EQUITY", pef);
-        if (!val) continue;
-        const gid = resolveGroupForEntity(pef.entityId, ashokFallbackId);
-        if (!gid) continue;
-        peByGroup.set(gid, (peByGroup.get(gid) ?? 0) + val);
-      }
-      for (const [gid, total] of peByGroup) {
-        const gd = groupData.get(gid);
-        if (!gd) continue;
-        gd.current += total;
-        const ex = gd.assets.find((a) => a.type === "PRIVATE_EQUITY");
-        if (ex) ex.value += total; else gd.assets.push({ type: "PRIVATE_EQUITY", label: "Private Equity", value: total });
-        const peIrr = weightedIrr(peFs.filter((pef) => resolveGroupForEntity(pef.entityId, ashokFallbackId) === gid).map((pef) => ({ irr: pef.irr, value: rowValue("PRIVATE_EQUITY", pef) })));
-        const marks = peFs
-          .filter((pef) => resolveGroupForEntity(pef.entityId, ashokFallbackId) === gid)
-          .map((pef) => pef.valuation || markStoredHolding(pef, {
-            value: pef.currentValue ?? pef.nav,
-            currency: pef.currency || "INR",
-            asOfDate: null,
-            now: valuationNow,
-          }));
-        const coverage = aggregateValuationMarks(marks);
-        gd.valuationMarks.push(...marks);
-        familyValuationMarks.push(...marks.filter((mark: any) => !familyValuationMarks.includes(mark)));
-        gd.portfolios.push({ id: `synthetic-pe-${gid}`, name: "Private Equity Funds", type: "PRIVATE_EQUITY", typeLabel: "Private Equity", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: peIrr, valuationCoverage: coverage, aggregateValuation: coverage });
-      }
-
-      // Debt funds, insurance, fixed income, promoter/IIFL/cash/STF, real estate:
-      // distribute per-record by entity tag (entityId FK, or entityName for equity
-      // line buckets); untagged rows fall back to the Ashok/primary group.
-      if (ashokGroup) {
-        // Group rows by target family group and emit one synthetic portfolio per group.
-        const distribute = <T,>(
-          rows: T[],
-          getGid: (row: T) => string,
-          getValue: (row: T) => number,
-          assetType: string,
-          label: string,
-          syntheticName: string,
-          irrOf: (rows: T[]) => number | null,
-        ) => {
-          const { byGroup, droppedValue } = bucketRowsByGroup(rows, getGid, getValue, groupData);
-          // Invariant: with the fallback-aware resolvers every non-zero row lands
-          // in an existing group. A non-zero droppedValue means a regression is
-          // silently dropping value from the family totals — surface it loudly.
-          if (droppedValue > 0) {
-            console.error(`[family-summary] INVARIANT VIOLATION: ${assetType} bucketing dropped ₹${droppedValue} (rows resolved to group ids missing from groupData)`);
-          }
-          for (const [gid, groupRows] of byGroup) {
-            const gd = groupData.get(gid);
-            if (!gd) continue;
-            const total = groupRows.reduce((s, r) => s + getValue(r), 0);
-            if (!total) continue;
-            gd.current += total;
-            const ex = gd.assets.find((a) => a.type === assetType);
-            if (ex) ex.value += total; else gd.assets.push({ type: assetType, label, value: total });
-            const marks = groupRows.map((row: any) => row.valuation || markStoredHolding(row, {
-              value: getValue(row),
-              currency: assetType === "BANK_CASH" ? "INR" : row.currency || "INR",
-              asOfDate: row.balanceDate || null,
-              fx: row.__fxValuation,
-              now: valuationNow,
-            }));
-            if (assetType === "BANK_CASH") {
-              marks.push(...bankCashUnavailableRows
-                .filter((row: any) => {
-                  const rowGroup = row.entityId
-                    ? resolveGroupForEntity(row.entityId, ashokFallbackId)
-                    : resolveGroupForName(row.entityName);
-                  return rowGroup === gid;
-                })
-                .map((row: any) => row.__unavailableFxValuation));
-            }
-            const coverage = aggregateValuationMarks(marks);
-            gd.valuationMarks.push(...marks);
-            familyValuationMarks.push(...marks.filter((mark: any) => !familyValuationMarks.includes(mark)));
-            gd.portfolios.push({
-              id: `synthetic-${assetType.toLowerCase()}-${gid}`,
-              name: syntheticName,
-              type: assetType,
-              typeLabel: label,
-              currentValue: total,
-              investedValue: 0,
-              gain: 0,
-              gainPct: 0,
-              snapshotDate: null,
-              entityName: null,
-              irr: irrOf(groupRows),
-              valuationCoverage: coverage,
-              aggregateValuation: coverage,
-            });
-          }
-        };
-        // entityName (free-text, equity_line_holdings) → groupId with fallback.
-        // Only honors mapped ids that exist in groupData — stale member rows
-        // pointing at deleted groups would otherwise silently drop value.
-        const resolveGroupForName = makeResolveGroupForName(memberMap, groupData, ashokFallbackId);
-
-        // Debt funds — entityId FK
-        distribute(dfs, (d) => resolveGroupForEntity(d.entityId, ashokFallbackId), (d) => rowValue("DEBT_FUND", d),
-          "DEBT_FUND_DIRECT", "Debt Funds", "Debt Funds",
-          (rows) => weightedIrr(rows.map((d) => {
-            // 1. YTM — forward-looking annualized yield (best metric)
-            if (d.ytm != null) return { irr: d.ytm, value: d.currentValue };
-            // 2. Annualized CAGR from purchaseDate (mirrors computeAnnualizedIRR in DebtFunds.tsx)
-            if (d.purchaseDate && d.investedAmount && d.investedAmount > 0 && d.currentValue > 0) {
-              const t0 = new Date(d.purchaseDate).getTime();
-              if (!isNaN(t0)) {
-                const years = (Date.now() - t0) / (365.25 * 24 * 3600 * 1000);
-                if (years > 0.01) {
-                  const cagr = (Math.pow(d.currentValue / d.investedAmount, 1 / years) - 1) * 100;
-                  return { irr: cagr, value: d.currentValue };
-                }
-              }
-            }
-            // 3. 1-year trailing return (Groww-sourced, annualized)
-            if (d.return1y != null) return { irr: d.return1y, value: d.currentValue };
-            return { irr: null, value: d.currentValue };
-          })));
-
-        // Fixed income — entityId FK
-        distribute(fiItems, (f: any) => resolveGroupForEntity(f.entityId, ashokFallbackId), (f: any) => rowValue("FIXED_INCOME", f),
-          "FIXED_INCOME_DIRECT", "Fixed Income", "Fixed Income",
-          (rows) => weightedIrr(rows.map((f: any) => {
-            const cv = f.currentValue ?? 0;
-            // 1. couponRate (stored as text like "8.5" or "8.5%")
-            const raw = f.couponRate;
-            if (raw != null) {
-              const parsed = parseFloat(String(raw).replace("%", "").trim());
-              if (!isNaN(parsed) && parsed > 0) return { irr: parsed, value: cv };
-            }
-            // 2. Simple return from total purchasePrice vs currentValue
-            if (f.purchasePrice && f.purchasePrice > 0 && cv > 0) {
-              return { irr: ((cv - f.purchasePrice) / f.purchasePrice) * 100, value: cv };
-            }
-            // 3. Simple return from face value (faceValuePerUnit × quantity) vs currentValue
-            if (f.faceValuePerUnit && f.faceValuePerUnit > 0 && f.quantity && f.quantity > 0 && cv > 0) {
-              const faceTotal = f.faceValuePerUnit * f.quantity;
-              if (faceTotal > 0) return { irr: ((cv - faceTotal) / faceTotal) * 100, value: cv };
-            }
-            return { irr: null, value: cv };
-          })));
-
-        // Promoter, IIFL, and STF are independent equity-line buckets. Bank Cash comes from the
-        // canonical account register with entityId, with name fallback only for
-        // genuinely unconverted legacy rows.
-        const lineIrr = (rows: any[]) => weightedIrr(rows.map((h) => {
-          const currentValue = h.currentValue ?? 0;
-          if (h.irrPct != null) return { irr: h.irrPct, value: currentValue };
-          const purchaseValue = h.purchaseValue ?? 0;
-          if (purchaseValue <= 0 || currentValue <= 0) return { irr: null, value: currentValue };
-          if (h.purchaseDate) {
-            const purchasedAt = new Date(h.purchaseDate).getTime();
-            if (Number.isFinite(purchasedAt)) {
-              const years = (Date.now() - purchasedAt) / (365.25 * 24 * 60 * 60 * 1000);
-              if (years >= 0.1) {
-                const annualized = (Math.pow(currentValue / purchaseValue, 1 / years) - 1) * 100;
-                return { irr: Math.abs(annualized) <= IRR_SANITY_CAP ? annualized : null, value: currentValue };
-              }
-            }
-          }
-          const simpleReturn = ((currentValue - purchaseValue) / purchaseValue) * 100;
-          return { irr: Math.abs(simpleReturn) <= IRR_SANITY_CAP ? simpleReturn : null, value: currentValue };
-        }));
-        distribute(promoterHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => rowValue("PROMOTER", h),
-          "PROMOTER", "Promoter Investments", "Promoter Investments", lineIrr);
-        distribute(iiflHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => rowValue("IIFL", h),
-          "IIFL", "IIFL", "IIFL", lineIrr);
-        distribute(cashHoldings, (h: any) => h.entityId
-          ? resolveGroupForEntity(h.entityId, ashokFallbackId)
-          : resolveGroupForName(h.entityName), (h: any) => rowValue("CASH", h),
-          "BANK_CASH", "Bank Cash", "Bank Cash", () => 0);
-        distribute(stfHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => rowValue("STF", h),
-          "SHORT_TERM_FUNDS", "Short Term Funds", "Short Term Funds", lineIrr);
-
-        distribute(
-          insurancePolicies.filter((policy) => familyCanonicalValue.has(`INSURANCE_INVESTMENT:${policy.id}`)),
-          (policy) => resolveGroupForEntity(policy.entityId, ashokFallbackId),
-          (policy) => rowValue("INSURANCE_INVESTMENT", policy),
-          "INSURANCE_INVESTMENT",
-          "Insurance Investments",
-          "Insurance Investments",
-          () => 0,
-        );
-
-        // Real estate — entityId FK
-        distribute(realEstate, (p: any) => resolveGroupForEntity(p.entityId, ashokFallbackId), (p: any) => rowValue("REAL_ESTATE", p),
-          "REAL_ESTATE", "Real Estate", "Real Estate",
-          (rows) => weightedIrr(rows.map((prop: any) => {
-            const cost = prop.purchasePrice;
-            const curr = prop.currentValue;
-            if (!cost || cost <= 0 || !curr || curr <= 0) return { irr: null, value: curr ?? 0 };
-            let cagr: number;
-            if (prop.purchaseDate) {
-              const years = (Date.now() - new Date(prop.purchaseDate).getTime()) / (365.25 * 24 * 60 * 60 * 1000);
-              cagr = years >= 0.1 ? (Math.pow(curr / cost, 1 / years) - 1) * 100
-                                  : ((curr - cost) / cost) * 100;
-            } else {
-              cagr = ((curr - cost) / cost) * 100;
-            }
-            return { irr: Math.abs(cagr) <= IRR_SANITY_CAP ? cagr : null, value: curr };
-          })));
-      }
-
-      const result = nonConsolidatedGroups.map((g) => {
-        const gd = groupData.get(g.id) ?? { invested: 0, current: 0, assets: [] as AssetEntry[], portfolios: [] as PortfolioRow[], valuationMarks: [] as any[] };
-        const gain = gd.current - gd.invested;
-        const gainPct = gd.invested > 0 ? (gain / gd.invested) * 100 : 0;
-        const valuationCoverage = aggregateValuationMarks(gd.valuationMarks || []);
-        return {
-          ...g,
-          totalInvested: gd.invested,
-          totalCurrent: gd.current,
-          gain,
-          gainPct,
-          valuationCoverage,
-          aggregateValuation: valuationCoverage,
-          assets: gd.assets.sort((a, b) => b.value - a.value),
-          portfolios: gd.portfolios.sort((a, b) => b.currentValue - a.currentValue),
-        };
-      });
-
-      const consolidatedAssetMap = new Map<string, AssetEntry>();
-      for (const r of result) for (const a of r.assets) { const ex = consolidatedAssetMap.get(a.type); if (ex) ex.value += a.value; else consolidatedAssetMap.set(a.type, { ...a }); }
-      const consolidatedAssets = Array.from(consolidatedAssetMap.values()).sort((a, b) => b.value - a.value);
-
-      const consolidated = groups.find((g) => g.isConsolidated);
-      const consolidatedTotal = result.reduce((s, r) => s + r.totalCurrent, 0);
-      const consolidatedInvested = result.reduce((s, r) => s + r.totalInvested, 0);
-      const familyValuationCoverage = aggregateValuationMarks(familyValuationMarks);
-      const consolidatedCoverage = familyValuationCoverage;
-      const marketPricedRows = [
-        ...result.flatMap((group) => group.portfolios),
-        ...unassignedPortfolios,
-      ].filter((portfolio) => portfolio.valuationSource);
       res.json({
-        groups: result,
-        knownValueInr: consolidatedTotal + unassignedPortfolios.reduce((sum, portfolio) => sum + portfolio.currentValue, 0),
-        valuationComplete: familyValuationComplete,
-        valuationWarnings: Array.from(new Set(familyValuationWarnings)),
+        ...summary,
+        valuationComplete: assets.dashboardValuationComplete,
+        valuationWarnings: Array.from(new Set(assets.dashboardValuationWarnings)),
         valuationCoverage: familyValuationCoverage,
         coverage: familyValuationCoverage,
         aggregateValuation: familyValuationCoverage,
-        consolidated: consolidated ? {
-          ...consolidated,
-          totalInvested: consolidatedInvested,
-          totalCurrent: consolidatedTotal,
-          gain: consolidatedTotal - consolidatedInvested,
-          gainPct: consolidatedInvested > 0 ? ((consolidatedTotal - consolidatedInvested) / consolidatedInvested) * 100 : 0,
-          valuationCoverage: consolidatedCoverage,
-          aggregateValuation: consolidatedCoverage,
-          assets: consolidatedAssets,
-          portfolios: [],
+        consolidated: summary.consolidated ? {
+          ...summary.consolidated,
+          valuationCoverage: familyValuationCoverage,
+          aggregateValuation: familyValuationCoverage,
         } : null,
-        unassigned: unassignedPortfolios,
         priceFreshness: {
           eligiblePortfolios: marketPricedRows.length,
           cachedPortfolios: marketPricedRows.filter((p) => p.valuationSource === "cached").length,
@@ -28173,11 +27192,14 @@ Respond with ONLY valid JSON:
           latestMarketPriceAt: latestValuationDate(marketPricedRows.map((p) => p.priceDate)),
           refreshPending: false,
         },
-        bankCashCurrencyWarning: excludedBankCashCurrencies.length
-          ? `Bank balances in ${excludedBankCashCurrencies.join(", ")} were excluded because no INR conversion rate was available.`
-          : null,
+        bankCashCurrencyWarning: assets.dashboardValuationWarnings
+          .filter(warning => warning.startsWith("Bank cash:")).join("; ") || null,
       });
-    } catch (e: any) { console.error("[family-summary]", e); res.status(500).json({ error: e.message }); }
+    } catch (e: any) {
+      if (e instanceof DashboardConsistencyError) return res.status(409).json({ error: e.message });
+      console.error("[family-summary]", { errorClass: e?.name || "Error" });
+      res.status(500).json({ error: "Could not load the family summary. Please retry." });
+    }
   });
 
   app.patch("/api/family-groups/:id", requireAuth, async (req: Request, res: Response) => {
