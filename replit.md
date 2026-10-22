@@ -22,9 +22,14 @@ Equity Decision Desk is a professional equity portfolio management application d
 - When asked to stop, stop immediately: do not run one more check, restart, or background task. Give a concise status instead.
 
 ## App-wide report discrepancy workflow
+- Expect report formats, column layouts and investment headings to change. A format or heading change alone is not an error and must not block an operation.
+- Before adding or retaining a blocker, ask: "Is this a material difference that makes this operation unsafe?" Assess the actual financial, ownership, duplication and history impact, not merely whether a parser template matched. Do not invent a universal monetary threshold or silently waive essential safeguards.
+- Use available identity clues together (such as ISIN/security code, folio/account, owner, currency, manager, dates and transaction continuity) to suggest that differently headed records represent the same investment. A name mismatch alone must not block or automatically merge records. Show the matching clues, conflicting evidence and proposed link for an authorised user's decision.
 - Readable reports with numerical differences or uncertain non-essential classifications must use a user review, not an administrator-only backend waiver.
 - Show the original figures, the proposed saved figures and the exact discrepancy. An authorised user must be able to correct the figures or explicitly confirm them.
+- Give clear instructions for every reviewable alert: what changed, the potential financial effect, what the user should check, and what accepting or correcting it will do. If there is no material safety reason to block, let the user proceed after explicit acceptance rather than requiring backend intervention.
 - Mark confirmed warnings as reviewed and remove them from unresolved warnings. Retain the original report, discrepancy, confirmed figures, user and timestamp in audit evidence; acknowledgement is not deletion or independent verification.
+- For accepted investment-identity links, retain both original headings/identifiers, the matching clues, the approved destination, the user's decision and timestamp. Do not repeatedly present the same accepted uncertainty as unresolved unless new or conflicting evidence changes the basis of that acceptance.
 - Bind confirmation to the exact file, owner, figures and relevant record state. Changed evidence requires a fresh review. Never silently replay a financial write or create balancing entries.
 - Keep genuine hard stops: permissions/tenant isolation, invalid or unreadable essential data, duplicate financial transactions, stale/tampered reviews and unapproved changes to protected history. Provide an actionable explanation rather than a generic error.
 - This is the standing policy for every asset class and report workflow. Do not claim all existing flows comply without checking and implementing them.
