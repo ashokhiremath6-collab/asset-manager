@@ -3,6 +3,12 @@ name: Current-value aggregation parity
 description: Canonical current-value rules shared by Dashboard, Family Summary, and future wealth totals.
 ---
 
+Dashboard owns aggregation, not asset valuation. Asset processes own records, effective holdings, valuation dates, pricing, currency conversion and the cash-flow inputs. Dashboard may calculate combined portfolio XIRR from those inputs, never average class XIRRs. Grouping, allocation presentation and valuation receipts must not reinterpret underlying asset values.
+
+**Why:** The user explicitly requested this boundary after independently calculated headlines and asset-page values diverged. Maintaining a second running headline alongside class contributions creates another route for discrepancies.
+
+**How to apply:** Consume already-valued, owner-scoped INR contributions, sum them once for the headline, and carry the source dates, completeness and warnings through unchanged. Keep valuation and record-selection operations outside the Dashboard summary process. Preserve existing financial policies during structural changes; moving a responsibility does not authorise changing saved economics.
+
 Verified corrections of the priced security are changes of evidence identity, not backward movements in the same price series. Preserve that distinction in accepted Dashboard readings; continue rejecting genuine date regressions within the corrected series.
 
 **Why:** A broker abbreviation can carry a parent's valid ticker even when the holding's verified ISIN identifies a separately listed company. Switching to that company's older available close is a legitimate identity repair, not a reason to reject the Dashboard forever.

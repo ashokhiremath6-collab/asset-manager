@@ -641,6 +641,12 @@ test("current holdings, dashboard, family, and report consumers share dated stoc
 
   const dashboard = await request("/api/dashboard");
   assert.equal(dashboard.status, 200);
+  approx(dashboard.body.totalValue,
+    Object.values(dashboard.body.typeBreakdown).reduce<number>((sum, value) => sum + Number(value), 0),
+    "Dashboard only sums valued asset-class contributions");
+  approx(dashboard.body.totalValue,
+    dashboard.body.portfolioBreakdown.reduce((sum: number, row: any) => sum + row.valueInr, 0),
+    "Dashboard constituent portfolio values reconcile to the same headline");
   approx(dashboard.body.totalValue, 51_000 + 17_000 + 420 + 151_470 + 8_500, "dashboard total INR");
   approx(dashboard.body.typeBreakdown["Direct Equity"], 68_000, "dashboard direct equity subtotal");
   approx(dashboard.body.typeBreakdown["Mutual Funds"], 420, "dashboard MF subtotal");

@@ -220,6 +220,7 @@ import { partitionEquityEtfValue } from "@shared/equity-etf";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { isStrictIsoDate, projectLrsCurrentSnapshot } from "./lrs-entry-domain";
 import { projectCurrentStockValuation } from "./current-stock-valuation";
+import { aggregateDashboardAssetClasses } from "./dashboard-aggregation";
 import { retireLrsEntry } from "./lrs-entry-retirement";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
 import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES, propertyCloudLinkContent, propertyDocumentMetadata } from "./real-estate-vault";
@@ -15477,8 +15478,8 @@ export async function registerRoutes(
     }
   });
 
-  // ─── Dashboard Summary ─────────────────────────────
-  async function loadDashboardSummary(req: Request, tenantId: string, withHealthEvidence = false) {
+  // ─── Authorised current-wealth scope (no valuation) ──
+  async function loadDashboardContext(req: Request, tenantId: string) {
     const requestStartedAt = Date.now();
     const timings: Record<string, number> = {};
     let phaseStartedAt = requestStartedAt;
@@ -15531,23 +15532,27 @@ export async function registerRoutes(
     );
     // A different autoscale instance may have accepted the latest write.
     const responseCacheKey = `${dashboardScopeKey(tenantId, requestedEntityIds, includeUnassigned)}::${workspaceRevision}`;
-    const cachedResponse = dashboardResponseCache.get(responseCacheKey);
-    if (cachedResponse) {
-      logInvestmentDiagnostic({
-        requestId,
-        tenantId,
-        area: "dashboard-lrs",
-        event: "dashboard-cache-hit",
-        status: "ok",
-        details: {
-          scope: responseCacheKey,
-          lrsTotalInr: cachedResponse.typeBreakdown?.LRS ?? null,
-        },
-      });
-      console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=hit total=${Date.now() - requestStartedAt}ms`);
-      return withHealthEvidence ? cachedResponse : { ...cachedResponse, healthEvidence: undefined };
-    }
+    return {
+      requestStartedAt, timings, phase, requestId, workspaceRevision,
+      responseCacheGeneration, responseCacheKey, allPortfolios, allEntities,
+      entityMap, requestedEntityIds, includeUnassigned, entityFilter,
+      rowMatches, rowNameMatches,
+    };
+  }
 
+  // ─── Asset-class current-value reader ───────────────
+  // Valuation, correction/selection, FX and ownership policy live on this
+  // side of the boundary. Consumers receive valued class contributions and
+  // their evidence, never raw inputs that require Dashboard repricing.
+  async function readCurrentAssetClassValues(
+    req: Request,
+    tenantId: string,
+    context: Awaited<ReturnType<typeof loadDashboardContext>>,
+  ) {
+    const {
+      allPortfolios, allEntities, entityMap, entityFilter, includeUnassigned,
+      rowMatches, rowNameMatches, phase, requestId,
+    } = context;
     // LRS has its own authoritative corrected register loader below. Exclude
     // FOREIGN_STOCKS before dashboard bulk snapshot reads and overlays so it
     // is never loaded and valued twice.
@@ -15555,7 +15560,6 @@ export async function registerRoutes(
       (portfolio) => isCanonicalPortfolio(portfolio) && portfolio.type !== "FOREIGN_STOCKS",
     );
 
-    let grandTotal = 0;
     let allHoldings: any[] = [];
     const healthEvidence: HealthAccountEvidence[] = [];
     const portfolioBreakdown: {
@@ -16037,8 +16041,6 @@ export async function registerRoutes(
         continue;
       }
       const valueInr = liveInrProjection?.knownValueInr ?? pValue * fxRate!;
-      grandTotal += valueInr;
-
       const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
       const displayName = entityName ? `${portfolio.name} — ${entityName}` : portfolio.name;
       if (portfolio.type === "ALTERNATIVES") {
@@ -16111,7 +16113,6 @@ export async function registerRoutes(
 
     // Consume exactly the same row sum shown by the LRS page. In particular,
     // do not add a snapshot residual for this instrument register.
-    grandTotal += authoritativeLrsHeadline.valueInr;
     typeBreakdown.LRS = (typeBreakdown.LRS || 0) + authoritativeLrsHeadline.valueInr;
     if (!authoritativeLrsHeadline.valuationComplete) {
       dashboardValuationComplete = false;
@@ -16212,7 +16213,6 @@ export async function registerRoutes(
     const piByEntity: Record<string, number> = {};
     for (const pi of activePi) {
       const valInr = canonicalRowValue.get(`PRIVATE_INVESTMENT:${pi.id}`) || 0;
-      grandTotal += valInr;
       typeBreakdown["Private Investments"] = (typeBreakdown["Private Investments"] || 0) + valInr;
       const entityName = pi.entityId ? entityMap[pi.entityId] || "Unassigned" : "Unassigned";
       entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + valInr;
@@ -16253,7 +16253,6 @@ export async function registerRoutes(
     const peByEntity: Record<string, number> = {};
     for (const pe of activePe) {
       const valInr = canonicalRowValue.get(`PRIVATE_EQUITY:${pe.id}`) || 0;
-      grandTotal += valInr;
       typeBreakdown["Private Equity"] = (typeBreakdown["Private Equity"] || 0) + valInr;
       const entityName = pe.entityId ? entityMap[pe.entityId] || "Unassigned" : "Unassigned";
       entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + valInr;
@@ -16311,7 +16310,6 @@ export async function registerRoutes(
       if (value) addEntityValue(policy.entityId, value);
     }
     if (insuranceInvestmentTotal > 0) {
-      grandTotal += insuranceInvestmentTotal;
       typeBreakdown["Insurance Investments"] = (typeBreakdown["Insurance Investments"] || 0) + insuranceInvestmentTotal;
       portfolioBreakdown.push({
         name: "Insurance Investments",
@@ -16333,7 +16331,6 @@ export async function registerRoutes(
       if (dfVal) addEntityValue(df.entityId, dfVal);
     }
     if (debtFundsTotal > 0) {
-      grandTotal += debtFundsTotal;
       typeBreakdown["Debt Funds"] = (typeBreakdown["Debt Funds"] || 0) + debtFundsTotal;
       portfolioBreakdown.push({
         name: "Debt Funds",
@@ -16355,7 +16352,6 @@ export async function registerRoutes(
       if (reVal) addEntityValue(re.entityId, reVal);
     }
     if (realEstateTotal > 0) {
-      grandTotal += realEstateTotal;
       typeBreakdown["Real Estate"] = (typeBreakdown["Real Estate"] || 0) + realEstateTotal;
       portfolioBreakdown.push({
         name: "Real Estate",
@@ -16377,7 +16373,6 @@ export async function registerRoutes(
       if (fiVal) addEntityValue(fi.entityId, fiVal);
     }
     if (fixedIncomeTotal > 0) {
-      grandTotal += fixedIncomeTotal;
       typeBreakdown["Fixed Income"] = (typeBreakdown["Fixed Income"] || 0) + fixedIncomeTotal;
       portfolioBreakdown.push({
         name: "Fixed Income",
@@ -16402,7 +16397,6 @@ export async function registerRoutes(
       }
     }
     if (promoterTotal > 0) {
-      grandTotal += promoterTotal;
       typeBreakdown["Promoter Investments"] = (typeBreakdown["Promoter Investments"] || 0) + promoterTotal;
       portfolioBreakdown.push({
         name: "Promoter Investments",
@@ -16427,7 +16421,6 @@ export async function registerRoutes(
       }
     }
     if (iiflTotal > 0) {
-      grandTotal += iiflTotal;
       typeBreakdown["IIFL"] = (typeBreakdown["IIFL"] || 0) + iiflTotal;
       portfolioBreakdown.push({
         name: "IIFL",
@@ -16455,7 +16448,6 @@ export async function registerRoutes(
       }
     }
     if (cashTotal > 0) {
-      grandTotal += cashTotal;
       typeBreakdown["Bank Cash"] = (typeBreakdown["Bank Cash"] || 0) + cashTotal;
       portfolioBreakdown.push({
         name: "Bank Cash",
@@ -16480,7 +16472,6 @@ export async function registerRoutes(
       }
     }
     if (stfTotal > 0) {
-      grandTotal += stfTotal;
       typeBreakdown["Short Term Funds"] = (typeBreakdown["Short Term Funds"] || 0) + stfTotal;
       portfolioBreakdown.push({
         name: "Short Term Funds",
@@ -16548,6 +16539,65 @@ export async function registerRoutes(
       dashboardValuationMarks.push(...marks.filter((mark: any) => !dashboardValuationMarks.includes(mark)));
     }
 
+    // Assemble receipt evidence on the asset side too. The Dashboard must not
+    // reconstruct an INR value from a native amount and rate, even for audits.
+    const readingPositions = healthEvidence.flatMap(account => account.positions.map(row =>
+      dashboardReadingPosition(row, account.assetClass, account.id,
+        (row.entityId && entityMap[row.entityId]) || row.entityName || "Unassigned",
+        row.fxRate ?? (row.currency === "INR" ? 1 : null))));
+    for (const [sourceType, rows] of Object.entries(syntheticRowsByType)) {
+      if (sourceType === "ALTERNATIVES") continue;
+      for (const row of rows) {
+        const slice = canonicalRows.slices.find(value =>
+          value.sourceType === sourceType && value.sourceId === row.id);
+        if (!slice) continue;
+        const position = dashboardReadingPosition(row, slice.assetClass, sourceType,
+          (row.entityId && entityMap[row.entityId]) || row.entityName || "Unassigned",
+          canonicalRowRates.rates.get(String(row.currency || "INR").toUpperCase()) ?? null);
+        position.valueInr = slice.valueInr;
+        readingPositions.push(position);
+      }
+    }
+    readingPositions.sort((a, b) => a.key.localeCompare(b.key));
+    return {
+      allHoldings, healthEvidence, portfolioBreakdown, typeBreakdown, entityBreakdown,
+      dashboardValuationMarks, dashboardValuationComplete, dashboardValuationWarnings,
+      authoritativeLrsHeadline, readingPositions,
+      piInvestments, peFunds, debtFunds, fixedIncomeItems, portfolioEntries,
+      portfolioEntriesRaw, dedupedPortfolioEntries, decisions, watchlistItems, themes,
+      fxRates, livePricingWarnings,
+    };
+  }
+
+  // ─── Dashboard: aggregate asset results, never revalue them ──
+  // The only independently calculated financial return is supplied by the
+  // separate /api/dashboard/portfolio-estimate XIRR endpoint.
+  async function loadDashboardSummary(req: Request, tenantId: string, withHealthEvidence = false) {
+    const context = await loadDashboardContext(req, tenantId);
+    const {
+      requestStartedAt, timings, phase, requestId, workspaceRevision,
+      responseCacheGeneration, responseCacheKey, entityMap, requestedEntityIds,
+      includeUnassigned, entityFilter,
+    } = context;
+    const cachedResponse = dashboardResponseCache.get(responseCacheKey);
+    if (cachedResponse) {
+      logInvestmentDiagnostic({
+        requestId, tenantId, area: "dashboard-lrs", event: "dashboard-cache-hit", status: "ok",
+        details: { scope: responseCacheKey, lrsTotalInr: cachedResponse.typeBreakdown?.LRS ?? null },
+      });
+      console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=hit total=${Date.now() - requestStartedAt}ms`);
+      return withHealthEvidence ? cachedResponse : { ...cachedResponse, healthEvidence: undefined };
+    }
+    const assets = await readCurrentAssetClassValues(req, tenantId, context);
+    const {
+      allHoldings, healthEvidence, portfolioBreakdown, entityBreakdown,
+      dashboardValuationMarks, dashboardValuationComplete, dashboardValuationWarnings,
+      authoritativeLrsHeadline, readingPositions,
+      piInvestments, peFunds, debtFunds, fixedIncomeItems, portfolioEntries,
+      portfolioEntriesRaw, dedupedPortfolioEntries, decisions, watchlistItems, themes,
+      fxRates, livePricingWarnings,
+    } = assets;
+    const { totalValue: grandTotal, typeBreakdown } = aggregateDashboardAssetClasses(assets.typeBreakdown);
     const pendingDecisions = decisions.filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
 
     const topPositions = [...allHoldings]
@@ -16562,26 +16612,6 @@ export async function registerRoutes(
     const dashboardValuationCoverage = aggregateValuationMarks(dashboardValuationMarks);
 
     const scope = dashboardScopeKey(tenantId, requestedEntityIds, includeUnassigned);
-    const readingPositions = healthEvidence.flatMap(account => account.positions.map(row =>
-      dashboardReadingPosition(row, account.assetClass, account.id,
-        (row.entityId && entityMap[row.entityId]) || row.entityName || "Unassigned",
-        row.fxRate ?? (row.currency === "INR" ? 1 : null))));
-    // Synthetic/register classes use the exact canonical INR slices already
-    // included in the headline, not a second valuation query.
-    for (const [sourceType, rows] of Object.entries(syntheticRowsByType)) {
-      if (sourceType === "ALTERNATIVES") continue; // already in healthEvidence
-      for (const row of rows) {
-        const slice = canonicalRows.slices.find(value =>
-          value.sourceType === sourceType && value.sourceId === row.id);
-        if (!slice) continue;
-        const position = dashboardReadingPosition(row, slice.assetClass, sourceType,
-          (row.entityId && entityMap[row.entityId]) || row.entityName || "Unassigned",
-          canonicalRowRates.rates.get(String(row.currency || "INR").toUpperCase()) ?? null);
-        position.valueInr = slice.valueInr;
-        readingPositions.push(position);
-      }
-    }
-    readingPositions.sort((a, b) => a.key.localeCompare(b.key));
     const reading: DashboardValuationReading = {
       version: 1, scope, calculatedAt: new Date(requestStartedAt).toISOString(),
       valuationBasis: "completed-close",
