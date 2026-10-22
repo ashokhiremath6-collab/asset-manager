@@ -1,4 +1,15 @@
 ---
+name: Stock merger and demerger accounting
+description: Approved non-cash corporate-action accounting, cost corrections and later purchase continuity.
+---
+
+## Allotments and later purchases are separate events
+
+Triveni Power's later contract-note purchase is additional to its previously recorded demerger allotments, not documentary confirmation of those allotments.
+
+**Why:** On 2026-10-22 the user explicitly clarified this after the older allotments disappeared from the current view. Matching security identity alone does not establish that two records describe the same economic event.
+
+**How to apply:** Retain the approved allotments and original cost allocations alongside the actual cash purchase. Link documents only to matching economic events, and preserve this distinction when copying holdings into newer snapshots. Do not convert a cash purchase into a non-cash allotment or substitute the predecessor's quote.
 
 ## Corporate-action marks and current quotes
 

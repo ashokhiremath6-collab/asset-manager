@@ -385,6 +385,10 @@ export function resolveApprovedQuoteSymbol(
   // A tenant-supplied ISIN alone cannot redirect an unrelated linked security.
   const curated = LISTED_SECURITY_REFERENCES.find((reference) =>
     reference.isin === holdingIsin && reference.ticker?.endsWith(".NS"));
+  // The broker abbreviates Power Transmission as TRIVENI. That is also the
+  // parent's real ticker; it must never price this independently curated ISIN.
+  if (holdingIsin === "INE2WKE01011" && curated?.ticker === "TRIVENIPT.NS" &&
+    (!approvedTicker || approvedTicker === "TRIVENI.NS")) return curated.ticker;
   const verifiedIsin = canonicalIsin && (!holdingIsin || canonicalIsin === holdingIsin) &&
     (approvedSecurity?.exchange === "NSE" || approvedTicker?.endsWith(".NS"))
     ? canonicalIsin

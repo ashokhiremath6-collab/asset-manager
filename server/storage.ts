@@ -5,6 +5,7 @@ import { activeStockTransactionPredicate } from "./direct-stock-removal";
 export type DbClient = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { eq, desc, and, or, ilike, sql, isNull, inArray, getTableColumns } from "drizzle-orm";
 import { reviewedInvestecSnapshot, reviewedInvestecHolding } from "./reviewed-investec-nav";
+import { reviewedTriveniSnapshot } from "./reviewed-triveni-continuity";
 import { reviewedVarunPurchaseCost } from "./reviewed-varun-purchase-cost";
 import { reviewedGmrHolding, projectReviewedGmrHistory } from "./reviewed-gmr-history";
 import { projectReviewedPatelHistory, projectReviewedSiemensHistory, projectReviewedSouthIndianBankHistory, projectReviewedZeeHistory, projectReviewedIolHistory } from "./reviewed-patel-history";
@@ -725,14 +726,14 @@ export class DatabaseStorage implements IStorage {
 
   // ─── Snapshots ──────────────────────────────────────
   async getSnapshots(): Promise<Snapshot[]> {
-    return (await db.select().from(snapshots).orderBy(desc(snapshots.createdAt))).map(reviewedInvestecSnapshot);
+    return (await db.select().from(snapshots).orderBy(desc(snapshots.createdAt))).map(row => reviewedTriveniSnapshot(reviewedInvestecSnapshot(row)));
   }
   async getSnapshotsByPortfolio(portfolioId: string, tx?: DbClient): Promise<Snapshot[]> {
-    return (await (tx ?? db).select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId)).orderBy(desc(snapshots.createdAt))).map(reviewedInvestecSnapshot);
+    return (await (tx ?? db).select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId)).orderBy(desc(snapshots.createdAt))).map(row => reviewedTriveniSnapshot(reviewedInvestecSnapshot(row)));
   }
   async getSnapshot(id: string): Promise<Snapshot | undefined> {
     const [snap] = await db.select().from(snapshots).where(eq(snapshots.id, id));
-    return snap ? reviewedInvestecSnapshot(snap) : snap;
+    return snap ? reviewedTriveniSnapshot(reviewedInvestecSnapshot(snap)) : snap;
   }
   async createSnapshot(snapshot: InsertSnapshot, tx?: DbClient): Promise<Snapshot> {
     const [created] = await (tx ?? db).insert(snapshots).values(snapshot).returning();
@@ -789,7 +790,7 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(snapshots)
       .where(inArray(snapshots.portfolioId, portfolioIds))
-      .orderBy(desc(snapshots.createdAt))).map(reviewedInvestecSnapshot);
+      .orderBy(desc(snapshots.createdAt))).map(row => reviewedTriveniSnapshot(reviewedInvestecSnapshot(row)));
   }
 
   async getSnapshotsByTenantId(tenantId: string, tx?: DbClient): Promise<Snapshot[]> {
@@ -804,7 +805,7 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(snapshots)
       .where(inArray(snapshots.portfolioId, portfolioIds))
-      .orderBy(desc(snapshots.createdAt))).map(reviewedInvestecSnapshot);
+      .orderBy(desc(snapshots.createdAt))).map(row => reviewedTriveniSnapshot(reviewedInvestecSnapshot(row)));
   }
 
   // ─── Holdings ───────────────────────────────────────
@@ -816,7 +817,20 @@ export class DatabaseStorage implements IStorage {
 
   async getHoldingsBySnapshot(snapshotId: string, tx?: DbClient): Promise<EquityHolding[]> {
     const { reviewedClosedAstecIrbHolding } = await import("./reviewed-closed-sg-history");
-    return (await (tx ?? db).select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId))).map(row => reviewedClosedAstecIrbHolding(reviewedGmrHolding(reviewedVarunPurchaseCost(reviewedInvestecHolding(row)))));
+    const { TRIVENI_CONTINUITY_SNAPSHOT, TRIVENI_ALLOTMENT_IDS, restoreReviewedTriveniAllotments } = await import("./reviewed-triveni-continuity");
+    const client = tx ?? db;
+    let rows = await client.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+    if (snapshotId === TRIVENI_CONTINUITY_SNAPSHOT) {
+      // Same portfolio only; normal tenant access/RLS remains in force.
+      const [snapshot] = await client.select().from(snapshots).where(eq(snapshots.id, snapshotId));
+      if (snapshot?.portfolioId) {
+        const originals = await client.select({ holding: equityHoldings }).from(equityHoldings)
+          .innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
+          .where(and(eq(snapshots.portfolioId, snapshot.portfolioId), inArray(equityHoldings.id, TRIVENI_ALLOTMENT_IDS)));
+        rows = restoreReviewedTriveniAllotments(rows, originals.map(row => row.holding));
+      }
+    }
+    return rows.map(row => reviewedClosedAstecIrbHolding(reviewedGmrHolding(reviewedVarunPurchaseCost(reviewedInvestecHolding(row)))));
   }
 
   async getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]> {

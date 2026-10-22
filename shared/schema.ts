@@ -2704,6 +2704,35 @@ export type CompanyResearchReport = typeof companyResearchReports.$inferSelect;
 export type InsertCompanyResearchReport = z.infer<typeof insertCompanyResearchReportSchema>;
 
 // ─── PMS Statement Attachments ──────────────────────────
+export const importDrafts = pgTable("import_drafts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  createdByUserId: varchar("created_by_user_id").notNull().references(() => users.id),
+  kind: text("kind").notNull(),
+  portfolioId: varchar("portfolio_id").references(() => portfolios.id),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileHash: text("file_hash").notNull(),
+  fileData: bytea("file_data").notNull(),
+  status: text("status").notNull().default("UPLOADED"),
+  version: integer("version").notNull().default(1),
+  parsed: jsonb("parsed").$type<Record<string, any> | null>(),
+  review: jsonb("review").$type<Record<string, any> | null>(),
+  issues: jsonb("issues").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  audit: jsonb("audit").$type<Array<Record<string, any>>>().notNull().default(sql`'[]'::jsonb`),
+  appliedResult: jsonb("applied_result").$type<Record<string, any> | null>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, t => [
+  index("idx_import_drafts_tenant").on(t.tenantId, t.updatedAt),
+  check("import_drafts_version_positive", sql`${t.version} > 0`),
+  pgPolicy("import_drafts_tenant", {
+    for: "all",
+    using: sql`${t.tenantId} = current_setting('app.active_tenant_id', true)`,
+    withCheck: sql`${t.tenantId} = current_setting('app.active_tenant_id', true)`,
+  }),
+]).enableRLS();
+
 export const statementAttachments = pgTable("statement_attachments", {
   id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
   snapshotId: varchar("snapshot_id").notNull().references(() => snapshots.id, { onDelete: "cascade" }),

@@ -43,6 +43,19 @@ async function apply() {
     `);
     console.log("[rls] SQL helper functions: OK");
 
+    // New draft storage is optional on older schemas, but must be forced-tenant
+    // scoped whenever present. This does not create tables during startup.
+    await client.query(`DO $$ BEGIN
+      IF to_regclass('public.import_drafts') IS NOT NULL THEN
+        ALTER TABLE import_drafts ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE import_drafts FORCE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS import_drafts_tenant ON import_drafts;
+        CREATE POLICY import_drafts_tenant ON import_drafts FOR ALL
+          USING (tenant_id = current_app_tenant_id())
+          WITH CHECK (tenant_id = current_app_tenant_id());
+      END IF;
+    END $$`);
+
     for (const action of ["select", "insert", "update", "delete"]) {
       await client.query(`DROP POLICY IF EXISTS fund_history_links_${action} ON fund_history_links`);
     }

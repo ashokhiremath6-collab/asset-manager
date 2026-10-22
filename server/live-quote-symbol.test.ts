@@ -34,6 +34,9 @@ test("normalizes common imported company-name variations", () => {
 
 test("Triveni issuers resolve independently through exact curated identities", () => {
   assert.equal(resolveApprovedQuoteSymbol({
+    companyName: "TRIVENI POWER TRANSM", ticker: "TRIVENI", isin: "INE2WKE01011",
+  }, { status: "listed", providerTicker: "TRIVENI", normalizedIsin: "INE256C01024", market: "India" }, "India"), "TRIVENIPT.NS");
+  assert.equal(resolveApprovedQuoteSymbol({
     companyName: "Triveni Engineering & Industries Ltd.", quantity: 10,
   }, { status: "listed", providerTicker: "TRIVENI", market: "India" }, "India"), "TRIVENI.NS");
   assert.equal(resolveApprovedQuoteSymbol({

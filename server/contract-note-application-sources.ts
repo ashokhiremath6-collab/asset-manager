@@ -1,11 +1,14 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { equityHoldings, equityLineHoldings, portfolios, snapshots } from "@shared/schema";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
+import { restoreReviewedTriveniAllotments } from "./reviewed-triveni-continuity";
+import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 
 /**
  * A shared portfolio can contain statements for different owners. The most
  * recently inserted snapshot is not necessarily the current one for everyone.
- * Keep the latest represented snapshot for EACH owner, including zero markers.
+ * Keep the latest dated snapshot for EACH owner, including zero markers.
+ * A recently uploaded historical contract note must not become today's base.
  * This must happen before removal filtering or an exited owner reappears.
  */
 export async function applicationPortfolioRows(tx: any, portfolioId: string): Promise<any[]> {
@@ -13,8 +16,19 @@ export async function applicationPortfolioRows(tx: any, portfolioId: string): Pr
     .from(snapshots).innerJoin(equityHoldings, eq(equityHoldings.snapshotId, snapshots.id))
     .where(and(eq(snapshots.portfolioId, portfolioId), sql`${snapshots.evidenceKind} is distinct from 'HISTORY_ONLY'`))
     .orderBy(desc(snapshots.createdAt), desc(snapshots.id));
+  const current = selectApplicationPortfolioRows(rows);
+  // Use the same approved continuity recovery as display reads so the next
+  // purchase copies the restored allotments rather than dropping them again.
+  return restoreReviewedTriveniAllotments(current, rows.map(({ holding }: any) => holding));
+}
+
+export function selectApplicationPortfolioRows(rows: Array<{ holding: any; snapshot: any }>): any[] {
+  const snapshotsById = new Map(rows.map(row => [row.snapshot.id, row.snapshot]));
+  const ordered = sortSnapshotsByStatementDate([...snapshotsById.values()]);
+  const rank = new Map(ordered.map((snapshot, index) => [snapshot.id, index]));
   const selected = new Map<string, string>();
-  return rows.filter(({ holding, snapshot }: any) => {
+  return [...rows].sort((a, b) => rank.get(a.snapshot.id)! - rank.get(b.snapshot.id)!)
+    .filter(({ holding, snapshot }: any) => {
     const owner = holding.entityId || "";
     if (!selected.has(owner)) selected.set(owner, snapshot.id);
     return selected.get(owner) === snapshot.id;

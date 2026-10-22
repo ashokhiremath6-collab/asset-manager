@@ -30,6 +30,7 @@ import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/as
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
 import { selectPmsDisplayReturn, summarizePmsReturns } from "@shared/pms-xirr";
 import { PmsStatementVault } from "@/components/PmsStatementVault";
+import { ImportDraftWorkspace } from "@/components/ImportDraftWorkspace";
 import { PmsXirrReview } from "@/components/PmsXirrReview";
 import type { PmsXirrEvidence } from "@shared/pms-xirr-review";
 
@@ -422,6 +423,8 @@ export default function PMS() {
         </AssetEntryMenu>
         </div>
       </div>
+
+      <ImportDraftWorkspace />
 
       {/* Summary stats */}
       {!isLoading && (pmsList?.length ?? 0) > 0 && (

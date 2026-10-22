@@ -26,6 +26,7 @@ import { PmsHistoryEntry } from "@/components/PmsHistoryEntry";
 import { CompactPmsCashFlowDialog } from "@/components/CompactPmsCashFlowDialog";
 import { PmsDiscrepancyResolution } from "@/components/PmsDiscrepancyResolution";
 import { AifDistributionPanel } from "@/components/AifDistributionPanel";
+import ImportDraftWorkspace from "@/components/ImportDraftWorkspace";
 
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
@@ -93,6 +94,8 @@ export default function PMSDetail() {
           </Button>
         </AssetEntryMenu>
       </div>
+
+      {portfolio.type === "PMS" && <ImportDraftWorkspace portfolioId={portfolioId} />}
 
       {isAlternative && <p className="text-sm text-muted-foreground">For new entries, use Alternatives → Add / update → Enter transaction history. Existing records can be reviewed and corrected below.</p>}
       {isAlternative && <AifDistributionPanel key={portfolioId} portfolioId={portfolioId} entityId={portfolio.entityId || null} allowNewDistributions={false} allowNewRecords={false} />}

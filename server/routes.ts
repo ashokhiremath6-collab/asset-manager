@@ -119,6 +119,8 @@ import { matchesWealthReconciliationReceipt, storeWealthReconciliationReceipt, v
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { unlockPdfIfNeeded, isPdfUpload } from "./pdf-unlock";
 import { retainPmsStatementSource, pmsStatementSource } from "./pms-statement-upload";
+import { registerImportDraftRoutes } from "./import-draft-routes";
+import { assertImportDraftApplication, createImportDraft, getImportDraft, updateImportDraft, markLegacyImportDraftApplied } from "./import-drafts";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript, extractPdfText } from "./concall-summary";
 import { generateAiForecast, type AiForecastContext, type ForensicSummary } from "./ai-forecast";
 import { fetchExchangePdf } from "./exchange-pdf";
@@ -3561,6 +3563,7 @@ export async function registerRoutes(
     lrsReadCache.invalidateTenant(tenantId);
   });
   registerInvestorAccessRoutes(app);
+  registerImportDraftRoutes(app, { userId: getUserId, unlock: unlockReqPdfs });
   registerHoldingCorrectionRoutes(app);
   await seedEntities();
   await seedDefaultPortfolios();
@@ -7938,10 +7941,20 @@ export async function registerRoutes(
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const file = req.file;
       if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      const draft = await withTenantDbContext(getUserId(req), tenantId, tx => createImportDraft(tx, {
+        tenantId, userId: getUserId(req), kind: "PMS", fileName: file.originalname, mimeType: file.mimetype, fileData: pmsStatementSource(file),
+      }));
       if (!await unlockReqPdfs(req, res, tenantId)) return;
       const { parsePmsStatement } = await import("./screenshot-parser");
       const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname);
-      res.json({ ...result, statementReceipt: result.capitalEvidence
+      await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const current = await getImportDraft(tx, tenantId, draft.id, true);
+        if (current.version === draft.version && current.status !== "APPLIED")
+          await updateImportDraft(tx, current, getUserId(req), "reading_finished", {
+            parsed: result, issues: result.errors || [], status: result.errors?.length ? "NEEDS_REVIEW" : "READY_FOR_REVIEW",
+          });
+      });
+      res.json({ ...result, importDraftId: draft.id, statementReceipt: result.capitalEvidence
         ? issuePmsStatementReceipt(result.capitalEvidence, pmsStatementSource(file), tenantId, getUserId(req)) : null });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to parse statement" });
@@ -8036,6 +8049,9 @@ export async function registerRoutes(
 
       const schema = await import("@shared/schema");
       const result = await withTenantDbContext(userId, tenantId, async (tx) => {
+        const importDraft = await assertImportDraftApplication(tx, {
+          tenantId, body: req.body, file: req.file ? pmsStatementSource(req.file) : undefined,
+        });
         const statementGroupKey = [name.trim().toUpperCase(), entityId || "", currency.toUpperCase()].join("|");
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`${tenantId}:pms-statement:${statementGroupKey}`}, 0))`);
         const groupIds = (await tx.select().from(portfolios).where(and(
@@ -8153,6 +8169,13 @@ export async function registerRoutes(
           });
         }
 
+        if (importDraft) await updateImportDraft(tx, importDraft, userId, "applied", {
+          status: "APPLIED", appliedResult: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue },
+        });
+        else await markLegacyImportDraftApplied(tx, {
+          tenantId, userId, file: req.file ? pmsStatementSource(req.file) : undefined,
+          result: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue },
+        });
         return { portfolio, snapshot, initialCapital, capitalBasis: pmsCapital.basis };
       });
 
@@ -8169,7 +8192,7 @@ export async function registerRoutes(
       if (err instanceof PmsContinuityReviewRequired) {
         res.status(409).json({ code: err.code, message: err.message, issues: err.issues, token: err.token }); return;
       }
-      res.status(err instanceof PmsStatementDuplicateError ? 409 : err instanceof PmsStatementValidationError ? 422 : 500)
+      res.status(err instanceof PmsStatementDuplicateError ? 409 : err instanceof PmsStatementValidationError ? 422 : err.statusCode || 500)
         .json({ message: err.message || "Failed to import statement" });
     }
   });
@@ -8223,6 +8246,10 @@ export async function registerRoutes(
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
       const file = req.file;
       if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      const draft = portfolio.type === "PMS" ? await withTenantDbContext(getUserId(req), tenantId, tx => createImportDraft(tx, {
+        tenantId, userId: getUserId(req), kind: "PMS", portfolioId: portfolio.id,
+        fileName: file.originalname, mimeType: file.mimetype, fileData: pmsStatementSource(file),
+      })) : null;
       if (!await unlockReqPdfs(req, res, tenantId)) return;
       const { parsePmsStatement } = await import("./screenshot-parser");
       const expectedFundName = typeof req.body?.expectedFundName === "string" ? req.body.expectedFundName : undefined;
@@ -8230,7 +8257,14 @@ export async function registerRoutes(
       const reviewed = portfolio.type === "ALTERNATIVES"
         ? (await import("./alternative-statement-review")).alternativeStatementReview(result)
         : result;
-      res.json({ ...reviewed, statementReceipt: result.capitalEvidence
+      if (draft) await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const current = await getImportDraft(tx, tenantId, draft.id, true);
+        if (current.version === draft.version && current.status !== "APPLIED")
+          await updateImportDraft(tx, current, getUserId(req), "reading_finished", {
+            parsed: reviewed, issues: result.errors || [], status: result.errors?.length ? "NEEDS_REVIEW" : "READY_FOR_REVIEW",
+          });
+      });
+      res.json({ ...reviewed, importDraftId: draft?.id, statementReceipt: result.capitalEvidence
         ? issuePmsStatementReceipt(result.capitalEvidence, pmsStatementSource(file), tenantId, getUserId(req)) : null });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to parse statement" });
@@ -8321,6 +8355,9 @@ export async function registerRoutes(
       }
 
       const saved = await withTenantDbContext(getUserId(req), tenantId, async tx => {
+        const importDraft = await assertImportDraftApplication(tx, {
+          tenantId, body: req.body, portfolioId: portfolio.id, file: req.file ? pmsStatementSource(req.file) : undefined,
+        });
         if (portfolio.type === "PMS") {
           const statementGroupKey = [
             portfolio.name.trim().toUpperCase(),
@@ -8456,6 +8493,14 @@ export async function registerRoutes(
           flowsAdded = toInsert.length;
           flowsSkipped = skipped.length;
         }
+        if (importDraft) await updateImportDraft(tx, importDraft, getUserId(req), "applied", {
+          status: "APPLIED", appliedResult: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue },
+        });
+        else if (portfolio.type === "PMS") await markLegacyImportDraftApplied(tx, {
+          tenantId, userId: getUserId(req), originalPortfolioId: portfolio.id,
+          file: req.file ? pmsStatementSource(req.file) : undefined,
+          result: { portfolioId: portfolio.id, snapshotId: snapshot.id, asOfDate, currentValue },
+        });
         return { snapshot, flowsAdded, flowsSkipped, initialCapital, capitalBasis: pmsCapital?.basis };
       });
 
@@ -8477,7 +8522,7 @@ export async function registerRoutes(
         res.status(409).json({ code: err.code, message: err.message, issues: err.issues, token: err.token }); return;
       }
       const status = err instanceof PmsStatementDuplicateError ? 409
-        : err instanceof PmsStatementValidationError ? 422 : 500;
+        : err instanceof PmsStatementValidationError ? 422 : err.statusCode || 500;
       res.status(status).json({ code: err.code, message: err.message || "Failed to save statement" });
     }
   });

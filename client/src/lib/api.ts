@@ -525,7 +525,7 @@ export const api = {
     return parsePmsStatementRequest(`${API_BASE}/pms/${portfolioId}/statement/parse`, formData);
   },
 
-  addPmsStatement: async (portfolioId: string, data: { statementReceipt?: string; asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null; r1m?: number | null; r3m?: number | null; r1y?: number | null; r3y?: number | null; r5y?: number | null; rSI?: number | null; capitalFlows?: Array<{ date: string; type: string; amount: number; description: string | null }>; file?: File | null }) => {
+  addPmsStatement: async (portfolioId: string, data: { importDraftId?: string; importDraftVersion?: number; statementReceipt?: string; asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null; r1m?: number | null; r3m?: number | null; r1y?: number | null; r3y?: number | null; r5y?: number | null; rSI?: number | null; capitalFlows?: Array<{ date: string; type: string; amount: number; description: string | null }>; file?: File | null }) => {
     const fd = new FormData();
     fd.append("asOfDate", data.asOfDate);
     if (data.invested != null) fd.append("invested", String(data.invested));
@@ -537,7 +537,9 @@ export const api = {
     if (data.r3y != null) fd.append("r3y", String(data.r3y));
     if (data.r5y != null) fd.append("r5y", String(data.r5y));
     if (data.rSI != null) fd.append("rSI", String(data.rSI));
-    if (data.capitalFlows && data.capitalFlows.length > 0) fd.append("capitalFlows", JSON.stringify(data.capitalFlows));
+    if (data.capitalFlows) fd.append("capitalFlows", JSON.stringify(data.capitalFlows));
+    if (data.importDraftId) fd.append("importDraftId", data.importDraftId);
+    if (data.importDraftVersion) fd.append("importDraftVersion", String(data.importDraftVersion));
     if (data.statementReceipt) fd.append("statementReceipt", data.statementReceipt);
     if (data.file) fd.append("file", data.file);
     return submitReviewedPmsStatement(`${API_BASE}/pms/${portfolioId}/statement`, fd);
@@ -545,7 +547,7 @@ export const api = {
 
   // Atomic create-new-PMS + first statement (single transaction server-side;
   // a failure leaves no empty portfolio behind).
-  importNewPmsStatement: async (data: { statementReceipt?: string; name: string; entityId?: string | null; asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null; rSI?: number | null; capitalFlows?: Array<{ date: string; type: string; amount: number; description: string | null }>; file?: File | null }) => {
+  importNewPmsStatement: async (data: { importDraftId?: string; importDraftVersion?: number; statementReceipt?: string; name: string; entityId?: string | null; asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null; rSI?: number | null; capitalFlows?: Array<{ date: string; type: string; amount: number; description: string | null }>; file?: File | null }) => {
     const fd = new FormData();
     fd.append("name", data.name);
     if (data.entityId) fd.append("entityId", data.entityId);
@@ -554,7 +556,9 @@ export const api = {
     fd.append("currentValue", String(data.currentValue));
     if (data.irrPct != null) fd.append("irrPct", String(data.irrPct));
     if (data.rSI != null) fd.append("rSI", String(data.rSI));
-    if (data.capitalFlows && data.capitalFlows.length > 0) fd.append("capitalFlows", JSON.stringify(data.capitalFlows));
+    if (data.capitalFlows) fd.append("capitalFlows", JSON.stringify(data.capitalFlows));
+    if (data.importDraftId) fd.append("importDraftId", data.importDraftId);
+    if (data.importDraftVersion) fd.append("importDraftVersion", String(data.importDraftVersion));
     if (data.statementReceipt) fd.append("statementReceipt", data.statementReceipt);
     if (data.file) fd.append("file", data.file);
     return submitReviewedPmsStatement(`${API_BASE}/pms/statement/import-new`, fd);
