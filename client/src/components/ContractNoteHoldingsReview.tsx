@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { HoldingSourceReview, HoldingSourceSelection } from "@shared/contract-note-review-request";
 import { isLiquidBeesResidual } from "@shared/liquid-bees-residual";
+import { ContractNoteEvidenceLinks } from "./ContractNoteEvidenceLinks";
 
 type Preview = {
   status: "ready" | "blocked" | "applied";
@@ -94,8 +95,9 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
         <DialogDescription>Apply this contract note once to current holdings. The original trades and closed-position history are retained; no extra trade cash flows are added.</DialogDescription>
       </DialogHeader>
       {!done && <p role="status" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-        Step 1 saved the trades only. Holdings have not been updated. Review the changes below, then select Confirm and apply holdings to finish.
+        Step 1 saved the source evidence only. If this note supports transactions you already entered, review and link them below instead of applying the same purchase or sale again. Only genuinely new transactions should change holdings.
       </p>}
+      {!done && <ContractNoteEvidenceLinks noteId={noteId} />}
       {isFetching && <p role="status">Checking current holdings…</p>}
       {error && <p role="alert" className="text-destructive">{error.message}</p>}
       {done && <p role="status" className="font-medium">This note has been applied to current holdings.</p>}

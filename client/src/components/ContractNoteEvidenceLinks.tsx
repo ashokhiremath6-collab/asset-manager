@@ -7,9 +7,10 @@ type Candidate = {
   noteId: string; manualId: string; reviewVersion: string; fillIds: string[];
   name: string; manualName: string; isin: string; entityId: string | null; entityName: string | null;
   date: string; action: string; currency: string; quantity: number; manualAmount: number; importedAmount: number;
+  identityVerified?: boolean;
 };
 const amount = (value: number) => value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-export function ContractNoteEvidenceLinks({ visibleManualIds }: { visibleManualIds: Set<string> }) {
+export function ContractNoteEvidenceLinks({ visibleManualIds, noteId }: { visibleManualIds?: Set<string>; noteId?: string }) {
   const client = useQueryClient();
   const [selected, setSelected] = useState<Candidate | null>(null);
   const [saving, setSaving] = useState(false);
@@ -38,11 +39,11 @@ export function ContractNoteEvidenceLinks({ visibleManualIds }: { visibleManualI
     } catch (err) { setError(err instanceof Error ? err.message : "Could not confirm the result. Refresh before retrying."); }
     finally { setSaving(false); }
   }
-  const candidates = data.filter(candidate => visibleManualIds.has(candidate.manualId));
+  const candidates = data.filter(candidate => noteId ? candidate.noteId === noteId : !!visibleManualIds?.has(candidate.manualId));
   if (!candidates.length && !selected) return isError ? <p className="text-sm text-destructive">Could not check possible duplicate contract-note evidence. Refresh to retry.</p> : null;
   return <section className="rounded-lg border border-amber-300 bg-amber-50/40 p-4 space-y-3">
     <h2 className="font-semibold">Possible duplicate sale / purchase evidence</h2>
-    <p className="text-sm text-muted-foreground">These contract-note totals match an existing manual transaction’s owner, book, date, side and quantity, with at most 1 currency unit of rounding difference. Names alone are not proof. Review before linking; holdings will not change.</p>
+    <p className="text-sm text-muted-foreground">These contract-note fills have the same owner, book, date, buy/sell direction and quantity as a manual entry. Amount differences may be reviewed when the ISIN agrees; records without a manual ISIN are offered only when the amounts agree within 1 currency unit. Names alone are not proof. Review before linking; holdings will not change.</p>
     {candidates.map(candidate => <div key={`${candidate.noteId}-${candidate.manualId}`} className="flex flex-wrap justify-between items-center gap-2 border-t pt-2 text-sm">
       <div><strong>{candidate.manualName}</strong> · {candidate.entityName || "Unassigned"} · {candidate.date}<br />{candidate.action} {candidate.quantity.toLocaleString("en-IN")} shares · {candidate.fillIds.length} contract-note fills</div>
       <Button variant="outline" onClick={() => { setSelected(candidate); setError(""); }}>Review evidence link</Button>
@@ -54,8 +55,9 @@ export function ContractNoteEvidenceLinks({ visibleManualIds }: { visibleManualI
           <div><dt className="font-semibold">Contract-note evidence</dt><dd>{selected.name} · {selected.isin}<br />{selected.fillIds.length} fills · {selected.currency} {amount(selected.importedAmount)}</dd></div>
           <div><dt className="font-semibold">Same owner, date and quantity</dt><dd>{selected.entityName || "Unassigned"} · {selected.date} · {selected.action} {selected.quantity.toLocaleString("en-IN")}</dd></div>
           <div><dt className="font-semibold">Amount difference</dt><dd>{selected.currency} {amount(Math.abs(selected.importedAmount - selected.manualAmount))}</dd></div>
+          <div><dt className="font-semibold">Security identity</dt><dd>{selected.identityVerified ? "The manual entry and contract note have the same ISIN." : "The manual entry has no ISIN. Check the security name and original manual record before accepting."}</dd></div>
         </dl>
-        <p className="text-sm">No holdings, purchase costs or sale proceeds will be changed. The sale or purchase will count once.</p>
+        <p className="text-sm">Accept only if these are the same transaction. The existing manual amount remains authoritative, even if the note differs. Both amounts, original headings and your decision are retained for audit. No holdings, purchase costs or sale proceeds will be changed. Demerger allocations are preserved. The sale or purchase will count once. Cancel if these are separate trades; correcting an amount requires a separate reviewed correction.</p>
         {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
         <div className="flex justify-end gap-2"><Button variant="outline" disabled={saving} onClick={() => setSelected(null)}>Cancel</Button><Button disabled={saving || !!error} onClick={confirm}>{saving ? "Linking…" : "Same transaction — link evidence"}</Button></div>
       </DialogContent>

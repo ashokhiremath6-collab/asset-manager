@@ -37,6 +37,23 @@ test("explicit link groups a closed holding with its fills without modifying ori
   const [candidate] = findManualEvidenceCandidates(before, notes);
   assert.equal(candidate.manualId, sale.id);
   assert.equal(candidate.fillIds.length, 2);
+  const differentAmount = before.map(row => row.id === sale.id
+    ? { ...row, isin: "INE549A01026", amount: 2300 } : row);
+  const [reviewableDifference] = findManualEvidenceCandidates(differentAmount, notes);
+  assert.equal(reviewableDifference.manualAmount, 2300);
+  assert.equal(reviewableDifference.importedAmount, fills.reduce((sum, row) => sum + Number(row.amount), 0));
+  assert.equal(reviewableDifference.identityVerified, true);
+  assert.equal(findManualEvidenceCandidates(before.map(row => row.id === sale.id
+    ? { ...row, amount: 2300 } : row), notes).length, 0,
+    "Missing identity plus differing amounts must not become an arbitrary match");
+  assert.equal(findManualEvidenceCandidates(differentAmount.map(row => row.id === sale.id
+    ? { ...row, action: "DEMERGER" } : row), notes).length, 0,
+    "A non-cash allotment cannot be linked as a contract-note sale");
+  assert.equal(findManualEvidenceCandidates(differentAmount.map(row => row.id === sale.id
+    ? { ...row, entityId: "another-owner" } : row), notes).length, 0);
+  assert.equal(findManualEvidenceCandidates(differentAmount.map(row => row.contractNoteImportId
+    ? { ...row, reconciliationStatus: "CONFLICT" } : row), notes).length, 1,
+    "An amount discrepancy is reviewable, not hidden from the user");
   const run = (version = candidate.reviewVersion) => withTenantDbContext(userId, tenantId, tx =>
     confirmManualEvidenceLink(tx, { tenantId, userId, noteId, manualId: sale.id, reviewVersion: version }));
   await assert.rejects(() => run("wrong-version"), /changed/);
@@ -53,9 +70,11 @@ test("explicit link groups a closed holding with its fills without modifying ori
   const security = report.currencies[0].securities[0];
   assert.equal(security.quantityReconciliation.ledgerQuantity, 0);
   assert.equal(security.quantityReconciliation.currentQuantity, 0);
-  assert.ok(Math.abs(security.realizedGain! + 147.2) < 1e-6);
+  assert.ok(Math.abs(security.realizedGain! - (Number(sale.amount) - Number(buy.amount))) < 1e-6);
   const linkedNotes = await db.select().from(contractNoteImports).where(eq(contractNoteImports.id, noteId));
   assert.equal(linkedNotes[0].manualEvidenceLinks?.length, 1);
+  assert.equal((linkedNotes[0].manualEvidenceLinks![0] as any).review.decision, "same_transaction_keep_manual_economics");
+  assert.equal((linkedNotes[0].manualEvidenceLinks![0] as any).review.manualName, sale.name);
   const changed = projectManualEvidenceLinks(raw.map(row => row.id === sale.id ? { ...row, amount: 100 } : row), linkedNotes);
   assert.equal(changed.filter(row => row.reconciliationStatus === "CONFLICT").length, 2);
   assert.equal(findManualEvidenceCandidates(raw, linkedNotes).length, 0);

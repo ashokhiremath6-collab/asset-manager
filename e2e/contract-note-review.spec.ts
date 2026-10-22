@@ -227,6 +227,41 @@ test("explicit evidence review keeps manual cash authoritative and refreshes aft
   await expect(page.getByRole("button", { name: "Review evidence link" })).toHaveCount(0);
   expect(saves).toBe(1);
 });
+
+test("contract-note holding review offers manual evidence links with differing amounts without applying holdings", async ({ page }) => {
+  let links = 0, applications = 0;
+  await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [
+    { id: "note", noteNumber: "SUPPORT", tradeDate: "2026-09-15", tradesCount: 2, entryMode: "HISTORY_ONLY", holdingApplicationStatus: "NOT_APPLIED" },
+  ] }));
+  await page.route("**/api/contract-notes/note/holdings-preview", route => route.fulfill({ json: {
+    status: "blocked", changes: [], issues: ["Existing manual history remains authoritative."],
+  } }));
+  await page.route("**/api/contract-notes/evidence-links/candidates", route => route.fulfill({ json: links ? [] : [{
+    noteId: "note", manualId: "manual", reviewVersion: "a".repeat(64), fillIds: ["fill1", "fill2"],
+    name: "Broker company", manualName: "Manual company", isin: "INE549A01026", entityName: "Test owner",
+    date: "2026-09-15", action: "BUY", currency: "INR", quantity: 100,
+    manualAmount: 10000, importedAmount: 10100, identityVerified: true,
+  }] }));
+  await page.route("**/api/contract-notes/note/link-evidence", route => {
+    expect(route.request().postDataJSON()).toEqual({ manualId: "manual", reviewVersion: "a".repeat(64), confirmedSameTransaction: true });
+    links++;
+    return route.fulfill({ json: { status: "linked" } });
+  });
+  await page.route("**/api/contract-notes/note/apply-holdings", route => {
+    applications++;
+    return route.fulfill({ status: 500, json: { message: "Must not apply supporting evidence" } });
+  });
+  await page.goto("/contract-note-review-test.html");
+  await page.getByRole("button", { name: "Review holding changes" }).click();
+  await page.getByRole("button", { name: "Review evidence link" }).click();
+  await expect(page.getByText("INR 100.00", { exact: true })).toBeVisible();
+  await expect(page.getByText("The manual entry and contract note have the same ISIN.")).toBeVisible();
+  await expect(page.getByText(/Demerger allocations are preserved/)).toBeVisible();
+  await page.getByRole("button", { name: "Same transaction — link evidence" }).click();
+  await expect(page.getByRole("button", { name: "Review evidence link" })).toHaveCount(0);
+  expect(links).toBe(1);
+  expect(applications).toBe(0);
+});
 test("existing note reviews a full exit and applies only once", async ({ page }) => {
   let posts = 0;
   const changes = [{ key: "hcc", name: "HCC", isin: "INE075B01012", entityName: "Test owner", currency: "INR", action: "SELL", beforeQuantity: 105096, quantityChange: -105096, afterQuantity: 0, beforeCost: 100000, afterCost: 0 }];

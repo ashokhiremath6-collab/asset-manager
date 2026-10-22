@@ -53,16 +53,17 @@ export function findManualEvidenceCandidates(rows: any[], notes: any[]) {
   }
   const result: any[] = [];
   for (const fills of groups.values()) {
-    if (fills.some(row => row.reconciliationStatus !== "RECORDED_NEW")) continue;
+    if (fills.some(row => !["RECORDED_NEW", "CONFLICT"].includes(row.reconciliationStatus))) continue;
     const first = fills[0];
     const quantity = fills.reduce((sum, row) => sum + Number(row.quantity), 0);
     const amount = fills.reduce((sum, row) => sum + Number(row.amount), 0);
-    if (!(quantity > 0) || !Number.isFinite(amount)) continue;
+    if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(amount)) continue;
     for (const manual of active) {
       if (manual.contractNoteImportId || linkedManual.has(manual.id) || !manual.appliedHoldingId ||
         scope(manual) !== scope(first) || (manual.isin && manual.isin !== first.isin) ||
-        Math.abs(Number(manual.quantity) - quantity) > 0.000001 ||
-        !Number.isFinite(Number(manual.amount)) || Math.abs(Number(manual.amount) - amount) > 1) continue;
+        !Number.isFinite(Number(manual.quantity)) || Math.abs(Number(manual.quantity) - quantity) > 0.000001 ||
+        !Number.isFinite(Number(manual.amount)) ||
+        (!manual.isin && Math.abs(Number(manual.amount) - amount) > 1)) continue;
       const fillIds = fills.map(row => row.id).sort();
       result.push({
         noteId: first.contractNoteImportId, manualId: manual.id, fillIds,
@@ -71,6 +72,7 @@ export function findManualEvidenceCandidates(rows: any[], notes: any[]) {
         entityName: first.entityName, portfolioId: first.portfolioId,
         date: first.tradeDate, action: first.action, currency: first.currency || "INR",
         quantity, importedAmount: amount, manualAmount: Number(manual.amount),
+        identityVerified: !!manual.isin && manual.isin === first.isin,
       });
     }
   }
@@ -101,6 +103,10 @@ export async function confirmManualEvidenceLink(tx: any, args: {
   if (!candidate) throw Object.assign(new Error("This review changed, was already linked, or is no longer eligible. Refresh before linking."), { statusCode: 409 });
   const manual = state.rows.find((row: any) => row.id === args.manualId);
   const link = { id: crypto.randomUUID(), manualId: args.manualId, fillIds: candidate.fillIds,
+    review: { manualName: candidate.manualName, importedName: candidate.name, isin: candidate.isin,
+      quantity: candidate.quantity, tradeDate: candidate.date, action: candidate.action, currency: candidate.currency,
+      manualAmount: candidate.manualAmount, importedAmount: candidate.importedAmount,
+      decision: "same_transaction_keep_manual_economics", identityVerified: candidate.identityVerified },
     manualSignature: manualEvidenceSignature(manual), actorUserId: args.userId, linkedAt: new Date().toISOString() };
   await tx.update(contractNoteImports).set({ manualEvidenceLinks: [...(note.manualEvidenceLinks || []), link] })
     .where(and(eq(contractNoteImports.id, note.id), eq(contractNoteImports.tenantId, args.tenantId)));
