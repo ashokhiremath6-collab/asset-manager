@@ -1,4 +1,5 @@
 import type { DailyQuote } from "./daily-quote";
+import { selectCompletedMarketClose } from "./completed-market-close";
 
 const SYMBOLS = new Set(["TRIVENI.NS", "TRIVENIPT.NS"]);
 
@@ -16,12 +17,14 @@ export async function fetchTriveniMarketQuote(
   );
   if (!response.ok) throw new Error(`Triveni chart HTTP ${response.status}`);
   const body = await response.json();
-  const meta = body?.chart?.result?.[0]?.meta;
-  const price = Number(meta?.regularMarketPrice);
-  const seconds = Number(meta?.regularMarketTime);
-  if (meta?.symbol !== symbol || meta?.currency !== "INR" ||
-      !Number.isFinite(price) || price <= 0 || !Number.isFinite(seconds) ||
-      seconds <= 0 || seconds * 1000 > now.getTime()) return undefined;
-  return { price, currency: "INR", source: "yahoo",
-    observedAt: new Date(seconds * 1000).toISOString() };
+  const result = body?.chart?.result?.[0];
+  if (result?.meta?.symbol !== symbol || result?.meta?.currency !== "INR") return undefined;
+  const closes = result?.indicators?.quote?.[0]?.close;
+  if (!Array.isArray(result.timestamp) || !Array.isArray(closes)) return undefined;
+  return selectCompletedMarketClose(symbol, {
+    meta: result.meta,
+    quotes: result.timestamp.map((seconds: number, index: number) => ({
+      date: new Date(seconds * 1000), close: closes[index],
+    })),
+  }, now);
 }

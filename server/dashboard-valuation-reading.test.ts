@@ -21,6 +21,28 @@ const reading = (positions = [position()], patch: Partial<DashboardValuationRead
   };
 };
 
+test("approved closing-basis migration allows a prior verified close but not statement fallbacks", () => {
+  const old = reading([position({ priceDate: "2026-10-22", fxDate: "2026-10-22" })]);
+  const next = reading([position({ valueInr: 900, price: 90, priceDate: "2026-10-21", fxDate: "2026-10-21" })],
+    { valuationBasis: "completed-close" });
+  assert.deepEqual(dashboardReadingRegressions(next, old), []);
+  assert.deepEqual(dashboardReadingRegressions(next, { ...old, valuationBasis: "completed-close" }), ["Stock"]);
+  const fallback = reading([position({ valueInr: 800, source: "statement", priceDate: "2026-09-30" })],
+    { valuationBasis: "completed-close" });
+  assert.deepEqual(dashboardReadingRegressions(fallback, old), ["Stock"]);
+  const cashBefore = reading([position({ assetClass: "Bank Cash", source: "statement" })]);
+  const cashAfter = reading([position({
+    assetClass: "Bank Cash", source: "statement", valueInr: 990, fxRate: 0.99, fxDate: "2026-10-19",
+  })], { valuationBasis: "completed-close" });
+  assert.deepEqual(dashboardReadingRegressions(cashAfter, cashBefore), []);
+  const changedStatement = reading([position({
+    source: "statement", valueInr: 990, priceDate: "2026-09-01", fxDate: "2026-10-19",
+  })], { valuationBasis: "completed-close" });
+  assert.deepEqual(dashboardReadingRegressions(changedStatement,
+    reading([position({ source: "statement" })])), ["Stock"]);
+  assert.match(compareDashboardReadings(next, old).classes[0].changes[0].reason, /Valuation basis changed/);
+});
+
 test("each asset-class difference and headline use exact saved closing minus opening", () => {
   const old = reading([position(), position({ key: "cash", assetClass: "Bank Cash", valueInr: 500, price: null })]);
   const current = reading([

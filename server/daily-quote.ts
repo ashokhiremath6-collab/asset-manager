@@ -6,9 +6,9 @@ export type DailyQuote = {
   priceBasis?: "completed-close";
 };
 
-/** FX is a separate feed; this policy applies to overseas security quotes. */
-export function requiresCompletedClose(symbol: string): boolean {
-  return !/\.(NS|BO)$/i.test(symbol) && !/=X$/i.test(symbol);
+/** Every valuation-feed symbol, including Indian stocks and FX, needs a close. */
+export function requiresCompletedClose(_symbol: string): boolean {
+  return true;
 }
 
 export function isCompletedMarketQuote(quote: DailyQuote | undefined, symbol: string, now = new Date()): boolean {
@@ -21,7 +21,10 @@ export function isCompletedMarketQuote(quote: DailyQuote | undefined, symbol: st
 
 /** Expected weekday close, not a claim that an exchange holiday was a session. */
 export function expectedQuoteDate(symbol: string, now = new Date()): string {
-  const [timeZone, cutoff] = /\.(NS|BO)$/i.test(symbol)
+  const fx = /=X$/i.test(symbol);
+  // Yahoo INR-pair candles use Europe/London trading dates (23:00 UTC
+  // starts the next day during BST). Keep the preceding completed day.
+  const [timeZone, cutoff] = fx ? ["Europe/London", 15] as const : /\.(NS|BO)$/i.test(symbol)
     ? ["Asia/Kolkata", 16 * 60 + 15] as const
     : /\.SI$/i.test(symbol) ? ["Asia/Singapore", 17 * 60 + 30] as const
     : /\.HK$/i.test(symbol) ? ["Asia/Hong_Kong", 16 * 60 + 15] as const
@@ -31,6 +34,7 @@ export function expectedQuoteDate(symbol: string, now = new Date()): string {
     day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
   const get = (key: string) => parts.find(p => p.type === key)!.value;
   const date = new Date(`${get("year")}-${get("month")}-${get("day")}T12:00:00Z`);
+  if (fx) date.setUTCDate(date.getUTCDate() - 1);
   if (Number(get("hour")) * 60 + Number(get("minute")) < cutoff) date.setUTCDate(date.getUTCDate() - 1);
   while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() - 1);
   return date.toISOString().slice(0, 10);
@@ -38,7 +42,7 @@ export function expectedQuoteDate(symbol: string, now = new Date()): string {
 
 export function quoteDate(quote: DailyQuote | undefined, symbol: string): string | null {
   if (!quote?.observedAt || !Number.isFinite(Date.parse(quote.observedAt))) return null;
-  const timeZone = /\.(NS|BO)$/i.test(symbol) ? "Asia/Kolkata"
+  const timeZone = /=X$/i.test(symbol) ? "Europe/London" : /\.(NS|BO)$/i.test(symbol) ? "Asia/Kolkata"
     : /\.SI$/i.test(symbol) ? "Asia/Singapore" : /\.HK$/i.test(symbol) ? "Asia/Hong_Kong"
     : /\.L$/i.test(symbol) ? "Europe/London" : "America/New_York";
   return new Date(quote.observedAt).toLocaleDateString("en-CA", { timeZone });

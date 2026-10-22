@@ -1,4 +1,4 @@
-import type { DailyQuote } from "./daily-quote";
+import { quoteDate, type DailyQuote } from "./daily-quote";
 import type { DatedFxResult } from "./dated-fx";
 import { buildValuationMark } from "@shared/valuation-mark";
 
@@ -34,7 +34,7 @@ export function resolvePersistedFxQuote(
       valuation,
     };
   }
-  const observedDate = trustworthyDate(quote?.observedAt);
+  const observedDate = quoteDate(quote || undefined, symbol);
   const requestedTime = Date.parse(`${requestedDate}T00:00:00.000Z`);
   const observedTime = observedDate ? Date.parse(`${observedDate}T00:00:00.000Z`) : NaN;
   const ageDays = (requestedTime - observedTime) / 86_400_000;

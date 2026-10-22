@@ -23,6 +23,7 @@ const number = (value: unknown): number | null =>
 export function dashboardReadingSignature(value: DashboardValuationReading) {
   return JSON.stringify({
     total: value.totalValue, classes: value.classes, positions: value.positions, revision: value.workspaceRevision,
+    valuationBasis: value.valuationBasis,
   }, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
     ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
 }

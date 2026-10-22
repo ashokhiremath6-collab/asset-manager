@@ -95,11 +95,45 @@ test("legacy intraday cached prices are rejected even if recent or from a prior 
 test("completed-close marker alone cannot make an open-session candle eligible", () => {
   assert.equal(isCompletedMarketQuote({ ...prior, observedAt: chart.quotes[1].date.toISOString() }, "AAPL", open), false);
 });
-test("Indian quotes and separate currency quotes retain their existing policy", () => {
-  const indian: DailyQuote = { price: 100, currency: "INR", observedAt: "2026-10-07T10:00:00Z" };
+test("Indian stocks and FX also require completed-close evidence", () => {
+  const indian: DailyQuote = { price: 100, currency: "INR", observedAt: "2026-10-07T10:00:00Z", priceBasis: "completed-close" };
   assert.equal(isQuoteCurrent(indian, "TEST.NS", open), true);
   assert.equal(shouldReplaceQuote(undefined, indian, "TEST.NS"), true);
-  assert.equal(shouldReplaceQuote(undefined, { ...indian, observedAt: "2026-10-06T20:00:00Z" }, "USDINR=X"), true);
+  assert.equal(isQuoteCurrent({ ...indian, priceBasis: undefined }, "TEST.NS", open), false);
+  assert.equal(isQuoteCurrent(indian, "USDINR=X", open), false);
+  assert.equal(isQuoteCurrent({ ...indian, observedAt: "2026-10-05T23:00:00Z" }, "USDINR=X", open), true);
+});
+
+test("Indian intraday candles cannot move the previous close before the safety cutoff", () => {
+  const now = new Date("2026-10-22T05:30:00Z");
+  const chart = { meta: { currency: "INR" }, quotes: [
+    { date: "2026-10-21T03:45:00Z", close: 690 },
+    { date: "2026-10-22T03:45:00Z", close: 678 },
+  ] };
+  const prior = selectCompletedMarketClose("ASTEC.NS", chart, now)!;
+  assert.equal(prior.price, 690);
+  chart.quotes[1].close = 710;
+  assert.deepEqual(selectCompletedMarketClose("ASTEC.NS", chart, now), prior);
+  assert.equal(selectCompletedMarketClose("ASTEC.NS", chart, new Date("2026-10-22T10:44:59Z"))?.price, 690);
+  assert.equal(selectCompletedMarketClose("ASTEC.NS", chart, new Date("2026-10-22T10:45:00Z"))?.price, 710);
+});
+
+test("FX uses the preceding London-dated candle, never a live candle misdated by UTC", () => {
+  const now = new Date("2026-10-22T05:30:00Z");
+  const chart = { meta: { currency: "INR" }, quotes: [
+    { date: "2026-10-20T23:00:00Z", close: 94.71 },
+    { date: "2026-10-21T23:00:00Z", close: 94.33 },
+    { date: "2026-10-22T05:29:00Z", close: 94.57 },
+  ] };
+  const prior = selectCompletedMarketClose("USDINR=X", chart, now)!;
+  assert.equal(prior.price, 94.71);
+  chart.quotes[1].close = 99;
+  chart.quotes[2].close = 100;
+  assert.deepEqual(selectCompletedMarketClose("USDINR=X", chart, now), prior);
+  assert.equal(isCompletedMarketQuote({ ...prior, observedAt: "2026-10-21T23:00:00Z" }, "USDINR=X", now), false);
+  assert.equal(selectCompletedMarketClose("USDINR=X", chart, new Date("2026-10-22T23:14:59Z"))?.price, 94.71);
+  chart.quotes.pop();
+  assert.equal(selectCompletedMarketClose("USDINR=X", chart, new Date("2026-10-22T23:15:00Z"))?.price, 99);
 });
 test("foreign close can trigger refresh after the Indian date is already complete, bounded by cooldown", () => {
   const now = new Date("2026-10-07T22:00:00Z");

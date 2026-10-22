@@ -520,6 +520,7 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent>
             <AmountWithTooltip value={data.totalValue} className="text-2xl font-bold font-mono tracking-tight" testId="text-total-value" />
+            <p className="text-[10px] text-muted-foreground mt-1" data-testid="text-valuation-basis">End-of-day prices · published NAVs · recorded values</p>
             <p className="text-xs text-muted-foreground mt-1" data-testid="text-total-positions">{data.holdingsCount} holdings + {data.privateInvestmentsCount || 0} private investments</p>
             <p className="text-[10px] text-primary mt-1" data-testid="text-click-breakup">Click for breakup</p>
           </CardContent>

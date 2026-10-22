@@ -849,7 +849,7 @@ const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
 const LIVE_QUOTE_LEASE_CACHE_KEY = `${LIVE_QUOTE_DB_CACHE_KEY}:lease`;
 // Revision 16 includes raw Yahoo GBp/GBX handling. Older persisted London
 // GBP bytes are unit-ambiguous and must not be used for valuation.
-const LIVE_QUOTE_RESOLVER_VERSION = 20;
+const LIVE_QUOTE_RESOLVER_VERSION = 21;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -1205,6 +1205,7 @@ export async function fetchClosingQuotes(
               currency: "INR",
               source: "screener",
               observedAt: screener.quoteObservedAt,
+              priceBasis: "completed-close",
             };
             if (shouldReplaceQuote(prices[symbol], candidate, symbol)) {
               prices[symbol] = candidate;
@@ -1264,9 +1265,10 @@ export async function fetchClosingQuotes(
         console.warn(`[eod-market-data] Dated chart quote unavailable for ${symbol}`);
       }
     }));
-  // Overseas securities use completed daily candles, not regularMarketPrice.
+  // All securities and FX use completed daily candles, not regularMarketPrice.
   // Bound concurrency and reuse already-verified closes during other retries.
-  const foreignSymbols = unique.filter(requiresCompletedClose);
+  const foreignSymbols = unique.filter(requiresCompletedClose)
+    .sort((a, b) => Number(/=X$/i.test(b)) - Number(/=X$/i.test(a)));
   let foreignCursor = 0;
   const foreignClosePromise = Promise.all(
     Array.from({ length: Math.min(4, foreignSymbols.length) }, async () => {
@@ -16503,6 +16505,7 @@ export async function registerRoutes(
     readingPositions.sort((a, b) => a.key.localeCompare(b.key));
     const reading: DashboardValuationReading = {
       version: 1, scope, calculatedAt: new Date(requestStartedAt).toISOString(),
+      valuationBasis: "completed-close",
       workspaceRevision, totalValue: grandTotal,
       classes: Object.fromEntries(Object.entries(typeBreakdown).sort(([a], [b]) => a.localeCompare(b))),
       positions: readingPositions,

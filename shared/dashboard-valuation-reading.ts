@@ -15,6 +15,7 @@ export type DashboardReadingPosition = {
 
 export type DashboardValuationReading = {
   version: 1;
+  valuationBasis?: "completed-close";
   scope: string;
   calculatedAt: string;
   workspaceRevision: string;
@@ -100,6 +101,10 @@ export function compareDashboardReadings(
         explained = true;
       } else if (left.sourceRecord !== right.sourceRecord || left.quantity !== right.quantity || left.owner !== right.owner) {
         reason = "Statement or position inputs changed — transaction effect not yet verified";
+      } else if (current.valuationBasis === "completed-close" &&
+        previous.valuationBasis !== "completed-close") {
+        // Disclose the policy change, not an invented day's investment gain.
+        reason = "Valuation basis changed from intraday samples to completed closes";
       } else if (right.priceDate && left.priceDate &&
         right.price != null && left.price != null && right.fxRate != null && left.fxRate != null &&
         right.quantity != null && left.quantity === right.quantity &&
@@ -142,8 +147,18 @@ export function dashboardReadingRegressions(current: DashboardValuationReading, 
   const prior = new Map(previous.positions.map(p => [p.key, p]));
   return current.positions.filter(p => {
     const old = prior.get(p.key);
+    // The approved one-time switch from intraday samples to real closes may
+    // legitimately move the observation date back. A statement/unavailable
+    // fallback is NOT that migration and must still be rejected.
+    const closingMigration = current.valuationBasis === "completed-close" &&
+      previous.valuationBasis !== "completed-close" &&
+      old?.source === p.source && (p.fxRate ?? 0) > 0 &&
+      ((p.source === "market-close" && !!p.priceDate && (!old?.fxDate || !!p.fxDate)) ||
+        // Foreign bank balances/recorded values retain their source date,
+        // while the approved FX basis alone moves to the completed candle.
+        (!!old?.fxDate && !!p.fxDate && p.priceDate === old.priceDate));
     return old && old.sourceRecord === p.sourceRecord && old.quantity === p.quantity &&
-      old.valueInr !== p.valueInr && (
+      old.valueInr !== p.valueInr && !closingMigration && (
         (old.priceDate && (!p.priceDate || p.priceDate < old.priceDate)) ||
         (old.fxDate && (!p.fxDate || p.fxDate < old.fxDate))
       );
