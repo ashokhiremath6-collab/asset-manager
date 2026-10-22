@@ -19,6 +19,7 @@ export function assertPmsStatementDateAvailable(
 }
 
 export type PmsCapitalEvidence = {
+  unifiAppraisal?: { accruedIncome: number; pagesReviewed: number[] };
   mastertrustSummary?: {
     activationDate: string | null;
     openingValue: number;
@@ -83,7 +84,11 @@ export function validatePmsValuation(evidence: PmsCapitalEvidence, currentValue:
       || !Number.isFinite(evidence.holdingsCost) || !Number.isFinite(evidence.unrealizedGain)) {
       return "The holdings report's complete Total Strategy Value cost and unrealised gain are missing. Upload the complete report; partial pages cannot establish the account valuation.";
     }
-    const expected = evidence.holdingsCost + evidence.unrealizedGain;
+    // Only the complete, deterministically reconciled appraisal supplies this
+    // separate component. It is not a cash receipt or an inferred balancing entry.
+    const accrued = evidence.unifiAppraisal?.accruedIncome ?? 0;
+    if (!Number.isFinite(accrued)) return "The appraisal's accrued income is invalid.";
+    const expected = evidence.holdingsCost + evidence.unrealizedGain + accrued;
     // PMS statement amounts are INR. The user explicitly approved applying
     // the existing materiality rule to this import guard, not rewriting totals.
     // Compare at paise precision so floating-point noise cannot change the boundary.

@@ -410,6 +410,7 @@ async function parsePmsStatementWithinDeadline(
   let parsed: any = null;
   let historyReview: import("./pms-history-extraction").PmsHistoryExtraction | null = null;
   let verifiedWallfortTotal: ReturnType<typeof import("./pms-wallfort-grand-total").extractWallfortGrandTotal> = null;
+  let verifiedUnifiAppraisal: { accruedIncome: number; pagesReviewed: number[] } | null = null;
   const { extractPmsHistoryPages, PMS_HISTORY_PROMPT, readPmsExtractionJson } = await import("./pms-history-extraction");
   const readHistory = (images: Buffer[], mediaType = "image/png") => extractPmsHistoryPages(images.length, async (pages, signal) => {
     const content: any[] = [{ type: "text", text: `${PMS_HISTORY_PROMPT}\nRequested physical pages: ${pages.join(", ")}` }];
@@ -486,6 +487,16 @@ async function parsePmsStatementWithinDeadline(
         text = "";
       }
 
+      if (/PORTFOLIO APPRAISAL/.test(text) && /BLENDED-\s*RANGOLI/.test(text)) {
+        const { extractUnifiAppraisal } = await import("./unifi-appraisal");
+        parsed = extractUnifiAppraisal(await readPmsPdfLayout(buffer, deadlineSignal), pdfPageCount);
+        verifiedUnifiAppraisal = parsed.unifiAppraisal;
+        historyReview = {
+          flows: [], droppedRows: 0, pageCount: pdfPageCount, pagesReviewed: [1],
+          status: "no_rows_extracted",
+          issues: ["This appraisal records holdings and accrued income, not dated investor cash flows. Existing transaction history is preserved."],
+        };
+      }
       // Known selectable Mastertrust summaries need no AI passes. Read all
       // physical pages in their actual column layout; unsupported layouts fail
       // explicitly rather than retrying or inventing dated cash movements.
@@ -507,7 +518,7 @@ async function parsePmsStatementWithinDeadline(
       }
 
       // ── Step 2: text-based pass (if text layer exists) ──────────────────
-      let textParsed: any = parsed?.rohaSummary || parsed?.mastertrustSummary ? parsed : null;
+      let textParsed: any = parsed?.rohaSummary || parsed?.mastertrustSummary || verifiedUnifiAppraisal ? parsed : null;
       if (text.trim() && !textParsed) {
         const resp = await openai.chat.completions.create({
           model: "gpt-5",
@@ -531,7 +542,7 @@ async function parsePmsStatementWithinDeadline(
         p?.r1m == null && p?.r3m == null && p?.r1y == null &&
         p?.r3y == null && p?.r5y == null && p?.rSI == null;
 
-      const needsVision = !textParsed?.rohaSummary && !textParsed?.mastertrustSummary &&
+      const needsVision = !verifiedUnifiAppraisal && !textParsed?.rohaSummary && !textParsed?.mastertrustSummary &&
         (!text.trim() || allReturnsMissing(textParsed));
 
       if (needsVision) {
@@ -588,7 +599,7 @@ async function parsePmsStatementWithinDeadline(
       } else {
         parsed = textParsed;
       }
-      if (parsed?.isPmsDocument && !parsed.rohaSummary && !parsed.mastertrustSummary) {
+      if (parsed?.isPmsDocument && !verifiedUnifiAppraisal && !parsed.rohaSummary && !parsed.mastertrustSummary) {
         try {
           historyReview = await readHistory(await completeImages());
         } catch (error: any) {
@@ -614,6 +625,7 @@ async function parsePmsStatementWithinDeadline(
     parsed = { ...parsed, statementKind: "holdings", ...verifiedWallfortTotal };
   }
   const capitalEvidence = classifyPmsStatement(parsed || {});
+  if (verifiedUnifiAppraisal) capitalEvidence.unifiAppraisal = verifiedUnifiAppraisal;
   if (parsed?.rohaSummary) capitalEvidence.rohaSummary = parsed.rohaSummary;
   if (parsed?.mastertrustSummary) capitalEvidence.mastertrustSummary = parsed.mastertrustSummary;
   if (verifiedWallfortTotal) capitalEvidence.warnings.push(
