@@ -9,15 +9,11 @@ export async function submitReviewedPmsStatement(url: string, form: FormData) {
     }
     if (attempt === 2) break;
     const warnings = result.issues.map((issue: { message: string }, i: number) => `${i + 1}. ${issue.message}`).join("\n\n");
-    if (!window.confirm(`Please check this statement before saving:\n\n${warnings}\n\nHave you checked the original statement and want to continue? Existing evidence will be retained.`)) {
+    if (!window.confirm(`Review report discrepancies:\n\n${warnings}\n\nConfirm and save these figures? By confirming, you acknowledge the listed discrepancies. The report, original figures and your confirmation will be retained in the audit history. These warnings will be marked as reviewed, not erased.`)) {
       throw new Error("Statement not saved. Review or correct the figures; your draft is still available.");
     }
-    const reason = window.prompt("Record why these warnings are acceptable (8–1000 characters). This explanation will be saved with the statement.");
-    if (!reason || reason.trim().length < 8 || reason.trim().length > 1000) {
-      throw new Error("Statement not saved. A review explanation of 8–1000 characters is required.");
-    }
     form.set("continuityToken", result.token);
-    form.set("continuityReason", reason.trim());
+    form.set("continuityReason", "User explicitly confirmed the displayed report figures and acknowledged all listed discrepancies.");
   }
   throw new Error("The statement history changed during review. Reopen the review and try again; nothing was saved by this request.");
 }

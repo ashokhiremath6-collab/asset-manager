@@ -41,12 +41,22 @@ test("UNIFI accrual reconciles the complete account without inventing capital or
     { accruedIncome: 3000, pagesReviewed: [1] });
 });
 
-test("UNIFI missing accruals, changed rows, incomplete pages and inconsistent totals fail closed", () => {
-  for (const invalid of [
+test("UNIFI readable numerical discrepancies are retained for explicit review, not parser failures", () => {
+  for (const differing of [
     appraisal.replace(`${" ".repeat(97)}3,000.00`, ""),
     appraisal.replace("1,200.00", "1,300.00"),
     appraisal.replace("5,000.00", "5,001.00"),
     appraisal.replace("84.00%", "83.00%"),
+  ]) {
+    const parsed = extractUnifiAppraisal(differing, 1);
+    assert.ok(parsed.reportWarnings.length);
+    assert.deepEqual(parsed.capitalFlows, []);
+    assert.equal(parsed.initialInvestment, null);
+  }
+});
+
+test("UNIFI missing essential rows or incomplete pages still fail closed", () => {
+  for (const invalid of [
     appraisal.replace("Cash Rec/Payable  (200) 1.00 -200.00 1.00 -200.00 0 0.00% -4.00%", ""),
     appraisal.replace("BLENDED- RANGOLI", "OTHER MANAGER"),
   ]) assert.throws(() => extractUnifiAppraisal(invalid, 1), /could not be reconciled/);

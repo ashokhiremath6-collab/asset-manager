@@ -80,6 +80,27 @@ test("July → August → re-import preserves confirmed capital, owner isolation
       assert.equal(review.audit.status, "confirmed_with_warnings");
       assert.equal(review.audit.actorId, user.id);
       assert.equal(review.audit.historyCompletenessCertified, false);
+      const discrepancyInput = { ...input, statementEvidence: classifyPmsStatement({
+        statementKind: "holdings", holdingsCost: 10000000, unrealizedGain: 1000000,
+      }) };
+      let discrepancyChallenge!: PmsContinuityReviewRequired;
+      await assert.rejects(() => reviewPmsContinuity(tx, discrepancyInput), error => {
+        assert.ok(error instanceof PmsContinuityReviewRequired);
+        discrepancyChallenge = error;
+        assert.ok(error.issues.some(issue => issue.code === "STATEMENT_VALUATION_DISCREPANCY"));
+        return true;
+      });
+      const acceptedDiscrepancy = { ...discrepancyInput, token: discrepancyChallenge.token,
+        reason: "User explicitly confirmed the displayed figures and discrepancies." };
+      const approved = await reviewPmsContinuity(tx, acceptedDiscrepancy);
+      assert.equal(approved.audit.status, "confirmed_with_warnings");
+      assert.ok(approved.audit.issues.some(issue => issue.code === "STATEMENT_VALUATION_DISCREPANCY"));
+      assert.ok(approved.audit.checkedAt);
+      assert.equal(approved.audit.actorId, user.id);
+      assert.equal(approved.audit.historyCompletenessCertified, false);
+      await assert.rejects(() => reviewPmsContinuity(tx, { ...acceptedDiscrepancy,
+        statementEvidence: classifyPmsStatement({ statementKind: "holdings", holdingsCost: 20000000, unrealizedGain: 1000000 }),
+      }), PmsContinuityReviewRequired, "changed discrepancy needs fresh confirmation");
       await assert.rejects(() => reviewPmsContinuity(tx, { ...confirmation, currentValue: 31000000 }), PmsContinuityReviewRequired);
       await assert.rejects(() => reviewPmsContinuity(tx, { ...confirmation, actorId: randomUUID() }), PmsContinuityReviewRequired);
       assert.equal((await reviewPmsContinuity(tx, { ...input, scope: { ...scope, entityId: otherOwner.id } })).audit.status, "first_statement");

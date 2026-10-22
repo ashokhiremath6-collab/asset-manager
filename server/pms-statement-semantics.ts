@@ -19,6 +19,7 @@ export function assertPmsStatementDateAvailable(
 }
 
 export type PmsCapitalEvidence = {
+  reportWarnings?: string[];
   unifiAppraisal?: { accruedIncome: number; pagesReviewed: number[] };
   mastertrustSummary?: {
     activationDate: string | null;
@@ -98,6 +99,28 @@ export function validatePmsValuation(evidence: PmsCapitalEvidence, currentValue:
     }
   }
   return null;
+}
+
+/** Readable report discrepancies require a signed, audited user decision, not a backend waiver. */
+export function pmsStatementReviewIssues(evidence: PmsCapitalEvidence, currentValue: number) {
+  if (!Number.isFinite(currentValue) || currentValue < 0)
+    throw new PmsStatementValidationError("A valid complete portfolio market value is required.");
+  const issues: Array<{ code: string; message: string }> = [];
+  const discrepancy = validatePmsValuation(evidence, currentValue);
+  if (discrepancy) {
+    const expected = evidence.holdingsCost != null && evidence.unrealizedGain != null
+      ? evidence.holdingsCost + evidence.unrealizedGain + (evidence.unifiAppraisal?.accruedIncome ?? 0) : null;
+    const format = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+    issues.push({
+      code: "STATEMENT_VALUATION_DISCREPANCY",
+      message: expected != null && Number.isFinite(expected)
+        ? `The report components total ${format(expected)}, while the closing value to be saved is ${format(currentValue)}. Difference: ${format(currentValue - expected)}. Confirm the closing value against the original report. The discrepancy and original figures will be retained; no balancing transaction will be created.`
+        : `The closing value to be saved is ${format(currentValue)}, but this report does not supply all components needed to check its total. Confirm this value against the original report. Missing components will remain unavailable, not estimated.`,
+    });
+  }
+  for (const message of evidence.reportWarnings ?? [])
+    issues.push({ code: "STATEMENT_REPORT_WARNING", message });
+  return issues;
 }
 
 export function choosePmsInitialCapital(

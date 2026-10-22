@@ -5,7 +5,7 @@ import { assetDateToIso } from "@shared/asset-date";
 import { activeCashFlows, buildPmsFundGroupKey } from "./pms-cash-flow-xirr";
 import { dedupeCapitalFlows, type ExtractedCapitalFlow } from "./pms-capital-flows";
 import { inspectPmsContinuity, continuityFingerprint, issueContinuityToken, verifyContinuityToken, PmsContinuityReviewRequired } from "./pms-continuity";
-import { PmsStatementValidationError } from "./pms-statement-semantics";
+import { PmsStatementValidationError, pmsStatementReviewIssues, type PmsCapitalEvidence } from "./pms-statement-semantics";
 import type { TenantDbTx } from "./tenantContext";
 import { overlayHoldingRows } from "./holding-corrections";
 
@@ -14,6 +14,7 @@ export async function reviewPmsContinuity(tx: TenantDbTx, input: {
   tenantId: string; actorId: string; scope: { name: string; entityId?: string | null; currency?: string | null };
   asOfDate: string; currentValue: number; rSI: number | null; figures: Record<string, unknown>;
   pendingFlows: ExtractedCapitalFlow[]; file?: Buffer; token?: unknown; reason?: unknown;
+  statementEvidence?: PmsCapitalEvidence | null;
 }) {
   const key = buildPmsFundGroupKey(input.scope);
   const group = (await tx.select().from(portfolios).where(and(eq(portfolios.tenantId, input.tenantId), eq(portfolios.type, "PMS"))))
@@ -50,6 +51,7 @@ export async function reviewPmsContinuity(tx: TenantDbTx, input: {
   let issues;
   try { issues = inspectPmsContinuity(candidate, history, [...active, ...pending]); }
   catch (error: any) { throw new PmsStatementValidationError(error.message); }
+  if (input.statementEvidence) issues.push(...pmsStatementReviewIssues(input.statementEvidence, input.currentValue));
   const inception = group.map(row => assetDateToIso(row.purchaseDate)).filter((date): date is string => !!date).sort()[0];
   if (inception && input.asOfDate < inception) issues.push({
     code: "BEFORE_INCEPTION", message: `This report is dated ${input.asOfDate}, before the recorded inception date ${inception}. Check both dates before confirming.`,
@@ -58,7 +60,8 @@ export async function reviewPmsContinuity(tx: TenantDbTx, input: {
     code: "FLOW_AFTER_STATEMENT", message: "Selected cash movements occur after the statement date. Check their dates; they cannot explain this statement's closing valuation.",
   });
   const fingerprint = continuityFingerprint({
-    tenant: input.tenantId, actor: input.actorId, key, candidate, figures: input.figures, history,
+    tenant: input.tenantId, actor: input.actorId, key, candidate, figures: input.figures, history, issues,
+    statementEvidence: input.statementEvidence ?? null,
     ledger: [...ledger].sort((a, b) => a.id.localeCompare(b.id)), pending,
     fileHash: input.file ? createHash("sha256").update(input.file).digest("hex") : null,
   });

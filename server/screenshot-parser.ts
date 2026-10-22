@@ -411,6 +411,7 @@ async function parsePmsStatementWithinDeadline(
   let historyReview: import("./pms-history-extraction").PmsHistoryExtraction | null = null;
   let verifiedWallfortTotal: ReturnType<typeof import("./pms-wallfort-grand-total").extractWallfortGrandTotal> = null;
   let verifiedUnifiAppraisal: { accruedIncome: number; pagesReviewed: number[] } | null = null;
+  let verifiedReportWarnings: string[] = [];
   const { extractPmsHistoryPages, PMS_HISTORY_PROMPT, readPmsExtractionJson } = await import("./pms-history-extraction");
   const readHistory = (images: Buffer[], mediaType = "image/png") => extractPmsHistoryPages(images.length, async (pages, signal) => {
     const content: any[] = [{ type: "text", text: `${PMS_HISTORY_PROMPT}\nRequested physical pages: ${pages.join(", ")}` }];
@@ -491,6 +492,7 @@ async function parsePmsStatementWithinDeadline(
         const { extractUnifiAppraisal } = await import("./unifi-appraisal");
         parsed = extractUnifiAppraisal(await readPmsPdfLayout(buffer, deadlineSignal), pdfPageCount);
         verifiedUnifiAppraisal = parsed.unifiAppraisal;
+        verifiedReportWarnings = parsed.reportWarnings;
         historyReview = {
           flows: [], droppedRows: 0, pageCount: pdfPageCount, pagesReviewed: [1],
           status: "no_rows_extracted",
@@ -626,6 +628,7 @@ async function parsePmsStatementWithinDeadline(
   }
   const capitalEvidence = classifyPmsStatement(parsed || {});
   if (verifiedUnifiAppraisal) capitalEvidence.unifiAppraisal = verifiedUnifiAppraisal;
+  if (verifiedReportWarnings.length) capitalEvidence.reportWarnings = verifiedReportWarnings;
   if (parsed?.rohaSummary) capitalEvidence.rohaSummary = parsed.rohaSummary;
   if (parsed?.mastertrustSummary) capitalEvidence.mastertrustSummary = parsed.mastertrustSummary;
   if (verifiedWallfortTotal) capitalEvidence.warnings.push(
@@ -654,6 +657,7 @@ async function parsePmsStatementWithinDeadline(
 
   const errors: string[] = [];
   errors.push(...capitalEvidence.warnings);
+  errors.push(...verifiedReportWarnings);
   const valuationError = validatePmsValuation(capitalEvidence, currentValue);
   if (valuationError) errors.push(valuationError);
 
@@ -661,7 +665,9 @@ async function parsePmsStatementWithinDeadline(
 
   // Warn if the extracted fund name clearly belongs to a different fund house
   if (expectedFundName && extractedFundName && !fundNamesMatch(expectedFundName, extractedFundName)) {
-    errors.push(`This looks like a ${extractedFundName} statement, not ${expectedFundName}. Please check you uploaded the correct document.`);
+    const warning = `This looks like a ${extractedFundName} statement, not ${expectedFundName}. Please check you uploaded the correct document.`;
+    errors.push(warning);
+    capitalEvidence.reportWarnings = [...(capitalEvidence.reportWarnings ?? []), warning];
   }
 
   if (currentValue == null && invested == null) {

@@ -132,12 +132,16 @@ test("PMS HTTP confirmation binds the reviewed PDF, saves atomically and rejects
     statementKind: "holdings", holdingsCost: 100, unrealizedGain: 20,
   });
   const receipt = issuePmsStatementReceipt(evidence, file, tenantId, userId);
-  const send = async (bytes: Buffer | null, review = receipt) => {
+  const send = async (bytes: Buffer | null, review = receipt, confirmation?: string) => {
     const form = new FormData();
     form.append("name", name);
     form.append("asOfDate", "2026-09-01");
-    form.append("currentValue", "120");
+    form.append("currentValue", "3120");
     form.append("statementReceipt", review);
+    if (confirmation) {
+      form.append("continuityToken", confirmation);
+      form.append("continuityReason", "User explicitly confirmed the displayed report figures and discrepancies.");
+    }
     if (bytes) form.append("file", new Blob([new Uint8Array(bytes)], { type: "application/pdf" }), "synthetic-pms.pdf");
     return fetch(`${baseUrl}/api/pms/statement/import-new`, { method: "POST", body: form });
   };
@@ -145,12 +149,25 @@ test("PMS HTTP confirmation binds the reviewed PDF, saves atomically and rejects
   assert.equal((await send(altered)).status, 422);
   assert.equal((await db.select().from(portfolios).where(eq(portfolios.name, name))).length, 0);
 
-  const response = await send(file);
+  const challengeResponse = await send(file);
+  assert.equal(challengeResponse.status, 409);
+  const challenge = await challengeResponse.json();
+  assert.equal(challenge.code, "PMS_CONTINUITY_REVIEW_REQUIRED");
+  assert.ok(challenge.issues.some((issue: any) => issue.code === "STATEMENT_VALUATION_DISCREPANCY"));
+  assert.equal((await db.select().from(portfolios).where(eq(portfolios.name, name))).length, 0,
+    "the review challenge creates no empty portfolio or financial entries");
+  const response = await send(file, receipt, challenge.token);
   assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   const saved = await response.json();
   const [portfolio] = await db.select().from(portfolios).where(eq(portfolios.id, saved.portfolioId));
   assert.equal(portfolio.name, name);
-  assert.equal((await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, saved.snapshotId))).length, 1);
+  const holdings = await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, saved.snapshotId));
+  assert.equal(holdings.length, 1);
+  assert.equal(holdings[0].currentValue, 3120);
+  const audit = (holdings[0].rawRowJson as any).continuityReview;
+  assert.equal(audit.status, "confirmed_with_warnings");
+  assert.ok(audit.issues.some((issue: any) => issue.code === "STATEMENT_VALUATION_DISCREPANCY"));
+  assert.equal(audit.actorId, userId);
   const [attachment] = await db.select().from(statementAttachments).where(eq(statementAttachments.snapshotId, saved.snapshotId));
   assert.deepEqual(attachment.fileData, file);
   const repeat = await send(file);

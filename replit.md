@@ -21,6 +21,14 @@ Equity Decision Desk is a professional equity portfolio management application d
 - If two genuinely different attempts fail, stop and report the exact blocker instead of continuing to iterate. State clearly what is done, what is unverified, and whether anything has been published.
 - When asked to stop, stop immediately: do not run one more check, restart, or background task. Give a concise status instead.
 
+## App-wide report discrepancy workflow
+- Readable reports with numerical differences or uncertain non-essential classifications must use a user review, not an administrator-only backend waiver.
+- Show the original figures, the proposed saved figures and the exact discrepancy. An authorised user must be able to correct the figures or explicitly confirm them.
+- Mark confirmed warnings as reviewed and remove them from unresolved warnings. Retain the original report, discrepancy, confirmed figures, user and timestamp in audit evidence; acknowledgement is not deletion or independent verification.
+- Bind confirmation to the exact file, owner, figures and relevant record state. Changed evidence requires a fresh review. Never silently replay a financial write or create balancing entries.
+- Keep genuine hard stops: permissions/tenant isolation, invalid or unreadable essential data, duplicate financial transactions, stale/tampered reviews and unapproved changes to protected history. Provide an actionable explanation rather than a generic error.
+- This is the standing policy for every asset class and report workflow. Do not claim all existing flows comply without checking and implementing them.
+
 ## Direct Stocks reconciliation and contract-note continuity
 ### Required procedure for each remaining reconciliation
 1. Start a timer immediately. State the one item, intended change, expected files and minimum check in one sentence.

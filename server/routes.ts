@@ -8,7 +8,7 @@ import { APRIL_OPENING_DATE, issueAprilOpeningReceipt, parseAprilOpeningWorkbook
 import { aprilOpeningBaselines } from "@shared/schema";
 import { diagnostic, traceOperation } from "./diagnostic-log";
 import { pmsHistorySchema, reconcilePmsHistory } from "@shared/pms-history-entry";
-import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsValuation, validatePmsFlowSelection, assertPmsStatementDateAvailable, PmsStatementDuplicateError, PmsStatementValidationError } from "./pms-statement-semantics";
+import { issuePmsStatementReceipt, verifyPmsStatementReceipt, validatePmsFlowSelection, assertPmsStatementDateAvailable, PmsStatementDuplicateError, PmsStatementValidationError } from "./pms-statement-semantics";
 import { CasImportSelectionError, selectCasImportRows } from "./cas-import-selection";
 import { reviewPmsContinuity } from "./pms-continuity-review";
 import { PmsContinuityReviewRequired } from "./pms-continuity";
@@ -8036,13 +8036,12 @@ export async function registerRoutes(
           flowsToInsert = validatePmsFlowSelection(capitalEvidence,
             typeof req.body?.capitalFlows === "string" && req.body.capitalFlows.trim()
               ? flowsToInsert : capitalEvidence.cashFlowEvidence?.flows ?? []);
-          const error = validatePmsValuation(capitalEvidence, currentValue);
-          if (error) throw new PmsStatementValidationError(error);
         }
         const pmsCapital = await preservePmsInitialCapital(tx, tenantId, { name, entityId, currency },
           capitalEvidence ? capitalEvidence.initialInvestment : invested);
         const initialCapital = pmsCapital.investedCapital;
         const continuity = await reviewPmsContinuity(tx, {
+          statementEvidence: capitalEvidence,
           tenantId, actorId: userId, scope: { name, entityId, currency }, asOfDate, currentValue, rSI,
           figures: { pmsCapital, irrPct, r1m, r3m, r1y, r3y, r5y },
           pendingFlows: flowsToInsert, file: req.file ? pmsStatementSource(req.file) : undefined, token: req.body?.continuityToken, reason: req.body?.continuityReason,
@@ -8333,14 +8332,13 @@ export async function registerRoutes(
           capitalFlowCandidates = validatePmsFlowSelection(capitalEvidence,
             typeof req.body?.capitalFlows === "string" && req.body.capitalFlows.trim()
               ? capitalFlowCandidates : capitalEvidence.cashFlowEvidence?.flows ?? []);
-          const error = validatePmsValuation(capitalEvidence, currentValue);
-          if (error) throw new PmsStatementValidationError(error);
         }
         const pmsCapital = portfolio.type === "PMS"
           ? await preservePmsInitialCapital(tx, tenantId, portfolio, capitalEvidence ? capitalEvidence.initialInvestment : invested)
           : null;
         const initialCapital = pmsCapital ? pmsCapital.investedCapital : invested;
         const continuity = portfolio.type === "PMS" ? await reviewPmsContinuity(tx, {
+          statementEvidence: capitalEvidence,
           tenantId, actorId: getUserId(req), scope: portfolio, asOfDate, currentValue, rSI,
           figures: { pmsCapital, irrPct, r1m, r3m, r1y, r3y, r5y, purchaseDate },
           pendingFlows: capitalFlowCandidates, file: req.file ? pmsStatementSource(req.file) : undefined, token: req.body?.continuityToken, reason: req.body?.continuityReason,
