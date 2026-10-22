@@ -8,7 +8,7 @@ import { db } from "./db";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { saveDashboardValuationReading } from "./dashboard-valuation-reading";
-import { users, tenants, tenantMembers, entities, portfolios, snapshots, equityHoldings, auditLogs, systemCache } from "@shared/schema";
+import { users, tenants, tenantMembers, entities, portfolios, snapshots, equityHoldings, auditLogs, systemCache, tradeTransactions } from "@shared/schema";
 
 test("Dashboard accepts repaired issuer pricing and all four separate Power lots use one dated close", async () => {
   const tag = `power-price-${randomUUID()}`;
@@ -45,6 +45,14 @@ test("Dashboard accepts repaired issuer pricing and all four separate Power lots
       { entityId: owners[2].id, companyName: "Triveni Power Transmission Ltd", quantity: 7533, purchaseValue: 2885139, currentValue: 4894943.4, ticker: "TRIVENIPT" },
       { entityId: owners[2].id, companyName: "TRIVENI POWER TRANSM", quantity: 11000, purchaseValue: 5888970.53, currentValue: null, ticker: "TRIVENI" },
     ].map(row => ({ ...row, snapshotId, currency: "INR", isin: "INE2WKE01011" }))).returning();
+    await db.insert(tradeTransactions).values(lots.map((lot, index) => ({
+      tenantId, portfolioId, entityId: lot.entityId, appliedHoldingId: lot.id,
+      name: lot.companyName, isin: lot.isin, currency: "INR",
+      action: index === 3 ? "BUY" : "MERGER_IN",
+      quantity: lot.quantity!, amount: index === 3 ? lot.purchaseValue! : 0,
+      tradeDate: index === 3 ? "2026-10-21" : "2026-07-28",
+    })));
+    const originalLedger = await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
     const priorValue = 11000 * 234.54;
     await saveDashboardValuationReading(tenantId, userId, {
       version: 1, scope: `${tenantId}::all::u0`, workspaceRevision: 0,
@@ -87,11 +95,16 @@ test("Dashboard accepts repaired issuer pricing and all four separate Power lots
     const retry = await fetch(`${base}/api/dashboard`);
     assert.equal(retry.status, 200);
     assert.equal((await retry.json() as any).totalValue, dashboard.totalValue);
+    assert.deepEqual(await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId)), lots,
+      "pricing and return reads must never rewrite approved position economics");
+    assert.deepEqual(await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId)), originalLedger,
+      "repeated valuation reads must neither replace allotments nor duplicate new purchases");
   } finally {
     if (server?.listening) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
     mock.restoreAll();
     mock.timers.reset();
     if (tenantId) await db.delete(auditLogs).where(eq(auditLogs.tenantId, tenantId));
+    if (tenantId) await db.delete(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
     if (snapshotId) await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
     if (portfolioId) await db.delete(snapshots).where(eq(snapshots.portfolioId, portfolioId));
     if (portfolioId) await db.delete(portfolios).where(eq(portfolios.id, portfolioId));

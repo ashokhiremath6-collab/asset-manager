@@ -219,6 +219,7 @@ import {
 import { partitionEquityEtfValue } from "@shared/equity-etf";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { isStrictIsoDate, projectLrsCurrentSnapshot } from "./lrs-entry-domain";
+import { projectCurrentStockValuation } from "./current-stock-valuation";
 import { retireLrsEntry } from "./lrs-entry-retirement";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
 import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES, propertyCloudLinkContent, propertyDocumentMetadata } from "./real-estate-vault";
@@ -9477,6 +9478,23 @@ export async function registerRoutes(
       ? await withTenantDbContext(getUserId(req), tenantId, tx => storage.getPmsCashFlows(portfolio.id, tx)) : [];
     const displayHoldings = portfolio.type === "DIRECT_EQUITY"
       ? projectDemergerDisplayDates(tenantId, holdings as any[], ledgerTransactions) : holdings;
+    const currentStockValues = portfolio.type === "DIRECT_EQUITY"
+      ? projectCurrentStockValuation({
+          holdings: displayHoldings, portfolio, snapshotDate: snap.asOfDate,
+          snapshotValue: snap.totalValue, now: new Date(),
+          quoteForHolding: h => {
+            const symbol = holdingSymbol.get(h.id);
+            return { symbol, quote: symbol ? liveQuotes[symbol] : undefined };
+          },
+          fxForCurrency: currency => currency === "INR"
+            ? {
+                status: "available", currency: "INR", rateToInr: 1,
+                requestedDate: currentIstIsoDate(), date: currentIstIsoDate(), source: "identity",
+              }
+            : liveFxByCurrency.get(currency),
+        }).holdings
+      : null;
+    const currentStockById = new Map(currentStockValues?.map(h => [h.id, h]));
     const enriched = displayHoldings.map((h: any) => {
       if (isRemovedStockHolding(h)) return { ...h, entityName: entityMap[h.entityId] || null };
       const match = companyMap[h.companyName.toLowerCase()] ||
@@ -9500,7 +9518,7 @@ export async function registerRoutes(
         ? snapshotNavOverlay.lookup(h)
         : null;
       const snapshotHoldingDate = h.__snapshotAsOfDate || snap.asOfDate || null;
-      const liveValuation = valueLiveHolding(
+      const liveValuation = currentStockById.get(h.id) ?? valueLiveHolding(
         { ...h, asOfDate: snapshotHoldingDate },
         portfolio,
         liveNav ? undefined : quote,
@@ -15910,21 +15928,21 @@ export async function registerRoutes(
       if (usesLivePricing) {
         let pricedHoldings = 0;
         let eligibleHoldings = 0;
+        const currentStock = projectCurrentStockValuation({
+          holdings, portfolio, snapshotDate: latest.asOfDate,
+          snapshotValue: canonicalSnapshotBaseValue(entry),
+          snapshotFxRate: fxRates[String(portfolio.currency || "INR").toUpperCase()] ?? null,
+          partial: isPartial, now: valuationNow,
+          quoteForHolding: h => {
+            const symbol = holdingQuoteSymbol(h, portfolio);
+            return { symbol, quote: symbol ? liveQuoteMap[symbol] : undefined };
+          },
+          fxForCurrency: currency => liveFxResults.get(currency),
+        });
         pValue = 0;
-        for (const h of holdings) {
+        for (const [index, h] of holdings.entries()) {
           if ((h.quantity || 0) > 0) eligibleHoldings++;
-          const sym = holdingQuoteSymbol(h, portfolio);
-          const quote = sym ? liveQuoteMap[sym] : undefined;
-          const investmentCurrency = resolveInvestmentCurrency(h, portfolio);
-          const valued = valueLiveHolding(
-            {
-              ...h,
-              asOfDate: h.__snapshotAsOfDate || h.asOfDate || null,
-            },
-            portfolio, quote,
-            investmentCurrency ? liveFxResults.get(investmentCurrency) : undefined,
-            { quoteSymbol: sym, now: valuationNow },
-          );
+          const valued = currentStock.holdings[index];
           const liveValue = !valued.livePricingUnavailableReason
             ? Number(valued.currentValue)
             : null;
@@ -15939,14 +15957,7 @@ export async function registerRoutes(
           pValue += Number(h.currentValue || 0);
         }
         valuationSource = classifyValuationSource(pricedHoldings, eligibleHoldings);
-        const headerCurrency = String(portfolio.currency || "INR").toUpperCase();
-        liveInrProjection = aggregateHoldingInrProjection({
-          holdings,
-          snapshotValue: canonicalSnapshotBaseValue(entry),
-          snapshotCurrency: headerCurrency,
-          snapshotFxRate: fxRates[headerCurrency] ?? null,
-          partial: isPartial,
-        });
+        liveInrProjection = currentStock.projection;
         if (!liveInrProjection.valuationComplete) {
           livePricingWarnings.push(`${portfolio.name}: INR valuation is incomplete`);
           dashboardValuationComplete = false;
