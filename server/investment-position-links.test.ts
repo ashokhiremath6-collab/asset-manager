@@ -17,6 +17,29 @@ const retired = { ...purchase, id: "wrong-date", appliedHoldingId: "missing-old-
   tradeDate: "2020-01-01", correctionOfTransactionId: null };
 const reversal = { ...retired, id: "reversal", action: "SELL", amount: -287708.94,
   reversalOfTransactionId: retired.id };
+
+test("an exact legacy acquisition survives a copied explicit root, but not an unrelated cycle", () => {
+  const source = { ...original, id: "legacy", positionId: null };
+  const root = { ...source, id: "root" };
+  const copy = { ...current, positionId: root.id };
+  const trade = { ...purchase, appliedHoldingId: source.id };
+  const project = (targets: any[], sources: any[] = [source, root]) =>
+    projectInvestmentPositionLinks(targets, sources, [trade], true, true)[0];
+  assert.equal(project([copy]).appliedHoldingId, current.id);
+  assert.equal(project([copy], [source]).positionLinkBlocked, true);
+  for (const change of [
+    { entityId: "other" }, { currency: "USD" }, { portfolioId: "other" },
+    { isin: "OTHER" }, { accountId: "different-folio" }, { positionId: "fresh-cycle" },
+    { rawRowJson: { __removedDirectStock: true } },
+  ]) assert.equal(project([{ ...copy, ...change }]).positionLinkBlocked, true);
+  assert.equal(project([copy, { ...copy, id: "ambiguous-copy" }]).positionLinkBlocked, true);
+  assert.equal(project([copy], [{ ...source, positionId: "separate-root" }, root]).positionLinkBlocked, true);
+  for (const change of [{ quantity: 1 }, { purchaseValue: 1 }, { purchaseDate: "2024-01-01" }]) {
+    assert.equal(project([copy], [{ ...source, ...change }, root]).positionLinkBlocked, true);
+  }
+  // Changes after acquisition belong to the same root, not an invented exit.
+  assert.equal(project([{ ...copy, quantity: 10, purchaseValue: 100 }]).appliedHoldingId, current.id);
+});
 const report = (transactions: any[], holding = current) => {
   const performance = calculateMfHoldingPerformance({
     holding, portfolioId: "book", transactions, allowIdentityMatch: true,

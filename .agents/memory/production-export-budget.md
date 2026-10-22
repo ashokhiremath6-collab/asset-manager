@@ -14,3 +14,9 @@ Do not export complete transaction objects containing embedded statement evidenc
 **Why:** Repeated embedded evidence can exceed the execution notebook's 32 MiB memory limit and reset its retained state, even when only a modest number of transactions is selected.
 
 **How to apply:** Select the required financial, identity, correction-chain and settlement-link fields explicitly. Fetch individual source-evidence records separately only when a specific blocker requires them.
+
+The callback budget counts the escaped SQL result and the subsequent JSON file write together, not just the final file size.
+
+**Why:** Concurrent exports that individually fit can exceed the combined execution budget before any file write completes.
+
+**How to apply:** Strip null fields where absence has the same meaning, keep pages small, and serialize a few bounded pages per execution. Offline replays must preserve production ordering, especially latest-version-first approval receipts; an older receipt can produce a misleading financial discrepancy.

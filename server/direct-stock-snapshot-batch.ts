@@ -4,6 +4,7 @@ import { reviewedInvestecHolding, reviewedInvestecSnapshot } from "./reviewed-in
 import { reviewedVarunPurchaseCost } from "./reviewed-varun-purchase-cost";
 import { reviewedGmrHolding } from "./reviewed-gmr-history";
 import { reviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
+import { restoreReviewedTriveniAllotments, reviewedTriveniSnapshot } from "./reviewed-triveni-continuity";
 
 /** Raw evidence only: retain empty snapshots, owner slices and HISTORY_ONLY rows. */
 export async function loadDirectStockSnapshotBatch(tx: any, tenantId: string, portfolioIds: string[]) {
@@ -21,7 +22,7 @@ export async function loadDirectStockSnapshotBatch(tx: any, tenantId: string, po
     if (!row.snapshot.portfolioId) continue;
     let entry = bySnapshot.get(row.snapshot.id);
     if (!entry) {
-      entry = { latest: reviewedInvestecSnapshot(row.snapshot), holdings: [] };
+      entry = { latest: reviewedTriveniSnapshot(reviewedInvestecSnapshot(row.snapshot)), holdings: [] };
       bySnapshot.set(row.snapshot.id, entry);
       const entries = byPortfolio.get(row.snapshot.portfolioId) || [];
       entries.push(entry);
@@ -31,6 +32,14 @@ export async function loadDirectStockSnapshotBatch(tx: any, tenantId: string, po
     // storage getters; batching must not replace reviewed costs or history.
     if (row.holding) entry.holdings.push(reviewedClosedAstecIrbHolding(
       reviewedGmrHolding(reviewedVarunPurchaseCost(reviewedInvestecHolding(row.holding)))));
+  }
+  // The batched report reader must return the same recovered positions/costs
+  // as storage.getHoldingsBySnapshot. Evidence stays inside its owning book.
+  for (const entries of byPortfolio.values()) {
+    const evidence = entries.flatMap(entry => entry.holdings);
+    for (const entry of entries) {
+      entry.holdings = restoreReviewedTriveniAllotments(entry.holdings, evidence);
+    }
   }
   return byPortfolio;
 }

@@ -11,6 +11,14 @@ Restoring a copied demerger book must preserve both the received allotments and 
 
 **How to apply:** Verify quantities, retained and received costs, actual later purchases and current quotes together. Exact saved source-row lineage can establish continuity for legacy rows with no ISIN; do not substitute fuzzy name matching or overwrite later statements/corrections.
 
+## Portfolio return versus individual allocation
+
+A discrepancy in an internal demerger cost split need not exclude both companies from their combined portfolio XIRR. Individual allocation-attributed returns may remain unavailable.
+
+**Why:** Actual acquisition payments, sale proceeds and the two dated ending values determine the combined return; transferring cost between companies does not create an external payment.
+
+**How to apply:** Require the intact scoped corporate action, complete real cash-flow history and reconciled eligible/current quantities on both sides before allowing the combined flows. Keep cost discrepancies explicit for individual returns. Bulk and single-snapshot readers must apply the same approved position recovery, and copied positions must retain approved corporate-action permissions through their explicit roots.
+
 Triveni Power's later contract-note purchase is additional to its previously recorded demerger allotments, not documentary confirmation of those allotments.
 
 **Why:** On 2026-10-22 the user explicitly clarified this after the older allotments disappeared from the current view. Matching security identity alone does not establish that two records describe the same economic event.

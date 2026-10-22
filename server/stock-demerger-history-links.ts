@@ -46,7 +46,7 @@ function retainedLegs(tenantId: string, current: InvestmentPosition[], trades: L
   return selectCurrentLedgerVersions(trades as Leg[]).filter(row =>
     row.tenantId === tenantId && row.action === "MERGER_OUT" &&
     row.evidenceJson?.merger?.actionType === "DEMERGER" && row.linkedEventId &&
-    current.some(h => h.id === row.appliedHoldingId && h.portfolioId === row.portfolioId &&
+    current.some(h => (h.id === row.appliedHoldingId || h.positionId === row.appliedHoldingId) && h.portfolioId === row.portfolioId &&
       h.entityId === row.entityId && currency(h.currency) === currency(row.currency) &&
       (h.rawRowJson as any)?.mergerEventId === row.linkedEventId));
 }
@@ -61,15 +61,16 @@ export function projectDemergerLinkCheckpoints(
 ): InvestmentPosition[] {
   const legs = retainedLegs(tenantId, current, trades);
   return current.map(h => {
-    const actions = legs.filter(row => row.appliedHoldingId === h.id);
+    const actions = legs.filter(row => row.appliedHoldingId === h.id || row.appliedHoldingId === h.positionId);
     if (actions.length !== 1) return h;
     const eventId = actions[0].linkedEventId;
-    const checkpoints = corrections.filter(c => c.tenantId === tenantId && c.holdingId === h.id &&
+    const checkpointId = actions[0].appliedHoldingId!;
+    const checkpoints = corrections.filter(c => c.tenantId === tenantId && c.holdingId === checkpointId &&
       c.afterValues?.rawRowJson?.mergerEventId === eventId &&
       c.beforeValues?.rawRowJson?.mergerEventId !== eventId);
     if (checkpoints.length !== 1) return h;
     const before = checkpoints[0].beforeValues;
-    if (before?.id !== h.id || before.entityId !== h.entityId ||
+    if (before?.id !== checkpointId || before.entityId !== h.entityId ||
       currency(before.currency) !== currency(h.currency) ||
       before.companyName !== h.companyName ||
       assetDateToIso(before.purchaseDate) !== assetDateToIso((h as any).purchaseDate) ||

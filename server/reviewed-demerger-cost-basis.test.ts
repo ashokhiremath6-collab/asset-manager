@@ -7,6 +7,7 @@ import { prepareDirectStockWorkingHistory } from "./direct-stock-working-history
 import { projectLockedStockLedger } from "./stock-history-locks";
 import { projectDemergerDisplayDates } from "./stock-demerger-history-links";
 import { demergerStockAssignments } from "./demerger-stock-category";
+import { calculateXIRR } from "@shared/xirr";
 
 const scope = { tenantId: approval.tenantId, entityId: approval.entityId,
   portfolioId: approval.portfolioId, currency: "INR" };
@@ -200,4 +201,31 @@ test("FIFO fails closed on unknown same-day purchase ordering and oversales", ()
   assert.throws(() => replayDemergerHistory([
     f.rows[0], { ...f.rows[5], quantity: 20000 },
   ], "2026-07-22", 0, undefined, "FIFO"), /Sales exceed/);
+});
+
+test("a cost allocation gap keeps individual returns unavailable, but does not erase actual cash from portfolio XIRR", () => {
+  const f = fixture(3000);
+  const result = report(f).currencies[0];
+  assert.ok(result.securities.every(s => s.xirrPct == null && s.demergerPortfolioFlowsVerified));
+  const expected = calculateXIRR([
+    ...f.rows.map(r => ({ date: new Date(`${r.tradeDate}T00:00:00Z`),
+      amount: r.action === "BUY" ? -r.amount : r.amount })),
+    { date: new Date("2026-09-15T00:00:00Z"), amount: f.holdings.reduce((n, h) => n + h.currentValue, 0) },
+  ]);
+  assert.notEqual(expected, null);
+  assert.ok(Math.abs(result.consolidated.xirrPct! - expected! * 100) < 1e-8);
+  const incomplete = report({ ...f, holdings: f.holdings.map(h => ({ ...h, quantity: h.quantity + 1 })) });
+  assert.equal(incomplete.currencies[0].securities.some(s => s.demergerPortfolioFlowsVerified), false);
+});
+
+test("the exact approved demerger stays permitted after its positions are copied with explicit roots", () => {
+  const f = fixture();
+  const copied = f.holdings.map(h => ({ ...h, id: `copy:${h.id}`, positionId: h.id }));
+  const rows = f.trades.map(r => ({ ...r, appliedHoldingId: `copy:${r.appliedHoldingId}` }));
+  const legs = rows.filter(r => "linkedEventId" in r);
+  assert.ok(legs.every(leg => isReviewedDemergerLeg(leg, rows, copied)));
+  assert.equal(isReviewedDemergerLeg(legs[0], rows,
+    [...copied, { ...copied[0], id: "second-copy" }]), false);
+  assert.equal(isReviewedDemergerLeg(legs[0], rows,
+    copied.map(h => ({ ...h, entityId: "foreign-owner" }))), false);
 });

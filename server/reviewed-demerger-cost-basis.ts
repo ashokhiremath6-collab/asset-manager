@@ -23,7 +23,7 @@ export const reviewedFifoDemerger = Object.freeze({
  */
 export function isReviewedDemergerLeg(
   row: Partial<DirectEquityLedgerRow>, rows: Partial<DirectEquityLedgerRow>[],
-  holdings: Array<{ id?: string; entityId?: string | null; portfolioId?: string | null;
+  holdings: Array<{ id?: string; positionId?: string | null; entityId?: string | null; portfolioId?: string | null;
     currency?: string | null; isin?: string | null }>,
 ): boolean {
   const a = reviewedFifoDemerger;
@@ -32,8 +32,10 @@ export function isReviewedDemergerLeg(
     row.portfolioId !== a.portfolioId || row.currency !== "INR" ||
     row.linkedEventId !== a.linkedEventId || row.reversalOfTransactionId ||
     row.correctionOfTransactionId) return false;
-  const source = holdings.find(h => h.id === a.sourceHoldingId);
-  const target = holdings.find(h => h.id === a.receivingHoldingId);
+  const sources = holdings.filter(h => h.id === a.sourceHoldingId || h.positionId === a.sourceHoldingId);
+  const targets = holdings.filter(h => h.id === a.receivingHoldingId || h.positionId === a.receivingHoldingId);
+  if (sources.length !== 1 || targets.length !== 1) return false;
+  const source = sources[0], target = targets[0];
   if (!source || !target || [source, target].some(h => h.entityId !== a.entityId ||
     h.portfolioId !== a.portfolioId || (h.currency || "INR") !== "INR")) return false;
   const legs = rows.filter(r => r.linkedEventId === a.linkedEventId);
@@ -43,7 +45,7 @@ export function isReviewedDemergerLeg(
   if (!out || !retained || !received) return false;
   const evidence = out.evidenceJson?.merger;
   if (evidence?.actionType !== "DEMERGER" ||
-    evidence.sourceHoldingId !== source.id || evidence.newIsin !== target.isin ||
+    evidence.sourceHoldingId !== a.sourceHoldingId || evidence.newIsin !== target.isin ||
     !Number.isFinite(Number(evidence.oldQuantity)) || !Number.isFinite(Number(evidence.receivedQuantity)) ||
     evidence.oldQuantity <= 0 || evidence.receivedQuantity <= 0 ||
     !Number.isFinite(Number(evidence.costAllocationPercent)) ||

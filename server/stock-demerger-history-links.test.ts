@@ -30,6 +30,15 @@ const trades = [
 ];
 const corrections = [{ tenantId: scope.tenantId, holdingId: parent.id, beforeValues: before, afterValues: parent }];
 
+test("a copied retained position uses its original approved pre-demerger checkpoint for linking only", () => {
+  const copy = { ...parent, id: "copied-parent", positionId: parent.id };
+  const [checkpoint] = projectDemergerLinkCheckpoints(scope.tenantId, [copy, child], trades, corrections);
+  assert.equal(checkpoint.id, copy.id);
+  assert.equal((checkpoint as any).purchaseValue, before.purchaseValue);
+  assert.equal((checkpoint as any).quantity, before.quantity);
+  assert.equal(copy.purchaseValue, parent.purchaseValue);
+});
+
 test("allotment date display preserves original dates, financial fields and XIRR even when cost coverage is unavailable", () => {
   const holdings = [parent, child];
   const display = projectDemergerDisplayDates(scope.tenantId, holdings, trades);

@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
+import { assetDateToIso } from "@shared/asset-date";
 import { randomUUID } from "node:crypto";
 import { contractNoteImports, equityHoldings, fundHistoryLinks, portfolios, snapshots } from "@shared/schema";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
@@ -78,6 +79,30 @@ export function projectInvestmentPositionLinks<T extends LinkedTrade>(
     if (trade.isin && isin(source) && clean(trade.isin) !== isin(source)) return blocked;
     let candidates = current.filter(h => sameInvestmentPosition(h, source)
       && (!h.positionId || h.positionId === (source.positionId || source.id)));
+    // Legacy snapshots predate position IDs. A later copy can already have an
+    // explicit root without making the exact earlier source a separate exit.
+    // Require the saved root plus unchanged acquisition economics; an ISIN or
+    // similar name alone is not sufficient to attach a separate cycle.
+    if (!candidates.length && allowLegacyStockCopies && !source.positionId) {
+      const exactEconomics = (a: any, b: any) => scope(a) === scope(b)
+        && !isRemovedStockHolding(a) && !isRemovedStockHolding(b)
+        && folio(a) === folio(b)
+        && (!isin(a) || !isin(b) || isin(a) === isin(b))
+        && (!a.securityId || !b.securityId || a.securityId === b.securityId)
+        && clean(a.companyName) === clean(b.companyName) && !!clean(a.companyName)
+        && !!assetDateToIso(a.purchaseDate) && assetDateToIso(a.purchaseDate) === assetDateToIso(b.purchaseDate)
+        && Number(a.quantity) > 0 && Number(a.quantity) === Number(b.quantity)
+        && Number(a.purchaseValue) > 0 && Number(a.purchaseValue) === Number(b.purchaseValue);
+      candidates = current.filter(h => {
+        const root = h.positionId ? sourceById.get(h.positionId) : undefined;
+        return root && scope(root) === scope(h) && !isRemovedStockHolding(root)
+          && !isRemovedStockHolding(h) && folio(root) === folio(h)
+          && (!root.positionId || root.positionId === h.positionId)
+          && (!isin(root) || !isin(h) || isin(root) === isin(h))
+          && (!root.securityId || !h.securityId || root.securityId === h.securityId)
+          && (exactEconomics(source, root) || exactEconomics(source, h));
+      });
+    }
     if (!candidates.length && allowLegacyStockCopies && !(trade as any).contractNoteImportId && !trade.isin && !trade.ticker) {
       const copies = current.filter(h => isExactLegacyStockCopy(source as any, h as any));
       const competingSources = sources.filter(h => h.id !== source.id &&
@@ -140,8 +165,11 @@ export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
   }
   const currentIds = new Set(current.map(h => h.id));
   const books = new Set(current.map(h => h.portfolioId).filter(Boolean));
-  const ids = [...new Set(trades.filter(t => (preserveExitedStockIdentity || books.has(t.portfolioId)) && t.appliedHoldingId &&
-    !currentIds.has(t.appliedHoldingId)).map(t => t.appliedHoldingId!))];
+  const ids = [...new Set([
+    ...trades.filter(t => (preserveExitedStockIdentity || books.has(t.portfolioId)) && t.appliedHoldingId &&
+      !currentIds.has(t.appliedHoldingId)).map(t => t.appliedHoldingId!),
+    ...(allowLegacyStockCopies ? current.map(h => h.positionId).filter((id): id is string => !!id) : []),
+  ])];
   const noteIds = [...new Set(trades.filter(t => !t.appliedHoldingId && t.contractNoteImportId).map(t => t.contractNoteImportId!))];
   const notes = noteIds.length ? await tx.select().from(contractNoteImports).where(and(
     eq(contractNoteImports.tenantId, tenantId), inArray(contractNoteImports.id, noteIds),
@@ -173,6 +201,9 @@ export async function resolveInvestmentPositionLinks<T extends LinkedTrade>(
   });
   const reviewed = projectReviewedNotePositionLinks(tenantId, trades, notes, sources);
   const referenced = new Set(reviewed.map(row => row.appliedHoldingId).filter(Boolean));
+  if (allowLegacyStockCopies) for (const holding of current) {
+    if (holding.positionId) referenced.add(holding.positionId);
+  }
   const retained = sources.filter(h => referenced.has(h.id));
   const projected = reviewProjection ? reviewProjection(retained, reviewed) : { sources: retained, trades: reviewed };
   return projectInvestmentPositionLinks(current, projected.sources, projected.trades, preserveExitedStockIdentity, allowLegacyStockCopies);

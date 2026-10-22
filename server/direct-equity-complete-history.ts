@@ -102,6 +102,8 @@ export type CompleteHistoryReconciliation = {
 export type CompleteHistorySecurity = {
   corporateActionHoldingIds?: string[];
   demergerFlowsVerified?: boolean;
+  /** Complete actual cash flows across both sides; individual cost allocation may still need review. */
+  demergerPortfolioFlowsVerified?: boolean;
   positionCost?: number | null;
   /** Optional read-only input for dated position reconstruction, never new trades. */
   workingHistory?: {
@@ -771,7 +773,8 @@ export function buildDirectEquityCompleteHistory(input: {
 export function summarizeDirectEquityHistory(rows: CompleteHistorySecurity[], entityId: string | null, entityName: string): CompleteHistoryEntity {
   // Coverage changes only the combined return, never a position's history or
   // financial totals. Exclude the whole unavailable group, including its mark.
-  const included = rows.filter(r => (r.xirrPct != null && Number.isFinite(r.xirrPct)) || r.demergerFlowsVerified);
+  const included = rows.filter(r => (r.xirrPct != null && Number.isFinite(r.xirrPct))
+    || r.demergerFlowsVerified || r.demergerPortfolioFlowsVerified);
   const events = included.flatMap(r => r.flows.flatMap(f => f.sourceTransactionIds.map(id => ({ date: f.date, amount: f.amount / f.sourceTransactionIds.length, id }))));
   const flows = aggregateFlows(events);
   const rate = calculateXIRR(flows.map(f => ({ date: new Date(`${f.date}T00:00:00Z`), amount: f.amount })));

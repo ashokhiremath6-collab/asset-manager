@@ -211,19 +211,25 @@ export function attributeDemergerReturns(securities: CompleteHistorySecurity[], 
       const costBasis = reviewedDemergerCostBasis(out, received);
       const replay = replayDemergerHistory(originRows, input.eligibilityDate || input.mergerDate,
         input.costAllocationPercent, undefined, costBasis);
-      if (!closeStockNumber(replay.eligible.quantity, input.oldQuantity) || !costMatches(replay.eligible.cost, input.originalCost))
+      if (!closeStockNumber(replay.eligible.quantity, input.oldQuantity))
         reject("Acquisition history does not reconcile to the reviewed eligible position.");
-      const allocation = replay.allocatedLots.filter(l => l.cost > 0);
-      const allocatedCost = input.originalCost * input.costAllocationPercent / 100;
-      if (!closeStockNumber(Number(received.evidenceJson.carriedCost) + Number(out.evidenceJson.fractionalCost), allocatedCost) ||
-        !closeStockNumber(Number(retained.evidenceJson.carriedCost), input.originalCost - allocatedCost))
-        reject("The original and receiving cost allocations do not conserve acquisition cost.");
       const childReplay = replayDemergerHistory(targetRows, input.eligibilityDate || input.mergerDate, 0,
         { date: input.mergerDate, quantity: input.receivedQuantity, cost: Number(received.evidenceJson.carriedCost) },
         costBasis);
       if (!closeStockNumber(replay.current.quantity, source.quantityReconciliation.currentQuantity) ||
         !closeStockNumber(childReplay.current.quantity, target.quantityReconciliation.currentQuantity))
         reject("Later trades do not reconcile to the current holdings.");
+      // Internal cost allocation is not an external payment. With both sides'
+      // units, actual payments and dated marks verified, portfolio XIRR uses
+      // those real flows even if individual attribution still needs cost review.
+      source.demergerPortfolioFlowsVerified = target.demergerPortfolioFlowsVerified = true;
+      if (!costMatches(replay.eligible.cost, input.originalCost))
+        reject("Acquisition history does not reconcile to the reviewed eligible position.");
+      const allocation = replay.allocatedLots.filter(l => l.cost > 0);
+      const allocatedCost = input.originalCost * input.costAllocationPercent / 100;
+      if (!closeStockNumber(Number(received.evidenceJson.carriedCost) + Number(out.evidenceJson.fractionalCost), allocatedCost) ||
+        !closeStockNumber(Number(retained.evidenceJson.carriedCost), input.originalCost - allocatedCost))
+        reject("The original and receiving cost allocations do not conserve acquisition cost.");
       if ((source.positionCost != null && !costMatches(replay.current.cost, source.positionCost)) ||
         (target.positionCost != null && !costMatches(childReplay.current.cost, target.positionCost)))
         reject("Current acquisition basis does not reconcile to allocated and replayed history.");
