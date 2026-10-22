@@ -5,6 +5,7 @@ import {
   type DashboardValuationReading, type DashboardReadingPosition,
 } from "@shared/dashboard-valuation-reading";
 import { dashboardReadingPosition } from "./dashboard-valuation-reading";
+import { valueLiveHolding } from "./live-holding-valuation";
 
 const position = (patch: Partial<DashboardReadingPosition> = {}): DashboardReadingPosition => ({
   key: "account:stock", name: "Stock", owner: "Owner", assetClass: "Direct Equity",
@@ -106,6 +107,35 @@ test("a price or FX date regression is blocked only for unchanged source and qua
   assert.deepEqual(dashboardReadingRegressions(reading([position({ valueInr: 900, fxDate: null })]), old), ["Stock"]);
   assert.deepEqual(dashboardReadingRegressions(reading([position({ valueInr: 900, priceDate: "2026-10-21" })]), old), []);
   assert.deepEqual(dashboardReadingRegressions(reading([position({ valueInr: 900, priceDate: "2026-10-19", sourceRecord: "new-statement" })]), old), []);
+});
+
+test("verified issuer-price correction is accepted once without disabling later regression checks", () => {
+  const source = {
+    id: "new-buy", snapshotId: "reviewed-book", companyName: "TRIVENI POWER TRANSM",
+    isin: "INE2WKE01011", ticker: "TRIVENI", quantity: 11000, currency: "INR",
+    purchaseValue: 5888970.53, asOfDate: "2026-10-21",
+  };
+  const fx = { status: "available" as const, currency: "INR", rateToInr: 1,
+    requestedDate: "2026-10-22", date: "2026-10-22", source: "identity" };
+  const now = new Date("2026-10-22T14:00:00Z");
+  const valued = valueLiveHolding(source, { currency: "INR" }, {
+    price: 505.35, currency: "INR", observedAt: "2026-10-21T03:45:00Z", priceBasis: "completed-close",
+  }, fx, { quoteSymbol: "TRIVENIPT.NS", now });
+  assert.equal(valued.currentValueInr, 5558850);
+  assert.equal(valued.purchaseValue, source.purchaseValue);
+  const corrected = dashboardReadingPosition(valued, "Direct Equity", "book", "owner", 1);
+  const old = { ...corrected, sourceRecord: "reviewed-book", price: 234.54,
+    priceDate: "2026-10-22", fxDate: "2026-10-22", valueInr: 2580000 };
+  assert.match(corrected.sourceRecord, /quote-identity:INE2WKE01011:TRIVENI.NS->TRIVENIPT.NS/);
+  assert.deepEqual(dashboardReadingRegressions(reading([corrected]), reading([old])), []);
+  assert.deepEqual(dashboardReadingRegressions(reading([{
+    ...corrected, priceDate: "2026-10-20", valueInr: 5500000,
+  }]), reading([corrected])), ["TRIVENI POWER TRANSM"]);
+  const fallback = dashboardReadingPosition({ ...source, currentValue: 5000000,
+    pricingIdentityCorrection: valued.pricingIdentityCorrection,
+    valuation: { source: "statement", asOfDate: "2026-10-20", currency: "INR" },
+  }, "Direct Equity", "book", "owner", 1);
+  assert.equal(fallback.sourceRecord, "reviewed-book", "a statement fallback cannot claim a verified price repair");
 });
 
 test("classification transfers preserve the whole-portfolio total and show both class differences", () => {

@@ -3,6 +3,12 @@ name: Current-value aggregation parity
 description: Canonical current-value rules shared by Dashboard, Family Summary, and future wealth totals.
 ---
 
+Verified corrections of the priced security are changes of evidence identity, not backward movements in the same price series. Preserve that distinction in accepted Dashboard readings; continue rejecting genuine date regressions within the corrected series.
+
+**Why:** A broker abbreviation can carry a parent's valid ticker even when the holding's verified ISIN identifies a separately listed company. Switching to that company's older available close is a legitimate identity repair, not a reason to reject the Dashboard forever.
+
+**How to apply:** Require curated/approved identifier evidence, retain the original financial transactions, audit the source change, and test the real Dashboard and holdings endpoints together. Separate lots of one verified issuer must remain separate without blocking pricing merely because their headings differ.
+
 Every current-value surface must apply the same ordered policy: tenant corrections before selection, canonical duplicate/current-snapshot selection, current-view supersession, tombstone removal, native-currency valuation, exactly one INR conversion, then holding-owner allocation with only the unexplained residual assigned to the primary fallback. Supersession must see authoritative rows even when they are tombstoned; remove them only after they have suppressed matching legacy rows. Shared portfolio types may merge each included owner's newest eligible statement slice; PMS is full-replacement and must use only its newest eligible statement, with owner filtering confined to that statement. Owner-filterable detail lists must expose current slices separately while preserving the all-owner total and assigning a complete snapshot's headline residual to its portfolio-owner fallback. Materialize each source portfolio's owner fallback before merging same-name portfolios. Status inclusion and asset-class identity, including Alternatives subcategories, must also remain shared.
 
 **Why:** Independent endpoint logic previously allowed one surface to keep stale or superseded rows, ignore corrections, double-convert currency, collapse categories, or place a correct grand total under the wrong family member. Removing a reconciled DBS row before supersession also resurrected the legacy row it was meant to replace.

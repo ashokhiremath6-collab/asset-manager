@@ -48,7 +48,12 @@ export function dashboardReadingPosition(
     name: String(row.companyName || row.fundName || row.name || row.propertyName || row.id),
     assetClass, owner,
     valueInr: number(row.currentValueInr) ?? (native != null && rate != null ? native * rate : 0),
-    quantity, sourceRecord: String(row.snapshotId || row.sourceSnapshotId || row.id),
+    // An explicitly verified security-price correction is new source evidence,
+    // not an older observation of the previously (incorrectly) priced security.
+    // Keep the marker stable so subsequent genuine date regressions still fail.
+    quantity, sourceRecord: String(row.snapshotId || row.sourceSnapshotId || row.id) +
+      (mark?.source === "market-close" && row.pricingIdentityCorrection
+        ? `::quote-identity:${row.pricingIdentityCorrection}` : ""),
     price, priceDate: assetDateToIso(mark?.asOfDate || row.navAsOfDate ||
       row.priceDate || row.sourceAsOfDate || row.__snapshotAsOfDate),
     fxRate: rate, fxDate: assetDateToIso(row.fxDate || row.fxRateDate || mark?.fx?.asOfDate),

@@ -3,6 +3,7 @@ import type { DatedFxResult } from "./dated-fx";
 import { resolveInvestmentCurrency } from "@shared/investment-currency";
 import { assetDateToIso } from "@shared/asset-date";
 import { buildValuationMark, type ValuationFxMark, type ValuationMark } from "@shared/valuation-mark";
+import { verifiedQuoteIdentityCorrection } from "./live-quote-symbol";
 
 export type LiveHoldingValuation = Record<string, unknown> & {
   fxRateToInr: number | null;
@@ -149,6 +150,7 @@ export function valueLiveHolding(
   }, now);
   const base = {
     ...holding,
+    pricingIdentityCorrection: null,
     statementCurrentValue: storedCurrentValue,
     fxRateToInr: rateToInr,
     fxRateDate: investmentCurrency === "INR"
@@ -213,6 +215,7 @@ export function valueLiveHolding(
     return { ...base, livePricingUnavailableReason: "Holding quantity is invalid" };
   }
   const nativeMarketPrice = quote.price;
+  const pricingIdentityCorrection = verifiedQuoteIdentityCorrection(holding, quoteSymbol);
   const nativeCurrentValue = nativeMarketPrice * quantity;
   const currentValueInr = toInr(nativeCurrentValue);
   const liveValuation = buildValuationMark({
@@ -244,6 +247,7 @@ export function valueLiveHolding(
       ? { marketPrice: toInr(nativeMarketPrice), currentValue: currentValueInr }
       : { marketPrice: nativeMarketPrice, currentValue: nativeCurrentValue }),
     nativeMarketPrice,
+    pricingIdentityCorrection,
     nativeCurrentValue,
     currentValueInr,
     valuation: liveValuation,
@@ -289,7 +293,8 @@ export function aggregateHoldingInrProjection(input: {
     String(holding.currency || snapshotCurrency).trim().toUpperCase() === snapshotCurrency);
   if (!input.partial && allComparableToHeader && snapshotValue != null && snapshotFxRate != null) {
     const storedRows = input.holdings.map(holding =>
-      finiteNumber(holding.statementCurrentValue ?? holding.currentValue));
+      finiteNumber(Object.prototype.hasOwnProperty.call(holding, "statementCurrentValue")
+        ? holding.statementCurrentValue : holding.currentValue));
     if (storedRows.every((value) => value != null)) {
       const storedSum = storedRows.reduce<number>((sum, value) => sum + (value ?? 0), 0);
       residualValueInr = rounded((snapshotValue - storedSum) * snapshotFxRate);

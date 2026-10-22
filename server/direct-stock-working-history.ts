@@ -6,6 +6,7 @@ import { explicitInvestmentLinkIssue, matchesInvestmentHistoryRow } from "./inve
 import { projectClosedStockLedgerHistory } from "./closed-stock-ledger-history";
 import { projectReviewedClosedStockPurchases } from "./reviewed-closed-stock-purchase";
 import { projectReviewedEstimatedClosedStockPurchases } from "./reviewed-estimated-closed-stock-purchase";
+import { sharesVerifiedListedIdentity } from "./live-quote-symbol";
 
 type Holding = DirectEquityHoldingRow & { portfolioId?: string | null; purchaseDate?: string | null; rawRowJson?: any };
 
@@ -15,7 +16,8 @@ export function markDirectStockIdentityConflicts<T extends Holding>(holdings: T[
     const peers = holdings.filter(other => !isRemovedStockHolding(other as any) && other.id !== h.id && other.portfolioId === h.portfolioId &&
       (other.entityId || null) === (h.entityId || null) && other.currency === h.currency &&
       !!h.isin && clean(other.isin) === clean(h.isin));
-    const collision = peers.some(other => clean(other.companyName) !== clean(h.companyName));
+    const collision = peers.some(other => clean(other.companyName) !== clean(h.companyName) &&
+      !sharesVerifiedListedIdentity(h, other));
     const shadow = !h.entityId && holdings.some(other => !isRemovedStockHolding(other as any) && !!other.entityId &&
       other.portfolioId === h.portfolioId && other.currency === h.currency &&
       clean(other.companyName) === clean(h.companyName) && Number(other.quantity) === Number(h.quantity));

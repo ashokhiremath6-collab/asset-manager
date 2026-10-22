@@ -8,6 +8,20 @@ const holding = { id: "h", portfolioId: "p", entityId: "owner", companyName: "Ex
   currency: "INR", quantity: 100, currentValue: 12000, purchaseValue: 10000, purchaseDate: "2024-01-01", terminalDate: "2024-12-31" };
 const buy = { id: "buy", portfolioId: "p", entityId: "owner", appliedHoldingId: "h", isin: "ISIN1",
   currency: "INR", action: "BUY", quantity: 100, amount: 10000, tradeDate: "2024-01-01" };
+test("verified broker alias does not block separate Triveni allotment and purchase lots", () => {
+  const lots = markDirectStockIdentityConflicts([
+    { ...holding, id: "allotment", companyName: "Triveni Power Transmission Ltd", isin: "INE2WKE01011", quantity: 7533 },
+    { ...holding, id: "new-buy", companyName: "TRIVENI POWER TRANSM", isin: "INE2WKE01011", quantity: 11000 },
+  ]);
+  assert.equal(lots.length, 2);
+  assert.equal(lots[0].workingHistoryIssue, undefined);
+  assert.equal(lots[1].workingHistoryIssue, undefined);
+  assert.equal(lots.reduce((sum, row) => sum + row.quantity, 0), 18533);
+  const conflicting = markDirectStockIdentityConflicts([
+    lots[0], { ...lots[1], companyName: "Triveni Engineering & Industries Ltd." },
+  ]);
+  assert.ok(conflicting.every(row => row.workingHistoryIssue));
+});
 function parity(rows: any[], h = holding) {
   const position = calculateStockHoldingPerformance({
     holding: h, portfolioId: "p", transactions: rows, allowIdentityMatch: true,

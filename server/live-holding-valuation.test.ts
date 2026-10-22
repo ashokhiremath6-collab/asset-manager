@@ -7,6 +7,19 @@ const fx = (currency: string, rate: number) => ({
   requestedDate: "2025-06-10", date: "2025-06-10", source: "public daily close",
 });
 
+test("a genuinely missing statement value cannot become a negative residual after repricing", () => {
+  const result = aggregateHoldingInrProjection({
+    holdings: [
+      { currency: "INR", statementCurrentValue: 1000, currentValue: 1100, currentValueInr: 1100 },
+      { currency: "INR", statementCurrentValue: null, currentValue: 500, currentValueInr: 500 },
+    ],
+    snapshotValue: 1000, snapshotCurrency: "INR", snapshotFxRate: 1,
+  });
+  assert.equal(result.totalValueInr, 1600);
+  assert.equal(result.residualValueInr, 0);
+  assert.equal(result.valuationComplete, true);
+});
+
 test("DBS INR wrapper prices native USD once and preserves INR basis", () => {
   const result = valueLiveHolding({
     currency: "INR", quantity: 100, purchaseValue: 70000, currentValue: 80000,

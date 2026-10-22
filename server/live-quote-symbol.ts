@@ -18,7 +18,7 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "TRIVENI.NS", isin: "INE256C01024", names: ["Triveni Engineering & Industries Ltd.", "Triveni Engineering and Industries"] },
   // BSE listing notice 20261008-31 confirms this is the demerged issuer,
   // not Triveni Turbine (a different listed company).
-  { ticker: "TRIVENIPT.NS", isin: "INE2WKE01011", names: ["Triveni Power Transmission Ltd", "Triveni Power Transmission"] },
+  { ticker: "TRIVENIPT.NS", isin: "INE2WKE01011", names: ["Triveni Power Transmission Ltd", "Triveni Power Transmission", "TRIVENI POWER TRANSM"] },
   { ticker: "HDFCLIFE.NS", isin: "INE795G01014", names: ["HDFC Life Insurance Ltd", "HDFC Life Insurance"] },
   { ticker: "BANCOINDIA.NS", isin: "INE213C01025", names: ["Banco India", "Banco Products India"] },
   { ticker: "BANSALWIRE.NS", isin: "INE0B9K01025", names: ["Bansal Wires", "Bansal Wire Industries"] },
@@ -313,6 +313,25 @@ export function buildCompanyTickerMap(companies: any[]): Record<string, string> 
     }
   }
   return map;
+}
+
+/** Same curated issuer, not permission to merge separate investment lots. */
+export function sharesVerifiedListedIdentity(left: any, right: any): boolean {
+  const clean = (value: unknown) => String(value || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  if (!clean(left.isin) || clean(left.isin) !== clean(right.isin)) return false;
+  const reference = LISTED_SECURITY_REFERENCES.find(ref => ref.ticker && clean(ref.isin) === clean(left.isin));
+  return !!reference && [left, right].every(row => reference.names.some(alias =>
+    normalizeQuoteCompanyName(alias) === normalizeQuoteCompanyName(row.companyName || "")));
+}
+
+/** Evidence that an approved ISIN has displaced a conflicting imported ticker. */
+export function verifiedQuoteIdentityCorrection(holding: any, symbol?: string): string | null {
+  if (!symbol || !holding.ticker || !holding.isin) return null;
+  const reference = LISTED_SECURITY_REFERENCES.find(ref => ref.ticker === symbol &&
+    ref.isin === String(holding.isin).replace(/[^a-z0-9]/gi, "").toUpperCase());
+  const original = quoteSymbolForProviderTicker(holding.ticker, holding.market);
+  if (!reference || !original || original === symbol) return null;
+  return `${reference.isin}:${original}->${symbol}`;
 }
 
 function resolveTickerByIsin(isin: unknown): string | null {
