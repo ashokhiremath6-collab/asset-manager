@@ -1,7 +1,56 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { restoreReviewedTriveniAllotments, reviewedTriveniSnapshot, TRIVENI_ALLOTMENT_IDS, TRIVENI_CONTINUITY_SNAPSHOT } from "./reviewed-triveni-continuity";
+import { restoreReviewedTriveniAllotments, reviewedTriveniSnapshot, TRIVENI_ALLOTMENT_IDS, TRIVENI_RETAINED_IDS, TRIVENI_CONTINUITY_SNAPSHOT } from "./reviewed-triveni-continuity";
 import { selectApplicationPortfolioRows } from "./contract-note-application-sources";
+
+test("restoring allotments also retains the saved predecessor cost split, not the pre-action cost", () => {
+  const buy = { id: "d71247ce-6a53-4a38-b51a-f318b3ef1a16",
+    snapshotId: TRIVENI_CONTINUITY_SNAPSHOT, isin: "INE2WKE01011", quantity: 11000,
+    purchaseValue: 5888970.53, currentValue: 5346000 };
+  const copy = { id: "296d7d5d-fae3-4989-a3e3-dfb994dc6ece",
+    snapshotId: TRIVENI_CONTINUITY_SNAPSHOT, entityId: "owner", currency: "INR",
+    isin: "INE256C01024", quantity: 60300, purchaseValue: 25414752, avgCost: 421.47,
+    currentValue: 60300 * 234.54 };
+  const evidence = { ...copy, id: TRIVENI_RETAINED_IDS[0], snapshotId: "approved-source",
+    purchaseValue: 15203933.256333873, avgCost: 15203933.256333873 / 60300,
+    rawRowJson: { mergerEventId: "approved-event", mergerValuationDate: "2026-10-12" } };
+  const originals = JSON.stringify({ buy, copy, evidence });
+  const corrected = restoreReviewedTriveniAllotments([buy, copy], [evidence]);
+  assert.equal(corrected[1].purchaseValue, evidence.purchaseValue);
+  assert.equal(corrected[1].avgCost, evidence.avgCost);
+  assert.equal(corrected[1].currentValue, copy.currentValue);
+  assert.deepEqual(corrected[0], buy);
+  assert.deepEqual(restoreReviewedTriveniAllotments(corrected, [evidence]), corrected);
+  assert.equal(JSON.stringify({ buy, copy, evidence }), originals, "source records stay immutable");
+  for (const changed of [
+    { ...evidence, entityId: "different-owner" }, { ...evidence, quantity: 60301 },
+    { ...evidence, isin: "INE2WKE01011" }, { ...evidence, rawRowJson: {} },
+  ]) assert.deepEqual(restoreReviewedTriveniAllotments([buy, copy], [changed]), [buy, copy]);
+  assert.deepEqual(restoreReviewedTriveniAllotments(
+    [buy, { ...copy, snapshotId: "later-statement" }], [evidence]), [buy, { ...copy, snapshotId: "later-statement" }]);
+});
+
+test("all three exact retained-row copies recover their costs, including legacy rows without an ISIN", () => {
+  const buy = { id: "d71247ce-6a53-4a38-b51a-f318b3ef1a16",
+    snapshotId: TRIVENI_CONTINUITY_SNAPSHOT, isin: "INE2WKE01011", quantity: 11000 };
+  const copies = [
+    "296d7d5d-fae3-4989-a3e3-dfb994dc6ece",
+    "5cd7a040-3b25-421a-ab69-08484a37da42",
+    "24fa5a26-b2df-4faa-adc1-65595ad00c0e",
+  ].map((id, index) => ({
+    id, snapshotId: TRIVENI_CONTINUITY_SNAPSHOT, entityId: `owner-${index}`,
+    isin: index === 2 ? "INE256C01024" : "", quantity: [60300, 24900, 2600][index],
+    purchaseValue: 1000 + index, avgCost: 10, currentValue: 5000 + index,
+  }));
+  const originals = copies.map((copy, index) => ({
+    ...copy, id: TRIVENI_RETAINED_IDS[index], snapshotId: "saved-demerger-snapshot",
+    purchaseValue: 700 + index, avgCost: 7, rawRowJson: { mergerEventId: `event-${index}` },
+  }));
+  const result = restoreReviewedTriveniAllotments([buy, ...copies], originals);
+  assert.deepEqual(result.slice(1).map(row => row.purchaseValue), [700, 701, 702]);
+  assert.deepEqual(result.slice(1).map(row => row.currentValue), [5000, 5001, 5002]);
+  assert.deepEqual(result[0], buy);
+});
 
 test("new 11,000 share purchase retains all three separate, evidenced allotments once", () => {
   const buy = { id: "d71247ce-6a53-4a38-b51a-f318b3ef1a16",

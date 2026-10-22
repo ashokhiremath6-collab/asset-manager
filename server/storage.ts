@@ -817,7 +817,7 @@ export class DatabaseStorage implements IStorage {
 
   async getHoldingsBySnapshot(snapshotId: string, tx?: DbClient): Promise<EquityHolding[]> {
     const { reviewedClosedAstecIrbHolding } = await import("./reviewed-closed-sg-history");
-    const { TRIVENI_CONTINUITY_SNAPSHOT, TRIVENI_ALLOTMENT_IDS, restoreReviewedTriveniAllotments } = await import("./reviewed-triveni-continuity");
+    const { TRIVENI_CONTINUITY_SNAPSHOT, TRIVENI_ALLOTMENT_IDS, TRIVENI_RETAINED_IDS, restoreReviewedTriveniAllotments } = await import("./reviewed-triveni-continuity");
     const client = tx ?? db;
     let rows = await client.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
     if (snapshotId === TRIVENI_CONTINUITY_SNAPSHOT) {
@@ -826,7 +826,8 @@ export class DatabaseStorage implements IStorage {
       if (snapshot?.portfolioId) {
         const originals = await client.select({ holding: equityHoldings }).from(equityHoldings)
           .innerJoin(snapshots, eq(snapshots.id, equityHoldings.snapshotId))
-          .where(and(eq(snapshots.portfolioId, snapshot.portfolioId), inArray(equityHoldings.id, TRIVENI_ALLOTMENT_IDS)));
+          .where(and(eq(snapshots.portfolioId, snapshot.portfolioId),
+            inArray(equityHoldings.id, [...TRIVENI_ALLOTMENT_IDS, ...TRIVENI_RETAINED_IDS])));
         rows = restoreReviewedTriveniAllotments(rows, originals.map(row => row.holding));
       }
     }
