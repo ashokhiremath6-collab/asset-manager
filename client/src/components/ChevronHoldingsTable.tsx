@@ -1024,10 +1024,14 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   }
 
   return (
-    <div className={showInrColumns
-      ? "max-h-[calc(100vh-12rem)] overflow-auto"
-      : "overflow-x-auto md:overflow-x-visible"}>
-      <table className={`holdings-readable w-full text-sm ${showInrColumns ? "table-fixed min-w-[1800px]" : ""}`}>
+    <div
+      role="region"
+      aria-label="Holdings table — scroll horizontally for more columns"
+      tabIndex={0}
+      className={`w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain ${
+        showInrColumns ? "max-h-[calc(100vh-12rem)] overflow-y-auto" : ""
+      }`}>
+      <table className={`holdings-readable w-full text-sm ${showInrColumns ? "table-fixed min-w-[1800px]" : "min-w-[1100px]"}`}>
         <thead className="bg-card">
           <tr className="border-b border-border/60">
             {([
