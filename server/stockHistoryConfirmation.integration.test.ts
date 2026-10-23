@@ -17,6 +17,7 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { registerRoutes } from "./routes";
+import { antelopusPurchases, antelopusClosingCost } from "../client/src/lib/reviewed-antelopus-history";
 
 const TAG = `stock-history-confirm-${process.pid}-${Date.now()}`;
 let server: Server | undefined;
@@ -391,6 +392,84 @@ test("reviewed unlinked purchase adoption is tenant-safe, immutable, quantity-pr
   assert.equal((await api(path, { method: "POST", body: priceReview })).status, 409, "a repeated save cannot apply twice");
   assert.deepEqual((await db.select().from(equityHoldings).where(eq(equityHoldings.id, target.id)))[0], target,
     "the source statement stays immutable");
+});
+
+test("Direct Stocks replaces reviewed quantity, cost and actual cash atomically and protects the replacement", async () => {
+  const [book] = await db.insert(portfolios).values({
+    tenantId: tenantA, userId: userA, entityId: entityA, name: `${TAG}-replacement-book`,
+    type: "DIRECT_EQUITY", currency: "INR",
+  }).returning();
+  const portfolioId = book.id;
+  const [statement] = await db.insert(snapshots).values({
+    portfolioId, asOfDate: "2026-10-22", totalValue: 11716405,
+  }).returning();
+  const snapshotId = statement.id;
+  try {
+    const [target] = await db.insert(equityHoldings).values({
+      snapshotId, entityId: entityA, companyName: `${TAG}-replacement`,
+      currency: "INR", quantity: 11650, purchaseValue: 9575076.3,
+      marketPrice: 1005.7, currentValue: 11716405, purchaseDate: "2026-07-27",
+    }).returning();
+    const prior = await db.insert(tradeTransactions).values([8600, 3050].map((quantity, i) => ({
+      tenantId: tenantA, portfolioId, entityId: entityA, name: target.companyName,
+      currency: "INR", action: "BUY", quantity, price: 821.89, amount: quantity * 821.89,
+      tradeDate: `2026-07-${27 + i}`, entryMode: "HISTORY_ONLY",
+      appliedHoldingId: target.id, appliedSnapshotId: snapshotId,
+    }))).returning();
+    const path = `/api/portfolios/${portfolioId}/snapshots/${snapshotId}/holdings/${target.id}/history-reconstruction/confirm`;
+    const body = {
+      inputCurrency: "INR", expectedActiveTransactionIds: prior.map(r => r.id),
+      positionReview: { confirm: true, expectedQuantity: 11650, expectedPurchaseValue: target.purchaseValue,
+        quantity: 8600, purchaseValue: Number(antelopusClosingCost), reason: "Reviewed three-purchase broker history; supersede duplicates" },
+      transactions: antelopusPurchases.map(p => ({ action: "BUY", quantity: Number(p.quantity),
+        price: Number(p.price), amount: Number(p.settlement), tradeDate: p.tradeDate })),
+    };
+    assert.equal((await api(path, { method: "POST", user: "viewer", body })).status, 403);
+    assert.equal((await api(path, { method: "POST", user: "other", body })).status, 404);
+    for (const rejected of [
+      { ...body, positionReview: { ...body.positionReview, expectedQuantity: 1 } },
+      { ...body, positionReview: { ...body.positionReview, confirm: false } },
+      { ...body, positionReview: { ...body.positionReview, quantity: 8599 } },
+    ]) assert.equal((await api(path, { method: "POST", body: rejected })).status, 409);
+    assert.equal((await db.select().from(holdingCorrections).where(eq(holdingCorrections.holdingId, target.id))).length, 0);
+    const result = await api(path, { method: "POST", body });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.transactions.length, 3);
+    assert.deepEqual(result.body.transactions.map((r: any) => r.amount), antelopusPurchases.map(p => Number(p.settlement)),
+      "use actual settlement, not rounded unit price times quantity");
+    const [correction] = await db.select().from(holdingCorrections).where(eq(holdingCorrections.holdingId, target.id));
+    assert.equal((correction.afterValues as any).quantity, 8600);
+    assert.equal((correction.afterValues as any).purchaseValue, Number(antelopusClosingCost));
+    assert.equal((correction.beforeValues as any).quantity, 11650);
+    const reversals = await db.select().from(tradeTransactions).where(and(
+      eq(tradeTransactions.tenantId, tenantA), inArray(tradeTransactions.reversalOfTransactionId, prior.map(r => r.id))));
+    assert.equal(reversals.length, 2, "supersede old economics with audit reversals, never delete evidence");
+    const lockPath = path.replace("/history-reconstruction/confirm", "/history-lock");
+    const locked = await api(lockPath);
+    assert.equal(locked.body.locked, true, JSON.stringify(locked.body));
+    assert.deepEqual([...locked.body.activeTransactionIds].sort(), result.body.transactions.map((r: any) => r.id).sort());
+    const [receipt] = await db.select().from(holdingCorrections).where(and(
+      eq(holdingCorrections.holdingId, target.id), eq(holdingCorrections.holdingFamily, "stock_history_lock")));
+    assert.deepEqual((receipt.afterValues as any).stockHistoryLock.transactions.map((r: any) => r.amount),
+      antelopusPurchases.map(p => Number(p.settlement)),
+      "exact settlement survives in the protected receipt despite REAL storage rounding");
+    const reloaded = await api(`/api/trade-transactions?positionHoldingId=${target.id}`);
+    assert.equal(reloaded.status, 200);
+    for (const transaction of result.body.transactions) {
+      assert.equal(reloaded.body.find((r: any) => r.id === transaction.id)?.amount, transaction.amount,
+        "the reloaded history must display the same exact cash used by the protection receipt and XIRR");
+    }
+    assert.equal((await api(path, { method: "POST", body })).status, 409, "a repeated confirmation cannot duplicate the repair");
+  } finally {
+    const targets = await db.select({ id: equityHoldings.id }).from(equityHoldings)
+      .where(eq(equityHoldings.snapshotId, snapshotId));
+    if (targets.length) await db.delete(holdingCorrections)
+      .where(inArray(holdingCorrections.holdingId, targets.map(r => r.id)));
+    await db.delete(tradeTransactions).where(eq(tradeTransactions.portfolioId, portfolioId));
+    await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+    await db.delete(snapshots).where(eq(snapshots.id, snapshotId));
+    await db.delete(portfolios).where(eq(portfolios.id, portfolioId));
+  }
 });
 
 test("dated positions and Dashboard bridge honor exact dates, owners and read-only history", async () => {

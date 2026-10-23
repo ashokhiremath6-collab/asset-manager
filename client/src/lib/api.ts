@@ -437,6 +437,8 @@ export const api = {
     confirmCurrencyChange?: boolean,
     lockConfirmation?: { confirmLockedHistoryChange: true; expectedLockVersion: number },
     purchaseCostReview?: { expectedPurchaseValue: number },
+    positionReview?: { confirm: true; expectedQuantity: number; expectedPurchaseValue: number;
+      quantity: number; purchaseValue: number; reason: string },
   ) =>
     fetchAPI(
       `/portfolios/${encodeURIComponent(portfolioId)}/snapshots/${encodeURIComponent(snapshotId)}/holdings/${encodeURIComponent(holdingId)}/history-reconstruction/confirm`,
@@ -452,6 +454,7 @@ export const api = {
             expectedLockVersion: lockConfirmation.expectedLockVersion,
           } : {}),
           ...(purchaseCostReview ? { applyPurchasePriceToPosition: true, ...purchaseCostReview } : {}),
+          ...(positionReview ? { positionReview } : {}),
         }),
       },
     ),

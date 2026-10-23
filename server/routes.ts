@@ -11186,6 +11186,11 @@ export async function registerRoutes(
         res.status(400).json({ message: `transactions[${index}]: cash amount must be a positive number`, row: index });
         return;
       }
+      if (!isCashOnlyAction && action !== "SPLIT" && input.amount != null && input.amount !== ""
+        && (!Number.isFinite(amount) || amount <= 0)) {
+        res.status(400).json({ message: `transactions[${index}]: actual settlement must be positive`, row: index });
+        return;
+      }
       const { normalizeWithholdingPayment } = await import("./withholding-tax");
       const normalizedPayment = isCashOnlyAction
         ? normalizeWithholdingPayment({
@@ -11208,7 +11213,8 @@ export async function registerRoutes(
         sourceId, action,
         quantity: isCashOnlyAction ? 0 : quantity,
         price: isCashOnlyAction || action === "SPLIT" ? null : price,
-        amount: normalizedPayment?.ok ? normalizedPayment.netAmount : action === "SPLIT" ? 0 : quantity * price,
+        amount: normalizedPayment?.ok ? normalizedPayment.netAmount : action === "SPLIT" ? 0
+          : input.amount == null || input.amount === "" ? quantity * price : amount,
         grossAmount: normalizedPayment?.ok ? normalizedPayment.grossAmount : null,
         withholdingTax: normalizedPayment?.ok ? normalizedPayment.withholdingTax : null,
         taxJurisdiction: normalizedPayment?.ok ? normalizedPayment.taxJurisdiction : null,
@@ -11328,11 +11334,34 @@ export async function registerRoutes(
         }
 
         const currentQuantity = Number(holding.quantity || 0);
-        const reconciliation = reconcileStockHistory(normalized, currentQuantity);
+        let positionChanges: ReturnType<typeof import("./stock-history-position-review").reviewedStockHistoryPosition> | undefined;
+        if (req.body?.positionReview) {
+          if (portfolio.type !== "DIRECT_EQUITY" || req.body?.applyPurchasePriceToPosition === true)
+            throw new LedgerCorrectionError(400, "Position replacement is available for Direct Stocks only; do not combine correction modes.");
+          const { reviewedStockHistoryPosition } = await import("./stock-history-position-review");
+          try {
+            positionChanges = reviewedStockHistoryPosition(holding, req.body.positionReview,
+              reconcileStockHistory(normalized, currentQuantity).netQuantity);
+          } catch (error: any) { throw new LedgerCorrectionError(409, error.message); }
+        }
+        const reconciliation = reconcileStockHistory(normalized, positionChanges?.quantity ?? currentQuantity);
         if (!reconciliation.reconciled) {
           throw new LedgerCorrectionError(409, `History does not reconcile: net transactions are ${reconciliation.netQuantity}, but the current position is ${currentQuantity}`);
         }
 
+        if (positionChanges) {
+          const [latest] = await tx.select({ version: holdingCorrections.version }).from(holdingCorrections)
+            .where(and(eq(holdingCorrections.tenantId, tenantId), eq(holdingCorrections.holdingFamily, "equity_holding"),
+              eq(holdingCorrections.holdingId, holdingId))).orderBy(desc(holdingCorrections.version)).limit(1);
+          await tx.insert(holdingCorrections).values({
+            tenantId, holdingFamily: "equity_holding", holdingId, correctionMode: "OVERLAY",
+            version: (latest?.version || 0) + 1,
+            beforeValues: Object.fromEntries(Object.keys(positionChanges).map(key => [key, (holding as any)[key]])),
+            afterValues: positionChanges, actorUserId: getUserId(req),
+            reason: `Confirmed full-history and position replacement: ${req.body.positionReview.reason.trim()}`,
+          });
+          Object.assign(protectedHolding, positionChanges);
+        }
         if (req.body?.applyPurchasePriceToPosition === true) {
           const purchase = normalized[0];
           if (portfolio.type !== "DIRECT_EQUITY" || normalized.length !== 1 || purchase.action !== "BUY"
@@ -11369,7 +11398,7 @@ export async function registerRoutes(
         const created = [];
         for (const row of normalized.sort((a, b) => a.tradeDate.localeCompare(b.tradeDate))) {
           const source: any = row.sourceId ? activeById.get(row.sourceId) : null;
-          created.push(await storage.createTradeTransaction({
+          const saved = await storage.createTradeTransaction({
             tenantId, portfolioId: portfolio.id, portfolioName: portfolio.name, portfolioType: portfolio.type,
             entityId, entityName, action: row.action, name: holding.companyName,
             ticker: holding.ticker || null, isin: holding.isin || null, exchange: holding.exchange || null,
@@ -11384,7 +11413,11 @@ export async function registerRoutes(
             linkedEventId: source?.linkedEventId || null,
             legKind: source?.legKind || null,
             valueDate: source?.valueDate || null,
-          }, tx));
+          }, tx);
+          // REAL storage can round large settlement amounts. The existing
+          // protected-history receipt keeps the exact reviewed cash and price.
+          created.push(portfolio.type === "DIRECT_EQUITY"
+            ? { ...saved, amount: row.amount, price: row.price } : saved);
         }
         if (supportsProtectedHistory) {
           await saveStockHistoryLock(tx, tenantId, getUserId(req), protectedHolding,
@@ -11476,7 +11509,14 @@ export async function registerRoutes(
             if (original.portfolioId !== portfolio.id && !matches) return [];
             // Keep the saved link in the audit payload; the client filters on
             // this separate, server-resolved association instead of names.
-            return [{ ...original, resolvedHoldingId: matches ? target.id : null,
+            const reviewedCash = "stockHistoryLockVersion" in row && typeof row.stockHistoryLockVersion === "number" ? {
+              action: row.action, tradeDate: row.tradeDate, quantity: row.quantity,
+              price: row.price, amount: row.amount, grossAmount: row.grossAmount,
+              withholdingTax: row.withholdingTax, currency: row.currency,
+              stockHistoryLockVersion: row.stockHistoryLockVersion,
+            } : {};
+            return [{ ...original, ...reviewedCash, resolvedHoldingId: matches ? target.id : null,
+              reconciliationLockExcluded: "reconciliationLockExcluded" in row && row.reconciliationLockExcluded === true,
               historySuperseded: !activeIds.has(original.id),
               historyLinkIssue: matches ? explicitInvestmentLinkIssue(row, target, portfolio.id) : null }];
           });

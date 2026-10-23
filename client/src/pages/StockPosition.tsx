@@ -3,6 +3,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { Link, useParams } from "wouter";
 import { ArrowLeft, CalendarDays, Copy, Download, LockKeyhole, Plus, Save, Search, ShieldCheck, X, } from "lucide-react";
 import { api } from "@/lib/api";
+import { antelopusPurchases, antelopusClosingCost, canPrepareReviewedAntelopus } from "@/lib/reviewed-antelopus-history";
 import { trackEvent } from "@/lib/analytics";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,7 +33,7 @@ import {
 type Holding = any;
 type Trade = any;
 type DraftAction = "BUY" | "SELL" | "SUBSCRIPTION" | "REDEMPTION" | "DIVIDEND" | "INTEREST" | "FEE" | "SPLIT";
-type Draft = { id: number; sourceId?: string; currency: string; action: DraftAction; tradeDate: string; quantity: string; price: string; amount: string; withholdingTax: string; notes: string };
+type Draft = { id: number; sourceId?: string; currency: string; action: DraftAction; tradeDate: string; quantity: string; price: string; amount: string; settlement?: string; withholdingTax: string; notes: string };
 let draftId = 1;
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const money = (value: unknown, currency = "INR") => new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", { style: "currency", currency, maximumFractionDigits: 2 }).format(Number(value || 0));
@@ -52,6 +53,7 @@ function nativeAmount(draft: Draft): number | null {
   }
   const quantity = Number(draft.quantity);
   const price = Number(draft.price);
+  if (draft.settlement?.trim()) return Number(draft.settlement) > 0 ? Number(draft.settlement) : null;
   return quantity > 0 && price > 0 ? quantity * price : null;
 }
 
@@ -143,6 +145,10 @@ export default function StockPosition() {
   const [reviewingLockedHistory, setReviewingLockedHistory] = useState(false);
   const [lockedHistoryApprovalOpen, setLockedHistoryApprovalOpen] = useState(false);
   const [applyPurchaseCost, setApplyPurchaseCost] = useState(false);
+  const [replacePosition, setReplacePosition] = useState(false);
+  const [closingShares, setClosingShares] = useState("");
+  const [closingCost, setClosingCost] = useState("");
+  const [replacementReason, setReplacementReason] = useState("");
   const holdingsQuery = useQuery<Holding[]>({
     queryKey: ["stock-position-holdings", snapshotId],
     queryFn: () => api.getSnapshotHoldings(snapshotId),
@@ -209,6 +215,7 @@ export default function StockPosition() {
       .map(trade => ({
         id: draftId++,
         sourceId: trade.id,
+        settlement: isDirectEquity && ["BUY", "SELL"].includes(trade.action) ? String(trade.amount ?? "") : undefined,
         currency: normalizeInvestmentCurrency(trade.currency) || "",
         action: trade.action as DraftAction,
         tradeDate: trade.tradeDate?.slice(0, 10) || "",
@@ -226,7 +233,7 @@ export default function StockPosition() {
     }]);
     setExpectedActiveIds(activeHistoryTrades.map(trade => trade.id));
     setCurrencyChangeReviewed(false);
-  }, [activeHistoryVersion, tradesQuery.isSuccess, historyDirty, applyPurchaseCost, investmentCurrency, holding?.purchaseDate]);
+  }, [activeHistoryVersion, tradesQuery.isSuccess, historyDirty, applyPurchaseCost, investmentCurrency, holding?.purchaseDate, isDirectEquity]);
   const hasLegacyCurrencyRows = !!investmentCurrency && drafts.some(draft =>
     draft.currency !== investmentCurrency
   );
@@ -301,7 +308,8 @@ export default function StockPosition() {
         action: draft.action,
         quantity: ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? 0 : Number(draft.quantity),
         price: ["DIVIDEND", "INTEREST", "FEE", "SPLIT"].includes(draft.action) ? null : Number(draft.price),
-        amount: ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? Number(draft.amount) : undefined,
+        amount: ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? Number(draft.amount)
+          : isDirectEquity && draft.settlement?.trim() ? Number(draft.settlement) : undefined,
         grossAmount: ["DIVIDEND", "INTEREST"].includes(draft.action) ? Number(draft.amount) : undefined,
         withholdingTax: isLrs && ["DIVIDEND", "INTEREST"].includes(draft.action) ? Number(draft.withholdingTax || 0) : undefined,
         taxJurisdiction: isLrs && Number(draft.withholdingTax || 0) > 0 ? "Singapore" : undefined,
@@ -322,6 +330,9 @@ export default function StockPosition() {
           ? { confirmLockedHistoryChange: true, expectedLockVersion: historyLock.version }
           : undefined,
         applyPurchaseCost && purchaseCostMismatch ? { expectedPurchaseValue: Number(holding.purchaseValue) } : undefined,
+        replacePosition ? { confirm: true, expectedQuantity: Number(holding.quantity),
+          expectedPurchaseValue: Number(holding.purchaseValue), quantity: Number(closingShares),
+          purchaseValue: Number(closingCost), reason: replacementReason.trim() } : undefined,
       );
     },
     onSuccess: async () => {
@@ -332,11 +343,12 @@ export default function StockPosition() {
       });
       setHistoryDirty(false);
       setApplyPurchaseCost(false);
+      setReplacePosition(false);
       setShowErrors(false);
       setReviewingLockedHistory(false);
       setLockedHistoryApprovalOpen(false);
       await invalidateHistoryViews();
-      toast({ title: "Full history confirmed", description: `${drafts.length} reconciled transaction${drafts.length === 1 ? " was" : "s were"} recorded. The current holding quantity was unchanged.` });
+      toast({ title: "Full history confirmed", description: `${drafts.length} reconciled transaction${drafts.length === 1 ? " was" : "s were"} recorded. ${replacePosition ? "Closing shares and purchase cost were corrected together. Previous records remain in the audit trail." : "The current holding quantity was unchanged."}` });
     },
     onError: (error: Error) => {
       setLockedHistoryApprovalOpen(false);
@@ -360,10 +372,14 @@ export default function StockPosition() {
   }
   const gain = Number(holding.gainValue ?? Number(holding.currentValue || 0) - Number(holding.purchaseValue || 0));
   const holdingUnits = Number(holding.quantity) || 0;
-  const historyReconciliation = reconcileStockHistory(drafts, holdingUnits);
+  const reviewedUnits = replacePosition ? Number(closingShares) : holdingUnits;
+  const historyReconciliation = reconcileStockHistory(drafts, reviewedUnits);
   const ledgerUnits = historyReconciliation.netQuantity;
   const unitDifference = historyReconciliation.difference;
-  const historyTallies = historyReconciliation.reconciled;
+  const historyTallies = historyReconciliation.reconciled && (!replacePosition ||
+    (reviewedUnits > 0 && closingCost.trim() !== "" && Number.isFinite(Number(closingCost))
+      && Number(closingCost) >= 0 && replacementReason.trim().length > 0
+      && drafts.every(d => d.action === "SPLIT" || nativeAmount(d) != null)));
   const singlePurchase = drafts.length === 1 && drafts[0].action === "BUY"
     && Math.abs(Number(drafts[0].quantity) - holdingUnits) <= 1e-6
     ? nativeAmount(drafts[0]) : null;
@@ -446,11 +462,29 @@ export default function StockPosition() {
         {canLockSavedHistory && <Button variant="outline" size="sm" disabled={lockSavedHistory.isPending || historyControlsDisabled} onClick={() => lockSavedHistory.mutate()} data-testid="stock-lock-saved-history"><LockKeyhole className="mr-1.5 size-3.5" />{lockSavedHistory.isPending ? "Protecting…" : "Lock saved history"}</Button>}
         {lockedHistory && <Button variant={reviewingLockedHistory ? "secondary" : "outline"} size="sm" disabled={confirmHistory.isPending || historyLockQuery.isFetching} onClick={() => { setReviewingLockedHistory(value => !value); setApplyPurchaseCost(false); }} data-testid="stock-review-locked-history">{reviewingLockedHistory ? "Stop review" : "Review locked history"}</Button>}
         <Button variant="outline" size="sm" disabled={!investmentCurrency || historyControlsDisabled} onClick={() => { setDrafts((rows) => [...rows, newDraft(investmentCurrency || "")]); setHistoryDirty(true); }}><Plus className="mr-1.5 size-3.5" /> Add transaction</Button>
+        {isDirectEquity && <Button variant="outline" size="sm" disabled={historyControlsDisabled} data-testid="stock-start-replacement" onClick={() => { setDrafts([newDraft(investmentCurrency || "")]); setHistoryDirty(true); setApplyPurchaseCost(false); }}>Start replacement history</Button>}
+        {isDirectEquity && canPrepareReviewedAntelopus(holding) && <Button variant="outline" size="sm" disabled={historyControlsDisabled} data-testid="stock-load-approved-antelopus" onClick={() => {
+          setDrafts(antelopusPurchases.map(row => ({ ...newDraft("INR"), ...row,
+            notes: "User-approved three-purchase broker history as of 22-Oct-2026; actual settlement, no duplicate contract-note purchase" })));
+          setClosingShares("8600"); setClosingCost(antelopusClosingCost);
+          setReplacementReason("User-approved three purchases from broker history as of 22-Oct-2026; supersede old entries, no contract-note re-upload");
+          setReplacePosition(true); setApplyPurchaseCost(false); setHistoryDirty(true); setShowErrors(false);
+        }}>Load approved 3 purchases</Button>}
       </div></div>
       {hasStockHistoryProtection && historyLockQuery.isError && <div className="border-b border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" role="status" data-testid="stock-history-lock-unavailable">History protection status is unavailable. Reconstruction is disabled until its lock status can be verified.</div>}
       {lockedHistory && !reviewingLockedHistory && <div className="border-b border-emerald-700/20 bg-emerald-50/70 px-5 py-3 text-sm text-emerald-950" data-testid="stock-history-locked-notice"><p className="font-medium">Saved history is protected.</p><p className="mt-0.5 text-xs">Existing entries are unchanged, and quotes are not frozen. Select “Review locked history” to prepare a replacement; approval is required before the replacement is saved and protected atomically.</p></div>}
       {lockedHistory && reviewingLockedHistory && <div className="border-b border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" data-testid="stock-history-locked-review-notice"><p className="font-medium">Reviewing protected history</p><p className="mt-0.5 text-xs">Edits remain unsaved until you approve the replacement. The current protected history stays intact if you cancel.</p></div>}
       {!investmentCurrency && <div className="border-b border-destructive/30 bg-destructive/5 px-5 py-3 text-sm text-destructive" data-testid="stock-missing-currency">Investment currency is missing or invalid. Correct the holding or portfolio currency before entering or confirming history.</div>}
+      {isDirectEquity && <div className="border-b px-5 py-3 text-sm">
+        <p className="mb-2 text-xs text-muted-foreground">“Start replacement history” clears only the unsaved form. Add every purchase, sale and dividend from the complete broker ledger. Existing records remain unchanged until confirmation.</p>
+        <label className="flex items-center gap-2"><Checkbox checked={replacePosition} disabled={historyControlsDisabled} data-testid="stock-replace-position" onCheckedChange={value => { setReplacePosition(value === true); setApplyPurchaseCost(false); setHistoryDirty(true); }} />Correct closing shares and purchase cost with this history</label>
+        {replacePosition && <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <label>Correct closing shares<Input aria-label="Correct closing shares" type="number" min="0" value={closingShares} disabled={historyControlsDisabled} onChange={e => setClosingShares(e.target.value)} /></label>
+          <label>Closing purchase cost (INR)<Input aria-label="Closing purchase cost" type="number" min="0" step="any" value={closingCost} disabled={historyControlsDisabled} onChange={e => setClosingCost(e.target.value)} /></label>
+          <label>Reason for replacement<Input aria-label="Reason for replacement" value={replacementReason} disabled={historyControlsDisabled} onChange={e => setReplacementReason(e.target.value)} /></label>
+          <p className="text-xs text-muted-foreground sm:col-span-3">Saved position: {num(holdingUnits)} shares, cost {money(holding.purchaseValue, investmentCurrencyLabel)}. Reviewed position: {closingShares || "—"} shares, cost {closingCost.trim() ? money(closingCost, investmentCurrencyLabel) : "—"}. Purchase cost is the cost of shares still held, not total purchases minus sales proceeds. Confirmation saves the position and full history together; market values continue to use dated prices.</p>
+        </div>}
+      </div>}
       <fieldset disabled={historyControlsDisabled} className="contents"><div className="overflow-x-auto"><div className="min-w-[1160px] p-4"><div className="grid grid-cols-[172px_138px_1fr_1fr_1fr_1fr_1.4fr_76px] gap-3 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground"><span>Action</span><span>Date</span><span>Quantity</span><span>Price / gross payout (native)</span><span>Tax withheld (native)</span><span>Native net / INR report</span><span>Memo</span><span /></div>
       {drafts.map((draft, index) => {
         const inputCurrency = draftInputCurrency(draft);
@@ -460,26 +494,27 @@ export default function StockPosition() {
         {["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">No unit change</div> : <Input type="number" value={draft.quantity} onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,quantity:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" />}
         {draft.action === "SPLIT" ? <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">Zero cash</div> : <div><Input type="number" value={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? draft.amount : draft.price} placeholder={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? `Gross payout (${inputCurrency || "currency unavailable"})` : `Price per unit (${inputCurrency || "currency unavailable"})`} aria-label={["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? `Gross payout in ${inputCurrency || "currency unavailable"}` : `Price per unit in ${inputCurrency || "currency unavailable"}`} onChange={(event) => { const field = ["DIVIDEND", "INTEREST", "FEE"].includes(draft.action) ? "amount" : "price"; setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,[field]:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" /><p className="mt-0.5 text-[10px] font-semibold text-muted-foreground">{inputCurrency || "Currency unavailable"}</p></div>}
         {isLrs && ["DIVIDEND", "INTEREST"].includes(draft.action) ? <div><Input type="number" min="0" value={draft.withholdingTax} placeholder={`Singapore tax (${inputCurrency || "currency unavailable"})`} aria-label={`Singapore tax withheld in ${inputCurrency || "currency unavailable"}`} onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,withholdingTax:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 font-mono text-xs" data-testid={`input-stock-withholding-${index}`} /><p className="mt-0.5 text-[10px] font-semibold text-muted-foreground">{inputCurrency || "Currency unavailable"}</p></div> : <div className="h-9 rounded-md border bg-muted/30 px-3 py-2 text-center text-xs text-muted-foreground">—</div>}
-        <div className="min-h-9 rounded-md border bg-muted/30 px-3 py-1.5 text-right font-mono text-xs" data-private data-testid={`stock-draft-equivalent-${index}`}>{!inputCurrency ? <span className="text-destructive">Currency unavailable</span> : <><span className="block">{nativeAmount(draft) == null ? "—" : money(nativeAmount(draft), inputCurrency)}</span>{inputCurrency !== "INR" && <span className="block text-[11px]"><FxEquivalent amount={nativeAmount(draft)} currency={inputCurrency} result={validFxDate(draft.tradeDate) ? fxByKey.get(fxKey(inputCurrency, draft.tradeDate)) : undefined} /></span>}</>}</div>
+         <div className="min-h-9 rounded-md border bg-muted/30 px-3 py-1.5 text-right font-mono text-xs" data-private data-testid={`stock-draft-equivalent-${index}`}>{isDirectEquity && ["BUY", "SELL"].includes(draft.action) ? <><Input aria-label={`Actual settlement amount for transaction ${index + 1}`} type="number" step="any" min="0" value={draft.settlement ?? ""} placeholder={String(Number(draft.quantity) * Number(draft.price) || "")} onChange={event => { setDrafts(rows => rows.map(row => row.id === draft.id ? { ...row, settlement: event.target.value } : row)); setHistoryDirty(true); }} /><span className="block text-[10px]">Actual settlement · INR</span></> : !inputCurrency ? <span className="text-destructive">Currency unavailable</span> : <><span className="block">{nativeAmount(draft) == null ? "—" : money(nativeAmount(draft), inputCurrency)}</span>{inputCurrency !== "INR" && <span className="block text-[11px]"><FxEquivalent amount={nativeAmount(draft)} currency={inputCurrency} result={validFxDate(draft.tradeDate) ? fxByKey.get(fxKey(inputCurrency, draft.tradeDate)) : undefined} /></span>}</>}</div>
         <Input value={draft.notes} placeholder="Broker note or rationale" onChange={(event) => { setDrafts(rows => rows.map(row => row.id === draft.id ? {...row,notes:event.target.value} : row)); setHistoryDirty(true); }} className="h-9 text-xs" />
         <div className="flex gap-1"><Button variant="ghost" size="icon" title="Duplicate row" onClick={() => { setDrafts(rows => { const i=rows.indexOf(draft); return [...rows.slice(0,i+1), {...draft,id:draftId++,sourceId:undefined}, ...rows.slice(i+1)]; }); setHistoryDirty(true); }}><Copy className="size-3.5" /></Button><Button variant="ghost" size="icon" disabled={drafts.length === 1} title="Remove row" onClick={() => { setDrafts(rows => rows.filter(row => row.id !== draft.id)); setHistoryDirty(true); }}><X className="size-3.5" /></Button></div>
       </div>{showErrors && errors[index].map(error => <p key={error} className="mt-1 pl-[113px] text-xs text-destructive">{error}</p>)}</div>;
       })}</div></div>
       {hasLegacyCurrencyRows && <div className="border-t border-amber-500/40 bg-amber-50 px-5 py-3 text-sm text-amber-950" data-testid="stock-currency-review-warning"><p className="font-semibold">Currency review required</p><p className="mt-0.5 text-xs">One or more draft rows use a stored or unknown currency different from this investment's {investmentCurrency} input currency. They have not been relabelled or converted automatically. Edit any differing amounts to their correct {investmentCurrency} native values before confirming.</p><label className="mt-2 flex items-start gap-2 font-medium"><Checkbox checked={currencyChangeReviewed} onCheckedChange={checked => { const reviewed = checked === true; setCurrencyChangeReviewed(reviewed); if (reviewed) setHistoryDirty(true); }} data-testid="stock-currency-review-checkbox" /><span>I reviewed every submitted price and amount in {investmentCurrency}, including rows previously stored in another currency.</span></label></div>}</fieldset>
-      {purchaseCostMismatch && !historyControlsDisabled && <label className="flex items-start gap-2 border-t px-5 py-3 text-sm">
+      {purchaseCostMismatch && !replacePosition && !historyControlsDisabled && <label className="flex items-start gap-2 border-t px-5 py-3 text-sm">
         <Checkbox checked={applyPurchaseCost} disabled={confirmHistory.isPending}
           onCheckedChange={value => setApplyPurchaseCost(value === true)} data-testid="stock-apply-purchase-price" />
         <span>Apply this purchase price to the position: {money(Number(drafts[0].price), investmentCurrencyLabel)} per share · invested value {money(singlePurchase, investmentCurrencyLabel)}. Quantity and market value stay unchanged.</span>
       </label>}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3"><div className="text-xs"><p className={historyTallies ? "font-medium text-emerald-700" : "font-medium text-destructive"}>Net history: {num(ledgerUnits)} units · Current position: {num(holdingUnits)} units · {historyTallies ? "Reconciled" : `Difference: ${num(Math.abs(unitDifference))}`}</p><p className="mt-0.5 text-muted-foreground">Prices and cash amounts are submitted in {investmentCurrencyLabel}. Confirmation is atomic and preserves the previous entries in the audit trail.</p></div><Button disabled={historyControlsDisabled || historyLockQuery.isFetching || confirmHistory.isPending || !investmentCurrency || (!historyDirty && !(applyPurchaseCost && purchaseCostMismatch)) || !historyTallies || errors.some(row => row.length) || (hasLegacyCurrencyRows && !currencyChangeReviewed)} onClick={() => {setShowErrors(true); if (investmentCurrency && historyTallies && !errors.some(row => row.length) && (!hasLegacyCurrencyRows || currencyChangeReviewed)) { if (lockedHistory && reviewingLockedHistory) setLockedHistoryApprovalOpen(true); else confirmHistory.mutate(); }}}><Save className="mr-2 size-4" />{confirmHistory.isPending ? "Confirming…" : `Confirm full history`}</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3"><div className="text-xs"><p className={historyTallies ? "font-medium text-emerald-700" : "font-medium text-destructive"}>Net history: {num(ledgerUnits)} units · {replacePosition ? "Reviewed closing position" : "Current position"}: {num(reviewedUnits)} units · {historyTallies ? "Reconciled" : `Difference: ${num(Math.abs(unitDifference))}`}</p><p className="mt-0.5 text-muted-foreground">Prices and cash amounts are submitted in {investmentCurrencyLabel}. Confirmation is atomic and preserves the previous entries in the audit trail.</p></div><Button disabled={historyControlsDisabled || historyLockQuery.isFetching || confirmHistory.isPending || !investmentCurrency || (!historyDirty && !(applyPurchaseCost && purchaseCostMismatch)) || !historyTallies || errors.some(row => row.length) || (hasLegacyCurrencyRows && !currencyChangeReviewed)} onClick={() => {setShowErrors(true); if (investmentCurrency && historyTallies && !errors.some(row => row.length) && (!hasLegacyCurrencyRows || currencyChangeReviewed)) { if (lockedHistory && reviewingLockedHistory) setLockedHistoryApprovalOpen(true); else confirmHistory.mutate(); }}}><Save className="mr-2 size-4" />{confirmHistory.isPending ? "Confirming…" : `Confirm full history`}</Button></div>
     </section>
       <AlertDialog open={lockedHistoryApprovalOpen} onOpenChange={setLockedHistoryApprovalOpen}>
         <AlertDialogContent data-testid="stock-locked-history-approval">
           <AlertDialogHeader>
             <AlertDialogTitle>Approve replacement of protected history?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will submit the reconciled history you reviewed, replace the active history version, and protect the new version atomically. The existing entries remain in the audit trail. Cancel leaves the saved history untouched; quotes and market valuations are not affected.
+              This will submit the reconciled history you reviewed, replace the active history version, and protect the new version atomically. The existing entries remain in the audit trail. Cancel leaves the saved history untouched. Market prices are not edited.
               {applyPurchaseCost && purchaseCostMismatch && <> The position's purchase price and invested value will also be updated to the reviewed single purchase; its quantity remains unchanged.</>}
+              {replacePosition && <> Closing shares will change from {num(holdingUnits)} to {num(reviewedUnits)}, with closing purchase cost {money(closingCost, investmentCurrencyLabel)}. The dated market value will be recalculated for those shares.</>}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
