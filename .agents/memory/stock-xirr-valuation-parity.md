@@ -2,6 +2,12 @@
 name: Stock XIRR valuation parity
 description: Direct-stock values and returns must share the same dated valuation
 ---
+History replacement's derived closing value must not be treated as an explicit manual market-valuation override.
+
+**Why:** Rescaling an old source price to corrected shares accidentally froze pricing, despite a valid newer close already being cached.
+
+**How to apply:** Separate derived quantity/cost adjustments from explicit valuation approvals, including existing correction receipts. Preserve genuine manual price/value protections before and after the history replacement.
+
 Bundle stock XIRR with its displayed valuation; never let a separately fetched snapshot-based return override a repriced holding.
 
 **Why:** A stock bought at its old snapshot value displayed a current market gain but approximately zero XIRR because the performance endpoint still ended its cash flows at the old cost-valued snapshot.

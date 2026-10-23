@@ -504,7 +504,14 @@ export function quoteProtectedCorrectionFields(
     const corporateAction = correction.reason ===
       "Demerger: original shares retained; published acquisition-cost allocation applied."
       && !!(after as any).rawRowJson?.mergerEventId;
-    return corporateAction
+    // Full-history position replacements rescale the old mark to the reviewed
+    // units; they do not review or freeze a market price. Recognise existing
+    // receipts too, so already-confirmed replacements need no repeat write.
+    const historyPositionReplacement = correction.reason?.startsWith(
+      "Confirmed full-history and position replacement: ",
+    ) && ["quantity", "purchaseValue", "avgCost", "currentValue"].every(field => fields.includes(field))
+      && !fields.includes("marketPrice");
+    return corporateAction || historyPositionReplacement
       ? fields.filter(field => field !== "currentValue" && field !== "marketPrice")
       : fields;
   })));
