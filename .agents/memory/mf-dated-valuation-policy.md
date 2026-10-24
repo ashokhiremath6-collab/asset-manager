@@ -21,6 +21,12 @@ For a fully exited fund, the zero terminal valuation must follow its complete re
 
 **How to apply:** Past fund boundaries need an exact scheme identity and an eligible dated NAV. Today's reconciliation may use the current register's dated NAV or statement mark, with its actual observation date visible.
 
+The legacy name “Nippon India ETF Liquid BeES” refers to the ETF now labelled “Nippon India ETF Nifty 1D Rate Liquid BeES - Direct Plan”; this is not approval to convert other funds from Regular to Direct.
+
+**Why:** Public scheme metadata checked on 2026-10-25 identifies this ETF as ISIN INF732E01037, scheme 140086. Its changed label can defeat ordinary plan-sensitive name matching. The historical provider actually reports ₹1,000 NAVs at the reviewed boundaries; that must remain fetched evidence, never a constant-price assumption.
+
+**How to apply:** Use only the verified exact ETF identity/legacy aliases. Keep other fund-plan safeguards and seven-day dated NAV limits. Do not require a current daily NAV cache to identify this verified historical scheme.
+
 For the current Short Term Funds page only, treat displayed values as current as of today's IST date, even when their saved statement dates are older or missing.
 
 **Why:** On 2026-10-11 the user explicitly instructed: "Presume that values displayed are current values."

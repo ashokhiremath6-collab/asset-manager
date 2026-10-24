@@ -4,12 +4,14 @@ import { buildDatedMfHistory } from "./mf-dated-history";
 import { selectLatestActiveManualValuation } from "./manual-asset-ledger";
 import { priceDebtFundRows } from "./debt-live-valuation";
 import type { MfLiveNavOverlay } from "./mfLiveNav";
+import { selectCurrentLedgerVersions } from "./holding-xirr-cashflows";
 
 type Input = {
   from: string; to: string; today: string; funds: any[]; transactions: any[];
   cashFlows: any[]; valuations: any[]; ownerNames: Map<string, string>;
   corrections?: any[];
   navOverlay?: MfLiveNavOverlay;
+  verifiedSchemeCodes?: Map<string, string>;
   assetClass?: "DEBT_FUND" | "SHORT_TERM_FUNDS";
   value?: Parameters<typeof buildDatedMfHistory>[0]["value"];
 };
@@ -93,7 +95,8 @@ export async function buildDatedDebtHistory(input: Input) {
       isin: fund.sourceIsin || (/^[A-Z]{2}[A-Z0-9]{10}$/.test(rawCode) ? rawCode : null),
       // A statement ISIN outranks a research code which may identify another
       // plan. If the cached matcher has no hit, let exact-ISIN resolution run.
-      schemeCode: priced.verifiedSchemeCode || (!fund.sourceIsin && /^\d+$/.test(rawCode) ? rawCode : null),
+      schemeCode: input.verifiedSchemeCodes?.get(fund.id) || priced.verifiedSchemeCode
+        || (!fund.sourceIsin && /^\d+$/.test(rawCode) ? rawCode : null),
       accountId: fund.sourceFolio || null,
       valuation: { asOfDate: priced.navAsOfDate || selected.latest?.valuationDate ||
         assetDateToIso(fund.sourceAsOfDate || (fund.updatedAt instanceof Date ? fund.updatedAt.toISOString() : fund.updatedAt)) },
@@ -110,7 +113,7 @@ export async function buildDatedDebtHistory(input: Input) {
   }
   // A deleted/exited source must remain visible; a sale alone cannot establish its opening units.
   const orphanGroups = new Map<string, any[]>();
-  for (const t of input.transactions.filter(t => !claimed.has(t.id))) {
+  for (const t of selectCurrentLedgerVersions(input.transactions).filter(t => !claimed.has(t.id))) {
     const key = t.appliedHoldingId || `${t.entityId || ""}:${t.isin || t.name || t.id}`;
     orphanGroups.set(key, [...(orphanGroups.get(key) || []), t]);
   }

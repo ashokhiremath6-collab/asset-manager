@@ -52,10 +52,15 @@ const report = (transactions: any[], holding = current) => {
 
 test("corrected legacy MF purchase is counted once by both individual and portfolio XIRR after re-import", () => {
   const evidence = [retired, reversal, purchase];
-  assert.equal(report(evidence).total.status, "unavailable");
+  // Eligible current positions may produce a partial return. The unresolved
+  // historical position must remain explicitly excluded, not silently reattach.
+  const unresolved = report(evidence);
+  assert.equal(unresolved.total.partial, true);
+  assert.equal(unresolved.total.excludedCount, 1);
   const projected = projectInvestmentPositionLinks([current], [original], evidence);
   const result = report(projected);
   assert.equal(result.total.status, "calculated");
+  assert.equal(result.total.partial, false);
   assert.equal(result.positions.length, 1, "no phantom exited investment");
   assert.equal(result.total.value, result.performance.calculatedXirr);
   assert.deepEqual(result.performance.ledgerIds, [purchase.id]);
@@ -89,7 +94,8 @@ test("an explicitly rejected link cannot reattach through an ISIN fallback", () 
     [{ ...original, accountId: "original-folio" }], [trade]);
   const result = report(projected);
   assert.deepEqual(result.performance.ledgerIds, []);
-  assert.equal(result.total.status, "unavailable", "unmatched open history remains visible");
+  assert.equal(result.total.partial, true, "unmatched open history remains visible");
+  assert.equal(result.total.excludedCount, 1, "rejected history cannot contribute to the partial return");
 });
 
 test("history UI respects the server association rather than trying another name match", () => {
