@@ -1031,22 +1031,25 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           {directHistoryError && <p role="alert" className="px-5 pb-3 text-sm text-destructive">
             Could not refresh XIRR. Try again.
           </p>}
-          <p className="border-t px-5 py-3 text-xs text-muted-foreground">
+          <div className="border-t px-5 py-3 text-xs text-muted-foreground" data-testid="direct-stocks-return-guide">
+            <p className="mb-2 font-semibold text-foreground">How to read the returns</p>
+            <dl className="space-y-2">
+              <div><dt className="inline font-semibold text-foreground">Lifetime XIRR (Overall): </dt>
+                <dd className="inline">Includes earlier purchases, sales and dividends, even from investments fully sold before buying again. Earlier profitable sales can make this positive while the current holding is down.</dd></div>
+              <div><dt className="inline font-semibold text-foreground">Current Holdings XIRR: </dt>
+                <dd className="inline">Covers the current investment cycle since the last full exit, including purchases, partial sales, dividends and the dated value of shares still held. It is not the price change alone.</dd></div>
+              <div><dt className="inline font-semibold text-foreground">Unrealised gain/loss %: </dt>
+                <dd className="inline">Compares the value of shares still held with their remaining purchase cost. It is not annualised and excludes realised sales and dividends.</dd></div>
+            </dl>
+            <p className="mt-2">Both XIRR measures are annualised. Over a short holding period, an annualised gain or loss can be much larger than the percentage price change. Returns use the displayed dated valuation, not necessarily today's price.</p>
             {(directHistory?.currencies || []).some(
               (currencyReport: any) => (currencyReport.consolidated?.xirrCoverage?.excludedPositionCount || 0) > 0
-            ) ? (
-              <>
+            ) && (
+              <p className="mt-2 font-medium">
                 Covered-history XIRR uses only included positions. Excluded history does not contribute cash flows or ending values; this is not a complete lifetime return.
-                Both XIRR measures are annualised and use the same dated ending value. Unrealised gain/loss relates only to shares still held.
-              </>
-            ) : (
-              <>
-                Overall XIRR includes all purchases, sales and dividends, including exited investments.
-                Current Holdings XIRR covers the open investment cycle since the last full exit, including partial sales and dividends.
-                Both are annualised and use the same dated ending value. Unrealised gain/loss relates only to shares still held.
-              </>
+              </p>
             )}
-          </p>
+          </div>
         </Card>
         )
       )}
@@ -1324,7 +1327,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <CardContent className="p-0">
                   <ChevronHoldingsTable
                     testIdPrefix="de"
-                    xirrLabel={stockPeriodMode ? "Period XIRR" : isDirectEquity ? "Overall XIRR" : undefined}
+                    xirrLabel={stockPeriodMode ? "Period XIRR" : isDirectEquity ? "Lifetime XIRR (Overall)" : undefined}
                     purchaseDateLabel={isDirectEquity ? "Purchase / allotment date" : undefined}
                     showCurrentHoldingsXirr={isDirectEquity && !stockPeriodMode}
                     requireCompleteFinancialTotals={historicalStocksView}
@@ -1478,7 +1481,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             <>
                               <TableHead className="text-right w-[80px]">Gain ({currencySymbol(portfolioCurrency)})</TableHead>
                               <TableHead className="text-right w-[60px]">Gain%</TableHead>
-                              <TableHead className="text-right w-[75px]">{stockPeriodMode ? "Period XIRR" : isDirectEquity ? "Overall XIRR" : "XIRR"}</TableHead>
+                              <TableHead className="text-right w-[75px]">{stockPeriodMode ? "Period XIRR" : isDirectEquity ? "Lifetime XIRR (Overall)" : "XIRR"}</TableHead>
                               {isDirectEquity && <TableHead className="text-right w-[90px]">Current Holdings XIRR</TableHead>}
                               <TableHead className="text-right w-[50px]">Alloc</TableHead>
                             </>

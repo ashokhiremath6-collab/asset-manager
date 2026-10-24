@@ -72,8 +72,16 @@ test("Direct Stocks follows the sidebar entity for holdings, total and history s
   await page.goto("/direct-stocks-scope-test.html");
   await expect(page.getByTestId("select-direct-stocks-scope")).toContainText("Astec Crop Care Pvt Ltd");
   await expect(page.getByText("Astec owned stock", { exact: true })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "Overall XIRR", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Lifetime XIRR (Overall)", exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Current Holdings XIRR", exact: true })).toBeVisible();
+  const guide = page.getByTestId("direct-stocks-return-guide");
+  await expect(guide).toContainText("Lifetime XIRR (Overall)");
+  await expect(guide).toContainText("Earlier profitable sales can make this positive while the current holding is down.");
+  await expect(guide).toContainText("Current Holdings XIRR");
+  await expect(guide).toContainText("since the last full exit");
+  await expect(guide).toContainText("Unrealised gain/loss %");
+  await expect(guide).toContainText("It is not annualised");
+  await expect(guide).toContainText("Both XIRR measures are annualised");
   await expect(page.getByTestId("text-de-xirr-a")).toHaveText("17.00%");
   await expect(page.getByTestId("text-de-current-xirr-a")).toHaveText("-8.00%");
   await expect(page.getByText("Other owned stock", { exact: true })).toHaveCount(0);
