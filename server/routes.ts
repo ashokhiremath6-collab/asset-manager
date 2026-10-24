@@ -16856,9 +16856,15 @@ export async function registerRoutes(
     } catch (err: any) {
       if (err.status === 400) return res.status(400).json({ error: "Unknown entity" });
       if (err instanceof DashboardConsistencyError) {
-        console.warn("[dashboard] Consistency rejection", { reason: err.message });
+        // Dates and classes identify the failing feed without logging private
+        // holding names, owners, record identifiers or amounts.
+        console.warn("[dashboard] Consistency rejection", {
+          reason: err.message,
+          evidence: err.evidenceRegressions.map(({ name: _name, ...dates }) => dates),
+        });
         res.setHeader("Cache-Control", "private, no-store");
-        return res.status(409).json({ message: err.message, lastVerifiedDashboard: err.lastVerifiedDashboard });
+        return res.status(409).json({ message: err.message, lastVerifiedDashboard: err.lastVerifiedDashboard,
+          evidenceRegressions: err.evidenceRegressions });
       }
       console.error("[dashboard] Failed to load summary", { errorClass: err?.name || "Error" });
       res.status(500).json({ message: "Could not load the dashboard. Please retry." });

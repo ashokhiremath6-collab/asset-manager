@@ -39,6 +39,15 @@ export type DashboardReadingChange = {
 
 export type LastVerifiedDashboard = Pick<DashboardValuationReading, "calculatedAt" | "totalValue" | "classes">;
 
+export type DashboardEvidenceRegression = {
+  name: string;
+  assetClass: string;
+  previousPriceDate: string | null;
+  receivedPriceDate: string | null;
+  previousFxDate: string | null;
+  receivedFxDate: string | null;
+};
+
 export type DashboardValuationComparison = {
   status: "baseline" | "compared" | "unavailable";
   saved: boolean;
@@ -144,7 +153,7 @@ export function compareDashboardReadings(
 }
 
 /** Never silently replace a dated verified mark with an older fallback. */
-export function dashboardReadingRegressions(current: DashboardValuationReading, previous: DashboardValuationReading) {
+export function dashboardReadingRegressionDetails(current: DashboardValuationReading, previous: DashboardValuationReading): DashboardEvidenceRegression[] {
   if (current.scope !== previous.scope) return [];
   const prior = new Map(previous.positions.map(p => [p.key, p]));
   return current.positions.filter(p => {
@@ -164,5 +173,16 @@ export function dashboardReadingRegressions(current: DashboardValuationReading, 
         (old.priceDate && (!p.priceDate || p.priceDate < old.priceDate)) ||
         (old.fxDate && (!p.fxDate || p.fxDate < old.fxDate))
       );
-  }).map(p => p.name);
+  }).map(p => {
+    const old = prior.get(p.key)!;
+    return {
+      name: p.name, assetClass: p.assetClass,
+      previousPriceDate: old.priceDate, receivedPriceDate: p.priceDate,
+      previousFxDate: old.fxDate, receivedFxDate: p.fxDate,
+    };
+  });
+}
+
+export function dashboardReadingRegressions(current: DashboardValuationReading, previous: DashboardValuationReading) {
+  return dashboardReadingRegressionDetails(current, previous).map(p => p.name);
 }

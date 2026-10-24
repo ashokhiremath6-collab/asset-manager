@@ -48,6 +48,11 @@ test("readings persist, unchanged reads keep the last difference, stale reads fa
         calculatedAt: "2026-10-21T10:01:00Z", totalValue: 1100, classes: { "Direct Equity": 1100 },
       });
       assert.equal("positions" in error.lastVerifiedDashboard!, false, "fallback contains no cross-record detail");
+      assert.deepEqual(error.evidenceRegressions, [{
+        name: "Fixture stock", assetClass: "Direct Equity",
+        previousPriceDate: "2026-10-21", receivedPriceDate: "2026-10-20",
+        previousFxDate: "2026-10-21", receivedFxDate: "2026-10-20",
+      }]);
       return true;
     });
     assert.equal((await db.select().from(auditLogs).where(eq(auditLogs.tenantId, tenantIds[0]))).length, 2,

@@ -36,6 +36,9 @@ async function fetchAPI(path: string, options?: RequestInit) {
     const error = new Error(err.message || err.error || "API Error");
     if (path.split("?")[0] === "/dashboard" && err.lastVerifiedDashboard) {
       Object.assign(error, { lastVerifiedDashboard: err.lastVerifiedDashboard });
+      if (Array.isArray(err.evidenceRegressions)) {
+        Object.assign(error, { evidenceRegressions: err.evidenceRegressions });
+      }
     }
     throw error;
   }

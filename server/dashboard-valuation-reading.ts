@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { auditLogs } from "@shared/schema";
 import {
-  compareDashboardReadings, dashboardReadingRegressions, validateDashboardReading,
-  type DashboardValuationReading, type DashboardReadingPosition, type LastVerifiedDashboard,
+  compareDashboardReadings, dashboardReadingRegressionDetails, validateDashboardReading,
+  type DashboardValuationReading, type DashboardReadingPosition, type LastVerifiedDashboard, type DashboardEvidenceRegression,
 } from "@shared/dashboard-valuation-reading";
 import { withTenantDbContext } from "./tenantContext";
 import { assetDateToIso } from "@shared/asset-date";
@@ -13,7 +13,8 @@ const ENTITY = "dashboard_valuation";
 export class DashboardConsistencyError extends Error {
   status = 409;
   lastVerifiedDashboard?: LastVerifiedDashboard;
-  constructor(message: string, previous?: DashboardValuationReading) {
+  constructor(message: string, previous?: DashboardValuationReading,
+    public evidenceRegressions: DashboardEvidenceRegression[] = []) {
     super(message); this.name = "DashboardConsistencyError";
     if (previous) {
       validateDashboardReading(previous);
@@ -88,8 +89,9 @@ export async function saveDashboardValuationReading(
     if (latest && latest.calculatedAt > reading.calculatedAt) {
       throw new DashboardConsistencyError("A newer dashboard reading is available. Refresh to load it.", latest);
     }
-    if (latest && dashboardReadingRegressions(reading, latest).length) {
-      throw new DashboardConsistencyError("A valuation reverted to older evidence. The new dashboard total has not been accepted.", latest);
+    const regressions = latest ? dashboardReadingRegressionDetails(reading, latest) : [];
+    if (regressions.length) {
+      throw new DashboardConsistencyError("A valuation reverted to older evidence. The new dashboard total has not been accepted.", latest, regressions);
     }
     const unchanged = latest && dashboardReadingSignature(latest) === dashboardReadingSignature(reading);
     if (unchanged) {
