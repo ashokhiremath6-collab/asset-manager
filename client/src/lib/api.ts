@@ -33,7 +33,11 @@ async function fetchAPI(path: string, options?: RequestInit) {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message || err.error || "API Error");
+    const error = new Error(err.message || err.error || "API Error");
+    if (path.split("?")[0] === "/dashboard" && err.lastVerifiedDashboard) {
+      Object.assign(error, { lastVerifiedDashboard: err.lastVerifiedDashboard });
+    }
+    throw error;
   }
   return res.json();
 }

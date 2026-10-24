@@ -37,6 +37,8 @@ export type DashboardReadingChange = {
   afterDate: string | null;
 };
 
+export type LastVerifiedDashboard = Pick<DashboardValuationReading, "calculatedAt" | "totalValue" | "classes">;
+
 export type DashboardValuationComparison = {
   status: "baseline" | "compared" | "unavailable";
   saved: boolean;

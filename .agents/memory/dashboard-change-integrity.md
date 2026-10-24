@@ -20,3 +20,9 @@ The user selected stable end-of-day Dashboard values on 2026-10-22: completed eq
 **Why:** The user wants a reliable daily valuation rather than a headline moving with sampled live prices. A one-time change from the old intraday basis is a policy transition, not a new investment gain or withdrawal.
 
 **How to apply:** Preserve the completed-close basis in the shared feed so current-value consumers do not diverge. Never certify an older intraday cache merely because its date is past. Keep actual dates and reject temporary statement/unknown fallbacks as completed-close migration evidence.
+
+Dashboard availability must not require accepting a rejected valuation. A fallback may show only a verified receipt for the identical tenant and entity scope, explicitly dated and labelled as earlier, not current.
+
+**Why:** Repeated consistency rejections prevented the Dashboard from displaying even an earlier verified aggregate. Removing the guard or showing rejected figures would recreate the unexplained-total problem.
+
+**How to apply:** Preserve rejection and audit semantics. Do not blend earlier totals with current holdings or present a fallback as a live valuation. Contain Dashboard render failures without removing navigation, and distinguish availability protection from an independently confirmed root-cause repair.

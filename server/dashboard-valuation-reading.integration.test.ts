@@ -42,7 +42,16 @@ test("readings persist, unchanged reads keep the last difference, stale reads fa
     await assert.rejects(saveDashboardValuationReading(tenantIds[0], userIds[0],
       reading(900, "2026-10-21T09:59:00Z")), DashboardConsistencyError);
     await assert.rejects(saveDashboardValuationReading(tenantIds[0], userIds[0],
-      reading(900, "2026-10-21T10:03:00Z", "2026-10-20")), DashboardConsistencyError);
+      reading(900, "2026-10-21T10:03:00Z", "2026-10-20")), (error: unknown) => {
+      assert.ok(error instanceof DashboardConsistencyError);
+      assert.deepEqual(error.lastVerifiedDashboard, {
+        calculatedAt: "2026-10-21T10:01:00Z", totalValue: 1100, classes: { "Direct Equity": 1100 },
+      });
+      assert.equal("positions" in error.lastVerifiedDashboard!, false, "fallback contains no cross-record detail");
+      return true;
+    });
+    assert.equal((await db.select().from(auditLogs).where(eq(auditLogs.tenantId, tenantIds[0]))).length, 2,
+      "rejected totals must not replace or create verified receipts");
     await assert.rejects(saveDashboardValuationReading(tenantIds[0], userIds[1],
       reading(1100, "2026-10-21T10:04:00Z")), /not an active member/);
     const isolated = await saveDashboardValuationReading(tenantIds[1], userIds[1],

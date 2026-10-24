@@ -3,7 +3,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { auditLogs } from "@shared/schema";
 import {
   compareDashboardReadings, dashboardReadingRegressions, validateDashboardReading,
-  type DashboardValuationReading, type DashboardReadingPosition,
+  type DashboardValuationReading, type DashboardReadingPosition, type LastVerifiedDashboard,
 } from "@shared/dashboard-valuation-reading";
 import { withTenantDbContext } from "./tenantContext";
 import { assetDateToIso } from "@shared/asset-date";
@@ -12,7 +12,16 @@ const ACTION = "DASHBOARD_VALUATION_READING";
 const ENTITY = "dashboard_valuation";
 export class DashboardConsistencyError extends Error {
   status = 409;
-  constructor(message: string) { super(message); this.name = "DashboardConsistencyError"; }
+  lastVerifiedDashboard?: LastVerifiedDashboard;
+  constructor(message: string, previous?: DashboardValuationReading) {
+    super(message); this.name = "DashboardConsistencyError";
+    if (previous) {
+      validateDashboardReading(previous);
+      this.lastVerifiedDashboard = {
+        calculatedAt: previous.calculatedAt, totalValue: previous.totalValue, classes: previous.classes,
+      };
+    }
+  }
 }
 
 const number = (value: unknown): number | null =>
@@ -77,10 +86,10 @@ export async function saveDashboardValuationReading(
       )).orderBy(desc(auditLogs.createdAt), desc(auditLogs.id)).limit(2);
     const latest = previousRows[0]?.reading as DashboardValuationReading | undefined;
     if (latest && latest.calculatedAt > reading.calculatedAt) {
-      throw new DashboardConsistencyError("A newer dashboard reading is available. Refresh to load it.");
+      throw new DashboardConsistencyError("A newer dashboard reading is available. Refresh to load it.", latest);
     }
     if (latest && dashboardReadingRegressions(reading, latest).length) {
-      throw new DashboardConsistencyError("A valuation reverted to older evidence. The new dashboard total has not been accepted.");
+      throw new DashboardConsistencyError("A valuation reverted to older evidence. The new dashboard total has not been accepted.", latest);
     }
     const unchanged = latest && dashboardReadingSignature(latest) === dashboardReadingSignature(reading);
     if (unchanged) {

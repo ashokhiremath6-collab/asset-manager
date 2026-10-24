@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { DashboardErrorBoundary, DashboardLoadError } from "@/components/DashboardLoadError";
 import { useQuery } from "@tanstack/react-query";
 import { withDashboardBridgeClosing } from "@shared/dashboard-bridge-closing";
 import { api } from "@/lib/api";
@@ -80,7 +81,7 @@ function SignedAmount({ value, currency = "INR" }: { value: number; currency?: s
 }
 
 
-export default function Dashboard() {
+function DashboardContent() {
   const [showBreakup, setShowBreakup] = useState(false);
   const [showReconciliation, setShowReconciliation] = useState(false);
   const [confirmedBridgeKey, setConfirmedBridgeKey] = useState<string | null>(null);
@@ -139,13 +140,7 @@ export default function Dashboard() {
     );
   }
   if (dashboardError && !data) return (
-    <div className="rounded-lg border p-5 space-y-3" role="alert">
-      <h2 className="font-semibold">Dashboard total could not be verified</h2>
-      <p className="text-sm text-muted-foreground">{dashboardError.message}</p>
-      <Button onClick={() => void refreshDashboard()} disabled={dashboardRefreshing}>
-        {dashboardRefreshing ? "Checking…" : "Retry dashboard"}
-      </Button>
-    </div>
+    <DashboardLoadError error={dashboardError} retry={() => void refreshDashboard()} checking={dashboardRefreshing} />
   );
 
   const dashboardRows = Array.isArray((data as any)?.holdings)
@@ -808,4 +803,8 @@ export default function Dashboard() {
       </div>
     </div>
   );
+}
+
+export default function Dashboard() {
+  return <DashboardErrorBoundary><DashboardContent /></DashboardErrorBoundary>;
 }
