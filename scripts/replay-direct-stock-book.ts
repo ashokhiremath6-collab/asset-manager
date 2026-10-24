@@ -89,7 +89,9 @@ async function main() {
   const reviewed = projectReviewedNotePositionLinks(tenantId, effective, imports, allSources);
   const linked = projectStockLedgerSnapshotLinks(checkpoints, allSources, reviewed, locks);
   const prepared = prepareDirectStockWorkingHistory(holdings, linked);
-  const report = buildDirectEquityCompleteHistory({ holdings, ledgerRows: prepared, terminalDate: "2026-10-22" });
+  const terminalDate = process.argv[4] || new Date().toISOString().slice(0, 10);
+  if (!assetDateToIso(terminalDate)) throw new Error("Supply a valid audit terminal date.");
+  const report = buildDirectEquityCompleteHistory({ holdings, ledgerRows: prepared, terminalDate });
   const summary = report.currencies.map(c => ({
     currency: c.currency, xirr: c.consolidated.xirrPct, coverage: c.consolidated.xirrCoverage,
     value: c.consolidated.terminalValue,

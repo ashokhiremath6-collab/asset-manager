@@ -20,3 +20,9 @@ The callback budget counts the escaped SQL result and the subsequent JSON file w
 **Why:** Concurrent exports that individually fit can exceed the combined execution budget before any file write completes.
 
 **How to apply:** Strip null fields where absence has the same meaning, keep pages small, and serialize a few bounded pages per execution. Offline replays must preserve production ordering, especially latest-version-first approval receipts; an older receipt can produce a misleading financial discrepancy.
+
+Treat an offline replay as provisional until the extract includes the evidence used by production's linkage rules.
+
+**Why:** Omitting applied contract-note review receipts made otherwise linked fills appear as separate unresolved histories. Stripping source hashes or linked-event evidence can likewise change financial deduplication without changing transaction amounts.
+
+**How to apply:** Export the applied-note status and reviewed position-link evidence, correction/reversal lineage, source hashes and event links required by the active projection. Check missing extract fields before describing replay discrepancies as production bugs. Independent XIRR arithmetic validates the supplied flows, not their completeness or the user's currently rendered screen.
