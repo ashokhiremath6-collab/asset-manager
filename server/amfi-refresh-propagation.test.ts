@@ -146,3 +146,41 @@ test("warm display reads do not wait for a stalled reload; strict readers await 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("scheduled refresh repairs an already persisted future NAV using dated AMFI history, not page requests", async () => {
+  const originalNow = Date.now;
+  const originalFetch = globalThis.fetch;
+  Date.now = () => Date.parse("2026-10-24T09:00:00Z");
+  let saved: any = {
+    "140086": { nav: 1000, date: "25-Oct-2026", schemeName: "Liquid BeES",
+      isinGrowth: "INF732E01037", isinDiv: null },
+  };
+  let historyRequests = 0;
+  let providerCalls = 0;
+  setAmfiNavPersistence({ load: async () => saved, save: async value => { saved = value; } });
+  globalThis.fetch = (async (url: any) => {
+    providerCalls++;
+    if (String(url).includes("DownloadNAVHistoryReport_Po.aspx")) {
+      historyRequests++;
+      return { ok: true, text: async () =>
+        "140086;Liquid BeES;Direct Plan;;INF732E01037;;1000.0000;23-Oct-2026\n" };
+    }
+    if (String(url).includes("NAVAll.txt")) return { ok: true, text: async () =>
+      "140086;INF732E01037;;Liquid BeES;1000;25-Oct-2026\n" };
+    return { ok: true, text: async () => "" };
+  }) as typeof fetch;
+  try {
+    const refreshed = await fetchAmfiCurrentNavs({ forceRefresh: true });
+    assert.equal(historyRequests, 1);
+    assert.equal(refreshed.get("140086")?.date, "23-Oct-2026");
+    assert.equal(saved["140086"].date, "23-Oct-2026");
+    assert.equal(saved["140086"].nav, 1000);
+    const callsBeforeRead = providerCalls;
+    const displayed = await fetchAmfiCurrentNavs({ allowCached: true });
+    assert.equal(displayed.get("140086")?.date, "23-Oct-2026");
+    assert.equal(providerCalls, callsBeforeRead, "Dashboard reads remain provider-free");
+  } finally {
+    Date.now = originalNow;
+    globalThis.fetch = originalFetch;
+  }
+});

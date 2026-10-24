@@ -1,3 +1,6 @@
+import { assetDateToIso } from "@shared/asset-date";
+import { completedAmfiSnapshot, fetchCompletedAmfiHistory } from "./amfi-completed-nav";
+
 const MF_API_BASE = "https://api.mfapi.in/mf";
 const GROWW_SEARCH_API = "https://groww.in/v1/api/search/v1/entity";
 const GROWW_SCHEME_API = "https://groww.in/v1/api/data/mf/web/v4/scheme/search";
@@ -2077,13 +2080,31 @@ export async function fetchAmfiCurrentNavs(
       }
       options.assertCurrent?.();
 
-      const navMap = parseAmfiNavAll(text);
+      let navMap = parseAmfiNavAll(text);
       if (!navMap.size) throw new Error("AMFI returned no usable NAVs; keeping the previous snapshot");
       // AMFI's new eight-column NAV feed has blank plan/option fields on many
       // legacy rows. The companion scheme master restores that metadata by
       // exact scheme code; if it is unavailable, parsed feed names still work.
       const schemeMaster = await fetchAmfiSchemeMaster().catch(() => new Map<string, AmfiScheme>());
       enrichAmfiNavSchemeMetadata(navMap, schemeMaster);
+      const through = new Date(Date.now()).toISOString().slice(0, 10);
+      let previous = amfiNavCache?.data || new Map<string, AmfiNavEntry>();
+      if (!previous.size && amfiNavPersistence) {
+        const saved = await amfiNavPersistence.load();
+        if (saved) previous = new Map(Object.entries(saved));
+      }
+      let history = new Map<string, AmfiNavEntry>();
+      if ([...navMap.values()].some(entry => {
+        const date = assetDateToIso(entry.date);
+        return date && date > through;
+      })) {
+        try {
+          history = await fetchCompletedAmfiHistory(through);
+        } catch {
+          console.warn("[amfi] Dated report unavailable; retaining completed saved observations");
+        }
+      }
+      navMap = completedAmfiSnapshot(navMap, previous, history, through);
       options.assertCurrent?.();
       if (navMap.size > 0 && (options.persist || amfiNavPersistence)) {
         const obj: Record<string, AmfiNavEntry> = {};

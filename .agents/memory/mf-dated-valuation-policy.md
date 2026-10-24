@@ -3,6 +3,12 @@ name: Mutual fund dated valuation policy
 description: Why MF historical NAV coverage stays stricter than stock carry-forward estimates.
 ---
 
+AMFI can publish advance-dated NAVs, including Liquid BeES over a weekend. They are not completed valuations and must not displace the latest genuinely dated observation.
+
+**Why:** An advance-dated publication replaced a valid NAV in the shared snapshot; the reader rejected the future date and fell back to an undated statement value, blocking the entire Dashboard.
+
+**How to apply:** Recover completed observations in the scheduled feed refresh using the exact scheme code and compatible ISIN from AMFI's dated report. That report has a different column order from NAVAll and can repeat schemes across dates; select the latest eligible date, not the last row. Retain real prior dates on provider failures; never redate future NAVs or add external provider requests to Dashboard reads.
+
 Do not automatically extend the stock report's unlimited nearest-earlier price policy to historical mutual-fund NAVs. Keep the seven-day historical NAV limit unless the user explicitly approves a disclosed estimate policy for funds.
 
 For a fully exited fund, the zero terminal valuation must follow its complete reconciled exit history, not an older imported statement date or a newer live NAV date. This does not relax historical NAV coverage for open positions.
