@@ -32,3 +32,9 @@ For a complete statement with a corrected holding value, the effective headline 
 **Why:** Independent summaries could preserve the uncorrected headline even when the holding was corrected, and a legacy foreign summary could resurrect a bond after the authoritative register had closed it from linked sales.
 
 **How to apply:** Test complete and partial selections with corrections, including multi-owner residual allocation; compare every legacy/compatibility summary against the authoritative current-row result after a verified full exit.
+
+Bulk reads must preserve approved current-position projections, not merely tenant correction overlays. A known exited holding with no saved current value must not become a missing-price/FX blocker in an aggregate.
+
+**Why:** The stock reader and quote scheduler honoured an approved InvIT exit while the aggregate's direct table read resurrected an old purchase. Requesting a fresh quote would have priced a phantom position rather than repaired the problem.
+
+**How to apply:** Reuse the authoritative current-holding projection before selection and after overlays. Test cloned source lineages and other owners separately. Confirm already-reviewed closed trade evidence without replaying its purchases or sales; bind that eligibility to the signed review.

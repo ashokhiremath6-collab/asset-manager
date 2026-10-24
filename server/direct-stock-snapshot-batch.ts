@@ -1,9 +1,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { equityHoldings, portfolios, snapshots, type EquityHolding, type Snapshot } from "@shared/schema";
-import { reviewedInvestecHolding, reviewedInvestecSnapshot } from "./reviewed-investec-nav";
-import { reviewedVarunPurchaseCost } from "./reviewed-varun-purchase-cost";
-import { reviewedGmrHolding } from "./reviewed-gmr-history";
-import { reviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
+import { reviewedInvestecSnapshot } from "./reviewed-investec-nav";
+import { projectReviewedCurrentHolding } from "./reviewed-current-holding";
 import { restoreReviewedTriveniAllotments, reviewedTriveniSnapshot } from "./reviewed-triveni-continuity";
 
 /** Raw evidence only: retain empty snapshots, owner slices and HISTORY_ONLY rows. */
@@ -30,8 +28,7 @@ export async function loadDirectStockSnapshotBatch(tx: any, tenantId: string, po
     }
     // Same approved read-time projections and ordering as the original
     // storage getters; batching must not replace reviewed costs or history.
-    if (row.holding) entry.holdings.push(reviewedClosedAstecIrbHolding(
-      reviewedGmrHolding(reviewedVarunPurchaseCost(reviewedInvestecHolding(row.holding)))));
+    if (row.holding) entry.holdings.push(projectReviewedCurrentHolding(row.holding));
   }
   // The batched report reader must return the same recovered positions/costs
   // as storage.getHoldingsBySnapshot. Evidence stays inside its owning book.

@@ -4,6 +4,17 @@ import { aggregateHoldingInrProjection, valueLiveHolding } from "./live-holding-
 type Quote = Parameters<typeof valueLiveHolding>[2];
 type Fx = Parameters<typeof valueLiveHolding>[3];
 
+/** Surface the actual missing input, rather than suggesting FX failed for INR. */
+export function incompleteStockInrReasons(holdings: Array<Record<string, any>>): string[] {
+  return holdings.filter(h => h.currentValueInr == null
+    || !Number.isFinite(Number(h.currentValueInr))).map(h => {
+    const name = h.companyName || "Unnamed investment";
+    const reason = h.livePricingUnavailableReason
+      || "No usable recorded value or verified dated valuation is available";
+    return `${name}: INR value unavailable — ${reason}`;
+  });
+}
+
 /**
  * Read-only current-stock projection shared by holdings and Dashboard.
  * Quote/FX selection is supplied from already-loaded, dated evidence. This

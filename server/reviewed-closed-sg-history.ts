@@ -230,6 +230,14 @@ export function projectReviewedClosedSgHistory<T extends Row>(rows: T[]): T[] {
   });
 }
 
+/** Only complete, unchanged approved exits can be confirmed without replay. */
+export function reviewedClosedTransactionIds(rows: Row[]): Set<string> {
+  return new Set(projectReviewedClosedSgHistory(rows)
+    .filter(row => row.positionLinkHistorical && !row.positionLinkBlocked
+      && String(row.positionHistoryKey || "").startsWith("reviewed-closed:"))
+    .map(row => row.id));
+}
+
 export function reviewedSgMutationBlocked(row: Row, kind: "create" | "update" | "delete") {
   if (owned(row, astecIrbReview) && (row.isin === astecIrbReview.isin
     || astecIrbReview.holdingIds.includes(row.appliedHoldingId))) {

@@ -16,7 +16,7 @@ type Preview = {
     key: string; name: string; entityName: string | null; isin: string | null;
     currency: string; action: string; beforeQuantity: number; quantityChange: number;
     afterQuantity: number; beforeCost: number | null; afterCost: number | null;
-    location?: string; valuationNotice?: string;
+    location?: string; valuationNotice?: string; evidenceOnly?: boolean;
   }>;
 };
 const number = (value: number | null) => value == null ? "Unavailable" : value.toLocaleString("en-IN", { maximumFractionDigits: 4 });
@@ -45,6 +45,7 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
     },
   });
   const done = applied || data?.status === "applied";
+  const historyOnly = !!data?.changes.length && data.changes.every(change => change.evidenceOnly);
   function requestClose() {
     if (saving) return;
     if (done) onClose();
@@ -100,7 +101,9 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
       {!done && <ContractNoteEvidenceLinks noteId={noteId} />}
       {isFetching && <p role="status">Checking current holdings…</p>}
       {error && <p role="alert" className="text-destructive">{error.message}</p>}
-      {done && <p role="status" className="font-medium">This note has been applied to current holdings.</p>}
+      {done && <p role="status" className="font-medium">{historyOnly
+        ? "Supporting history confirmed. Current holdings and cash flows were not changed."
+        : "This note has been applied to current holdings."}</p>}
       {!done && !!data?.sourceReviews?.length && <section className="space-y-3 rounded-md border p-3" aria-label="Link existing holdings">
         <h3 className="font-semibold">Link sales to existing holdings</h3>
         <p className="text-sm text-muted-foreground">These sales need an explicit match. Only eligible holdings for this investor are offered. Linking updates the existing asset in its current section; it does not create another sale.</p>
@@ -146,18 +149,20 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
           </td>
           <td className="p-2 tabular-nums">{number(change.beforeQuantity)}</td>
           <td className="p-2 tabular-nums">{change.quantityChange > 0 ? "+" : ""}{number(change.quantityChange)}</td>
-          <td className="p-2 tabular-nums font-medium">{number(change.afterQuantity)}{change.afterQuantity === 0 && <span className="block text-xs">Full exit</span>}
+          <td className="p-2 tabular-nums font-medium">{number(change.afterQuantity)}{change.afterQuantity === 0 && <span className="block text-xs">{change.evidenceOnly ? "Already exited · unchanged" : "Full exit"}</span>}
             {isLiquidBeesResidual({ ...change, quantity: change.afterQuantity }) && <span className="block text-xs">Residual holding · fractional units</span>}
           </td>
           <td className="p-2 tabular-nums">{change.currency} {number(change.beforeCost)} → {number(change.afterCost)}</td>
         </tr>)}</tbody>
       </table></div>}
-      {!done && <p className="text-sm text-muted-foreground">Confirm only if these transactions have not already been included in your current holdings. Applying updates units and cost. Reversing an applied note is blocked to protect holdings and audit history.</p>}
+      {!done && <p className="text-sm text-muted-foreground">{historyOnly
+        ? "These transactions are already included in approved exited history. Confirmation records your review only; it does not create a new position or another cash flow."
+        : "Confirm only if these transactions have not already been included in your current holdings. Applying updates units and cost. Reversing an applied note is blocked to protect holdings and audit history."}</p>}
       {saveError && <p role="alert" className="text-destructive">{saveError} Refresh the review before retrying.</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" disabled={saving} onClick={requestClose}>{done ? "Done" : "Close without applying"}</Button>
         {!done && <Button variant="outline" disabled={saving || isFetching} onClick={async () => { setSaveError(""); await refetch(); }}>Refresh review</Button>}
-        {!done && <Button data-testid="button-confirm-holding-application" disabled={saving || isFetching || sourceDirty || !!error || !!saveError || data?.status !== "ready" || !data.reviewToken} onClick={apply}>{saving ? "Applying…" : "Confirm and apply holdings"}</Button>}
+        {!done && <Button data-testid="button-confirm-holding-application" disabled={saving || isFetching || sourceDirty || !!error || !!saveError || data?.status !== "ready" || !data.reviewToken} onClick={apply}>{saving ? "Saving…" : historyOnly ? "Confirm history only" : "Confirm and apply holdings"}</Button>}
       </div>
     </DialogContent>
   </Dialog>

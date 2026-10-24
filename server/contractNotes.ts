@@ -1,6 +1,7 @@
 import { activeStockTransactionPredicate } from "./direct-stock-removal";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { assetDateToIso } from "@shared/asset-date";
+import { reviewedClosedTransactionIds } from "./reviewed-closed-sg-history";
 // Contract-note import + undo core, shared by the /api/contract-notes routes
 // and the integration tests. Both operations run inside a caller-provided
 // tenant transaction (withTenantDbContext) and serialize on a per-tenant+bucket
@@ -1335,6 +1336,7 @@ type HoldingApplicationChange = {
   beforeCost: number | null; afterCost: number | null;
   location?: string;
   valuationNotice?: string;
+  evidenceOnly?: boolean;
 };
 
 type HoldingApplicationGroup = {
@@ -1448,14 +1450,16 @@ async function buildHoldingApplicationPlan(tx: any, args: {
   const owner = { id: ownerEntity?.id || null, name: ownerEntity?.name || null };
   if (note.bucket === "STF" && !owner.id) throw httpError("Select one exact owner before applying a Short Term Funds note.", 409);
 
-  const ledger = (await storage.getTradeTransactions(args.tenantId, tx))
+  const tenantLedger = await storage.getTradeTransactions(args.tenantId, tx);
+  const approvedClosedIds = reviewedClosedTransactionIds(tenantLedger);
+  const ledger = tenantLedger
     .filter(row => row.contractNoteImportId === note.id)
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
   const issues: string[] = [];
   if (isPortfolio) {
     const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio!.id, tx);
     const newerStatement = findNewerAuthoritativeStatement(note.tradeDate, portfolioSnapshots);
-    if (newerStatement) {
+    if (newerStatement && !ledger.every(row => approvedClosedIds.has(row.id))) {
       applicationIssue(
         `This note is dated ${note.tradeDate}, but the portfolio already has a newer authoritative statement dated ${newerStatement.asOfDate}. Applying this backdated note to current holdings is blocked.`,
         issues,
@@ -1517,6 +1521,7 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     sources.forEach((source, i) => { source.holding = overlaid.rows[i]; });
   }
   const baselineSignature = sha256Hex(JSON.stringify({ ledger, selections,
+    approvedClosedTransactionIds: [...approvedClosedIds].sort(),
     additionalSources, holdings: sourceRows
     .map((row) => ({ ...row, __correctionVersion: correctionVersions.get(row.id) || 0 }))
     .sort((a, b) => String(a.id).localeCompare(String(b.id))) }));
@@ -1545,6 +1550,21 @@ async function buildHoldingApplicationPlan(tx: any, args: {
   for (const [groupKey, rows] of grouped) {
     const first = rows[0];
     const securityKey = applicationSecurityKey(first);
+    // An accepted full history is evidence, not a new incremental purchase.
+    // Let the user confirm the receipt without resurrecting an exited holding.
+    // Eligibility comes from the complete, exact approved ledger, not its name.
+    if (rows.every(row => approvedClosedIds.has(row.id))) {
+      groups.push({
+        change: { key: securityKey || groupKey, name: first.name, entityName: owner.name,
+          isin: first.isin || null, currency: first.currency || "INR", action: first.action,
+          beforeQuantity: 0, quantityChange: 0, afterQuantity: 0,
+          beforeCost: 0, afterCost: 0, evidenceOnly: true,
+          location: "Approved exited history — no current position",
+          valuationNotice: "Already included in the approved fully exited history. Confirming retains this note as supporting evidence only; units, cost, value and cash flows will not be added again." },
+        sourceHoldingId: null, after: null, created: false,
+      });
+      continue;
+    }
     const candidates = securityKey ? Array.from(stateById.values()).filter((holding: any) => {
       if (isRemovedStockHolding(holding)) return false;
       if (isPortfolio ? (holding.entityId || null) !== owner.id : (holding.entityName || null) !== owner.name) return false;
@@ -1758,6 +1778,7 @@ export async function applyReviewedContractNoteHoldingApplication(tx: any, args:
   const snapshotGroups = new Map<string, HoldingApplicationGroup[]>();
   const lineGroups: HoldingApplicationGroup[] = [];
   for (const group of plan.groups) {
+    if (group.change.evidenceOnly) continue;
     const destinationPortfolioId = group.source?.family === "equity_line" ? null
       : group.source?.portfolioId || plan.portfolio?.id;
     if (destinationPortfolioId) {
@@ -1871,7 +1892,9 @@ export async function applyReviewedContractNoteHoldingApplication(tx: any, args:
     },
   }).where(and(eq(contractNoteImports.id, args.noteId), eq(contractNoteImports.tenantId, args.tenantId)));
   return { status: "applied" as const, changes: plan.changes, affectedPortfolioIds: [...snapshotGroups.keys()],
-    message: "Reviewed contract note applied to current holdings exactly once." };
+    message: plan.groups.every(group => group.change.evidenceOnly)
+      ? "Supporting history confirmed. No current holdings or cash flows were changed."
+      : "Reviewed contract note applied to current holdings exactly once." };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

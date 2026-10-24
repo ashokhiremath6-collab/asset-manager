@@ -1,6 +1,37 @@
 import { test, expect } from "@playwright/test";
 import { contractNoteImportRequestSchema } from "../shared/contract-note-review-request";
 
+test("approved exited purchases confirm as supporting history without asking to add shares again", async ({ page }) => {
+  let confirmations = 0;
+  await page.route("**/api/**", route => route.fulfill({ json: [] }));
+  await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [
+    { id: "note", noteNumber: "EXITED", tradeDate: "2026-05-25", tradesCount: 40,
+      entryMode: "HISTORY_ONLY", holdingApplicationStatus: "NOT_APPLIED" },
+  ] }));
+  await page.route("**/api/contract-notes/note/holdings-preview", route => route.fulfill({ json: {
+    status: "ready", reviewToken: "closed-history-review", issues: [], changes: [{
+      key: "isin:INE183W23014", name: "Example InvIT", entityName: "Fixture owner",
+      isin: "INE183W23014", currency: "INR", action: "BUY", evidenceOnly: true,
+      beforeQuantity: 0, quantityChange: 0, afterQuantity: 0, beforeCost: 0, afterCost: 0,
+      valuationNotice: "Already included in the approved fully exited history. No shares will be added again.",
+    }],
+  } }));
+  await page.route("**/api/contract-notes/note/apply-holdings", route => {
+    confirmations++;
+    expect(route.request().postDataJSON()).toEqual({ reviewToken: "closed-history-review" });
+    return route.fulfill({ json: { status: "applied", affectedPortfolioIds: [] } });
+  });
+  await page.goto("/contract-note-review-test.html");
+  await page.getByRole("button", { name: "Review holding changes" }).click();
+  await expect(page.getByText(/No shares will be added again/)).toBeVisible();
+  await expect(page.getByText("Already exited · unchanged")).toBeVisible();
+  const confirm = page.getByRole("button", { name: "Confirm history only", exact: true });
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(page.getByText("Supporting history confirmed. Current holdings and cash flows were not changed.")).toBeVisible();
+  expect(confirmations).toBe(1);
+});
+
 test("holding statement displays 0.64 Liquid BeES as a residual without rounding to one unit", async ({ page }) => {
   await page.goto("/contract-note-review-test.html?residual");
   await expect(page.getByText("Residual holding", { exact: true })).toBeVisible();

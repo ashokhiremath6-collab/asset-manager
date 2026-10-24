@@ -816,7 +816,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getHoldingsBySnapshot(snapshotId: string, tx?: DbClient): Promise<EquityHolding[]> {
-    const { reviewedClosedAstecIrbHolding } = await import("./reviewed-closed-sg-history");
+    const { projectReviewedCurrentHolding } = await import("./reviewed-current-holding");
     const { TRIVENI_CONTINUITY_SNAPSHOT, TRIVENI_ALLOTMENT_IDS, TRIVENI_RETAINED_IDS, restoreReviewedTriveniAllotments } = await import("./reviewed-triveni-continuity");
     const client = tx ?? db;
     let rows = await client.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
@@ -831,7 +831,7 @@ export class DatabaseStorage implements IStorage {
         rows = restoreReviewedTriveniAllotments(rows, originals.map(row => row.holding));
       }
     }
-    return rows.map(row => reviewedClosedAstecIrbHolding(reviewedGmrHolding(reviewedVarunPurchaseCost(reviewedInvestecHolding(row)))));
+    return rows.map(row => projectReviewedCurrentHolding(row));
   }
 
   async getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]> {

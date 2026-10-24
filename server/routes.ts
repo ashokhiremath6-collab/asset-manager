@@ -93,6 +93,8 @@ import { loadDashboardMonthlyActivitySources } from "./dashboard-monthly-activit
 import { startBridgeJsonStream } from "./bridge-json-stream";
 import { isRemovedStockHolding } from "@shared/removed-stock-holding";
 import { isReviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
+import { projectReviewedCurrentHolding } from "./reviewed-current-holding";
+import { incompleteStockInrReasons } from "./current-stock-valuation";
 import { isReviewedJyotiExitedHolding } from "./reviewed-jyoti-history";
 import { isReviewedAstecEnteroExitedHolding } from "./reviewed-astec-entero-history";
 import { reviewedFullStockHistories, fullHistoryScope, reviewedScreenshotHistoryForHolding } from "./reviewed-full-stock-histories";
@@ -15280,7 +15282,9 @@ export async function registerRoutes(
         entry = { portfolioId, latest: row.snapshot, holdings: [] };
         bySnapshot.set(row.snapshot.id, entry);
       }
-      if (row.holding) entry.holdings.push(row.holding);
+      if (row.holding) entry.holdings.push(projectReviewedCurrentHolding({
+        ...row.holding, tenantId, portfolioId,
+      }));
       if (row.lrsMetadata) metadataByHolding.set(row.lrsMetadata.holdingId, row.lrsMetadata);
     }
     for (const entry of bySnapshot.values()) {
@@ -15751,7 +15755,10 @@ export async function registerRoutes(
     const correctedSets = await withTenantDbContext((req.user as any).id, tenantId,
       tx => overlayHoldingRowSets(tx, tenantId, correctionSets));
     let correctedSetIndex = 0;
-    const correctedDashboardHoldings = correctedSets[correctedSetIndex++];
+    // A later field overlay must not resurrect an already approved exit.
+    // Stock pages, contract-note source reads and aggregates share this policy.
+    const correctedDashboardHoldings = correctedSets[correctedSetIndex++]
+      .map(row => projectReviewedCurrentHolding(row as typeof equityHoldings.$inferSelect));
     for (const [portfolioId, entries] of snapshotEntriesByPortfolio) {
       snapshotEntriesByPortfolio.set(
         portfolioId,
@@ -16006,7 +16013,7 @@ export async function registerRoutes(
         if (!liveInrProjection.valuationComplete) {
           livePricingWarnings.push(`${portfolio.name}: INR valuation is incomplete`);
           dashboardValuationComplete = false;
-          dashboardValuationWarnings.push(`${portfolio.name}: INR valuation is incomplete because a value or verified exchange rate is unavailable`);
+          dashboardValuationWarnings.push(...incompleteStockInrReasons(currentStock.holdings));
         }
         if (liveInrProjection.residualValueInr) {
           const residualOwner = portfolio.entityId || "Unassigned";

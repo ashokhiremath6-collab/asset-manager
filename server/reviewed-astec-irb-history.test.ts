@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { reviewedClosedTransactionIds } from "./reviewed-closed-sg-history";
 import { astecIrbReview as review, projectReviewedClosedSgHistory, reviewedSgMutationBlocked, reviewedSgPositionMutationBlocked, isReviewedClosedAstecIrbHolding } from "./reviewed-closed-sg-history";
 
 const rows: Array<Record<string, any>> = review.notes.flatMap(note => Array.from({ length: note.count }, (_, i) => ({
@@ -19,6 +20,19 @@ test("Astec approved four-note history links once, closes at zero and preserves 
   assert.equal(linked.reduce((sum, row) => sum + (row.action === "BUY" ? row.quantity : -row.quantity), 0), 0);
   linked.forEach((row, i) => assert.equal(row.amount, rows[i].amount));
   assert.deepEqual(projectReviewedClosedSgHistory(linked), linked);
+});
+
+test("only complete approved exits qualify for evidence-only confirmation", () => {
+  const approved = reviewedClosedTransactionIds(rows);
+  assert.equal(approved.size, 1203);
+  for (const note of review.notes) {
+    assert(rows.filter(row => row.contractNoteImportId === note.id).every(row => approved.has(row.id)));
+  }
+  assert.equal(reviewedClosedTransactionIds(rows.slice(1)).size, 0);
+  assert.equal(reviewedClosedTransactionIds(rows.map(row => ({ ...row, entityId: "another-owner" }))).size, 0);
+  assert.equal(reviewedClosedTransactionIds([...rows, {
+    ...rows[0], id: "genuine-new-buy", contractNoteImportId: "new-note", tradeDate: "2026-10-24",
+  }]).has("genuine-new-buy"), false);
 });
 
 test("Astec missing or altered evidence fails closed; other owners remain untouched", () => {
