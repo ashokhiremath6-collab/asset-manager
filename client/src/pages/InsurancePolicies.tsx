@@ -475,7 +475,6 @@ function PolicySection({
                   <th className="px-4 py-3 text-right font-medium">Sum insured</th>
                   {showInvestmentValue && <th className="px-4 py-3 text-right font-medium">Current value</th>}
                   {showInvestmentValue && <th className="px-4 py-3 font-medium">Performance</th>}
-                  <th className="px-4 py-3 font-medium">Document</th>
                   <th className="w-20 px-4 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -534,6 +533,11 @@ function PolicyTableRow(props: PolicyDisplayProps) {
         <p className="mt-1 text-xs text-muted-foreground">{policy.insurer || "Insurer not specified"}</p>
         <p className="mt-0.5 font-mono text-xs text-muted-foreground">{policy.policyNumber}</p>
         {ownerName && <Badge variant="secondary" className="mt-2 text-[10px]">{ownerName}</Badge>}
+        <div className="mt-3 space-y-2">
+          <p className="text-xs text-muted-foreground">Policy attachment</p>
+          <PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged, readOnly }} />
+          <PolicyHistoryAccess {...props} />
+        </div>
       </td>
       <td className="max-w-[250px] px-4 py-4 text-muted-foreground">{policyDescription(policy) || "—"}</td>
       <td className="whitespace-nowrap px-4 py-4 text-xs">
@@ -549,7 +553,6 @@ function PolicyTableRow(props: PolicyDisplayProps) {
       <td className="whitespace-nowrap px-4 py-4 text-right font-semibold" data-private>{fmtPolicyAmount(policyCover(policy), policy.sumInsuredCurrency || "INR")}</td>
       {showInvestmentValue && <td className="whitespace-nowrap px-4 py-4 text-right font-semibold text-blue-700 dark:text-blue-300" data-private>{fmtINR(insuranceInvestmentValue(policy))}</td>}
       {showInvestmentValue && <td className="px-4 py-4"><InsurancePerformanceDialog policy={policy} readOnly={readOnly} /></td>}
-      <td className="px-4 py-4"><PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged, readOnly }} /><PolicyHistoryAccess {...props} /></td>
       <td className="px-4 py-4">
         {!readOnly && <div className="flex justify-end gap-1">
           {onRenew && <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onRenew} aria-label={`Renew ${policy.policyName}`} data-testid={`button-renew-${policy.id}`}><RefreshCw className="h-4 w-4" /></Button>}
