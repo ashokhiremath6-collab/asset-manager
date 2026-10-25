@@ -18,3 +18,9 @@ The sidebar Select (EntityFilterContext) is the single source of the active enti
 The sidebar-reset rule prevents a default or stale family selection from silently showing other owners' stocks after the user selects one entity.
 
 **How to apply:** any new page or endpoint must consume useEntityFilter() (matchesId/matchesName/entityIds/includeUnassigned) and keep list + aggregates on one dataset. Seed renames of family groups must be rename-in-place (seed matches by name; naive rename duplicates) — see server/seed-family-groups.ts RENAMES map.
+
+Primary-family fallback includes known entities with no non-consolidated branch membership, not just rows without an entity.
+
+**Why:** Family Summary assigned those entities' bank balances to the primary family while the sidebar's explicit-member filter omitted them, producing a same-branch discrepancy despite identical underlying valuations.
+
+**How to apply:** Resolve primary branch scope from the same membership fallback on client and server. Preserve explicit assignments to other branches, exact individual selections, source ownership and balances; do not change membership records to hide an aggregation mismatch.

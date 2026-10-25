@@ -1,5 +1,6 @@
 import { aggregateDashboardAssetClasses } from "./dashboard-aggregation";
 import { aggregateValuationMarks } from "./valuation-projection";
+import { primaryFamilyGroup } from "@shared/family-entity-scope";
 
 export type FamilyValuedAccount = {
   id: string;
@@ -38,8 +39,7 @@ export function aggregateFamilyAssetValues(
   accounts: readonly FamilyValuedAccount[],
 ) {
   const branches = groups.filter(group => !group.isConsolidated);
-  const primary = branches.find(group =>
-    !["supriya", "varun"].some(name => group.name.toLowerCase().includes(name))) ?? branches[0];
+  const primary = primaryFamilyGroup(groups);
   const branchIds = new Set(branches.map(group => group.id));
   const memberGroups = new Map(members.filter(member => branchIds.has(member.groupId))
     .map(member => [member.entityName.trim().toLowerCase(), member.groupId]));

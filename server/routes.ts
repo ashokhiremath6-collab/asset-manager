@@ -21,6 +21,7 @@ import { orchestrateIiflImport } from "./iifl-import-ownership";
 import { investorApiBoundary } from "./investor-access-policy";
 import { registerInvestorAccessRoutes } from "./investor-access";
 import { getWorkspaceRevision, registerWorkspaceUpdates } from "./workspace-updates";
+import { withPrimaryFamilyFallback } from "@shared/family-entity-scope";
 import type { Express, Request as ExpressRequest, Response, NextFunction } from "express";
 // Explicitly annotated handlers below use named, single-segment parameters,
 // never Express 5 wildcard parameters (which are arrays).
@@ -15542,7 +15543,7 @@ export async function registerRoutes(
     // holdings fall back to the portfolio's entity when untagged.
     const entityFilterRaw = !wholeFamily && typeof req.query.entityId === "string" ? req.query.entityId.trim() : "";
     const entityIdsRaw = !wholeFamily && typeof req.query.entityIds === "string" ? req.query.entityIds.trim() : "";
-    const requestedEntityIds = entityIdsRaw
+    let requestedEntityIds = entityIdsRaw
       ? entityIdsRaw.split(",").map(s => s.trim()).filter(Boolean)
       : entityFilterRaw ? [entityFilterRaw] : [];
     if (requestedEntityIds.some(id => !entityMap[id])) {
@@ -15551,6 +15552,13 @@ export async function registerRoutes(
     // includeUnassigned=1: untagged rows count toward the filtered total (used
     // by family-group selections that own the unassigned bucket).
     const includeUnassigned = req.query.includeUnassigned === "1" || req.query.includeUnassigned === "true";
+    if (includeUnassigned && requestedEntityIds.length > 0) {
+      const [groups, members] = await Promise.all([
+        storage.getFamilyGroups(tenantId),
+        storage.getFamilyGroupMembers(tenantId),
+      ]);
+      requestedEntityIds = withPrimaryFamilyFallback(requestedEntityIds, allEntities, groups, members);
+    }
     const entityFilter: Set<string> | null = requestedEntityIds.length > 0 ? new Set(requestedEntityIds) : null;
     const entityFilterNames: Set<string> | null = entityFilter
       ? new Set([...entityFilter].map(id => normalizeEntityName(entityMap[id])).filter(Boolean))

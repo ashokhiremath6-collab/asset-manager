@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { familyBranchEntityIds, primaryFamilyGroup } from "@shared/family-entity-scope";
 
 // Global "master" entity filter, selectable from the sidebar and applied by
 // every page. Selection values:
@@ -61,11 +62,10 @@ export function resolveEntitySelection(
         entityIds = entities.map(e => e.id); // everyone
         includeUnassigned = true;
       } else {
-        const memberNames = new Set(members.filter(m => m.groupId === id).map(m => norm(m.entityName)));
-        entityIds = entities.filter(e => memberNames.has(norm(e.name))).map(e => e.id);
+        entityIds = familyBranchEntityIds(id, entities, groups, members);
         // The primary family branch (not a Supriya/Varun branch) also owns
         // untagged rows — same fallback rule the Family Summary uses.
-        includeUnassigned = !["supriya", "varun"].some(k => group.name.toLowerCase().includes(k));
+        includeUnassigned = primaryFamilyGroup(groups)?.id === id;
       }
     }
   }
