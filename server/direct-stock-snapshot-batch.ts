@@ -2,7 +2,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { equityHoldings, portfolios, snapshots, type EquityHolding, type Snapshot } from "@shared/schema";
 import { reviewedInvestecSnapshot } from "./reviewed-investec-nav";
 import { projectReviewedCurrentHolding } from "./reviewed-current-holding";
-import { restoreReviewedTriveniAllotments, reviewedTriveniSnapshot } from "./reviewed-triveni-continuity";
+import { restoreReviewedTriveniSnapshotEntries, reviewedTriveniSnapshot } from "./reviewed-triveni-continuity";
 
 /** Raw evidence only: retain empty snapshots, owner slices and HISTORY_ONLY rows. */
 export async function loadDirectStockSnapshotBatch(tx: any, tenantId: string, portfolioIds: string[]) {
@@ -32,11 +32,8 @@ export async function loadDirectStockSnapshotBatch(tx: any, tenantId: string, po
   }
   // The batched report reader must return the same recovered positions/costs
   // as storage.getHoldingsBySnapshot. Evidence stays inside its owning book.
-  for (const entries of byPortfolio.values()) {
-    const evidence = entries.flatMap(entry => entry.holdings);
-    for (const entry of entries) {
-      entry.holdings = restoreReviewedTriveniAllotments(entry.holdings, evidence);
-    }
+  for (const [portfolioId, entries] of byPortfolio) {
+    byPortfolio.set(portfolioId, restoreReviewedTriveniSnapshotEntries(entries));
   }
   return byPortfolio;
 }

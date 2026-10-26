@@ -15263,6 +15263,7 @@ export async function registerRoutes(
   // Load all snapshot/holding rows needed by Dashboard in one database query.
   // Selection and ownership rules are still applied by the existing helpers.
   async function loadDashboardSnapshotEntries(portfolioIds: string[], tenantId: string, userId: string) {
+    const { restoreReviewedTriveniSnapshotEntries } = await import("./reviewed-triveni-continuity");
     const byPortfolio = new Map<string, { latest: any; holdings: any[] }[]>();
     if (portfolioIds.length === 0) return byPortfolio;
     const rows = await withTenantDbContext(userId, tenantId, tx => tx
@@ -15301,6 +15302,12 @@ export async function registerRoutes(
       );
       list.push(projected);
       byPortfolio.set(entry.portfolioId, list);
+    }
+    // Bulk reads must retain the same approved continuity as the stock reader.
+    // Restore before snapshot selection and tenant correction overlays, using
+    // only evidence from the same portfolio; never create or write positions.
+    for (const [portfolioId, entries] of byPortfolio) {
+      byPortfolio.set(portfolioId, restoreReviewedTriveniSnapshotEntries(entries));
     }
     return byPortfolio;
   }

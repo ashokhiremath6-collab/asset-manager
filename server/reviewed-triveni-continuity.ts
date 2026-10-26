@@ -22,6 +22,19 @@ const retainedCopies = [
 const quantities = [20100, 8300, 7533];
 const ISIN = "INE2WKE01011";
 
+/** Shared by the stock and aggregate bulk readers; evidence stays in one book. */
+export function restoreReviewedTriveniSnapshotEntries<
+  T extends Parameters<typeof restoreReviewedTriveniAllotments>[0][number],
+  S extends { id: string; totalValue: number | null },
+>(entries: Array<{ latest: S; holdings: T[] }>): Array<{ latest: S; holdings: T[] }> {
+  const evidence = entries.flatMap(entry => entry.holdings);
+  return entries.map(entry => ({
+    ...entry,
+    latest: reviewedTriveniSnapshot(entry.latest),
+    holdings: restoreReviewedTriveniAllotments(entry.holdings, evidence),
+  }));
+}
+
 export function reviewedTriveniSnapshot<T extends { id: string; totalValue: number | null }>(row: T): T {
   // Add the actual saved values of the three restored rows, not a balancing
   // plug. Guard the original total so a subsequently repaired total isn't added twice.

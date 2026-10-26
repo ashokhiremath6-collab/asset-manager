@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { restoreReviewedTriveniAllotments, reviewedTriveniSnapshot, TRIVENI_ALLOTMENT_IDS, TRIVENI_RETAINED_IDS, TRIVENI_CONTINUITY_SNAPSHOT } from "./reviewed-triveni-continuity";
+import { restoreReviewedTriveniAllotments, restoreReviewedTriveniSnapshotEntries, reviewedTriveniSnapshot, TRIVENI_ALLOTMENT_IDS, TRIVENI_RETAINED_IDS, TRIVENI_CONTINUITY_SNAPSHOT } from "./reviewed-triveni-continuity";
 import { selectApplicationPortfolioRows } from "./contract-note-application-sources";
 
 test("restoring allotments also retains the saved predecessor cost split, not the pre-action cost", () => {
@@ -73,6 +73,29 @@ test("headline includes exactly the restored row values and cannot double-add", 
   const result = reviewedTriveniSnapshot(source);
   assert.equal(result.totalValue - source.totalValue, 23349263.399999976);
   assert.deepEqual(reviewedTriveniSnapshot(result), result);
+});
+
+test("bulk continuity stays inside the supplied book and preserves originals and later statements", () => {
+  const buy = { id: "d71247ce-6a53-4a38-b51a-f318b3ef1a16",
+    snapshotId: TRIVENI_CONTINUITY_SNAPSHOT, isin: "INE2WKE01011", quantity: 11000 };
+  const evidence = TRIVENI_ALLOTMENT_IDS.map((id, i) => ({
+    id, snapshotId: "source", isin: "INE2WKE01011", quantity: [20100, 8300, 7533][i],
+    rawRowJson: { mergerEventId: `event-${i}` },
+  }));
+  const entries = [
+    { latest: { id: "source", totalValue: 23349263.4 }, holdings: evidence },
+    { latest: { id: TRIVENI_CONTINUITY_SNAPSHOT, totalValue: 927203052.45696 }, holdings: [buy] },
+    { latest: { id: "later", totalValue: 0 }, holdings: [] },
+  ];
+  const original = JSON.stringify(entries);
+  const restored = restoreReviewedTriveniSnapshotEntries(entries);
+  assert.equal(restored[1].holdings.reduce((sum, row) => sum + row.quantity, 0), 46933);
+  assert.equal(restored[1].holdings.filter(row => row.id === buy.id).length, 1);
+  assert.deepEqual(restored[2], entries[2], "later statement stays empty");
+  assert.deepEqual(restoreReviewedTriveniSnapshotEntries(restored), restored, "repeat reads cannot add shares twice");
+  assert.deepEqual(restoreReviewedTriveniSnapshotEntries([entries[1]])[0].holdings, [buy],
+    "no cross-book evidence lookup");
+  assert.equal(JSON.stringify(entries), original);
 });
 
 test("historical upload cannot replace a newer dated book or erase its allotments", () => {
