@@ -13041,51 +13041,59 @@ export async function registerRoutes(
       }
 
       if (useDatedAssetHistory) {
-        const funds = await loadConsolidatedMf(req, tenantId, { from: report.openingDate, to: report.endDate });
+        const { parallelHistoryReads } = await import("./parallel-history-reads");
+        const { loadDatedDebtHistory } = await import("./debt-dated-history-store");
+        const { loadDatedStfHistory } = await import("./stf-dated-history-store");
+        const { loadFixedIncomeHistory } = await import("./fixed-income-dated-history-store");
+        const { loadPrivateEquityHistory } = await import("./private-equity-dated-history-store");
+        const { loadRealEstateHistory } = await import("./real-estate-dated-history-store");
+        const { loadInsuranceInvestmentHistory } = await import("./insurance-investment-dated-history-store");
+        const { loadPrivateInvestmentHistory } = await import("./private-investment-dated-history-store");
+        const { loadAlternativesHistory } = await import("./alternatives-dated-history-store");
+        const { loadPromoterHistory, loadIiflHistory } = await import("./promoter-dated-history-store");
+        // These readers own separate asset histories and never mutate report.
+        // Limit concurrency rather than flooding the tenant connection pool.
+        const historyStartedAt = Date.now();
+        const [funds, debtHistory, stfHistory, fixedIncomeHistory, privateEquityHistory,
+          realEstateHistory, insuranceHistory, privateInvestmentHistory, alternativesHistory,
+          promoterHistory, iiflHistory] = await parallelHistoryReads([
+          () => loadConsolidatedMf(req, tenantId, { from: report.openingDate, to: report.endDate }),
+          () => loadDatedDebtHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst),
+          () => loadDatedStfHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst),
+          () => loadFixedIncomeHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest),
+          () => loadPrivateEquityHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest),
+          () => loadRealEstateHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest),
+          () => loadInsuranceInvestmentHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest),
+          () => loadPrivateInvestmentHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest),
+          () => loadAlternativesHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest, false, isBridgeRequest),
+          () => loadPromoterHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest, false, priceEquityLines),
+          () => loadIiflHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, undefined, isBridgeRequest),
+        ] as const);
+        console.log(`[period-performance] asset-history-reads durationMs=${Date.now() - historyStartedAt}`);
         if (!funds.datedHistory) throw new Error("Mutual fund dated history was not returned.");
         const { connectMfBridge } = await import("./mf-bridge-contribution");
         if (!funds.datedEtfHistory) throw new Error("Equity ETF dated history was not returned.");
+        // Apply in the established order: connectors update a shared report.
         connectMfBridge(report, funds.datedHistory, funds.holdings, matchesEntity, funds.datedEtfHistory);
-        const { loadDatedDebtHistory } = await import("./debt-dated-history-store");
         const { connectDebtBridge } = await import("./debt-bridge-contribution");
-        const debtHistory = await loadDatedDebtHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst);
         connectDebtBridge(report, debtHistory, matchesEntity);
-        const { loadDatedStfHistory } = await import("./stf-dated-history-store");
-        const stfHistory = await loadDatedStfHistory(getUserId(req), tenantId, report.openingDate, report.endDate, todayIst);
         connectDebtBridge(report, stfHistory, matchesEntity, "SHORT_TERM_FUNDS");
-        const { loadFixedIncomeHistory } = await import("./fixed-income-dated-history-store");
         const { connectFixedIncomeBridge } = await import("./fixed-income-bridge");
-        connectFixedIncomeBridge(report, await loadFixedIncomeHistory(getUserId(req), tenantId,
-          report.openingDate, report.endDate, todayIst, isBridgeRequest), matchesEntity);
-        const { loadPrivateEquityHistory } = await import("./private-equity-dated-history-store");
+        connectFixedIncomeBridge(report, fixedIncomeHistory, matchesEntity);
         const { connectPrivateEquityBridge } = await import("./private-equity-bridge");
-        connectPrivateEquityBridge(report, await loadPrivateEquityHistory(getUserId(req), tenantId,
-          report.openingDate, report.endDate, todayIst, isBridgeRequest), matchesEntity);
-        const { loadRealEstateHistory } = await import("./real-estate-dated-history-store");
+        connectPrivateEquityBridge(report, privateEquityHistory, matchesEntity);
         const { connectRealEstateBridge } = await import("./real-estate-bridge");
-        connectRealEstateBridge(report, await loadRealEstateHistory(getUserId(req), tenantId,
-          report.openingDate, report.endDate, todayIst, isBridgeRequest), matchesEntity);
-        const { loadInsuranceInvestmentHistory } = await import("./insurance-investment-dated-history-store");
+        connectRealEstateBridge(report, realEstateHistory, matchesEntity);
         const { connectInsuranceInvestmentBridge } = await import("./insurance-investment-bridge");
-        connectInsuranceInvestmentBridge(report, await loadInsuranceInvestmentHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest), matchesEntity);
-        const { loadPrivateInvestmentHistory } = await import("./private-investment-dated-history-store");
+        connectInsuranceInvestmentBridge(report, insuranceHistory, matchesEntity);
         const { connectPrivateInvestmentBridge } = await import("./private-investment-bridge");
-        connectPrivateInvestmentBridge(report, await loadPrivateInvestmentHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest), matchesEntity);
-        const { loadAlternativesHistory } = await import("./alternatives-dated-history-store");
+        connectPrivateInvestmentBridge(report, privateInvestmentHistory, matchesEntity);
         const { connectAlternativesBridge } = await import("./alternatives-bridge");
-        connectAlternativesBridge(report, await loadAlternativesHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest, false,
-          isBridgeRequest), matchesEntity);
-        const { loadPromoterHistory } = await import("./promoter-dated-history-store");
+        connectAlternativesBridge(report, alternativesHistory, matchesEntity);
         const { connectPromoterBridge } = await import("./promoter-bridge");
-        connectPromoterBridge(report, await loadPromoterHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, isBridgeRequest, false, priceEquityLines), matchesEntity);
-        const { loadIiflHistory } = await import("./promoter-dated-history-store");
+        connectPromoterBridge(report, promoterHistory, matchesEntity);
         const { connectIiflBridge } = await import("./promoter-bridge");
-        connectIiflBridge(report, await loadIiflHistory(
-          getUserId(req), tenantId, report.openingDate, report.endDate, todayIst, undefined, isBridgeRequest), matchesEntity);
+        connectIiflBridge(report, iiflHistory, matchesEntity);
         if (isBridgeRequest) {
         const { buildLrsAsOfBridge } = await import("./lrs-asof-bridge");
         const dbsPortfolios = dbData.ports.filter(portfolio =>

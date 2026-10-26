@@ -15,6 +15,12 @@ Slow Dashboard Bridge delivery needs progress before the completed financial rep
 
 **How to apply:** Keep opt-in streamed bridge transport compatible with ordinary JSON callers. Progress is never a partial report. Preserve explicit failures, end streams on completion/disconnect, and never solve a transport problem by rewriting financial data.
 
+Load independent dated asset histories with bounded concurrency, but apply their report connectors sequentially in the established order.
+
+**Why:** Serial asset reads add their database and market-data waits together. The connectors mutate a shared report, so parallelizing the connectors themselves risks lost rows or inconsistent aggregates.
+
+**How to apply:** Parallelize only independent readers, limit pressure on tenant connection pools, preserve all reader arguments and scope, and propagate source failures without publishing partial history. Production completion logs do not establish browser end-to-end latency.
+
 Dashboard loading must batch holding-correction overlays by tenant and family and run independent source reads concurrently. Do not query corrections once per portfolio, asset bucket, or holding.
 
 **Why:** With a real 250+ holding workspace, serial correction/source reads pushed the dashboard endpoint to roughly 31–32 seconds, while an empty workspace returned in milliseconds.
