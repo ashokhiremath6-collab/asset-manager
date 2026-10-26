@@ -1,4 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { currentRealEstateValue } from "@shared/current-asset-policy";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
@@ -75,7 +76,7 @@ export default function RealEstate() {
     },
   });
 
-  const totalCurrent = properties.reduce((s, p) => s + (p.currentValue || 0), 0);
+  const totalCurrent = properties.reduce((s, p) => s + currentRealEstateValue(p), 0);
   const totalPurchase = properties.reduce((s, p) => s + (p.purchasePrice || 0), 0);
   const totalLoan = properties.reduce((s, p) => s + (p.loanOutstanding || 0), 0);
   const totalGain = totalCurrent - totalPurchase;

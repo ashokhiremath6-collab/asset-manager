@@ -38,3 +38,9 @@ Bulk reads must preserve approved current-position projections, not merely tenan
 **Why:** The stock reader and quote scheduler honoured an approved InvIT exit while the aggregate's direct table read resurrected an old purchase. Separately, raw bulk reads omitted approved demerger continuity that the stock reader restored. Matching quote dates cannot compensate for different position sets.
 
 **How to apply:** Reuse authoritative continuity and current-holding projections before selection, retaining correction-overlay precedence. Keep recovery evidence inside its owning book. Integration fixtures must place recovered positions only in prior snapshots, not pre-populate the latest snapshot with the correct answer. Test cloned source lineages and other owners separately. Confirm already-reviewed closed trade evidence without replaying its purchases or sales; bind that eligibility to the signed review.
+
+Parity proof must compare every populated class by owner as well as consolidated totals. Include remaining values after partial exits, excluded historical records, negative balances, and a class whose owners' balances offset to zero. Legacy ownership interpretation must be identical on section and aggregate reads without relying on visiting the section to repair saved records first.
+
+**Why:** Equal grand totals can conceal class or owner mistakes. Positive-only inclusion drops overdrafts; dropping a net-zero class also erases its nonzero owner allocations. A section-only ownership repair makes results depend on navigation order.
+
+**How to apply:** Compare actual section endpoints, Dashboard contributions and Family Summary branches using non-vacuous fixtures. Keep current-position status rules shared with page summaries, preserve signed contributions even when their class nets to zero, and project uniquely matched legacy ownership read-only before correction overlays.

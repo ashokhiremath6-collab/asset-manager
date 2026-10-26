@@ -1,4 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { currentPrivateEquityValue } from "@shared/current-asset-policy";
 import { PrivateEquityEntryDate } from "@/components/PrivateEquityEntryDate";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -349,7 +350,7 @@ export default function PrivateEquity() {
     totals.totalFunds += 1;
     totals.totalCommitted += fund.committedCapital || 0;
     totals.totalCalled += fund.calledCapital || 0;
-    totals.totalNav += fund.status === "Active" ? fund.nav || 0 : 0;
+    totals.totalNav += currentPrivateEquityValue(fund);
     totals.totalDistributed += fund.distributions || 0;
     totals.funds.push(fund);
     map.set(currency, totals);
@@ -971,7 +972,7 @@ export default function PrivateEquity() {
               : "INR";
             const totals = map.get(currency) || { currency, committed: 0, nav: 0 };
             totals.committed += fund.committedCapital || 0;
-            totals.nav += fund.nav || 0;
+            totals.nav += currentPrivateEquityValue(fund);
             map.set(currency, totals);
             return map;
           }, new Map<string, any>()).values());

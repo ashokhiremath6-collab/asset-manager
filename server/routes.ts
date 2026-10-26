@@ -230,6 +230,7 @@ import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, in
 import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES, propertyCloudLinkContent, propertyDocumentMetadata } from "./real-estate-vault";
 import { PROPERTY_CLOUD_LINK_MIME } from "@shared/property-cloud-link";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
+import { currentPrivateEquityValue, resolveRealEstateOwners } from "@shared/current-asset-policy";
 import {
   addDaysIso,
   aggregateRealizedGains,
@@ -15264,6 +15265,7 @@ export async function registerRoutes(
   // Selection and ownership rules are still applied by the existing helpers.
   async function loadDashboardSnapshotEntries(portfolioIds: string[], tenantId: string, userId: string) {
     const { restoreReviewedTriveniSnapshotEntries } = await import("./reviewed-triveni-continuity");
+    const { reviewedInvestecSnapshot } = await import("./reviewed-investec-nav");
     const byPortfolio = new Map<string, { latest: any; holdings: any[] }[]>();
     if (portfolioIds.length === 0) return byPortfolio;
     const rows = await withTenantDbContext(userId, tenantId, tx => tx
@@ -15282,7 +15284,7 @@ export async function registerRoutes(
       if (!portfolioId) continue;
       let entry = bySnapshot.get(row.snapshot.id);
       if (!entry) {
-        entry = { portfolioId, latest: row.snapshot, holdings: [] };
+        entry = { portfolioId, latest: reviewedInvestecSnapshot(row.snapshot), holdings: [] };
         bySnapshot.set(row.snapshot.id, entry);
       }
       if (row.holding) entry.holdings.push(projectReviewedCurrentHolding({
@@ -15762,7 +15764,7 @@ export async function registerRoutes(
       { family: "private_investment" as const, rows: rawPiInvestments },
       { family: "private_equity" as const, rows: rawPeFunds },
       { family: "debt_fund" as const, rows: rawDebtFunds },
-      { family: "real_estate" as const, rows: rawRealEstateItems },
+      { family: "real_estate" as const, rows: resolveRealEstateOwners(rawRealEstateItems, allEntities) },
       { family: "fixed_income" as const, rows: rawFixedIncomeItems },
       { family: "equity_line" as const, rows: rawPromoterHoldings },
       { family: "equity_line" as const, rows: rawIiflHoldings },
@@ -15862,6 +15864,11 @@ export async function registerRoutes(
     const canonicalRowValue = new Map(
       canonicalRows.slices.map((slice) => [`${slice.sourceType}:${slice.sourceId}`, slice.valueInr]),
     );
+    // A zero class subtotal may contain offsetting owner balances. Retain the
+    // class so Family Summary can still allocate those actual positions.
+    const hasScopedClassRows = (assetClass: string) => canonicalRows.slices.some(slice =>
+      slice.assetClass === assetClass &&
+      (slice.entityName ? rowNameMatches(slice.entityName) : rowMatches(slice.entityId)));
     if (canonicalRows.excludedCurrencies.length) {
       console.warn(`[dashboard] Excluded current-value rows with unavailable INR rates: ${canonicalRows.excludedCurrencies.join(", ")}`);
     }
@@ -16373,7 +16380,7 @@ export async function registerRoutes(
       insuranceInvestmentTotal += value;
       if (value) addEntityValue(policy.entityId, value);
     }
-    if (insuranceInvestmentTotal > 0) {
+    if (insuranceInvestmentTotal !== 0 || hasScopedClassRows("Insurance Investments")) {
       typeBreakdown["Insurance Investments"] = (typeBreakdown["Insurance Investments"] || 0) + insuranceInvestmentTotal;
       portfolioBreakdown.push({
         name: "Insurance Investments",
@@ -16394,7 +16401,7 @@ export async function registerRoutes(
       debtFundsTotal += dfVal;
       if (dfVal) addEntityValue(df.entityId, dfVal);
     }
-    if (debtFundsTotal > 0) {
+    if (debtFundsTotal !== 0 || hasScopedClassRows("Debt Funds")) {
       typeBreakdown["Debt Funds"] = (typeBreakdown["Debt Funds"] || 0) + debtFundsTotal;
       portfolioBreakdown.push({
         name: "Debt Funds",
@@ -16415,7 +16422,7 @@ export async function registerRoutes(
       realEstateTotal += reVal;
       if (reVal) addEntityValue(re.entityId, reVal);
     }
-    if (realEstateTotal > 0) {
+    if (realEstateTotal !== 0 || hasScopedClassRows("Real Estate")) {
       typeBreakdown["Real Estate"] = (typeBreakdown["Real Estate"] || 0) + realEstateTotal;
       portfolioBreakdown.push({
         name: "Real Estate",
@@ -16436,7 +16443,7 @@ export async function registerRoutes(
       fixedIncomeTotal += fiVal;
       if (fiVal) addEntityValue(fi.entityId, fiVal);
     }
-    if (fixedIncomeTotal > 0) {
+    if (fixedIncomeTotal !== 0 || hasScopedClassRows("Fixed Income")) {
       typeBreakdown["Fixed Income"] = (typeBreakdown["Fixed Income"] || 0) + fixedIncomeTotal;
       portfolioBreakdown.push({
         name: "Fixed Income",
@@ -16460,7 +16467,7 @@ export async function registerRoutes(
         entityBreakdown[en] = (entityBreakdown[en] || 0) + phVal;
       }
     }
-    if (promoterTotal > 0) {
+    if (promoterTotal !== 0 || hasScopedClassRows("Promoter Investments")) {
       typeBreakdown["Promoter Investments"] = (typeBreakdown["Promoter Investments"] || 0) + promoterTotal;
       portfolioBreakdown.push({
         name: "Promoter Investments",
@@ -16484,7 +16491,7 @@ export async function registerRoutes(
         entityBreakdown[en] = (entityBreakdown[en] || 0) + ihVal;
       }
     }
-    if (iiflTotal > 0) {
+    if (iiflTotal !== 0 || hasScopedClassRows("IIFL")) {
       typeBreakdown["IIFL"] = (typeBreakdown["IIFL"] || 0) + iiflTotal;
       portfolioBreakdown.push({
         name: "IIFL",
@@ -16511,7 +16518,7 @@ export async function registerRoutes(
         }
       }
     }
-    if (cashTotal > 0) {
+    if (cashTotal !== 0 || hasScopedClassRows("Bank Cash")) {
       typeBreakdown["Bank Cash"] = (typeBreakdown["Bank Cash"] || 0) + cashTotal;
       portfolioBreakdown.push({
         name: "Bank Cash",
@@ -16535,7 +16542,7 @@ export async function registerRoutes(
         entityBreakdown[en] = (entityBreakdown[en] || 0) + shVal;
       }
     }
-    if (stfTotal > 0) {
+    if (stfTotal !== 0 || hasScopedClassRows("Short Term Funds")) {
       typeBreakdown["Short Term Funds"] = (typeBreakdown["Short Term Funds"] || 0) + stfTotal;
       portfolioBreakdown.push({
         name: "Short Term Funds",
@@ -18641,7 +18648,8 @@ export async function registerRoutes(
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const investments = await overlayHoldingRead(req, tenantId, "private_investment",
         await storage.getPrivateInvestments(undefined, tenantId));
-      const allEntities = await storage.getEntities(undefined, tenantId);
+      const { allEntities, rowMatches } = await loadDashboardContext(req, tenantId);
+      const scopedInvestments = investments.filter(i => rowMatches(i.entityId));
       const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
       const fxCache: Record<string, number | null> = { INR: 1 };
@@ -18651,16 +18659,16 @@ export async function registerRoutes(
         return fxCache[c];
       };
 
-      const active = investments.filter(i => i.status === "Active");
-      const current = investments.filter(i => i.status === "Active" || i.status === "Partially Exited");
-      const exited = investments.filter(i => i.status === "Exited");
-      const writtenOff = investments.filter(i => i.status === "Written Off");
+      const active = scopedInvestments.filter(i => i.status === "Active");
+      const current = scopedInvestments.filter(isCurrentPrivateInvestment);
+      const exited = scopedInvestments.filter(i => i.status === "Exited");
+      const writtenOff = scopedInvestments.filter(i => i.status === "Written Off");
 
       let totalInvested = 0;
       let totalCurrentValue = 0;
       let totalExitProceeds = 0;
       const unavailableCurrencies = new Set<string>();
-      for (const inv of investments) {
+      for (const inv of scopedInvestments) {
         const fx = await getFx(inv.currency || "INR");
         if (fx == null) unavailableCurrencies.add(String(inv.currency || "INR").toUpperCase());
         else totalInvested += (inv.amountInvested || 0) * fx;
@@ -18678,14 +18686,14 @@ export async function registerRoutes(
       const overallMoic = totalInvested > 0 ? (totalCurrentValue + totalExitProceeds) / totalInvested : 0;
 
       const entityGroups: Record<string, any[]> = {};
-      for (const inv of investments) {
+      for (const inv of scopedInvestments) {
         const entityName = inv.entityId ? entityMap[inv.entityId] || "Unassigned" : "Unassigned";
         if (!entityGroups[entityName]) entityGroups[entityName] = [];
         entityGroups[entityName].push(inv);
       }
 
       res.json({
-        totalInvestments: investments.length,
+        totalInvestments: scopedInvestments.length,
         activeCount: active.length,
         exitedCount: exited.length,
         writtenOffCount: writtenOff.length,
@@ -19366,9 +19374,7 @@ RULES:
         if (fund.status === "Active") {
           totals.activeFunds += 1;
         }
-        if (fund.status === "Active" || fund.status === "Partially Realized") {
-          totals.totalNav += fund.nav || 0;
-        }
+        totals.totalNav += currentPrivateEquityValue(fund);
         totals.totalCommitted += fund.committedCapital || 0;
         totals.totalCalled += fund.calledCapital || 0;
         totals.totalDistributed += fund.distributions || 0;
@@ -22351,19 +22357,12 @@ Respond with ONLY valid JSON:
 
   app.get("/api/real-estate", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const properties = await storage.getRealEstateProperties(undefined, tenantId);
-    // Self-heal: older imports stored the owner only as free-text `ownership`.
-    // Link them to the matching entity so they're tagged and flow to the right
-    // family branch. Runs once per untagged row; no-ops afterwards.
-    for (const p of properties) {
-      if (!p.entityId && p.ownership) {
-        const entityId = await matchOwnershipToEntity(p.ownership, tenantId);
-        if (entityId) {
-          await storage.updateRealEstateProperty(p.id, { entityId });
-          (p as any).entityId = entityId;
-        }
-      }
-    }
+    const [rawProperties, owners] = await Promise.all([
+      storage.getRealEstateProperties(undefined, tenantId),
+      storage.getEntities(undefined, tenantId),
+    ]);
+    // Identical read-only owner projection in the section and aggregate.
+    const properties = resolveRealEstateOwners(rawProperties, owners);
     const corrected = await overlayHoldingRead(req, tenantId, "real_estate", properties);
     const { loadRealEstateXirr } = await import("./real-estate-dated-history-store");
     res.json(await loadRealEstateXirr((req.user as any).id, tenantId, corrected));

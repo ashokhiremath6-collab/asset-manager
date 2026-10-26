@@ -794,7 +794,12 @@ export const api = {
   bulkCreatePrivateInvestments: (investments: any[]) =>
     fetchAPI("/private-investments/bulk-create", { method: "POST", body: JSON.stringify({ investments }) }),
   getPrivateInvestments: () => fetchAPI("/private-investments"),
-  getPrivateInvestmentsSummary: () => fetchAPI("/private-investments/summary"),
+  getPrivateInvestmentsSummary: (entityIds?: string[] | null, includeUnassigned = false) => {
+    const params = new URLSearchParams();
+    if (entityIds?.length) params.set("entityIds", entityIds.join(","));
+    if (includeUnassigned) params.set("includeUnassigned", "1");
+    return fetchAPI(`/private-investments/summary${params.size ? `?${params}` : ""}`);
+  },
   getPrivateInvestment: (id: string) => fetchAPI(`/private-investments/${id}`),
   createPrivateInvestment: (data: any) =>
     fetchAPI("/private-investments", { method: "POST", body: JSON.stringify(data) }),

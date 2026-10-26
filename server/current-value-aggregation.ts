@@ -1,4 +1,7 @@
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
+import { isCurrentPrivateInvestment, isCurrentPrivateEquity, isCurrentRealEstate,
+  currentPrivateInvestmentValue, currentPrivateEquityValue, currentRealEstateValue } from "@shared/current-asset-policy";
+export { isCurrentPrivateInvestment, isCurrentPrivateEquity, isCurrentRealEstate } from "@shared/current-asset-policy";
 import {
   applyLrsCurrentView,
   selectDashboardSnapshotForScope,
@@ -22,12 +25,6 @@ export type CanonicalSlice = {
   sourceId?: string | null;
 };
 
-export const isCurrentPrivateInvestment = (row: any) =>
-  row.status === "Active" || row.status === "Partially Exited";
-export const isCurrentPrivateEquity = (row: any) =>
-  row.status === "Active" || row.status === "Partially Realized";
-export const isCurrentRealEstate = (row: any) =>
-  String(row.status || "").trim().toLowerCase() !== "sold";
 export const isCurrentInsuranceInvestment = (row: any) =>
   !row.archivedAt && resolvedInsurancePurpose(row) === "INVESTMENT";
 export const isCanonicalPortfolio = (portfolio: any) => {
@@ -339,14 +336,14 @@ export function buildCanonicalRowSlices(
     }
   };
   add(input.privateInvestments || [], "Private Investments", "PRIVATE_INVESTMENT",
-    (r) => r.currentValuation || 0, isCurrentPrivateInvestment);
+    currentPrivateInvestmentValue, isCurrentPrivateInvestment);
   add(input.privateEquity || [], "Private Equity", "PRIVATE_EQUITY",
-    (r) => r.nav || 0, isCurrentPrivateEquity);
+    currentPrivateEquityValue, isCurrentPrivateEquity);
   add(input.insurance || [], "Insurance Investments", "INSURANCE_INVESTMENT",
     insuranceInvestmentValue, isCurrentInsuranceInvestment);
   add(input.debtFunds || [], "Debt Funds", "DEBT_FUND", (r) => r.currentValue || 0);
   add(input.realEstate || [], "Real Estate", "REAL_ESTATE",
-    (r) => r.currentValue || 0, isCurrentRealEstate);
+    currentRealEstateValue, isCurrentRealEstate);
   add(input.fixedIncome || [], "Fixed Income", "FIXED_INCOME", (r) => r.currentValue || 0);
   add(input.promoter || [], "Promoter Investments", "PROMOTER", (r) => r.currentValue || 0);
   add(input.iifl || [], "IIFL", "IIFL", (r) => r.currentValue || 0);

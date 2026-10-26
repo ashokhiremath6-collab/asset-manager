@@ -1,4 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { currentPrivateInvestmentValue } from "@shared/current-asset-policy";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -113,8 +114,8 @@ export default function PrivateInvestments() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: summary, isLoading } = useQuery({
-    queryKey: ["private-investments-summary"],
-    queryFn: api.getPrivateInvestmentsSummary,
+    queryKey: ["private-investments-summary", globalEntityFilter.entityIds, globalEntityFilter.includeUnassigned],
+    queryFn: () => api.getPrivateInvestmentsSummary(globalEntityFilter.entityIds, globalEntityFilter.includeUnassigned),
   });
 
   const { data: entities } = useQuery({
@@ -351,25 +352,9 @@ export default function PrivateInvestments() {
     );
   }
 
-  // When the master entity filter is active, derive summary numbers from the
-  // filtered investment list so cards match the visible rows.
-  const globallyFiltered = (allInvestments || []).filter((i: any) => globalEntityFilter.matchesId(i.entityId));
-  const derivedSummary = (() => {
-    const invested = globallyFiltered.reduce((s: number, i: any) => s + (i.amountInvested || 0), 0);
-    const current = globallyFiltered.reduce((s: number, i: any) => s + (i.status === "Active" ? (i.currentValuation || 0) : 0), 0);
-    const proceeds = globallyFiltered.reduce((s: number, i: any) => s + (i.exitAmount || 0), 0);
-    return {
-      totalInvestments: globallyFiltered.length,
-      activeCount: globallyFiltered.filter((i: any) => i.status === "Active").length,
-      exitedCount: globallyFiltered.filter((i: any) => i.status === "Exited").length,
-      writtenOffCount: globallyFiltered.filter((i: any) => i.status === "Written Off").length,
-      totalInvested: invested,
-      totalCurrentValue: current,
-      totalExitProceeds: proceeds,
-      overallMoic: invested > 0 ? (current + proceeds) / invested : 0,
-    } as any;
-  })();
-  const displaySummary = globalEntityFilter.isActive ? derivedSummary : summary;
+  // The section owns scoped INR conversion; never add mixed native currencies
+  // in the browser or drop the remaining value of partially exited positions.
+  const displaySummary = summary;
 
   const totalUnrealizedGainPct = displaySummary?.totalInvested > 0
     ? ((displaySummary.totalCurrentValue - displaySummary.totalInvested) / displaySummary.totalInvested) * 100
@@ -924,7 +909,7 @@ export default function PrivateInvestments() {
         Object.entries(groupedByEntity).map(([entityName, investments]) => {
           const isExpanded = expandedEntities.has("all") || expandedEntities.has(entityName);
           const entityTotal = investments.reduce((s: number, i: any) => s + (i.amountInvested || 0), 0);
-          const entityCurrentVal = investments.filter((i: any) => i.status === "Active").reduce((s: number, i: any) => s + (i.currentValuation || 0), 0);
+          const entityCurrentVal = investments.reduce((s: number, i: any) => s + currentPrivateInvestmentValue(i), 0);
 
           return (
             <Card key={entityName}>
