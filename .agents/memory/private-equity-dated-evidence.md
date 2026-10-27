@@ -9,6 +9,12 @@ Statement import identity must be reviewed independently from extracted investme
 
 **How to apply:** Keep preview read-only, require a reviewed destination for unmatched rows, validate targets inside the workspace, and never fuzzy-merge owners or scheme classes. Missing extracted NAV preserves the existing current value; commitment and called capital never substitute for NAV. Existing duplicates require separately reviewed source evidence before correction.
 
+A statement's unit face value is not a market price, and its statement date is not a NAV date unless a valuation is actually reported.
+
+**Why:** A capital-account SOA can show units allotted at par, contributions and a reporting date without reporting any current valuation.
+
+**How to apply:** Do not manufacture current value from units multiplied by face value or promote an existing value to the statement date. Preserve the previously recorded valuation and its provenance until an explicit dated NAV is supplied.
+
 Private-equity history must use exact dated fund valuations and explicit cash flows in each fund's native currency. Never derive period movements or boundary values from commitment, called capital, cumulative distributions, TVPI, DPI or reported XIRR.
 
 **Why:** Register fields are cumulative snapshots and do not establish when calls or distributions occurred, what portion of a distribution is income versus returned capital, or what the fund was worth at an earlier boundary. Reported fund ratios also cannot reconstruct the underlying cash-flow ledger.
