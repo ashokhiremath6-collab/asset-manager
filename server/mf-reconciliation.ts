@@ -16,6 +16,7 @@
 
 import type { CasMutualFund } from "./cas-parser";
 import { isValidMfIsin } from "./mf-data";
+import { matchImportOwner } from "@shared/import-name-matching";
 
 // ─── Tolerance constants ─────────────────────────────────────────────────────
 
@@ -262,21 +263,8 @@ export function computeEntityMatch(
   // Step 2: name match
   const normHolder = normalizeNameForMatch(casHolderName);
   if (!normHolder) return { kind: "NONE" };
-
-  const nameMatchIds = new Set<string>();
-
-  for (const e of entities) {
-    if (normalizeNameForMatch(e.name) === normHolder) {
-      nameMatchIds.add(e.id);
-    }
-  }
-  for (const a of aliases) {
-    if (normalizeNameForMatch(a.alias) === normHolder) {
-      nameMatchIds.add(a.entityId);
-    }
-  }
-
-  const uniqueIds = Array.from(nameMatchIds);
+  const match = matchImportOwner(casHolderName, entities, aliases);
+  const uniqueIds = match.entity ? [match.entity.id] : match.candidates.map(entity => entity.id);
   if (uniqueIds.length === 1) return { kind: "SUGGESTION", entityId: uniqueIds[0], reason: "name" };
   if (uniqueIds.length > 1) return { kind: "CONFLICT", reason: `${uniqueIds.length} entities match name "${normHolder}"` };
 

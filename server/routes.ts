@@ -260,6 +260,8 @@ import { aggregateHoldingInrProjection, valueLiveHolding } from "./live-holding-
 import { calculateAuthoritativeLrsHeadline } from "./lrs-headline";
 import { resolvePersistedFxQuote } from "./persisted-fx";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
+import { importNamesEqual, normalizeImportName, matchImportOwner, canonicalImportName } from "@shared/import-name-matching";
+import { registerImportOwnerReview } from "./import-owner-review";
 import {
   contractNoteImportRequestSchema, contractNoteReconciliationRequestSchema, contractNoteRequestError,
   MAX_CONTRACT_NOTE_REVIEW_ROWS, CONTRACT_NOTE_ROW_LIMIT_MESSAGE, holdingSourceSelectionsSchema,
@@ -3065,7 +3067,7 @@ function registerBankCashRoutes(app: Express) {
           if (!legacy || legacy.bucket !== "CASH" || legacy.tenantId !== tenantId || legacy.reclassifiedToFixedIncomeId) {
             throw new Error("Legacy cash holding is unavailable or was moved to Fixed Income");
           }
-          if (owner.name.trim().toLowerCase() !== String(legacy.entityName || "").trim().toLowerCase()) {
+          if (!importNamesEqual(owner.name, legacy.entityName)) {
             throw new Error("The statement owner does not match the selected legacy cash row.");
           }
         }
@@ -3346,60 +3348,16 @@ function param(req: ExpressRequest, name: string): string {
 
 async function resolveEntityId(entityName: string, userId?: string, tenantId?: string, tx?: any): Promise<{ entityId: string | null; needsReview: boolean }> {
   if (!entityName) return { entityId: null, needsReview: true };
-
-  const allEntities = await storage.getEntities(tenantId ? undefined : userId, tenantId, tx);
-  const direct = allEntities.find(
-    (e) => e.name.toLowerCase() === entityName.toLowerCase()
-  );
-  if (direct) return { entityId: direct.id, needsReview: false };
-
+  // Imports may recognise existing owners, never manufacture or claim one.
+  // Explicit owner creation belongs to the workspace's reviewed entity form.
+  if (!tenantId) return { entityId: null, needsReview: true };
+  const allEntities = await storage.getEntities(undefined, tenantId, tx);
   const allowedEntityIds = new Set(allEntities.map((entity) => entity.id));
   const allAliases = (await storage.getEntityAliases(tx)).filter(
     (alias) => allowedEntityIds.has(alias.entityId),
   );
-  const aliasMatch = allAliases.find(
-    (a) => a.alias.toLowerCase() === entityName.toLowerCase()
-  );
-  if (aliasMatch) return { entityId: aliasMatch.entityId, needsReview: false };
-
-  const stopWords = new Set(["family", "trust", "group", "holdings", "investments", "portfolio", "fund", "funds", "huf", "account", "pvt", "ltd", "private", "limited"]);
-  const meaningfulWords = (name: string) => name.toLowerCase().split(/\s+/).filter(w => !stopWords.has(w) && w.length > 1);
-
-  const inputMeaningful = meaningfulWords(entityName);
-  if (inputMeaningful.length > 0) {
-    let bestMatch: { entity: typeof allEntities[0]; score: number } | null = null;
-    for (const e of allEntities) {
-      const entityMeaningful = meaningfulWords(e.name);
-      if (entityMeaningful.length === 0) continue;
-      const overlap = inputMeaningful.filter(w => entityMeaningful.includes(w)).length;
-      const score = overlap / Math.max(inputMeaningful.length, entityMeaningful.length);
-      if (score >= 0.8 && (!bestMatch || score > bestMatch.score)) {
-        bestMatch = { entity: e, score };
-      }
-    }
-    if (bestMatch) return { entityId: bestMatch.entity.id, needsReview: false };
-  }
-
-  // Check for a seed entity with null tenantId that has the same name — claim it
-  // rather than creating a duplicate. This prevents the seedEntities() + import
-  // race that produces two rows with the same name once backfill runs.
-  if (tenantId) {
-    const { isNull: _isNull, eq: _eq } = await import("drizzle-orm");
-    const { entities: _entities } = await import("@shared/schema");
-    const client = tx ?? db;
-    const unassigned = await client.select().from(_entities).where(_isNull(_entities.tenantId));
-    const seedNameMatch = unassigned.find(
-      (e: { name: string }) => e.name.toLowerCase() === entityName.toLowerCase()
-    );
-    if (seedNameMatch) {
-      await client.update(_entities).set({ tenantId }).where(_eq(_entities.id, seedNameMatch.id));
-      return { entityId: seedNameMatch.id, needsReview: false };
-    }
-  }
-
-  // No match found — auto-create the entity so data isn't lost
-  const newEntity = await storage.createEntity({ name: entityName, userId, tenantId }, tx);
-  return { entityId: newEntity.id, needsReview: false };
+  const match = matchImportOwner(entityName, allEntities, allAliases);
+  return { entityId: match.entity?.id ?? null, needsReview: match.needsReview };
 }
 
 // Build a map of user-entered purchase dates from a portfolio's latest snapshot,
@@ -3579,6 +3537,11 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   app.use("/api", investorApiBoundary);
+  registerImportOwnerReview(app, {
+    tenant: resolveActiveTenantId, role: checkTenantRole,
+    owners: tenantId => storage.getEntities(undefined, tenantId),
+    aliases: () => storage.getEntityAliases(),
+  });
   const lrsReadCache = new LrsReadCache<any[]>();
   registerWorkspaceUpdates(app, tenantId => {
     dashboardResponseCache.invalidateTenant(tenantId);
@@ -7462,7 +7425,7 @@ export async function registerRoutes(
           }
           const priorPortfolios = (await storage.getPortfolios(undefined, tenantId, tx))
             .filter((portfolio: any) =>
-              portfolio.name === group.portfolioName &&
+              importNamesEqual(portfolio.name, group.portfolioName) &&
               portfolio.type === group.assetType &&
               (!isDbsStatement || portfolio.entityId === group.selectedEntityId));
           const alreadyImported = (await Promise.all(
@@ -7793,7 +7756,7 @@ export async function registerRoutes(
       const existingKeys = new Set(
         existing
           .filter((p: any) => p.type === "ALTERNATIVES")
-          .map((p: any) => `${(p.name || "").trim().toLowerCase()}::${p.entityId || ""}`)
+          .map((p: any) => `${normalizeImportName(p.name)}::${p.entityId || ""}`)
       );
 
       const created: { portfolioName: string; entityName: string; category: string }[] = [];
@@ -7803,7 +7766,7 @@ export async function registerRoutes(
         const asOfDate = m.valuationDate || reportDate || new Date().toISOString().split("T")[0];
         const category = (m.subcategory || "").trim() || null;
 
-        const dedupeKey = `${(m.name || "").trim().toLowerCase()}::${entityId || ""}`;
+        const dedupeKey = `${normalizeImportName(m.name)}::${entityId || ""}`;
         if (existingKeys.has(dedupeKey)) {
           skipped.push({ portfolioName: m.name, reason: "already imported" });
           continue;
@@ -7897,12 +7860,15 @@ export async function registerRoutes(
       }
 
       const created: { portfolioName: string; entityName: string }[] = [];
+      const savedPms = (await storage.getPortfolios(undefined, tenantId)).filter(portfolio => portfolio.type === "PMS");
       for (const m of mandates) {
         const { entityId, needsReview } = await resolveEntityId(m.entityName || "", userId, tenantId);
         const asOfDate = m.valuationDate || reportDate || new Date().toISOString().split("T")[0];
+        const importName = canonicalImportName(m.name, savedPms.filter(portfolio =>
+          portfolio.entityId === entityId && (portfolio.currency || "INR") === "INR").map(portfolio => portfolio.name));
 
         const portfolio = await storage.createPortfolio({
-          name: m.name,
+          name: importName,
           type: "PMS",
           market: "India",
           currency: "INR",
@@ -7996,7 +7962,7 @@ export async function registerRoutes(
       if (!req.file) { res.status(400).json({ message: "Upload the reviewed statement before importing it." }); return; }
       if (!await unlockReqPdfs(req, res, tenantId)) return;
 
-      const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+      let name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
       if (!name) { res.status(400).json({ message: "Portfolio name is required" }); return; }
       const entityId = typeof req.body?.entityId === "string" && req.body.entityId.trim() ? req.body.entityId.trim() : null;
       if (entityId) {
@@ -8008,6 +7974,9 @@ export async function registerRoutes(
       const manager = typeof req.body?.manager === "string" && req.body.manager.trim() ? req.body.manager.trim() : null;
       const market = typeof req.body?.market === "string" && req.body.market.trim() ? req.body.market.trim() : "India";
       const currency = typeof req.body?.currency === "string" && req.body.currency.trim() ? req.body.currency.trim() : "INR";
+      name = canonicalImportName(name, (await storage.getPortfolios(undefined, tenantId))
+        .filter(portfolio => portfolio.type === "PMS" && portfolio.entityId === entityId &&
+          (portfolio.currency || "INR").toUpperCase() === currency.toUpperCase()).map(portfolio => portfolio.name));
 
       const toNumOrNull = (v: any): number | null => {
         if (v == null || v === "") return null;
@@ -9020,7 +8989,7 @@ export async function registerRoutes(
       for (const [entityName, holdings] of Object.entries(entityGroups) as [string, any[]][]) {
         if (!holdings || holdings.length === 0) continue;
 
-        const { entityId } = await resolveEntityId(entityName, userId);
+        const { entityId } = await resolveEntityId(entityName, userId, tenantId);
 
         let portfolio = allPortfolios.find(
           (p: any) => p.type === "MUTUAL_FUND" && p.entityId === entityId && entityId
@@ -18474,7 +18443,7 @@ export async function registerRoutes(
           moic = currentValue / purchaseValue;
         }
 
-        const { entityId } = await resolveEntityId(entityName, getUserId(req));
+        const { entityId } = await resolveEntityId(entityName, getUserId(req), tenantId);
 
         parsed.push({
           companyName,
@@ -18498,7 +18467,7 @@ export async function registerRoutes(
         const result = parseExcelBuffer(buffer);
         if (result.holdings.length > 0) {
           for (const h of result.holdings) {
-            const { entityId } = await resolveEntityId(h.entityName, getUserId(req));
+            const { entityId } = await resolveEntityId(h.entityName, getUserId(req), tenantId);
             let moic: number | null = null;
             if (h.purchaseValue && h.currentValue && h.purchaseValue > 0) {
               moic = h.currentValue / h.purchaseValue;
@@ -18547,13 +18516,23 @@ export async function registerRoutes(
         return;
       }
       const allExistingInvestments = await storage.getPrivateInvestments(undefined, tenantId);
+      // Resolve every identity before the first write, including batch duplicates.
+      const batchNames = new Set<string>();
+      const existingMatches = normalizedInvestments.map(inv => allExistingInvestments.filter(
+        e => importNamesEqual(e.companyName, inv.companyName) && e.entityId === inv.entityId &&
+          (e.currency || "INR").toUpperCase() === (inv.currency || "INR").toUpperCase()));
+      for (const [index, inv] of normalizedInvestments.entries()) {
+        const key = JSON.stringify([normalizeImportName(inv.companyName), inv.entityId || null, (inv.currency || "INR").toUpperCase()]);
+        if (existingMatches[index].length > 1 || batchNames.has(key)) {
+          return res.status(409).json({ message: `Several entries match ${inv.companyName}. Review one existing investment per owner and currency instead of creating another.` });
+        }
+        batchNames.add(key);
+      }
       const created: any[] = [];
       const skippedManual: Array<{ id: string; companyName: string; entityId: string | null }> = [];
-      for (const inv of normalizedInvestments) {
+      for (const [index, inv] of normalizedInvestments.entries()) {
         if (!inv.companyName) continue;
-        const existing = allExistingInvestments.find(
-          (e) => e.companyName.toLowerCase() === inv.companyName.toLowerCase() && e.entityId === inv.entityId
-        );
+        const existing = existingMatches[index][0];
         if (existing) {
           if (isManualPrivateInvestmentSource(existing.source)) {
             skippedManual.push({ id: existing.id, companyName: existing.companyName, entityId: existing.entityId });
@@ -19139,15 +19118,15 @@ RULES:
 
       // Preview must be read-only: extracted spelling variants are not new
       // entities. The reviewer selects an existing owner or update target.
-      const [workspaceEntities, existingFunds] = await Promise.all([
+      const [workspaceEntities, existingFunds, ownerAliases] = await Promise.all([
         storage.getEntities(undefined, tenantId),
         storage.getPrivateEquityFunds(undefined, tenantId),
+        storage.getEntityAliases(),
       ]);
       const results: any[] = [];
       for (const fund of parsed) {
-        const ownerMatches = workspaceEntities.filter(entity =>
-          entity.name.trim().toLocaleLowerCase("en") === String(fund.entityName || "").trim().toLocaleLowerCase("en"));
-        const entityId = ownerMatches.length === 1 ? ownerMatches[0].id : null;
+        const ownerMatch = matchImportOwner(fund.entityName, workspaceEntities, ownerAliases);
+        const entityId = ownerMatch.entity?.id ?? null;
         const committed = fund.committedCapital != null ? parseFloat(String(fund.committedCapital)) : null;
         const called = fund.calledCapital != null ? parseFloat(String(fund.calledCapital)) : null;
         const distributed = fund.distributions != null ? parseFloat(String(fund.distributions)) : null;
@@ -22377,10 +22356,7 @@ Respond with ONLY valid JSON:
   // import) to an existing entity by name. Match-only — never auto-creates,
   // since ownership can also hold non-name values like "100%".
   async function matchOwnershipToEntity(ownership: string | null | undefined, tenantId: string): Promise<string | null> {
-    const name = (ownership || "").trim().toLowerCase();
-    if (!name || !/[a-z]/.test(name)) return null;
-    const ents = await storage.getEntities(undefined, tenantId);
-    return ents.find((e) => e.name.trim().toLowerCase() === name)?.id ?? null;
+    return (await resolveEntityId(ownership || "", undefined, tenantId)).entityId;
   }
 
   app.get("/api/real-estate", async (req: Request, res: Response) => {

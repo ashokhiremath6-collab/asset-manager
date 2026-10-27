@@ -1,6 +1,6 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { currentPrivateEquityValue } from "@shared/current-asset-policy";
-import { exactPeImportMatches } from "@shared/private-equity-import";
+import { exactPeImportMatches, suggestedPeImportMatches } from "@shared/private-equity-import";
 import { PrivateEquityEntryDate } from "@/components/PrivateEquityEntryDate";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -718,6 +718,9 @@ export default function PrivateEquity() {
                             </SelectContent>
                           </Select>
                           <p className="text-xs text-muted-foreground">Statement owner: {fund.entityName || "Not reported"}</p>
+                          {suggestedPeImportMatches(fund, allFunds || []).length > 0 && !fund.targetFundId &&
+                            <p className="text-xs text-amber-700">Possible existing investment: {suggestedPeImportMatches(fund, allFunds || [])
+                              .map(existing => `${existing.fundName} — ${(entities || []).find((owner: any) => owner.id === existing.entityId)?.name || "Unassigned"}`).join("; ")}. Choose the correct update target above; a similar name is not a new investment.</p>}
                           {fund.importAction === "update" && <p className="text-xs text-muted-foreground">Updates the selected record. Its saved name and owner are retained.</p>}
                           {fund.importAction === "create" && <>
                             <Select value={fund.ownerReviewed ? fund.entityId || "__unassigned" : ""}

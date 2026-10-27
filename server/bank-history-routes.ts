@@ -8,6 +8,7 @@ import { mergeBankHistory, compareBankHistory } from "@shared/bank-statement-his
 import { resolveActiveTenantId, checkTenantRole, withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { parseKotakBankHistories } from "./kotak-bank-history-parser";
 import { normalizedBankNumber, storeBankHistoryBatch, type BankHistoryUpload } from "./bank-history-store";
+import { importNamesEqual } from "@shared/import-name-matching";
 import { optimizeBankPdfs } from "./bank-pdf-retention";
 import { retainedBankPdfReplacement } from "@shared/bank-pdf-retention";
 import { bankBalanceAsOf, bankRunningStatementCsv, buildBankRunningStatement } from "@shared/bank-running-statement";
@@ -139,7 +140,7 @@ export function registerBankHistoryRoutes(app: Express) {
               )) : [];
               if (!legacy || legacy.reclassifiedToFixedIncomeId)
                 throw new Error("The selected legacy cash row is not available or was moved to Fixed Income.");
-              if (!owner || owner.name.trim().toLowerCase() !== String(legacy.entityName || "").trim().toLowerCase()) {
+              if (!owner || !importNamesEqual(owner.name, legacy.entityName)) {
                 throw new Error("The statement owner does not match the selected legacy cash row.");
               }
               if (!/kotak/i.test(legacy.name)) throw new Error("The selected legacy row is not a Kotak account.");

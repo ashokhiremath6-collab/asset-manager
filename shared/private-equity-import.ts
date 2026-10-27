@@ -1,3 +1,5 @@
+import { importNamesEqual, suggestImportNames } from "./import-name-matching";
+
 export type PeImportFund = {
   fundName: string;
   entityId?: string | null;
@@ -8,16 +10,22 @@ export type PeImportFund = {
 export type PeExistingFund = {
   id: string; fundName: string; entityId?: string | null; currency?: string | null;
 };
-const normalizedName = (value: string) => value.trim().toLocaleLowerCase("en");
 const currency = (value?: string | null) => String(value || "INR").trim().toUpperCase();
 
 /** Name similarity and extracted owner text are not authority to create or
  * reassign an investment. Only an exact identity or a reviewed target is usable.
  */
 export function exactPeImportMatches<T extends PeExistingFund>(fund: PeImportFund, existing: T[]): T[] {
-  return existing.filter(row => normalizedName(row.fundName) === normalizedName(fund.fundName)
+  return existing.filter(row => importNamesEqual(row.fundName, fund.fundName)
     && (row.entityId || null) === (fund.entityId || null)
     && currency(row.currency) === currency(fund.currency));
+}
+
+/** Ranked suggestions never grant update authority or silently change owners. */
+export function suggestedPeImportMatches<T extends PeExistingFund>(fund: PeImportFund, existing: T[]): T[] {
+  return suggestImportNames(fund.fundName,
+    existing.filter(row => currency(row.currency) === currency(fund.currency)),
+    row => row.fundName).map(match => match.record);
 }
 
 export function resolvePeImportTarget<T extends PeExistingFund>(fund: PeImportFund, existing: T[]): T | null {
