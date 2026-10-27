@@ -7,7 +7,7 @@ Statement import identity must be reviewed independently from extracted investme
 
 **Why:** An SOA used a formal scheme/class name and an expanded investor name while the register used shorter names. Exact-match fallthrough created a second position rather than updating the first, and the new row contained capital figures but no NAV.
 
-**How to apply:** Keep preview read-only, require a reviewed destination for unmatched rows, validate targets inside the workspace, and never fuzzy-merge owners or scheme classes. Missing extracted NAV preserves the existing current value; commitment and called capital never substitute for NAV. Existing duplicates require separately reviewed source evidence before correction.
+**How to apply:** Keep preview read-only, require a reviewed destination for unmatched rows, validate targets inside the workspace, and never fuzzy-merge owners or scheme classes. Recognising minor name variations and suggesting existing matches is required; see [Import name variations](import-name-variation-policy.md). Missing extracted NAV preserves the existing current value; commitment and called capital never substitute for NAV. Existing duplicates require separately reviewed source evidence before correction.
 
 A statement's unit face value is not a market price, and its statement date is not a NAV date unless a valuation is actually reported.
 
