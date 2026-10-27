@@ -231,6 +231,7 @@ import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES, proper
 import { PROPERTY_CLOUD_LINK_MIME } from "@shared/property-cloud-link";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
 import { currentPrivateEquityValue, resolveRealEstateOwners } from "@shared/current-asset-policy";
+import { exactPeImportMatches, resolvePeImportTarget } from "@shared/private-equity-import";
 import {
   addDaysIso,
   aggregateRealizedGains,
@@ -19014,6 +19015,7 @@ export async function registerRoutes(
   app.post("/api/private-equity/import", upload.array("file", 5), async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const files = req.files as Express.Multer.File[] | undefined;
       if (!files || files.length === 0) {
         res.status(400).json({ message: "No file uploaded" });
@@ -19135,14 +19137,22 @@ RULES:
         return;
       }
 
+      // Preview must be read-only: extracted spelling variants are not new
+      // entities. The reviewer selects an existing owner or update target.
+      const [workspaceEntities, existingFunds] = await Promise.all([
+        storage.getEntities(undefined, tenantId),
+        storage.getPrivateEquityFunds(undefined, tenantId),
+      ]);
       const results: any[] = [];
       for (const fund of parsed) {
-        const { entityId } = await resolveEntityId(fund.entityName || "", getUserId(req));
+        const ownerMatches = workspaceEntities.filter(entity =>
+          entity.name.trim().toLocaleLowerCase("en") === String(fund.entityName || "").trim().toLocaleLowerCase("en"));
+        const entityId = ownerMatches.length === 1 ? ownerMatches[0].id : null;
         const committed = fund.committedCapital != null ? parseFloat(String(fund.committedCapital)) : null;
         const called = fund.calledCapital != null ? parseFloat(String(fund.calledCapital)) : null;
         const distributed = fund.distributions != null ? parseFloat(String(fund.distributions)) : null;
         const nav = fund.nav != null ? parseFloat(String(fund.nav)) : null;
-        results.push({
+        const row: any = {
           fundName: fund.fundName || "Unknown Fund",
           fundManager: fund.fundManager || null,
           strategy: fund.strategy || null,
@@ -19157,7 +19167,13 @@ RULES:
           entityName: fund.entityName || "",
           entityId,
           investmentDate: fund.investmentDate || null,
-        });
+        };
+        const matches = exactPeImportMatches(row, existingFunds);
+        if (matches.length === 1) {
+          row.importAction = "update";
+          row.targetFundId = matches[0].id;
+        }
+        results.push(row);
       }
 
       res.json({ funds: results, asOfDate, count: results.length });
@@ -19186,11 +19202,26 @@ RULES:
         return res.status(400).json({ message: "An exact statement date is required when importing Private Equity NAVs" });
       }
       const created = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        // Serialise imports, then use the existing per-destination locks shared
+        // with manual creates/edits. Updates lock the reviewed target identity,
+        // not the potentially different name extracted from the statement.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`private-equity-import:${tenantId}`}))`);
+        const initialFunds = await overlayHoldingRows(tx, tenantId, "private_equity",
+          await storage.getPrivateEquityFunds(undefined, tenantId, tx));
+        const workspaceEntities = await tx.select({ id: entities.id }).from(entities)
+          .where(eq(entities.tenantId, tenantId));
+        const allowedOwners = new Set(workspaceEntities.map(entity => entity.id));
         const destinations = new Map<string, { entityKey: string; normalizedName: string }>();
         for (const fund of funds) {
-          if (!fund.fundName) continue;
-          const entityKey = fund.entityId || "unassigned";
-          const normalizedName = normalizedPrivateEquityName(fund.fundName);
+          const target = resolvePeImportTarget(fund, initialFunds);
+          if (!target && fund.entityId && !allowedOwners.has(fund.entityId)) {
+            throw Object.assign(new Error("Select an owner from this workspace."), { status: 400 });
+          }
+          const entityKey = (target ? target.entityId : fund.entityId) || "unassigned";
+          const normalizedName = normalizedPrivateEquityName(target?.fundName || fund.fundName);
+          if (destinations.has(`${entityKey}:${normalizedName}`)) {
+            throw Object.assign(new Error("The same investment is selected more than once. Review one statement row per investment."), { status: 409 });
+          }
           destinations.set(`${entityKey}:${normalizedName}`, { entityKey, normalizedName });
         }
         for (const destination of [...destinations.values()]
@@ -19210,11 +19241,7 @@ RULES:
         );
         const results: any[] = [];
         for (const fund of funds) {
-          if (!fund.fundName) continue;
-          const existing = allExistingFunds.find(
-            (e) => normalizedPrivateEquityName(e.fundName) === normalizedPrivateEquityName(fund.fundName)
-              && (e.entityId || null) === (fund.entityId || null)
-          );
+          const existing = resolvePeImportTarget(fund, allExistingFunds);
           let savedFund: any;
           let latestValuationDate: string | null = null;
           if (existing) {
@@ -19242,7 +19269,7 @@ RULES:
             if (fund.fundManager) mergeData.fundManager = fund.fundManager;
             if (fund.strategy) mergeData.strategy = fund.strategy;
             if (fund.vintageYear) mergeData.vintageYear = fund.vintageYear;
-            if (fund.investmentDate) mergeData.investmentDate = fund.investmentDate;
+            if (!existing.investmentDate && fund.investmentDate) mergeData.investmentDate = fund.investmentDate;
             if (promoteStatement) {
               if (fund.calledCapital != null) mergeData.calledCapital = fund.calledCapital;
               if (fund.distributions != null) mergeData.distributions = fund.distributions;
@@ -19262,11 +19289,11 @@ RULES:
               fundManager: fund.fundManager || null,
               strategy: fund.strategy || null,
               vintageYear: fund.vintageYear || null,
-              committedCapital: fund.committedCapital || null,
-              calledCapital: fund.calledCapital || null,
-              distributions: fund.distributions || null,
-              nav: fund.nav || null,
-              irr: fund.irr || null,
+              committedCapital: fund.committedCapital ?? null,
+              calledCapital: fund.calledCapital ?? null,
+              distributions: fund.distributions ?? null,
+              nav: fund.nav ?? null,
+              irr: fund.irr ?? null,
               currency: fund.currency || "INR",
               status: fund.status || "Active",
               investmentDate: fund.investmentDate || null,
@@ -19292,7 +19319,7 @@ RULES:
             ));
             const activeExact = selectLatestActiveManualValuation(exactMarks).active;
             if (activeExact.some(mark => Math.abs(Number(mark.amount) - amount) > 0.01)) {
-              throw new Error(`A different ${asOfDate} valuation already exists for ${savedFund.fundName}. Correct that evidence instead of overwriting it.`);
+              throw Object.assign(new Error(`A different ${asOfDate} valuation already exists for ${savedFund.fundName}. Correct that evidence instead of overwriting it.`), { status: 409 });
             }
             if (!activeExact.length) {
               await tx.insert(assetValuationObservations).values({
@@ -19308,7 +19335,8 @@ RULES:
                 currency,
                 sourceType: "STATEMENT",
                 evidenceReference: `Private Equity import dated ${asOfDate}`,
-                evidenceMetadata: { statementDate: asOfDate },
+                evidenceMetadata: { statementDate: asOfDate, importedFundName: fund.fundName,
+                  importedEntityName: fund.entityName || null, targetFundId: savedFund.id },
                 sourceFingerprint: `private-equity-statement:${savedFund.id}:${asOfDate}:${currency}`,
                 entryKind: "ORIGINAL",
                 supersedesId: null,
@@ -19328,7 +19356,7 @@ RULES:
       if (/different .* valuation already exists|imported currency .* does not match/i.test(err?.message || "")) {
         return res.status(409).json({ message: err.message });
       }
-      res.status(500).json({ message: err.message });
+      res.status(err.status === 409 || err.status === 400 ? err.status : 500).json({ message: err.message, code: err.code });
     }
   });
 

@@ -1,5 +1,6 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { currentPrivateEquityValue } from "@shared/current-asset-policy";
+import { exactPeImportMatches } from "@shared/private-equity-import";
 import { PrivateEquityEntryDate } from "@/components/PrivateEquityEntryDate";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -176,7 +177,8 @@ export default function PrivateEquity() {
       setShowImport(false);
       setImportData(null);
       setImportSelected(new Set());
-      toast({ title: `Imported ${data.imported} funds` });
+      const updated = data.funds.filter((fund: any) => fund.action === "updated").length;
+      toast({ title: `${updated} investments updated; ${data.imported - updated} new investments created` });
     },
     onError: (err: any) => toast({ title: "Import failed", description: err.message, variant: "destructive" }),
   });
@@ -187,7 +189,12 @@ export default function PrivateEquity() {
     setShowImport(true);
     try {
       const result = await api.importPrivateEquity(file, password);
-      setImportData(result);
+      setImportData({ ...result, funds: result.funds.map((fund: any) => {
+        const matches = exactPeImportMatches(fund, allFunds || []);
+        return matches.length === 1
+          ? { ...fund, importAction: "update", targetFundId: matches[0].id }
+          : fund;
+      }) });
       setImportSelected(new Set(result.funds.map((_: any, i: number) => i)));
       setImportFile(null);
       setImportPassword("");
@@ -215,6 +222,12 @@ export default function PrivateEquity() {
   const handleConfirmImport = () => {
     if (!importData?.funds) return;
     const selectedRaw = importData.funds.filter((_: any, i: number) => importSelected.has(i));
+    if (selectedRaw.some((fund: any) => !fund.importAction ||
+      (fund.importAction === "update" && !fund.targetFundId) ||
+      (fund.importAction === "create" && !fund.ownerReviewed))) {
+      toast({ title: "Review each destination", description: "Choose the existing investment to update, or explicitly select a new investment and its owner.", variant: "destructive" });
+      return;
+    }
     const selected = selectedRaw.map((fund: any) => ({
       ...fund,
       investmentDate: fund.investmentDate ? assetDateToIso(fund.investmentDate) : null,
@@ -667,6 +680,7 @@ export default function PrivateEquity() {
                         />
                       </TableHead>
                       <TableHead>Fund</TableHead>
+                      <TableHead className="min-w-[260px]">Save destination</TableHead>
                       <TableHead>Manager</TableHead>
                       <TableHead>Strategy</TableHead>
                       <TableHead className="text-right">Committed</TableHead>
@@ -687,6 +701,39 @@ export default function PrivateEquity() {
                           />
                         </TableCell>
                         <TableCell className="font-medium text-sm">{fund.fundName}</TableCell>
+                        <TableCell className="min-w-[260px] space-y-2">
+                          <Select value={fund.targetFundId || (fund.importAction === "create" ? "__new" : "")}
+                            onValueChange={value => setImportData((previous: any) => ({
+                              ...previous, funds: previous.funds.map((row: any, index: number) => index === idx
+                                ? { ...row, importAction: value === "__new" ? "create" : "update",
+                                  targetFundId: value === "__new" ? null : value, ownerReviewed: false } : row),
+                            }))}>
+                            <SelectTrigger data-testid={`select-pe-import-target-${idx}`}><SelectValue placeholder="Choose investment to update" /></SelectTrigger>
+                            <SelectContent>
+                              {(allFunds || []).filter((existing: any) => (existing.currency || "INR").toUpperCase() === (fund.currency || "INR").toUpperCase())
+                                .map((existing: any) => <SelectItem key={existing.id} value={existing.id}>
+                                  Update: {existing.fundName} — {(entities || []).find((owner: any) => owner.id === existing.entityId)?.name || "Unassigned"}
+                                </SelectItem>)}
+                              <SelectItem value="__new">Create a new investment</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <p className="text-xs text-muted-foreground">Statement owner: {fund.entityName || "Not reported"}</p>
+                          {fund.importAction === "update" && <p className="text-xs text-muted-foreground">Updates the selected record. Its saved name and owner are retained.</p>}
+                          {fund.importAction === "create" && <>
+                            <Select value={fund.ownerReviewed ? fund.entityId || "__unassigned" : ""}
+                              onValueChange={value => setImportData((previous: any) => ({
+                                ...previous, funds: previous.funds.map((row: any, index: number) => index === idx
+                                  ? { ...row, entityId: value === "__unassigned" ? null : value, ownerReviewed: true } : row),
+                              }))}>
+                              <SelectTrigger data-testid={`select-pe-import-owner-${idx}`}><SelectValue placeholder="Choose owner for new investment" /></SelectTrigger>
+                              <SelectContent>
+                                {(entities || []).map((owner: any) => <SelectItem key={owner.id} value={owner.id}>{owner.name}</SelectItem>)}
+                                <SelectItem value="__unassigned">Unassigned</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <p className="text-xs text-amber-700">Creates a separate investment; it does not update an existing one.</p>
+                          </>}
+                        </TableCell>
                         <TableCell className="text-sm text-muted-foreground">{fund.fundManager || "—"}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">{fund.strategy || "—"}</TableCell>
                         <TableCell className="text-right font-mono text-sm">
@@ -696,7 +743,7 @@ export default function PrivateEquity() {
                           {fund.calledCapital != null ? <AmountWithTooltip value={fund.calledCapital} currency={fund.currency || "INR"} display={fmtCurrency(fund.calledCapital, fund.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {fund.nav != null ? <AmountWithTooltip value={fund.nav} currency={fund.currency || "INR"} display={fmtCurrency(fund.nav, fund.currency || "INR")} /> : "—"}
+                          {fund.nav != null ? <AmountWithTooltip value={fund.nav} currency={fund.currency || "INR"} display={fmtCurrency(fund.nav, fund.currency || "INR")} /> : "Not extracted"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
                           {fund.irr != null ? `${fund.irr.toFixed(2)}%` : "—"}
@@ -710,7 +757,8 @@ export default function PrivateEquity() {
                 </Table>
               </div>
               <p className="text-xs text-muted-foreground">
-                Existing funds with matching name and entity will be updated with latest values.
+                Select the saved investment to update. Name or owner differences never create a new investment automatically.
+                If no NAV is extracted, only the statement's capital details are updated; the existing current value is retained. Commitment and called capital are not NAV.
               </p>
               <DialogFooter>
                 <Button variant="outline" onClick={() => { setShowImport(false); setImportData(null); }}>
@@ -718,13 +766,16 @@ export default function PrivateEquity() {
                 </Button>
                 <Button
                   onClick={handleConfirmImport}
-                  disabled={importSelected.size === 0 || importMutation.isPending}
+                  disabled={importSelected.size === 0 || importMutation.isPending ||
+                    importData.funds.some((fund: any, index: number) => importSelected.has(index) &&
+                      (!fund.importAction || (fund.importAction === "update" && !fund.targetFundId) ||
+                        (fund.importAction === "create" && !fund.ownerReviewed)))}
                   data-testid="button-pe-confirm-import"
                 >
                   {importMutation.isPending ? (
                     <><Loader2 className="size-4 mr-2 animate-spin" /> Importing...</>
                   ) : (
-                    <><Check className="size-4 mr-2" /> Import {importSelected.size} Funds</>
+                    <><Check className="size-4 mr-2" /> Save {importSelected.size} reviewed rows</>
                   )}
                 </Button>
               </DialogFooter>

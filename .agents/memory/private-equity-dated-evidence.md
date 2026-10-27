@@ -3,6 +3,12 @@ name: Private-equity dated evidence
 description: Why private-equity historical reporting requires exact fund marks and explicit movements rather than cumulative register metrics.
 ---
 
+Statement import identity must be reviewed independently from extracted investment and investor labels. A missing match is not permission to create another investment or entity. A selected existing target retains its saved name, owner and established inception date; a new investment requires deliberate creation.
+
+**Why:** An SOA used a formal scheme/class name and an expanded investor name while the register used shorter names. Exact-match fallthrough created a second position rather than updating the first, and the new row contained capital figures but no NAV.
+
+**How to apply:** Keep preview read-only, require a reviewed destination for unmatched rows, validate targets inside the workspace, and never fuzzy-merge owners or scheme classes. Missing extracted NAV preserves the existing current value; commitment and called capital never substitute for NAV. Existing duplicates require separately reviewed source evidence before correction.
+
 Private-equity history must use exact dated fund valuations and explicit cash flows in each fund's native currency. Never derive period movements or boundary values from commitment, called capital, cumulative distributions, TVPI, DPI or reported XIRR.
 
 **Why:** Register fields are cumulative snapshots and do not establish when calls or distributions occurred, what portion of a distribution is income versus returned capital, or what the fund was worth at an earlier boundary. Reported fund ratios also cannot reconstruct the underlying cash-flow ledger.
