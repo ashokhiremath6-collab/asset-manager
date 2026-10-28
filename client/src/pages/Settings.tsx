@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,6 +11,10 @@ import { Plus, Users, Key, Database, ShieldCheck, RefreshCw } from "lucide-react
 import { ActionsMenu, DeleteActionMenu } from "@/components/ActionsMenu";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+
+const ImportOwnerDiagnostics = lazy(() =>
+  import("@/components/ImportOwnerDiagnostics").then((module) => ({ default: module.ImportOwnerDiagnostics })),
+);
 
 const ADMIN_USER_ID = "c06e9493-9ccd-4578-aa88-276bed0fa12c";
 
@@ -195,6 +199,15 @@ export default function Settings() {
         </CardContent>
       </Card>
 
+      <Suspense fallback={
+        <Card aria-label="Loading import owner check">
+          <CardHeader><div className="h-5 w-44 animate-pulse rounded bg-muted" /></CardHeader>
+          <CardContent><div className="h-12 animate-pulse rounded bg-muted/70" /></CardContent>
+        </Card>
+      }>
+        <ImportOwnerDiagnostics />
+      </Suspense>
+
       {/* Canonical Entities */}
       <Card>
         <CardHeader>
@@ -326,16 +339,23 @@ export default function Settings() {
                     <TableRow key={a.id} data-testid={`row-alias-${a.id}`}>
                       <TableCell className="font-medium">{a.alias}</TableCell>
                       <TableCell>
-                        <Badge variant="outline" className="text-xs">{entity?.name || "Unknown"}</Badge>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="outline" className="text-xs">{entity?.name || "Unknown"}</Badge>
+                          {a.source === "reviewed_contract_note" && (
+                            <span className="text-xs text-muted-foreground">Confirmed contract note</span>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell>
-                        <DeleteActionMenu
-                          itemLabel="alias"
-                          onDelete={() => deleteAliasMut.mutate(a.id)}
-                          triggerLabel="Alias actions"
-                          triggerTestId={`button-delete-alias-${a.id}`}
-                          className="h-7 w-7"
-                        />
+                        {!a.readOnly && (
+                          <DeleteActionMenu
+                            itemLabel="alias"
+                            onDelete={() => deleteAliasMut.mutate(a.id)}
+                            triggerLabel="Alias actions"
+                            triggerTestId={`button-delete-alias-${a.id}`}
+                            className="h-7 w-7"
+                          />
+                        )}
                       </TableCell>
                     </TableRow>
                   );

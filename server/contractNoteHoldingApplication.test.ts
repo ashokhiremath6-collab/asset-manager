@@ -17,6 +17,8 @@ import {
 import type { HoldingSourceSelection } from "@shared/contract-note-review-request";
 import { applicationPortfolioRows, writeApplicationSnapshot } from "./contract-note-application-sources";
 import { isLiquidBeesResidual } from "@shared/liquid-bees-residual";
+import { loadTenantImportOwnerAliases } from "./import-owner-associations";
+import { loadImportOwnerDiagnostics } from "./import-owner-diagnostics";
 import { resolveStockLedgerSnapshotLinks } from "./stock-ledger-snapshot-links";
 import { findStockAssignments } from "./stock-categories";
 import { storage } from "./storage";
@@ -68,6 +70,21 @@ test("an unassigned saved note recovers through reviewed owner and exact ISIN de
     assert.ok(missing.issues.some(issue => /Select the investor/.test(issue)));
     const [before] = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.contractNoteImportId, imported.noteImportId));
     assert.equal(before.entityId, null);
+    const reviewedAt = new Date().toISOString();
+    const reversible = await applyContractNoteImportToPortfolio(tx as any, {
+      tenantId, userId, portfolio, noteNumber: note(), tradeDate: "2026-09-14",
+      entityName: `${TAG} Owner`, entryMode: "HISTORY_ONLY", trades: [trade("BUY", 1, 10)],
+      sourceMeta: { sourceMetadata: {
+        ownerAssociation: { entityId, sourceName: "APPROVED SECONDARY NAME", actorId: userId,
+          confirmedAt: reviewedAt, verification: "explicit_owner_selection" },
+        reportReview: { actorId: userId, confirmedAt: reviewedAt },
+      } },
+    });
+    assert.equal((await loadTenantImportOwnerAliases(tenantId, tx))
+      .find(alias => alias.alias === "APPROVED SECONDARY NAME")?.entityId, entityId);
+    await undoContractNoteImport(tx as any, { tenantId, noteId: reversible.noteImportId });
+    assert.ok(!(await loadTenantImportOwnerAliases(tenantId, tx))
+      .some(alias => alias.alias === "APPROVED SECONDARY NAME"), "reversed evidence must not teach future imports");
     const checked = await previewReviewedContractNoteHoldingApplication(tx as any, { ...args, ownerEntityId: entityId });
     assert.equal(checked.status, "ready", JSON.stringify(checked.issues));
     assert.equal(checked.changes[0].beforeQuantity, 100);
@@ -75,6 +92,8 @@ test("an unassigned saved note recovers through reviewed owner and exact ISIN de
     assert.equal(checked.sourceReviews?.length, 0, "exact ISIN must not require another company-name link");
     const [stillUnassigned] = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.id, before.id));
     assert.equal(stillUnassigned.entityId, null, "preview must never assign an owner or apply trades");
+    assert.ok(!(await loadTenantImportOwnerAliases(tenantId, tx))
+      .some(alias => alias.alias === "MR SYNTHETIC EXPANDED OWNER"), "preview must not teach an unconfirmed association");
     await assert.rejects(() => applyReviewedContractNoteHoldingApplication(tx as any, {
       ...args, ownerEntityId: otherOwner.id, reviewToken: checked.reviewToken!,
     }), /changed|review/i);
@@ -93,6 +112,14 @@ test("an unassigned saved note recovers through reviewed owner and exact ISIN de
     const [saved] = await tx.select().from(contractNoteImports).where(eq(contractNoteImports.id, imported.noteImportId));
     assert.equal((saved.holdingApplicationJson as any).ownerReview.entityId, entityId);
     assert.equal((saved.holdingApplicationJson as any).ownerReview.previousEntityName, null);
+    const learned = await loadTenantImportOwnerAliases(tenantId, tx);
+    assert.equal(learned.find(alias => alias.alias === "MR SYNTHETIC EXPANDED OWNER")?.entityId, entityId);
+    assert.ok(!(await loadTenantImportOwnerAliases(otherTenantId, tx))
+      .some(alias => alias.alias === "MR SYNTHETIC EXPANDED OWNER"), "reviewed names must not leak across workspaces");
+    const diagnostics = await loadImportOwnerDiagnostics(tenantId, tx);
+    assert.equal(diagnostics.readOnly, true);
+    assert.match(diagnostics.coverage, /historical snapshots/);
+    assert.ok(!JSON.stringify(diagnostics).includes("panNumber"));
     const current = await applicationPortfolioRows(tx, portfolio.id);
     assert.equal(current.find(row => row.entityId === entityId).quantity, 80);
     assert.equal(current.find(row => row.entityId === otherOwner.id).quantity, 90);

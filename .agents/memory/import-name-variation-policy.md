@@ -18,3 +18,9 @@ A missing investor assignment can masquerade as an unrecognised company even whe
 **Why:** A named broker note saved as unassigned searched only unassigned positions and missed a renamed company's correctly identified holding. Short and expanded investor names also existed as separate profiles, so name similarity could not safely select an owner.
 
 **How to apply:** Keep named-client evidence from silently becoming unassigned. Recover already-saved notes through an explicit, tenant-scoped owner review bound to confirmation; retain broker names and all economics, audit the association, and never substitute a different already-assigned owner.
+
+Remember investor-name associations only after explicit confirmation, using the stable reviewed owner ID. Suggestions, parsed names and unconfirmed previews must never teach the matcher. A remembered name conflicting with another profile remains ambiguous, including when an honorific is added or removed.
+
+**Why:** Automatic learning can turn one parser or ownership error into repeated incorrect imports. The global alias directory is privileged reference data; ordinary import approval must not grant permission to rewrite it.
+
+**How to apply:** Reuse server-owned confirmation evidence within the same workspace, preserving original names and financial history. Profile checks are read-only suggestions; missing or matching names alone do not authorise merging owners.

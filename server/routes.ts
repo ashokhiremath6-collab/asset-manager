@@ -1,4 +1,6 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
+import { loadTenantImportOwnerAliases } from "./import-owner-associations";
+import { loadImportOwnerDiagnostics } from "./import-owner-diagnostics";
 import { splitLrsAllocation } from "@shared/dashboard-allocation";
 import { loadDashboardMarketCap } from "./dashboard-market-cap";
 import { buildInsightValuationBasis } from "@shared/ai-insight-valuation";
@@ -3355,7 +3357,7 @@ async function resolveEntityId(entityName: string, userId?: string, tenantId?: s
   if (!tenantId) return { entityId: null, needsReview: true };
   const allEntities = await storage.getEntities(undefined, tenantId, tx);
   const allowedEntityIds = new Set(allEntities.map((entity) => entity.id));
-  const allAliases = (await storage.getEntityAliases(tx)).filter(
+  const allAliases = (await loadTenantImportOwnerAliases(tenantId, tx)).filter(
     (alias) => allowedEntityIds.has(alias.entityId),
   );
   const match = matchImportOwner(entityName, allEntities, allAliases);
@@ -3542,7 +3544,7 @@ export async function registerRoutes(
   registerImportOwnerReview(app, {
     tenant: resolveActiveTenantId, role: checkTenantRole,
     owners: tenantId => storage.getEntities(undefined, tenantId),
-    aliases: () => storage.getEntityAliases(),
+    aliases: tenantId => loadTenantImportOwnerAliases(tenantId),
   });
   const lrsReadCache = new LrsReadCache<any[]>();
   registerWorkspaceUpdates(app, tenantId => {
@@ -6624,11 +6626,26 @@ export async function registerRoutes(
     res.json(safe);
   });
 
-  app.get("/api/entity-aliases", async (_req: Request, res: Response) => {
-    const data = await storage.getEntityAliases();
-    res.json(data);
+  app.get("/api/entity-aliases", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json(await loadTenantImportOwnerAliases(tenantId));
+    } catch {
+      res.status(503).json({ message: "Approved investor names are temporarily unavailable. No records were changed." });
+    }
   });
 
+  app.get("/api/import-owner-diagnostics", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      res.json(await loadImportOwnerDiagnostics(tenantId));
+    } catch {
+      res.status(503).json({ message: "The investor profile check is temporarily unavailable. No records were changed." });
+    }
+  });
   // entity_aliases is global reference data (no tenant_id). System admin only.
   app.post("/api/entity-aliases", async (req: Request, res: Response) => {
     if (!await checkSystemAdmin(req, res)) return;
@@ -13795,6 +13812,9 @@ export async function registerRoutes(
         });
       }
       const { applyContractNoteImport, applyContractNoteImportToPortfolio } = await import("./contractNotes");
+      const confirmedAt = new Date().toISOString();
+      const selectedOwner = authoritativeEntityName
+        ? (await storage.getEntities(undefined, tenantId)).find(owner => owner.name === authoritativeEntityName) : null;
       const sourceMeta = {
         sourceFileHash: session.result.fileHash,
         parserVersion: session.result.parserVersion,
@@ -13804,8 +13824,12 @@ export async function registerRoutes(
         identityDate: sourceTradeDate || `source:${session.result.fileHash}`,
         sourceMetadata: {
           ...session.result.sourceMetadata,
+          ownerAssociation: selectedOwner && entityName && session.result.clientName?.trim() ? {
+            entityId: selectedOwner.id, sourceName: session.result.clientName.trim(),
+            actorId: userId, confirmedAt, verification: "explicit_owner_selection",
+          } : null,
           reportReview: {
-            actorId: userId, confirmedAt: new Date().toISOString(),
+            actorId: userId, confirmedAt,
             reviewedRowIds, warnings: session.result.warnings,
             figures: authoritativeTrades,
             verification: "user_confirmed_not_independently_verified",

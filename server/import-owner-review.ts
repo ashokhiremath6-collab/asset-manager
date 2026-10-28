@@ -6,7 +6,7 @@ type Dependencies = {
   tenant(req: any, res: any): Promise<string | null>;
   role(req: any, res: any, tenantId: string, role: "analyst"): Promise<boolean>;
   owners(tenantId: string): Promise<ImportOwner[]>;
-  aliases(): Promise<ImportAlias[]>;
+  aliases(tenantId: string): Promise<ImportAlias[]>;
 };
 
 /** Pure planning: no record, alias, owner or financial write occurs here. */
@@ -73,7 +73,7 @@ export function registerImportOwnerReview(app: Express, dependencies: Dependenci
     try {
       const tenantId = await dependencies.tenant(req, res);
       if (!tenantId || !await dependencies.role(req, res, tenantId, "analyst")) return;
-      const [owners, aliases] = await Promise.all([dependencies.owners(tenantId), dependencies.aliases()]);
+      const [owners, aliases] = await Promise.all([dependencies.owners(tenantId), dependencies.aliases(tenantId)]);
       const review = reviewImportOwners(req.body, owners, aliases);
       if (review.issues.length) {
         res.status(409).json({

@@ -1,4 +1,4 @@
-import { uniqueImportNameMatch } from "./import-name-matching";
+import { importOwnerDisplayName, matchImportOwner, uniqueImportNameMatch, type ImportAlias } from "./import-name-matching";
 
 export type NamedEntity = {
   name: string;
@@ -12,7 +12,11 @@ export function normalizeContractNoteEntityName(value: unknown): string {
 
 export function findUniqueContractNoteEntityName(
   clientName: unknown,
-  entities: NamedEntity[],
+  entities: Array<NamedEntity & { id?: string }>,
+  aliases: ImportAlias[] = [],
 ): string | null {
-  return uniqueImportNameMatch(clientName, entities, entity => entity.name)?.name ?? null;
+  if (entities.every(entity => !!entity.id)) {
+    return matchImportOwner(clientName, entities as Array<NamedEntity & { id: string }>, aliases).entity?.name ?? null;
+  }
+  return uniqueImportNameMatch(importOwnerDisplayName(clientName), entities, entity => importOwnerDisplayName(entity.name))?.name ?? null;
 }

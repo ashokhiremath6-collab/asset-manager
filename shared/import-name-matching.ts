@@ -66,13 +66,24 @@ export function suggestImportNames<T>(
 export type ImportOwner = { id: string; name: string };
 export type ImportAlias = { entityId: string; alias: string };
 
+/** Titles are presentation, not a different investor. Keep this owner-only:
+ * the general security/fund-name normalizer must not remove company words. */
+export function importOwnerDisplayName(input: unknown): string {
+  return String(input ?? "").trim().replace(/^(?:(?:mr|mrs|ms|dr|shri|smt)[.\s]+)+/i, "");
+}
+
+export function normalizeImportOwnerName(input: unknown): string {
+  return normalizeImportName(importOwnerDisplayName(input));
+}
+
 export function matchImportOwner<T extends ImportOwner>(
   input: unknown, owners: readonly T[], aliases: readonly ImportAlias[] = [],
 ): { entity: T | null; candidates: T[]; needsReview: boolean } {
-  const ids = new Set(owners.filter(owner => importNamesEqual(input, owner.name)).map(owner => owner.id));
+  const inputKey = normalizeImportOwnerName(input);
+  const ids = new Set(owners.filter(owner => !!inputKey && inputKey === normalizeImportOwnerName(owner.name)).map(owner => owner.id));
   const allowed = new Set(owners.map(owner => owner.id));
   for (const alias of aliases) {
-    if (allowed.has(alias.entityId) && importNamesEqual(input, alias.alias)) ids.add(alias.entityId);
+    if (allowed.has(alias.entityId) && !!inputKey && inputKey === normalizeImportOwnerName(alias.alias)) ids.add(alias.entityId);
   }
   if (ids.size === 1) {
     const entity = owners.find(owner => ids.has(owner.id))!;
@@ -80,6 +91,6 @@ export function matchImportOwner<T extends ImportOwner>(
   }
   const candidates = ids.size
     ? owners.filter(owner => ids.has(owner.id))
-    : suggestImportNames(input, owners, owner => owner.name).map(match => match.record);
+    : suggestImportNames(importOwnerDisplayName(input), owners, owner => importOwnerDisplayName(owner.name)).map(match => match.record);
   return { entity: null, candidates, needsReview: true };
 }

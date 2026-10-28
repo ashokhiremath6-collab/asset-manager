@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,9 +7,11 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { trackEvent } from "@/lib/analytics";
+import { api } from "@/lib/api";
 import { uploadContractNotePreview } from "@/lib/contract-note-upload";
 import { AlertTriangle, Loader2, Upload } from "lucide-react";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
+import type { ImportAlias } from "@shared/import-name-matching";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { ContractNoteHoldingsReview } from "./ContractNoteHoldingsReview";
 import { ContractNoteAssetSummary } from "./ContractNoteAssetSummary";
@@ -131,6 +133,12 @@ type RecentContractNote = {
   createdAt: string;
   reversed?: boolean;
   holdingApplicationStatus?: string;
+};
+
+type EntityAlias = ImportAlias & {
+  id: string;
+  source?: "directory" | "reviewed_contract_note";
+  readOnly?: boolean;
 };
 
 export type ContractNoteBucket = "PROMOTER" | "IIFL" | "STF";
@@ -266,6 +274,15 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     queryKey: ["entities"],
     queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
   });
+  const { data: entityAliases = [], isSuccess: aliasesReady, isFetching: aliasesFetching, error: aliasesError } = useQuery<EntityAlias[]>({
+    queryKey: ["entity-aliases"],
+    queryFn: api.getEntityAliases,
+    retry: false,
+  });
+  const importAliases = useMemo<ImportAlias[]>(
+    () => entityAliases.map(({ entityId, alias }) => ({ entityId, alias })),
+    [entityAliases],
+  );
   const reconciliationDate = assetDateToIso(tradeDate);
   const { data: reconciliationPreview, isFetching: reconciliationLoading, error: reconciliationError, refetch: retryReconciliation } = useQuery<ContractNoteReconciliationPreview>({
     queryKey: [
@@ -386,10 +403,10 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   }, [initialFile]);
 
   useEffect(() => {
-    if (!parsed?.clientName || entityName || entitySelectionTouched.current) return;
-    const matchedEntityName = findUniqueContractNoteEntityName(parsed.clientName, entities);
+    if (!parsed?.clientName || entityName || entitySelectionTouched.current || !aliasesReady || aliasesFetching || aliasesError) return;
+    const matchedEntityName = findUniqueContractNoteEntityName(parsed.clientName, entities, importAliases);
     if (matchedEntityName) setEntityName(matchedEntityName);
-  }, [entities, entityName, parsed?.clientName]);
+  }, [entities, entityName, importAliases, parsed?.clientName, aliasesReady, aliasesFetching, aliasesError]);
 
   const chosen = parsed ? parsed.trades.filter((_, i) => selected[i]) : [];
   const chosenRowIds = new Set(chosen.map((trade) => trade.rowId));
@@ -464,6 +481,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
         return key.startsWith("/api/contract-notes/recent") ||
           ["/api/trade-transactions", "trade-transactions", "gains-summary", "direct-equity-complete-history"].includes(key);
       } });
+      void queryClient.invalidateQueries({ queryKey: ["entity-aliases"] });
+      void queryClient.invalidateQueries({ queryKey: ["import-owner-diagnostics"] });
       trackEvent("contract_note_import_succeeded", {
         imported_count: Number(data.imported) || 0,
         duplicate_count: Number(data.duplicatesSkipped) || 0,
@@ -628,10 +647,13 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
                   {entities.map((e) => <SelectItem key={e.id} value={e.name}>{e.name}</SelectItem>)}
                 </SelectContent>
               </Select>
+              {aliasesError && <p className="text-xs text-amber-700 dark:text-amber-400" role="alert">
+                Approved investor names are unavailable. Please select the investor manually; automatic name selection has been paused.
+              </p>}
               {parsed.clientName?.trim() && !entityName && (
                 <p className="text-xs text-amber-700 dark:text-amber-400" data-testid="text-contract-note-owner-required">
                   Broker client: <span className="font-medium">{parsed.clientName}</span>. Select the existing workspace owner before reconciliation or import. No owner or alias will be created.
-                  {findUniqueContractNoteEntityName(parsed.clientName, entities)
+                  {findUniqueContractNoteEntityName(parsed.clientName, entities, importAliases)
                     ? " The unique existing-name match is preselected; confirm it here."
                     : " Select the intended investor; no unique existing match was found."}
                 </p>
