@@ -18,13 +18,13 @@ for (const width of [1100, 390]) {
     const policy = page.getByTestId(width >= 1024 ? "row-policy-saved-policy" : "card-policy-saved-policy");
     const attachment = width >= 1024 ? policy.locator("td").first() : policy;
     await expect(attachment.getByText("retained-policy.pdf")).toBeVisible();
-    const view = attachment.getByRole("link", { name: "View", exact: true });
+    const view = attachment.getByRole("button", { name: "View policy document for Saved protection policy", exact: true });
     await view.evaluate(element => element.scrollIntoView({ block: "center", inline: "nearest" }));
     await expect(view).toBeInViewport();
     if (width >= 1024) {
       expect(await policy.locator("xpath=ancestor::table/parent::*").evaluate(element => element.scrollLeft)).toBe(0);
     }
-    await expect(view).toHaveAttribute("href", "/api/insurance-policies/saved-policy/document");
+    await expect(view).toHaveText("View policy");
     await expect(attachment.getByRole("link", { name: "Download", exact: true }))
       .toHaveAttribute("href", "/api/insurance-policies/saved-policy/document?download=true");
   });
@@ -44,8 +44,80 @@ test("selecting a PDF uploads and displays the attached document", async ({ page
   await expect(page.getByText("Selected: policy.pdf", { exact: false })).toBeVisible();
   expect(requests).toBe(0);
   await page.getByRole("button", { name: "Attach document", exact: true }).click();
-  await expect(page.getByRole("link", { name: "View", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "View policy document for Test policy", exact: true })).toBeVisible();
   expect(requests).toBe(1);
+});
+
+test("viewing a PDF works without metadata or a new browser window and releases its URL", async ({ page }) => {
+  let reads = 0;
+  await page.addInitScript(() => {
+    const revoke = URL.revokeObjectURL.bind(URL);
+    (window as any).revokedPolicyUrls = 0;
+    URL.revokeObjectURL = url => { (window as any).revokedPolicyUrls++; revoke(url); };
+  });
+  await page.route("**/api/insurance-policies/test-policy/document", route => {
+    expect(route.request().method()).toBe("GET");
+    reads++;
+    return route.fulfill({
+      contentType: "application/pdf",
+      headers: { "Content-Disposition": "inline; filename*=UTF-8''retained-policy.pdf" },
+      body: "%PDF-1.7\nsynthetic fixture",
+    });
+  });
+  await page.goto("/insurance-document-test.html?status=unknown");
+  await expect(page.getByText("Attachment status not confirmed.")).toBeVisible();
+  expect(reads).toBe(0);
+  await page.getByTestId("button-view-policy-test-policy").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTitle("Test policy policy PDF")).toBeVisible();
+  await expect(dialog.getByText("retained-policy.pdf")).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Download", exact: true })).toHaveAttribute("href", /^blob:/);
+  expect(reads).toBe(1);
+  expect(page.context().pages().length).toBe(1);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).revokedPolicyUrls)).toBe(1);
+});
+
+for (const [status, message] of [
+  [404, "No attachment is available for this policy."],
+  [401, "Your session has expired."],
+  [403, "You do not have permission"],
+  [503, "Unable to access the policy document"],
+] as const) {
+  test(`viewer distinguishes HTTP ${status} and permits an explicit read retry`, async ({ page }) => {
+    let reads = 0;
+    await page.route("**/api/insurance-policies/test-policy/document", route => {
+      reads++;
+      return route.fulfill({ status, json: { message: "Synthetic response" } });
+    });
+    await page.goto("/insurance-document-test.html?status=unavailable");
+    await expect(page.getByText("Attachment access failed.", { exact: false })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Upload", exact: true })).toHaveCount(0);
+    await page.getByTestId("button-view-policy-test-policy").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("alert")).toContainText(message);
+    await expect(dialog.locator("iframe")).toHaveCount(0);
+    if (status !== 404) await expect(dialog).not.toContainText("No attachment");
+    expect(reads).toBe(1);
+    await dialog.getByRole("button", { name: "Retry access", exact: true }).click();
+    await expect.poll(() => reads).toBe(2);
+  });
+}
+
+test("viewer rejects JSON disguised as a successful document response", async ({ page }) => {
+  await page.route("**/api/insurance-policies/test-policy/document", route =>
+    route.fulfill({ contentType: "application/pdf", body: '{"message":"not a PDF"}' }));
+  await page.goto("/insurance-document-test.html");
+  await page.getByTestId("button-view-policy-test-policy").click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("contents do not match");
+  await expect(page.getByRole("dialog").locator("iframe")).toHaveCount(0);
+});
+
+test("an archived policy retains viewing controls without upload or replace", async ({ page }) => {
+  await page.goto("/insurance-document-test.html?status=missing&readonly=true");
+  await expect(page.getByText("No attachment uploaded.")).toBeVisible();
+  await expect(page.getByTestId("button-view-policy-test-policy")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(Upload|Replace|Remove)$/ })).toHaveCount(0);
 });
 
 test("a failed PDF upload keeps the file selected and supports retry and replacement", async ({ page }) => {

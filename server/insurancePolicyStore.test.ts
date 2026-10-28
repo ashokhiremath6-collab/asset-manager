@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
 import { withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
+import { ensureInsuranceDocumentAccess } from "./insurance-document-access";
 import {
   insurancePolicies,
   insurancePolicyDocuments,
@@ -55,12 +56,14 @@ after(async () => {
 });
 
 test("policy documents can be stored and replaced within their tenant", async () => {
-  const first = await withBankCashTenantDbContext(userId, tenantId, (tx) =>
-    storage.upsertInsurancePolicyDocument(policyId, tenantId, {
+  const first = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+    await ensureInsuranceDocumentAccess(tx);
+    return storage.upsertInsurancePolicyDocument(policyId, tenantId, {
       fileName: "policy.pdf",
       mimeType: "application/pdf",
       fileData: Buffer.from("%PDF-1.7\nfirst"),
-    }, tx));
+    }, tx);
+  });
   assert.equal(first.fileName, "policy.pdf");
 
   const replaced = await withBankCashTenantDbContext(userId, tenantId, (tx) =>

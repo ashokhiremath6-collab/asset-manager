@@ -157,6 +157,7 @@ import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
 import { convertQuotePrice, isLiveQuoteEligibleHolding, resolveApprovedQuoteSymbol } from "./live-quote-symbol";
 import { fetchTriveniMarketQuote } from "./triveni-market-quote";
+import { ensureInsuranceDocumentAccess, InsuranceDocumentAccessError } from "./insurance-document-access";
 import {
   loadSecurityQuoteResolver,
   resolveSecurityFromDatabase,
@@ -22068,19 +22069,29 @@ Respond with ONLY valid JSON:
   app.get("/api/insurance-policies", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const policies = await storage.getInsurancePolicies(undefined, tenantId);
-    const withDocumentMetadata = await withBankCashTenantDbContext(getUserId(req), tenantId, async (tx) =>
-      Promise.all(policies.map(async (policy) => {
-        const document = await storage.getInsurancePolicyDocument(policy.id, tenantId, tx);
-        return {
-          ...policy,
-          documentMetadata: document ? {
-            id: document.id, fileName: document.fileName, mimeType: document.mimeType,
-            fileSize: document.fileSize, createdAt: document.createdAt, updatedAt: document.updatedAt,
-          } : null,
-        };
-      })),
-    );
-    res.json(withDocumentMetadata);
+    res.setHeader("Cache-Control", "private, no-store");
+    try {
+      const withDocumentMetadata = await withBankCashTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await ensureInsuranceDocumentAccess(tx);
+        return Promise.all(policies.map(async (policy) => {
+          const document = await storage.getInsurancePolicyDocument(policy.id, tenantId, tx);
+          return {
+            ...policy,
+            documentAccessStatus: document ? "available" : "missing",
+            documentMetadata: document ? {
+              id: document.id, fileName: document.fileName, mimeType: document.mimeType,
+              fileSize: document.fileSize, createdAt: document.createdAt, updatedAt: document.updatedAt,
+            } : null,
+          };
+        }));
+      });
+      res.json(withDocumentMetadata);
+    } catch {
+      // An inaccessible attachment is not an absent attachment.
+      res.json(policies.map(policy => ({
+        ...policy, documentMetadata: null, documentAccessStatus: "unavailable",
+      })));
+    }
   });
 
   app.get("/api/insurance-policies/investment-history", async (req: Request, res: Response) => {
@@ -22127,6 +22138,7 @@ Respond with ONLY valid JSON:
       if (!mimeType) return res.status(400).json({ message: "Only valid PDF, JPEG, PNG, or WebP documents are accepted" });
       const fileName = path.basename(req.file.originalname || "policy-document").replace(/[\r\n"]/g, "_").slice(0, 255);
       const policy = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await ensureInsuranceDocumentAccess(tx);
         const created = await storage.createInsurancePolicy({ ...body, userId: getUserId(req), tenantId } as any, tx);
         const document = await storage.upsertInsurancePolicyDocument(
           created.id,
@@ -22148,7 +22160,10 @@ Respond with ONLY valid JSON:
       });
       res.status(201).json(policy);
     } catch (err: any) {
-      res.status(400).json({ message: err.message });
+      res.status(err instanceof InsuranceDocumentAccessError ? 503 : 400).json({
+        message: err.message,
+        ...(err instanceof InsuranceDocumentAccessError ? { code: err.code } : {}),
+      });
     }
   });
 
@@ -22177,6 +22192,7 @@ Respond with ONLY valid JSON:
       if (!mimeType) return res.status(400).json({ message: "Only valid PDF, JPEG, PNG, or WebP documents are accepted" });
       const fileName = path.basename(req.file.originalname || "policy-document").replace(/[\r\n"]/g, "_").slice(0, 255);
       const renewed = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await ensureInsuranceDocumentAccess(tx);
         const archived = await storage.archiveInsurancePolicyForRenewal(oldPolicyId, tenantId, tx);
         if (!archived) throw Object.assign(new Error("This policy has already been renewed"), { status: 409 });
         const created = await storage.createInsurancePolicy({
@@ -22284,43 +22300,65 @@ Respond with ONLY valid JSON:
       const mimeType = detectedInsuranceDocumentMime(file.buffer);
       if (!mimeType) return res.status(400).json({ message: "Only valid PDF, JPEG, PNG, or WebP documents are accepted" });
       const fileName = path.basename(file.originalname || "policy-document").replace(/[\r\n"]/g, "_").slice(0, 255);
-      const document = await withBankCashTenantDbContext(getUserId(req), tenantId, (tx) =>
-        storage.upsertInsurancePolicyDocument(policyId, tenantId, { fileName, mimeType, fileData: file.buffer }, tx),
-      );
+      const document = await withBankCashTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await ensureInsuranceDocumentAccess(tx);
+        return storage.upsertInsurancePolicyDocument(policyId, tenantId, { fileName, mimeType, fileData: file.buffer }, tx);
+      });
       res.status(201).json({ id: document.id, policyId: document.policyId, fileName: document.fileName, mimeType: document.mimeType, fileSize: document.fileSize, createdAt: document.createdAt, updatedAt: document.updatedAt });
     } catch (err: any) {
-      res.status(400).json({ message: err.message || "Document upload failed" });
+      const accessFailure = err instanceof InsuranceDocumentAccessError || err.code === "42501";
+      res.status(accessFailure ? 503 : 400).json(accessFailure
+        ? { code: "INSURANCE_DOCUMENT_ACCESS_UNAVAILABLE", message: new InsuranceDocumentAccessError().message }
+        : { message: err.message || "Document upload failed" });
     }
   };
   app.post("/api/insurance-policies/:id/document", receiveInsuranceDocument, saveInsurancePolicyDocument);
   app.put("/api/insurance-policies/:id/document", receiveInsuranceDocument, saveInsurancePolicyDocument);
 
   app.get("/api/insurance-policies/:id/document/metadata", async (req: Request, res: Response) => {
+    try {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const policyId = param(req, "id");
     const policy = await storage.getInsurancePolicy(policyId, tenantId);
     if (!policy) return res.status(404).json({ message: "Not found" });
-    const document = await withBankCashTenantDbContext(getUserId(req), tenantId, (tx) =>
-      storage.getInsurancePolicyDocument(policyId, tenantId, tx),
-    );
+    const document = await withBankCashTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      await ensureInsuranceDocumentAccess(tx);
+      return storage.getInsurancePolicyDocument(policyId, tenantId, tx);
+    });
     if (!document) return res.status(404).json({ message: "No document for this policy" });
+    res.setHeader("Cache-Control", "private, no-store");
     res.json({ id: document.id, policyId: document.policyId, fileName: document.fileName, mimeType: document.mimeType, fileSize: document.fileSize, createdAt: document.createdAt, updatedAt: document.updatedAt });
+    } catch {
+      res.status(503).json({
+        code: "INSURANCE_DOCUMENT_ACCESS_UNAVAILABLE",
+        message: new InsuranceDocumentAccessError().message,
+      });
+    }
   });
 
   const sendInsurancePolicyDocument = async (req: Request, res: Response) => {
+    try {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const policyId = param(req, "id");
     if (!await storage.getInsurancePolicy(policyId, tenantId)) return res.status(404).json({ message: "Not found" });
-    const document = await withBankCashTenantDbContext(getUserId(req), tenantId, (tx) =>
-      storage.getInsurancePolicyDocument(policyId, tenantId, tx),
-    );
+    const document = await withBankCashTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      await ensureInsuranceDocumentAccess(tx);
+      return storage.getInsurancePolicyDocument(policyId, tenantId, tx);
+    });
     if (!document) return res.status(404).json({ message: "No document for this policy" });
     const disposition = req.query.download === "true" || req.query.inline === "0" ? "attachment" : "inline";
     res.setHeader("Content-Type", document.mimeType);
     res.setHeader("Content-Length", String(document.fileSize));
     res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(document.fileName)}`);
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
     res.send(document.fileData);
+    } catch {
+      res.status(503).json({
+        code: "INSURANCE_DOCUMENT_ACCESS_UNAVAILABLE",
+        message: new InsuranceDocumentAccessError().message,
+      });
+    }
   };
   app.get("/api/insurance-policies/:id/document", sendInsurancePolicyDocument);
   app.get("/api/insurance-policies/:id/document/download", sendInsurancePolicyDocument);
@@ -22332,9 +22370,18 @@ Respond with ONLY valid JSON:
     const policy = await storage.getInsurancePolicy(policyId, tenantId);
     if (!policy) return res.status(404).json({ message: "Not found" });
     if (policy.archivedAt) return res.status(409).json({ message: "Archived policy documents cannot be deleted" });
-    const deleted = await withBankCashTenantDbContext(getUserId(req), tenantId, (tx) =>
-      storage.deleteInsurancePolicyDocument(policyId, tenantId, tx),
-    );
+    let deleted: boolean;
+    try {
+      deleted = await withBankCashTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await ensureInsuranceDocumentAccess(tx);
+        return storage.deleteInsurancePolicyDocument(policyId, tenantId, tx);
+      });
+    } catch {
+      return res.status(503).json({
+        code: "INSURANCE_DOCUMENT_ACCESS_UNAVAILABLE",
+        message: new InsuranceDocumentAccessError().message,
+      });
+    }
     if (!deleted) return res.status(404).json({ message: "No document for this policy" });
     res.json({ success: true });
   });

@@ -31,7 +31,7 @@ A live upload screenshot subsequently confirmed a row-level-security rejection o
 
 **Why:** Stored attachments were still present with matching PDF headers and byte counts. A development upload test cannot establish that the production runtime has equivalent permissions.
 
-**How to apply:** Keep tenant isolation enabled; validate any approved permission repair with a non-bypass role, including cross-workspace rejection. Production repairs require the user-operated console; do not add startup DDL or claim the live repair has been applied from read-only access.
+**How to apply:** Keep tenant isolation enabled; validate any approved permission repair with a non-bypass role, including cross-workspace rejection. A policy listing or an empty document SELECT alone cannot establish that no attachment exists: verify the tenant visibility rules before declaring absence. Production repairs require the user-operated console; do not add startup DDL or claim the live repair has been applied from read-only access.
 
 Premium and cover currencies must remain independent; selecting a currency labels the entered amount rather than converting it. Investment fund/surrender valuation is a separate concern.
 

@@ -17,7 +17,6 @@ import {
   Archive,
   Download,
   Edit2,
-  Eye,
   FileText,
   Loader2,
   Paperclip,
@@ -45,6 +44,7 @@ import { InvestmentHistoryAccess } from "@/components/InvestmentHistoryAccess";
 import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 import { InsuranceInvestmentHistoryPanel } from "@/components/InsuranceInvestmentHistoryPanel";
+import { InsurancePolicyViewer } from "@/components/InsurancePolicyViewer";
 
 const CATEGORY_LABELS: Record<InsuranceCategory, string> = {
   CARS: "Cars",
@@ -76,6 +76,7 @@ type RegisterPolicy = InsurancePolicy & {
   attachment?: DocumentMetadata | null;
   documentMetadata?: DocumentMetadata | null;
   attachmentMetadata?: DocumentMetadata | null;
+  documentAccessStatus?: "available" | "missing" | "unavailable";
 };
 
 function fmtINR(value: number | null | undefined) {
@@ -695,6 +696,18 @@ export function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged, re
   const fileName = metadata?.fileName || metadata?.filename || metadata?.originalName || metadata?.name || "Policy document";
   const size = formatBytes(metadata?.fileSize ?? metadata?.size);
   const uploadedAt = metadata?.uploadedAt || metadata?.createdAt;
+  const documentAccessStatus = policy.documentAccessStatus;
+
+  const statusCheck = <Button
+    type="button"
+    variant="ghost"
+    size="sm"
+    className="h-7 px-2 text-xs"
+    onClick={() => { void onDocumentChanged(); }}
+  >
+    <RefreshCw className="mr-1 h-3.5 w-3.5" />
+    Check again
+  </Button>;
 
   const replace = async (file?: File) => {
     if (!file) return;
@@ -735,11 +748,29 @@ export function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged, re
   </Dialog>;
 
   if (!metadata) {
-    if (readOnly) return <span className="text-xs text-muted-foreground">No retained document</span>;
+    const statusText = documentAccessStatus === "missing"
+      ? "No attachment uploaded."
+      : documentAccessStatus === "unavailable"
+        ? "Attachment access failed. The document may still be attached."
+        : documentAccessStatus === "available"
+          ? "Attachment available."
+          : "Attachment status not confirmed.";
     return (
-      <><Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 px-2.5 text-xs" onClick={() => setUploadOpen(true)}>
-        <Upload className="h-3.5 w-3.5" />Upload
-      </Button>{uploadDialog}</>
+      <div className="min-w-[170px]">
+        <p className={`text-xs ${documentAccessStatus === "unavailable" ? "text-destructive" : "text-muted-foreground"}`} role={documentAccessStatus === "unavailable" ? "alert" : undefined}>
+          {statusText}
+        </p>
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          <InsurancePolicyViewer policyId={policy.id} policyName={policy.policyName} />
+          {statusCheck}
+          {documentAccessStatus === "missing" && !readOnly && (
+            <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-xs" onClick={() => setUploadOpen(true)}>
+              <Upload className="h-3.5 w-3.5" />Upload
+            </Button>
+          )}
+        </div>
+        {!readOnly && documentAccessStatus === "missing" && uploadDialog}
+      </div>
     );
   }
 
@@ -754,10 +785,17 @@ export function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged, re
           </p>
         </div>
       </div>
+      {documentAccessStatus === "unavailable" && (
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          <p className="text-xs text-destructive" role="alert">Attachment access failed. The document may still be attached.</p>
+          {statusCheck}
+        </div>
+      )}
+      {readOnly && documentAccessStatus !== "unavailable" && (
+        <div className="mt-1">{statusCheck}</div>
+      )}
       <div className="mt-2 flex flex-wrap gap-1">
-        <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs">
-          <a href={`/api/insurance-policies/${policy.id}/document`} target="_blank" rel="noreferrer"><Eye className="mr-1 h-3.5 w-3.5" />View</a>
-        </Button>
+        <InsurancePolicyViewer policyId={policy.id} policyName={policy.policyName} fileName={fileName} />
         <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs">
           <a href={`/api/insurance-policies/${policy.id}/document?download=true`} download><Download className="mr-1 h-3.5 w-3.5" />Download</a>
         </Button>
