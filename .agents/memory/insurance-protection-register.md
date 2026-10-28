@@ -27,6 +27,12 @@ Keep document upload failures visible and retain the selected file for explicit 
 
 **How to apply:** Show the filename and size, require an explicit attach/replace action, preserve the existing document on failure, and confirm successful persistence before clearing the selected file. Do not claim an unreproduced live failure is fixed solely because development accepts the file.
 
+A live upload screenshot subsequently confirmed a row-level-security rejection on the insurance document table. Treat that error as an access-configuration problem, not a reason to delete policies or re-upload existing evidence.
+
+**Why:** Stored attachments were still present with matching PDF headers and byte counts. A development upload test cannot establish that the production runtime has equivalent permissions.
+
+**How to apply:** Keep tenant isolation enabled; validate any approved permission repair with a non-bypass role, including cross-workspace rejection. Production repairs require the user-operated console; do not add startup DDL or claim the live repair has been applied from read-only access.
+
 Premium and cover currencies must remain independent; selecting a currency labels the entered amount rather than converting it. Investment fund/surrender valuation is a separate concern.
 
 **Why:** Travel policies can charge an INR premium while insuring a USD amount. A single policy-wide currency would mislabel one of these, and using cover currency for investment value would corrupt net worth.
