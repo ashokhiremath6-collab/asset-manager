@@ -12,3 +12,9 @@ Across asset imports, minor name variations must be recognisable as possible exi
 Shared recognition must not become a generic financial upsert. Keep each asset's native statement, snapshot, transaction and valuation processes separate. Review unresolved names before the first write; preserve stronger identifier-bound review receipts rather than rewriting their contents. Retain original ownership descriptions, including percentages, when associating an owner.
 
 **Why:** The user's requirement spans all importers, but explicitly preserves independent asset processes. A name-recognition fix must not alter quantities, costs, legal ownership shares, dated marks or protected transaction history.
+
+A missing investor assignment can masquerade as an unrecognised company even when its ISIN matches. Diagnose ownership before weakening security matching or asking for another upload.
+
+**Why:** A named broker note saved as unassigned searched only unassigned positions and missed a renamed company's correctly identified holding. Short and expanded investor names also existed as separate profiles, so name similarity could not safely select an owner.
+
+**How to apply:** Keep named-client evidence from silently becoming unassigned. Recover already-saved notes through an explicit, tenant-scoped owner review bound to confirmation; retain broker names and all economics, audit the association, and never substitute a different already-assigned owner.

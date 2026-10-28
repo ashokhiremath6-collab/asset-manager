@@ -1,6 +1,58 @@
 import { test, expect } from "@playwright/test";
 import { contractNoteImportRequestSchema } from "../shared/contract-note-review-request";
 
+for (const width of [1100, 390]) {
+  test(`a saved note can recover its investor and match a renamed company by ISIN at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const ownerId = "00000000-0000-4000-8000-000000000001";
+    const otherId = "00000000-0000-4000-8000-000000000002";
+    let confirmations = 0, previews = 0;
+    await page.route("**/api/contract-notes/recent?*", route => route.fulfill({ json: [{
+      id: "note", noteNumber: "TEST", tradeDate: "2026-10-27", tradesCount: 1,
+      entryMode: "HISTORY_ONLY", holdingApplicationStatus: "NOT_APPLIED",
+    }] }));
+    await page.route("**/api/contract-notes/note/holdings-preview", async route => {
+      previews++;
+      const selected = route.request().method() === "POST" ? route.request().postDataJSON().ownerEntityId : null;
+      await route.fulfill({ json: {
+        status: selected ? "ready" : "blocked",
+        ...(selected ? { reviewToken: `review-for-${selected}` } : {}),
+        issues: selected ? [] : ["Select the investor for this saved note. No re-upload is needed."],
+        sourceReviews: [],
+        ownerReview: { required: true, selectedEntityId: selected,
+          sourceNames: ["MR EXPANDED INVESTOR NAME"],
+          candidates: [{ id: ownerId, name: "Existing investor", suggested: true },
+            { id: otherId, name: "Other investor", suggested: false }] },
+        changes: selected ? [{
+          key: "isin:INE818A01017", name: "SELAN EXPLORATION TE", entityName: "Existing investor",
+          isin: "INE818A01017", currency: "INR", action: "SELL",
+          beforeQuantity: 8600, quantityChange: -3381, afterQuantity: 5219, beforeCost: 7093017, afterCost: 4304523,
+        }] : [],
+      } });
+    });
+    await page.route("**/api/contract-notes/note/apply-holdings", route => {
+      confirmations++;
+      expect(route.request().postDataJSON()).toEqual({ reviewToken: `review-for-${ownerId}`, ownerEntityId: ownerId });
+      return route.fulfill({ json: { status: "applied", affectedPortfolioIds: [] } });
+    });
+    await page.goto("/contract-note-review-test.html");
+    await page.getByRole("button", { name: "Review holding changes", exact: true }).click();
+    const owner = page.getByTestId("select-contract-note-owner");
+    await expect(owner).toHaveValue("");
+    await expect(page.getByText("MR EXPANDED INVESTOR NAME", { exact: true })).toBeVisible();
+    const confirm = page.getByTestId("button-confirm-holding-application");
+    await expect(confirm).toBeDisabled();
+    await owner.selectOption(ownerId);
+    await expect(confirm).toBeEnabled();
+    await expect(page.getByRole("cell", { name: /SELAN EXPLORATION TE/ })).toContainText("INE818A01017");
+    expect(confirmations).toBe(0);
+    expect(previews).toBe(2);
+    await confirm.click();
+    await expect(page.getByText("This note has been applied to current holdings.", { exact: true })).toBeVisible();
+    expect(confirmations).toBe(1);
+  });
+}
+
 test("approved exited purchases confirm as supporting history without asking to add shares again", async ({ page }) => {
   let confirmations = 0;
   await page.route("**/api/**", route => route.fulfill({ json: [] }));
@@ -342,7 +394,7 @@ test("an unfinished Liquid BeES review warns before closing and can resume witho
   await page.route("**/api/contract-notes/import", () => { throw new Error("Recovery must not reimport the sale"); });
   await page.goto("/contract-note-review-test.html");
   await page.getByRole("button", { name: "Review holding changes" }).click();
-  await expect(page.getByText("Step 1 saved the trades only.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Step 1 saved the source evidence only.", { exact: false })).toBeVisible();
   await expect(page.getByRole("cell", { name: "10.52", exact: true })).toBeVisible();
   await expect(page.getByRole("cell", { name: /0.52.*Residual holding/ })).toBeVisible();
   await page.keyboard.press("Escape");

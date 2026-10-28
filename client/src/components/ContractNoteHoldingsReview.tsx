@@ -12,6 +12,12 @@ type Preview = {
   reviewToken?: string;
   issues: string[];
   sourceReviews?: HoldingSourceReview[];
+  ownerReview?: {
+    required: boolean;
+    sourceNames: string[];
+    selectedEntityId: string | null;
+    candidates: Array<{ id: string; name: string; suggested: boolean }>;
+  };
   changes: Array<{
     key: string; name: string; entityName: string | null; isin: string | null;
     currency: string; action: string; beforeQuantity: number; quantityChange: number;
@@ -30,14 +36,15 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
   const [drafts, setDrafts] = useState<Record<string, { holdingId: string; family: HoldingSourceSelection["family"]; remaining: string; valueOnly: boolean }>>({});
   const [selections, setSelections] = useState<HoldingSourceSelection[]>([]);
   const [sourceDirty, setSourceDirty] = useState(false);
+  const [ownerEntityId, setOwnerEntityId] = useState("");
   const { data, error, isFetching, refetch } = useQuery<Preview>({
-    queryKey: ["contract-note-holdings-review", noteId, selections],
+    queryKey: ["contract-note-holdings-review", noteId, selections, ownerEntityId],
     staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false,
     queryFn: async () => {
       const response = await fetch(`/api/contract-notes/${noteId}/holdings-preview`, {
         credentials: "include",
-        ...(selections.length ? { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ selections }) } : {}),
+        ...(selections.length || ownerEntityId ? { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...(selections.length ? { selections } : {}), ...(ownerEntityId ? { ownerEntityId } : {}) }) } : {}),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || result.issues?.join(" ") || "Cannot load holdings review");
@@ -67,13 +74,15 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
     setSourceDirty(false);
   }
   async function apply() {
-    if (!data?.reviewToken || saving || sourceDirty || isFetching) return;
+    if (!data?.reviewToken || saving || sourceDirty || isFetching ||
+      (data.ownerReview?.required && (!ownerEntityId || data.ownerReview.selectedEntityId !== ownerEntityId))) return;
     setSaving(true);
     setSaveError("");
     try {
       const response = await fetch(`/api/contract-notes/${noteId}/apply-holdings`, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reviewToken: data.reviewToken, ...(selections.length ? { selections } : {}) }),
+         body: JSON.stringify({ reviewToken: data.reviewToken, ...(selections.length ? { selections } : {}),
+           ...(ownerEntityId ? { ownerEntityId } : {}) }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "Could not apply holdings");
@@ -101,6 +110,36 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
       {!done && <ContractNoteEvidenceLinks noteId={noteId} />}
       {isFetching && <p role="status">Checking current holdings…</p>}
       {error && <p role="alert" className="text-destructive">{error.message}</p>}
+      {!done && data?.ownerReview?.required && <section className="space-y-3 rounded-md border border-amber-500/40 bg-amber-500/5 p-3" aria-label="Review contract note owner">
+        <div>
+          <h3 className="font-semibold">Choose the owner for this note</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Original broker owner: <span className="font-medium text-foreground">{data.ownerReview.sourceNames.join(", ") || "Not supplied"}</span>
+            {ownerEntityId && data.ownerReview.candidates.find(candidate => candidate.id === ownerEntityId) &&
+              <> · Selected workspace owner: <span className="font-medium text-foreground">{data.ownerReview.candidates.find(candidate => candidate.id === ownerEntityId)?.name}</span></>}
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Ordinary spelling, case, or punctuation differences do not need correction. Securities are matched by ISIN, even when display names differ. Choosing an owner only refreshes this review; it does not apply holdings, create an owner, or add financial flows.
+          </p>
+        </div>
+        <label className="block text-sm font-medium" htmlFor="contract-note-owner">Workspace owner</label>
+        <select id="contract-note-owner" data-testid="select-contract-note-owner"
+          className="h-10 w-full rounded-md border bg-background px-2 text-sm" disabled={saving}
+          value={ownerEntityId}
+          onChange={event => {
+            setOwnerEntityId(event.target.value);
+            setSelections([]);
+            setDrafts({});
+            setSourceDirty(false);
+            setSaveError("");
+          }}>
+          <option value="">Choose an existing owner</option>
+          {[...data.ownerReview.candidates].sort((a, b) => Number(b.suggested) - Number(a.suggested) || a.name.localeCompare(b.name))
+            .map(candidate => <option key={candidate.id} value={candidate.id}>
+              {candidate.name}{candidate.suggested ? " · Suggested" : ""}
+            </option>)}
+        </select>
+      </section>}
       {done && <p role="status" className="font-medium">{historyOnly
         ? "Supporting history confirmed. Current holdings and cash flows were not changed."
         : "This note has been applied to current holdings."}</p>}
@@ -162,7 +201,7 @@ export function ContractNoteHoldingsReview({ noteId, onClose }: { noteId: string
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" disabled={saving} onClick={requestClose}>{done ? "Done" : "Close without applying"}</Button>
         {!done && <Button variant="outline" disabled={saving || isFetching} onClick={async () => { setSaveError(""); await refetch(); }}>Refresh review</Button>}
-        {!done && <Button data-testid="button-confirm-holding-application" disabled={saving || isFetching || sourceDirty || !!error || !!saveError || data?.status !== "ready" || !data.reviewToken} onClick={apply}>{saving ? "Saving…" : historyOnly ? "Confirm history only" : "Confirm and apply holdings"}</Button>}
+        {!done && <Button data-testid="button-confirm-holding-application" disabled={saving || isFetching || sourceDirty || !!error || !!saveError || data?.status !== "ready" || !data.reviewToken || !!(data.ownerReview?.required && (!ownerEntityId || data.ownerReview.selectedEntityId !== ownerEntityId))} onClick={apply}>{saving ? "Saving…" : historyOnly ? "Confirm history only" : "Confirm and apply holdings"}</Button>}
       </div>
     </DialogContent>
   </Dialog>

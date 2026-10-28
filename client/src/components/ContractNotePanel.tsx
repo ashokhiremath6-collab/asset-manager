@@ -275,7 +275,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       entityName,
       "bucket" in target ? target.bucket : target.portfolioId,
     ],
-    enabled: !!parsed?.parseSessionId && !!reconciliationDate,
+    enabled: !!parsed?.parseSessionId && !!reconciliationDate && (!parsed?.clientName?.trim() || !!entityName),
     queryFn: async ({ signal }) => {
       const controller = new AbortController();
       const cancel = () => controller.abort();
@@ -402,6 +402,14 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
 
   const handleImport = async () => {
     if (!parsed || chosen.length === 0) return;
+    if (parsed.clientName?.trim() && !entityName) {
+      toast({
+        title: "Select the reviewed investor",
+        description: "This note names a client. Choose the existing workspace owner before checking reconciliation or recording trades.",
+        variant: "destructive",
+      });
+      return;
+    }
     const canonicalTradeDate = assetDateToIso(tradeDate);
     if (!noteNumber.trim() || !canonicalTradeDate) {
       toast({ title: "Missing details", description: "Please fill the note number and trade date (DD-MM-YY).", variant: "destructive" });
@@ -604,7 +612,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               />
             </div>
             <div className="space-y-1.5">
-              <Label>{"bucket" in target && target.bucket === "STF" ? "Family member (required)" : "Family member (optional)"}</Label>
+              <Label>{parsed.clientName?.trim() ? "Select investor (required)" : "Family member (optional)"}</Label>
               <Select
                 value={entityName || "__none__"}
                 onValueChange={(v) => {
@@ -614,12 +622,25 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
                   setHoldingLinks({});
                 }}
               >
-                <SelectTrigger data-testid="select-entity"><SelectValue placeholder="Select" /></SelectTrigger>
+                <SelectTrigger data-testid="select-entity"><SelectValue placeholder={parsed.clientName?.trim() ? "Select the reviewed investor" : "Select"} /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__none__">Not specified</SelectItem>
                   {entities.map((e) => <SelectItem key={e.id} value={e.name}>{e.name}</SelectItem>)}
                 </SelectContent>
               </Select>
+              {parsed.clientName?.trim() && !entityName && (
+                <p className="text-xs text-amber-700 dark:text-amber-400" data-testid="text-contract-note-owner-required">
+                  Broker client: <span className="font-medium">{parsed.clientName}</span>. Select the existing workspace owner before reconciliation or import. No owner or alias will be created.
+                  {findUniqueContractNoteEntityName(parsed.clientName, entities)
+                    ? " The unique existing-name match is preselected; confirm it here."
+                    : " Select the intended investor; no unique existing match was found."}
+                </p>
+              )}
+              {parsed.clientName?.trim() && entityName && (
+                <p className="text-xs text-muted-foreground">
+                  Broker client “{parsed.clientName}” will be recorded under “{entityName}”. Normal case, spacing, or punctuation differences do not require a correction.
+                </p>
+              )}
             </div>
           </div>
           <div className="text-xs text-muted-foreground">
@@ -787,7 +808,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           </div>
           <Button
             onClick={handleImport}
-            disabled={importing || reconciliationLoading || !!reconciliationError || !reconciliationPreview || chosen.length === 0 || unresolvedHoldingLinkRows.length > 0 || ("bucket" in target && target.bucket === "STF" && !entityName)}
+            disabled={importing || reconciliationLoading || !!reconciliationError || !reconciliationPreview || chosen.length === 0 || unresolvedHoldingLinkRows.length > 0 || (!!parsed.clientName?.trim() && !entityName) || ("bucket" in target && target.bucket === "STF" && !entityName)}
             className="w-full"
             data-testid="button-confirm-contract-note"
           >

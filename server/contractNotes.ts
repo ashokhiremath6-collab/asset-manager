@@ -25,6 +25,8 @@ import { applyHoldingCorrectionOverlay } from "./holding-corrections";
 import { applicationPortfolioRows, additionalApplicationSources, writeApplicationSnapshot, type ApplicationSource } from "./contract-note-application-sources";
 import { holdingSourceSelectionsSchema, type HoldingSourceSelection, type HoldingSourceReview } from "@shared/contract-note-review-request";
 import { findNewerAuthoritativeStatement } from "./contract-note-reconciliation-review";
+import { importNamesEqual, importNameSimilarity } from "@shared/import-name-matching";
+import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 
 // ─── Extended trade type ────────────────────────────────────────────────────
 // Carries everything the parser may extract from a broker document. The
@@ -1353,6 +1355,10 @@ type HoldingApplicationPlan = {
   issues: string[]; holdingsSignature: string;
   sourceReviews: HoldingSourceReview[];
   selections: HoldingSourceSelection[];
+  ownerReview: {
+    required: boolean; sourceNames: string[]; selectedEntityId: string | null;
+    candidates: Array<{ id: string; name: string; suggested: boolean }>;
+  };
 };
 
 const REVIEW_TTL_MS = 10 * 60 * 1000;
@@ -1396,7 +1402,7 @@ function applicationIssue(message: string, issues: string[]) {
 }
 
 async function buildHoldingApplicationPlan(tx: any, args: {
-  tenantId: string; noteId: string; lock?: boolean; selections?: HoldingSourceSelection[];
+  tenantId: string; noteId: string; lock?: boolean; selections?: HoldingSourceSelection[]; ownerEntityId?: string;
 }): Promise<HoldingApplicationPlan> {
   const selections = holdingSourceSelectionsSchema.parse(args.selections);
   if (new Set(selections.map(s => s.key)).size !== selections.length ||
@@ -1437,18 +1443,26 @@ async function buildHoldingApplicationPlan(tx: any, args: {
   }
 
   const entitiesForTenant = await storage.getEntities(undefined, args.tenantId, tx);
+  const canonicalNoteOwner = note.entityName && findUniqueContractNoteEntityName(note.entityName, entitiesForTenant);
   const namedOwners = note.entityName
-    ? entitiesForTenant.filter((entity: any) => entity.name === note.entityName)
+    ? entitiesForTenant.filter((entity: any) => entity.name === canonicalNoteOwner)
     : [];
   if (note.entityName && namedOwners.length !== 1) {
     throw httpError("The reviewed owner is no longer one exact entity in this workspace.", 409);
   }
-  const ownerEntity = namedOwners[0] || (portfolio?.entityId
+  const assignedOwner = namedOwners[0] || (portfolio?.entityId
     ? entitiesForTenant.find((entity: any) => entity.id === portfolio.entityId)
     : undefined);
+  const selectedOwner = args.ownerEntityId
+    ? entitiesForTenant.find((entity: any) => entity.id === args.ownerEntityId)
+    : undefined;
+  if (args.ownerEntityId && !selectedOwner) throw httpError("Choose an existing investor in this workspace.", 400);
+  if (assignedOwner && selectedOwner && assignedOwner.id !== selectedOwner.id) {
+    throw httpError("This note already has an assigned investor; a different investor cannot be substituted.", 409);
+  }
+  const ownerEntity = assignedOwner || selectedOwner;
   if (portfolio?.entityId && !ownerEntity) throw httpError("The portfolio owner is no longer available in this workspace.", 409);
   const owner = { id: ownerEntity?.id || null, name: ownerEntity?.name || null };
-  if (note.bucket === "STF" && !owner.id) throw httpError("Select one exact owner before applying a Short Term Funds note.", 409);
 
   const tenantLedger = await storage.getTradeTransactions(args.tenantId, tx);
   const approvedClosedIds = reviewedClosedTransactionIds(tenantLedger);
@@ -1456,6 +1470,21 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     .filter(row => row.contractNoteImportId === note.id)
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
   const issues: string[] = [];
+  const sourceNames = [...new Set(ledger.map(row => row.originalEntityName).filter((name): name is string => !!name))];
+  const parsedClientName = note.sourceMetadata?.parsedHeader?.clientName;
+  if (typeof parsedClientName === "string" && parsedClientName && !sourceNames.includes(parsedClientName)) sourceNames.push(parsedClientName);
+  const ownerReviewRequired = !assignedOwner && (!!args.ownerEntityId || sourceNames.length > 0 ||
+    ledger.some(row => !!row.entityId || !!row.entityName) || note.bucket === "STF");
+  const ownerReview = {
+    required: ownerReviewRequired, sourceNames, selectedEntityId: owner.id,
+    candidates: entitiesForTenant.map(entity => ({
+      id: entity.id, name: entity.name,
+      suggested: sourceNames.some(name => importNameSimilarity(name, entity.name) >= 0.5),
+    })).sort((a, b) => Number(b.suggested) - Number(a.suggested) || a.name.localeCompare(b.name)),
+  };
+  if (!owner.id && ownerReviewRequired) {
+    applicationIssue("Select the investor for this saved note. Its broker name was retained, but no investor was assigned. No re-upload is needed.", issues);
+  }
   if (isPortfolio) {
     const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio!.id, tx);
     const newerStatement = findNewerAuthoritativeStatement(note.tradeDate, portfolioSnapshots);
@@ -1477,7 +1506,10 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     if (row.reconciliationStatus !== "RECORDED_NEW") {
       applicationIssue(`"${row.name}" cannot be applied because its historical reconciliation is ${row.reconciliationStatus || "unavailable"}.`, issues);
     }
-    if ((row.entityId || null) !== owner.id || (row.entityName || null) !== owner.name) {
+    const unassignedReviewed = ownerReviewRequired && !!selectedOwner && !row.entityId && !row.entityName;
+    const sameOwner = (row.entityId || null) === owner.id &&
+      (!row.entityName || importNamesEqual(row.entityName, owner.name));
+    if (!sameOwner && !unassignedReviewed) {
       applicationIssue(`"${row.name}" does not have the exact reviewed owner for this note.`, issues);
     }
     if (isPortfolio ? row.portfolioId !== portfolio!.id : row.portfolioId != null) {
@@ -1520,7 +1552,7 @@ async function buildHoldingApplicationPlan(tx: any, args: {
     const overlaid = await effectiveApplicationRows(tx, args.tenantId, family, sources.map(source => source.holding));
     sources.forEach((source, i) => { source.holding = overlaid.rows[i]; });
   }
-  const baselineSignature = sha256Hex(JSON.stringify({ ledger, selections,
+  const baselineSignature = sha256Hex(JSON.stringify({ ledger, selections, owner,
     approvedClosedTransactionIds: [...approvedClosedIds].sort(),
     additionalSources, holdings: sourceRows
     .map((row) => ({ ...row, __correctionVersion: correctionVersions.get(row.id) || 0 }))
@@ -1720,11 +1752,11 @@ async function buildHoldingApplicationPlan(tx: any, args: {
   }
   if (selections.some(selection => !usedSelections.has(selection.key))) applicationIssue("A source selection does not belong to an unresolved sale in this note.", issues);
   return { note, portfolio, bucket: isPortfolio ? null : note.bucket, owner, rows: sourceRows, groups,
-    changes: groups.map((group) => group.change), issues, holdingsSignature: baselineSignature, sourceReviews, selections };
+    changes: groups.map((group) => group.change), issues, holdingsSignature: baselineSignature, sourceReviews, selections, ownerReview };
 }
 
 export async function previewReviewedContractNoteHoldingApplication(tx: any, args: {
-  tenantId: string; userId: string; noteId: string; selections?: HoldingSourceSelection[];
+  tenantId: string; userId: string; noteId: string; selections?: HoldingSourceSelection[]; ownerEntityId?: string;
 }) {
   const [alreadyApplied] = await tx.select({
     status: contractNoteImports.holdingApplicationStatus,
@@ -1741,7 +1773,7 @@ export async function previewReviewedContractNoteHoldingApplication(tx: any, arg
     };
   }
   const plan = await buildHoldingApplicationPlan(tx, args);
-  if (plan.issues.length) return { noteId: args.noteId, status: "blocked" as const, changes: plan.changes, issues: plan.issues, sourceReviews: plan.sourceReviews };
+  if (plan.issues.length) return { noteId: args.noteId, status: "blocked" as const, changes: plan.changes, issues: plan.issues, sourceReviews: plan.sourceReviews, ownerReview: plan.ownerReview };
   const reviewToken = crypto.randomBytes(32).toString("base64url");
   await tx.insert(contractNoteHoldingReviews).values({
     tenantId: args.tenantId, noteImportId: args.noteId, tokenHash: sha256Hex(reviewToken),
@@ -1752,11 +1784,11 @@ export async function previewReviewedContractNoteHoldingApplication(tx: any, arg
     set: { tokenHash: sha256Hex(reviewToken), holdingsSignature: plan.holdingsSignature,
       expiresAt: new Date(Date.now() + REVIEW_TTL_MS), usedAt: null, createdBy: args.userId, createdAt: new Date() },
   });
-  return { noteId: args.noteId, status: "ready" as const, reviewToken, changes: plan.changes, issues: [] as string[], sourceReviews: plan.sourceReviews };
+  return { noteId: args.noteId, status: "ready" as const, reviewToken, changes: plan.changes, issues: [] as string[], sourceReviews: plan.sourceReviews, ownerReview: plan.ownerReview };
 }
 
 export async function applyReviewedContractNoteHoldingApplication(tx: any, args: {
-  tenantId: string; userId: string; noteId: string; reviewToken: string; selections?: HoldingSourceSelection[];
+  tenantId: string; userId: string; noteId: string; reviewToken: string; selections?: HoldingSourceSelection[]; ownerEntityId?: string;
 }) {
   // Lock the durable token first; the following book lock and signature
   // re-check make concurrent POSTs and stale reviews fail closed.
@@ -1880,9 +1912,22 @@ export async function applyReviewedContractNoteHoldingApplication(tx: any, args:
   }
   const appliedAt = new Date();
   await tx.update(contractNoteHoldingReviews).set({ usedAt: appliedAt }).where(eq(contractNoteHoldingReviews.id, review.id));
+  if (plan.ownerReview.required && plan.owner.id) {
+    // Only the explicit, token-bound confirmation may associate previously
+    // unassigned evidence. Retain broker names, IDs, amounts and source rows.
+    await tx.update(tradeTransactions).set({ entityId: plan.owner.id, entityName: plan.owner.name }).where(and(
+      eq(tradeTransactions.tenantId, args.tenantId),
+      eq(tradeTransactions.contractNoteImportId, args.noteId),
+      sql`${tradeTransactions.entityId} is null`, sql`${tradeTransactions.entityName} is null`,
+    ));
+  }
   await tx.update(contractNoteImports).set({
+    ...(plan.ownerReview.required ? { entityName: plan.owner.name } : {}),
     holdingApplicationStatus: "APPLIED", holdingsAppliedAt: appliedAt, holdingsAppliedBy: args.userId,
     holdingApplicationJson: { changes: plan.changes, reviewId: review.id, holdingsSignature: plan.holdingsSignature,
+      ...(plan.ownerReview.required ? { ownerReview: { previousEntityName: plan.note.entityName,
+        entityId: plan.owner.id, entityName: plan.owner.name, originalNames: plan.ownerReview.sourceNames,
+        actorUserId: args.userId, reviewedAt: appliedAt.toISOString() } } : {}),
       sourceSelections: plan.selections, sourceSnapshots: sourceAudit,
       linkedSources: plan.groups.filter(group => group.source).map(group => ({
         key: group.change.key, family: group.source!.family, portfolioId: group.source!.portfolioId,

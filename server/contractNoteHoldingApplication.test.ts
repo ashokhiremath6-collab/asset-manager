@@ -39,6 +39,68 @@ const trade = (action: "BUY" | "SELL", quantity: number, amount: number) => ({
   action, quantity, price: amount / quantity, netAmount: amount,
 });
 
+test("an unassigned saved note recovers through reviewed owner and exact ISIN despite renamed company", async () => {
+  const rollback = `${TAG}-owner-recovery-rollback`;
+  await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
+    const [portfolio] = await tx.insert(portfolios).values({
+      tenantId, userId, name: `${TAG} shared owner recovery`, type: "DIRECT_EQUITY", currency: "INR",
+    }).returning();
+    const [otherOwner] = await tx.insert(entities).values({ tenantId, name: `${TAG} different investor` }).returning();
+    const [baseline] = await tx.insert(snapshots).values({
+      portfolioId: portfolio.id, asOfDate: "2026-09-01", totalValue: 2100,
+    }).returning();
+    await tx.insert(equityHoldings).values([
+      { snapshotId: baseline.id, entityId, companyName: "New corporate name Ltd", isin: "INE818A01017",
+        quantity: 100, avgCost: 10, purchaseValue: 1000, currentValue: 1200 },
+      { snapshotId: baseline.id, entityId: otherOwner.id, companyName: "New corporate name Ltd", isin: "INE818A01017",
+        quantity: 90, avgCost: 10, purchaseValue: 900, currentValue: 1080 },
+    ]);
+    const imported = await applyContractNoteImportToPortfolio(tx as any, {
+      tenantId, userId, portfolio, noteNumber: note(), tradeDate: "2026-09-15", entryMode: "HISTORY_ONLY",
+      trades: [{ ...trade("SELL", 20, 255), name: "OLD CORPORATE NAM", isin: "INE818A01017",
+        originalEntityName: "MR SYNTHETIC EXPANDED OWNER", originalName: "OLD CORPORATE NAM" }],
+    });
+    const args = { tenantId, userId, noteId: imported.noteImportId };
+    const missing = await previewReviewedContractNoteHoldingApplication(tx as any, args);
+    assert.equal(missing.status, "blocked");
+    assert.equal(missing.ownerReview?.required, true);
+    assert.ok(missing.ownerReview?.sourceNames.includes("MR SYNTHETIC EXPANDED OWNER"));
+    assert.ok(missing.issues.some(issue => /Select the investor/.test(issue)));
+    const [before] = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.contractNoteImportId, imported.noteImportId));
+    assert.equal(before.entityId, null);
+    const checked = await previewReviewedContractNoteHoldingApplication(tx as any, { ...args, ownerEntityId: entityId });
+    assert.equal(checked.status, "ready", JSON.stringify(checked.issues));
+    assert.equal(checked.changes[0].beforeQuantity, 100);
+    assert.equal(checked.changes[0].afterQuantity, 80);
+    assert.equal(checked.sourceReviews?.length, 0, "exact ISIN must not require another company-name link");
+    const [stillUnassigned] = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.id, before.id));
+    assert.equal(stillUnassigned.entityId, null, "preview must never assign an owner or apply trades");
+    await assert.rejects(() => applyReviewedContractNoteHoldingApplication(tx as any, {
+      ...args, ownerEntityId: otherOwner.id, reviewToken: checked.reviewToken!,
+    }), /changed|review/i);
+    await assert.rejects(() => previewReviewedContractNoteHoldingApplication(tx as any, {
+      ...args, ownerEntityId: "00000000-0000-4000-8000-000000000000",
+    }), /existing investor in this workspace/);
+    await applyReviewedContractNoteHoldingApplication(tx as any, {
+      ...args, ownerEntityId: entityId, reviewToken: checked.reviewToken!,
+    });
+    const [after] = await tx.select().from(tradeTransactions).where(eq(tradeTransactions.id, before.id));
+    assert.equal(after.entityId, entityId);
+    assert.equal(after.originalEntityName, before.originalEntityName);
+    assert.equal(after.originalName, before.originalName);
+    assert.equal(after.quantity, before.quantity);
+    assert.equal(after.amount, before.amount);
+    const [saved] = await tx.select().from(contractNoteImports).where(eq(contractNoteImports.id, imported.noteImportId));
+    assert.equal((saved.holdingApplicationJson as any).ownerReview.entityId, entityId);
+    assert.equal((saved.holdingApplicationJson as any).ownerReview.previousEntityName, null);
+    const current = await applicationPortfolioRows(tx, portfolio.id);
+    assert.equal(current.find(row => row.entityId === entityId).quantity, 80);
+    assert.equal(current.find(row => row.entityId === otherOwner.id).quantity, 90);
+    assert.equal((await tx.select().from(tradeTransactions).where(eq(tradeTransactions.contractNoteImportId, imported.noteImportId))).length, 1);
+    throw new Error(rollback);
+  }), new RegExp(rollback));
+});
+
 test("STF notes save history, apply once to the exact owner and retain full-exit evidence", async () => {
   await assert.rejects(() => withTenantDbContext(userId, tenantId, async tx => {
     const [fund] = await tx.insert(equityLineHoldings).values({

@@ -13618,8 +13618,9 @@ export async function registerRoutes(
         return res.status(400).json({ message: "One or more selected rows are not in this review session." });
       }
       const tenantEntities = await storage.getEntities(undefined, tenantId);
+      const canonicalSelectedName = entityName && findUniqueContractNoteEntityName(entityName, tenantEntities);
       const selectedEntity = entityName
-        ? tenantEntities.find((entity: any) => entity.name === entityName)
+        ? tenantEntities.find((entity: any) => entity.name === canonicalSelectedName)
         : undefined;
       if (entityName && !selectedEntity) {
         return res.status(400).json({ message: "Select one exact family member from this workspace." });
@@ -13778,13 +13779,20 @@ export async function registerRoutes(
       if (entityName) {
         const tenantEntities = await storage.getEntities(undefined, tenantId);
         const uniqueEntityName = findUniqueContractNoteEntityName(entityName, tenantEntities);
-        if (!uniqueEntityName || uniqueEntityName !== entityName) {
+        if (!uniqueEntityName) {
           return res.status(400).json({
             message: "The selected family member is not one unique exact entity in this workspace.",
             code: "ENTITY_REVIEW_REQUIRED",
           });
         }
         authoritativeEntityName = uniqueEntityName;
+      }
+      if (!authoritativeEntityName && session.result.clientName) {
+        const destinationPortfolio = portfolioId ? await storage.getPortfolio(portfolioId) : null;
+        if (!destinationPortfolio?.entityId) return res.status(400).json({
+          code: "ENTITY_REVIEW_REQUIRED",
+          message: "Select the existing investor for the broker's client name before saving. A named investor must not be silently imported as Unassigned.",
+        });
       }
       const { applyContractNoteImport, applyContractNoteImportToPortfolio } = await import("./contractNotes");
       const sourceMeta = {
@@ -13913,9 +13921,11 @@ export async function registerRoutes(
       const noteId = param(req, "id");
       const selections = holdingSourceSelectionsSchema.safeParse(req.method === "POST" ? req.body?.selections : []);
       if (!selections.success) return res.status(400).json({ message: "Invalid holding source selections." });
+      const ownerEntityId = sifZ.string().uuid().optional().safeParse(req.method === "POST" ? req.body?.ownerEntityId : undefined);
+      if (!ownerEntityId.success) return res.status(400).json({ message: "Choose an existing investor." });
       const { previewReviewedContractNoteHoldingApplication } = await import("./contractNotes");
       const result = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
-        previewReviewedContractNoteHoldingApplication(tx, { tenantId, userId: getUserId(req), noteId, selections: selections.data }));
+        previewReviewedContractNoteHoldingApplication(tx, { tenantId, userId: getUserId(req), noteId, selections: selections.data, ownerEntityId: ownerEntityId.data }));
       res.setHeader("Cache-Control", "no-store");
       res.json(result);
     } catch (err: any) {
@@ -13937,6 +13947,7 @@ export async function registerRoutes(
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const parsed = sifZ.object({
         reviewToken: sifZ.string().min(32).max(256), selections: holdingSourceSelectionsSchema,
+        ownerEntityId: sifZ.string().uuid().optional(),
       }).safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "A valid holdings review token is required." });
       const noteId = param(req, "id");
@@ -13944,6 +13955,7 @@ export async function registerRoutes(
       const result = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
         applyReviewedContractNoteHoldingApplication(tx, {
           tenantId, userId: getUserId(req), noteId, reviewToken: parsed.data.reviewToken, selections: parsed.data.selections,
+          ownerEntityId: parsed.data.ownerEntityId,
         }));
       res.json(result);
     } catch (err: any) {
