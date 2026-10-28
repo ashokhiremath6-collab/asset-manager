@@ -27,6 +27,18 @@ for (const width of [1100, 390]) {
     await expect(view).toHaveText("View policy");
     await expect(attachment.getByRole("link", { name: "Download", exact: true }))
       .toHaveAttribute("href", "/api/insurance-policies/saved-policy/document?download=true");
+    await expect(attachment.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Remove attachment", exact: true })).toHaveCount(0);
+    await attachment.getByRole("button", { name: "Attachment actions for Saved protection policy", exact: true }).click();
+    const remove = page.getByRole("menuitem", { name: "Remove attachment", exact: true });
+    await expect(remove).toBeVisible();
+    const confirmation = page.waitForEvent("dialog").then(async dialog => {
+      expect(dialog.message()).toBe("Remove this policy document?");
+      await dialog.dismiss();
+    });
+    await remove.click();
+    await confirmation;
+    await expect(attachment.getByText("retained-policy.pdf")).toBeVisible();
   });
 }
 

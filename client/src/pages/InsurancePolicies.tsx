@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { ActionsMenu, DeleteActionMenu } from "@/components/ActionsMenu";
 import {
   AlertTriangle,
   Archive,
@@ -802,9 +802,18 @@ export function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged, re
         {!readOnly && <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setUploadOpen(true)}>
           <Paperclip className="mr-1 h-3.5 w-3.5" />Replace
         </Button>}
-        {!readOnly && <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive hover:text-destructive" onClick={() => {
-          if (confirm("Remove this policy document?")) onRemoveDocument();
-        }}><Trash2 className="mr-1 h-3.5 w-3.5" />Remove</Button>}
+        {!readOnly && <ActionsMenu
+          triggerLabel={`Attachment actions for ${policy.policyName}`}
+          className="h-7 w-7"
+          items={[{
+            label: "Remove attachment",
+            destructive: true,
+            icon: <Trash2 className="mr-1 h-3.5 w-3.5" />,
+            onSelect: () => {
+              if (confirm("Remove this policy document?")) onRemoveDocument();
+            },
+          }]}
+        />}
       </div>
       {!readOnly && uploadDialog}
     </div>
