@@ -9,13 +9,25 @@ for (const width of [1100, 390]) {
       if (path === "/api/workspace/revision") return route.fulfill({ json: { scope: "test", revision: "0" } });
       if (path === "/api/insurance-policies") return route.fulfill({ json: [{
         id: "saved-policy", policyName: "Saved protection policy", policyNumber: "TEST-1",
-        purpose: "PROTECTION", category: "TRAVEL", premiumAmount: 1000, sumAssured: 500000,
+        insurer: "Northstar Mutual", description: "2022 electric hatchback · comprehensive collision and theft cover",
+        purpose: "PROTECTION", category: "CARS", premiumAmount: 1000, sumAssured: 500000,
         documentMetadata: { id: "document", fileName: "retained-policy.pdf", mimeType: "application/pdf", fileSize: 1000 },
       }] });
       return route.fulfill({ json: [] });
     });
     await page.goto("/insurance-policies");
     const policy = page.getByTestId(width >= 1024 ? "row-policy-saved-policy" : "card-policy-saved-policy");
+    const insurer = policy.getByTestId("text-policy-insurer-saved-policy");
+    const description = policy.getByTestId("text-policy-description-saved-policy");
+    await expect(insurer).toBeVisible();
+    await expect(insurer).toHaveClass(/font-semibold/);
+    await expect(insurer).toHaveClass(/text-foreground/);
+    await expect(description).toBeVisible();
+    await expect(description).toContainText("2022 electric hatchback");
+    await expect(description).toHaveClass(/font-semibold/);
+    await expect(description).toHaveClass(/text-foreground/);
+    await expect(description).toHaveCSS("white-space", "normal");
+    await expect(description).toHaveCSS("font-weight", "600");
     const attachment = width >= 1024 ? policy.locator("td").first() : policy;
     await expect(attachment.getByText("retained-policy.pdf")).toBeVisible();
     const view = attachment.getByRole("button", { name: "View policy document for Saved protection policy", exact: true });

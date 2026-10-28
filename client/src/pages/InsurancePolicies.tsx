@@ -538,7 +538,7 @@ function PolicyTableRow(props: PolicyDisplayProps) {
           {props.serialNumber != null && <AssetSerialNumber number={props.serialNumber} />}<span className="font-semibold" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</span>
           <Badge variant="outline" className={stateBadge(state)}>{state}</Badge>
         </div>
-        <p className="mt-1 text-xs text-muted-foreground">{policy.insurer || "Insurer not specified"}</p>
+        <p className="mt-1 text-sm font-semibold text-foreground" data-testid={`text-policy-insurer-${policy.id}`}>{policy.insurer || "Insurer not specified"}</p>
         <p className="mt-0.5 font-mono text-xs text-muted-foreground">{policy.policyNumber}</p>
         {renewalParentId(policy) && <p className="mt-1 text-[11px] text-primary">Renewal effective {formatAssetDate(policy.startDate)} · linked policy history below</p>}
         {ownerName && <Badge variant="secondary" className="mt-2 text-[10px]">{ownerName}</Badge>}
@@ -548,7 +548,7 @@ function PolicyTableRow(props: PolicyDisplayProps) {
           <PolicyHistoryAccess {...props} />
         </div>
       </td>
-      <td className="max-w-[250px] px-4 py-4 text-muted-foreground">{policyDescription(policy) || "—"}</td>
+      <td className="w-[280px] min-w-[240px] whitespace-normal break-words px-4 py-4 text-sm font-semibold leading-6 text-foreground" data-testid={`text-policy-description-${policy.id}`}>{policyDescription(policy) || "—"}</td>
       <td className="whitespace-nowrap px-4 py-4 text-xs">
         <div>{formatAssetDate(policy.startDate)}</div>
         <div className="my-0.5 text-muted-foreground">to</div>
@@ -592,7 +592,10 @@ function PolicyCard(props: PolicyDisplayProps) {
             {props.serialNumber != null && <AssetSerialNumber number={props.serialNumber} />}<h3 className="font-semibold" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</h3>
             <Badge variant="outline" className={stateBadge(state)}>{state}</Badge>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">{policy.insurer || "Insurer not specified"} · <span className="font-mono">{policy.policyNumber}</span></p>
+          <p className="mt-1 text-sm leading-5">
+            <span className="font-semibold text-foreground" data-testid={`text-policy-insurer-${policy.id}`}>{policy.insurer || "Insurer not specified"}</span>
+            <span className="text-muted-foreground"> · <span className="font-mono text-xs">{policy.policyNumber}</span></span>
+          </p>
           {renewalParentId(policy) && <p className="mt-1 text-[11px] text-primary">Renewal effective {formatAssetDate(policy.startDate)} · linked policy history below</p>}
           {ownerName && <Badge variant="secondary" className="mt-2 text-[10px]">{ownerName}</Badge>}
         </div>
@@ -608,7 +611,7 @@ function PolicyCard(props: PolicyDisplayProps) {
           />
         </div>}
       </div>
-      {policyDescription(policy) && <p className="text-sm text-muted-foreground">{policyDescription(policy)}</p>}
+      {policyDescription(policy) && <p className="break-words text-base font-semibold leading-6 text-foreground" data-testid={`text-policy-description-${policy.id}`}>{policyDescription(policy)}</p>}
       <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
         <div><p className="text-xs text-muted-foreground">Cover period</p><p>{formatAssetDate(policy.startDate)} – {formatAssetDate(policyEndDate(policy))}</p></div>
         <div className="text-right" data-private><p className="text-xs text-muted-foreground">Annual premium paid</p><p className="font-medium">{fmtPolicyAmount(policyPremium(policy), policy.premiumCurrency || "INR")}</p></div>
