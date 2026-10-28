@@ -21,6 +21,12 @@ Renewals are explicit replacements, not inferred matches. Creating the replaceme
 
 **How to apply:** Show only current policies in category sections and keep archives collapsed/read-only. Alert on current policies expiring within 30 days and on expired current policies with no replacement.
 
+Recognising a renewal upload provides suggestions, not permission to match or replace a policy automatically. The user selects the predecessor and confirms the document and details. Preserve its owner and all previous documents. Label the new cover start as the renewal effective date, expiry as next due, and app recording time separately.
+
+**Why:** The user requires renewal uploads to retain earlier policy evidence and make the renewal date clear. A reminder or quote does not prove issued cover, and an upload/issue timestamp is not its effective date.
+
+**How to apply:** Keep reading separate from saving; do not prefill issued-cover details from renewal invitations or unknown files. Preserve the file for explicit read retries and require a fresh confirmation after another read or file selection.
+
 Keep document upload failures visible and retain the selected file for explicit retries; never rely solely on a short-lived toast or a hidden file input's change event.
 
 **Why:** A valid PDF completed an authenticated development upload/download unchanged, while the reported live failure had no captured upload error. File validity alone does not establish that the user's browser submission succeeded, and selecting an identical file need not emit another change event.

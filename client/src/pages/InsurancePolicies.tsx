@@ -1,5 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -45,6 +45,7 @@ import { manualCashFlowEndpoint } from "@/lib/manualCashFlowEndpoint";
 import { ManualCashFlowEntryPanel } from "@/components/ManualCashFlowEntryPanel";
 import { InsuranceInvestmentHistoryPanel } from "@/components/InsuranceInvestmentHistoryPanel";
 import { InsurancePolicyViewer } from "@/components/InsurancePolicyViewer";
+import { InsuranceRenewalHistory } from "@/components/InsuranceRenewalHistory";
 
 const CATEGORY_LABELS: Record<InsuranceCategory, string> = {
   CARS: "Cars",
@@ -107,6 +108,12 @@ function currencyTotals(policies: RegisterPolicy[], field: "premium" | "cover" |
 
 function policyEndDate(policy: RegisterPolicy) {
   return policy.endDate || policy.maturityDate || null;
+}
+
+function renewalParentId(policy: RegisterPolicy) {
+  const record = policy as any;
+  const value = record.renewedFromId || record.renewedFromPolicyId || record.previousPolicyId || record.parentPolicyId || record.renewalOfPolicyId;
+  return typeof value === "string" ? value : value?.id || null;
 }
 
 function policyDescription(policy: RegisterPolicy) {
@@ -533,6 +540,7 @@ function PolicyTableRow(props: PolicyDisplayProps) {
         </div>
         <p className="mt-1 text-xs text-muted-foreground">{policy.insurer || "Insurer not specified"}</p>
         <p className="mt-0.5 font-mono text-xs text-muted-foreground">{policy.policyNumber}</p>
+        {renewalParentId(policy) && <p className="mt-1 text-[11px] text-primary">Renewal effective {formatAssetDate(policy.startDate)} · linked policy history below</p>}
         {ownerName && <Badge variant="secondary" className="mt-2 text-[10px]">{ownerName}</Badge>}
         <div className="mt-3 space-y-2">
           <p className="text-xs text-muted-foreground">Policy attachment</p>
@@ -585,6 +593,7 @@ function PolicyCard(props: PolicyDisplayProps) {
             <Badge variant="outline" className={stateBadge(state)}>{state}</Badge>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">{policy.insurer || "Insurer not specified"} · <span className="font-mono">{policy.policyNumber}</span></p>
+          {renewalParentId(policy) && <p className="mt-1 text-[11px] text-primary">Renewal effective {formatAssetDate(policy.startDate)} · linked policy history below</p>}
           {ownerName && <Badge variant="secondary" className="mt-2 text-[10px]">{ownerName}</Badge>}
         </div>
         {!readOnly && <div className="flex shrink-0">
@@ -625,11 +634,14 @@ function PolicyHistoryAccess({ policy, readOnly, onEdit, onRenew, onRemoveDocume
   policy: RegisterPolicy; readOnly?: boolean; onEdit: () => void; onRenew?: () => void;
   onRemoveDocument: () => void; onDocumentChanged: () => void;
 }) {
+  const queryClient = useQueryClient();
+  const allPolicies = queryClient.getQueryData<RegisterPolicy[]>(["/api/insurance-policies"]) || [];
   return <InvestmentHistoryAccess name={policy.policyName}>
     {resolvedInsurancePurpose(policy) === "INVESTMENT" ? (
       readOnly ? <p className="text-sm">This policy is read-only. Ask a workspace editor to review its cash-flow history.</p> :
       <ManualCashFlowDialog target={{ assetClass: "INSURANCE_INVESTMENT", id: policy.id, name: policy.policyName, currency: (policy as any).currency || "INR" }} />
     ) : <p className="text-sm text-muted-foreground">Protection-policy history is recorded through policy documents and renewals. Protection cover remains excluded from investment value and XIRR.</p>}
+    <InsuranceRenewalHistory policy={policy} policies={allPolicies} />
     <PolicyDocument {...{ policy, readOnly, onRemoveDocument, onDocumentChanged }} />
     {!readOnly && <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={onEdit}>Review policy record</Button>{onRenew && <Button variant="outline" onClick={onRenew}>Record renewal</Button>}</div>}
   </InvestmentHistoryAccess>;
@@ -820,11 +832,39 @@ export function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged, re
   );
 }
 
+type RenewalPreview = {
+  documentKind: "renewal_policy" | "policy" | "renewal_notice" | "unknown";
+  previousPolicyNumber: string | null;
+  insuredName: string | null;
+  fields: {
+    policyNumber: string | null;
+    insurer: string | null;
+    description: string | null;
+    startDate: string | null;
+    endDate: string | null;
+    premiumAmount: number | null;
+    sumAssured: number | null;
+    premiumCurrency: string | null;
+    sumInsuredCurrency: "INR" | "USD" | null;
+  };
+  warnings: string[];
+};
+
 function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; renewFrom?: RegisterPolicy; onSave: () => void }) {
   const { toast } = useToast();
   const seedPolicy = policy || renewFrom;
   const [saving, setSaving] = useState(false);
   const [selectedDocument, setSelectedDocument] = useState<File | null>(null);
+  const [preview, setPreview] = useState<RenewalPreview | null>(null);
+  const [readingDocument, setReadingDocument] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [renewalConfirmed, setRenewalConfirmed] = useState(false);
+  const previewController = useRef<AbortController | null>(null);
+  const previewGeneration = useRef(0);
+  useEffect(() => () => {
+    previewGeneration.current += 1;
+    previewController.current?.abort();
+  }, []);
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],
     queryFn: async () => {
@@ -834,9 +874,9 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
     },
   });
   const [form, setForm] = useState({
-    purpose: (seedPolicy ? resolvedInsurancePurpose(seedPolicy) : "PROTECTION") as InsurancePurpose,
-    category: (seedPolicy ? resolvedInsuranceCategory(seedPolicy) : "OTHER") as InsuranceCategory,
-    entityId: seedPolicy?.entityId || "",
+    purpose: (!renewFrom && seedPolicy ? resolvedInsurancePurpose(seedPolicy) : "PROTECTION") as InsurancePurpose,
+    category: (!renewFrom && seedPolicy ? resolvedInsuranceCategory(seedPolicy) : "OTHER") as InsuranceCategory,
+    entityId: !renewFrom ? seedPolicy?.entityId || "" : "",
     policyNumber: renewFrom ? "" : seedPolicy?.policyNumber || "",
     policyName: seedPolicy?.policyName || "",
     insurer: seedPolicy?.insurer || "",
@@ -856,8 +896,79 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
   const set = (key: keyof typeof form) => (event: React.ChangeEvent<HTMLInputElement>) =>
     setForm((current) => ({ ...current, [key]: event.target.value }));
 
+  const chooseDocument = (file: File | null) => {
+    previewGeneration.current += 1;
+    previewController.current?.abort();
+    previewController.current = null;
+    setReadingDocument(false);
+    setSelectedDocument(file);
+    setPreview(null);
+    setPreviewError(null);
+    setRenewalConfirmed(false);
+  };
+
+  const readRenewalDocument = async () => {
+    if (!renewFrom || !selectedDocument || readingDocument) return;
+    const generation = ++previewGeneration.current;
+    const controller = new AbortController();
+    previewController.current?.abort();
+    previewController.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 100_000);
+    setReadingDocument(true);
+    setPreview(null);
+    setPreviewError(null);
+    setRenewalConfirmed(false);
+    try {
+      const request = new FormData();
+      request.append("document", selectedDocument);
+      const response = await fetch(`/api/insurance-policies/${encodeURIComponent(renewFrom.id)}/renewal-preview`, {
+        method: "POST",
+        body: request,
+        credentials: "include",
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const details = await response.json().catch(() => null);
+        throw new Error(details?.message || details?.error || `Document read failed (${response.status}).`);
+      }
+      const result = await response.json() as RenewalPreview;
+      if (generation !== previewGeneration.current || controller.signal.aborted) return;
+      setPreview(result);
+      setRenewalConfirmed(false);
+      const fields = result.fields || {};
+      setForm((current) => ({
+        ...current,
+        ...(fields.policyNumber != null ? { policyNumber: fields.policyNumber } : {}),
+        ...(fields.insurer != null ? { insurer: fields.insurer } : {}),
+        ...(fields.description != null ? { description: fields.description } : {}),
+        ...(fields.premiumAmount != null ? { premiumPaid: String(fields.premiumAmount) } : {}),
+        ...(fields.sumAssured != null ? { sumInsured: String(fields.sumAssured) } : {}),
+        ...(fields.startDate != null ? { startDate: assetDateInputValue(fields.startDate) } : {}),
+        ...(fields.endDate != null ? { endDate: assetDateInputValue(fields.endDate) } : {}),
+        ...(fields.premiumCurrency != null ? { premiumCurrency: fields.premiumCurrency } : {}),
+        ...(fields.sumInsuredCurrency != null ? { sumInsuredCurrency: fields.sumInsuredCurrency } : {}),
+      }));
+    } catch (error) {
+      if (generation !== previewGeneration.current) return;
+      setPreviewError(controller.signal.aborted
+        ? "Document reading took too long. Your selected file is retained; you can retry."
+        : error instanceof Error ? error.message : "Unable to read this document. Your selected file is retained; you can retry.");
+    } finally {
+      window.clearTimeout(timeout);
+      if (generation === previewGeneration.current) {
+        setReadingDocument(false);
+        if (previewController.current === controller) previewController.current = null;
+      }
+    }
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (readingDocument) return;
+    if (renewFrom && !renewalConfirmed) {
+      toast({ title: "Confirm the renewal review", description: "Confirm that the new details and document belong to the selected policy.", variant: "destructive" });
+      return;
+    }
     if (!selectedDocument && !policy) {
       toast({ title: "Policy document required", description: "Upload the policy PDF or an image before saving.", variant: "destructive" });
       return;
@@ -868,6 +979,10 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
       toast({ title: "Invalid date", description: "Use DD-MM-YY.", variant: "destructive" });
       return;
     }
+    if (renewFrom && startDate && assetDateToIso(renewFrom.startDate) && startDate <= assetDateToIso(renewFrom.startDate)!) {
+      toast({ title: "Invalid renewal effective date", description: "The new cover must start after the selected policy's original start date.", variant: "destructive" });
+      return;
+    }
     if (startDate && endDate && endDate < startDate) {
       toast({ title: "Invalid cover period", description: "End date must be on or after start date.", variant: "destructive" });
       return;
@@ -875,15 +990,17 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
 
     setSaving(true);
     try {
+      const savedPurpose = renewFrom ? resolvedInsurancePurpose(renewFrom) : form.purpose;
+      const savedCategory = renewFrom ? resolvedInsuranceCategory(renewFrom) : form.category;
       const premiumPaid = form.premiumPaid ? Number(form.premiumPaid) : null;
       const sumInsured = form.sumInsured ? Number(form.sumInsured) : null;
-      const investmentValue = form.purpose === "INVESTMENT" && form.investmentValue !== ""
+      const investmentValue = savedPurpose === "INVESTMENT" && form.investmentValue !== ""
         ? Number(form.investmentValue)
         : null;
       const policyPayload = {
-        purpose: form.purpose,
-        category: form.purpose === "PROTECTION" ? form.category : "OTHER",
-        entityId: form.entityId || null,
+        purpose: savedPurpose,
+        category: savedPurpose === "PROTECTION" ? savedCategory : "OTHER",
+        entityId: renewFrom ? renewFrom.entityId || null : form.entityId || null,
         policyNumber: form.policyNumber.trim(),
         policyName: form.policyName.trim(),
         insurer: form.insurer.trim() || null,
@@ -912,6 +1029,7 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
         const request = new FormData();
         request.append("policy", JSON.stringify(policyPayload));
         request.append("document", selectedDocument!);
+        if (renewFrom) request.append("renewalConfirmed", "true");
         response = await fetch(
           renewFrom ? `/api/insurance-policies/${renewFrom.id}/renew` : "/api/insurance-policies",
           { method: "POST", body: request },
@@ -935,8 +1053,27 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
+      {renewFrom && (
+        <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/5 p-4" data-testid="renewal-target">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold">Renewing the selected policy</p>
+              <p className="mt-0.5 text-sm">{renewFrom.policyName} <span className="font-mono text-muted-foreground">· {renewFrom.policyNumber}</span></p>
+              <p className="mt-1 text-xs text-muted-foreground">Current cover: {formatAssetDate(renewFrom.startDate)} – {formatAssetDate(policyEndDate(renewFrom))}. The existing record and document are retained in Archives.</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Owner, purpose and category stay fixed to this selected record: {renewFrom.entityId ? entities.find((entity) => entity.id === renewFrom.entityId)?.name || "existing owner" : "Unassigned"} · {resolvedInsurancePurpose(renewFrom) === "PROTECTION" ? `Protection / ${CATEGORY_LABELS[resolvedInsuranceCategory(renewFrom)]}` : "Investment-linked"}.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-primary/10 pt-2">
+            <span className="text-xs text-muted-foreground">Existing policy evidence</span>
+            <InsurancePolicyViewer policyId={renewFrom.id} policyName={renewFrom.policyName} fileName={documentMetadata(renewFrom)?.fileName || documentMetadata(renewFrom)?.filename || "Current policy document"} />
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="sm:col-span-2">
+        {!renewFrom && <div className="sm:col-span-2">
           <Label>Policy purpose *</Label>
           <Select value={form.purpose} onValueChange={(value: InsurancePurpose) => setForm((current) => ({
             ...current,
@@ -949,8 +1086,8 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
               <SelectItem value="INVESTMENT">Investment — current value included in net worth</SelectItem>
             </SelectContent>
           </Select>
-        </div>
-        {form.purpose === "PROTECTION" && (
+        </div>}
+        {!renewFrom && form.purpose === "PROTECTION" && (
           <div className="sm:col-span-2">
             <Label>Protection category *</Label>
             <Select value={form.category} onValueChange={(value: InsuranceCategory) => setForm((current) => ({ ...current, category: value }))}>
@@ -971,7 +1108,7 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
           <Label>Policy number *</Label>
           <Input value={form.policyNumber} onChange={set("policyNumber")} required data-testid="input-policy-number" />
         </div>
-        <div>
+        {!renewFrom && <div>
           <Label>Owner</Label>
           <Select value={form.entityId || "__none__"} onValueChange={(value) => setForm((current) => ({ ...current, entityId: value === "__none__" ? "" : value }))}>
             <SelectTrigger data-testid="select-policy-entity"><SelectValue placeholder="Select owner" /></SelectTrigger>
@@ -980,7 +1117,7 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
               {entities.map((entity) => <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>)}
             </SelectContent>
           </Select>
-        </div>
+        </div>}
         <div>
           <Label>Insurer *</Label>
           <Input value={form.insurer} onChange={set("insurer")} required={!policy} data-testid="input-insurer" />
@@ -1019,7 +1156,7 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
           </select>
           <Input type="number" min="0" step="0.01" value={form.sumInsured} onChange={set("sumInsured")} required={!policy} data-testid="input-sum-insured" />
         </div>
-        {form.purpose === "INVESTMENT" && (
+        {(renewFrom ? resolvedInsurancePurpose(renewFrom) : form.purpose) === "INVESTMENT" && (
           <div className="sm:col-span-2">
             <Label>Current fund / surrender value *</Label>
             <Input
@@ -1035,24 +1172,76 @@ function PolicyForm({ policy, renewFrom, onSave }: { policy?: RegisterPolicy; re
           </div>
         )}
         <div>
-          <Label>Start date *</Label>
+          <Label>{renewFrom ? "Renewal effective date (cover starts) *" : "Start date *"}</Label>
           <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.startDate)} onChange={set("startDate")} required={!policy} data-testid="input-start-date" />
           {form.startDate && !assetDateToIso(form.startDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
         </div>
         <div>
-          <Label>End / renewal date *</Label>
+          <Label>{renewFrom ? "Cover ends / next renewal due *" : "End / renewal date *"}</Label>
           <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.endDate)} onChange={set("endDate")} required={!policy} data-testid="input-end-date" />
           {form.endDate && !assetDateToIso(form.endDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
         </div>
       </div>
-      <div>
+      <div className="space-y-2">
         <Label>Policy document (PDF or image) *</Label>
-        <Input type="file" accept=".pdf,image/*" required={!policy} onChange={(event) => setSelectedDocument(event.target.files?.[0] || null)} data-testid="input-policy-document" />
+        <Input type="file" accept=".pdf,application/pdf,.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" required={!policy && !selectedDocument}
+          onChange={(event) => {
+            const file = event.target.files?.[0] || null;
+            if (file) chooseDocument(file);
+            event.target.value = "";
+          }} data-testid="input-policy-document" />
         <p className="mt-1 text-xs text-muted-foreground">
           {selectedDocument ? `${selectedDocument.name} selected` : policy && documentMetadata(policy) ? "Choose a file to replace the current document when saving." : policy ? "Optional for this legacy policy." : "Required for a new policy."}
         </p>
+        {renewFrom && (
+          <>
+            <p className="text-xs text-muted-foreground">Reading is optional and does not save or attach anything. Review all suggestions against the original document before saving.</p>
+            {selectedDocument && (
+              <Button type="button" variant="outline" onClick={() => void readRenewalDocument()} disabled={readingDocument}>
+                {readingDocument ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Reading document…</> : previewError ? "Retry document read" : "Read renewal document"}
+              </Button>
+            )}
+            {previewError && <p role="alert" className="text-sm text-destructive">{previewError}</p>}
+            {preview && (
+              <div className="space-y-3 rounded-md border bg-muted/20 p-3" data-testid="renewal-preview">
+                <div className="flex items-start gap-2">
+                  <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                  <div>
+                    <p className="text-sm font-medium">Document read for review</p>
+                    <p className="text-xs text-muted-foreground">Detected type: {preview.documentKind.replaceAll("_", " ")}</p>
+                  </div>
+                </div>
+                <div className="grid gap-1 text-xs sm:grid-cols-2">
+                  <p><span className="text-muted-foreground">Previous policy number:</span> {preview.previousPolicyNumber || "Not identified"}</p>
+                  <p><span className="text-muted-foreground">Insured name:</span> {preview.insuredName || "Not identified"}</p>
+                </div>
+                {Object.entries(preview.fields || {}).filter(([, value]) => value != null).length > 0 && (
+                  <div className="rounded border bg-background/60 p-2">
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Extracted suggestions</p>
+                    <div className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+                      {Object.entries(preview.fields || {}).filter(([, value]) => value != null).map(([key, value]) => (
+                        <p key={key} className="break-words"><span className="text-muted-foreground">{key.replace(/[A-Z]/g, letter => ` ${letter.toLowerCase()}`)}:</span> {String(value)}</p>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {preview.warnings?.length > 0 && <ul className="list-disc space-y-1 pl-5 text-xs text-amber-800 dark:text-amber-300">{preview.warnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul>}
+                {(preview.documentKind === "renewal_notice" || preview.documentKind === "unknown") && (
+                  <p className="rounded bg-amber-500/10 p-2 text-xs font-medium text-amber-900 dark:text-amber-200" role="status">
+                    This is not identified as a renewal policy document. Do not treat it as proof of completed renewal; verify the actual replacement policy before saving.
+                  </p>
+                )}
+                <p className="text-xs text-muted-foreground">Extracted values are suggestions only and have been placed into editable fields where present. Nothing is saved until you explicitly submit.</p>
+              </div>
+            )}
+            <label className="flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" disabled={readingDocument || saving} checked={renewalConfirmed} onChange={(event) => setRenewalConfirmed(event.target.checked)} />
+              <span>I reviewed the new policy details and selected document, and confirm they belong to <strong>{renewFrom.policyName}</strong> ({renewFrom.policyNumber}).</span>
+            </label>
+          </>
+        )}
       </div>
-      <Button type="submit" disabled={saving} className="w-full" data-testid="button-save-policy">
+      <Button type="submit" disabled={saving || readingDocument || (!!renewFrom && !renewalConfirmed)} className="w-full" data-testid="button-save-policy">
         {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
         {policy ? "Update policy" : renewFrom ? "Save renewal and archive old policy" : "Add policy"}
       </Button>

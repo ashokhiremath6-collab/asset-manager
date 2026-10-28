@@ -158,6 +158,7 @@ import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics,
 import { convertQuotePrice, isLiveQuoteEligibleHolding, resolveApprovedQuoteSymbol } from "./live-quote-symbol";
 import { fetchTriveniMarketQuote } from "./triveni-market-quote";
 import { ensureInsuranceDocumentAccess, InsuranceDocumentAccessError } from "./insurance-document-access";
+import { insuranceRenewalReader } from "./insurance-renewal-reader";
 import {
   loadSecurityQuoteResolver,
   resolveSecurityFromDatabase,
@@ -22167,6 +22168,30 @@ Respond with ONLY valid JSON:
     }
   });
 
+  app.post("/api/insurance-policies/:id/renewal-preview", receiveInsuranceDocument, async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const policy = await storage.getInsurancePolicy(param(req, "id"), tenantId);
+    if (!policy) return res.status(404).json({ message: "Policy not found" });
+    if (policy.archivedAt) return res.status(409).json({ message: "Choose the current policy to record a renewal" });
+    if (!req.file?.buffer.length) return res.status(400).json({ message: "A renewal PDF or image is required" });
+    const mimeType = detectedInsuranceDocumentMime(req.file.buffer);
+    if (!mimeType) return res.status(400).json({ message: "Only valid PDF, JPEG, PNG, or WebP documents are accepted" });
+    try {
+      // Preview is deliberately read-only: never replace a stored PDF or archive
+      // a policy until the user reviews the details and submits the renewal.
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json(await insuranceRenewalReader.read(req.file.buffer, mimeType));
+    } catch (error: any) {
+      const timedOut = error.code === "STATEMENT_PROCESSING_LIMIT";
+      res.status(timedOut ? 504 : 422).json({
+        message: timedOut
+          ? "Renewal reading exceeded the processing limit. Nothing was saved. Retry the selected file or enter the details manually."
+          : "Unable to read complete renewal details. Nothing was saved. Check for a password-protected or unclear document, or enter the details manually.",
+      });
+    }
+  });
+
   app.post("/api/insurance-policies/:id/renew", receiveInsuranceDocument, async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -22175,6 +22200,9 @@ Respond with ONLY valid JSON:
       const oldPolicy = await storage.getInsurancePolicy(oldPolicyId, tenantId);
       if (!oldPolicy) return res.status(404).json({ message: "Policy not found" });
       if (oldPolicy.archivedAt) return res.status(409).json({ message: "Archived policies cannot be renewed again" });
+      if (req.body?.renewalConfirmed !== "true") {
+        return res.status(400).json({ message: "Review and confirm that the renewal document belongs to this policy before saving" });
+      }
       if (!req.file) return res.status(400).json({ message: "New policy document is required" });
       let parsedBody: Record<string, unknown>;
       try {
@@ -22185,6 +22213,13 @@ Respond with ONLY valid JSON:
       const { tenantId: _t, archivedAt: _a, renewedFromPolicyId: _r, ...body } = parsedBody;
       const validationError = insurancePolicyCreateValidationError(body);
       if (validationError) return res.status(400).json({ message: validationError });
+      if ((body.entityId || null) !== (oldPolicy.entityId || null)) {
+        return res.status(400).json({ message: "A renewal must retain the earlier policy's owner. Correct ownership separately before renewing." });
+      }
+      const priorStartDate = assetDateToIso(oldPolicy.startDate);
+      if (priorStartDate && String(body.startDate) <= priorStartDate) {
+        return res.status(400).json({ message: "The renewal effective date must be later than the earlier cover start date" });
+      }
       if (body.entityId && !await tenantEntity(String(body.entityId), tenantId)) {
         return res.status(400).json({ message: "Entity is not in the active tenant" });
       }
