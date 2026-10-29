@@ -158,7 +158,7 @@ import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
 import { convertQuotePrice, isLiveQuoteEligibleHolding, resolveApprovedQuoteSymbol } from "./live-quote-symbol";
-import { fetchTriveniMarketQuote } from "./triveni-market-quote";
+import { fetchIndianMarketQuote } from "./triveni-market-quote";
 import { ensureInsuranceDocumentAccess, InsuranceDocumentAccessError } from "./insurance-document-access";
 import { insuranceRenewalReader } from "./insurance-renewal-reader";
 import {
@@ -1280,20 +1280,27 @@ export async function fetchClosingQuotes(
     }
   }
   const screenerPromise = runScreenerRefinement();
-  // Keep the two verified Triveni listings independent of the quote API's
-  // shared handshake. Persist dated observations under the same refresh fence.
-  const triveniPromise = Promise.all(unique
-    .filter(symbol => symbol === "TRIVENI.NS" || symbol === "TRIVENIPT.NS")
-    .map(async symbol => {
-      if (options.refreshDeadline && Date.now() >= options.refreshDeadline) return;
-      try {
-        const candidate = await fetchTriveniMarketQuote(symbol);
-        if (candidate && shouldReplaceQuote(prices[symbol], candidate, symbol)) {
-          prices[symbol] = candidate;
-          await reportProgress({ [symbol]: candidate });
+  // Missing Indian closes must not depend on the SDK's shared handshake or
+  // wait for a long Screener queue. Bound independent chart requests and
+  // persist each completed, identity-checked candle under the existing fence.
+  const chartSymbols = unique.filter(symbol => /\.(NS|BO)$/.test(symbol)
+    && !isQuoteCurrent(options.cachedQuotes?.get(symbol), symbol));
+  let chartCursor = 0;
+  const triveniPromise = Promise.all(
+    Array.from({ length: Math.min(4, chartSymbols.length) }, async () => {
+      while (chartCursor < chartSymbols.length) {
+        const symbol = chartSymbols[chartCursor++];
+        if (options.refreshDeadline && Date.now() + 5_000 >= options.refreshDeadline) return;
+        if (isQuoteCurrent(prices[symbol], symbol)) continue;
+        try {
+          const candidate = await fetchIndianMarketQuote(symbol);
+          if (candidate && shouldReplaceQuote(prices[symbol], candidate, symbol)) {
+            prices[symbol] = candidate;
+            await reportProgress({ [symbol]: candidate });
+          }
+        } catch {
+          console.warn(`[eod-market-data] Independent dated chart quote unavailable for ${symbol}`);
         }
-      } catch {
-        console.warn(`[eod-market-data] Dated chart quote unavailable for ${symbol}`);
       }
     }));
   // All securities and FX use completed daily candles, not regularMarketPrice.

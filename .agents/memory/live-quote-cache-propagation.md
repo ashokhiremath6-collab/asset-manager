@@ -5,6 +5,12 @@ description: Durable rules for persisted market-price caches across autoscale in
 
 ## Freshness is evidence, not an attempt timestamp
 
+An approved symbol mapping being published does not prove a quote was collected. Investigate the expected-symbol list and persisted dated quote separately; a lower persisted resolver version can intentionally mean an incomplete upgrade rather than an old deployment.
+
+**Why:** Carborundum's corrected symbol was live and expected, but refresh timeouts left no quote. Mistaking the pending marker for an unpublished patch would have prompted another ineffective publish.
+
+**How to apply:** Verify the serving build before recommending republishing. Independent chart fallbacks must preserve exact symbol/currency checks, completed-session dates, bounded concurrency, and fenced persistence; never fill a missing close from an undated spot price.
+
 A refresh attempt must not certify all prices as current. Keep provider observation dates separate from refresh timestamps, retain a visible stale/statement distinction, and never overwrite statement evidence merely to propagate a market quote.
 
 Provider preference applies only within the same dated close. An older Screener close must not displace a newer Yahoo fallback, either during collection or when reloading another instance's persisted cache.

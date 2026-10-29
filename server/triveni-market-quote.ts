@@ -11,11 +11,22 @@ export async function fetchTriveniMarketQuote(
   fetcher: typeof fetch = fetch,
 ): Promise<DailyQuote | undefined> {
   if (!SYMBOLS.has(symbol)) return undefined;
+  return fetchIndianMarketQuote(symbol, now, fetcher);
+}
+
+// Only call with a symbol resolved through the approved security identity
+// boundary. This request avoids the SDK's shared cookie/crumb handshake.
+export async function fetchIndianMarketQuote(
+  symbol: string,
+  now = new Date(),
+  fetcher: typeof fetch = fetch,
+): Promise<DailyQuote | undefined> {
+  if (!/^[A-Z0-9&_-]+\.(NS|BO)$/.test(symbol)) return undefined;
   const response = await fetcher(
     `https://query2.finance.yahoo.com/v8/finance/chart/${symbol}?range=5d&interval=1d`,
     { signal: AbortSignal.timeout(5_000), headers: { "User-Agent": "Mozilla/5.0" } },
   );
-  if (!response.ok) throw new Error(`Triveni chart HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`Indian chart HTTP ${response.status}`);
   const body = await response.json();
   const result = body?.chart?.result?.[0];
   if (result?.meta?.symbol !== symbol || result?.meta?.currency !== "INR") return undefined;
