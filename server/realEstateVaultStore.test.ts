@@ -4,6 +4,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
 import { withBankCashTenantDbContext } from "./tenantContext";
+import { ensurePropertyDocumentAccess } from "./document-readiness";
 import {
   realEstateDocuments,
   realEstateProperties,
@@ -53,6 +54,7 @@ after(async () => {
 
 test("one property stores multiple sellers and multiple documents in one category", async () => {
   const result = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+    await ensurePropertyDocumentAccess(tx);
     const firstSeller = await storage.createRealEstateSeller({
       propertyId, tenantId, sellerName: "Seller One", acquisitionDate: "2020-01-10", consideration: 1000000,
     }, tx);

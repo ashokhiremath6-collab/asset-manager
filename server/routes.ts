@@ -160,6 +160,7 @@ import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics,
 import { convertQuotePrice, isLiveQuoteEligibleHolding, resolveApprovedQuoteSymbol } from "./live-quote-symbol";
 import { fetchIndianMarketQuote } from "./triveni-market-quote";
 import { ensureInsuranceDocumentAccess, InsuranceDocumentAccessError } from "./insurance-document-access";
+import { DOCUMENT_READINESS_SQL, documentReadiness, ensurePropertyDocumentAccess } from "./document-readiness";
 import { insuranceRenewalReader } from "./insurance-renewal-reader";
 import {
   loadSecurityQuoteResolver,
@@ -867,7 +868,7 @@ const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
 const LIVE_QUOTE_LEASE_CACHE_KEY = `${LIVE_QUOTE_DB_CACHE_KEY}:lease`;
 // Revision 16 includes raw Yahoo GBp/GBX handling. Older persisted London
 // GBP bytes are unit-ambiguous and must not be used for valuation.
-const LIVE_QUOTE_RESOLVER_VERSION = 22;
+const LIVE_QUOTE_RESOLVER_VERSION = 23;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -4243,6 +4244,17 @@ export async function registerRoutes(
   // The previous hardcoded ADMIN_USER_ID has been removed. System-admin status
   // is the single source of truth for global admin authority and is decoupled
   // from tenant roles (a tenant owner is NOT automatically a system admin).
+  app.get("/api/admin/document-readiness", requireSystemAdmin, async (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    try {
+      const result = await db.execute(sql.raw(DOCUMENT_READINESS_SQL));
+      const report = documentReadiness(result.rows as any);
+      res.status(report.ready ? 200 : 503).json(report);
+    } catch {
+      res.status(503).json({ ready: false, message: "Document protections could not be verified." });
+    }
+  });
+
   app.get("/api/admin/users", requireSystemAdmin, async (req: Request, res: Response) => {
     const allUsers = await storage.listAllUsers();
     res.json(allUsers.map(u => ({ id: u.id, username: u.username, email: u.email ?? null })));
@@ -22476,6 +22488,22 @@ Respond with ONLY valid JSON:
   });
 
   // ─── Real Estate Properties ───────────────────────────────
+
+  // Verify visibility before returning an apparently empty vault or accepting
+  // document/seller writes. This guard is read-only and never repairs policies.
+  app.use("/api/real-estate/:id", async (req: Request, res: Response, next) => {
+    if (!/^\/(?:vault|documents|sellers)(?:\/|$)/.test(req.path)) return next();
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      await withBankCashTenantDbContext(getUserId(req), tenantId, ensurePropertyDocumentAccess);
+      next();
+    } catch {
+      res.status(503).json({
+        code: "PROPERTY_DOCUMENT_ACCESS_UNAVAILABLE",
+        message: "The property vault is temporarily unavailable because its access protections could not be verified. Existing documents have not been removed. Please retry or contact your workspace administrator.",
+      });
+    }
+  });
 
   // Match an ownership string (e.g. "Ashok Hiremath" from a Wealth Register
   // import) to an existing entity by name. Match-only — never auto-creates,

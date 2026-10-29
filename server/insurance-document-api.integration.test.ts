@@ -45,6 +45,8 @@ test("insurance document API distinguishes missing from inaccessible and preserv
     await registerRoutes(server, app);
     await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
     const base = `http://127.0.0.1:${(server.address() as any).port}/api/insurance-policies`;
+    const readinessUrl = base.replace("/api/insurance-policies", "/api/admin/document-readiness");
+    assert.equal((await fetch(readinessUrl)).status, 403, "workspace owners cannot inspect system-wide readiness");
     const path = `${base}/${policy.id}/document`;
     let response = await fetch(base);
     let rows = await response.json();
@@ -69,6 +71,7 @@ test("insurance document API distinguishes missing from inaccessible and preserv
     assert.equal(rows[0].documentMetadata.fileData, undefined);
     assert.equal((await fetch(`${base}/${other.id}/document`)).status, 404);
     authenticated = false;
+    assert.equal((await fetch(readinessUrl)).status, 401, "readiness requires authentication");
     assert.equal((await fetch(path)).status, 401);
     authenticated = true;
 

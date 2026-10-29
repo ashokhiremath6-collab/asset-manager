@@ -1,3 +1,28 @@
+test("exact security identifiers outrank spelling and reject contradictory canonical links", () => {
+  const holding = { companyName: "Wrong imported company label", isin: "INE120A01034", ticker: "CARBORUNDUM" };
+  assert.equal(resolveApprovedQuoteSymbol(holding, null, "India"), "CARBORUNIV.NS");
+  assert.equal(resolveApprovedQuoteSymbol(holding, {
+    status: "listed", normalizedIsin: "INE818A01017", providerTicker: "ANTELOPUS.NS", market: "India",
+  }, "India"), undefined);
+  assert.equal(resolveApprovedQuoteSymbol(holding, {
+    status: "listed", normalizedIsin: "INE120A01034", providerTicker: "CARBORUNDUM.NS", exchange: "NSE",
+  }, "India", new Map([["INE120A01034", "CARBORUNIV.NS"]])), "CARBORUNIV.NS");
+  assert.equal(resolveApprovedQuoteSymbol(holding, { status: "private" }, "India"), undefined);
+});
+
+test("new Indian ISINs resolve through the verified exchange directory without per-stock code", () => {
+  const official = new Map([["INE999Z01019", "EXAMPLE.NS"]]);
+  const holding = { isin: "INE999Z01019", ticker: "WRONG", companyName: "Carborundum Universal Ltd" };
+  assert.equal(resolveApprovedQuoteSymbol(holding, null, "India", official), "EXAMPLE.NS");
+  assert.equal(resolveApprovedQuoteSymbol(holding, null, "India", new Map()), undefined);
+  assert.equal(resolveVerifiedQuoteSymbol(holding), undefined);
+  assert.equal(resolveApprovedQuoteSymbol(holding, {
+    status: "private", normalizedIsin: holding.isin,
+  }, "India", official), undefined);
+  assert.equal(resolveApprovedQuoteSymbol(holding, {
+    status: "listed", normalizedIsin: "INE120A01034", providerTicker: "CARBORUNIV.NS",
+  }, "India", official), undefined);
+});
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -103,7 +128,7 @@ test("an official ISIN match updates only an approved NSE listing", () => {
     { isin: "INE545A01024" },
     { status: "listed", normalizedIsin: "INE213C01025", providerTicker: "BANCOINDIA.NS", exchange: "NSE" },
     "India", official,
-  ), "BANCOINDIA.NS");
+  ), undefined);
   assert.equal(resolveApprovedQuoteSymbol(
     { isin: "INE545A01024" },
     { status: "private", normalizedIsin: "INE545A01024", providerTicker: "HEG.NS" },

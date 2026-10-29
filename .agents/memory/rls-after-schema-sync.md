@@ -24,3 +24,9 @@ Advanced protections must be checked in production separately from table/column 
 **Why:** On 2026-10-13, production had AIF tables with enabled but not forced RLS and lacked all three required guard triggers, while development had every protection. Uploading an attachment succeeded, but the accounting save correctly failed closed with 503.
 
 **How to apply:** Compare catalog flags and enabled trigger definitions directly, keep write-readiness checks enforced, and obtain explicit approval for any security-configuration repair. Production access is read-only for the agent; use the documented, user-operated SQL runner for approved advanced protections rather than adding startup DDL or assuming another publish will restore them.
+
+Release checks against the build database are not proof of deployed database readiness. Document protection checks must remain read-only, inspect the actual predicates and restricted-role privileges, and reject missing parent consistency guards.
+
+**Why:** Managed publishing can omit advanced protections even when development passes. A build gate reduces risk but cannot certify a different database.
+
+**How to apply:** Pair a pre-build gate with authenticated runtime verification; show an access error, not an empty document register, when verification fails. Never automatically repair security rules or replay document/financial writes.

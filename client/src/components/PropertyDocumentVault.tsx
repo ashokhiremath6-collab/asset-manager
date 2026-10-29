@@ -51,7 +51,7 @@ export function PropertyDocumentVault({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const queryKey = ["/api/real-estate", property.id, "vault"];
-  const { data = { sellers: [], documents: [] }, isLoading } = useQuery<VaultData>({
+  const { data = { sellers: [], documents: [] }, isLoading, isError, error, refetch } = useQuery<VaultData>({
     queryKey,
     enabled: open,
     queryFn: async () => apiError(await fetch(`/api/real-estate/${property.id}/vault`), "Could not load the vault").then((r) => r.json()),
@@ -72,11 +72,19 @@ export function PropertyDocumentVault({
         <DialogHeader>
           <DialogTitle>Property Document Vault</DialogTitle>
           <DialogDescription>
-            {property.propertyName} · {data.documents.length} document{data.documents.length === 1 ? "" : "s"}
+            {property.propertyName} · {isError ? "Access unavailable"
+              : isLoading ? "Checking access…"
+              : `${data.documents.length} document${data.documents.length === 1 ? "" : "s"}`}
           </DialogDescription>
         </DialogHeader>
         {isLoading ? (
           <div className="py-12 text-center text-sm text-muted-foreground">Loading document vault…</div>
+        ) : isError ? (
+          <div role="alert" className="rounded-md border border-destructive/30 p-4 text-sm">
+            <p className="font-semibold">Document vault could not be loaded</p>
+            <p className="mt-2">{error instanceof Error ? error.message : "Existing documents have not been removed."}</p>
+            <Button variant="outline" className="mt-3" onClick={() => void refetch()}>Retry access</Button>
+          </div>
         ) : (
           <div className="grid lg:grid-cols-[320px_1fr] gap-5">
             <SellerPanel

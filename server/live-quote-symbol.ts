@@ -201,6 +201,10 @@ export function resolveVerifiedQuoteSymbol(holding: any): string | undefined {
       (reference) => reference.isin === isin && reference.ticker,
     );
     if (byIsin?.ticker) return byIsin.ticker;
+    // An Indian ISIN absent from curated references must use the official
+    // directory, not a different stock's name. Preserve existing foreign
+    // depositary-share handling; those identifiers can differ by share class.
+    if (/^IN/.test(isin)) return undefined;
   }
 
   const ticker = typeof holding?.ticker === "string" ? holding.ticker.trim().toUpperCase() : "";
@@ -412,9 +416,14 @@ export function resolveApprovedQuoteSymbol(
   // parent's real ticker; it must never price this independently curated ISIN.
   if (holdingIsin === "INE2WKE01011" && curated?.ticker === "TRIVENIPT.NS" &&
     (!approvedTicker || approvedTicker === "TRIVENI.NS")) return curated.ticker;
+  // Preserve the reviewed demerger exception above, but reject every other
+  // different known ISIN rather than quoting the wrong linked company.
+  if (holdingIsin && canonicalIsin && holdingIsin !== canonicalIsin) return undefined;
   const verifiedIsin = canonicalIsin && (!holdingIsin || canonicalIsin === holdingIsin) &&
     (approvedSecurity?.exchange === "NSE" || approvedTicker?.endsWith(".NS"))
     ? canonicalIsin
+    : !approvedSecurity && /^IN[A-Z0-9]{10}$/.test(holdingIsin)
+      ? holdingIsin
     : curated && (!approvedSecurity || !approvedTicker || approvedTicker === curated.ticker)
       ? holdingIsin : null;
   const officialTicker = verifiedIsin && officialNseSymbols?.get(verifiedIsin);

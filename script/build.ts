@@ -1,6 +1,7 @@
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
 import { copyFile, rm, readFile } from "fs/promises";
+import { execFileSync } from "node:child_process";
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
@@ -36,6 +37,8 @@ const allowlist = [
 ];
 
 async function buildAll() {
+  // Read-only release gate, never schema or permission repair at build time.
+  execFileSync(process.execPath, ["--import", "tsx", "scripts/checkDocumentReadiness.ts"], { stdio: "inherit" });
   await rm("dist", { recursive: true, force: true });
 
   console.log("building client...");

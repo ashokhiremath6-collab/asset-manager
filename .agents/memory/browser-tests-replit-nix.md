@@ -26,3 +26,9 @@ When mounting an actual app component in an isolated browser preview, use the sa
 **Why:** Importing an unversioned prebundle of React Query alongside a versioned app component creates distinct provider contexts; the preview then throws "No QueryClient set" despite appearing wrapped.
 
 **How to apply:** Prefer mounting under the app's normal provider. For a one-off isolated render, resolve versioned dependency URLs from the transformed source and reuse the app query client; verify the browser has no uncaught errors before capturing a screenshot.
+
+Cold full-app Vite compilation can exceed a short browser-test navigation budget, especially with concurrent workers. Distinguish a navigation timeout from a failed interaction assertion.
+
+**Why:** Two initial full-app pages timed out during cold compilation; a serial run reached the UI and exposed a separate incorrect test selector.
+
+**How to apply:** Run heavy full-app fixtures serially with enough cold-start time when diagnosing. Inspect the rendered accessibility tree before changing selectors or weakening product assertions.

@@ -12,7 +12,7 @@ export class InsuranceDocumentAccessError extends Error {
   }
 }
 
-type PolicyRule = {
+export type PolicyRule = {
   command: string;
   permissive: boolean;
   publicRole: boolean;

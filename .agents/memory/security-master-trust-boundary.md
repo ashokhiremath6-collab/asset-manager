@@ -41,6 +41,12 @@ Unidentified Indian listed holdings should be resolved automatically before the 
 
 For already approved NSE listings with a verified ISIN, use the official exchange equity directory as a dated, read-time symbol overlay; do not let a normal refresh rewrite the canonical security master.
 
+An unlinked Indian holding may also resolve its exact ISIN through that validated official directory, without a per-stock source-code alias. This does not authorize linking or creating a global security.
+
+**Why:** Requiring a bespoke mapping for each new imported stock does not scale. A verified exchange directory is independent evidence; a tenant's company name or ticker is not.
+
+**How to apply:** Use this only when no canonical security is linked. Preserve private/non-listed exclusions and reject conflicting linked ISINs; keep explicitly reviewed corporate-action exceptions. If directory coverage is unavailable, disclose the unresolved identity rather than substituting another issuer's name match.
+
 **Why:** An exchange rename can freeze the old provider quote while the holding's ISIN is unchanged. A tenant-provided ISIN alone is insufficient authority to redirect a different canonical security, and autoscale startup must remain read-only for global identities.
 
 **How to apply:** Validate the downloaded exchange directory's shape, row count, and ISIN uniqueness; persist the dated directory as market-data cache. Match an approved listing's ISIN (or a curated exact reference), reject conflicting identities, and retain the old mapping on fetch failure or ambiguous evidence. Corporate actions that change the ISIN still need separate review.

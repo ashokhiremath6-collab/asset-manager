@@ -10,6 +10,7 @@
     "start": "NODE_ENV=production node dist/index.cjs",
     "start:security": "npm run db:rls && npm run db:bank-cash-security",
     "check": "tsc --incremental false",
+    "verify:document-readiness": "tsx scripts/checkDocumentReadiness.ts",
     "test": "npm run check && npm run test:unit && npm run test:browser",
     "pretest:unit": "npm run db:rls",
     "test:unit": "tsx --test server/**/*.test.ts",

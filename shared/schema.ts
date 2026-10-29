@@ -1290,6 +1290,18 @@ export const insertInsurancePolicySchema = createInsertSchema(insurancePolicies)
 export type InsurancePolicy = typeof insurancePolicies.$inferSelect;
 export type InsertInsurancePolicy = z.infer<typeof insertInsurancePolicySchema>;
 
+// Declare the same policies in the schema source as in development setup.
+// Otherwise schema synchronization can retain names but lose predicates.
+function documentTenantPolicies(table: string) {
+  const predicate = sql`tenant_id = NULLIF(current_setting('app.active_tenant_id', true), '')`;
+  return [
+    pgPolicy(`${table}_select_policy`, { for: "select", to: "public", using: predicate }),
+    pgPolicy(`${table}_insert_policy`, { for: "insert", to: "public", withCheck: predicate }),
+    pgPolicy(`${table}_update_policy`, { for: "update", to: "public", using: predicate, withCheck: predicate }),
+    pgPolicy(`${table}_delete_policy`, { for: "delete", to: "public", using: predicate }),
+  ];
+}
+
 export const insurancePolicyDocuments = pgTable("insurance_policy_documents", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   policyId: varchar("policy_id").notNull().references(() => insurancePolicies.id, { onDelete: "cascade" }),
@@ -1303,7 +1315,8 @@ export const insurancePolicyDocuments = pgTable("insurance_policy_documents", {
 }, (t) => [
   uniqueIndex("uq_insurance_policy_documents_policy").on(t.policyId),
   index("idx_insurance_policy_documents_tenant").on(t.tenantId),
-]);
+  ...documentTenantPolicies("insurance_policy_documents"),
+]).enableRLS();
 
 export type InsurancePolicyDocument = typeof insurancePolicyDocuments.$inferSelect;
 
@@ -1586,7 +1599,8 @@ export const realEstateSellers = pgTable("real_estate_sellers", {
 }, (t) => [
   index("idx_real_estate_sellers_property").on(t.propertyId),
   index("idx_real_estate_sellers_tenant").on(t.tenantId),
-]);
+  ...documentTenantPolicies("real_estate_sellers"),
+]).enableRLS();
 
 export const insertRealEstateSellerSchema = createInsertSchema(realEstateSellers).omit({ id: true, createdAt: true, updatedAt: true });
 export type RealEstateSeller = typeof realEstateSellers.$inferSelect;
@@ -1611,7 +1625,8 @@ export const realEstateDocuments = pgTable("real_estate_documents", {
   index("idx_real_estate_documents_property").on(t.propertyId),
   index("idx_real_estate_documents_seller").on(t.sellerId),
   index("idx_real_estate_documents_tenant").on(t.tenantId),
-]);
+  ...documentTenantPolicies("real_estate_documents"),
+]).enableRLS();
 
 export const insertRealEstateDocumentSchema = createInsertSchema(realEstateDocuments).omit({ id: true, createdAt: true, updatedAt: true });
 export type RealEstateDocument = typeof realEstateDocuments.$inferSelect;
