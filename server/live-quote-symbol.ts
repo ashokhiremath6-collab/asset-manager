@@ -15,6 +15,10 @@ export type ListedSecurityReference = {
 // row contains it; names remain useful for older Wealth Register rows that do not.
 export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   ...NIFTY_100_REFERENCES,
+  // NSE circular CML77007: CARBORUNIV / INE120A01034.
+  // Broker contract notes abbreviate the name and supply CARBORUNDUM,
+  // which is not a valid quote-provider symbol.
+  { ticker: "CARBORUNIV.NS", isin: "INE120A01034", names: ["Carborundum Universal Ltd", "Carborundum Universal Limited", "CARBORUNDUM UNIVERSA"] },
   { ticker: "TRIVENI.NS", isin: "INE256C01024", names: ["Triveni Engineering & Industries Ltd.", "Triveni Engineering and Industries"] },
   // BSE listing notice 20261008-31 confirms this is the demerged issuer,
   // not Triveni Turbine (a different listed company).

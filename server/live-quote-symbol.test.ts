@@ -73,6 +73,25 @@ test("HEG's verified symbol change uses HEGAM without rewriting the holding", ()
   }), undefined);
 });
 
+test("Carborundum broker abbreviations resolve to the verified NSE symbol without rewriting evidence", () => {
+  const holding = {
+    companyName: "CARBORUNDUM UNIVERSA",
+    isin: "INE120A01034",
+    ticker: "CARBORUNDUM",
+    quantity: 3000,
+    marketPrice: null,
+  };
+  const original = structuredClone(holding);
+  assert.equal(resolveVerifiedQuoteSymbol(holding), "CARBORUNIV.NS");
+  assert.equal(resolveApprovedQuoteSymbol(holding, null, "India"), "CARBORUNIV.NS");
+  assert.equal(resolveVerifiedQuoteSymbol({ isin: "INE120A01034", ticker: "CARBORUNDUM" }), "CARBORUNIV.NS");
+  assert.equal(resolveVerifiedQuoteSymbol({ companyName: "Carborundum Universal Limited" }), "CARBORUNIV.NS");
+  assert.equal(resolveApprovedQuoteSymbol(holding, {
+    status: "private", providerTicker: "CARBORUNDUM.NS",
+  }, "India"), undefined);
+  assert.deepEqual(holding, original);
+});
+
 test("an official ISIN match updates only an approved NSE listing", () => {
   const official = new Map([["INE545A01024", "HEGAM.NS"], ["INE213C01025", "BANCOINDIA.NS"]]);
   assert.equal(resolveApprovedQuoteSymbol(
