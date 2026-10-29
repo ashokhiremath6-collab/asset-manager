@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { isQuoteCurrent, shouldReplaceQuote, requiresCompletedClose, retainDailyQuoteProvenance } from "./daily-quote";
+import { isQuoteCurrent, shouldReplaceQuote, requiresCompletedClose, retainDailyQuoteProvenance, expectedQuoteDate } from "./daily-quote";
 import { selectCompletedMarketClose } from "./completed-market-close";
 import { normalizeYahooCurrency, orderRefreshSymbols } from "./market-data-refresh";
 
@@ -122,11 +122,12 @@ test("full-universe Yahoo failure reaches the stale tail and skips current cache
   ).replace("export async", "async");
   const attempted: string[] = [];
   const persisted = new Map<string, any>();
-  const observedAt = new Date().toISOString();
+  const observedAt = `${expectedQuoteDate("ASTEC.NS")}T03:45:00.000Z`;
   const symbols = [...Array.from({ length: 125 }, (_, i) => `STOCK${i}.NS`), "ASTEC.NS"];
   const cachedQuotes = new Map(symbols.map((symbol, index) => [symbol, {
     price: 552.35, currency: "INR", source: "yahoo" as const,
     observedAt: index < 78 ? observedAt : "2026-09-07T09:59:59.000Z",
+    priceBasis: "completed-close" as const,
   }]));
   let yahooFailures = 0;
   const sandbox: any = {
@@ -135,10 +136,11 @@ test("full-universe Yahoo failure reaches the stale tail and skips current cache
     isQuoteCurrent, shouldReplaceQuote, normalizeYahooCurrency, orderRefreshSymbols,
     requiresCompletedClose, retainDailyQuoteProvenance, selectCompletedMarketClose,
     quoteAttemptedAtBySymbol: {}, screenerRefinementCursor: 0,
-    yahooFinanceRoutes: { quote: async () => {
-      yahooFailures++;
-      throw new Error("Yahoo unavailable");
-    } },
+    fetchIndianMarketQuote: async () => undefined,
+    yahooFinanceRoutes: {
+      quote: async () => { yahooFailures++; throw new Error("Yahoo unavailable"); },
+      chart: async () => { yahooFailures++; throw new Error("Yahoo unavailable"); },
+    },
     getScreenerData: async (ticker: string) => {
       attempted.push(`${ticker}.NS`);
       return { currentPrice: 674, quoteObservedAt: observedAt };
@@ -164,7 +166,7 @@ test("full-universe Yahoo failure reaches the stale tail and skips current cache
 });
 
 test("known Astec price is saved without reading any portfolio data", async () => {
-  const observedAt = new Date().toISOString();
+  const observedAt = `${expectedQuoteDate("ASTEC.NS")}T03:45:00.000Z`;
   const context = {
     ownerToken: "known-feed", deadline: Date.now() + 60_000,
     expectedSymbols: ["ASTEC.NS"], quotes: new Map(),
@@ -180,7 +182,7 @@ test("known Astec price is saved without reading any portfolio data", async () =
     },
     fetchClosingQuotes: async (symbols: string[], options: any) => {
       assert.deepEqual(Array.from(symbols), ["ASTEC.NS"]);
-      const quotes = { "ASTEC.NS": { price: 674, currency: "INR", source: "screener", observedAt } };
+      const quotes = { "ASTEC.NS": { price: 674, currency: "INR", source: "screener", observedAt, priceBasis: "completed-close" } };
       await options.onProgress(quotes);
       return quotes;
     },

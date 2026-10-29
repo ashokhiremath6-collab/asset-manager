@@ -1,4 +1,5 @@
 import { activeCashFlows } from "./pms-cash-flow-xirr";
+import { boundedPoolQuery } from "./bounded-pool-query";
 import { loadTenantImportOwnerAliases } from "./import-owner-associations";
 import { loadImportOwnerDiagnostics } from "./import-owner-diagnostics";
 import { splitLrsAllocation } from "@shared/dashboard-allocation";
@@ -990,7 +991,7 @@ async function loadPersistedLiveQuotes(): Promise<void> {
   if (liveQuoteCacheLoadPromise) return liveQuoteCacheLoadPromise;
   liveQuoteCacheLoadPromise = (async () => {
     try {
-      const row = await storage.getSystemCache(LIVE_QUOTE_DB_CACHE_KEY);
+      const row = await readPersistedQuoteCache();
       if (!row) return;
       const parsed = JSON.parse(row.value) as PersistedDailyQuotes;
       applyPersistedLiveQuoteMetadata(parsed);
@@ -1611,9 +1612,15 @@ function boundedRefreshDbQuery(
   values: unknown[],
   timeoutMs = 5_000,
 ): Promise<any> {
-  // pg's query_timeout cancels the backend query and returns the pooled
-  // connection, unlike a Promise.race around an unbounded pool query.
-  return (pool as any).query({ text, values, query_timeout: timeoutMs });
+  return boundedPoolQuery(pool, text, values, timeoutMs);
+}
+
+async function readPersistedQuoteCache(): Promise<{ value: string; updatedAt: Date } | undefined> {
+  const result = await boundedRefreshDbQuery(
+    'SELECT value, updated_at AS "updatedAt" FROM system_cache WHERE key = $1',
+    [LIVE_QUOTE_DB_CACHE_KEY],
+  );
+  return result.rows[0];
 }
 
 async function withRefreshBudget<T>(
@@ -27626,7 +27633,7 @@ Respond with ONLY valid JSON:
         // Re-read durable state after acquiring the expiring lease. Another
         // instance may have advanced the cache immediately before our claim.
         const persisted = await withRefreshBudget(
-          storage.getSystemCache(LIVE_QUOTE_DB_CACHE_KEY),
+          readPersistedQuoteCache(),
           "quote cache re-read",
           5_000,
           refreshContext,
