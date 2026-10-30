@@ -4,13 +4,14 @@ import { reviewPmsXirr, type PmsReviewRow } from "@shared/pms-xirr-review";
 
 const money = (value: number, currency: string) => `${currency} ${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
-export function PmsXirrReview({ rows }: { rows: PmsReviewRow[] }) {
+export function PmsXirrReview({ rows, exclusionNote }: { rows: PmsReviewRow[]; exclusionNote?: string | null }) {
   const [requested, setRequested] = useState("");
   const initial = reviewPmsXirr(rows);
   const review = reviewPmsXirr(rows, initial.dates.includes(requested) ? requested : undefined);
   return <details className="rounded-lg border bg-card p-4" data-testid="pms-xirr-review">
     <summary className="cursor-pointer font-semibold">Combined XIRR — month-end assumptions and working</summary>
     <div className="mt-4 space-y-4 text-sm">
+      {exclusionNote && <p role="note" className="text-amber-700 dark:text-amber-400">{exclusionNote}</p>}
       <p>Scope: {rows.length} portfolios in the sidebar family scope, matching the headline. Contributions are negative; cash received is positive. Closing values are added once. Internal stock trades and retained dividends are not external cash flows.</p>
       <p>Approved reporting basis: mid-month PMS reports represent the preceding month-end; existing month-end dates stay unchanged. Clearview’s 26 August 2026 value is assumed unchanged at 31 August. Original statement dates and actual cash-flow dates are retained. Later cash movements wait for a later valuation.</p>
       <label className="flex flex-wrap items-center gap-2">Valuation basis

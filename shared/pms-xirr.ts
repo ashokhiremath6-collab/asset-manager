@@ -16,14 +16,30 @@ export function selectPmsDisplayReturn(row: {
   return { value: null, label: "Return unavailable", date: null };
 }
 
-export function summarizePmsReturns(rows: Array<Parameters<typeof calculateCombinedPmsXirr>[0][number] & Parameters<typeof selectPmsDisplayReturn>[0] & { latestValue: number | null }>) {
-  const combined = calculateCombinedPmsXirr(rows);
-  const dates = [...new Set(rows.map(row => row.calculationAsOfDate).filter((date): date is string => !!date))].sort();
+export function isPmsAwaitingFirstStatement(row: { setupRequired?: boolean; contributionOnly?: boolean }) {
+  return row.setupRequired === true || row.contributionOnly === true;
+}
+
+export function summarizePmsReturns(rows: Array<Parameters<typeof calculateCombinedPmsXirr>[0][number] & Parameters<typeof selectPmsDisplayReturn>[0] & {
+  latestValue: number | null; setupRequired?: boolean; contributionOnly?: boolean;
+  name?: string; entityName?: string | null;
+}>) {
+  // Only explicitly pre-statement mandates are excluded. Other history gaps still block calculation.
+  const eligible = rows.filter(row => !isPmsAwaitingFirstStatement(row));
+  const excluded = rows.filter(isPmsAwaitingFirstStatement);
+  const combined = calculateCombinedPmsXirr(eligible);
+  if (!eligible.length && excluded.length) combined.reason = "No PMS has a first statement yet; Gains and combined XIRR are unavailable.";
+  const exclusionNote = excluded.length
+    ? `Gains and combined XIRR exclude ${excluded.map(row => `${row.name || "Unnamed PMS"}${row.entityName ? ` (${row.entityName})` : ""}`).join("; ")} while awaiting the first statement. Recorded contributions remain in AUM where available.`
+    : null;
+  const coverage = { excludedPortfolios: excluded.length, exclusionNote };
+  const label = excluded.length ? "Partial combined calculated XIRR" : "Combined calculated XIRR";
+  const dates = [...new Set(eligible.map(row => row.calculationAsOfDate).filter((date): date is string => !!date))].sort();
   const valuationBasis = dates.length === 1 ? `as of ${dates[0]}`
     : `using each portfolio's latest month-end valuation (${dates[0]} to ${dates[dates.length - 1]}); values are not carried forward to one common date`;
-  if (combined.xirr != null) return { ...combined, label: "Combined calculated XIRR",
-    description: `Combined dated cash flows across ${rows.length} portfolios ${valuationBasis}; not an average of returns.` };
-  return { ...combined, label: "Combined calculated XIRR",
+  if (combined.xirr != null) return { ...combined, ...coverage, label,
+    description: `Combined dated cash flows across ${eligible.length} portfolios ${valuationBasis}; not an average of returns.` };
+  return { ...combined, ...coverage, label,
     description: "No weighted-average or partial-portfolio return is substituted." };
 }
 

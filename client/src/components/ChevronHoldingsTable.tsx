@@ -93,6 +93,8 @@ export interface ChevronRow {
   gainValue?: number | null;
   gainValueInr?: number | null;
   gainPct?: number | null;
+  /** Explicitly pre-statement entries remain in capital/AUM, but not in gain totals or their cost denominator. */
+  excludeFromGainTotals?: boolean;
   currency?: string | null;
   /** Overrides the default row click (which opens the detail dialog). */
   onClick?: () => void;
@@ -828,17 +830,21 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     for (const h of rows) {
       let g = byGroup.get(h.groupId);
       if (!g) {
-        g = { id: h.groupId, label: h.groupLabel || "Unassigned", rows: [] as ChevronRow[], invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, investedInr: 0, currentInr: 0, gainInr: 0, irrW: 0, irrA: 0 };
+        g = { id: h.groupId, label: h.groupLabel || "Unassigned", rows: [] as ChevronRow[], invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, gainCost: {} as Record<string, number>, gainCostInr: 0, investedInr: 0, currentInr: 0, gainInr: 0, irrW: 0, irrA: 0 };
         byGroup.set(h.groupId, g);
       }
       g.rows.push(h);
       const cur = curOf(h);
       addTo(g.invested, cur, h.purchaseValue || 0);
       addTo(g.current, cur, h.currentValue || 0);
-      addTo(g.gain, cur, h.gainValue ?? ((h.currentValue || 0) - (h.purchaseValue || 0)));
+      if (!h.excludeFromGainTotals) {
+        addTo(g.gain, cur, h.gainValue ?? ((h.currentValue || 0) - (h.purchaseValue || 0)));
+        addTo(g.gainCost, cur, h.purchaseValue || 0);
+        g.gainCostInr += Number(h.purchaseValueInr || 0);
+        g.gainInr += Number(h.gainValueInr || 0);
+      }
       g.investedInr += Number(h.purchaseValueInr || 0);
       g.currentInr += Number(h.currentValueInr || 0);
-      g.gainInr += Number(h.gainValueInr || 0);
       if (typeof h.irr === "number" && (h.currentValue || 0) > 0) {
         g.irrA += h.irr * (h.currentValue as number); g.irrW += h.currentValue as number;
       }
@@ -847,7 +853,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     const singleCurrency = currencies.size <= 1 ? (currencies.values().next().value || "INR") : null;
     const sumAll = (m: Record<string, number>) => Object.values(m).reduce((s, v) => s + v, 0);
     const groups = Array.from(byGroup.values());
-    const grand = { invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, investedInr: 0, currentInr: 0, gainInr: 0, currentRaw: 0 };
+    const grand = { invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, gainCost: {} as Record<string, number>, gainCostInr: 0, investedInr: 0, currentInr: 0, gainInr: 0, currentRaw: 0 };
     for (const g of groups) {
       g.rows.sort((a: ChevronRow, b: ChevronRow) =>
         rowSort === "name"
@@ -868,18 +874,22 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         ? `Partial · ${aggregateXirr.positionCount}/${aggregateXirr.totalPositionCount}` : null;
       g.currentHoldingsXirr = aggregateXirr?.currentHoldingsXirr;
       g.currentHoldingsXirrReason = aggregateXirr?.currentHoldingsXirrReason;
-      g.missingCost = requireCompleteFinancialTotals && g.rows.some((r: ChevronRow) => r.purchaseValue == null);
-      g.missingGain = requireCompleteFinancialTotals && g.rows.some((r: ChevronRow) => r.gainValue == null);
+      const gainRows = g.rows.filter((r: ChevronRow) => !r.excludeFromGainTotals);
+      g.missingCost = requireCompleteFinancialTotals && gainRows.some((r: ChevronRow) => r.purchaseValue == null);
+      g.missingGain = requireCompleteFinancialTotals && (!gainRows.length || gainRows.some((r: ChevronRow) => r.gainValue == null));
       const inv = sumAll(g.invested);
-      g.gainPct = showInrColumns && g.investedInr > 0
-        ? (g.gainInr / g.investedInr) * 100
-        : singleCurrency && inv > 0 ? (sumAll(g.gain) / inv) * 100 : null;
+      const gainCost = sumAll(g.gainCost);
+      g.gainPct = showInrColumns && g.gainCostInr > 0
+        ? (g.gainInr / g.gainCostInr) * 100
+        : singleCurrency && gainCost > 0 ? (sumAll(g.gain) / gainCost) * 100 : null;
       if (g.missingCost || g.missingGain) g.gainPct = null;
       g.currentRaw = sumAll(g.current);
       g.investedRaw = inv;
       for (const [c, v] of Object.entries(g.invested)) addTo(grand.invested, c, v as number);
       for (const [c, v] of Object.entries(g.current)) addTo(grand.current, c, v as number);
       for (const [c, v] of Object.entries(g.gain)) addTo(grand.gain, c, v as number);
+      for (const [c, v] of Object.entries(g.gainCost)) addTo(grand.gainCost, c, v as number);
+      grand.gainCostInr += g.gainCostInr;
       grand.investedInr += g.investedInr;
       grand.currentInr += g.currentInr;
       grand.gainInr += g.gainInr;
@@ -1390,7 +1400,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
             <td className="px-1.5 py-2 font-bold text-xs uppercase tracking-wider">Total</td>
             {Array.from({ length: 2 + midColsVisible + inrMidColsVisible + Number(showBenchmark) + Number(showCurrentHoldingsXirr) }, (_, i) => <td key={i} />)}
             <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private>
-              {requireCompleteFinancialTotals && rows.some(r => r.purchaseValue == null) ? "Unavailable"
+              {requireCompleteFinancialTotals && rows.some(r => !r.excludeFromGainTotals && r.purchaseValue == null) ? "Unavailable"
                 : sumAllOf(grand.invested) > 0 ? renderTotals(grand.invested) : "—"}
             </td>
             {showInrColumns && <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private>{fmtMoney(grand.investedInr, "INR")}</td>}
@@ -1399,14 +1409,14 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
             </td>
             {showInrColumns && <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-list-total-inr`}>{fmtMoney(grand.currentInr, "INR")}</td>}
             <td className={`px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap ${posNeg(sumAllOf(grand.gain))}`} data-private>
-              {requireCompleteFinancialTotals && rows.some(r => r.gainValue == null) ? "Unavailable"
-                : sumAllOf(grand.invested) > 0 ? renderTotals(grand.gain) : "—"}
+              {requireCompleteFinancialTotals && (!rows.some(r => !r.excludeFromGainTotals) || rows.some(r => !r.excludeFromGainTotals && r.gainValue == null)) ? "Unavailable"
+                : sumAllOf(grand.gainCost) > 0 ? renderTotals(grand.gain) : "—"}
             </td>
             {showInrColumns && <td className={`px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap ${posNeg(grand.gainInr)}`} data-private>{fmtMoney(grand.gainInr, "INR")}</td>}
             <td className={`px-1.5 py-2 text-right font-mono text-xs font-bold tabular-nums ${posNeg(grand.currentRaw - sumAllOf(grand.invested))}`}>
-              {requireCompleteFinancialTotals && rows.some(r => r.purchaseValue == null || r.gainValue == null) ? "—" : showInrColumns && grand.investedInr > 0
-                ? `${((grand.gainInr / grand.investedInr) * 100).toFixed(2)}%`
-                : singleCurrency && sumAllOf(grand.invested) > 0 ? `${(((grand.currentRaw - sumAllOf(grand.invested)) / sumAllOf(grand.invested)) * 100).toFixed(2)}%` : "—"}
+              {requireCompleteFinancialTotals && (!rows.some(r => !r.excludeFromGainTotals) || rows.some(r => !r.excludeFromGainTotals && (r.purchaseValue == null || r.gainValue == null))) ? "—" : showInrColumns && grand.gainCostInr > 0
+                ? `${((grand.gainInr / grand.gainCostInr) * 100).toFixed(2)}%`
+                : singleCurrency && sumAllOf(grand.gainCost) > 0 ? `${(((rows.some(r => r.excludeFromGainTotals) ? sumAllOf(grand.gain) : grand.currentRaw - sumAllOf(grand.invested)) / sumAllOf(grand.gainCost)) * 100).toFixed(2)}%` : "—"}
             </td>
             <td />
             {hasRowMenu && <td />}

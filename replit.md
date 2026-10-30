@@ -18,6 +18,7 @@ Equity Decision Desk is a professional equity portfolio management application d
 - Save the portfolio, opening contribution ledger entry and contributed-capital snapshot atomically. A failure must not leave a partially saved investment.
 - A name-and-entity registration without financial history must remain visible as **Setup required**. Open that same record to add the initial contribution; do not ask the user to create a duplicate or repair the database.
 - Before the first independent statement, clearly identify any displayed value as **recorded contributed capital**, not a statement valuation or earned return. Do not invent XIRR, gains, statement dates or document evidence.
+- A PMS awaiting its first statement must not suppress Gains or combined XIRR for the other PMS investments. Exclude that mandate from performance totals and the gain-percentage cost denominator, name the exclusion visibly, and label the combined return as partial. Keep any recorded contribution in AUM. Other missing-history gaps must still block an unsupported combined XIRR.
 - When a statement arrives, preserve the actual contribution dates and initial capital. Reconcile repeated contribution evidence without counting the same payment twice.
 - Keep the investing entity, currency, sidebar filters and aggregation safeguards consistent. Missing values are unavailable, not zero; totals must disclose incomplete coverage.
 

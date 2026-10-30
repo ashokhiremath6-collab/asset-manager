@@ -24,6 +24,33 @@ test("missing history in one PMS never hides another fund's reported XIRR", () =
   assert.equal(selectPmsDisplayReturn({ irr: 12 }).value, 12, "legacy payloads retain recorded returns");
   assert.equal(selectPmsDisplayReturn({ calculationStatus: "incomplete", irr: 12 }).value, null, "do not invent a verified return from a stale calculated alias");
 });
+test("only mandates explicitly awaiting the first statement are excluded from combined performance", () => {
+  const supported = { name: "Established PMS", entityName: "Owner", latestValue: 110,
+    calculationStatus: "ok", calculationCurrency: "INR", calculationAsOfDate: "2026-01-01",
+    xirrCashFlows: [{ date: "2025-01-01", amount: -100 }, { date: "2026-01-01", amount: 110 }] };
+  const pending = { name: "New PMS", entityName: "Owner", latestValue: 500, contributionOnly: true,
+    calculationStatus: "incomplete", calculationCurrency: "INR" };
+  const setup = { name: "Empty registration", latestValue: null, setupRequired: true };
+  const baseline = summarizePmsReturns([supported]);
+  const result = summarizePmsReturns([supported, pending, setup]);
+  assert.equal(result.xirr, baseline.xirr);
+  assert.equal(result.includedPortfolios, 1);
+  assert.equal(result.excludedPortfolios, 2);
+  assert.equal(result.label, "Partial combined calculated XIRR");
+  assert.match(result.exclusionNote!, /New PMS \(Owner\).*Empty registration.*first statement/);
+  assert.equal(summarizePmsReturns([pending, setup]).xirr, null);
+  assert.match(summarizePmsReturns([pending, setup]).reason!, /No PMS has a first statement/);
+  const incomplete = { ...supported, name: "Existing history gap", calculationStatus: "incomplete" };
+  assert.equal(summarizePmsReturns([supported, incomplete, pending]).xirr, null,
+    "a pre-existing history gap must not be silently excluded");
+  assert.equal(summarizePmsReturns([supported, { ...supported, calculationCurrency: "USD" }, pending]).xirr, null);
+  const arrived = { ...supported, name: pending.name, latestValue: 550 };
+  const restored = summarizePmsReturns([supported, arrived]);
+  assert.equal(restored.excludedPortfolios, 0);
+  assert.equal(restored.exclusionNote, null);
+  assert.equal(restored.label, "Combined calculated XIRR");
+});
+
 const withdrawal = { id: "withdrawal", date: "2021-06-15", type: "WITHDRAWAL", amount: 100000, description: "Withdrawal" };
 const topup = { id: "topup", date: "2023-03-10", type: "INVESTMENT", amount: 500000, description: "Additional capital" };
 const flows = [opening, withdrawal, topup];

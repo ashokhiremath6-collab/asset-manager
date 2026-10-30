@@ -28,7 +28,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
-import { selectPmsDisplayReturn, summarizePmsReturns } from "@shared/pms-xirr";
+import { isPmsAwaitingFirstStatement, selectPmsDisplayReturn, summarizePmsReturns } from "@shared/pms-xirr";
 import { PmsStatementVault } from "@/components/PmsStatementVault";
 import { ImportDraftWorkspace } from "@/components/ImportDraftWorkspace";
 import { PmsXirrReview } from "@/components/PmsXirrReview";
@@ -514,10 +514,15 @@ export default function PMS() {
       )}
 
       {!isLoading && globalBase.length > 0 && <>
+        {blendedXirr.exclusionNote && (
+          <div role="note" className="rounded-md border border-amber-300 bg-amber-50/60 p-3 text-sm dark:bg-amber-950/20" data-testid="pms-performance-exclusions">
+            {blendedXirr.exclusionNote}
+          </div>
+        )}
         <p className="text-xs text-muted-foreground" data-testid="pms-reporting-basis">
           XIRR uses the approved month-end reporting basis, including Clearview’s assumed 31 August valuation. Actual cash-flow dates are unchanged; later contributions are excluded until a later valuation. Current AUM may include those later contributions.
         </p>
-        <PmsXirrReview rows={globalBase} />
+        <PmsXirrReview rows={globalBase.filter(p => !isPmsAwaitingFirstStatement(p))} exclusionNote={blendedXirr.exclusionNote} />
         {globalBase.filter(p => p.calculationWarnings?.length || p.unavailableReason).map(p => (
           <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-3 text-sm">
             <span>{p.name} · {p.entityName || "Unassigned"} — {p.calculationWarnings?.length ? "Minor discrepancy; calculation continues." : "Calculation needs review."}</span>
@@ -653,7 +658,10 @@ export default function PMS() {
               groupXirr={Object.fromEntries(Array.from(new Set(filtered.map(p => p.entityName || "Unassigned"))).map(group => {
                 const result = summarizePmsReturns(filtered.filter(p => (p.entityName || "Unassigned") === group));
                 return [group, { status: result.xirr == null ? "unavailable" as const : "calculated" as const,
-                  value: result.xirr, reason: result.reason, label: result.xirr == null ? "Unavailable" : undefined, description: `${result.label}: ${result.description}` }];
+                  value: result.xirr, reason: result.reason, label: result.xirr == null ? "Unavailable" : undefined,
+                  partial: result.excludedPortfolios > 0, positionCount: result.includedPortfolios,
+                  totalPositionCount: filtered.filter(p => (p.entityName || "Unassigned") === group).length,
+                  description: `${result.label}: ${result.description} ${result.exclusionNote || ""}` }];
               }))}
               rows={filtered.map((pms): ChevronRow => ({
                 id: `${pms.id}:${pms.entityId || "unassigned"}`,
@@ -675,6 +683,7 @@ export default function PMS() {
                 currentValue: pms.latestValue ?? null,
                 gainValue: pms.gainValue ?? null,
                 gainPct: pms.gainPct ?? null,
+                excludeFromGainTotals: isPmsAwaitingFirstStatement(pms),
                 currency: pms.currency,
                 entityName: pms.entityName || null,
                 performanceEndpoint: `/api/portfolios/${pms.id}/real-irr`,
