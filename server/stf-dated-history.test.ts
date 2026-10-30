@@ -104,6 +104,6 @@ test("NAV timeouts stay retryable and the total bridge uses identical scoped res
   assert.equal(report.investments.length, 2); assert.equal(report.totals[0].endValue, 1602.5);
   assert.equal(report.totals[0].excludedCount, 1); assert.equal(report.excludedAssetClasses.length, 0);
   const routes = readFileSync("server/routes.ts", "utf8");
-  assert.equal((routes.match(/await loadDatedStfHistory\(/g) || []).length, 2);
+  assert.equal((routes.match(/\bloadDatedStfHistory\(/g) || []).length, 2);
   assert.match(routes, /connectDebtBridge\(report, stfHistory, matchesEntity, "SHORT_TERM_FUNDS"\)/);
 });

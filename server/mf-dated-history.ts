@@ -259,6 +259,8 @@ export async function buildDatedMfHistory(input: {
         // Performance-only gaps (e.g. a missing switch counter-leg) do not
         // invalidate independently reconciled quantities and dated NAV marks.
         boundaryValuesIndependent: valid && !!start && !!end,
+        startValueIndependent: valid && !!start,
+        endValueIndependent: valid && !!end,
         startValuationDate: start?.priceDate ?? null, endValuationDate: end?.priceDate ?? null,
         purchases, redemptions, switchIn, switchOut, distributions, fees, invested, withdrawn, gain,
         historyBasis: savedEntries || retainedSavedOpening ? "saved_entries" : "ledger", basisNote,

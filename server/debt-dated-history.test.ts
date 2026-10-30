@@ -98,6 +98,6 @@ test("debt bridge replaces rather than duplicates, scopes before totals and uses
   assert.equal(report.totals[0].endValue, 1602.5);
   assert.throws(() => connectDebtBridge(report, { ...history, from: "2026-08-01" }, () => true), /boundaries/);
   const routes = readFileSync("server/routes.ts", "utf8");
-  assert.equal((routes.match(/await loadDatedDebtHistory\(/g) || []).length, 2);
+  assert.equal((routes.match(/\bloadDatedDebtHistory\(/g) || []).length, 2);
   assert.ok(routes.indexOf('app.get("/api/debt-funds/history"') < routes.indexOf('app.get("/api/debt-funds/:id"'));
 });

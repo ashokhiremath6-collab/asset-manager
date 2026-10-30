@@ -32,6 +32,9 @@ export interface PeriodInvestmentRow {
   /** Dated balance-sheet evidence may establish either boundary even when
    * the other boundary is unavailable. It does not establish period gain. */
   boundaryValuesIndependent?: boolean;
+  /** Independently supported positions/marks; a gap at one boundary must not erase the other. */
+  startValueIndependent?: boolean;
+  endValueIndependent?: boolean;
   /** Approved black-box scenario only; never historical valuation evidence. */
   registerEstimate?: {
     amount: number;

@@ -12,4 +12,4 @@ The same evidence-retention rule applies to historical fund NAVs across fund reg
 
 **Why:** The user supplied a dated fund-register valuation that disagreed with the bridge for the same date. Transient NAV failures can produce different coverage between requests, and hiding that coverage turns omissions into apparent wealth growth.
 
-**How to apply:** Retain only validated, exact-scheme, dated public NAV evidence across instances. Do not cache failed or empty lookups as valuations. Keep incomplete amounts explicitly labelled and their full-class changes unavailable until coverage is complete.
+**How to apply:** Retain only validated, exact-scheme, dated public NAV evidence across instances. Do not cache failed or empty lookups as valuations. Preserve each independently supported boundary separately: a missing closing mark must not erase a verified opening (or vice versa). Keep incomplete amounts explicitly labelled and their full-class changes unavailable until coverage is complete.

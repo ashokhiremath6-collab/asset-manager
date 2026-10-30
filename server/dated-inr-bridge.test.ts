@@ -4,6 +4,7 @@ import type { DashboardBridgeInput } from "@shared/dashboard-bridge";
 import type { PeriodInvestmentRow } from "@shared/period-report";
 import type { DatedFxResult } from "./dated-fx";
 import { buildDatedInrBridge } from "./dated-inr-bridge";
+import { buildDatedMfHistory } from "./mf-dated-history";
 
 function investment(key: string, currency: string, start: number, end: number,
   startDate = "2026-04-01", endDate = "2026-04-30"): PeriodInvestmentRow {
@@ -62,6 +63,70 @@ function fx(rates: Record<string, number>): (currency: string, date: string) => 
     };
   };
 }
+
+test("each fund class retains a verified opening independently of a failed closing lookup", async () => {
+  for (const assetClass of ["MUTUAL_FUND", "EQUITY_ETF", "DEBT_FUND", "SHORT_TERM_FUNDS"]) {
+    const source: PeriodInvestmentRow = {
+      ...investment(assetClass, "INR", 53939518.68, 0), assetClass,
+      status: "unavailable", endValue: null, endValuationDate: null,
+      boundaryValuesIndependent: false, startValueIndependent: true, endValueIndependent: false,
+      reasons: ["Closing NAV temporarily unavailable"],
+    };
+    const result = await buildDatedInrBridge(report([source]), fx({}));
+    assert.equal(result.total.startValue, source.startValue, assetClass);
+    assert.equal(result.classes[0].startComplete, true, assetClass);
+    assert.equal(result.total.endValue, null, assetClass);
+    assert.equal(result.total.change, null, assetClass);
+    assert.equal(result.total.knownChange, null, assetClass);
+    assert.equal(result.total.complete, false, assetClass);
+    const reverse = await buildDatedInrBridge(report([{
+      ...source, startValue: null, startValuationDate: null, startValueIndependent: false,
+      endValue: 55000000, endValuationDate: "2026-04-30", endValueIndependent: true,
+    }]), fx({}));
+    assert.equal(reverse.total.startValue, null, assetClass);
+    assert.equal(reverse.total.endValue, 55000000, assetClass);
+    assert.equal(reverse.total.change, null, assetClass);
+    const unsupported = await buildDatedInrBridge(report([{
+      ...source, startValueIndependent: false,
+    }]), fx({}));
+    assert.equal(unsupported.total.startValue, null, "an amount alone is not verified position evidence");
+  }
+});
+
+test("single-date register and two-date bridge retain identical opening evidence across all fund classes", async () => {
+  const from = "2026-10-01", to = "2026-10-30";
+  for (const assetClass of ["MUTUAL_FUND", "EQUITY_ETF", "DEBT_FUND", "SHORT_TERM_FUNDS"] as const) {
+    const holding = { id: `holding-${assetClass}`, portfolioId: "book", entityId: "owner",
+      entityName: "Owner", companyName: assetClass === "EQUITY_ETF" ? "Nippon India Nifty BeES" : "Fund",
+      currency: "INR", quantity: 100, purchaseDate: "2025-01-01", purchaseValue: 1000,
+      currentValue: 1500, valuationDate: "2026-10-31", ledgerIds: [], flows: null, reason: null };
+    const input = { from, to, today: "2026-10-31", assetClass,
+      holdings: [holding], positions: [holding], transactions: [],
+      value: async (_holding: any, units: number, date: string) => {
+        if (date === to) throw new Error("Temporary closing NAV failure");
+        return { marketValue: units * 12.3456, priceDate: date };
+      } };
+    const [register, bridgeSource] = await Promise.all([
+      buildDatedMfHistory({ ...input, to: from }), buildDatedMfHistory(input),
+    ]);
+    assert.equal(register.investments.length, 1, assetClass);
+    assert.equal(register.investments[0].status, "ok", assetClass);
+    assert.equal(bridgeSource.investments[0].startValueIndependent, true, assetClass);
+    assert.equal(bridgeSource.investments[0].endValueIndependent, false, assetClass);
+    assert.equal(bridgeSource.investments[0].irrPct, null, assetClass);
+    const sheet = await buildDatedInrBridge({
+      ...report(bridgeSource.investments), openingDate: from, startDate: from, endDate: to,
+    }, fx({}));
+    assert.equal(sheet.total.startValue, Math.round(register.investments[0].startValue! * 100) / 100, assetClass);
+    assert.equal(sheet.classes[0].startComplete, true, assetClass);
+    assert.equal(sheet.classes[0].rows[0].startValuationDate, from, assetClass);
+    assert.equal(sheet.total.endValue, null, assetClass);
+    assert.equal(sheet.total.change, null, assetClass);
+    assert.equal(sheet.total.knownChange, null, assetClass);
+    assert.equal(sheet.total.complete, false, assetClass);
+    assert.equal(holding.quantity, 100, "no saved units are changed");
+  }
+});
 
 test("converts native positions at each selected balance-sheet date before adding INR totals", async () => {
   const result = await buildDatedInrBridge(report([
