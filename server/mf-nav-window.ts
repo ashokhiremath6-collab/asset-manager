@@ -1,4 +1,5 @@
 import { addDaysIso } from "./gains-statement";
+import { datedNavCache } from "./dated-nav-cache";
 
 type NavWindow = { data: { date: string; nav: string }[] };
 const pending = new Map<string, Promise<NavWindow | null>>();
@@ -20,6 +21,24 @@ export async function fetchMfNavWindow(schemeCode: string, boundaryDate: string)
 }
 
 async function loadWindow(schemeCode: string, boundaryDate: string): Promise<NavWindow | null> {
+  const cacheKey = `dated-mf-nav:v1:${schemeCode}:${boundaryDate}`;
+  const valid = (value: any): value is NavWindow & { schemeCode: string; boundaryDate: string } =>
+    value?.schemeCode === schemeCode && value.boundaryDate === boundaryDate &&
+    Array.isArray(value.data) && value.data.length > 0 && value.data.every((row: any) => {
+      if (typeof row?.date !== "string" || typeof row?.nav !== "string" || !/^\d{2}-\d{2}-\d{4}$/.test(row.date)) return false;
+      const [day, month, year] = row.date.split("-");
+      const date = `${year}-${month}-${day}`;
+      return Number.isFinite(Number(row.nav)) && Number(row.nav) > 0 &&
+        date >= addDaysIso(boundaryDate, -7) && date <= boundaryDate &&
+        Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+    });
+  const saved = await datedNavCache.read(cacheKey);
+  if (saved) {
+    try {
+      const value = JSON.parse(saved);
+      if (valid(value)) return { data: value.data };
+    } catch { /* Invalid cache evidence is never used as a valuation. */ }
+  }
   const params = new URLSearchParams({ startDate: addDaysIso(boundaryDate, -7), endDate: boundaryDate });
   for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController();
@@ -36,6 +55,10 @@ async function loadWindow(schemeCode: string, boundaryDate: string): Promise<Nav
           !Array.isArray(result.data) || !result.data.every((row: any) =>
             typeof row?.date === "string" && typeof row?.nav === "string" &&
             row.nav.trim() !== "" && Number.isFinite(Number(row.nav)) && Number(row.nav) > 0)) return null;
+      const evidence = { schemeCode, boundaryDate, data: result.data };
+      // Preserve successful historical evidence across reports and instances.
+      // Never persist empty ranges, wrong schemes, out-of-window quotes or failures.
+      if (valid(evidence)) await datedNavCache.write(cacheKey, JSON.stringify(evidence));
       return { data: result.data };
     } catch {
       if (attempt === 2) return null;

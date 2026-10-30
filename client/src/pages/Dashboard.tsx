@@ -325,9 +325,7 @@ function DashboardContent() {
   const netWorthClosing = inrBridge?.total?.endValue ?? null;
   // The headline compares the two displayed totals, not a matched-position subset.
   // This is valuation movement only; it does not establish complete return history.
-  const bridgeChange = netWorthOpening != null && netWorthClosing != null
-    ? Math.round((netWorthClosing - netWorthOpening) * 100) / 100
-    : null;
+  const bridgeChange = inrBridge?.total?.change ?? null;
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -457,6 +455,11 @@ function DashboardContent() {
          ) : bridgeQuery.data ? (
            <>
               <div className="space-y-4 p-3 sm:p-5" data-testid="dashboard-bridge-sheet">
+                {inrBridgeClasses.some(asset => asset.startComplete === false) && (
+                  <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="bridge-incomplete-opening">
+                    Opening values marked “Incomplete subtotal” exclude investments with missing dated NAV or position evidence. They are not the full opening balances. No contribution to change is reported for an incomplete class. Retry Show bridge after pending NAV lookups recover.
+                  </p>
+                )}
                 {bridgeQuery.data.inrSheet ? (
                   <div className="overflow-x-auto rounded-md border bg-background">
                     <table className="w-full min-w-[380px] border-collapse text-xs" data-testid="bridge-sheet-INR">
@@ -481,9 +484,9 @@ function DashboardContent() {
                           <th scope="row" className="border-b px-3 py-2 text-left font-medium">
                             {dashboardAssetClassLabel(asset.assetClass)}
                           </th>
-                          <td className="border-b px-2 py-2 text-right" data-private>{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency="INR" />}</td>
+                          <td className="border-b px-2 py-2 text-right" data-private>{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency="INR" />}{asset.startComplete === false && <div className="text-[10px] text-amber-700">Incomplete subtotal</div>}</td>
                           <td className="border-b px-2 py-2 text-right" data-private>{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency="INR" />}</td>
-                            <td className="border-b px-3 py-2 text-right" data-private>{asset.startValue == null || asset.endValue == null ? "—" : <SignedAmount value={Math.round((asset.endValue - asset.startValue) * 100) / 100} />}</td>
+                            <td className="border-b px-3 py-2 text-right" data-private>{asset.change == null ? "—" : <SignedAmount value={asset.change} />}</td>
                         </tr>)}
                          <tr className="bg-muted/40 font-semibold" data-testid="bridge-sheet-asset-total-INR">
                            <th scope="row" className="px-3 py-2 text-left">
