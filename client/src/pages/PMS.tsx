@@ -44,7 +44,9 @@ interface PmsItem {
   market: string;
   entityId: string | null;
   entityName: string | null;
-  latestValue: number;
+  latestValue: number | null;
+  setupRequired?: boolean;
+  contributionOnly?: boolean;
   holdingsCount: number;
   asOfDate: string | null;
   irr: number | null;
@@ -105,6 +107,7 @@ export default function PMS() {
   const [showCreate, setShowCreate] = useState(false);
   const [newPms, setNewPms] = useState({
     name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
+    contributionAmount: "", contributionDate: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
   });
 
   // Import from Wealth Register (Asset Vantage) — one PMS portfolio per mandate
@@ -198,7 +201,7 @@ export default function PMS() {
   // Summary stats
   const globalBase = (pmsList || []).filter(p => globalEntityFilter.matchesName(p.entityName))
     .map(p => ({ ...p, irr: selectPmsDisplayReturn(p).value }));
-  const totalValue = globalBase.reduce((s, p) => s + p.latestValue, 0);
+  const totalValue = globalBase.reduce((s, p) => s + (p.latestValue ?? 0), 0);
   const totalStocks = globalBase.reduce((s, p) => s + p.holdingsCount, 0);
   const blendedXirr = summarizePmsReturns(globalBase);
   const globalPortfolioCount = new Set(globalBase.map(p => p.id)).size;
@@ -260,13 +263,21 @@ export default function PMS() {
 
   // Mutations
   const createMutation = useMutation({
-    mutationFn: (data: any) => api.createPortfolio({ ...data, type: "PMS" }),
+    mutationFn: (data: typeof newPms) => {
+      const { contributionAmount, contributionDate, ...portfolio } = data;
+      return api.createPortfolio({ ...portfolio, type: "PMS",
+        ...(contributionAmount.trim() ? { initialContribution: { amount: Number(contributionAmount), date: contributionDate } } : {}),
+      });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["pms-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       setShowCreate(false);
-      setNewPms({ name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "" });
-      toast({ title: "PMS portfolio created" });
+      setNewPms({ name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
+        contributionAmount: "", contributionDate: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) });
+      toast({ title: "PMS portfolio created", description: newPms.contributionAmount.trim()
+        ? "Initial contribution recorded. The fund is shown at contributed capital until a statement provides a valuation."
+        : "Saved as Setup required. Open the fund and use Add Investment to record the initial contribution; no statement is required." });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -338,7 +349,7 @@ export default function PMS() {
               <Plus className="size-4 mr-2" /> Add PMS
             </Button>
           </DialogTrigger>
-          <DialogContent>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Add PMS Portfolio</DialogTitle>
             </DialogHeader>
@@ -373,6 +384,20 @@ export default function PMS() {
                   value={newPms.manager}
                   onChange={e => setNewPms({ ...newPms, manager: e.target.value })}
                 />
+              </div>
+              <div className="rounded-md border p-3 space-y-3">
+                <p className="font-medium text-sm">Initial contribution</p>
+                <p className="text-xs text-muted-foreground">No statement is needed. Until one arrives, the value is based on contributed capital, not a statement valuation. Leave the amount blank to save the registration only.</p>
+                <div>
+                  <Label htmlFor="pms-opening-amount">Amount ({newPms.currency})</Label>
+                  <Input id="pms-opening-amount" data-testid="input-pms-opening-amount" type="number" min="0.01" step="0.01"
+                    value={newPms.contributionAmount} onChange={e => setNewPms({ ...newPms, contributionAmount: e.target.value })} />
+                </div>
+                <div>
+                  <Label htmlFor="pms-opening-date">Contribution date</Label>
+                  <Input id="pms-opening-date" data-testid="input-pms-opening-date" type="date"
+                    value={newPms.contributionDate} onChange={e => setNewPms({ ...newPms, contributionDate: e.target.value })} />
+                </div>
               </div>
               <div>
                 <Label>Description</Label>
@@ -412,7 +437,8 @@ export default function PMS() {
               <Button
                 data-testid="button-create-pms"
                 className="w-full"
-                disabled={!newPms.name.trim() || !newPms.entityId || createMutation.isPending}
+                disabled={!newPms.name.trim() || !newPms.entityId || createMutation.isPending ||
+                  (!!newPms.contributionAmount.trim() && (!(Number(newPms.contributionAmount) > 0) || !newPms.contributionDate))}
                 onClick={() => createMutation.mutate(newPms)}
               >
                 {createMutation.isPending ? "Creating..." : "Create PMS Portfolio"}
@@ -431,7 +457,7 @@ export default function PMS() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" data-testid="pms-summary-banner">
           <Card className="border-border/60">
             <CardContent className="px-5 py-4">
-              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total AUM</p>
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">{globalBase.some(p => p.latestValue == null) ? "Known AUM subtotal" : "Total AUM"}</p>
               <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pms-total-value" data-private>
                 <AmountWithTooltip value={totalValue} display={fmtValue(totalValue)} />
               </p>
@@ -612,8 +638,17 @@ export default function PMS() {
       ) : viewMode === "chevron" ? (
         <Card>
           <CardContent className="p-0">
+            {filtered.filter(p => p.setupRequired).map(p => (
+              <div key={p.id} className="mb-3 rounded-md border border-amber-500/40 p-3 text-sm" data-testid={`pms-setup-${p.id}`}>
+                <p className="font-semibold">{p.name} — Setup required</p>
+                <p className="text-muted-foreground">{p.entityName || "Unassigned"} · Saved successfully. No statement or valuation has been recorded; this fund adds no amount to the total yet.</p>
+                <p className="mt-1">Open the fund, then use Add / update → Add Investment to record the initial contribution. A statement is not required. Do not create the fund again.</p>
+                <Link href={`/pms/${p.id}`}><Button variant="outline" size="sm" className="mt-2">Complete setup</Button></Link>
+              </div>
+            ))}
             <ChevronHoldingsTable
               testIdPrefix="pms"
+              requireCompleteFinancialTotals
               xirrLabel="XIRR / return %"
               groupXirr={Object.fromEntries(Array.from(new Set(filtered.map(p => p.entityName || "Unassigned"))).map(group => {
                 const result = summarizePmsReturns(filtered.filter(p => (p.entityName || "Unassigned") === group));
@@ -623,7 +658,8 @@ export default function PMS() {
               rows={filtered.map((pms): ChevronRow => ({
                 id: `${pms.id}:${pms.entityId || "unassigned"}`,
                 name: pms.name,
-                subLabel: [pms.entityName, `${selectPmsDisplayReturn(pms).label} · ${formatAssetDate(selectPmsDisplayReturn(pms).date)}`,
+                subLabel: [pms.entityName, pms.contributionOnly ? "Recorded contribution · awaiting first statement" : null,
+                  `${selectPmsDisplayReturn(pms).label} · ${formatAssetDate(selectPmsDisplayReturn(pms).date)}`,
                   pms.calculationStatus === "ok" && pms.latestReported ? `${pms.latestReported.label}: ${pms.latestReported.valuePct.toFixed(2)}% (${formatAssetDate(pms.latestReported.date)})` : null,
                   pms.irr == null ? pms.unavailableReason : null,
                   ...(pms.calculationWarnings || [])].filter(Boolean).join(" · "),
@@ -643,7 +679,7 @@ export default function PMS() {
                 entityName: pms.entityName || null,
                 performanceEndpoint: `/api/portfolios/${pms.id}/real-irr`,
                 detailActions: [
-                  { label: "Reconstruct history", onClick: () => { window.location.href = `/pms/${pms.id}`; } },
+                  { label: pms.setupRequired ? "Complete setup" : "Reconstruct history", onClick: () => { window.location.href = `/pms/${pms.id}`; } },
                   { label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } },
                 ],
               }))}
@@ -688,6 +724,8 @@ export default function PMS() {
                           </div>
                           <div className="min-w-0">
                             <div className="font-semibold text-sm truncate max-w-[200px]">{pms.name}</div>
+                            {pms.setupRequired && <Badge variant="outline">Setup required</Badge>}
+                            {pms.contributionOnly && <div className="text-xs text-muted-foreground">Recorded contribution · awaiting first statement</div>}
                             {pms.description && (
                               <div className="text-xs text-muted-foreground truncate max-w-[200px]">{pms.description}</div>
                             )}
@@ -710,7 +748,7 @@ export default function PMS() {
                       {/* Value */}
                       <td className="px-4 py-3 text-right" data-private>
                         <span className="font-mono font-semibold text-sm" data-testid={`text-pms-value-${pms.id}`}>
-                          <AmountWithTooltip value={pms.latestValue} currency={pms.currency} display={fmtValue(pms.latestValue, pms.currency)} />
+                          {pms.latestValue == null ? <span>Not recorded</span> : <AmountWithTooltip value={pms.latestValue} currency={pms.currency} display={fmtValue(pms.latestValue, pms.currency)} />}
                         </span>
                       </td>
 
@@ -781,8 +819,8 @@ export default function PMS() {
               {totalValue > 0 && (
                 <span className="font-mono font-medium text-foreground">
                   Total: <AmountWithTooltip
-                    value={filtered.reduce((s, p) => s + p.latestValue, 0)}
-                    display={fmtValue(filtered.reduce((s, p) => s + p.latestValue, 0))}
+                    value={filtered.reduce((s, p) => s + (p.latestValue ?? 0), 0)}
+                    display={fmtValue(filtered.reduce((s, p) => s + (p.latestValue ?? 0), 0))}
                   />
                 </span>
               )}

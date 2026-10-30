@@ -16,7 +16,7 @@ export function selectPmsDisplayReturn(row: {
   return { value: null, label: "Return unavailable", date: null };
 }
 
-export function summarizePmsReturns(rows: Array<Parameters<typeof calculateCombinedPmsXirr>[0][number] & Parameters<typeof selectPmsDisplayReturn>[0] & { latestValue: number }>) {
+export function summarizePmsReturns(rows: Array<Parameters<typeof calculateCombinedPmsXirr>[0][number] & Parameters<typeof selectPmsDisplayReturn>[0] & { latestValue: number | null }>) {
   const combined = calculateCombinedPmsXirr(rows);
   const dates = [...new Set(rows.map(row => row.calculationAsOfDate).filter((date): date is string => !!date))].sort();
   const valuationBasis = dates.length === 1 ? `as of ${dates[0]}`

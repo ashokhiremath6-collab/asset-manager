@@ -148,7 +148,7 @@ function AddPmsCorpusDialog({ portfolioId, fundName, currency }: { portfolioId: 
           key.includes("snapshot") || key.includes("scorecard")
         );
       }});
-      toast({ title: "Investment added", description: `The additional corpus is now reflected in ${fundName}.` });
+      toast({ title: "Investment added", description: `The contribution is now reflected in ${fundName}.` });
       setOpen(false);
       setForm({ date: new Date().toISOString().slice(0, 10), amount: "", description: "" });
     },
@@ -171,7 +171,7 @@ function AddPmsCorpusDialog({ portfolioId, fundName, currency }: { portfolioId: 
         </DialogHeader>
         <div className="space-y-4">
           <p className="text-xs text-muted-foreground">
-            Record additional corpus invested in this existing fund. The invested amount and current value will both increase by this amount until you import the next statement.
+            Record the initial contribution or an additional investment. No first statement is required. Until a statement arrives, the value is based on recorded contributions, not investment performance.
           </p>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">

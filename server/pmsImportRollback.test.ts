@@ -21,12 +21,13 @@ import { registerRoutes } from "./routes";
 import { classifyPmsStatement, issuePmsStatementReceipt } from "./pms-statement-semantics";
 import { classicPdf } from "./test-fixtures/kotak-classic";
 import {
-  users, tenants, tenantMembers, portfolios, snapshots, equityHoldings, statementAttachments,
+  users, tenants, tenantMembers, portfolios, snapshots, equityHoldings, statementAttachments, entities, pmsCashFlows,
 } from "@shared/schema";
 import { eq, inArray } from "drizzle-orm";
+import { createManualPms, validatePmsOpening } from "./pms-manual-onboarding";
 
 const TAG = `pms-import-test-${Date.now()}`;
-let userId: string, tenantId: string;
+let userId: string, tenantId: string, entityId: string;
 let server: Server, baseUrl: string;
 
 before(async () => {
@@ -35,6 +36,8 @@ before(async () => {
   const [t] = await db.insert(tenants).values({ name: TAG, slug: TAG }).returning();
   tenantId = t.id;
   await db.insert(tenantMembers).values({ tenantId, userId, role: "owner", status: "active" });
+  const [owner] = await db.insert(entities).values({ name: `${TAG}-owner`, tenantId, userId }).returning();
+  entityId = owner.id;
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -69,6 +72,7 @@ after(async () => {
     }
     await db.delete(portfolios).where(inArray(portfolios.id, pids));
   }
+  await db.delete(entities).where(eq(entities.tenantId, tenantId));
   await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, tenantId));
   await db.delete(tenants).where(eq(tenants.id, tenantId));
   await db.delete(users).where(eq(users.id, userId));
@@ -103,6 +107,98 @@ test("a failed statement import leaves no empty PMS portfolio behind", async () 
   await assert.rejects(() => runImport(name, true), /simulated failure/);
   const rows = await db.select().from(portfolios).where(eq(portfolios.name, name));
   assert.equal(rows.length, 0, "portfolio must be rolled back with the failed statement");
+});
+
+test("manual first entry atomically records the contribution before any statement exists", async () => {
+  const response = await fetch(`${baseUrl}/api/portfolios`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "PMS", name: `${TAG}-manual-first`, entityId, currency: "INR",
+      initialContribution: { amount: 100000.25, date: "2026-10-01" } }),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  const saved = await response.json();
+  const ss = await db.select().from(snapshots).where(eq(snapshots.portfolioId, saved.id));
+  assert.equal(ss.length, 1);
+  assert.equal(ss[0].sourceName, "Manual PMS corpus");
+  assert.equal(ss[0].totalValue, 100000.25);
+  const flows = await db.select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, saved.id));
+  assert.equal(flows.length, 1);
+  assert.equal(flows[0].date, "2026-10-01");
+  assert.equal(flows[0].amount, 100000.25);
+  assert.equal(flows[0].entityId, entityId);
+  assert.equal(flows[0].tenantId, tenantId);
+  assert.equal(flows[0].type, "INVESTMENT");
+  const listResponse = await fetch(`${baseUrl}/api/portfolios/pms-list`);
+  assert.equal(listResponse.status, 200, await listResponse.clone().text());
+  const row = (await listResponse.json()).find((p: any) => p.id === saved.id);
+  assert.ok(row, "the newly contributed fund must appear in the actual PMS list");
+  assert.equal(row.latestValue, 100000.25);
+  assert.equal(row.contributionOnly, true);
+  assert.equal(row.irr, null);
+  assert.equal(row.gainValue, null);
+  assert.equal(row.calculatedXirrPct, null);
+  assert.match(row.calculationWarnings.join(" "), /contributed capital/);
+});
+
+test("an existing empty registration stays visible and accepts its opening contribution without a statement", async () => {
+  const response = await fetch(`${baseUrl}/api/portfolios`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "PMS", name: `${TAG}-registration`, entityId, currency: "INR" }),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  const saved = await response.json();
+  const list = await (await fetch(`${baseUrl}/api/portfolios/pms-list`)).json();
+  const pending = list.find((p: any) => p.id === saved.id);
+  assert.ok(pending);
+  assert.equal(pending.setupRequired, true);
+  assert.equal(pending.latestValue, null);
+  const opening = await fetch(`${baseUrl}/api/pms/${saved.id}/corpus`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ date: "2026-10-02", amount: 500000 }),
+  });
+  assert.equal(opening.status, 200, await opening.clone().text());
+  const updatedList = await (await fetch(`${baseUrl}/api/portfolios/pms-list`)).json();
+  const updated = updatedList.filter((p: any) => p.id === saved.id);
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].latestValue, 500000);
+  assert.equal(updated[0].setupRequired, undefined);
+  const duplicate = await fetch(`${baseUrl}/api/portfolios`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "PMS", name: `${TAG}-registration`, entityId, currency: "INR",
+      initialContribution: { date: "2026-10-02", amount: 500000 } }),
+  });
+  assert.equal(duplicate.status, 409, await duplicate.clone().text());
+  assert.equal((await db.select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, saved.id))).length, 1);
+});
+
+test("invalid openings and out-of-workspace entities leave no portfolio behind", async () => {
+  for (const initialContribution of [{ amount: -10, date: "2026-10-01" }, { amount: 10, date: "2026-02-30" }, { amount: 10, date: "2099-01-01" }]) {
+    const response = await fetch(`${baseUrl}/api/portfolios`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "PMS", name: `${TAG}-bad-opening`, entityId, initialContribution }),
+    });
+    assert.equal(response.status, 400, await response.clone().text());
+  }
+  const response = await fetch(`${baseUrl}/api/portfolios`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "PMS", name: `${TAG}-bad-opening`, entityId: "outside-workspace",
+      initialContribution: { amount: 10, date: "2026-10-01" } }),
+  });
+  assert.equal(response.status, 400, await response.clone().text());
+  assert.equal((await db.select().from(portfolios).where(eq(portfolios.name, `${TAG}-bad-opening`))).length, 0);
+  assert.throws(() => validatePmsOpening({ amount: true, date: "2026-10-01" }), /positive amount/);
+});
+
+test("failure after opening ledger insertion rolls back portfolio, snapshot, holding and flow together", async () => {
+  const name = `${TAG}-manual-rollback`;
+  await assert.rejects(withTenantDbContext(userId, tenantId, async tx => {
+    await createManualPms(tx, tenantId, userId, { name, entityId, currency: "INR",
+      initialContribution: { amount: 25000, date: "2026-10-01" } });
+    throw new Error("simulated failure after opening contribution");
+  }), /simulated failure/);
+  assert.equal((await db.select().from(portfolios).where(eq(portfolios.name, name))).length, 0);
+  assert.equal((await db.select().from(pmsCashFlows).where(eq(pmsCashFlows.description, "Initial PMS contribution")))
+    .filter(f => f.tenantId === tenantId && f.amount === 25000).length, 0);
 });
 
 test("a successful import commits portfolio, snapshot, holding, and attachment together", async () => {

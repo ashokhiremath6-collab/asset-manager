@@ -19,6 +19,8 @@ import { calculatePmsStatementPerformance, buildPmsXirrReview } from "./pms-stat
 import { pmsStatementValuationDate } from "./pms-statement-date";
 import { pmsEffectiveStatementValue, pmsStatementCostAndGain } from "./pms-statement-row";
 import { buildPmsFundGroupKey } from "./pms-cash-flow-xirr";
+import { pmsSetupRows } from "./pms-setup";
+import { createManualPms, recordPmsOpening } from "./pms-manual-onboarding";
 import { preservePmsInitialCapital } from "./pms-initial-capital";
 import { orchestrateIiflImport } from "./iifl-import-ownership";
 import { investorApiBoundary } from "./investor-access-policy";
@@ -5758,6 +5760,8 @@ export async function registerRoutes(
         const currency = String(pms.currency || "INR").trim().toUpperCase();
         const fxRate = pmsRates.rates.get(currency);
         const latestValueNative = canonicalSnapshotBaseValue(selected);
+        const contributionOnly = !(selectionEntriesByKey.get(pmsKey(pms)) || [])
+          .some(entry => ["PMS Statement", "Wealth Register Report"].includes(entry.latest.sourceName));
         const investedNative = holdings.reduce(
           (sum: number, holding: any) =>
             sum + (typeof holding.purchaseValue === "number" ? holding.purchaseValue : 0),
@@ -5793,6 +5797,7 @@ export async function registerRoutes(
           entityId: pms.entityId || null,
           entityName: pms.entityId ? (entityMap[pms.entityId] || null) : null,
           latestValue,
+          contributionOnly,
           holdingsCount: holdings.length,
           asOfDate: latest.asOfDate || null,
           // A missing ledger must not erase the independently reported return.
@@ -5806,20 +5811,21 @@ export async function registerRoutes(
           calculationAsOfDate: performance.asOfDate,
           sourceStatementDate: performance.sourceStatementDate,
           valuationDateAssumption: performance.valuationDateAssumption,
-          calculationWarnings: performance.calculationWarnings,
+          calculationWarnings: [...performance.calculationWarnings,
+            ...(contributionOnly ? ["Value is recorded contributed capital, not an independent statement valuation. XIRR awaits a statement."] : [])],
           xirrCashFlows: performance.xirrCashFlows,
           xirrReview,
           latestReported: performance.latestReported,
           investedValue,
-          gainValue: investedValue != null ? latestValue - investedValue : null,
-          gainPct: investedValue ? ((latestValue - investedValue) / investedValue) * 100 : null,
+          gainValue: !contributionOnly && investedValue != null ? latestValue - investedValue : null,
+          gainPct: !contributionOnly && investedValue ? ((latestValue - investedValue) / investedValue) * 100 : null,
           purchaseDate,
         };
       });
       if (pmsRates.unavailable.length) {
         console.warn(`[pms-list] Excluded current values with unavailable INR rates: ${pmsRates.unavailable.join(", ")}`);
       }
-      res.json(results);
+      res.json([...results, ...pmsSetupRows(pmsPortfolios, entriesByPortfolio, entityMap)]);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -6371,6 +6377,16 @@ export async function registerRoutes(
   app.post("/api/portfolios", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    if (req.body?.type === "PMS") {
+      try {
+        const created = await withTenantDbContext(getUserId(req), tenantId,
+          tx => createManualPms(tx, tenantId, getUserId(req), req.body));
+        invalidateScorecardCache(tenantId);
+        return res.json(created);
+      } catch (error: any) {
+        return res.status(error.status || 500).json({ message: error.status ? error.message : "Could not save the PMS portfolio and initial contribution. Nothing was saved." });
+      }
+    }
     const {
       tenantId: _t,
       custodySource: _custodySource,
@@ -8588,7 +8604,7 @@ export async function registerRoutes(
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(`${date}T00:00:00Z`))) {
         res.status(400).json({ message: "Investment date must be a valid YYYY-MM-DD date" }); return;
       }
-      const today = new Date().toISOString().slice(0, 10);
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
       if (date > today) {
         res.status(400).json({ message: "Investment date cannot be in the future" }); return;
       }
@@ -8599,7 +8615,11 @@ export async function registerRoutes(
         return byDate !== 0 ? byDate : new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
       })[0];
       if (!latest) {
-        res.status(400).json({ message: "Add the fund's first statement before adding more corpus" }); return;
+        const result = await withTenantDbContext(getUserId(req), tenantId,
+          tx => recordPmsOpening(tx, portfolio, getUserId(req), { amount, date }));
+        invalidateScorecardCache(tenantId);
+        res.json({ ok: true, ...result, invested: amount, currentValue: amount, irrPct: null });
+        return;
       }
       if (date < latest.asOfDate) {
         res.status(400).json({ message: `Investment date cannot be before the latest valuation (${latest.asOfDate})` }); return;
@@ -8673,7 +8693,7 @@ export async function registerRoutes(
       invalidateScorecardCache(tenantId);
       res.json({ ok: true, ...result, invested, currentValue, irrPct: null });
     } catch (err: any) {
-      res.status(500).json({ message: err.message || "Failed to add PMS corpus" });
+      res.status(err.status || 500).json({ message: err.message || "Failed to add PMS corpus" });
     }
   });
 
