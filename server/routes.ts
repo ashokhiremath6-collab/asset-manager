@@ -235,7 +235,7 @@ import { aggregateDashboardAssetClasses } from "./dashboard-aggregation";
 import { aggregateFamilyAssetValues, type FamilyValuedAccount } from "./family-summary-aggregation";
 import { retireLrsEntry } from "./lrs-entry-retirement";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
-import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES, propertyCloudLinkContent, propertyDocumentMetadata } from "./real-estate-vault";
+import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES, propertyCloudLinkContent, propertyDocumentMetadata, receiveRealEstateDocument } from "./real-estate-vault";
 import { PROPERTY_CLOUD_LINK_MIME } from "@shared/property-cloud-link";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
 import { currentPrivateEquityValue, resolveRealEstateOwners } from "@shared/current-asset-policy";
@@ -412,7 +412,6 @@ const receiveInsuranceDocument = (req: Request, res: Response, next: NextFunctio
     return res.status(400).json({ message: err.message || "Invalid document upload" });
   });
 };
-const receiveRealEstateDocument = receiveInsuranceDocument;
 const casStatementUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: CAS_STATEMENT_MAX_BYTES, files: 1 },

@@ -101,11 +101,32 @@ test("upload is submitted only from the final file step", async ({ page }) => {
   await page.getByTestId("input-document-file").setInputFiles({
     name: "title.pdf",
     mimeType: "application/pdf",
-    buffer: Buffer.from("%PDF-1.7 test"),
+    buffer: Buffer.concat([Buffer.from("%PDF-1.7 test"), Buffer.alloc(20 * 1024 * 1024)]),
   });
   await page.getByTestId("button-document-upload").click();
 
   await expect.poll(() => submittedBody).toContain("TITLE_PAPERS");
   await expect.poll(() => submittedBody).toContain("Title search");
   await expect(page.getByTestId("document-step-type")).toBeVisible();
+});
+
+test("oversized property files are blocked before upload with cloud-link guidance", async ({ page }) => {
+  await page.getByTestId("button-property-documents-property-1").click();
+  await page.getByTestId("button-document-type-title_papers").click();
+  await page.getByTestId("button-document-next").click();
+  await page.getByTestId("button-document-next").click();
+  await page.getByTestId("button-document-next").click();
+  const input = page.getByTestId("input-document-file");
+  await input.evaluate(element => {
+    const files = new DataTransfer();
+    files.items.add(new File([new Uint8Array(50 * 1024 * 1024 + 1)], "oversized.pdf", { type: "application/pdf" }));
+    (element as HTMLInputElement).files = files.files;
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(page.getByRole("alert")).toContainText("50 MB or smaller");
+  await expect(page.getByRole("alert")).toContainText("Add cloud link");
+  await expect(page.getByTestId("button-document-upload")).toBeDisabled();
+  await input.setInputFiles({ name: "valid.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7") });
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByTestId("button-document-upload")).toBeEnabled();
 });

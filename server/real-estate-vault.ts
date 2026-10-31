@@ -1,10 +1,28 @@
 import path from "node:path";
+import multer from "multer";
+import type { RequestHandler } from "express";
+import { PROPERTY_DOCUMENT_MAX_BYTES, PROPERTY_DOCUMENT_SIZE_ERROR } from "@shared/property-document-limits";
 import { detectedInsuranceDocumentMime } from "./insurance-policy-validation";
 import type { RealEstateDocument } from "@shared/schema";
 import { normalizePropertyCloudUrl, PROPERTY_CLOUD_LINK_MIME, type PropertyVaultDocument } from "@shared/property-cloud-link";
 
 export const REAL_ESTATE_DOCUMENT_CATEGORIES = ["PURCHASE_DEED", "TITLE_PAPERS", "SALE_DEED", "OTHER"] as const;
 export type RealEstateDocumentCategory = typeof REAL_ESTATE_DOCUMENT_CATEGORIES[number];
+
+const propertyDocumentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: PROPERTY_DOCUMENT_MAX_BYTES, files: 1 },
+});
+
+export const receiveRealEstateDocument: RequestHandler = (req, res, next) => {
+  propertyDocumentUpload.single("document")(req, res, (error: any) => {
+    if (!error) return next();
+    if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+      return res.status(413).json({ message: PROPERTY_DOCUMENT_SIZE_ERROR });
+    }
+    return res.status(400).json({ message: error.message || "Invalid document upload" });
+  });
+};
 
 const allowedExtensions: Record<string, Set<string>> = {
   "application/pdf": new Set([".pdf"]),

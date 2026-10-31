@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { formatAssetDate } from "@shared/asset-date";
 import { type PropertyVaultDocument } from "@shared/property-cloud-link";
+import { PROPERTY_DOCUMENT_MAX_BYTES, PROPERTY_DOCUMENT_MAX_MB, PROPERTY_DOCUMENT_SIZE_ERROR } from "@shared/property-document-limits";
 import { PropertyCloudDocumentForm } from "./PropertyCloudDocumentForm";
 import { DeleteActionMenu } from "./ActionsMenu";
 
@@ -230,6 +231,12 @@ function DocumentPanel({
   const emptyForm = { category: "", sellerId: "property", title: "", documentDate: "", notes: "" };
   const [form, setForm] = useState(emptyForm);
   const [file, setFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const selectFile = (selected: File | null) => {
+    const tooLarge = !!selected && selected.size > PROPERTY_DOCUMENT_MAX_BYTES;
+    setFile(tooLarge ? null : selected);
+    setFileError(tooLarge ? PROPERTY_DOCUMENT_SIZE_ERROR : null);
+  };
   const [editingId, setEditingId] = useState<string | null>(null);
   const [step, setStep] = useState(1);
   const [showCloudForm, setShowCloudForm] = useState(false);
@@ -237,12 +244,14 @@ function DocumentPanel({
   const resetForm = () => {
     setForm(emptyForm);
     setFile(null);
+    setFileError(null);
     setEditingId(null);
     setStep(1);
   };
   const mutation = useMutation({
     mutationFn: async () => {
       if (!editingId && !file) throw new Error("Choose a PDF or image");
+      if (file && file.size > PROPERTY_DOCUMENT_MAX_BYTES) throw new Error(PROPERTY_DOCUMENT_SIZE_ERROR);
       if (!form.category) throw new Error("Choose a document type");
       const body = new FormData();
       body.append("category", form.category);
@@ -329,7 +338,9 @@ function DocumentPanel({
                 <Field label="Document date"><Input value={form.documentDate} onChange={(e) => setForm({ ...form, documentDate: e.target.value })} placeholder="DD-MM-YY" /></Field>
               </div>
               <Field label="Replace file (optional)">
-                <Input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+                <Input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => selectFile(e.target.files?.[0] || null)} />
+                <p className="text-xs text-muted-foreground">Maximum {PROPERTY_DOCUMENT_MAX_MB} MB. For larger files, use Add cloud link.</p>
+                {fileError && <p role="alert" className="text-xs text-destructive">{fileError}</p>}
               </Field>
               <Field label="Notes"><Textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
               <div className="flex gap-2">
@@ -431,11 +442,12 @@ function DocumentPanel({
                     <Input
                       type="file"
                       accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
-                      onChange={(e) => setFile(e.target.files?.[0] || null)}
+                      onChange={(e) => selectFile(e.target.files?.[0] || null)}
                       data-testid="input-document-file"
                     />
                   </Field>
-                  <p className="text-xs text-muted-foreground">PDF, JPEG, PNG, or WebP · maximum 10 MB</p>
+                  <p className="text-xs text-muted-foreground">PDF, JPEG, PNG, or WebP · maximum {PROPERTY_DOCUMENT_MAX_MB} MB. For larger files, use Add cloud link.</p>
+                  {fileError && <p role="alert" className="text-xs text-destructive">{fileError}</p>}
                 </div>
               )}
               <div className="flex items-center justify-between border-t pt-3">
