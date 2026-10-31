@@ -119,11 +119,11 @@ test("oversized property files are blocked before upload with cloud-link guidanc
   const input = page.getByTestId("input-document-file");
   await input.evaluate(element => {
     const files = new DataTransfer();
-    files.items.add(new File([new Uint8Array(50 * 1024 * 1024 + 1)], "oversized.pdf", { type: "application/pdf" }));
+    files.items.add(new File([new Uint8Array(100 * 1024 * 1024 + 1)], "oversized.pdf", { type: "application/pdf" }));
     (element as HTMLInputElement).files = files.files;
     element.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await expect(page.getByRole("alert")).toContainText("50 MB or smaller");
+  await expect(page.getByRole("alert")).toContainText("100 MB or smaller");
   await expect(page.getByRole("alert")).toContainText("Add cloud link");
   await expect(page.getByTestId("button-document-upload")).toBeDisabled();
   await input.setInputFiles({ name: "valid.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7") });
